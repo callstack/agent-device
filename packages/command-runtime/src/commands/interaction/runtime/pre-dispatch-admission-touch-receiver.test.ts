@@ -55,7 +55,7 @@ function createPressDevice(verdict: TouchReceiverVerdict | (() => Promise<TouchR
   };
   const device = createAgentDevice({
     backend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: createMemorySessionStore([{ name: 'default', snapshot: TREE }]),
     policy: localCommandPolicy(),
   });
