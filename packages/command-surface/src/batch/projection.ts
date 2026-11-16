@@ -17,6 +17,7 @@ import { commandInputKeys } from '../command-metadata.ts';
 import { request } from '../cli-grammar/common.ts';
 import type {
   AsyncDaemonWriter,
+  DaemonWriterDependencies,
   CommandInput,
   DaemonCommandRequest,
 } from '../cli-grammar/types.ts';
@@ -30,6 +31,7 @@ type PrepareDaemonCommandRequest = (
   stepNumber: number,
   host: HostEnvironment,
   coordinateUnit: CommandInput['coordinateUnit'],
+  deps?: DaemonWriterDependencies,
 ) => Promise<DaemonCommandRequest>;
 
 type PrepareBatchStep = (
@@ -41,11 +43,11 @@ type PrepareBatchStep = (
 export function createBatchDaemonWriter(
   prepareDaemonCommandRequest: PrepareDaemonCommandRequest,
 ): AsyncDaemonWriter {
-  return async (input, host) =>
+  return async (input, host, deps) =>
     request(PUBLIC_COMMANDS.batch, [], {
       ...input,
       batchSteps: await readBatchDaemonSteps(input.steps, (command, stepInput, stepNumber) =>
-        prepareDaemonCommandRequest(command, stepInput, stepNumber, host, input.coordinateUnit),
+        prepareDaemonCommandRequest(command, stepInput, stepNumber, host, input.coordinateUnit, deps),
       ),
       batchOnError: input.onError,
       batchMaxSteps: input.maxSteps,
