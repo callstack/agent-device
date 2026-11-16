@@ -1,3 +1,4 @@
+import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
 import type { CommandFlags, InternalRequestOptions } from '@agent-device/contracts/command';
 import { readPostGestureOutcome } from '@agent-device/contracts/snapshot';
 import {
@@ -92,6 +93,8 @@ export function createAgentDeviceClient(
   config: AgentDeviceClientConfig = {},
   deps: {
     transport?: AgentDeviceDaemonTransport;
+    /** The embedded runtime registry, shared by source preparation and execution. */
+    resolveReplayBackend?: ReplayBackendResolver;
     host?: HostEnvironment;
     /** The operator-configured device selector enforced on every request. */
     devicePin?: DevicePin;
@@ -202,6 +205,7 @@ export function createAgentDeviceClient(
       command,
       coordinateUnit === undefined ? options : { ...options, coordinateUnit },
       host,
+      deps,
     );
     return (await execute(
       request.command,
