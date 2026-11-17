@@ -127,6 +127,7 @@ export async function acquireConnectionLease(options: {
   nextFlags: CliFlags;
   positionals?: string[];
   leaseLedger: LeaseLedger;
+  env: NodeJS.ProcessEnv;
   reusedLeaseCheck?: ReusedLeaseCheck;
   savedState?: RemoteConnectionState;
   /** Whether the command prepares a runtime under the lease; unknown counts as yes. */
@@ -140,11 +141,12 @@ export async function acquireConnectionLease(options: {
   const { command, client, state, nextFlags, leaseLedger } = options;
   const deferredAppSelection = connectionProviderCapabilities(
     state.leaseProvider,
+    options.env,
   ).supportsDeferredAppSelection;
   const initialApp =
     deferredAppSelection && command === PUBLIC_COMMANDS.open ? options.positionals?.[0] : undefined;
   if (deferredAppSelection) delete nextFlags.providerApp;
-  const leasePolicy = connectionLeasePolicyForState(state);
+  const leasePolicy = connectionLeasePolicyForState(state, options.env);
   let nextState = state;
   let changed = false;
   let admissionCheckedLease: AdmissionCheckedLease | undefined;
@@ -162,6 +164,7 @@ export async function acquireConnectionLease(options: {
       reusedLeaseCheck: options.reusedLeaseCheck,
       savedState: options.savedState,
       preparesRuntime: options.preparesRuntime,
+      env: options.env,
     });
     nextState = materialized.state;
     changed = materialized.changed;
@@ -213,6 +216,7 @@ async function materializeLeaseForCommand(options: {
   initialApp?: string;
   policy: ConnectionLeasePolicy;
   leaseLedger: LeaseLedger;
+  env: NodeJS.ProcessEnv;
   reusedLeaseCheck?: ReusedLeaseCheck;
   savedState?: RemoteConnectionState;
   preparesRuntime?: (flags: CliFlags) => boolean;
@@ -271,6 +275,7 @@ async function materializeLeaseForCommand(options: {
         options.initialApp,
         resolvedLeaseState.allocateBySpec,
         leaseLedger,
+        options.env,
         options.reusedLeaseCheck?.inactiveLeaseId,
       );
   if (resolvedLeaseState.allocateBySpec) {
@@ -291,6 +296,7 @@ async function materializeLeaseForCommand(options: {
           options.initialApp,
           undefined,
           leaseLedger,
+          options.env,
         ),
     });
     nextState = bound.state;
@@ -411,6 +417,7 @@ async function allocateOrReuseLease(
   initialApp: string | undefined,
   allocateBySpec: boolean | undefined,
   leaseLedger: LeaseLedger,
+  env: NodeJS.ProcessEnv,
   inactiveLeaseId?: string,
 ): Promise<{ lease: Lease; acquired: boolean }> {
   const connection = buildRemoteConnectionRequestMetadata(state);
@@ -420,7 +427,7 @@ async function allocateOrReuseLease(
       runId: state.runId,
       leaseBackend,
       ...connection,
-      ttlMs: policy.ttlMs(state),
+      ttlMs: policy.ttlMs(state, env),
     });
     if (existing) return { lease: existing, acquired: false };
   }
@@ -441,7 +448,7 @@ async function allocateOrReuseLease(
     leaseBackend,
     ...connection,
     ...(allocateBySpec ? { deviceKey: undefined } : {}),
-    ttlMs: policy.ttlMs(state),
+    ttlMs: policy.ttlMs(state, env),
     ...providerFlags,
     platform: state.platform ?? flags.platform,
     target: state.target ?? flags.target,
