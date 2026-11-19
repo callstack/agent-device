@@ -30,7 +30,10 @@ type StagedRunner = { products: LimrunRunnerProducts; bindAddress: string };
 export async function createLimrunIosRunner(
   session: Session,
   host: HostEnvironment,
-  appleApplications: AppleApplicationTools,
+  appleApplications: Pick<
+    AppleApplicationTools,
+    'resolveOpenTarget' | 'applyRuntimeHints' | 'clearRuntimeHints'
+  >,
 ): Promise<LimrunIosRunner> {
   const {
     createAppleRunnerRuntime,
