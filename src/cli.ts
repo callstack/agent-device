@@ -1,5 +1,5 @@
-import { parseRawArgs, usage, usageForCommand, usageForUnknownCommand } from './cli/parser/args.ts';
-import { formatUnknownCommandMessage } from './cli/parser/command-suggestions.ts';
+import { parseRawArgs, usage } from './cli/parser/args.ts';
+import { exitAfterHelp } from './cli/help-output.ts';
 import {
   asAppError,
   AppError,
@@ -309,29 +309,6 @@ async function parseCliInputOrExit(
   }
 
   return { parsed, command: parsed.command, positionals: parsed.positionals };
-}
-
-async function exitAfterHelp(
-  parsed: ParsedCliInput['parsed'],
-  isHelpAlias: boolean,
-): Promise<never> {
-  if (isHelpAlias && parsed.positionals.length > 1) {
-    await printHumanError(new AppError('INVALID_ARGS', 'help accepts at most one command.'));
-    return exitAfterFlush(1);
-  }
-  const helpTarget = isHelpAlias ? parsed.positionals[0] : parsed.command;
-  if (!helpTarget) {
-    writeStdout(`${await usage()}\n`);
-    return exitAfterFlush(0);
-  }
-  const commandHelp = await usageForCommand(helpTarget);
-  if (commandHelp) {
-    writeStdout(commandHelp);
-    return exitAfterFlush(0);
-  }
-  await printHumanError(new AppError('INVALID_ARGS', formatUnknownCommandMessage(helpTarget)));
-  writeStdout(await usageForUnknownCommand(helpTarget));
-  return exitAfterFlush(1);
 }
 
 async function exitOnParseFailure(
