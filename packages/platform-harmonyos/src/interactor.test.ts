@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { createHarmonyHostStub } from './toolbox.fixtures.ts';
 
 const { openHarmonyApp, pressHarmonyKeyboardKey, snapshotHarmony } = vi.hoisted(() => ({
   openHarmonyApp: vi.fn(async () => undefined),
@@ -10,25 +11,20 @@ const { openHarmonyApp, pressHarmonyKeyboardKey, snapshotHarmony } = vi.hoisted(
   })),
 }));
 
-vi.mock('./index.ts', () => ({
-  appSwitcherHarmony: vi.fn(),
-  backHarmony: vi.fn(),
-  closeHarmonyApp: vi.fn(),
-  doubleClickHarmony: vi.fn(),
-  fillHarmony: vi.fn(),
-  homeHarmony: vi.fn(),
-  longPressHarmony: vi.fn(),
+vi.mock('./app-lifecycle.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./app-lifecycle.ts')>()),
   openHarmonyApp,
-  performHarmonyGesture: vi.fn(),
-  pressHarmony: vi.fn(),
+}));
+
+// The interactor imports the owning modules directly, so the test stubs them where they live.
+vi.mock('./input-actions.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./input-actions.ts')>()),
   pressHarmonyKeyboardKey,
-  readHarmonyGestureViewport: vi.fn(),
-  screenshotHarmony: vi.fn(),
-  scrollHarmony: vi.fn(),
-  setHarmonyOrientation: vi.fn(),
-  setHarmonySetting: vi.fn(),
+}));
+
+vi.mock('./snapshot.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./snapshot.ts')>()),
   snapshotHarmony,
-  typeHarmony: vi.fn(),
 }));
 
 import { createHarmonyInteractor } from './interactor.ts';
@@ -42,29 +38,38 @@ const device: DeviceInfo = {
 };
 
 test('harmonyos snapshot stamps its channel and producer', async () => {
-  const result = await createHarmonyInteractor(device).snapshot();
+  const { toolbox } = createHarmonyHostStub();
+  const result = await createHarmonyInteractor(toolbox, device).snapshot();
 
   if ('stage' in result) throw new Error('HarmonyOS snapshot must be presented');
   expect(result.backend).toBe('harmonyos-arkui');
   expect(result.producer).toBe('harmonyos-uitest');
   expect(result.nodes).toEqual([{ index: 0, type: 'Button', label: 'Continue' }]);
+  expect(snapshotHarmony).toHaveBeenCalledWith(expect.objectContaining({}), device, undefined);
 });
 
 test('harmonyos keyboard dismiss invalidates gesture viewport through the Back route', async () => {
-  await expect(createHarmonyInteractor(device).keyboardDismiss?.()).resolves.toEqual({
+  const { toolbox } = createHarmonyHostStub();
+
+  await expect(createHarmonyInteractor(toolbox, device).keyboardDismiss?.()).resolves.toEqual({
     kind: 'acknowledged',
   });
 
-  expect(pressHarmonyKeyboardKey).toHaveBeenCalledWith(device, 'Back');
+  expect(pressHarmonyKeyboardKey).toHaveBeenCalledWith(
+    expect.objectContaining({ runShell: expect.any(Function) }),
+    device,
+    'Back',
+  );
 });
 
 test('harmonyos open forwards launch args with the activity to the app launcher', async () => {
-  await createHarmonyInteractor(device).open('com.example.application', {
+  const { toolbox } = createHarmonyHostStub();
+  await createHarmonyInteractor(toolbox, device).open('com.example.application', {
     activity: 'EntryAbility',
     launchArgs: ['--ps', 'configKey', 'debug'],
   });
 
-  expect(openHarmonyApp).toHaveBeenCalledWith(device, 'com.example.application', {
+  expect(openHarmonyApp).toHaveBeenCalledWith(toolbox.hdc, device, 'com.example.application', {
     activity: 'EntryAbility',
     launchArgs: ['--ps', 'configKey', 'debug'],
   });
