@@ -178,6 +178,11 @@ function memoizeStop<Collectible>(transport: ScreenRecordingTransport<Collectibl
     }));
 }
 
+/**
+ * Builds the live snapshot a transport-backed recorder reports: the output path, the request's
+ * scope, and no in-process gesture stream. Providers that build their own snapshot, such as the
+ * HarmonyOS plugin, use this so the shape stays owned here.
+ */
 export function createTransportRecordingSnapshot(
   backend: string,
   input: ScreenRecordingStartInput,
