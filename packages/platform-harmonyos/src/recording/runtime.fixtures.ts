@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { ScreenRecordingStartInput } from '@agent-device/contracts/screen-recording-runtime';
-import type { createHarmonyScreenRecordingOperations } from './runtime.ts';
+import type { HarmonyScreenRecorder } from './recorder.ts';
+import type { HarmonyScreenRecordingOperationHost } from './runtime.ts';
 
 export const harmonyDevice = Object.freeze({
   platform: 'harmonyos' as const,
@@ -33,16 +34,14 @@ export function harmonyCommandSuccess() {
   return { stdout: 'start ability successfully', stderr: '', exitCode: 0 };
 }
 
-type HarmonyHost = Parameters<typeof createHarmonyScreenRecordingOperations>[0]['host'];
-
 export function harmonyRecordingHost(
-  overrides: Partial<ScreenRecordingRuntimeHost['harmony']> & {
+  overrides: Partial<HarmonyScreenRecorder> & {
     complete?: ScreenRecordingRuntimeHost['finalize']['complete'];
     sniff?: ScreenRecordingRuntimeHost['finalize']['sniff'];
     prepare?: ScreenRecordingRuntimeHost['outputs']['prepare'];
   } = {},
-): HarmonyHost {
-  const harmony: ScreenRecordingRuntimeHost['harmony'] = {
+): HarmonyScreenRecordingOperationHost {
+  const recorder: HarmonyScreenRecorder = {
     start: overrides.start ?? (async () => harmonyCommandSuccess()),
     stop: overrides.stop ?? (async () => harmonyCommandSuccess()),
     findMedia: overrides.findMedia ?? (async () => 'file://media/video'),
@@ -57,8 +56,8 @@ export function harmonyRecordingHost(
     removeMedia: overrides.removeMedia ?? (async () => true),
   };
   return {
+    recorder,
     screenRecording: {
-      harmony,
       outputs: {
         ...recordingFileStore().outputs,
         prepare: overrides.prepare ?? (async () => {}),
