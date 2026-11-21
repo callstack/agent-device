@@ -18,7 +18,6 @@ import {
   type RuntimeOwnerRef,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
-import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import {
   type ScreenRecordingLiveSnapshot,
   type ScreenRecordingRuntimeOperations,
@@ -37,10 +36,33 @@ import {
   type HarmonyRecordingDescriptor,
 } from './recovery.ts';
 
-type HarmonyScreenRecordingOperationHost = Readonly<{
-  screenRecording: Pick<ScreenRecordingRuntimeHost, 'harmony' | 'finalize' | 'outputs'>;
+import { createHarmonyScreenRecorder, type HarmonyScreenRecorder } from './recorder.ts';
+import type { HarmonyToolbox } from '../toolbox.ts';
+
+const HARMONY_SCREEN_RECORDING_BACKEND = 'HarmonyOS ScreenRecorder';
+
+/**
+ * The host the HarmonyOS recording operations consume: output preparation and video finalization
+ * from the shared runtime host, plus the HDC recorder this family drives. The recorder is part of
+ * the seam rather than a shared host facet, because no other family uses it.
+ */
+export type HarmonyScreenRecordingOperationHost = Readonly<{
+  screenRecording: Pick<PlatformRuntimeHost['screenRecording'], 'finalize' | 'outputs'>;
   clock: PlatformRuntimeHost['clock'];
+  recorder: HarmonyScreenRecorder;
 }>;
+
+/** Binds the shared runtime host's recording authorities to the HDC recorder this family drives. */
+export function createHarmonyRecordingHost(
+  host: PlatformRuntimeHost,
+  toolbox: HarmonyToolbox,
+): HarmonyScreenRecordingOperationHost {
+  return Object.freeze({
+    screenRecording: host.screenRecording,
+    clock: host.clock,
+    recorder: createHarmonyScreenRecorder(toolbox.hdc),
+  });
+}
 
 export function harmonyScreenRecordingFacts(device: DeviceInfo) {
   return device.kind === 'device'
@@ -81,7 +103,7 @@ export function createHarmonyScreenRecordingOperations(params: {
           device,
           decoded.descriptor,
           {
-            backend: 'HarmonyOS ScreenRecorder',
+            backend: HARMONY_SCREEN_RECORDING_BACKEND,
             outPath: checkpoint.outPath,
             startedAt: checkpoint.startedAt,
             scope: checkpoint.scope,
@@ -150,7 +172,7 @@ async function startHarmonyRecording(params: {
   try {
     // HDC bounds the command. Once dispatched, observe its acknowledgement before deciding
     // whether cancellation owns a recorder to toggle off.
-    const start = await host.screenRecording.harmony.start(device, fileName);
+    const start = await host.recorder.start(device, fileName);
     assertHarmonyRecorderCommandSucceeded(start, 'start');
   } catch (error) {
     signal.throwIfAborted();
@@ -164,7 +186,7 @@ async function startHarmonyRecording(params: {
     host,
     device,
     descriptor,
-    createTransportRecordingSnapshot('HarmonyOS ScreenRecorder', input),
+    createTransportRecordingSnapshot(HARMONY_SCREEN_RECORDING_BACKEND, input),
     false,
   );
   return Object.freeze({
@@ -182,7 +204,7 @@ function harmonyRecordingHandle(
 ) {
   const stopRecorder = async () => {
     if (recorderStopped) return;
-    const stop = await host.screenRecording.harmony.stop(device);
+    const stop = await host.recorder.stop(device);
     assertHarmonyRecorderCommandSucceeded(stop, 'stop');
     recorderStopped = true;
   };
@@ -259,7 +281,7 @@ async function resumeHarmonyExport(
   if (
     saved?.outPath === snapshot.outPath &&
     typeof progress.learned?.harmonyExportSha256 === 'string' &&
-    (await host.screenRecording.harmony.exportSha256(saved.outPath).catch(() => undefined)) ===
+    (await host.recorder.exportSha256(saved.outPath).catch(() => undefined)) ===
       progress.learned.harmonyExportSha256
   ) {
     return harmonyExportDisposal(
@@ -281,13 +303,13 @@ async function prepareHarmonyExport(
   outputPath: string,
   progress?: DurableCaptureProgress,
 ): Promise<string | undefined> {
-  const { harmony } = host.screenRecording;
+  const { recorder } = host;
   const learned = progress?.learned;
   const rebuilding = learned?.completion !== undefined;
   const mediaUri =
     learned?.harmonyMediaRemoved === true
       ? undefined
-      : await harmony.findMedia(device, descriptor.fileName);
+      : await recorder.findMedia(device, descriptor.fileName);
   if (mediaUri && learned?.harmonyMediaUri !== undefined && mediaUri !== learned.harmonyMediaUri) {
     throw new AppError(
       'COMMAND_FAILED',
@@ -301,7 +323,7 @@ async function prepareHarmonyExport(
     }
     if (
       learned?.harmonyStagingRemoved === true ||
-      (await harmony.stagedFileSize(device, descriptor.remotePath)) === undefined
+      (await recorder.stagedFileSize(device, descriptor.remotePath)) === undefined
     ) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -328,7 +350,7 @@ async function exportHarmonyRecording(
   descriptor: HarmonyRecordingDescriptor,
   progress?: DurableCaptureProgress,
 ) {
-  const { harmony } = host.screenRecording;
+  const { recorder } = host;
   const mediaUri = await prepareHarmonyExport(host, device, descriptor, snapshot.outPath, progress);
   try {
     if (mediaUri && !(await stageHarmonyMedia(host, device, descriptor, mediaUri))) {
@@ -336,7 +358,7 @@ async function exportHarmonyRecording(
         `failed to finalize HarmonyOS recording: ${descriptor.fileName} did not produce a non-empty media file`,
       );
     }
-    const pulled = await harmony.pull(device, {
+    const pulled = await recorder.pull(device, {
       remotePath: descriptor.remotePath,
       outputPath: snapshot.outPath,
     });
@@ -348,7 +370,7 @@ async function exportHarmonyRecording(
       targetLabel: 'HarmonyOS recording',
     });
     if (progress) {
-      progress.record({ harmonyExportSha256: await harmony.exportSha256(snapshot.outPath) });
+      progress.record({ harmonyExportSha256: await recorder.exportSha256(snapshot.outPath) });
     }
     const completion = createScreenRecordingCompletion(snapshot, finalization, {
       stopObservation: { recorder: 'confirmed' },
@@ -357,7 +379,7 @@ async function exportHarmonyRecording(
     });
     return harmonyExportDisposal(host, device, descriptor, mediaUri, completion);
   } catch (error) {
-    if (mediaUri) await harmony.remove(device, descriptor.remotePath).catch(() => {});
+    if (mediaUri) await recorder.remove(device, descriptor.remotePath).catch(() => {});
     throw error;
   }
 }
@@ -399,17 +421,17 @@ function harmonyExportDisposal(
         return false;
       };
       stagingRemoved ||= await remove('staging artifact', () =>
-        host.screenRecording.harmony.remove(device, descriptor.remotePath),
+        host.recorder.remove(device, descriptor.remotePath),
       );
       if (stagingRemoved) progress?.record({ harmonyStagingRemoved: true });
       mediaRemoved ||= await remove('media-library artifact', async () => {
         const uri =
           firstRemoval && mediaUri
             ? mediaUri
-            : await host.screenRecording.harmony.findMedia(device, descriptor.fileName);
+            : await host.recorder.findMedia(device, descriptor.fileName);
         const expected = mediaUri ?? progress?.learned?.harmonyMediaUri;
         if (uri && expected !== undefined && uri !== expected) return false;
-        return uri === undefined || (await host.screenRecording.harmony.removeMedia(device, uri));
+        return uri === undefined || (await host.recorder.removeMedia(device, uri));
       });
       if (mediaRemoved) progress?.record({ harmonyMediaRemoved: true });
       firstRemoval = false;
@@ -432,17 +454,17 @@ async function stageHarmonyMedia(
 ): Promise<boolean> {
   let previousNonzeroSize: number | undefined;
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    await host.screenRecording.harmony.remove(device, descriptor.remotePath).catch((error) => {
+    await host.recorder.remove(device, descriptor.remotePath).catch((error) => {
       if (isCommandTimeoutError(error)) throw error;
     });
     let size: number | undefined;
     try {
-      const staged = await host.screenRecording.harmony.stageMedia(device, {
+      const staged = await host.recorder.stageMedia(device, {
         mediaUri,
         remotePath: descriptor.remotePath,
       });
       if (staged) {
-        size = await host.screenRecording.harmony.stagedFileSize(device, descriptor.remotePath);
+        size = await host.recorder.stagedFileSize(device, descriptor.remotePath);
       }
     } catch (error) {
       if (
@@ -466,14 +488,14 @@ async function cleanupLiveHarmonyDescriptor(
   device: DeviceInfo,
   descriptor: HarmonyRecordingDescriptor,
   stopRecorder: () => Promise<void> = async () => {
-    const stop = await host.screenRecording.harmony.stop(device);
+    const stop = await host.recorder.stop(device);
     assertHarmonyRecorderCommandSucceeded(stop, 'stop');
   },
 ): Promise<CleanupOutcome> {
   const failures = [
     await cleanupFailure(stopRecorder),
     await cleanupFailure(async () => {
-      if (!(await host.screenRecording.harmony.remove(device, descriptor.remotePath))) {
+      if (!(await host.recorder.remove(device, descriptor.remotePath))) {
         throw new Error('HarmonyOS recording staging artifact removal was not confirmed');
       }
     }),
@@ -499,8 +521,8 @@ async function removeHarmonyMedia(
   device: DeviceInfo,
   fileName: string,
 ): Promise<void> {
-  const mediaUri = await host.screenRecording.harmony.findMedia(device, fileName);
-  if (mediaUri && !(await host.screenRecording.harmony.removeMedia(device, mediaUri))) {
+  const mediaUri = await host.recorder.findMedia(device, fileName);
+  if (mediaUri && !(await host.recorder.removeMedia(device, mediaUri))) {
     throw new Error('HarmonyOS recording media removal was not confirmed');
   }
 }
