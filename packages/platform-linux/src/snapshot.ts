@@ -1,5 +1,5 @@
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { captureAccessibilityTree, type SnapshotSurface } from './atspi-bridge.ts';
+import type { LinuxToolProvider } from '@agent-device/contracts/linux-tool-provider';
 import type { SessionSurface } from '@agent-device/contracts/session';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -9,7 +9,7 @@ import { AppError } from '@agent-device/kernel/errors';
  * (used for in-app XCTest sessions) is treated as 'frontmost-app' on Linux.
  * `open` refuses 'menubar' on Linux, so a session never carries it here.
  */
-function resolveLinuxSurface(surface: SessionSurface | undefined): SnapshotSurface {
+function resolveLinuxSurface(surface: SessionSurface | undefined): 'desktop' | 'frontmost-app' {
   switch (surface) {
     case undefined:
     case 'desktop':
@@ -25,6 +25,7 @@ function resolveLinuxSurface(surface: SessionSurface | undefined): SnapshotSurfa
 }
 
 export async function snapshotLinux(
+  provider: LinuxToolProvider,
   surface: SessionSurface | undefined,
   signal?: AbortSignal,
 ): Promise<{
@@ -32,20 +33,21 @@ export async function snapshotLinux(
   truncated?: boolean;
 }> {
   const linuxSurface = resolveLinuxSurface(surface);
-  const result = await captureAccessibilityTree(linuxSurface, { signal });
+  const result = await provider.accessibility!.captureTree(linuxSurface, { signal });
 
   return {
-    nodes: result.nodes,
+    nodes: [...result.nodes],
     truncated: result.truncated,
   };
 }
 
 export async function readLinuxTextAtPoint(
+  provider: LinuxToolProvider,
   x: number,
   y: number,
   surface: SessionSurface | undefined,
 ): Promise<string> {
-  const { nodes } = await snapshotLinux(surface);
+  const { nodes } = await snapshotLinux(provider, surface);
   const matches = nodes
     .filter((node) => {
       const rect = node.rect;
