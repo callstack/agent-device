@@ -309,11 +309,13 @@ export function resolveDaemonTransportPreference(
 // `checked-rpc`: the daemon's HTTP server serves the checked RPC route (ADR 0006). Every daemon that
 // serves it also serves `script-artifacts`. `lease-admission`: request admission refuses an inactive or
 // unknown lease before dispatch with `dispatched: no`, so a client may skip its lease heartbeat.
+// `session-lease-id`: a request on a leased session must send that lease's id (ADR 0007).
 export const DAEMON_CAPABILITIES = [
   'quiesce',
   'script-artifacts',
   'checked-rpc',
   'lease-admission',
+  'session-lease-id',
 ] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
