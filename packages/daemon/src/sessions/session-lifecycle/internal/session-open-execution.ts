@@ -59,7 +59,7 @@ import {
   type ResolvedOpenRuntimeHintPlan,
 } from './session-open-prepare.ts';
 import { findSessionDeviceConflict } from '../../open-device-contention-wait.ts';
-import { resolvePublicSessionName } from '../../session-routing.ts';
+import { claimOwnerVisible, resolvePublicSessionName } from '../../session-routing.ts';
 import { applicationLifecycleExecutionFromRequest } from '../../application-lifecycle-execution.ts';
 import {
   abandonDeviceClaim,
@@ -368,7 +368,9 @@ export async function completeOpenCommand(params: {
     selection: preparedSelection,
     outcome,
     tookOverDeviceClaim,
-    hidePreviousClaimOwner: req.internal?.admittedLease?.backend === 'macos-app',
+    hidePreviousClaimOwner:
+      req.internal?.admittedLease?.backend === 'macos-app' ||
+      (tookOverDeviceClaim !== undefined && !claimOwnerVisible(req, sessionStore, tookOverDeviceClaim)),
     replacedRuntimeHintsWarning,
   });
   const nextRef = publishOpenSession({
