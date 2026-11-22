@@ -14,6 +14,7 @@ import {
 import type { DeviceLease, ProviderAppCatalog } from '@agent-device/contracts/device';
 import {
   assertRequestHoldsSessionLease,
+  compareRequestLeaseClaims,
   findMissingProxyLeaseFields,
   resolveLeaseRefusalScope,
   resolveLeaseScope,
@@ -21,12 +22,13 @@ import {
   withDisplacedLeaseClaims,
 } from '../core/lease-context.ts';
 import {
+  LEASE_REASONS,
   leaseScopeToHeartbeatRequest,
   remoteSessionRequiredError,
 } from '@agent-device/contracts/lease-scope';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import type { SessionState } from '../core/session-state.ts';
+import type { SessionRef, SessionState } from '../core/session-state.ts';
 import type { SessionStore } from '../core/session-store.ts';
 import { assertMacOsAppLeaseAdmitsRequest } from '../resources/macos-app-lease.ts';
 import { assertDaemonPolicyAdmitsLease } from '../core/daemon-policy.ts';
@@ -86,10 +88,12 @@ function missingIsolatedTenantError(): AppError {
 export function assertRequestTenantAdmission(
   unscopedReq: DaemonRequest,
   session?: SessionState,
+  leaseRegistry?: LeaseRegistry,
 ): void {
   const { meta, flags } = unscopedReq;
   const rawTenant = meta?.tenantId ?? flags?.tenant;
   const assertLease = () => {
+    assertNamedDifferentLeaseActive(unscopedReq, session, leaseRegistry);
     assertRequestHoldsSessionLease(unscopedReq, session);
   };
   if (
@@ -120,16 +124,61 @@ export function resolveRequestSessionName(params: {
   scopedReq: DaemonRequest;
   unscopedReq: DaemonRequest;
   sessionStore: SessionStore;
+  leaseRegistry: LeaseRegistry;
 }): string {
-  const { scopedReq, unscopedReq, sessionStore } = params;
+  const { scopedReq, unscopedReq, sessionStore, leaseRegistry } = params;
   const sessionName = withTenantAdmissionOnRoutingError(unscopedReq, () =>
     resolveEffectiveSessionName(scopedReq, sessionStore, {
       // Inventory must resolve an address even when the workspace owns several implicit sessions.
       attachesToSession: getSessionCommandKind(scopedReq.command) !== 'inventory',
     }),
   );
-  assertRequestTenantAdmission(unscopedReq, sessionStore.get(sessionName));
+  assertRequestTenantAdmission(unscopedReq, sessionStore.get(sessionName), leaseRegistry);
   return sessionName;
+}
+
+/**
+ * The session that a request acts through at its address. A request reaches a session that holds
+ * a lease only when it sends the id of that lease. A command that ignores the session lease gets
+ * no session there, so it stays detached from it.
+ */
+export function resolveRequestSessionRef(
+  req: DaemonRequest,
+  ref: SessionRef | undefined,
+  leaseRegistry: LeaseRegistry,
+): SessionRef | undefined {
+  if (ref?.session.lease && ignoresSessionLease(req.command)) return undefined;
+  assertNamedDifferentLeaseActive(req, ref?.session, leaseRegistry);
+  assertRequestHoldsSessionLease(req, ref?.session);
+  return ref;
+}
+
+export type ResolveRequestSessionRef = (
+  req: DaemonRequest,
+  ref: SessionRef | undefined,
+) => SessionRef | undefined;
+
+function assertNamedDifferentLeaseActive(
+  req: DaemonRequest,
+  session: SessionState | undefined,
+  leaseRegistry: LeaseRegistry | undefined,
+): void {
+  if (ignoresSessionLease(req.command) || !session?.lease || !leaseRegistry) return;
+  const { leaseId } = resolveLeaseScope(req);
+  if (leaseId && leaseId !== session.lease.leaseId && !leaseRegistry.inspectActiveLease(leaseId)) {
+    throw new AppError('UNAUTHORIZED', 'Lease is not active', {
+      reason: LEASE_REASONS.notFound.reason,
+    });
+  }
+}
+
+/** Whether a request may write to the journal of its address: only a session it acts through. */
+export function requestMayRecordSessionEvents(
+  req: DaemonRequest,
+  ref: SessionRef | undefined,
+): boolean {
+  if (!ref?.session.lease) return true;
+  return !ignoresSessionLease(req.command) && !compareRequestLeaseClaims(req, ref.session.lease);
 }
 
 export function assertRequestLeaseAdmission(
@@ -140,9 +189,12 @@ export function assertRequestLeaseAdmission(
     env: HostEnvironment['env'];
     providerAppCatalog?: ProviderAppCatalog;
     daemonPolicy?: DaemonPolicy;
+    /** Runs the same rules and changes no lease: no registry sweep and no renewal. */
+    inspectOnly?: boolean;
   }>,
 ): DeviceLease | undefined {
   // An admission-exempt command still acts on its session, so it must hold the session lease too.
+  assertNamedDifferentLeaseActive(req, session, leaseRegistry);
   assertRequestHoldsSessionLease(req, session);
   if (isExemptFromLeaseAdmission(req, leaseRegistry, session, options.daemonPolicy)) {
     return undefined;
@@ -152,7 +204,7 @@ export function assertRequestLeaseAdmission(
   if (!sessionLease) assertProxyOpenLeaseMetadata(req, requestLeaseScope);
   if (options.daemonPolicy?.requiredLeaseBackend) {
     const leased = Boolean(resolveSessionLeaseScope(req, session).leaseId);
-    const lease = leased ? admitLease(req, leaseRegistry, session, options.env) : undefined;
+    const lease = leased ? admitLease(req, leaseRegistry, session, options) : undefined;
     assertDaemonPolicyAdmitsLease(options.daemonPolicy, lease);
     return lease;
   }
@@ -164,7 +216,7 @@ export function assertRequestLeaseAdmission(
     return undefined;
   }
   if (runsWithoutLease(req, sessionLease, requestLeaseScope)) return undefined;
-  return admitLease(req, leaseRegistry, session, options.env);
+  return admitLease(req, leaseRegistry, session, options);
 }
 
 /**
@@ -191,23 +243,26 @@ function admitLease(
   req: DaemonRequest,
   leaseRegistry: LeaseRegistry,
   session: SessionState | undefined,
-  env: HostEnvironment['env'],
+  options: Readonly<{ env: HostEnvironment['env']; inspectOnly?: boolean }>,
 ): DeviceLease {
-  const named = resolveLeaseScope(req);
-  // A request that names another lease than its session's is a mismatch only while that lease is
-  // live. An ended one is the typed inactive refusal, so a client with a replaced lease reallocates.
-  if (named.leaseId && session?.lease && named.leaseId !== session.lease.leaseId) {
-    leaseRegistry.assertLeaseActive(named.leaseId);
-  }
-  const leaseScope = resolveSessionLeaseScope(req, session);
-  leaseRegistry.assertLeaseAdmission(leaseScopeToHeartbeatRequest(leaseScope));
+  const admission = leaseScopeToHeartbeatRequest(resolveSessionLeaseScope(req, session));
+  const lease = options.inspectOnly
+    ? leaseRegistry.inspectLeaseAdmission(admission)
+    : renewAdmittedLease(leaseRegistry, admission);
+  assertMacOsAppLeaseAdmitsRequest(lease, req, session, options.env);
+  if (isHumanControlMutation(req)) leaseRegistry.assertHumanControlAdmission(lease);
+  return lease;
+}
+
+function renewAdmittedLease(
+  leaseRegistry: LeaseRegistry,
+  admission: ReturnType<typeof leaseScopeToHeartbeatRequest>,
+): DeviceLease {
+  leaseRegistry.assertLeaseAdmission(admission);
   // Admission renews for the window the lease already carries, or the window this request named.
   // Naming a proxy-specific default here used to shorten every lease allocated above it — a client
   // that rented a device for longer than the default lost it on the next admitted command (#2946).
-  const lease = leaseRegistry.heartbeatLease(leaseScopeToHeartbeatRequest(leaseScope));
-  assertMacOsAppLeaseAdmitsRequest(lease, req, session, env);
-  if (isHumanControlMutation(req)) leaseRegistry.assertHumanControlAdmission(lease);
-  return lease;
+  return leaseRegistry.heartbeatLease(admission);
 }
 
 /**
