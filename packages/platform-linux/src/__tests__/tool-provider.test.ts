@@ -232,7 +232,7 @@ test('the desktop provider refuses to close an app when wmctrl is unavailable', 
 test('the screenshot provider translates capture to the tool the host reports', async () => {
   const stub = x11Stub(['scrot']);
 
-  await providerFor(stub).screenshot!.capture('/tmp/screen.png');
+  await providerFor(stub).screenshot.capture('/tmp/screen.png');
 
   assert.deepEqual(tuples(stub.commands), [['scrot', ['/tmp/screen.png']]]);
 });

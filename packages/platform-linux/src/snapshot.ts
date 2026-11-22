@@ -33,7 +33,7 @@ export async function snapshotLinux(
   truncated?: boolean;
 }> {
   const linuxSurface = resolveLinuxSurface(surface);
-  const result = await provider.accessibility!.captureTree(linuxSurface, { signal });
+  const result = await provider.accessibility.captureTree(linuxSurface, { signal });
 
   return {
     nodes: [...result.nodes],
