@@ -41,6 +41,7 @@ import {
 import { readVersion } from '@agent-device/host-kit/version';
 import { readHostCpuArch } from '@agent-device/host-kit/process';
 import { shouldStreamRequestProgress } from '@agent-device/daemon-contracts/request-progress-protocol';
+import type { DaemonCapability } from '@agent-device/daemon-contracts/daemon-resolution';
 import { statusCodeForNormalizedError } from '../http-errors.ts';
 import { tryHandleUploadHttpRoute } from '../upload-http.ts';
 import {
@@ -93,11 +94,12 @@ import {
 
 const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 /** What this daemon serves over HTTP beyond the base RPC contract, as `/health` advertises it. */
-const DAEMON_HTTP_CAPABILITIES = [
+const DAEMON_HTTP_CAPABILITIES: readonly DaemonCapability[] = [
   'script-artifacts',
   DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
   'lease-admission',
   'android-dp-coordinates',
+  'session-lease-id',
 ];
 
 export async function createDaemonHttpServer(options: {
