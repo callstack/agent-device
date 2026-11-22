@@ -314,12 +314,14 @@ export function resolveDaemonTransportPreference(
 // unknown lease before dispatch with `dispatched: no`, so a client may skip its lease heartbeat.
 // `android-dp-coordinates`: the daemon honors `meta.coordinateUnit: 'dp'` and labels each converted
 // response with `coordinates`.
+// `session-lease-id`: a request on a leased session must send that lease's id (ADR 0007).
 export const DAEMON_CAPABILITIES = [
   'quiesce',
   'script-artifacts',
   'checked-rpc',
   'lease-admission',
   'android-dp-coordinates',
+  'session-lease-id',
 ] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
