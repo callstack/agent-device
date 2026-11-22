@@ -216,7 +216,8 @@ async function settleRunnerAnsweredExchange(
   const runnerFatalReason = resolveRunnerFatalReason(data);
   if (runnerFatalReason) {
     session.lastHealthyMutation = undefined;
-    await invalidateFatalSession(runnerFatalReason);
+    const scrubText = session.endpoint.http?.diagnostics?.scrubText;
+    await invalidateFatalSession(scrubText?.(runnerFatalReason) ?? runnerFatalReason);
   } else if (canSkipRunnerReadinessPreflightAfterHealthyMutation(runnerCommand)) {
     session.lastHealthyMutation = {
       atMs: Date.now(),
@@ -422,7 +423,10 @@ async function drainCanceledRunnerCommand(params: {
       command: runnerCommand.command,
       commandId: runnerCommand.commandId,
       outcome,
-      lifecycleState,
+      lifecycleState:
+        lifecycleState === undefined
+          ? undefined
+          : (session.endpoint.http?.diagnostics?.scrubText(lifecycleState) ?? lifecycleState),
       polls,
     },
   });
@@ -520,14 +524,15 @@ function emitRunnerReadinessPreflightSkipped(
  */
 export async function parseRunnerResponse(
   response: Response,
-  session: Pick<RunnerSession, 'state'>,
+  session: Pick<RunnerSession, 'state'> & Partial<Pick<RunnerSession, 'endpoint'>>,
   /** The command's own log boundary. Absent means no log was configured, so nothing is read. */
   logAttempt?: RunnerLogAttempt,
 ): Promise<Record<string, unknown>> {
-  const payload = decodeRunnerResponseBody(await response.text());
+  const diagnostics = session.endpoint?.http?.diagnostics;
+  const payload = decodeRunnerResponseBody(await response.text(), diagnostics?.scrubText);
   if (!isRunnerResponseOk(payload)) {
     throw await enrichRunnerFailureFromLog({
-      error: buildRunnerResponseError(payload, logAttempt?.logPath),
+      error: buildRunnerResponseError(payload, logAttempt?.logPath, diagnostics),
       logSince: logAttempt,
     });
   }
