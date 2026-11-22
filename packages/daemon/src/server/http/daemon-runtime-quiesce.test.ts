@@ -237,6 +237,7 @@ test('an idle daemon accepts a quiesce, drains and releases its state directory'
     'checked-rpc',
     'lease-admission',
     'android-dp-coordinates',
+    'session-lease-id',
   ]);
 
   expect(await daemon.quiesce()).toEqual({ ok: true, data: { outcome: 'draining' } });
