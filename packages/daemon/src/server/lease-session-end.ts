@@ -61,6 +61,7 @@ export function createLeaseSessionEnd(params: {
                 teardownSession,
                 reason,
                 params.env,
+                true,
               );
             },
           ),

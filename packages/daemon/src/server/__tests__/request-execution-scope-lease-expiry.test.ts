@@ -25,6 +25,7 @@ import {
 } from '../request-execution-scope.ts';
 import { existingSessionExecutionLockKeys } from '../request-binding.ts';
 import { withRequestExecutionLockKeys } from '../request-execution-locks.ts';
+import { teardownSessionResources } from '../../sessions/session-teardown.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
   platformRequestScopeFixture,
@@ -46,7 +47,7 @@ function makeRequest(overrides: Partial<DaemonRequest>): DaemonRequest {
   };
 }
 
-test('expired leases remove owned sessions before the next command and free capacity', async () => {
+test('closing an expired lease removes its session and frees capacity', async () => {
   let now = 1_000;
   const sessionStore = makeSessionStore('agent-device-request-scope-');
   const leaseRegistry = new LeaseRegistry({
@@ -79,11 +80,12 @@ test('expired leases remove owned sessions before the next command and free capa
     trackClaimRecoveryDisposal: () => {},
     deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
     platformRequestScope: platformRequestScopeFixture(),
-    req: makeRequest({ command: 'snapshot' }),
+    req: makeRequest({ command: 'close', meta: { leaseId: lease.leaseId } }),
+    settleExpiredSession: async () => {},
     sessionStore,
     leaseRegistry,
   });
-  await scope.runLocked(async () => 'ran');
+  await expect(scope.runLocked(async () => 'ran')).resolves.toBe('ran');
 
   expect(sessionStore.get('default')).toBeUndefined();
   const nextLease = leaseRegistry.allocateLease({ tenantId: 'tenant-b', runId: 'run-2' });
@@ -138,15 +140,26 @@ test.each(['rebuild', 'retire'] as const)(
       trackClaimRecoveryDisposal: () => {},
       deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
       platformRequestScope: platformRequestScopeFixture(),
-      req: makeRequest({ session: address, flags: { session: address } }),
+      req: makeRequest({
+        command: 'close',
+        session: address,
+        flags: { session: address },
+        meta: { leaseId: lease.leaseId },
+      }),
       sessionStore: store,
       leaseRegistry: leases,
-      platformResourceCleanup: {
-        stopSnapshotHelper,
-        closeManagedBrowser: async () => {},
-        cleanupSessionlessExecutionHost: async () => {},
-        retainExecutionHostAfterClose: () => false,
-      },
+      settleExpiredSession: async (ref) =>
+        await teardownSessionResources({
+          appLog: 'run',
+          ref,
+          sessionStore: store,
+          platformCleanup: {
+            stopSnapshotHelper,
+            closeManagedBrowser: async () => {},
+            cleanupSessionlessExecutionHost: async () => {},
+            retainExecutionHostAfterClose: () => false,
+          },
+        }),
     });
     expect(scope.sessionName).toBe(address);
     const running = scope.runLocked(async () => 'ran');
@@ -222,12 +235,7 @@ async function sessionWhoseLeaseEnded(fate: 'expired' | 'released') {
       sessionStore,
       leaseRegistry,
       endSessionsForLease: async (leaseId) => await leaseEnd.end(leaseId, 'LEASE_RELEASED'),
-      platformResourceCleanup: {
-        stopSnapshotHelper: async () => {},
-        closeManagedBrowser: async () => {},
-        cleanupSessionlessExecutionHost: async () => {},
-        retainExecutionHostAfterClose: () => false,
-      },
+      settleExpiredSession: async () => {},
     });
   const run = async (command: string, task: () => Promise<unknown>) =>
     await (await scopeFor(command)).runLocked(task);
@@ -330,20 +338,18 @@ test('a close holding only its session lock finishes while another request holds
   await vi.waitFor(expectSessionEnded);
 });
 
-test('a refusal after an expired session was torn down claims no dispatch verdict', async () => {
-  const { scopeFor, expectSessionEnded } = await sessionWhoseLeaseEnded('expired');
-  // It names no lease, so it is refused only once the session and its lease are gone.
+test('a command missing its session lease refuses before tearing down the expired session', async () => {
+  const { scopeFor, sessionStore, session } = await sessionWhoseLeaseEnded('expired');
   const scope = await scopeFor('press', {
     tenantId: 'tenant-a',
     runId: 'run-1',
     sessionIsolation: 'tenant',
   });
 
-  const refusal = await scope.runLocked(async () => 'ran').catch((error: unknown) => error);
-
-  expectSessionEnded();
-  expect(refusal).toBeInstanceOf(Error);
-  expect(refusal).not.toHaveProperty('details.dispatched');
+  await expect(scope.runLocked(async () => 'ran')).rejects.toMatchObject({
+    details: { reason: 'LEASE_SESSION_MISMATCH', dispatched: 'no' },
+  });
+  expect(sessionStore.lookup(session.name)).toBeDefined();
 });
 
 // Each close holds its own session and the lease end needs both: neither may wait for it there.
