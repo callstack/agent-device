@@ -201,6 +201,8 @@ jobs:
           # Structured import-direction lint over the resolved graph. See
           # scripts/layering/check.ts.
           - name: Check import-direction DAG
+            env:
+              SESSION_STORE_READ_BASE: ${{ github.event.pull_request.base.sha }}
             uses: ./.github/actions/run-gate
             with: { gate: layering }
 
