@@ -45,7 +45,7 @@ export function createLeaseSessionEnd(params: {
   const pending = new Map<string, { reason: LeaseEndReason; nextRetryAt: number }>();
 
   const endLiveSessions = async (leaseId: string, reason: LeaseEndReason): Promise<void> => {
-    const refs = sessionStore.listRefs().filter((ref) => ref.session.lease?.leaseId === leaseId);
+    const refs = sessionStore.leasedSessionRefs(leaseId);
     await Promise.all(
       refs.map(
         async (ref) =>
@@ -54,9 +54,10 @@ export function createLeaseSessionEnd(params: {
             existingSessionExecutionLockKeys(ref.address, ref.session.device.id),
             async () => {
               if (closing) return;
-              if (sessionStore.resolveCurrent(ref)?.lease?.leaseId !== leaseId) return;
+              const current = sessionStore.currentRefForLease(ref, leaseId);
+              if (!current) return;
               await endLeasedSession(
-                sessionStore.refresh(ref),
+                current,
                 sessionStore,
                 teardownSession,
                 reason,
@@ -113,7 +114,7 @@ export function createLeaseSessionEnd(params: {
       if (
         !closing &&
         sessionStore.listRetainedExecutionHosts(leaseId).length === 0 &&
-        !sessionStore.listRefs().some((ref) => ref.session.lease?.leaseId === leaseId)
+        sessionStore.leasedSessionRefs(leaseId).length === 0
       ) {
         pending.delete(leaseId);
       } else if (!closing) {
