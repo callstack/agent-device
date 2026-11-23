@@ -352,12 +352,25 @@ export async function completeOpenCommand(params: {
     durationMs: timing.totalDurationMs,
     data: timing,
   });
+  const nextRef = publishOpenSession({
+    req,
+    sessionStore,
+    sessionName,
+    existingRef: openDispatchRef,
+    device,
+    surface,
+    appBundleId: sessionAppBundleId,
+    appName,
+    deviceClaim,
+    bootOwnership,
+    androidLaunchIdentity: params.androidLaunchIdentity,
+  });
   const openResult = buildOpenResult({
     sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
     sessionStateDir,
     runnerLogPath: resolveSessionRunnerLogPath(sessionStateDir),
     requestLogPath,
-    eventLogPath: sessionStore.resolveEventLogPath(sessionName),
+    eventLogPath: sessionStore.resolveEventLogPath(nextRef),
     appName,
     appBundleId: sessionAppBundleId,
     surface,
@@ -374,19 +387,6 @@ export async function completeOpenCommand(params: {
       req.internal?.admittedLease?.backend === 'macos-app' ||
       (tookOverDeviceClaim !== undefined && !claimOwnerVisible(req, sessionStore, tookOverDeviceClaim)),
     replacedRuntimeHintsWarning,
-  });
-  const nextRef = publishOpenSession({
-    req,
-    sessionStore,
-    sessionName,
-    existingRef: openDispatchRef,
-    device,
-    surface,
-    appBundleId: sessionAppBundleId,
-    appName,
-    deviceClaim,
-    bootOwnership,
-    androidLaunchIdentity: params.androidLaunchIdentity,
   });
   recordPublishedOpen({
     req,
