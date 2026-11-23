@@ -14,7 +14,6 @@ import {
 import type { DeviceLease, ProviderAppCatalog } from '@agent-device/contracts/device';
 import {
   assertRequestHoldsSessionLease,
-  compareRequestLeaseClaims,
   findMissingProxyLeaseFields,
   resolveLeaseRefusalScope,
   resolveLeaseScope,
@@ -170,15 +169,6 @@ function assertNamedDifferentLeaseActive(
       reason: LEASE_REASONS.notFound.reason,
     });
   }
-}
-
-/** Whether a request may write to the journal of its address: only a session it acts through. */
-export function requestMayRecordSessionEvents(
-  req: DaemonRequest,
-  ref: SessionRef | undefined,
-): boolean {
-  if (!ref?.session.lease) return true;
-  return !ignoresSessionLease(req.command) && !compareRequestLeaseClaims(req, ref.session.lease);
 }
 
 export function assertRequestLeaseAdmission(
