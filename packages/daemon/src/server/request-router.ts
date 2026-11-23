@@ -58,6 +58,7 @@ import {
 import {
   createRequestExecutionScope,
   finalizeRequestExecutionScope,
+  leaseRegistrySessionExecutionLock,
   type LockedRequestScope,
   prepareLockedRequestScope,
   type RequestExecutionScope,
@@ -128,10 +129,7 @@ import {
   isDaemonPolicyCapabilityDenied,
 } from '../core/daemon-policy.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
-
-// ---------------------------------------------------------------------------
-// Request handler API
-// ---------------------------------------------------------------------------
+import { withSessionScriptPublication } from './request-binding.ts';
 
 export type RequestRouterDeps = {
   /** The environment and working directory every request of this daemon runs with. */
@@ -213,6 +211,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     daemonPolicy,
   } = deps;
   const { sessionStore, leaseRegistry } = deps;
+  const withSessionExecutionLock = leaseRegistrySessionExecutionLock(leaseRegistry);
   const deviceShutdownDenied =
     daemonPolicy !== undefined && isDaemonPolicyCapabilityDenied(daemonPolicy, 'device-shutdown');
   const deviceInventoryGateways = daemonPolicy
@@ -426,21 +425,14 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     return inheritedProviderScope ? await scope.runAdmitted(run) : await scope.runLocked(run);
   }
 
-  async function executeLockedRequest(params: {
-    lockedScope: LockedRequestScope;
-    providerScope: RequestPlatformProviderScope;
-    allowReplayActions: boolean;
-  }): Promise<DaemonResponse> {
-    const { providerScope, allowReplayActions } = params;
+  async function executeLockedRequest(params: Parameters<typeof routeLockedRequest>[0]) {
     const { runInCoordinateUnit } = await import('./coordinate-unit.ts');
-    return await runInCoordinateUnit(
-      params.lockedScope,
-      async (lockedScope) =>
-        await discloseRequestDispatch(
-          lockedScope.req,
-          lockedScope.dispatchLedger,
-          async () => await routeLockedRequest({ lockedScope, providerScope, allowReplayActions }),
+    return await runInCoordinateUnit(params.lockedScope, (lockedScope) =>
+      withSessionScriptPublication(sessionStore, lockedScope, (req) =>
+        discloseRequestDispatch(req, lockedScope.dispatchLedger, () =>
+          routeLockedRequest({ ...params, lockedScope: { ...lockedScope, req } }),
         ),
+      ),
     );
   }
 
@@ -503,6 +495,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       perfCaptureAdmissionLedger,
       screenRecordingAdmissionLedger,
       hostDiagnostics,
+      withSessionExecutionLock,
       resolveSessionRef: lockedScope.resolveSessionRef,
       requestScope,
       retainDeviceExecutionLock: lockedScope.retainDeviceExecutionLock,
