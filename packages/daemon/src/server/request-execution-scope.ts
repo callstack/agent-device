@@ -32,7 +32,6 @@ import {
   assertProviderLeaseRequestNamesSession,
   assertRequestLeaseAdmissionPreflight,
   assertRequestTenantAdmission,
-  requestMayRecordSessionEvents,
   resolveRequestSessionName,
   resolveRequestSessionRef,
   type ResolveRequestSessionRef,
@@ -335,10 +334,10 @@ export async function createRequestExecutionScope(params: {
   let recordsRequestEvents = false;
   const recordStarted = (ts?: string): void => {
     if (recordsRequestEvents || !shouldRecordEventForRequest(scopedReq)) return;
-    if (!requestMayRecordSessionEvents(scopedReq, sessionStore.lookup(sessionName))) return;
-    recordsRequestEvents = true;
-    const started = buildRequestStartedEvent({ req: scopedReq });
-    sessionStore.recordEvent(sessionName, ts ? { ...started, ts } : started);
+    recordsRequestEvents = sessionStore.recordRequestEvent(scopedReq, sessionName, () => {
+      const started = buildRequestStartedEvent({ req: scopedReq });
+      return ts ? { ...started, ts } : started;
+    });
   };
   const recordFinished = (req: DaemonRequest, response: DaemonResponse): void => {
     const reason = response.ok ? undefined : response.error.details?.reason;
@@ -346,9 +345,7 @@ export async function createRequestExecutionScope(params: {
       recordStarted(new Date(startedAtMs).toISOString());
     }
     if (!recordsRequestEvents) return;
-    if (!requestMayRecordSessionEvents(req, sessionStore.lookup(sessionName))) return;
-    sessionStore.recordEvent(
-      sessionName,
+    sessionStore.recordRequestEvent(req, sessionName, () =>
       buildRequestFinishedEvent({
         req,
         response,
