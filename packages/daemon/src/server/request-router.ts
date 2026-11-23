@@ -1,4 +1,5 @@
-import type { LeaseEndReason, SessionTeardown } from '../sessions/lease-lifecycle.ts';
+import type { LeaseSessionEnd } from './lease-session-end.ts';
+import type { LeaseEndReason } from '../sessions/lease-lifecycle.ts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import {
   createOwnerScopedDeviceClaimReconciler,
@@ -170,7 +171,7 @@ export type RequestRouterDeps = {
   createCommandSurface: CreateDaemonCommandSurface;
   platformResourceCleanup: PlatformResourceCleanup;
   /** Ends the resources of a session whose lease expired, for a request that holds its locks. */
-  settleExpiredSession: SessionTeardown;
+  leaseSessionEnd?: Pick<LeaseSessionEnd, 'settlementFor' | 'closingAt'>;
   providerDeviceRuntimeScope?: <T>(task: () => Promise<T>) => Promise<T>;
   /** ADR 0029: the daemon policy every admitted request, including nested steps, obeys. */
   daemonPolicy?: DaemonPolicy;
@@ -202,7 +203,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     androidObservation,
     createCommandSurface,
     platformResourceCleanup,
-    settleExpiredSession,
+    leaseSessionEnd,
     providerDeviceRuntimeScope,
     trackDownloadableArtifact,
     daemonPolicy,
@@ -230,12 +231,10 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       claimRecoveryGateway,
       trackClaimRecoveryDisposal,
       platformRequestScope,
-      platformResourceCleanup,
       providerAppCatalog,
       pluginInventory,
       daemonPolicy,
-      endSessionsForLease,
-      settleExpiredSession,
+      leaseSessionEnd,
     });
   }
 
