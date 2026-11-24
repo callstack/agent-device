@@ -3,7 +3,6 @@ import type { ExecOptions, ExecResult } from './exec.ts';
 import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
 import type {
   GracefulStopSignal,
-  HostEnvironmentSource,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
   HostProcessInfo,
@@ -14,9 +13,7 @@ import type {
   ProcessStopTarget,
   WindowsProcessRow,
 } from './host-process-types.ts';
-import { sleep } from './retry.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
-import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
 export type {
   GracefulStopSignal,
@@ -63,11 +60,6 @@ const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
 const WINDOWS_PROCESS_TOOL = 'powershell.exe';
 const LINUX_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
-
-/** Copies `source` (an entry point passes `process`) so later changes never reach the capture. */
-export function captureHostEnvironment(source: HostEnvironmentSource): HostEnvironment {
-  return { env: { ...source.env }, cwd: source.cwd() };
-}
 
 export function writeHostStderr(value: string): void {
   process.stderr.write(value);
@@ -691,7 +683,7 @@ export async function waitForProcessExit(pid: number, timeoutMs: number): Promis
   if (!isProcessAlive(pid)) return true;
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    await sleep(50);
+    await (await import('./retry.ts')).sleep(50);
     if (!isProcessAlive(pid)) return true;
   }
   return !isProcessAlive(pid);
@@ -910,7 +902,9 @@ async function waitForStopPidRelease(pid: number, timeoutMs: number): Promise<bo
   for (;;) {
     if (!isStopPidLive(pid)) return true;
     if (Date.now() >= deadline) return false;
-    await sleep(Math.min(STOP_LIVENESS_POLL_MS, Math.max(0, deadline - Date.now())));
+    await (
+      await import('./retry.ts')
+    ).sleep(Math.min(STOP_LIVENESS_POLL_MS, Math.max(0, deadline - Date.now())));
   }
 }
 
