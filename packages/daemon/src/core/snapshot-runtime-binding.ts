@@ -126,6 +126,8 @@ export type AdmittedSnapshotCapture =
  * side-effect-free facts inspection, refusal before any binding, then exactly one bind on
  * the admitted device. `snapshot`/`diff` supply the four-way custom-actions plan and the
  * selector family the active-app plan; a new consumer supplies a plan and a command name.
+ * The session is named, not carried: this path binds a device, and the name is all its refusal
+ * wording needs.
  */
 export async function admitAndBindSnapshotCapture(
   params: Readonly<{
