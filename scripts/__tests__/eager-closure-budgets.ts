@@ -181,20 +181,6 @@ export const APPROVED_CLOSURE_ADDITIONS: readonly Readonly<{
       'The lock-screen command facet. The system family keeps one module per command (command-output-schemas-system.test.ts), so a new command is a new module in every entry that composes the family. Measured: +1 module and +15 top-level statements for the client, CLI and command-surface entries.',
     owner: 'pending maintainer approval',
   },
-  {
-    module: 'packages/host-kit/src/internal/exec-redact.ts',
-    issue: '#5042',
-    reason:
-      'The argv redaction and stream-scrubbing owner, split out of exec.ts so the spawn adapter fits the 1000-line cap again (#5042 review CI). exec.ts keeps every call site and its import surface; the module is pure and adds no edge exec.ts did not have. Measured: +1 module per closure that reaches exec.ts.',
-    owner: 'thymikee',
-  },
-  {
-    module: 'packages/host-kit/src/internal/exec-which.ts',
-    issue: '#5042',
-    reason:
-      'The executable-resolution owner (which/lookup/override paths), split out of exec.ts in the same pass; sync call sites keep it eager by necessity, and it is pure over fs/path. Measured: +1 module per closure that reaches exec.ts.',
-    owner: 'thymikee',
-  },
 ]);
 
 /** The category is a function of the path, never a hand-written column. */
