@@ -20,6 +20,7 @@ type CliDaemonTransportSetup = {
   replayTestReporterRuntime?: ReplayTestReporterRuntime;
   commandProgress: CommandProgressState;
   transport: CliDaemonTransport;
+  cloudGeneration?: string;
 };
 
 /**
@@ -30,11 +31,11 @@ export function createCliDaemonTransport(
   options: CliDaemonTransportSetup,
 ): AgentDeviceDaemonTransport {
   const send = createCliProgressTransport(options);
-  if (!options.flags.remoteConfig) return send;
+  if (!options.flags.remoteConfig || options.command === 'connect' || options.command === 'disconnect') return send;
   return async (req, context) => {
     const response = await send(req, context);
     const { forgetEndedConnectionLease } = await import('./connection/ended-lease.ts');
-    forgetEndedConnectionLease(options.flags, response, options.host);
+    await forgetEndedConnectionLease(options.flags, response, options.host, options.cloudGeneration);
     return response;
   };
 }
