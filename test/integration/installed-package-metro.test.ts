@@ -108,7 +108,7 @@ async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<v
   const source = path.join(consumerRoot, 'plugin-contract-smoke.ts');
   fs.writeFileSync(
     source,
-    `import { createAgentDeviceClient, ensureDaemon, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
+    `import { createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
 import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
 import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selectors';
@@ -116,7 +116,7 @@ import type { AgentDevicePlugin, MacOsPlatformLeafContribution, PlatformBackgrou
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
-void [plugins, createAgentDeviceClient, ensureDaemon, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
+void [plugins, createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };
 `,
@@ -385,7 +385,8 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         try { await import('agent-device/' + entry); return false; }
         catch (error) { return error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'; }
       }));
-      console.log(JSON.stringify({ exports, denied }));
+      const { formatPinnedRef } = await import('agent-device');
+      console.log(JSON.stringify({ exports, denied, pinnedRef: formatPinnedRef('@e4', 7) }));
     `,
     );
     assert.deepEqual(imports.exports, [
@@ -393,6 +394,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         'AppError',
         'createAgentDeviceClient',
         'ensureDaemon',
+        'formatPinnedRef',
         'isAgentDeviceError',
         'normalizeAgentDeviceError',
       ],
@@ -401,6 +403,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
       [],
     ]);
     assert.ok(imports.denied.every(Boolean));
+    assert.equal(imports.pinnedRef, '@e4-s7');
     const cliStdout = await execFileText(
       process.execPath,
       [
