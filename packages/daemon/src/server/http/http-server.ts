@@ -59,8 +59,7 @@ import { tryHandleRequestDiagnosticsHttpRoute } from '../request-diagnostics-htt
 import { tryHandleHostAdminHttpRoute } from '../host-lease-http.ts';
 import type { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
-  authorizeAuxiliaryHttpRequest,
-  authorizeDiagnosticsHttpRequest,
+  createAuxiliaryHttpAuthorizer,
   enforceDaemonToken,
   loadHttpAuthHook,
   restrictRemoteHttpRequest,
@@ -94,6 +93,7 @@ import {
   sendCheckedRpcProtocolRefusal,
   withUnregisteredTrackingId,
 } from './http-checked-rpc.ts';
+import type { HostedAuxiliaryAdmission } from '../hosted-attachment-admission.ts';
 
 const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 /** What this daemon serves over HTTP beyond the base RPC contract, as `/health` advertises it. */
@@ -108,6 +108,8 @@ const DAEMON_HTTP_CAPABILITIES: readonly DaemonCapability[] = [
 export async function createDaemonHttpServer(options: {
   handleRequest: DaemonInvokeFn;
   leaseRegistry?: LeaseRegistry;
+  hostAdminEnabled?: boolean;
+  admitAuxiliary?: HostedAuxiliaryAdmission;
   startupRecovered?: Promise<void>;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   endSessionsForLease?: (leaseId: string) => Promise<void>;
@@ -148,6 +150,11 @@ export async function createDaemonHttpServer(options: {
   );
   const environment = options.env;
   const authHook = await loadHttpAuthHook(environment, options.cwd);
+  const authorizeAuxiliary = createAuxiliaryHttpAuthorizer({
+    authHook,
+    expectedToken: options.token,
+    admitAttachment: options.admitAuxiliary,
+  });
   const {
     handleRequest,
     token,
@@ -179,6 +186,7 @@ export async function createDaemonHttpServer(options: {
     }
 
     if (
+      options.hostAdminEnabled !== false &&
       token &&
       options.leaseRegistry &&
       tryHandleHostAdminHttpRoute({
@@ -200,16 +208,7 @@ export async function createDaemonHttpServer(options: {
         res,
         token: resolveToken({}, req.headers),
         origin: publicOrigin ?? ingressUrl.origin,
-        authorize: async (request) =>
-          await authorizeAuxiliaryHttpRequest({
-            req: request.req,
-            res: request.res,
-            authHook,
-            expectedToken: token,
-            daemonRequest: request.daemonRequest,
-            signal: request.signal,
-            commit: request.commit,
-          }),
+        authorize: authorizeAuxiliary,
       })
     ) {
       return;
@@ -221,14 +220,7 @@ export async function createDaemonHttpServer(options: {
         res,
         retainArtifacts,
         hostEnv: environment,
-        authorize: async (request) =>
-          await authorizeAuxiliaryHttpRequest({
-            req: request.req,
-            res: request.res,
-            authHook,
-            expectedToken: token,
-            daemonRequest: request.daemonRequest,
-          }),
+        authorize: authorizeAuxiliary,
       })
     ) {
       return;
@@ -240,13 +232,7 @@ export async function createDaemonHttpServer(options: {
         req,
         res,
         resolveRecordPath: resolveRequestDiagnosticsPath,
-        authorize: async (request) =>
-          await authorizeDiagnosticsHttpRequest({
-            ...request,
-            authHook,
-            expectedToken: token,
-            leaseRegistry: options.leaseRegistry,
-          }),
+        authorize: async (request) => await authorizeAuxiliary(request, options.leaseRegistry),
       })
     ) {
       return;
