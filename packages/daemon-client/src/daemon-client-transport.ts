@@ -454,13 +454,8 @@ async function recoverFromTimeout(
 }
 
 /**
- * One of the transport's own failures, with whether it happened after the request left this
- * process (the daemon may have run it). A lost connection or a timeout records
- * `daemonRequestSent`; a reply that could not be read or parsed was always sent.
- *
- * A `daemon-connect-denied` is usually a pre-send finding and is left alone. Only the one a timeout
- * produced carries `daemonRequestSent`, and that one has to reach the disclosure seam too: the request
- * was written before the host refused the probe, so the caller must still be told it may have run.
+ * An unreadable or invalid reply was sent. Connection failures use `daemonRequestSent`.
+ * A timeout can leave the request sent even when the later reachability probe is denied.
  */
 function classifyTransportFailure(
   error: unknown,
