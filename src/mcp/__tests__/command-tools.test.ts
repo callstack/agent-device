@@ -735,7 +735,7 @@ test('MCP preserves pins for Android observations and merges refs from iOS obser
   await executor.execute('press', { session: 'android-demo', ref: '@e2' });
   assert.deepEqual(calls[2], {
     name: 'press',
-    input: { session: 'android-demo', ref: '@e2~s9' },
+    input: { session: 'android-demo', ref: '@e2-s9' },
   });
 
   const iosObservation = await executor.execute('snapshot', {
@@ -747,7 +747,7 @@ test('MCP preserves pins for Android observations and merges refs from iOS obser
   await executor.execute('press', { session: 'ios-demo', ref: '@e2' });
   assert.deepEqual(calls[4], {
     name: 'press',
-    input: { session: 'ios-demo', ref: '@e2~s9' },
+    input: { session: 'ios-demo', ref: '@e2-s9' },
   });
 });
 
