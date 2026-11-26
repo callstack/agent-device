@@ -11,7 +11,7 @@ export type RecordingAppIdentity = {
 export type RecordingStartCommandResult = {
   recording: 'started';
   outPath: string;
-  sessionStateDir: string;
+  sessionStateDir?: string;
   recordingBackend?: string;
   /**
    * Why the runner recorded a physical iOS device instead of its USB screen capture, which ended
