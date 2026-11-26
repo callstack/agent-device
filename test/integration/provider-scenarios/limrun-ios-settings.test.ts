@@ -58,7 +58,7 @@ test('Limrun iOS refuses an explicit notifications permission before calling sim
   const { binding, dispose } = await bindLimrunDeployment(
     'ios',
     new AbortController().signal,
-    createLimrunRuntimeDependencies({ env: {}, cwd: process.cwd() }).ios,
+    (await limrunRuntimeDependencies({ env: {}, cwd: process.cwd() })).ios,
   );
   try {
     await expect(
