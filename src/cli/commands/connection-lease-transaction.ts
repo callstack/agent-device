@@ -21,6 +21,7 @@ import { connectionProviderCapabilities } from '../connection/provider-policy.ts
 import {
   connectionLeasePolicyForState,
   type ConnectionLeasePolicy,
+  type HostedConnectionLease,
 } from './connection-lease-policy.ts';
 import { bindLeaseNamedDevice, CONNECTION_SCOPE_REASONS } from './proxy-lease-device.ts';
 import {
@@ -127,6 +128,7 @@ export async function acquireConnectionLease(options: {
   positionals?: string[];
   leaseLedger: LeaseLedger;
   env: NodeJS.ProcessEnv;
+  hostedLease?: HostedConnectionLease;
   reusedLeaseCheck?: ReusedLeaseCheck;
   savedState?: RemoteConnectionState;
   /** Whether the command prepares a runtime under the lease; unknown counts as yes. */
@@ -137,7 +139,7 @@ export async function acquireConnectionLease(options: {
   /** Set when the command's admission, not a heartbeat, checks this reused lease. */
   admissionCheckedLease?: AdmissionCheckedLease;
 }> {
-  const { command, client, state, nextFlags, leaseLedger } = options;
+  const { command, client, state, nextFlags, leaseLedger, hostedLease } = options;
   const deferredAppSelection = connectionProviderCapabilities(
     state.leaseProvider,
     options.env,
@@ -145,7 +147,10 @@ export async function acquireConnectionLease(options: {
   const initialApp =
     deferredAppSelection && command === PUBLIC_COMMANDS.open ? options.positionals?.[0] : undefined;
   if (deferredAppSelection) delete nextFlags.providerApp;
-  const leasePolicy = connectionLeasePolicyForState(state, options.env);
+  const policy = connectionLeasePolicyForState(state, options.env);
+  const leasePolicy = hostedLease
+    ? { ...policy, newLeaseId: () => hostedLease.id, replaceSettled: hostedLease.replaceSettled }
+    : policy;
   let nextState = state;
   let changed = false;
   let admissionCheckedLease: AdmissionCheckedLease | undefined;
@@ -440,7 +445,7 @@ async function allocateOrReuseLease(
   // The spec rides only a by-spec allocate, so it is added below rather than taken from the flags.
   const providerFlags = readLeaseAllocateProviderFlags(flags);
   for (const key of LEASE_DEVICE_SPEC_KEYS) delete providerFlags[key];
-  const lease = await client.leases.allocate({
+  const allocation = {
     tenant: state.tenant,
     runId: state.runId,
     leaseId: policy.newLeaseId?.(),
@@ -453,7 +458,8 @@ async function allocateOrReuseLease(
     target: state.target ?? flags.target,
     ...(allocateBySpec ? requireLeaseDeviceSpec(flags).spec : {}),
     providerApp: initialApp ?? flags.providerApp,
-  });
+  };
+  const lease = await allocateConnectionLease(client, allocation, policy.replaceSettled);
   if (lease.created !== false) {
     leaseLedger.track({
       leaseId: lease.leaseId,
@@ -462,6 +468,27 @@ async function allocateOrReuseLease(
     });
   }
   return { lease, acquired: true };
+}
+
+async function allocateConnectionLease(
+  client: AgentDeviceClient,
+  input: Parameters<AgentDeviceClient['leases']['allocate']>[0],
+  replaceSettled?: HostedConnectionLease['replaceSettled'],
+): Promise<Lease> {
+  try {
+    return await client.leases.allocate(input);
+  } catch (error) {
+    const details = asAppError(error, 'COMMAND_FAILED').details;
+    if (
+      !replaceSettled ||
+      !input.leaseId ||
+      details?.reason !== LEASE_REASONS.idInUse.reason ||
+      details.settled !== true
+    ) {
+      throw error;
+    }
+    return await client.leases.allocate({ ...input, leaseId: await replaceSettled(input.leaseId) });
+  }
 }
 
 /**
