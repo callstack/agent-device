@@ -8,7 +8,7 @@ import type {
   LimrunHostAdapter,
 } from './runtime-dependencies.ts';
 import type { LimrunInstanceOwnership } from './instance-access.ts';
-import { createLimrunAndroidInteractor, type LimrunAndroidSession } from './android.ts';
+import { createLimrunAndroidInteractor, readLimrunAndroidLogs, type LimrunAndroidSession } from './android.ts';
 import {
   createLimrunIosInteractor,
   installLimrunIosRemoteApp,
@@ -132,7 +132,8 @@ function createAndroidDeviceSession(session: LimrunAndroidSession): LimrunAndroi
     },
     getKeyboardState: async () => await session.dependencies.android.getKeyboardState(adb),
     dismissKeyboard: async () => await session.dependencies.android.dismissKeyboard(adb),
-    readLogs: async (lineLimit) => await session.dependencies.android.readLogs(adb, lineLimit),
+    readLogs: async (lineLimit) =>
+      await readLimrunAndroidLogs(session.dependencies, session.token, adb, lineLimit),
     ...createRecordingOperations(session),
     installRemoteApp: async (url) => {
       await session.client.sendAsset(url);
@@ -176,9 +177,10 @@ function createRecordingOperations(session: {
   readonly client: LimrunRecordingClient;
   readonly token: string;
   readonly ownership: LimrunInstanceOwnership;
+  readonly apiUrl: string;
   readonly dependencies: { readonly host: Pick<LimrunHostAdapter, 'downloadFile'> };
 }) {
-  const { client, token } = session;
+  const { apiUrl, client, token } = session;
   const host = session.dependencies.host;
   // The instance owner is someone else, so the finished MP4 outlives this session for them to list.
   const persist = session.ownership === 'attached' ? ATTACHED_RECORDING_PERSIST : undefined;
@@ -193,7 +195,7 @@ function createRecordingOperations(session: {
     downloadRecording: async (input: { downloadUrl: string; outPath: string }) => {
       await host.downloadFile({
         url: input.downloadUrl,
-        headers: { Authorization: `Bearer ${token}` },
+        instance: { apiUrl, token },
         destinationPath: input.outPath,
         timeoutMs: LIMRUN_RECORDING_DOWNLOAD_TIMEOUT_MS,
       });
