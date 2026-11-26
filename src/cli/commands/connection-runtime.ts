@@ -19,7 +19,12 @@ import {
   connectionProviderCapabilities,
   providerRouteForConnection,
 } from '../connection/provider-policy.ts';
-import { withCloudConnectionOwner } from '../connection/cloud-connection-record.ts';
+import {
+  CLOUD_CONNECTION_REASONS,
+  cloudConnectionUnavailable,
+  readCloudConnection,
+  withCloudConnectionOwner,
+} from '../connection/cloud-connection-record.ts';
 import {
   acquireConnectionLease,
   createLeaseLedger,
@@ -89,6 +94,7 @@ export async function materializeRemoteConnectionForCommand(options: {
   forceRuntimePrepare?: boolean;
   reusedLeaseCheck?: ReusedLeaseCheck;
   cloudGeneration?: string;
+  hostedLease?: import('./connection-lease-policy.ts').HostedConnectionLease;
 }): Promise<{
   flags: CliFlags;
   runtime?: SessionRuntimeHints;
@@ -98,8 +104,9 @@ export async function materializeRemoteConnectionForCommand(options: {
   admissionCheckedLease?: AdmissionCheckedLease;
 }> {
   const { command, flags, client, host } = options;
-  const { stateDir, state, existing } = options.selection;
-  const nextFlags = { ...flags, session: state.session };
+  const { stateDir, state: savedState, existing } = options.selection;
+  const nextFlags = { ...flags, session: savedState.session };
+  const state = reconcileHostedLease(savedState, nextFlags, options.hostedLease?.id);
   let nextRuntime = selectCompatibleRuntime(state.runtime, nextFlags.platform) ?? options.runtime;
   let nextState = state;
   let changed = !existing;
@@ -122,6 +129,7 @@ export async function materializeRemoteConnectionForCommand(options: {
       preparesRuntime: (leaseFlags) =>
         willPrepareRuntime({ ...options, flags: leaseFlags, runtime: nextRuntime }),
       env: host.env,
+      hostedLease: options.hostedLease,
     });
     nextState = acquired.state;
     changed = changed || acquired.changed;
@@ -147,6 +155,7 @@ export async function materializeRemoteConnectionForCommand(options: {
       state: nextState,
       leaseLedger,
       cloudGeneration: options.cloudGeneration,
+      hosted: options.hostedLease !== undefined,
       preparedMetroCleanupOnFailure: runtimePreparation.preparedMetroCleanupOnFailure,
       metroCleanupToStop: runtimePreparation.metroCleanupToStop,
     });
@@ -170,12 +179,27 @@ export async function materializeRemoteConnectionForCommand(options: {
   };
 }
 
+function reconcileHostedLease(
+  state: RemoteConnectionState,
+  flags: CliFlags,
+  hostedLeaseId: string | undefined,
+): RemoteConnectionState {
+  if (hostedLeaseId === undefined) return state;
+  flags.leaseId = state.leaseId === hostedLeaseId ? hostedLeaseId : undefined;
+  return {
+    ...state,
+    leaseId: flags.leaseId,
+    endedLeaseId: state.endedLeaseId === hostedLeaseId ? hostedLeaseId : undefined,
+  };
+}
+
 async function persistMaterializedConnection(options: {
   changed: boolean;
   stateDir: string;
   state: RemoteConnectionState;
   leaseLedger: LeaseLedger;
   cloudGeneration?: string;
+  hosted: boolean;
   preparedMetroCleanupOnFailure?: RemoteConnectionState['metro'];
   metroCleanupToStop?: RemoteConnectionState['metro'];
 }): Promise<void> {
@@ -184,16 +208,21 @@ async function persistMaterializedConnection(options: {
       // The session record is the durable commit point: the moment it lands, it names the lease and
       // the ledger stops owning it. The active-pointer update that follows is a convenience reader
       // for the default session; its failure leaves the named lease owned by the record, not by us.
-      await withCloudConnectionOwner(
-        { stateDir: options.stateDir, session: options.state.session },
-        options.cloudGeneration,
-        () =>
-          writeRemoteConnectionState({
-            stateDir: options.stateDir,
-            state: options.state,
-            onSessionRecordCommitted: () => options.leaseLedger.transfer(options.state.leaseId),
-          }),
-      );
+      const location = { stateDir: options.stateDir, session: options.state.session };
+      await withCloudConnectionOwner(location, options.cloudGeneration, () => {
+        if (
+          options.hosted &&
+          options.state.leaseId &&
+          readCloudConnection(location)?.hostedLeaseId !== options.state.leaseId
+        ) {
+          throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+        }
+        writeRemoteConnectionState({
+          stateDir: options.stateDir,
+          state: options.state,
+          onSessionRecordCommitted: () => options.leaseLedger.transfer(options.state.leaseId),
+        });
+      });
     } catch (error) {
       // The caller's rollback ends any lease the record never came to name.
       await stopMetroCleanup(options.preparedMetroCleanupOnFailure);
