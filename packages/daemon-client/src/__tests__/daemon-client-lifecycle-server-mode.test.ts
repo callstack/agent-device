@@ -24,7 +24,7 @@ import {
   resolveLocalDaemonSettings,
   type DaemonClientSettings,
 } from '../daemon-client-lifecycle.ts';
-import { ensureDaemon, sendToDaemon } from '../index.ts';
+import { createEnsuredDaemonTransport, ensureDaemon } from '../index.ts';
 import { startLocalDaemon } from '../daemon-client-startup.ts';
 import { currentDaemonCodeSignature } from './code-signature-fixture.ts';
 import {
@@ -39,6 +39,7 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 
 const spawn = vi.mocked(runCmdDetachedMonitored);
+const sendThroughEnsuringTransport = createEnsuredDaemonTransport();
 
 afterEach(async () => {
   spawn.mockReset();
@@ -224,7 +225,7 @@ test('the refusal names both override sources, because either one alone keeps th
 
 test('the request route refuses a launch its own transport cannot answer', async () => {
   const stateDir = mkdtempForTestSync('agent-device-server-mode-request-');
-  const refusal = await sendToDaemon({
+  const refusal = await sendThroughEnsuringTransport({
     session: 'default',
     command: 'devices',
     positionals: [],
@@ -253,7 +254,7 @@ test('a daemon this client can reach is reused, whatever server mode this client
   });
 
   try {
-    const response = await sendToDaemon({
+    const response = await sendThroughEnsuringTransport({
       session: 'default',
       command: 'devices',
       positionals: [],
@@ -278,9 +279,9 @@ test('a daemon this client can reach is reused, whatever server mode this client
 
 test.for([
   {
-    name: 'managed request',
+    name: 'ensuring request',
     address: async (stateDir: string) =>
-      await sendToDaemon({
+      await sendThroughEnsuringTransport({
         session: 'default',
         command: 'devices',
         positionals: [],
