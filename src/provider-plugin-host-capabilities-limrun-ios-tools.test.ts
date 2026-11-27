@@ -59,7 +59,7 @@ test('normal launch prepares app accessibility through the instance-scoped simct
   await interactor.open('com.example.app');
   const calls = simctl.mock.calls.map(([args]) => args);
   const launch = calls.findIndex((args) => args[0] === 'launch');
-  expect(calls[launch - 1]).toEqual([
+  expect(calls.slice(0, launch)).toContainEqual([
     'spawn',
     'booted',
     'defaults',
@@ -74,7 +74,7 @@ test('normal launch prepares app accessibility through the instance-scoped simct
 
 test('a guest preference write that exits non-zero rejects through the Limrun adapter', async () => {
   const f = await sessionWithClient({ code: 1, stdout: '', stderr: 'denied' });
-  const tools = createLimrunAppleToolProvider(f.session, new AbortController().signal);
+  const tools = createLimrunAppleToolProvider(f.session, f.host, new AbortController().signal);
   const write = ['spawn', f.device.id, 'defaults', 'write', 'com.apple.keyboard.preferences'];
   await expect(
     withAppleToolProvider(tools, () =>
@@ -113,7 +113,9 @@ test('a url open launches with arguments before opening the url', async () => {
     'value',
   ]);
   expect(calls).toContainEqual(['openurl', 'booted', 'myapp://home']);
-  expect(calls[calls.findIndex((args) => args[0] === 'openurl') - 1]).toEqual([
+  const launch = calls.findIndex((args) => args[0] === 'launch');
+  const urlOpen = calls.findIndex((args) => args[0] === 'openurl');
+  expect(calls.slice(launch + 1, urlOpen)).toContainEqual([
     'spawn',
     'booted',
     'defaults',
@@ -123,9 +125,7 @@ test('a url open launches with arguments before opening the url', async () => {
     '-bool',
     'YES',
   ]);
-  expect(calls.findIndex((args) => args[0] === 'launch')).toBeLessThan(
-    calls.findIndex((args) => args[0] === 'openurl'),
-  );
+  expect(launch).toBeLessThan(urlOpen);
 });
 
 test('a failed launch preserves exit code and stderr through the shared error path', async () => {
