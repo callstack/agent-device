@@ -396,29 +396,18 @@ export function collectKeyboardChromeRefs(nodes: SnapshotNode[]): ReadonlySet<st
 export function withoutKeyboardChrome(nodes: SnapshotNode[]): SnapshotNode[] {
   const { strippedIndexes } = collectKeyboardChrome(nodes);
   if (strippedIndexes.size === 0) return nodes;
-  const strippedAncestorCounts = new Map<number, number>();
-  const nearestKeptIndexes = new Map<number, number | undefined>();
+  // Per node: its nearest kept node (itself when kept) and how many removed nodes sit at or above it.
+  const ancestry = new Map<number, { keptIndex: number | undefined; removed: number }>();
   const kept: SnapshotNode[] = [];
   for (const node of nodes) {
-    const { parentIndex } = node;
-    const parentStripped = parentIndex !== undefined && strippedIndexes.has(parentIndex);
-    const strippedAncestors =
-      parentIndex === undefined
-        ? 0
-        : (strippedAncestorCounts.get(parentIndex) ?? 0) + (parentStripped ? 1 : 0);
-    const keptParentIndex =
-      parentIndex === undefined || !parentStripped
-        ? parentIndex
-        : nearestKeptIndexes.get(parentIndex);
-    strippedAncestorCounts.set(node.index, strippedAncestors);
-    nearestKeptIndexes.set(
-      node.index,
-      strippedIndexes.has(node.index) ? keptParentIndex : node.index,
-    );
-    if (strippedIndexes.has(node.index)) continue;
-    kept.push(
-      strippedAncestors === 0 ? node : reparentNode(node, keptParentIndex, strippedAncestors),
-    );
+    const parent = node.parentIndex === undefined ? undefined : ancestry.get(node.parentIndex);
+    const removedAbove = parent?.removed ?? 0;
+    if (strippedIndexes.has(node.index)) {
+      ancestry.set(node.index, { keptIndex: parent?.keptIndex, removed: removedAbove + 1 });
+      continue;
+    }
+    ancestry.set(node.index, { keptIndex: node.index, removed: removedAbove });
+    kept.push(removedAbove === 0 ? node : reparentNode(node, parent?.keptIndex, removedAbove));
   }
   return kept;
 }
