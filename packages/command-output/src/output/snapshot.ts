@@ -312,7 +312,7 @@ function keyboardCollapseNotice(data: Record<string, unknown>, collapsedCount: n
     : '';
   const noun = collapsedCount === 1 ? 'node' : 'nodes';
   return [
-    `Collapsed ${collapsedCount} iOS keyboard ${noun} into the [keyboard] line${covers}; keyboard enter sends Return. Use --raw or --json for every key.`,
+    `Collapsed ${collapsedCount} iOS keyboard ${noun}${covers}; keyboard enter sends Return. Use --raw or --json for every key.`,
   ];
 }
 

@@ -29,7 +29,7 @@ test('formatSnapshotText collapses the iOS keyboard into its [keyboard] line', (
   assert.equal(text.match(/^ *@e\d+ \[keyboard\]$/gm)?.length, 1);
   assert.match(
     text,
-    /^Collapsed \d+ iOS keyboard nodes into the \[keyboard\] line \(keyboard covers y 546-874\); keyboard enter sends Return\. Use --raw or --json for every key\.$/m,
+    /^Collapsed 49 iOS keyboard nodes \(keyboard covers y 546-874\); keyboard enter sends Return\. Use --raw or --json for every key\.$/m,
   );
   assert.match(text, /^ {4}@e11 \[text-field\] "kit" \[editable\]$/m);
   // The QuickType scroll wrapper under a removed assistant host keeps its place beside the
