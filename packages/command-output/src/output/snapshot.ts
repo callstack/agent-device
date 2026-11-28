@@ -15,6 +15,7 @@ import {
 } from '@agent-device/kernel/snapshot';
 import {
   isSnapshotBackend,
+  type SnapshotBackend,
   usesMobileSnapshotPresentation,
 } from '@agent-device/contracts/snapshot';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
@@ -37,10 +38,7 @@ export function formatSnapshotText(
   const backend = isSnapshotBackend(data.backend) ? data.backend : undefined;
   const useMobilePresentation = usesMobileSnapshotPresentation(backend);
   const helperPresentation = buildAndroidHelperPresentationInput(data, nodes, options);
-  const presentedNodes =
-    !options.raw && (backend === undefined || backend === 'xctest')
-      ? withoutKeyboardChrome(helperPresentation.nodes)
-      : helperPresentation.nodes;
+  const presentedNodes = collapseIosKeyboard(helperPresentation.nodes, backend, options);
   const collapsedKeyboardCount = helperPresentation.nodes.length - presentedNodes.length;
   const prefix = formatSnapshotMetaPrefix(data);
   const notices = [
@@ -297,6 +295,16 @@ function buildSnapshotNotices(
     notices.push('Warning: possible repeated nav subtree detected.');
   }
   return notices;
+}
+
+/** Native iOS text output without the keyboard's own nodes; other backends and --raw keep them. */
+function collapseIosKeyboard(
+  nodes: SnapshotNode[],
+  backend: SnapshotBackend | undefined,
+  options: SnapshotTextOptions,
+): SnapshotNode[] {
+  if (options.raw || (backend !== undefined && backend !== 'xctest')) return nodes;
+  return withoutKeyboardChrome(nodes);
 }
 
 /**
