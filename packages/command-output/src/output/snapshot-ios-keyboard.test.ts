@@ -42,5 +42,17 @@ test('formatSnapshotText keeps every iOS keyboard node in raw output', () => {
   const text = withNoColor(() => formatSnapshotText(data, { raw: true }));
 
   assert.doesNotMatch(text, /Collapsed \d+ iOS keyboard/);
-  assert.equal(text.trimEnd().split('\n').length - 1, (data.nodes as unknown[]).length);
+  const nodeLines = text.trimEnd().split('\n').slice(1);
+  assert.deepEqual(
+    nodeLines,
+    (data.nodes as unknown[]).map((node) => JSON.stringify(node)),
+  );
+});
+
+test('formatSnapshotText leaves an Android tree with a keyboard node uncollapsed', () => {
+  const data = { ...keyboardCaptureData(), backend: 'android' };
+  const text = withNoColor(() => formatSnapshotText(data));
+
+  assert.doesNotMatch(text, /Collapsed \d+ iOS keyboard/);
+  assert.match(text, /\[key\] "Dictate"|\[button\] "Dictate"/);
 });

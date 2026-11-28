@@ -38,9 +38,9 @@ export function formatSnapshotText(
   const useMobilePresentation = usesMobileSnapshotPresentation(backend);
   const helperPresentation = buildAndroidHelperPresentationInput(data, nodes, options);
   const presentedNodes =
-    options.raw || !useMobilePresentation
-      ? helperPresentation.nodes
-      : withoutKeyboardChrome(helperPresentation.nodes);
+    !options.raw && (backend === undefined || backend === 'xctest')
+      ? withoutKeyboardChrome(helperPresentation.nodes)
+      : helperPresentation.nodes;
   const collapsedKeyboardCount = helperPresentation.nodes.length - presentedNodes.length;
   const prefix = formatSnapshotMetaPrefix(data);
   const notices = [
