@@ -26,8 +26,8 @@ export async function snapshotCliOutput(params: {
   const data = serializeSnapshotResult(presentedResult);
   return {
     data,
-    // Programmatic SDK callers can see `unchanged` and `keyboardEnterServed`; CLI --json hides
-    // them for schema compatibility.
+    // Programmatic SDK callers can see `unchanged` and `keyboardEnterServed`; CLI `snapshot --json`
+    // hides them for schema compatibility.
     jsonData: withoutTextPresentationFields(data),
     stderr: params.result.snapshotDiagnostics?.warning
       ? `${params.result.snapshotDiagnostics.warning}\n`
