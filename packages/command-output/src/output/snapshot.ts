@@ -4,6 +4,8 @@ import {
 } from '@agent-device/capture-kit/snapshot-presentation-android-helper';
 import { detectPossibleRepeatedNavSubtree } from '@agent-device/capture-kit/repeated-nav-subtree';
 import { withoutKeyboardChrome } from '@agent-device/capture-kit/snapshot-chrome';
+import { IOS_KEYBOARD_KEYS_IN_JSON } from '@agent-device/contracts/android-input-ownership';
+import { readSnapshotKeyboardBandFact } from '@agent-device/kernel/record';
 import {
   buildSnapshotDisplayLines,
   formatSnapshotLine,
@@ -15,7 +17,6 @@ import {
 } from '@agent-device/kernel/snapshot';
 import {
   isSnapshotBackend,
-  type SnapshotBackend,
   usesMobileSnapshotPresentation,
 } from '@agent-device/contracts/snapshot';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
@@ -38,7 +39,7 @@ export function formatSnapshotText(
   const backend = isSnapshotBackend(data.backend) ? data.backend : undefined;
   const useMobilePresentation = usesMobileSnapshotPresentation(backend);
   const helperPresentation = buildAndroidHelperPresentationInput(data, nodes, options);
-  const presentedNodes = collapseIosKeyboard(helperPresentation.nodes, backend, options);
+  const presentedNodes = collapseIosKeyboard(helperPresentation.nodes, data, options);
   const collapsedKeyboardCount = helperPresentation.nodes.length - presentedNodes.length;
   const prefix = formatSnapshotMetaPrefix(data);
   const notices = [
@@ -297,13 +298,17 @@ function buildSnapshotNotices(
   return notices;
 }
 
-/** Native iOS text output without the keyboard's own nodes; other backends and --raw keep them. */
+/**
+ * Text output without the iOS keyboard's own nodes, only where the response says the bound device
+ * serves `keyboard enter`: elsewhere the Return key line is the only way to submit, so every key
+ * stays. `--raw` keeps every node.
+ */
 function collapseIosKeyboard(
   nodes: SnapshotNode[],
-  backend: SnapshotBackend | undefined,
+  data: Record<string, unknown>,
   options: SnapshotTextOptions,
 ): SnapshotNode[] {
-  if (options.raw || (backend !== undefined && backend !== 'xctest')) return nodes;
+  if (options.raw || data.keyboardEnterServed !== true) return nodes;
   return withoutKeyboardChrome(nodes);
 }
 
@@ -314,22 +319,15 @@ function collapseIosKeyboard(
  */
 function keyboardCollapseNotice(data: Record<string, unknown>, collapsedCount: number): string[] {
   if (collapsedCount === 0) return [];
-  const frame = readKeyboardFrame(data.keyboard);
+  const band = readSnapshotKeyboardBandFact(data.keyboard);
+  const frame = band?.kind === 'visible' || band?.kind === 'derived' ? band.frame : undefined;
   const covers = frame
     ? ` (keyboard covers y ${Math.round(frame.y)}-${Math.round(frame.y + frame.height)})`
     : '';
   const noun = collapsedCount === 1 ? 'node' : 'nodes';
   return [
-    `Collapsed ${collapsedCount} iOS keyboard ${noun}${covers}; keyboard enter sends Return. Use --raw or --json for every key.`,
+    `Collapsed ${collapsedCount} iOS keyboard ${noun}${covers}; keyboard enter sends Return. ${IOS_KEYBOARD_KEYS_IN_JSON}`,
   ];
-}
-
-function readKeyboardFrame(keyboard: unknown): { y: number; height: number } | undefined {
-  if (!keyboard || typeof keyboard !== 'object') return undefined;
-  const frame = (keyboard as { frame?: unknown }).frame;
-  if (!frame || typeof frame !== 'object') return undefined;
-  const { y, height } = frame as { y?: unknown; height?: unknown };
-  return typeof y === 'number' && typeof height === 'number' ? { y, height } : undefined;
 }
 
 function fallbackScreenshotNotices(data: Record<string, unknown>): string[] {

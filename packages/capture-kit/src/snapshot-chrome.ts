@@ -388,31 +388,52 @@ export function collectKeyboardChromeRefs(nodes: SnapshotNode[]): ReadonlySet<st
 
 /**
  * iOS keyboard chrome removed from `nodes`, except each `[Keyboard]` container, which stays as the
- * one line that says the keyboard is up. A kept node loses one depth level per removed ancestor,
- * so app content under a removed marker host keeps its place in an indented tree. The
- * agent-facing text snapshot uses it; `--json` and `--raw` keep every node.
+ * one line that says the keyboard is up. A kept node under a removed ancestor is reparented to its
+ * nearest kept ancestor and loses one depth level per removed ancestor, so ancestor walks and an
+ * indented tree both stay whole. The agent-facing text snapshot uses it; `--json` and `--raw` keep
+ * every node.
  */
 export function withoutKeyboardChrome(nodes: SnapshotNode[]): SnapshotNode[] {
   const { strippedIndexes } = collectKeyboardChrome(nodes);
   if (strippedIndexes.size === 0) return nodes;
   const strippedAncestorCounts = new Map<number, number>();
+  const nearestKeptIndexes = new Map<number, number | undefined>();
   const kept: SnapshotNode[] = [];
   for (const node of nodes) {
-    const parentIndex = node.parentIndex;
+    const { parentIndex } = node;
+    const parentStripped = parentIndex !== undefined && strippedIndexes.has(parentIndex);
     const strippedAncestors =
       parentIndex === undefined
         ? 0
-        : (strippedAncestorCounts.get(parentIndex) ?? 0) +
-          (strippedIndexes.has(parentIndex) ? 1 : 0);
+        : (strippedAncestorCounts.get(parentIndex) ?? 0) + (parentStripped ? 1 : 0);
+    const keptParentIndex =
+      parentIndex === undefined || !parentStripped
+        ? parentIndex
+        : nearestKeptIndexes.get(parentIndex);
     strippedAncestorCounts.set(node.index, strippedAncestors);
+    nearestKeptIndexes.set(
+      node.index,
+      strippedIndexes.has(node.index) ? keptParentIndex : node.index,
+    );
     if (strippedIndexes.has(node.index)) continue;
     kept.push(
-      strippedAncestors > 0 && node.depth !== undefined
-        ? { ...node, depth: Math.max(0, node.depth - strippedAncestors) }
-        : node,
+      strippedAncestors === 0 ? node : reparentNode(node, keptParentIndex, strippedAncestors),
     );
   }
   return kept;
+}
+
+function reparentNode(
+  node: SnapshotNode,
+  parentIndex: number | undefined,
+  strippedAncestors: number,
+): SnapshotNode {
+  const { parentIndex: _removed, ...rest } = node;
+  return {
+    ...rest,
+    ...(parentIndex === undefined ? {} : { parentIndex }),
+    ...(node.depth === undefined ? {} : { depth: Math.max(0, node.depth - strippedAncestors) }),
+  };
 }
 
 /**

@@ -66,6 +66,12 @@ export type CaptureSnapshotResult = {
    */
   keyboard?: SnapshotKeyboardBandFact;
   /**
+   * Text-presentation fact: the bound device serves `keyboard enter`, so text output may fold the
+   * software keyboard's own nodes into one notice that names it. Absent keeps every key line, Return
+   * included. CLI `--json` output omits it.
+   */
+  keyboardEnterServed?: true;
+  /**
    * The box the node rects are measured in, as the producer measured it (#3182). Same coordinate
    * space and orientation as the rects beside it, so a consumer scales and clips against the screen
    * it is being shown instead of inferring it from the largest rect on screen.

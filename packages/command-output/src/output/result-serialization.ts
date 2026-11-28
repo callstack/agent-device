@@ -83,6 +83,7 @@ export function serializeSnapshotResult(result: CaptureSnapshotResult): Record<s
     ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
     ...(result.visibility ? { visibility: result.visibility } : {}),
     ...(result.keyboard ? { keyboard: result.keyboard } : {}),
+    ...(result.keyboardEnterServed ? { keyboardEnterServed: true } : {}),
     ...(result.viewport ? { viewport: result.viewport } : {}),
     ...(result.presentedSurface ? { presentedSurface: result.presentedSurface } : {}),
     ...(result.postGestureOutcome ? { postGestureOutcome: result.postGestureOutcome } : {}),

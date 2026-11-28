@@ -78,6 +78,7 @@ type ResolvedSnapshotCaptureRuntime =
       snapshotScope: string | undefined;
       captureSnapshot: () => Promise<SnapshotResult>;
       accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+      keyboardEnterServed?: true;
     }>
   | Readonly<{ ok: false; response: DaemonResponse }>;
 
@@ -91,6 +92,8 @@ export type AdmittedSnapshotCapture =
       ok: true;
       capture: BoundSnapshotCapture;
       accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+      /** The admitted owner serves `keyboardEnter`; present only for `snapshot`/`diff` plans. */
+      keyboardEnterServed?: true;
       /**
        * The owner's live element read, present only when the caller's plan declared it preferred
        * and the admitted owner advertised it. `snapshot`/`diff` plans declare no read, so this is
@@ -155,6 +158,7 @@ export async function admitAndBindSnapshotCapture(
     ok: true,
     capture: async (input: CaptureSnapshotInput) => await bound.captureSnapshot(input),
     ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
+    ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
     ...(bound.readTextAtPoint ? { readTextAtPoint: bound.readTextAtPoint } : {}),
     ...(bound.findText ? { findText: bound.findText } : {}),
     ...(bound.focusPoint ? { focusPoint: bound.focusPoint } : {}),
@@ -230,6 +234,7 @@ export async function resolveBoundSnapshotCaptureRuntime(
     device,
     snapshotScope: resolvedScope.scope,
     ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
+    ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
     captureSnapshot: async () =>
       await bound.capture(
         canUseShortAndroidSnapshotIdleWait(session)
@@ -279,6 +284,7 @@ async function bindSnapshotCaptureRuntime(
   Readonly<{
     captureSnapshot(input: CaptureSnapshotInput): Promise<SnapshotResult>;
     accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+    keyboardEnterServed?: true;
     readTextAtPoint?: BoundElementRead;
     findText?: BoundNativeTextRead;
     focusPoint?: (
@@ -320,25 +326,25 @@ async function bindSnapshotCaptureRuntime(
     }
     case 'active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectActiveAppSnapshot(runtime);
+      return { ...selectActiveAppSnapshot(runtime), ...selectKeyboardEnterServed(runtime) };
     }
     case 'selector-active-app': {
       return await bindActiveAppSelectorRuntime(bindReady, device, plan);
     }
     case 'custom-actions-active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectCustomActionsSnapshot(runtime);
+      return { ...selectCustomActionsSnapshot(runtime), ...selectKeyboardEnterServed(runtime) };
     }
     case 'without-active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectSnapshotWithoutActiveApp(runtime);
+      return { ...selectSnapshotWithoutActiveApp(runtime), ...selectKeyboardEnterServed(runtime) };
     }
     case 'selector-without-active-app': {
       return await bindSelectorRuntimeWithoutActiveApp(bindReady, device, plan);
     }
     case 'custom-actions-without-active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectCustomActionsSnapshot(runtime);
+      return { ...selectCustomActionsSnapshot(runtime), ...selectKeyboardEnterServed(runtime) };
     }
   }
 }
@@ -462,6 +468,13 @@ function selectSnapshotWithoutActiveApp(
     captureSnapshot: async (input: CaptureSnapshotInput) =>
       await runtime.operations.captureSnapshotWithoutActiveApp(input),
   });
+}
+
+/** The fact-conditional `keyboardEnter` of a snapshot use: bound only when the owner serves it. */
+function selectKeyboardEnterServed(
+  runtime: Readonly<{ operations: Readonly<{ keyboardEnter?: unknown }> }>,
+): { keyboardEnterServed?: true } {
+  return runtime.operations.keyboardEnter ? { keyboardEnterServed: true } : {};
 }
 
 type SnapshotPlanUnavailableParams = {

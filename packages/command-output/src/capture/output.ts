@@ -26,8 +26,9 @@ export async function snapshotCliOutput(params: {
   const data = serializeSnapshotResult(presentedResult);
   return {
     data,
-    // Programmatic SDK callers can see `unchanged`; CLI --json hides it for schema compatibility.
-    jsonData: withoutUnchanged(data),
+    // Programmatic SDK callers can see `unchanged` and `keyboardEnterServed`; CLI --json hides
+    // them for schema compatibility.
+    jsonData: withoutTextPresentationFields(data),
     stderr: params.result.snapshotDiagnostics?.warning
       ? `${params.result.snapshotDiagnostics.warning}\n`
       : undefined,
@@ -56,7 +57,7 @@ export const captureCliOutputFormatters = {
   settings: messageOutput,
 } as const satisfies Partial<Record<CommandName, CliOutputFormatter>>;
 
-function withoutUnchanged(data: Record<string, unknown>): Record<string, unknown> {
-  const { unchanged: _unchanged, ...outputData } = data;
+function withoutTextPresentationFields(data: Record<string, unknown>): Record<string, unknown> {
+  const { unchanged: _unchanged, keyboardEnterServed: _keyboardEnterServed, ...outputData } = data;
   return outputData;
 }

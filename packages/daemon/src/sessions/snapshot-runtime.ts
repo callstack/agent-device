@@ -25,6 +25,7 @@ export async function dispatchSnapshotViaRuntime(
       sessionName: resolvedSessionName,
       req: request,
       snapshotScope,
+      keyboardEnterServed,
       getSession,
     }) => {
       const result = await agentRuntime.capture.snapshot({
@@ -64,10 +65,14 @@ export async function dispatchSnapshotViaRuntime(
             }
           : publicResult,
       );
-      const data =
-        refsGeneration === undefined
-          ? published
-          : copySnapshotClickabilityEvidence(published, { ...published, refsGeneration });
+      const stamped = {
+        ...published,
+        ...(refsGeneration === undefined ? {} : { refsGeneration }),
+        // Text-presentation fact: the text snapshot may fold the keyboard into a notice that names
+        // `keyboard enter` only where the bound device serves it. JSON output strips it.
+        ...(keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
+      };
+      const data = copySnapshotClickabilityEvidence(published, stamped);
       return {
         data,
         record: {

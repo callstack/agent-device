@@ -10,6 +10,7 @@ import {
   IOS_KEYBOARD_SETTLE_CHROME_ROLES,
   IOS_KEYBOARD_SUBTREE_CHROME_ROLES,
   IOS_KEYBOARD_CHROME_MARKER_ROLES,
+  IOS_KEYBOARD_KEYS_IN_JSON,
   isAndroidInputMethodNode,
   hasIosKeyboardRole,
 } from './android-input-ownership.ts';
@@ -57,6 +58,7 @@ export const TAP_KEYBOARD_OCCLUDES_TARGET_DETAILS = Object.freeze({
   hint:
     'The visible keyboard covers this target, so the tap would land on a key instead of on it. ' +
     'End editing first. Press a visible dismiss key such as Hide Keyboard, or the app control that ends editing. ' +
+    `${IOS_KEYBOARD_KEYS_IN_JSON} ` +
     'On Android, use `keyboard dismiss`. Use `keyboard enter` when you intend to send Return. ' +
     'This reads the snapshot the command measured against, so if the keyboard closed since it was taken, ' +
     'run `snapshot -i` and retry.',
