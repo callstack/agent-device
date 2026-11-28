@@ -235,13 +235,14 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
               host: ctx.host,
               devicePin: ctx.devicePin,
               transport: createCliDaemonTransport({
-                host,
+                host: ctx.host,
                 command,
                 flags: ctx.effectiveFlags,
                 replayTestReporterRuntime,
                 commandProgress,
                 transport: send,
                 cloudGeneration: ctx.cloudSession?.generation,
+                cloudLocation: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
               }),
             });
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress);
