@@ -3,6 +3,7 @@ import {
   type AndroidHelperPresentationInput,
 } from '@agent-device/capture-kit/snapshot-presentation-android-helper';
 import { detectPossibleRepeatedNavSubtree } from '@agent-device/capture-kit/repeated-nav-subtree';
+import { withoutKeyboardChrome } from '@agent-device/capture-kit/snapshot-chrome';
 import {
   buildSnapshotDisplayLines,
   formatSnapshotLine,
@@ -36,8 +37,16 @@ export function formatSnapshotText(
   const backend = isSnapshotBackend(data.backend) ? data.backend : undefined;
   const useMobilePresentation = usesMobileSnapshotPresentation(backend);
   const helperPresentation = buildAndroidHelperPresentationInput(data, nodes, options);
+  const presentedNodes =
+    options.raw || !useMobilePresentation
+      ? helperPresentation.nodes
+      : withoutKeyboardChrome(helperPresentation.nodes);
+  const collapsedKeyboardCount = helperPresentation.nodes.length - presentedNodes.length;
   const prefix = formatSnapshotMetaPrefix(data);
-  const notices = buildSnapshotNotices(data, nodes, options, helperPresentation);
+  const notices = [
+    ...buildSnapshotNotices(data, nodes, options, helperPresentation),
+    ...keyboardCollapseNotice(data, collapsedKeyboardCount),
+  ];
   const noticesBlock = notices.length > 0 ? `${notices.join('\n')}\n` : '';
   const unchanged = options.raw ? null : readUnchangedSnapshot(data);
   if (unchanged) {
@@ -46,9 +55,7 @@ export function formatSnapshotText(
   const pin = scopedRefPin(data, options);
   const scopedRefsLine = scopedRefsDisclosure(pin);
   const visiblePresentation =
-    options.raw || !useMobilePresentation
-      ? null
-      : buildMobileSnapshotPresentation(helperPresentation.nodes);
+    options.raw || !useMobilePresentation ? null : buildMobileSnapshotPresentation(presentedNodes);
   const truncated = Boolean(data.truncated);
   const displayedNodes = visiblePresentation?.nodes ?? nodes;
   const visibility =
@@ -59,7 +66,7 @@ export function formatSnapshotText(
           visiblePresentation,
           displayedNodes.length,
           nodes.length,
-          helperPresentation.filteredCount,
+          helperPresentation.filteredCount + collapsedKeyboardCount,
         );
   const header = formatSnapshotHeader(nodes.length, visibility, truncated);
   if (nodes.length === 0) {
@@ -290,6 +297,31 @@ function buildSnapshotNotices(
     notices.push('Warning: possible repeated nav subtree detected.');
   }
   return notices;
+}
+
+/**
+ * The one notice that replaces the iOS keyboard's keys and input-assistant chrome in the text
+ * snapshot. It names what the keyboard covers when the capture measured it, the route to Return,
+ * and where the full tree is.
+ */
+function keyboardCollapseNotice(data: Record<string, unknown>, collapsedCount: number): string[] {
+  if (collapsedCount === 0) return [];
+  const frame = readKeyboardFrame(data.keyboard);
+  const covers = frame
+    ? ` (keyboard covers y ${Math.round(frame.y)}-${Math.round(frame.y + frame.height)})`
+    : '';
+  const noun = collapsedCount === 1 ? 'node' : 'nodes';
+  return [
+    `Collapsed ${collapsedCount} iOS keyboard ${noun} into the [keyboard] line${covers}; keyboard enter sends Return. Use --raw or --json for every key.`,
+  ];
+}
+
+function readKeyboardFrame(keyboard: unknown): { y: number; height: number } | undefined {
+  if (!keyboard || typeof keyboard !== 'object') return undefined;
+  const frame = (keyboard as { frame?: unknown }).frame;
+  if (!frame || typeof frame !== 'object') return undefined;
+  const { y, height } = frame as { y?: unknown; height?: unknown };
+  return typeof y === 'number' && typeof height === 'number' ? { y, height } : undefined;
 }
 
 function fallbackScreenshotNotices(data: Record<string, unknown>): string[] {

@@ -1960,7 +1960,7 @@ Things to know:
 
 - `keyboard status` reports whether the software keyboard is visible and, when it can tell, the Return key's action as `returnKey`.
 - `keyboard enter` sends Return to the focused input, so focus the intended field first. The app decides what Return does. If it returns `keyboard_return_unavailable`, check the screen before you retry, because Return may have reached the app.
-- On iOS, `keyboard dismiss` does not close a visible keyboard: it returns `keyboard_dismiss_unavailable` and presses nothing. Press the visible Hide Keyboard key or the app control that ends editing. If the app supports interactive dismissal, drag down inside the scrollable content with `gesture pan x y 0 dy durationMs` and a positive `dy`.
+- On iOS, `keyboard dismiss` does not close a visible keyboard: it returns `keyboard_dismiss_unavailable` and presses nothing. Press the visible Hide Keyboard key or the app control that ends editing. Text snapshots collapse keyboard keys; `snapshot --json` lists them. If the app supports interactive dismissal, drag down inside the scrollable content with `gesture pan x y 0 dy durationMs` and a positive `dy`.
 - On Android, `keyboard dismiss` returns `keyboard_dismiss_unavailable` when the keyboard stays up.
 
 ## Performance diagnostics

@@ -387,6 +387,35 @@ export function collectKeyboardChromeRefs(nodes: SnapshotNode[]): ReadonlySet<st
 }
 
 /**
+ * iOS keyboard chrome removed from `nodes`, except each `[Keyboard]` container, which stays as the
+ * one line that says the keyboard is up. A kept node loses one depth level per removed ancestor,
+ * so app content under a removed marker host keeps its place in an indented tree. The
+ * agent-facing text snapshot uses it; `--json` and `--raw` keep every node.
+ */
+export function withoutKeyboardChrome(nodes: SnapshotNode[]): SnapshotNode[] {
+  const { strippedIndexes } = collectKeyboardChrome(nodes);
+  if (strippedIndexes.size === 0) return nodes;
+  const strippedAncestorCounts = new Map<number, number>();
+  const kept: SnapshotNode[] = [];
+  for (const node of nodes) {
+    const parentIndex = node.parentIndex;
+    const strippedAncestors =
+      parentIndex === undefined
+        ? 0
+        : (strippedAncestorCounts.get(parentIndex) ?? 0) +
+          (strippedIndexes.has(parentIndex) ? 1 : 0);
+    strippedAncestorCounts.set(node.index, strippedAncestors);
+    if (strippedIndexes.has(node.index)) continue;
+    kept.push(
+      strippedAncestors > 0 && node.depth !== undefined
+        ? { ...node, depth: Math.max(0, node.depth - strippedAncestors) }
+        : node,
+    );
+  }
+  return kept;
+}
+
+/**
  * Windows eligible for whole-window chrome classification: nearest `[window]`
  * ancestor of each `[Keyboard]` container, minus windows hosting editable
  * text outside the container subtree (the inputAccessoryView guard above).
