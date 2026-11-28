@@ -238,7 +238,10 @@ test('audit binds the heuristic capture alone on an owner without a native audit
 // keyboardEnter fact, not the presence of an implementation on the binding.
 test('the capture carries keyboardEnterServed only when the owner facts serve keyboardEnter', async () => {
   const fixture = snapshotRuntimeFixture();
-  const keyboardEnter = vi.fn(async () => {});
+  // Binding it must not press Return; a call would throw out of the capture.
+  const keyboardEnter = async (): Promise<never> => {
+    throw new Error('keyboardEnter must not run during a snapshot bind');
+  };
   const admitAndBind = async (served: boolean) => {
     const inspectFacts: InspectDeviceRuntimeFacts = async (device) => {
       const facts = await fixture.inspectFacts(device);
@@ -284,5 +287,4 @@ test('the capture carries keyboardEnterServed only when the owner facts serve ke
 
   const served = await admitAndBind(true);
   expect(served.ok && served.keyboardEnterServed).toBe(true);
-  expect(keyboardEnter).not.toHaveBeenCalled();
 });
