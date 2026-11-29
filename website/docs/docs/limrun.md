@@ -286,6 +286,8 @@ and `record stop` downloads the finished MP4. Each agent-device recording has it
 recording ID, so stopping it leaves other recordings on that instance running. Concurrent
 recordings must use compatible encoder settings, including the same quality.
 
+On an instance you attach to, Limrun also keeps the finished MP4, so the instance owner can list it later. Instances that agent-device creates keep nothing after the local download.
+
 `--quality medium|high` is supported. `--fps`, `--hide-touches`, and recording recovery after a
 daemon restart are not supported. Every recording scope captures the whole device screen.
 
