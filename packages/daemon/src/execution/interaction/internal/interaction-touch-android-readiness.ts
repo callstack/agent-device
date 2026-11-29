@@ -1,13 +1,16 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import {
   ensureAndroidBlockingSystemDialogReady,
-  readAndroidSessionAppFocusedWithoutDialog,
+  readAndroidAfterActionDialog,
   type AndroidBlockingDialogReadinessResult,
 } from '../../android-system-dialog.ts';
 import type { SessionState } from '../../../core/session-state.ts';
 import { readRefMutationFrame } from '../../../core/ref-frame.ts';
 import { refMutationAdmissionResponse } from './interaction-ref-policy.ts';
-import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
+import type {
+  AndroidBlockingDialogObservation,
+  AndroidObservationAdapter,
+} from '@agent-device/contracts/android-observation';
 
 /**
  * How Android blocking-dialog readiness composes with `@ref` admission around a
@@ -23,11 +26,11 @@ export type RefAdmissionContext = {
 
 /**
  * The after-command read, offered to a post-dispatch guard that needs the same focus facts.
- * `proveSessionAppFocused` takes one read. When it returns true, that read proved no blocking dialog
- * and the session app focused, and the after-command check does not read again.
+ * `read` takes the read once. The after-command check then acts on that read and does not read
+ * again. Undefined means the session takes no such read.
  */
 export type AndroidAfterActionRead = {
-  proveSessionAppFocused(): Promise<boolean>;
+  read(): Promise<AndroidBlockingDialogObservation | undefined>;
 };
 
 export type ReadinessOutcome<TResult> =
@@ -50,8 +53,8 @@ export async function runWithAndroidDialogReadinessCheck<TResult>(
 ): Promise<ReadinessOutcome<TResult>> {
   if (session.lease?.leaseProvider) {
     const readiness = { status: 'clear' } as const;
-    const unproven: AndroidAfterActionRead = { proveSessionAppFocused: async () => false };
-    return { aborted: false, readiness, runtimeResult: await run(readiness, unproven) };
+    const noRead: AndroidAfterActionRead = { read: async () => undefined };
+    return { aborted: false, readiness, runtimeResult: await run(readiness, noRead) };
   }
   const readiness = await ensureAndroidBlockingSystemDialogReady({
     session,
@@ -79,22 +82,18 @@ export async function runWithAndroidDialogReadinessCheck<TResult>(
     });
     if (abort) return { aborted: true, response: abort };
   }
-  let afterCommandProven = false;
-  const runtimeResult = await run(readiness, {
-    async proveSessionAppFocused() {
-      afterCommandProven = await readAndroidSessionAppFocusedWithoutDialog(session, observation);
-      return afterCommandProven;
-    },
-  });
   // A dialog can appear with no adb traffic, so only a read taken after the dispatch can stand in
-  // for this check.
-  if (!afterCommandProven) {
-    await ensureAndroidBlockingSystemDialogReady({
-      session,
-      command,
-      phase: 'after-command',
-      observation,
-    });
-  }
+  // for the after-command read.
+  let afterCommandRead: Promise<AndroidBlockingDialogObservation | undefined> | undefined;
+  const runtimeResult = await run(readiness, {
+    read: () => (afterCommandRead ??= readAndroidAfterActionDialog(session, observation)),
+  });
+  await ensureAndroidBlockingSystemDialogReady({
+    session,
+    command,
+    phase: 'after-command',
+    observation,
+    observed: await afterCommandRead,
+  });
   return { aborted: false, readiness, runtimeResult };
 }

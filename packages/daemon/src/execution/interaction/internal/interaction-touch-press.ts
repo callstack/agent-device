@@ -130,7 +130,7 @@ function buildTargetedRuntimeOptions(
           command,
           targetLabel: formatTouchTargetLabel(target, result),
           focusedPackageBefore: readiness.status === 'clear' ? readiness.focusedPackage : undefined,
-          proveSessionAppFocused: afterAction.proveSessionAppFocused,
+          readAfterAction: afterAction.read,
         },
         params.androidObservation,
       );

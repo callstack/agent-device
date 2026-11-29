@@ -16,9 +16,10 @@ import {
 import { contextFromFlags, makeAndroidSession } from './__tests__/interaction-touch-fixtures.ts';
 import { handleInteractionCommands } from '../index.ts';
 
-// What a full local `press` costs in focus reads: one read before the dispatch, and one read after
-// it when that read proves the app kept the focus with no blocking dialog. Any other post-dispatch
-// answer keeps the escape guard and the after-command dialog check on their own reads.
+// What a full local `press` costs in focus reads. One read before the dispatch. After it, one
+// blocking-dialog read that the escape guard and the after-command dialog check share. When that
+// read shows the app focused with no dialog, it answers both. Otherwise the escape guard reads the
+// foreground, and the after-command check acts on the shared read without reading again.
 
 const APP = 'com.example.app';
 const LAUNCHER = 'com.google.android.apps.nexuslauncher';
@@ -140,15 +141,33 @@ test('a press that keeps the app focused sends one helper focus request before a
   expect(focusRequests).toEqual({ pre: 1, post: 1 });
 });
 
-test('an unknown focus after the press keeps the escape guard and the dialog check on their own reads', async () => {
+test('an unknown focus after the press costs no more window dumps than separate reads', async () => {
   const { observation, dumps } = dumpsOnlyObservation('');
 
   const response = await pressInApp(observation);
 
   expect(response).toMatchObject({ ok: true });
-  // The proof read walks both window dumps. The escape guard's focus read and foreground read each
-  // walk the window and activity dumps. The after-command check walks both window dumps again.
-  expect(dumps).toEqual({ pre: 1, post: 12 });
+  // The shared read walks both window dumps. The escape guard's focus read and foreground read each
+  // walk the window and activity dumps. The after-command check reads nothing more. Separate reads
+  // cost 10 here as well: the after-command check walked both window dumps again.
+  expect(dumps).toEqual({ pre: 1, post: 10 });
+});
+
+test('a permission prompt after the press reads one blocking-dialog dump and one foreground dump', async () => {
+  const { observation, dumps } = dumpsOnlyObservation(focusDump(PERMISSION));
+
+  await pressInApp(observation);
+
+  // Separate reads cost 3: app focus, foreground, and the after-command check.
+  expect(dumps).toEqual({ pre: 1, post: 2 });
+});
+
+test('a launcher after the press reads one blocking-dialog dump and one foreground dump', async () => {
+  const { observation, dumps } = dumpsOnlyObservation(focusDump(LAUNCHER));
+
+  await expect(pressInApp(observation)).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+  // Separate reads cost 2 as well: app focus and foreground.
+  expect(dumps).toEqual({ pre: 1, post: 2 });
 });
 
 test.each([

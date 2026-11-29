@@ -1,5 +1,6 @@
 import type {
   AndroidBlockingDialogFocus,
+  AndroidBlockingDialogObservation,
   AndroidObservationAdapter,
   AndroidSnapshotReadOptions,
 } from '@agent-device/contracts/android-observation';
@@ -60,6 +61,8 @@ export async function ensureAndroidBlockingSystemDialogReady(params: {
   command: string;
   phase: 'before-command' | 'after-command';
   observation?: AndroidObservationAdapter;
+  /** A read already taken in this phase. The check acts on it instead of reading again. */
+  observed?: AndroidBlockingDialogObservation;
 }): Promise<AndroidBlockingDialogReadinessResult> {
   const { session, command } = params;
   if (session.device.platform !== 'android' || isProviderOwnedSession(session)) {
@@ -67,7 +70,8 @@ export async function ensureAndroidBlockingSystemDialogReady(params: {
   }
   const observation = requireObservation(params.observation);
 
-  const dialogObservation = await observation.readBlockingDialog(session.device);
+  const dialogObservation =
+    params.observed ?? (await observation.readBlockingDialog(session.device));
   if (dialogObservation.status !== 'dialog') {
     // "No variant printed the focused window" is not "the device is clear". The command still
     // proceeds — a failed probe has never been a refusal — but the miss is recorded as a miss so
@@ -123,23 +127,21 @@ export async function ensureAndroidBlockingSystemDialogReady(params: {
 }
 
 /**
- * One post-action read that answers both post-action questions when it is unambiguous: no blocking
- * dialog is focused and the session app owns the focused window. Any other answer proves nothing,
- * and the caller keeps its own separate reads.
+ * The one post-action read that both post-action consumers share: the escape guard and the
+ * after-command dialog check. Undefined when the session takes no such read.
  */
-export async function readAndroidSessionAppFocusedWithoutDialog(
+export async function readAndroidAfterActionDialog(
   session: SessionState,
   observation: AndroidObservationAdapter | undefined,
-): Promise<boolean> {
+): Promise<AndroidBlockingDialogObservation | undefined> {
   if (
     session.device.platform !== 'android' ||
     !session.appBundleId ||
     isProviderOwnedSession(session)
   ) {
-    return false;
+    return undefined;
   }
-  const observed = await requireObservation(observation).readBlockingDialog(session.device);
-  return observed.status === 'clear' && observed.focusedPackage === session.appBundleId;
+  return await requireObservation(observation).readBlockingDialog(session.device);
 }
 
 async function recoverAppOwnedAndroidBlockingSystemDialogSafely(

@@ -1,4 +1,7 @@
-import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
+import type {
+  AndroidBlockingDialogObservation,
+  AndroidObservationAdapter,
+} from '@agent-device/contracts/android-observation';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   detectAndroidEscapeSurface,
@@ -18,8 +21,8 @@ export async function assertAndroidPressStayedInApp(
     command: string;
     targetLabel: string;
     focusedPackageBefore?: string;
-    /** One post-dispatch read; true proves the session app focused with no blocking dialog. */
-    proveSessionAppFocused?: () => Promise<boolean>;
+    /** The shared post-dispatch blocking-dialog read. */
+    readAfterAction?: () => Promise<AndroidBlockingDialogObservation | undefined>;
   },
   observation?: AndroidObservationAdapter,
 ): Promise<string | undefined> {
@@ -33,8 +36,13 @@ export async function assertAndroidPressStayedInApp(
   ) {
     return undefined;
   }
-  if (await touch.proveSessionAppFocused?.()) return undefined;
-  const surface = await detectAndroidEscapeSurface(session, observation);
+  const observed = await touch.readAfterAction?.();
+  // A clear read that names the focused package answers the app-focus question.
+  const focusedPackage = observed?.status === 'clear' ? observed.focusedPackage : undefined;
+  if (focusedPackage !== undefined && focusedPackage === session.appBundleId) return undefined;
+  const surface = await detectAndroidEscapeSurface(session, observation, {
+    appFocusRuledOut: focusedPackage !== undefined,
+  });
   if (!surface) return undefined;
 
   if (surface.permissionDialog) {
