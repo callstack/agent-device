@@ -26,7 +26,7 @@ import {
 } from '@agent-device/host-kit/process';
 import {
   publishFileSync,
-  inspectProcessLock,
+  readProcessLock,
   tryAcquireProcessLock,
   acquireProcessLockAcquisition,
   type ProcessLockAttempt,
@@ -347,7 +347,7 @@ function recoverStartupBirth(paths: DaemonPaths, startup: OwnedStartup): void {
   if (startup.startTime || startup.joined) return;
   const registration = readRegisteredDaemonIdentity(paths.infoPath);
   if (registration?.pid !== startup.launch.pid || !registration.startTime) return;
-  const lock = inspectProcessLock(paths.lockPath);
+  const lock = readProcessLock(paths.lockPath);
   if (!processLockHoldsDaemonIdentity(lock, registration)) return;
   startup.startTime = registration.startTime;
 }

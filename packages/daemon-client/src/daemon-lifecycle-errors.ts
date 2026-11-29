@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { ProcessLockInspection } from '@agent-device/host-kit/file';
+import type { ProcessLockReading } from '@agent-device/host-kit/file';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
   DAEMON_LIFECYCLE_REASONS,
@@ -365,7 +365,7 @@ export function resolveDaemonStartupHint(
 
 export function daemonRegistrationUnprovenError(
   paths: DaemonPaths,
-  inspection?: ProcessLockInspection,
+  inspection?: ProcessLockReading,
 ): AppError {
   return new AppError('COMMAND_FAILED', 'Daemon registration ownership could not be verified.', {
     reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason,

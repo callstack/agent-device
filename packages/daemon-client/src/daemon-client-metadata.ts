@@ -1,4 +1,4 @@
-import { inspectProcessLock } from '@agent-device/host-kit/file';
+import { readProcessLock } from '@agent-device/host-kit/file';
 import { isProcessPid } from '@agent-device/host-kit/process';
 import type { LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
@@ -102,7 +102,7 @@ export async function readRegisteredDaemon(
   admitDaemonStateRoot({ paths, mode: 'repair' });
   const { processLockHoldsDaemonIdentity } =
     await import('@agent-device/daemon-contracts/daemon-registration');
-  const inspection = inspectProcessLock(paths.lockPath);
+  const inspection = readProcessLock(paths.lockPath);
   if (inspection.state === 'unproven') {
     const { daemonRegistrationUnprovenError } = await import('./daemon-lifecycle-errors.ts');
     throw daemonRegistrationUnprovenError(paths, inspection);
