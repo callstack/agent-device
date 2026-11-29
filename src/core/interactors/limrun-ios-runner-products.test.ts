@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, test, vi } from 'vitest';
+import { TIMEOUT_REASONS } from '@agent-device/kernel/errors';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import {
   prepareLimrunRunnerProducts,
@@ -127,6 +128,22 @@ test('staging refuses a runner app that contains a symbolic link', async () => {
     code: 'INVALID_ARGS',
     message: 'Runner products must contain regular files',
   });
+});
+
+test('a stalled app file read fails staging at its deadline', async () => {
+  const directory = await mkdtempForTest('runner-products-');
+  const appPath = await writeRunnerApp(directory);
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+  const readFile = vi.spyOn(fs, 'readFile').mockReturnValue(new Promise<never>(() => {}));
+  const failed = expect(stageRunnerApp(directory, appPath)).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: TIMEOUT_REASONS.operationDeadline.reason },
+  });
+  await vi.waitFor(() => expect(readFile).toHaveBeenCalled());
+  deadline.abort(new DOMException('Staging expired', 'TimeoutError'));
+  await failed;
+  expect(timeout).toHaveBeenCalledExactlyOnceWith(300_000);
 });
 
 test('a normal app without a test bundle reports the invalid runner path', async () => {

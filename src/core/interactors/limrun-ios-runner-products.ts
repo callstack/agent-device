@@ -1,4 +1,5 @@
 import { limrunRunnerError } from './limrun-ios-runner-errors.ts';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import {
   runnerListenerEnv,
   RUNNER_XCTESTRUN_CAPTURE_OPTIONS,
@@ -89,8 +90,10 @@ export async function prepareLimrunRunnerProducts(input: {
     );
   }
   await fs.cp(appPath, path.join(products, 'Runner.app'), { recursive: true });
+  const hashing = AbortSignal.any([input.signal, AbortSignal.timeout(300_000)]);
   // Listed before the configuration exists, so every entry is an app file.
-  const appFiles = await listRunnerProductFiles(products, input.signal);
+  // A stalled read does not observe the signal, so the wait is bounded here as well.
+  const appFiles = await awaitWithSignal(listRunnerProductFiles(products, hashing), hashing);
   await writeLimrunRunnerConfiguration(products, input.bindAddress, input.endpoint, platform);
   return { directory: products, appFiles };
 }
