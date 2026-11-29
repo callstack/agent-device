@@ -111,7 +111,7 @@ export type AppleRunnerHost = Pick<
     | 'classifyOwnerLiveness'
     | 'readHostCpuArchSync'
   > &
-  Pick<typeof HostVersion, 'findProjectRoot' | 'readVersion'> &
+  Pick<typeof HostVersion, 'findProjectRoot' | 'isSourceCheckoutProjectRoot' | 'readVersion'> &
   Pick<typeof HostFile, 'acquireProcessLock' | 'withProcessLock' | 'publishFileSync'> &
   Pick<
     typeof HostRequest,
@@ -216,6 +216,7 @@ export const signalProcessGroupBestEffort = delegate('signalProcessGroupBestEffo
 export const classifyOwnerLiveness = delegate('classifyOwnerLiveness');
 export const readHostCpuArchSync = delegate('readHostCpuArchSync');
 export const findProjectRoot = delegate('findProjectRoot');
+export const isSourceCheckoutProjectRoot = delegate('isSourceCheckoutProjectRoot');
 export const readVersion = delegate('readVersion');
 export const runnerRuntimeSlot = delegate('runnerRuntimeSlot');
 export const acquireProcessLock = delegate('acquireProcessLock');

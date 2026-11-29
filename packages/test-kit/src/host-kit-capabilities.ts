@@ -40,6 +40,7 @@ export async function loadRealHostKitCapabilities() {
     classifyOwnerLiveness: processModule.classifyOwnerLiveness,
     readHostCpuArchSync: processModule.readHostCpuArchSync,
     findProjectRoot: version.findProjectRoot,
+    isSourceCheckoutProjectRoot: version.isSourceCheckoutProjectRoot,
     readVersion: version.readVersion,
     acquireProcessLock: file.acquireProcessLock,
     withProcessLock: file.withProcessLock,
