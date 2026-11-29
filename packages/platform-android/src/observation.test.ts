@@ -45,6 +45,33 @@ test('answers focus and blocking-dialog questions from one observation-bound dum
   expect(host.runAdb).toHaveBeenCalledTimes(1);
 });
 
+test('a live helper that names the focused app answers each focus read with one focus request and no dump', async () => {
+  const helper = vi.mocked(runAndroidAutomationHelper);
+  helper.mockClear();
+  helper.mockImplementation((async () => ({
+    focusedPackage: 'com.example.app',
+    windowType: '1',
+  })) as unknown as typeof runAndroidAutomationHelper);
+  const host = hostFor(new Map());
+  const observer = createAndroidObservationAdapter(host);
+
+  try {
+    await expect(observer.readBlockingDialog(device)).resolves.toEqual({
+      status: 'clear',
+      focusedPackage: 'com.example.app',
+    });
+    expect(helper.mock.calls.map(([, request]) => request)).toEqual([{ action: 'focus' }]);
+
+    await expect(
+      observer.readAppFocus(device, 'com.example.app', { requireNoBlockingDialog: true }),
+    ).resolves.toBe(true);
+    expect(helper).toHaveBeenCalledTimes(2);
+    expect(host.runAdb).not.toHaveBeenCalled();
+  } finally {
+    helper.mockImplementation(async () => undefined);
+  }
+});
+
 const ANR_WINDOW_DUMP = (processName: string) =>
   `mCurrentFocus=Window{1 u0 Application Not Responding: ${processName}}`;
 
