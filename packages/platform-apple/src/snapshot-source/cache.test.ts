@@ -13,6 +13,7 @@ import { DEFAULT_SNAPSHOT_SOURCE_LIMITS } from './limits.ts';
 import type { SnapshotSourceHost } from './types.ts';
 import { execKillTimeoutError } from '../native-build/__tests__/exec-timeout-fixture.ts';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
+import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
 
 test('snapshot bridge preparation is cold-once, atomic, and invalidates corrupt or stale entries', async () => {
@@ -411,13 +412,7 @@ function createFakeBuildHost(
         return { stdout: '', stderr: '', exitCode: 0 };
       }
       const stdout =
-        command === 'xcodebuild'
-          ? getXcode()
-          : command === 'sw_vers'
-            ? args.includes('-buildVersion')
-              ? '24G90'
-              : '15.6'
-            : '26.2';
+        command === 'xcodebuild' ? getXcode() : command === 'sw_vers' ? SW_VERS_OUTPUT : '26.2';
       return { stdout, stderr: '', exitCode: 0 };
     },
   };

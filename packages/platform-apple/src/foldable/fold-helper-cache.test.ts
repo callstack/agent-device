@@ -6,6 +6,7 @@ import { runCmd } from '@agent-device/host-kit/command';
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 import { execKillTimeoutError } from '../native-build/__tests__/exec-timeout-fixture.ts';
+import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 import { createSnapshotSourceHost } from '../snapshot-source/host.ts';
 import type { SnapshotSourceHost } from '../snapshot-source/types.ts';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
@@ -30,13 +31,7 @@ function fakeFoldHelperHost(
         return { stdout: '', stderr: '', exitCode: 0 };
       }
       const stdout =
-        command === 'xcodebuild'
-          ? xcodeVersion()
-          : command === 'sw_vers'
-            ? args.includes('-buildVersion')
-              ? '24G90'
-              : '15.6'
-            : '';
+        command === 'xcodebuild' ? xcodeVersion() : command === 'sw_vers' ? SW_VERS_OUTPUT : '';
       return { stdout, stderr: '', exitCode: 0 };
     },
   };

@@ -63,12 +63,12 @@ function guestPanelReading(lit: 'inner' | 'outer' = 'inner'): string {
  * build cache (`fold-helper-cache.ts`) reads before it builds or reuses a cached binary. Both fold
  * fakes below route these calls through the same `runCommand`.
  */
-function toolchainProbeAnswer(cmd: string, args: readonly string[]): ExecResult | undefined {
+function toolchainProbeAnswer(cmd: string): ExecResult | undefined {
   if (cmd === 'xcodebuild')
     return { stdout: 'Xcode 16.4\nBuild version 16F6', stderr: '', exitCode: 0 };
   if (cmd === 'sw_vers') {
     return {
-      stdout: args.includes('-buildVersion') ? '24G90' : '15.6',
+      stdout: 'ProductName:\t\tmacOS\nProductVersion:\t\t15.6\nBuildVersion:\t\t24G90\n',
       stderr: '',
       exitCode: 0,
     };
