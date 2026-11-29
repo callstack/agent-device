@@ -162,3 +162,19 @@ Each other summary without `metadata.origin` is `unknown`.
 If an origin is `unknown`, or if the CLI or SDK origin differs between the compared runs, each step that both sides measured gets the timing verdict `incomparable-origin`.
 The comparison names those runs. It still judges failures.
 Versions and commits can differ.
+
+## Operation counts
+
+After the timing verdicts, the comparison reports per step how many operations one request used:
+daemon process spawns, runner command sends, and runner preflights.
+`OPERATION_COUNTERS` in `profile.ts` lists what each count covers.
+
+- A run's count is the median over its successful samples that have a profile.
+- A count is `more` or `fewer` when tonight is above or below the count of every baseline night.
+  So a lasting change is reported until one night with the new count joins the baseline.
+- `0` is a measured zero. `missing profile` means that no successful sample has a readable request log.
+  `no successful sample` and `not instrumented` are not zeros either.
+  Android does not instrument runner sends or preflights.
+- Runs that get no timing verdict because of their executable origin get no count comparison.
+
+A changed count is a workflow warning. No count fails the run.

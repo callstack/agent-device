@@ -142,7 +142,7 @@ function describeOrigin({ cli, sdk }: MeasuredOrigin): string {
  * target, for the CLI and for the SDK. Versions and commits may differ: they are what a comparison
  * measures. Returns why the timings are not comparable.
  */
-function originRefusal(
+export function originRefusal(
   target: { summary: PerfSummary; label: string },
   baseline: { summary: PerfSummary; label: string }[],
 ): string | undefined {
