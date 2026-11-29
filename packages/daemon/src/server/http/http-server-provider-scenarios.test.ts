@@ -119,6 +119,7 @@ test('Provider-backed integration daemon HTTP server maps RPC methods, auth, and
       'checked-rpc',
       'lease-admission',
       'android-dp-coordinates',
+      'session-lease-id',
     ]);
 
     const command = await callRpc(port, {

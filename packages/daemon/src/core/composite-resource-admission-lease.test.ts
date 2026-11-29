@@ -55,7 +55,9 @@ test.each(['batch', 'replay'] as const)(
       expect(world.bind).not.toHaveBeenCalled();
       expect(owned.finish).not.toHaveBeenCalled();
       expect(world.sessionStore.requireCurrent(world.ref)).toMatchObject(owned.patch);
-      expect(world.leaseRegistry.consumeExpiredLease(lease.leaseId)).toBeUndefined();
+      expect(world.leaseRegistry.consumeExpiredLease(lease.leaseId)).toMatchObject({
+        leaseId: lease.leaseId,
+      });
     } finally {
       await world.daemon.close();
     }
