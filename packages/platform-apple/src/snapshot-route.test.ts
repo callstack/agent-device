@@ -153,6 +153,40 @@ test.for([
   },
 );
 
+// The local bridge's circuit does not depend on the runner session the surface probe names, so its
+// target identity read overlaps the probe's runner round trips instead of waiting behind them.
+test('a local bridge capture resolves its target while the surface probe is in flight', async () => {
+  const resolveTarget = vi.fn(async () => target);
+  let resolvedBeforeProbeAnswered = false;
+  const route = createAppleSnapshotRoute(bridgePresentingHost(), {
+    source: sourceReturning(bridgeAcquisition()),
+    targets: targetsResolvedBy(resolveTarget),
+    systemSurfaceForeground: async () => {
+      resolvedBeforeProbeAnswered = resolveTarget.mock.calls.length === 1;
+      return { foreground: 'background' };
+    },
+  });
+
+  await expect(
+    route.capture(ios, input, signal(), async () => runnerResult()),
+  ).resolves.toMatchObject({ producer: 'simulator-ax-bridge' });
+  expect(resolvedBeforeProbeAnswered).toBe(true);
+});
+
+test('a surface capture ignores the target resolution the probe made unnecessary', async () => {
+  const fallback = vi.fn(async () => surfaceRunnerResult());
+  const route = createAppleSnapshotRoute(platformRuntimeHostFixture(), {
+    source: sourceReturning(bridgeAcquisition()),
+    targets: targetsResolvedBy(vi.fn(async () => Promise.reject(new Error('no app process')))),
+    systemSurfaceForeground: async () => ({
+      foreground: { kind: 'foreground', host: presentSurface.host } as const,
+    }),
+  });
+
+  await expect(route.capture(ios, input, signal(), fallback)).resolves.toBeDefined();
+  expect(fallback).toHaveBeenCalledOnce();
+});
+
 // The structural guarantee every comparison site downstream relies on (#2438): a surface capture is
 // lineaged to the HOST, not to the app (`target.targetId` here), so its comparison key cannot equal
 // an app capture's and no comparison site needs its own surface check.
