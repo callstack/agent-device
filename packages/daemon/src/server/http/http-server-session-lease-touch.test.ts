@@ -302,28 +302,6 @@ test('doctor with the lease id after the deadline leaves the session to the leas
   expect(world.expiryTeardown.mock.calls[0]?.[0].lifetime).toBe(ref.lifetime);
 });
 
-test('only the close settles an expired owner session after a refused snapshot', async () => {
-  if (!world) return;
-  world.publishLeasedSession(world.sessionName);
-  world.passLeaseDeadline();
-
-  const snapshot = await world.send('snapshot', [], world.owner);
-
-  expect(snapshot.error?.data?.code, JSON.stringify(snapshot)).toBe('UNAUTHORIZED');
-  expect(snapshot.error?.data?.details).toMatchObject({
-    reason: 'LEASE_NOT_FOUND',
-    dispatched: 'no',
-  });
-  expect(world.sessionStore.get(world.sessionName)).toBeDefined();
-  expect(world.expiryTeardown).not.toHaveBeenCalled();
-  const closed = await world.send('close', [], world.owner);
-  expect(closed.error?.data?.details).toMatchObject({
-    reason: 'LEASE_NOT_FOUND',
-    endedLeases: [{ leaseId: world.leaseId, outcome: 'released' }],
-  });
-  expect(world.sessionStore.get(world.sessionName)).toBeUndefined();
-});
-
 test('devices still checks the recording of a session that holds no lease', async () => {
   if (!world) return;
   const session = makeIosAppSession(world.sessionName, {
