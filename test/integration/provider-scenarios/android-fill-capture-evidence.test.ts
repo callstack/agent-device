@@ -149,6 +149,8 @@ test(
   SCENARIO_TIMEOUT_MS,
 );
 
+type ElementTarget = Exclude<FillTarget, 'point'>;
+
 const DUPLICATES = [{ hiddenDuplicate: false }, { hiddenDuplicate: true }];
 
 const MOVED_CASES: Array<{ target: ElementTarget; hiddenDuplicate: boolean }> = [
