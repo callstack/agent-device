@@ -68,8 +68,6 @@ export async function resolveHostedCloudAccess(options: {
   const { cloudBaseUrl, authEnv } = resolveHostedOrigin(env, savedOrigin);
   const key = resolveBoundCloudApiKey(env, cloudBaseUrl, hostedOriginMismatch);
   if (key) {
-    const { admitCloudUrl } = await import('../cloud-auth-request.ts');
-    admitCloudUrl(cloudBaseUrl, env);
     return {
       accessToken: key,
       cloudBaseUrl,
