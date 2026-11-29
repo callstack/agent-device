@@ -50,11 +50,11 @@ The versioned CLI help owns command semantics. To drive an app, start with the s
 - Encode invariants in names, types, and boundaries. Write comments only for public APIs, tool directives, or constraints that code cannot show.
 - Resolve a gate failure at the reported invariant. Do not suppress it. Do not add an allowlist to get a pass.
 - Use `@agent-device/selectors` to parse and match selectors. For other shared owners, see `docs/agents/code-ownership.md`.
-- Keep skills as routing cards. Keep `CONTEXT.md` a glossary only. When behavior changes, update the owning help and user docs.
+- Keep skills as routing cards. When behavior changes, update the owning help and user docs.
 
 ## Worktree setup
 
-- Use `pnpm`. Use OXC to format the files you change.
+- Use `pnpm`.
 - If a requested reproduction or a permitted test needs setup, prepare only what it needs.
 - Do not change other worktrees, devices, sessions, dirty files, or experiments. Do not use `git stash`; all worktrees share it.
 - Do not copy `.env` into a worktree. For host credentials, source the main checkout's file by absolute path.
