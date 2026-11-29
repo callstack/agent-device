@@ -42,7 +42,7 @@ async function attachPage(
   signal: AbortSignal | undefined,
   timeoutMs = 30_000,
 ) {
-  if (session.released) {
+  if (session.retirement) {
     session.tunnel = tunnel;
     detachPage(session);
     return await failAfterTeardown(session, interruptedOpen(session, appId), signal);
@@ -96,7 +96,7 @@ async function attachPage(
 function interruptedOpen(session: TvSession, appId: string) {
   return new AppError(
     'COMMAND_FAILED',
-    session.released
+    session.retirement
       ? `The ${session.label} TV lease ended while ${appId} was opening`
       : `The ${session.label} page closed while ${appId} was opening`,
   );
@@ -151,8 +151,10 @@ export function detachPage(session: TvSession) {
  * Waits for every tunnel the session closed and resolves true, or resolves false as soon as the
  * request is cancelled; a removal still running keeps its outcome for a later close or release.
  */
-async function settleTeardown(session: TvSession, signal: AbortSignal | undefined) {
-  const { teardown } = session;
+async function settleTeardown(
+  teardown: TvSession['teardown'],
+  signal: AbortSignal | undefined,
+) {
   if (!teardown) return true;
   if (!signal) {
     await teardown;
@@ -170,8 +172,9 @@ async function settleTeardown(session: TvSession, signal: AbortSignal | undefine
 }
 
 /** Waits for every tunnel the session closed, and throws the first failed removal once. */
-export async function finishTeardown(session: TvSession) {
-  const failure = await session.teardown;
+export async function finishTeardown(session: TvSession, teardown = session.teardown) {
+  const failure = await teardown;
+  if (session.teardown !== teardown) return;
   session.teardown = undefined;
   if (failure) throw failure;
 }
@@ -182,10 +185,13 @@ async function failAfterTeardown(
   primary: unknown,
   signal: AbortSignal | undefined,
 ): Promise<never> {
-  if (await settleTeardown(session, signal)) {
-    const failure = await session.teardown;
-    session.teardown = undefined;
-    if (failure) throw withTunnelRemoval(primary, failure);
+  const { teardown } = session;
+  if (teardown && (await settleTeardown(teardown, signal))) {
+    try {
+      await finishTeardown(session, teardown);
+    } catch (failure) {
+      throw withTunnelRemoval(primary, failure);
+    }
   }
   throw primary;
 }
@@ -196,10 +202,12 @@ export function createPageInteractor(
   signal?: AbortSignal,
 ): Interactor {
   const { tv, label } = session;
+  const leaseEnded = () => new AppError('COMMAND_FAILED', `The ${label} TV lease ended`);
   const unsupported = (what: string) => async (): Promise<never> => {
     throw new AppError('UNSUPPORTED_OPERATION', `${what} is not supported on ${label}`);
   };
   const page = () => {
+    if (session.retirement) throw leaseEnded();
     if (!session.page) {
       throw new AppError('COMMAND_FAILED', `No ${label} app is attached. Run open <appId> first.`);
     }
@@ -250,27 +258,44 @@ export function createPageInteractor(
     await page().send('Input.insertText', { text });
   };
 
+  const runLifecycle = <T>(operation: () => Promise<T>): Promise<T> => {
+    if (session.retirement) return Promise.reject(leaseEnded());
+    const result = (session.lifecycle ?? Promise.resolve()).then(() => {
+      if (session.retirement) throw leaseEnded();
+      return operation();
+    });
+    session.lifecycle = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
   return {
-    async open(app, options) {
-      detachPage(session);
-      await settleTeardown(session, signal);
-      const tunnel = await tv.launch(app, {
-        relaunch: options?.terminateRunningApp === true,
-        signal,
-      });
-      await attachPage(session, app, tunnel, signal);
-      return { launchedAppBundleId: app };
-    },
+    open: (app, options) =>
+      runLifecycle(async () => {
+        detachPage(session);
+        await settleTeardown(session.teardown, signal);
+        if (session.retirement) throw interruptedOpen(session, app);
+        const tunnel = await tv.launch(app, {
+          relaunch: options?.terminateRunningApp === true,
+          signal,
+        });
+        await attachPage(session, app, tunnel, signal);
+        return { launchedAppBundleId: app };
+      }),
     openDevice: unsupported('Opening the device without an app'),
-    async close(app) {
-      detachPage(session);
-      try {
-        await tv.close(app, { signal });
-      } catch (error) {
-        return await failAfterTeardown(session, error, signal);
-      }
-      await finishTeardown(session);
-    },
+    close: (app) =>
+      runLifecycle(async () => {
+        detachPage(session);
+        if (session.retirement) throw leaseEnded();
+        try {
+          await tv.close(app, { signal });
+        } catch (error) {
+          return await failAfterTeardown(session, error, signal);
+        }
+        await finishTeardown(session);
+      }),
     async tap(x, y) {
       await press(x, y, 100);
     },

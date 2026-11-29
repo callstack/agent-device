@@ -40,7 +40,10 @@ export type TvSession = {
   readonly label: string;
   readonly logs: Map<string, PageLog>;
   appId?: string;
-  released?: boolean;
+  /** Settles after all queued open and close operations, regardless of their outcomes. */
+  lifecycle?: Promise<void>;
+  /** Revokes access immediately and holds the TV until lifecycle operations and removals settle. */
+  retirement?: Promise<void>;
   tunnel?: PageTunnel;
   /** Resolves to the first tunnel removal that failed since the last close or release. */
   teardown?: Promise<unknown>;
