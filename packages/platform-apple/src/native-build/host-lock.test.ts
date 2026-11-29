@@ -11,6 +11,9 @@ import { createNativeBuildDeadline } from './deadline.ts';
 /** Every process-table read of this process's own start time, whether blocking or not. */
 const processTable = vi.hoisted(() => ({ ownStartTimeReads: 0, unanswered: 0 }));
 
+// Only the POSIX `ps` read is counted, and native builds run on Apple hosts.
+const windows = process.platform === 'win32';
+
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   const isOwnStartTimeRead = (args: unknown) =>
@@ -72,27 +75,33 @@ async function lockRecorder() {
   };
 }
 
-test('two lock acquisitions read this process start time once and both record it', async () => {
-  const acquire = await lockRecorder();
+test.skipIf(windows)(
+  'two lock acquisitions read this process start time once and both record it',
+  async () => {
+    const acquire = await lockRecorder();
 
-  const first = await acquire('first');
-  assert.equal(processTable.ownStartTimeReads, 1, 'the first acquisition has to ask the host');
-  const second = await acquire('second');
+    const first = await acquire('first');
+    assert.equal(processTable.ownStartTimeReads, 1, 'the first acquisition has to ask the host');
+    const second = await acquire('second');
 
-  assert.equal(processTable.ownStartTimeReads, 1);
-  assert.deepEqual(first, { pid: process.pid, startTime: ownStartTime });
-  assert.deepEqual(second, { pid: process.pid, startTime: ownStartTime });
-});
+    assert.equal(processTable.ownStartTimeReads, 1);
+    assert.deepEqual(first, { pid: process.pid, startTime: ownStartTime });
+    assert.deepEqual(second, { pid: process.pid, startTime: ownStartTime });
+  },
+);
 
-test('an unreadable start time is not remembered, so the host is asked again', async () => {
-  const acquire = await lockRecorder();
-  processTable.unanswered = 1;
+test.skipIf(windows)(
+  'an unreadable start time is not remembered, so the host is asked again',
+  async () => {
+    const acquire = await lockRecorder();
+    processTable.unanswered = 1;
 
-  const first = await acquire('first');
-  const second = await acquire('second');
-  await acquire('third');
+    const first = await acquire('first');
+    const second = await acquire('second');
+    await acquire('third');
 
-  assert.equal(processTable.ownStartTimeReads, 2, 'one unanswered read and one retry');
-  assert.deepEqual(first, { pid: process.pid, startTime: null });
-  assert.deepEqual(second, { pid: process.pid, startTime: ownStartTime });
-});
+    assert.equal(processTable.ownStartTimeReads, 2, 'one unanswered read and one retry');
+    assert.deepEqual(first, { pid: process.pid, startTime: null });
+    assert.deepEqual(second, { pid: process.pid, startTime: ownStartTime });
+  },
+);
