@@ -2,11 +2,7 @@ import { afterEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  beginStderrCapture,
-  createTestHostEnvironment,
-  mkdtempForTestSync,
-} from '@agent-device/test-kit';
+import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 
 vi.mock('../companion/client-metro-companion.ts', () => ({
@@ -556,56 +552,49 @@ test('prepareMetroRuntime retries malformed retryable bridge responses after com
 });
 
 test.each([
-  ['warns before', 'http://bridge.example.test', {}, /http:\/\/bridge\.example\.test are sent/],
-  [
-    'honors the host override for',
-    'http://allowed-bridge.example.test',
-    { AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: '1' },
-    /^$/,
-  ],
-] as const)(
-  'prepareMetroRuntime %s a plain http bridge that gets the bearer',
-  async (_label, proxyBaseUrl, env, expected) => {
-    const projectRoot = mkdtempForTestSync('agent-device-metro-transport-');
-    fs.writeFileSync(
-      path.join(projectRoot, 'package.json'),
-      JSON.stringify({ name: 'metro-transport-test', dependencies: { 'react-native': '0' } }),
-    );
-    const stderr = beginStderrCapture();
-    const atBridgeSend: Array<{ authorization: string | null; stderr: string }> = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        if (url.endsWith('/status')) return new Response('packager-status:running');
-        const authorization = new Headers(init?.headers).get('authorization');
-        atBridgeSend.push({ authorization, stderr: stderr.read() });
-        return new Response('{}', { status: 401 });
-      }),
-    );
+  ['refuses', {}, false],
+  ['honors the host override for', { AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: '1' }, true],
+] as const)('prepareMetroRuntime %s a plain http bridge', async (_label, env, allowed) => {
+  const projectRoot = mkdtempForTestSync('agent-device-metro-transport-');
+  fs.writeFileSync(
+    path.join(projectRoot, 'package.json'),
+    JSON.stringify({ name: 'metro-transport-test', dependencies: { 'react-native': '0' } }),
+  );
+  const authorization: Array<string | null> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/status')) return new Response('packager-status:running');
+      authorization.push(new Headers(init?.headers).get('authorization'));
+      return new Response('{}', { status: 401 });
+    }),
+  );
 
-    try {
-      await assert.rejects(
-        prepareMetroRuntime(
-          {
-            projectRoot,
-            proxyBaseUrl,
-            proxyBearerToken: 'shared-token',
-            bridgeScope: TEST_BRIDGE_SCOPE,
-            reuseExisting: true,
-            installDependenciesIfNeeded: false,
-          },
-          createTestHostEnvironment({ env }),
-        ),
-        /401/,
-      );
-    } finally {
-      stderr.restore();
-      vi.unstubAllGlobals();
-    }
+  try {
+    await assert.rejects(
+      prepareMetroRuntime(
+        {
+          projectRoot,
+          proxyBaseUrl: 'http://bridge.example.test',
+          proxyBearerToken: 'shared-token',
+          bridgeScope: TEST_BRIDGE_SCOPE,
+          reuseExisting: true,
+          installDependenciesIfNeeded: false,
+        },
+        createTestHostEnvironment({ env }),
+      ),
+      allowed
+        ? /401/
+        : (error: unknown) =>
+            error instanceof AppError &&
+            error.code === 'INVALID_ARGS' &&
+            error.message ===
+              'Refusing to send a credential in cleartext to http://bridge.example.test.' &&
+            error.details?.reason === 'insecure_credential_transport',
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 
-    assert.equal(atBridgeSend.length, 1);
-    assert.equal(atBridgeSend[0]!.authorization, 'Bearer shared-token');
-    assert.match(atBridgeSend[0]!.stderr, expected);
-    assert.doesNotMatch(atBridgeSend[0]!.stderr, /shared-token/);
-  },
-);
+  assert.deepEqual(authorization, allowed ? ['Bearer shared-token'] : []);
+});

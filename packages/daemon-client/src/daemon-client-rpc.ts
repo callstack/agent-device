@@ -108,6 +108,21 @@ async function rejectDaemonHttpRpcError(
   const { info, req, stateDir, dispatch, reject } = options;
   const requestId = req.meta?.requestId;
   const payload = toDaemonHttpRpcError(error);
+  if (
+    info.baseUrl &&
+    payload.code === 'INVALID_ARGS' &&
+    payload.details?.reason === 'insecure_credential_transport'
+  ) {
+    reject(
+      new AppError('INVALID_ARGS', payload.message, {
+        reason: payload.details.reason,
+        hint: payload.hint,
+        dispatched: 'no',
+        requestId,
+      }),
+    );
+    return;
+  }
   if (options.skipRemoteDiagnostics) {
     payload.logPath = undefined;
     payload.diagnosticsRecord = undefined;

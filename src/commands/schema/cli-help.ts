@@ -513,7 +513,7 @@ Remote connection providers use the same lifecycle:
 Providers:
   Cloud: agent-device connect cloud --platform ios|android starts a hosted session. Use --needs to require capabilities, --vendor to select a vendor, --device and --os to select a configuration, and --max-minutes to request a duration. Use --max-usd <decimal> to cap the session charge. Use --app-url <url> to preload an app from an HTTPS archive on a supported offering. Use connect cloud list for the catalog.
   Remote config: agent-device connect --remote-config ./remote-config.json uses a local profile.
-  Direct proxy: agent-device connect proxy --daemon-base-url <proxy-agent-device-url> stores the shared proxy profile and client identity. Use https, or a loopback http URL such as an ssh -L forward: for other plain http URLs, 0.21.x warns that the token travels in cleartext and 0.22 refuses (reason insecure_credential_transport). To allow plain http, set AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 in the process that sends the credential: here the client, not the proxy host.
+  Direct proxy: agent-device connect proxy --daemon-base-url <proxy-agent-device-url> stores the shared proxy profile and client identity. Use https or a loopback http URL such as an ssh -L forward. Other plain http URLs fail with insecure_credential_transport unless AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 is set in the client environment.
   BrowserStack (plugin, install separately): agent-device connect browserstack verifies credentials, the exact device, and a bs:// app reference, then stores a local provider profile. It does not create an App Automate session.
   AWS Device Farm (plugin, install separately): install the @agent-device/aws-device-farm plugin, then agent-device connect aws-device-farm verifies credentials and the exact project, device, and optional app upload, then stores a local provider profile. It does not create a remote access session.
   TestMu AI (plugin, install separately): agent-device connect testmu verifies credentials and the exact virtual device (emulator or simulator) or, with --provider-device-type real, real device and OS version, then stores a local provider profile. --provider-app takes an lt:// app reference, an https URL, or a local path: connect looks an lt:// id up among your uploads for that device pool, while URL and local sources are uploaded and validated when open creates the session. It does not create a hub session.
@@ -537,7 +537,8 @@ Device cloud interfaces:
   MCP exposes operational tools such as open, snapshot, click, close, and artifacts. It does not expose connect/disconnect. For direct-provider sessions, run CLI connect first in the same state dir. Use the CLI for sessions started by connect cloud.
 
 Cloud session security and recovery:
-  Cloud API and device endpoints require TLS. Loopback endpoints may use plaintext for local testing.
+  Cloud API URLs require HTTPS or loopback HTTP by default. Set AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 in the CLI environment to allow a plain HTTP cloud API URL on a protected route.
+  Device endpoints require TLS or loopback for local testing.
   Authenticate to the hosted API with agent-device auth login or AGENT_DEVICE_CLOUD_API_KEY.
   After a connect timeout, use the original hosted account or API key. Retry with the same session and allocation options, or run disconnect to check and end the pending session.
   If the connection record is malformed, unreadable, or unsafe, check the original account with the hosted broker and end any active session before repairing local state.
