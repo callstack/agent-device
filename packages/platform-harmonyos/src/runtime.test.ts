@@ -392,10 +392,13 @@ function openInputFixture(overrides: Partial<OpenApplicationInput> = {}): OpenAp
 test('openApplication refuses a launch arg that is not a plain word before any app operation', async () => {
   const hdc = createHarmonyHdcRunnerStub();
   const interactor = { open: vi.fn(async () => undefined), close: vi.fn(async () => undefined) };
-  const binding = await createHarmonyPlatformRuntime({
-    processTransports: { resolve: async () => ({ mode: 'local' as const }) },
-    localInteractors: { resolve: async () => interactor },
-  } as unknown as PlatformRuntimeHost, createHarmonyToolboxWith(createHarmonyHostStub().toolbox, { hdc })).bind({
+  const binding = await createHarmonyPlatformRuntime(
+    {
+      processTransports: { resolve: async () => ({ mode: 'local' as const }) },
+      localInteractors: { resolve: async () => interactor },
+    } as unknown as PlatformRuntimeHost,
+    createHarmonyToolboxWith(createHarmonyHostStub().toolbox, { hdc }),
+  ).bind({
     device,
     intent: { kind: 'ordinary' },
     scope: {

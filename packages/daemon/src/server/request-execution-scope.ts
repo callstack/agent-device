@@ -1,5 +1,5 @@
-import { heldKeyedLockKeys } from '@agent-device/kernel/keyed-lock';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
+import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
 import { restrictRemoteHostInputs } from './remote-host-input-policy.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -366,12 +366,13 @@ export async function createRequestExecutionScope(params: {
       if (!lease || (!settlement && !isInactive(ref))) return { kind: 'admitted' };
       const successorIsCurrent = await authenticateExpiry(ref, lease.leaseId);
       if (
-        command === 'batch' ||
-        command === 'replay' ||
-        isBoundedCompositeRequest(scopedReq) ||
-        (command !== 'close' &&
-          resolveLeaseScope(scopedReq).leaseId === lease.leaseId &&
-          !settlement)
+        !hasOuterLocks &&
+        (command === 'batch' ||
+          command === 'replay' ||
+          isBoundedCompositeRequest(scopedReq) ||
+          (command !== 'close' &&
+            resolveLeaseScope(scopedReq).leaseId === lease.leaseId &&
+            !settlement))
       ) {
         return { kind: 'refused', error: inactiveLease() };
       }
@@ -468,7 +469,7 @@ export async function createRequestExecutionScope(params: {
           {
             ref,
             assertSuccessorCurrent: () => {
-              if (successorIsCurrent && !successorIsCurrent()) throw inactiveLease();
+              if (successorIsCurrent && !successorIsCurrent()) throw inactiveLease('unknown');
             },
           },
         );
@@ -476,11 +477,13 @@ export async function createRequestExecutionScope(params: {
       } catch (error) {
         if (
           acting ||
-          !isInactive(ref) ||
           !(error instanceof AppError) ||
           error.details?.reason !== LEASE_REASONS.notFound.reason
         )
           throw error;
+        if (!isInactive(ref)) {
+          throw successorIsCurrent || hasOuterLocks ? error : thrownBeforeDispatch(error);
+        }
         const expiry = await resolveExpiryAdmission(ref);
         return expiry.kind === 'admitted' ? { kind: 'replan' } : expiry;
       } finally {
@@ -495,7 +498,7 @@ export async function createRequestExecutionScope(params: {
       expiryProbe: boolean,
     ): Promise<LockedAttempt<T>> => {
       if (successorIsCurrent && !successorIsCurrent())
-        return { kind: 'refused', error: inactiveLease() };
+        return { kind: 'refused', error: inactiveLease('unknown') };
       const current = readAddressed();
       if (!lockPlan.keys.length && isInactive(current)) return { kind: 'replan' };
       const admission = await resolveExpiryAdmission(current);
@@ -599,9 +602,6 @@ export async function createRequestExecutionScope(params: {
           };
         }
         startJournal(journal);
-        // ADR 0040 step 7, find slice: `find` gets its session effects as operations pinned to this
-        // admitted lifetime, so its action branches hold no store and never resolve the address
-        // again. Every other command still reaches the store the old way.
         if (command === 'find') {
           const mutations = coordinator.mutate(req, ref, () => true);
           return { req, findSession: { mutations, captureRef: ref } };
@@ -890,8 +890,7 @@ export async function prepareLockedRequestScope(params: {
   });
   const bound = scope.bindSession(binding.req, binding.existingRef);
   const { req: lockedReq, doctorSession, findSession } = bound;
-  // `scope.sessionName` is the resolved store key, so `existingRef` carries the address every
-  // recovery producer below must name — `existingRef.session.name` is only the public name.
+  // Recovery uses the admitted store address carried by existingRef.
   const existingRef = binding.existingRef;
   const existingSession = existingRef?.session;
   updateDiagnosticsScope(output.requestTraceDiagnostics(lockedReq, existingRef, sessionStore));

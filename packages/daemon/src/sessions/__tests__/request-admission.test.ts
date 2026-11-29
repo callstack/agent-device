@@ -760,7 +760,9 @@ test.each([
   const owner = { tenantId: 'tenant-a', runId: 'run-1' };
   const held = registry.allocateLease(owner);
   const other = live ? registry.allocateLease({ tenantId: 'tenant-a', runId: 'run-2' }) : undefined;
-  const session = makeIosSession('default', { lease: { ...owner, leaseId: held.leaseId } });
+  const session = makeIosSession('default', {
+    lease: { ...owner, leaseId: held.leaseId, backend: held.backend },
+  });
 
   assert.throws(
     () =>
