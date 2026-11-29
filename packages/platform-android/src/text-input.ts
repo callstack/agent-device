@@ -5,11 +5,14 @@
  * `fill-verification.ts`.
  */
 import type { FillUnconfirmedVerification } from '@agent-device/contracts/fill-evidence';
+import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
+import type { Point, Rect } from '@agent-device/kernel/snapshot';
 import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
 import {
   AppError,
+  discloseDispatch,
   discloseDispatchAfterSteps,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
@@ -95,8 +98,14 @@ export async function fillAndroid(
   text: string,
   delayMs = 0,
   helper: AndroidHelperSessionOptions = {},
+  resolvedTarget?: ElementTextTarget,
 ): Promise<FillUnconfirmedVerification | void> {
-  const beforeCapture = await readAndroidFillTargetBeforeMutation(device, x, y, helper);
+  const beforeCapture = await readAndroidFillTargetForInput(
+    device,
+    { x, y },
+    helper,
+    resolvedTarget,
+  );
   const beforeTarget = beforeCapture?.targetInput ?? null;
   const providerText = resolveAndroidTextInjector(device);
   if (providerText) {
@@ -267,7 +276,49 @@ const ANDROID_TEXT_ROUTE_REASONS = {
     reason: 'android_test_ime_rebind_unconfirmed',
     commands: ['type'],
   },
+  // The node the fill resolved is visible away from its point, so the point holds another node.
+  fillTargetMoved: { reason: 'android_fill_target_moved', commands: ['fill'] },
 } as const satisfies ReasonTable<'fill'>;
+
+/**
+ * The pre-mutation read of the fill point. It refuses before any input when the node the fill
+ * resolved is now visible away from the point.
+ */
+async function readAndroidFillTargetForInput(
+  device: DeviceInfo,
+  point: Point,
+  helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
+) {
+  const capture = await readAndroidFillTargetBeforeMutation(
+    device,
+    point.x,
+    point.y,
+    helper,
+    resolvedTarget,
+  );
+  if (capture?.resolvedTargetMovedTo && resolvedTarget) {
+    throw androidFillTargetMovedError(point, resolvedTarget, capture.resolvedTargetMovedTo);
+  }
+  return capture;
+}
+
+function androidFillTargetMovedError(point: Point, target: ElementTextTarget, movedTo: Rect) {
+  return discloseDispatch(
+    new AppError(
+      'COMMAND_FAILED',
+      `Android fill target ${target.identifier} moved away from (${point.x}, ${point.y}) before input`,
+      {
+        reason: ANDROID_TEXT_ROUTE_REASONS.fillTargetMoved.reason,
+        identifier: target.identifier,
+        point,
+        movedToRect: movedTo,
+        hint: 'Nothing was typed. Retry the fill with a selector so it resolves the field again, or run snapshot -i before using an @ref.',
+      },
+    ),
+    'no',
+  );
+}
 
 /**
  * Rebinds the test IME so the focused field gets a fresh input session, or throws: a helper whose

@@ -380,7 +380,7 @@ export type Interactor = {
     y: number,
     text: string,
     delayMs?: number,
-    options?: { allowNonHittableCoordinateFallback?: boolean },
+    options?: { allowNonHittableCoordinateFallback?: boolean; target?: ElementTextTarget },
   ): Promise<Record<string, unknown> | void>;
   fillRef?(ref: string, text: string, delayMs?: number): Promise<Record<string, unknown> | void>;
   scroll(

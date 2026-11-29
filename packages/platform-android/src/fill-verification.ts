@@ -3,6 +3,7 @@ import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
 import { containsPoint } from '@agent-device/kernel/rect';
+import type { Rect } from '@agent-device/kernel/snapshot';
 import {
   buildFillFailureDetails,
   isSensitiveFillDiagnosticNode,
@@ -43,6 +44,8 @@ type AndroidTextAtPointScan = {
 type AndroidFillTargetCapture = {
   targetInput: AndroidFillVerificationNode | null;
   uniqueIdentity: boolean;
+  /** Where the resolved node is now, when the capture shows it visible away from the point. */
+  resolvedTargetMovedTo?: Rect;
 };
 
 type AndroidFillVerificationContext = {
@@ -132,6 +135,7 @@ async function readAndroidFillTargetAtPoint(
   x: number,
   y: number,
   helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
 ): Promise<AndroidFillTargetCapture> {
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
   const observation = parseAndroidFillObservation(capture.xml, capture.metadata);
@@ -142,7 +146,32 @@ async function readAndroidFillTargetAtPoint(
     uniqueIdentity:
       completeFreshAndroidFillCapture(capture.metadata) &&
       uniqueAndroidFillTarget(observation.nodes, targetInput),
+    resolvedTargetMovedTo: movedAndroidFillTarget(observation.nodes, resolvedTarget, x, y),
   };
+}
+
+/**
+ * The resolved node's rect when every visible node with its identity now lies away from the
+ * point. A node that still covers the point (the field itself, or a wrapper around it) passes, and
+ * a capture without the identity proves nothing.
+ */
+function movedAndroidFillTarget(
+  nodes: readonly AndroidUiNodeMetadata[],
+  target: ElementTextTarget | undefined,
+  x: number,
+  y: number,
+): Rect | undefined {
+  if (!target?.identifier) return undefined;
+  const matches = nodes.flatMap((node) =>
+    node.rect &&
+    node.visibleToUser !== false &&
+    node.resourceId === target.identifier &&
+    (!target.bundleId || node.packageName === target.bundleId)
+      ? [node.rect]
+      : [],
+  );
+  if (matches.some((rect) => containsPoint(rect, x, y))) return undefined;
+  return matches[0];
 }
 
 export async function readAndroidFillTargetBeforeMutation(
@@ -150,9 +179,10 @@ export async function readAndroidFillTargetBeforeMutation(
   x: number,
   y: number,
   helper: AndroidHelperSessionOptions = {},
+  resolvedTarget?: ElementTextTarget,
 ): Promise<AndroidFillTargetCapture | null> {
   try {
-    return await readAndroidFillTargetAtPoint(device, x, y, helper);
+    return await readAndroidFillTargetAtPoint(device, x, y, helper, resolvedTarget);
   } catch (error) {
     emitDiagnostic({
       level: 'warn',
