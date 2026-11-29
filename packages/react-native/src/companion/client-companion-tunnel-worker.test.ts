@@ -416,7 +416,7 @@ test('metro companion worker proxies websocket frames to the local upstream serv
 
   assert.equal(echoedMessage, 'hello websocket');
   assert.equal(closeFrame.code, 1000);
-}, 15_000);
+});
 
 test('metro companion worker reconnects after the bridge closes immediately after open', async () => {
   const bridgeReconnect = createDeferred<void>();
