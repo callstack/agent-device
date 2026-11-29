@@ -566,7 +566,6 @@ export async function runCompanionTunnelWorker(
   const shutdownRequestedPromise = new Promise<void>((resolve) => {
     resolveShutdownRequested = resolve;
   });
-  let state!: CompanionWorkerState;
   let activeUnregister: Promise<void> | null = null;
   let reconnectTimer: NodeJS.Timeout | null = null;
   let resolveReconnectWait: (() => void) | null = null;
@@ -598,7 +597,7 @@ export async function runCompanionTunnelWorker(
     });
     await activeUnregister;
   };
-  state = {
+  const state: CompanionWorkerState = {
     shutdownRequested: false,
     activeBridgeSocket: null,
     activeBridgeGeneration: null,

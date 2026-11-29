@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, test } from 'vitest';
 import {
   buildCompanionPayload,
+  runCompanionTunnelWorker,
   runCompanionTunnelProcessFromEnv,
 } from './client-companion-tunnel-worker.ts';
 import {
