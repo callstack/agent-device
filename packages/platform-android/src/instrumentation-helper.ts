@@ -179,10 +179,10 @@ const CODE_RE = /^INSTRUMENTATION_(STATUS_CODE|CODE): (-?\d+)\s*$/;
 const SYSTEM_REFUSAL_REPORTER = 'ActivityManagerService';
 const SYSTEM_REFUSAL_STATUS_CODE = -1;
 // The refusal's stdout lines by record kind and key; Bundle order decides which key comes first.
-const SYSTEM_REFUSAL_SHAPES = new Set([
+const SYSTEM_REFUSAL_SHAPES = [
   'STATUS Error,STATUS id,STATUS_CODE',
   'STATUS id,STATUS Error,STATUS_CODE',
-]);
+] as const;
 // The protocol keys whose values are text, by the field they fill.
 const MESSAGE_FIELDS = { shortMsg: 'shortMsg', longMsg: 'longMsg', Error: 'error', stack: 'stack' };
 type MessageField = 'shortMsg' | 'longMsg' | 'error' | 'stack';
@@ -229,7 +229,9 @@ function createInstrumentationOutput() {
   let open: MessageField | undefined;
   const withheld = new Set<MessageField | 'aborted'>();
   // Every non-blank stdout line by kind and key, never by value, for `isSystemRefusal`.
-  const stdoutShape: string[] = [];
+  let shapeLength = 0;
+  let shapeCandidates: readonly string[] = SYSTEM_REFUSAL_SHAPES;
+  let hasShapeLine = false;
   let reportedBySystem = false;
   /** A line the limit cut cannot be proven clean, so its field is withheld like a marked one. */
   const checked = (field: MessageField | 'aborted', text: string, cut: boolean) => {
@@ -248,7 +250,12 @@ function createInstrumentationOutput() {
     return false;
   };
   const readStdoutLine = (line: string, cut: boolean) => {
-    if (line.trim() !== '') stdoutShape.push(stdoutLineShape(line, cut));
+    if (line.trim() !== '' && shapeCandidates.length > 0) {
+      const part = `${hasShapeLine ? ',' : ''}${stdoutLineShape(line, cut)}`;
+      shapeCandidates = shapeCandidates.filter((shape) => shape.startsWith(part, shapeLength));
+      shapeLength += part.length;
+      hasShapeLine = true;
+    }
     if (readFailed(line, cut)) {
       open = undefined;
     } else if (PROTOCOL_RECORD_RE.test(line)) {
@@ -330,7 +337,7 @@ function createInstrumentationOutput() {
      * `Error` and `id=ActivityManagerService`, then status code -1, and no other line.
      */
     isSystemRefusal: () =>
-      SYSTEM_REFUSAL_SHAPES.has(stdoutShape.join(',')) &&
+      shapeCandidates.some((shape) => shape.length === shapeLength) &&
       reportedBySystem &&
       fields.statusCode === SYSTEM_REFUSAL_STATUS_CODE,
   };
