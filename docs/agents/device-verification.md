@@ -33,15 +33,9 @@ Use one session per purpose. To isolate daemon state, create a directory with `m
 Close each session that you opened manually, including failed attempts, with its original session, platform, UDID, and state directory.
 If your session booted a local simulator or emulator, add `--shutdown`, unless the user asks to keep it running.
 
-For `DEVICE_IN_USE`:
-
-- "already in use by session X": follow the `close --session` hint of this daemon.
-- "owned by session X in workspace Y": examine `device status`. Use `device release --stale` only for provably dead owners.
-  A live or uncertain owner blocks `open`, unless the device rebooted after the claim.
-  Do not search for PIDs. Do not steal the claim.
-
-If cleanup is stuck, run `agent-device device status --stale`.
-To stop the owning daemon, run `agent-device daemon stop --state-dir <dir>`. For retained runners, add `--clean`.
+For `DEVICE_IN_USE` or stuck cleanup, follow [claim release](../../website/docs/docs/sessions.md#release-a-device-another-session-or-workspace-holds).
+Do not search for PIDs. Do not steal the claim.
+To stop a daemon and its retained runners, run `agent-device daemon stop --state-dir <dir> --clean`.
 Report incomplete cleanup. If blocked, include the session, state directory, and status output.
 The physical runner handoff checklist is in `docs/evidence/ios-physical-runner-handoff-2026-09-19.md`.
 

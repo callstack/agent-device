@@ -15,8 +15,7 @@ For native behavior, use the owning E2E lane.
 For pure logic, types, or exhaustive cases, use focused tests.
 If an existing scenario covers the regression, extend it.
 Do not add test-only production exports or dependency injection.
-Without the fix, a regression test must fail for the intended reason.
-Use [isolated experiments](test-experiments.md).
+To prove a regression test, use [isolated experiments](test-experiments.md).
 Pure moves retain their tests. Verify discovery at the new path.
 Pair classifier positives with the closest negative.
 Prove identical error text without the typed reason cannot trigger recovery.

@@ -4,9 +4,7 @@ Web automation uses a managed `agent-browser` backend as an implementation detai
 
 - Runtime web commands resolve the backend only from the state-dir managed install at `tools/agent-browser/<version>`.
 - Normal `--platform web` commands do not install the managed backend on first use.
-  If the backend is missing, they fail with a setup hint.
-- Before first web automation or in CI/sandbox bootstrap steps, use `agent-device web setup`.
-- To run the backend health check, use `agent-device web doctor`.
+- For setup and the health check, follow `agent-device help web`.
 - Each backend call spawns the package's declared `bin` entry with the current Node runtime.
   It never spawns the `node_modules/.bin` console shim.
   A shell would reintroduce hazards from argument quoting.
