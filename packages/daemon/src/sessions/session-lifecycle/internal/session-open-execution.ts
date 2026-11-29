@@ -395,10 +395,7 @@ export async function completeOpenCommand(params: {
     selection: preparedSelection,
     outcome,
     tookOverDeviceClaim,
-    hidePreviousClaimOwner:
-      req.internal?.admittedLease?.backend === 'macos-app' ||
-      (tookOverDeviceClaim !== undefined &&
-        !claimOwnerVisible(req, sessionStore, tookOverDeviceClaim)),
+    hidePreviousClaimOwner: shouldHidePreviousClaimOwner(req, sessionStore, tookOverDeviceClaim),
     replacedRuntimeHintsWarning,
   });
   recordPublishedOpen({
@@ -414,6 +411,17 @@ export async function completeOpenCommand(params: {
     result: openResult,
   });
   return { type: 'opened', ref: nextRef, response: { ok: true, data: openResult } };
+}
+
+function shouldHidePreviousClaimOwner(
+  req: DaemonRequest,
+  sessionStore: SessionStore,
+  claim: Parameters<typeof claimOwnerVisible>[2] | undefined,
+): boolean {
+  return (
+    req.internal?.admittedLease?.backend === 'macos-app' ||
+    (claim !== undefined && !claimOwnerVisible(req, sessionStore, claim))
+  );
 }
 
 function recordPublishedOpen(params: {
