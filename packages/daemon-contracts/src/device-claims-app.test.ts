@@ -664,3 +664,78 @@ test('failed whole-Mac acquisition leaves its abandoned app fenced against forei
   });
   assert.equal(otherApp.status, 'conflict');
 });
+
+test.each([
+  { caseName: 'clears the claim it settled', successor: false, status: 'released' },
+  {
+    caseName: 'leaves a successor that claimed the device meanwhile',
+    successor: true,
+    status: 'changed',
+  },
+] as const)(
+  'release --stale settles outside the claim lock, then $caseName',
+  async ({ successor, status }) => {
+    const root = useClaimsRoot();
+    const file = await seedForeignMacClaim(root, {
+      bundleId: 'com.example.one',
+      ownerPid: 999_999_999,
+    });
+    const settledWithLockFree: boolean[] = [];
+    const outcomes = await releaseProvenStaleDeviceClaims({
+      selectors: {},
+      env: process.env,
+      reconcile: async (claim) => {
+        // An export can take minutes, and every `open` of the device waits on this lock.
+        settledWithLockFree.push(!fs.existsSync(`${file}.lock`));
+        if (successor)
+          fs.writeFileSync(file, JSON.stringify({ ...claim, ownerToken: 'successor-token' }));
+        return { status: 'reconciled' };
+      },
+    });
+    assert.deepEqual(
+      outcomes.map((outcome) => outcome.status),
+      [status],
+    );
+    assert.deepEqual(settledWithLockFree, [true]);
+    assert.equal(fs.existsSync(file), successor);
+    if (successor)
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).ownerToken, 'successor-token');
+  },
+);
+
+test('a second release --stale refuses while another one exports the same device', async () => {
+  const root = useClaimsRoot();
+  const file = await seedForeignMacClaim(root, {
+    bundleId: 'com.example.one',
+    ownerPid: 999_999_999,
+  });
+  const { promise: exporting, resolve: entered } = Promise.withResolvers<void>();
+  const { promise: finished, resolve: finish } = Promise.withResolvers<void>();
+  const first = releaseProvenStaleDeviceClaims({
+    selectors: {},
+    env: process.env,
+    reconcile: async () => {
+      entered();
+      await finished;
+      return { status: 'reconciled' };
+    },
+  });
+  await exporting;
+  const reconcile = vi.fn(async () => ({ status: 'reconciled' }) as const);
+  const second = await releaseProvenStaleDeviceClaims({
+    selectors: {},
+    env: process.env,
+    reconcile,
+  });
+  assert.deepEqual(
+    second.map(({ status, reason }) => ({ status, reason })),
+    [{ status: 'retained', reason: 'release-in-progress' }],
+  );
+  assert.equal(reconcile.mock.calls.length, 0);
+  finish();
+  assert.deepEqual(
+    (await first).map(({ status }) => status),
+    ['released'],
+  );
+  assert.equal(fs.existsSync(file), false);
+});

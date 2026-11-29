@@ -15,6 +15,20 @@ const adbExecutor = vi.hoisted(() => ({
     | undefined,
 }));
 
+const playability = vi.hoisted(() => ({
+  verdict: undefined as 'playable' | 'unplayable' | 'unknown' | undefined,
+}));
+
+vi.mock('@agent-device/capture-kit/recording-video', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('@agent-device/capture-kit/recording-video')>();
+  return {
+    ...original,
+    videoPlayability: async (...args: Parameters<typeof original.videoPlayability>) =>
+      playability.verdict ?? (await original.videoPlayability(...args)),
+  };
+});
+
 vi.mock('@agent-device/platform-android/mechanics', async (importOriginal) => {
   const original =
     await importOriginal<typeof import('@agent-device/platform-android/mechanics')>();
@@ -90,3 +104,30 @@ test('places the current boot from the device uptime once its storage is readabl
     now.mockRestore();
   }
 });
+
+test.each([
+  { verdict: 'playable', answer: { playable: true } },
+  { verdict: 'unplayable', answer: { playable: false } },
+  { verdict: 'unknown', answer: { playable: false, playabilityUnknown: true } },
+] as const)(
+  'a pulled copy the validator calls $verdict answers that',
+  async ({ verdict, answer }) => {
+    adbExecutor.override = async () => result('');
+    playability.verdict = verdict;
+    try {
+      const transport = await createAndroidScreenRecordingTransport(
+        android,
+        createLiveTestHostEnvironment(),
+      );
+      const pulled = await transport.pullPlayable({
+        remotePath: '/sdcard/capture.mp4',
+        outputPath: '/tmp/c.mp4',
+      });
+      expect(pulled).toMatchObject({ exitCode: 0, ...answer });
+      if (verdict !== 'unknown') expect(pulled).not.toHaveProperty('playabilityUnknown');
+    } finally {
+      adbExecutor.override = undefined;
+      playability.verdict = undefined;
+    }
+  },
+);

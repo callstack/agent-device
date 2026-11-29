@@ -20,6 +20,8 @@ import { resolveSessionDir } from './session-artifact-paths.ts';
 export function createDeviceClaimReconciler(params: {
   gateway: DeviceRuntimeGateway<PlatformRuntimeOperations>;
   scope: PlatformRequestScope;
+  /** Only an explicit `device release --stale` exports: an export can take minutes. */
+  exportsRecordings?: true;
 }): (
   claim: DeviceClaim,
   inspection?: ClaimRecoveryInspection,
@@ -162,15 +164,19 @@ const DEVICE_CLAIM_DURABLE_RESOURCES = {
   'screen-recording': {
     resourceKind: 'screen-recording',
     store: screenRecordingDurableResource.store,
-    // An Android recording that still needs an export or a stop keeps the claim. Other families keep
-    // exact-owner cleanup.
+    // Other families keep exact-owner cleanup: their recovered export is not proven to finish.
     recover: async (params, sessionsDir, resourcePath, claim) =>
       await recoverScreenRecordingResourceAfterDaemonLock({
         sessionsDir,
         resourcePath,
         gateway: params.gateway,
         scope: params.scope,
-        reattachedSettlement: claim.device.family === 'android' ? 'retain' : 'force-cleanup',
+        reattachedSettlement:
+          claim.device.family !== 'android'
+            ? 'force-cleanup'
+            : params.exportsRecordings
+              ? 'finish'
+              : 'retain',
       }),
   },
   'audio-probe': {

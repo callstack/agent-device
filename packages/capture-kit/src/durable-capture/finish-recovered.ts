@@ -1,7 +1,7 @@
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import type { LiveResourceHandle } from '@agent-device/contracts/durable-resource';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
-import { AppError, errorMessage } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS, errorMessage } from '@agent-device/kernel/errors';
 import {
   acquireDurableCaptureRecoveryAuthorityBeforeDeadline,
   type DurableCaptureRecoveryControl,
@@ -101,7 +101,15 @@ export async function finishRecoveredDurableCapture<
           },
         );
       case 'unreattachable': {
-        if (allowsDurableCaptureDescriptorCleanup(authority.reattached.reason)) {
+        // An Android recorder that could not be reached may come back with its chunks exportable.
+        if (
+          allowsDurableCaptureDescriptorCleanup(authority.reattached.reason) &&
+          !(
+            definition.resourceKind === 'screen-recording' &&
+            envelope.device.family === 'android' &&
+            authority.reattached.reason === DURABLE_RESOURCE_REASONS.ownerUnavailable.reason
+          )
+        ) {
           const cleanup = await cleanupDurableCaptureDescriptor(definition, {
             envelope,
             resourcePath: params.resourcePath,

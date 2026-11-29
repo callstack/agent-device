@@ -71,12 +71,14 @@ export async function withDeviceClaimLockHeld<Result>(
   deviceKey: string,
   env: EnvMap,
   task: () => Promise<Result>,
+  /** `export` takes the separate lock one `release --stale` export holds, which `open` never waits on. */
+  lock: 'claim' | 'export' = 'claim',
 ): Promise<DeviceClaimLockHeld<Result>> {
   const owner = readCurrentOwnerIdentity();
   const attempt = tryAcquireProcessLock({
-    lockDirPath: deviceClaimLockPath(deviceKey, env),
+    lockDirPath: `${resolveDeviceClaimPath(deviceKey, env)}.${lock === 'claim' ? 'lock' : 'export.lock'}`,
     owner: { pid: owner.pid, startTime: owner.startTime, acquiredAtMs: Date.now() },
-    description: `device claim for ${deviceKey}`,
+    description: `device ${lock} for ${deviceKey}`,
   });
   if (attempt.status !== 'acquired') return { status: 'conflict' };
   try {

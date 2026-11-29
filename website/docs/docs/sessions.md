@@ -252,13 +252,19 @@ To free a device:
   uncertain, PID-reused, corrupt, and deleted-state-directory claims are refused with the reason;
   `device release` never forces them.
 - `open` replaces such a claim itself once that owner's durable resources are settled.
-- For an Android screen recording that owner left, daemon startup, `open` and `device release --stale`
-  settle only a recording that needs no export. That is one whose recorder ended with its artifact
-  gone, a launch interrupted before it committed a chunk, whose writer they stop and whose artifact
-  they delete as earlier releases did, or one whose serial answers for a completed boot that began
-  after the recorder ran and no longer holds the recording, unless a `record stop` had begun. Any
-  other recording keeps the claim and stays on the device, and so does one whose device does not
-  answer.
+- `device release --stale` exports an Android screen recording that owner left to its own output
+  path or, when a file sits there now, to `<name>.recovered-<session>.mp4` (then `-2`, `-3`, and so
+  on). It stops every recorder that still runs first. A chunk that does not play is kept beside the
+  video as `<name>.unplayable-<N>.mp4`, and a chunk the device no longer holds is skipped. When the
+  serial answers for a completed boot that began after the recorder ran and no longer holds the
+  recording, a copy an earlier `record stop` collected on the host is exported, and otherwise the
+  recording settles without one. While the device does not answer, or a pull fails, the recording
+  and the claim stay; chunks already pulled are kept, so a retry continues from them. A second
+  `release --stale` for the device while one exports reports `release-in-progress`.
+- Daemon startup and `open` never export a recording. They settle one that needs no export, such as
+  one whose recorder ended with its artifact gone, or a launch interrupted before it committed a
+  chunk, whose writer they stop and whose artifact they delete as earlier releases did. Otherwise
+  they keep the claim and name the `device release --stale` command that settles it.
 - A recording started by an older agent-device version carries no boot record, so a replacement device cannot
   settle it: delete `screen-recording.resource.json` from the owner's session directory, then run
   `agent-device device release --stale` again.

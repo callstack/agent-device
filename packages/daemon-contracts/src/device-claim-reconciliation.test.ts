@@ -416,21 +416,45 @@ test.each(['.', '..'])(
 
 test.each([
   {
-    caseName: 'on Android leaves it, untouched, to an export',
+    caseName: 'on Android exports it on an explicit release and clears the claim',
     family: 'android',
+    exportsRecordings: true,
+    finishError: undefined,
+    result: { status: 'reconciled' },
+    lifecycle: 'completed',
+    finished: true,
+  },
+  {
+    caseName: 'on Android keeps it, its material, and the claim when the export fails',
+    family: 'android',
+    exportsRecordings: true,
+    finishError: new Error('adb timed out after 5000ms'),
     result: { status: 'retained', reason: 'screen-recording-cleanup-pending' },
     lifecycle: 'open',
+    finished: true,
+  },
+  {
+    caseName: 'on Android leaves it, untouched, to an explicit release at startup and open',
+    family: 'android',
+    exportsRecordings: undefined,
+    finishError: undefined,
+    result: { status: 'retained', reason: 'screen-recording-cleanup-pending' },
+    lifecycle: 'open',
+    finished: false,
   },
   {
     caseName: 'on another family keeps exact-owner cleanup',
     family: 'apple',
+    exportsRecordings: true,
+    finishError: undefined,
     result: { status: 'reconciled' },
     lifecycle: 'completed',
+    finished: false,
   },
 ] as const)(
   'a dead owner recording reattached live $caseName',
-  async ({ family, result, lifecycle }) => {
-    const stateDir = mkdtempForTestSync('device-claim-recording-retain-');
+  async ({ family, exportsRecordings, finishError, result, lifecycle, finished }) => {
+    const stateDir = mkdtempForTestSync('device-claim-recording-finish-');
     const android = makeClaim(stateDir);
     const claim: DeviceClaim =
       family === 'android'
@@ -459,18 +483,21 @@ test.each([
         metadata: { phase: 'active' },
       }),
     );
-    const finish = vi.fn(async () => ({
-      status: 'completed' as const,
-      result: {
-        backend: 'adb screenrecord',
-        outPath,
-        startedAt: 1,
-        completedAt: 2,
-        scope: 'device' as const,
-        showTouches: false,
-        recordOnlySession: false,
-      },
-    }));
+    const finish = vi.fn(async () => {
+      if (finishError) throw finishError;
+      return {
+        status: 'completed' as const,
+        result: {
+          backend: 'adb screenrecord',
+          outPath,
+          startedAt: 1,
+          completedAt: 2,
+          scope: 'device' as const,
+          showTouches: false,
+          recordOnlySession: false,
+        },
+      };
+    });
     const forceCleanup = vi.fn(async () => ({ status: 'cleaned' as const }));
     const handle = { finish, forceCleanup, [Symbol.asyncDispose]: async () => {} };
     const gateway = {
@@ -497,14 +524,15 @@ test.each([
       beforeGateway: inspectDeviceClaimRecovery,
       composeGateway: () => gateway,
       trackDisposal: () => {},
+      ...(exportsRecordings ? { exportsRecordings } : {}),
     });
     const before = fs.readFileSync(screenPath);
 
     await expect(settleVerifiedOrphanedClaim(claim, reconcile, env)).resolves.toEqual(result);
-    expect(finish).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledTimes(finished ? 1 : 0);
     const cleanedUp = family !== 'android';
     expect(forceCleanup).toHaveBeenCalledTimes(cleanedUp ? 1 : 0);
-    if (!cleanedUp) expect(fs.readFileSync(screenPath)).toEqual(before);
+    if (!exportsRecordings) expect(fs.readFileSync(screenPath)).toEqual(before);
     expect(fs.existsSync(resolveDeviceClaimPath(claim.deviceKey, env))).toBe(lifecycle === 'open');
     expect(screenRecordingDurableResource.store.read(screenPath)).toMatchObject({
       status: 'decoded',

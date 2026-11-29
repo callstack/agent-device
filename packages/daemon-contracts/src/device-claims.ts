@@ -48,7 +48,11 @@ import {
   type DeviceClaimReconciler,
   type InspectedClaimSettlement,
 } from './device-claim-settlement.ts';
-import { withDeviceClaimLock, writeDeviceClaim } from './device-claim-store.ts';
+import {
+  withDeviceClaimLock,
+  withDeviceClaimLockHeld,
+  writeDeviceClaim,
+} from './device-claim-store.ts';
 
 export { canonicalLocalDeviceKey } from './device-claim-paths.ts';
 export { withDeviceClaimLockHeld } from './device-claim-store.ts';
@@ -578,6 +582,8 @@ export async function releaseProvenStaleDeviceClaims(params: {
   return outcomes;
 }
 
+const exportingDevices = new Set<string>();
+
 async function releaseInspectedStaleClaim(
   entry: InspectedDeviceClaim,
   reconcile: DeviceClaimReconciler,
@@ -609,18 +615,47 @@ async function releaseInspectedStaleClaim(
     return { ...base, status: 'refused', reason: 'claim-file-name-mismatch' };
   }
   const { deviceKey, ownerToken } = claim;
-  return await withDeviceClaimLock(deviceKey, env, async () => {
+  const changed = { ...base, status: 'changed' as const, reason: 'claim-changed-during-release' };
+  // Settled outside the claim lock, which every `open` waits on, and cleared only while the retiring
+  // owner's token still names the claim. The record fence guards the export itself.
+  const stillStale = async () => {
     const current = await inspectDeviceClaimFile(resolveDeviceClaimPath(deviceKey, env));
-    if (
-      !current?.claim ||
-      current.claim.ownerToken !== ownerToken ||
-      !deviceClaimOwnerCannotRelease(current.classification)
-    ) {
-      return { ...base, status: 'changed' as const, reason: 'claim-changed-during-release' };
-    }
-    const result = await settleVerifiedOrphanedClaim(current.claim, reconcile, env);
-    if (result.status === 'retained') {
-      return { ...base, status: 'retained' as const, reason: result.reason };
+    return current?.claim?.ownerToken === ownerToken &&
+      deviceClaimOwnerCannotRelease(current.classification)
+      ? current.claim
+      : undefined;
+  };
+  const settling = await withDeviceClaimLock(deviceKey, env, stillStale);
+  if (!settling) return changed;
+  // Another release, in this process or another, may be exporting the same records, and the record
+  // fence holds only within a process.
+  const exported = exportingDevices.has(deviceKey)
+    ? ({ status: 'conflict' } as const)
+    : await withDeviceClaimLockHeld(
+        deviceKey,
+        env,
+        async () => {
+          exportingDevices.add(deviceKey);
+          try {
+            return await reconcile(settling);
+          } finally {
+            exportingDevices.delete(deviceKey);
+          }
+        },
+        'export',
+      );
+  if (exported.status === 'conflict')
+    return { ...base, status: 'retained' as const, reason: 'release-in-progress' };
+  const result = exported.result;
+  if (result.status === 'retained') {
+    return { ...base, status: 'retained' as const, reason: result.reason };
+  }
+  return await withDeviceClaimLock(deviceKey, env, async () => {
+    if (!(await stillStale())) return changed;
+    try {
+      fs.unlinkSync(resolveDeviceClaimPath(deviceKey, env));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     emitDiagnostic({
       level: 'info',

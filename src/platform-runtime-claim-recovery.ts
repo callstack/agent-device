@@ -108,6 +108,7 @@ export async function runStaleDeviceClaimRelease(
         beforeGateway: inspectDeviceClaimRecovery,
         trackDisposal: disposals.track,
         disposeBudgetMs: options.disposeBudgetMs,
+        exportsRecordings: true,
       }),
     });
     await options.afterOutcomes?.(outcomes);

@@ -64,7 +64,13 @@ function harness(
     startTransportScreenRecording({
       host: {
         screenRecording: {
-          outputs: { prepare, copy: async () => {}, remove: async () => 'removed' as const },
+          outputs: {
+            prepare,
+            copy: async () => {},
+            remove: async () => 'removed' as const,
+            exists: async () => false,
+            size: async () => undefined,
+          },
           finalize: { sniff: async () => {}, complete },
         },
       },
@@ -164,7 +170,13 @@ test('unsupported options are refused with a typed error before the output is pr
   const started = startTransportScreenRecording({
     host: {
       screenRecording: {
-        outputs: { prepare, copy: async () => {}, remove: async () => 'removed' as const },
+        outputs: {
+          prepare,
+          copy: async () => {},
+          remove: async () => 'removed' as const,
+          exists: async () => false,
+          size: async () => undefined,
+        },
         finalize: { sniff: async () => {}, complete: async () => ({}) },
       },
     },

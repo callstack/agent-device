@@ -12,6 +12,7 @@ import { compileSwiftSources, runSwiftHelper } from '@agent-device/host-swift/sw
 import {
   hasVideoContainer,
   isPlayableVideo,
+  videoPlayability,
   prepareVideoValidator,
   waitForPlayableVideo,
 } from './video.ts';
@@ -376,8 +377,10 @@ test('a validator run that times out reads as not playable, whatever bound stopp
   try {
     await expect(isPlayableVideo(mp4, host, Deadline.fromTimeoutMs(5))).resolves.toBe(false);
     await expect(isPlayableVideo(mp4, host)).resolves.toBe(false);
+    // The verdict a caller that keeps the file reads: nobody established it does not play.
+    await expect(videoPlayability(mp4, host)).resolves.toBe('unknown');
     expect(vi.mocked(runCmd).mock.calls.map(([, , options]) => options?.timeoutMs)).toEqual([
-      5, 10_000,
+      5, 10_000, 10_000,
     ]);
   } finally {
     vi.useRealTimers();
@@ -412,6 +415,9 @@ test('refuses an MP4 container that never declares a movie header', async () => 
   await expect(
     isPlayableVideo(writeFixture('no-moov.mp4', container), createTestHost()),
   ).resolves.toBe(false);
+  await expect(
+    videoPlayability(writeFixture('no-moov.mp4', container), createTestHost()),
+  ).resolves.toBe('unplayable');
   expect(runCmd).not.toHaveBeenCalled();
 });
 

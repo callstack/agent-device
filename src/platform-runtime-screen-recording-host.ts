@@ -44,6 +44,16 @@ export function createScreenRecordingRuntimeHost(options: {
         await import('./platform-runtime-screen-recording-output-host.ts');
       return await createScreenRecordingOutputHost().remove(filePath);
     },
+    exists: async (filePath) => {
+      const { createScreenRecordingOutputHost } =
+        await import('./platform-runtime-screen-recording-output-host.ts');
+      return await createScreenRecordingOutputHost().exists(filePath);
+    },
+    size: async (filePath) => {
+      const { createScreenRecordingOutputHost } =
+        await import('./platform-runtime-screen-recording-output-host.ts');
+      return await createScreenRecordingOutputHost().size(filePath);
+    },
   });
   const finalize: ScreenRecordingRuntimeHost['finalize'] = Object.freeze({
     sniff: async (input) => {

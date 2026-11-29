@@ -10,7 +10,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { type ShellWord, shellFragment, shellQuote } from '@agent-device/kernel/device-shell';
-import { isPlayableVideo } from '@agent-device/capture-kit/recording-video';
+import { videoPlayability } from '@agent-device/capture-kit/recording-video';
 import { loadAndroidMechanics } from './platform-runtime-android-mechanics.ts';
 
 const ANDROID_MANIFEST_NAME = 'agent-device-recording-active.json';
@@ -142,9 +142,12 @@ export async function createAndroidScreenRecordingTransport(
         allowFailure: true,
         signal,
       });
+      if (result.exitCode !== 0) return { ...result, playable: false };
+      const playability = await videoPlayability(outputPath, host);
       return {
         ...result,
-        playable: result.exitCode === 0 && (await isPlayableVideo(outputPath, host)),
+        playable: playability === 'playable',
+        ...(playability === 'unknown' ? { playabilityUnknown: true } : {}),
       };
     },
     remove: async (remotePath, signal) =>

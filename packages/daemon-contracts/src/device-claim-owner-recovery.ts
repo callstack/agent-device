@@ -105,12 +105,20 @@ export function createOwnerScopedDeviceClaimReconciler(
     trackDisposal: (disposal: Promise<void>) => void;
     /** Optional per-transaction disposal budget override, for tests that exercise the bound. */
     disposeBudgetMs?: number;
+    /** Set by an explicit `device release --stale`, the one caller that exports recordings. */
+    exportsRecordings?: true;
   }>,
 ): DeviceClaimReconciler {
   const disposeBudgetMs = params.disposeBudgetMs ?? DEVICE_CLAIM_RECOVERY_DISPOSE_BUDGET_MS;
   const compose =
     params.composeRecovery ??
-    ((stateDir) => composeOwnerScopedClaimRecovery(stateDir, params.scope, params.composeGateway));
+    ((stateDir) =>
+      composeOwnerScopedClaimRecovery(
+        stateDir,
+        params.scope,
+        params.composeGateway,
+        params.exportsRecordings,
+      ));
   return async (claim) => {
     const inspection = await params.beforeGateway?.(claim);
     if (inspection?.status === 'retained') return inspection;
@@ -230,6 +238,7 @@ function composeOwnerScopedClaimRecovery(
   stateDir: string,
   scope: PlatformRequestScope,
   composeGateway: ClaimRecoveryGatewayFactory,
+  exportsRecordings: true | undefined,
 ): OwnerScopedClaimRecovery {
   const daemonPaths = resolveDaemonPaths(stateDir);
   const gateway = composeGateway({
@@ -246,7 +255,11 @@ function composeOwnerScopedClaimRecovery(
     }),
   });
   return {
-    reconcile: createDeviceClaimReconciler({ gateway, scope }),
+    reconcile: createDeviceClaimReconciler({
+      gateway,
+      scope,
+      ...(exportsRecordings ? { exportsRecordings } : {}),
+    }),
     dispose: async () => {
       await gateway.shutdown();
     },

@@ -284,10 +284,13 @@ native children left behind by an incomplete start, before any manifest existed.
 It prefers `SIGINT` for `simctl` (#2457).
 
 This amendment narrows those rules for an Android recording whose owner left a stale device claim (ADR 0040).
-Recovery of that claim never exports the recording.
-It settles only a record that needs no export: a reattach that answers terminal, or one that leaves only descriptor cleanup.
-Every other record keeps the claim.
-A recording whose device has finished a later boot without its evidence settles without an export, unless its stop had begun and may have left a copy on the host.
+Daemon start and `open` never export such a recording.
+They settle only a record that needs no export: a reattach that answers terminal, or one that leaves only descriptor cleanup.
+Every other record keeps the claim, and `device release --stale` is the one entry point that exports it.
+That export stops every recorder first and then journals each chunk as it is pulled.
+A chunk that does not play after the stop's retries is kept on the host beside the export.
+When no chunk plays, the record settles with those bytes on the host instead of staying `open`, so the claim does not stay blocked.
+A recording whose device has finished a later boot without its evidence settles from a copy the stop collected on the host, or without an export.
 
 Artifact cleanup is a separate, explicit decision (rule 6).
 Session teardown and failed-start rollback dispose through the backend under the fence.

@@ -10,6 +10,7 @@ import type {
 } from '@agent-device/contracts/screen-recording-runtime';
 import type { ScreenRecordingFinalization } from '@agent-device/contracts/recording-stop-progress';
 import { stopAndExportScreenRecording } from '@agent-device/capture-kit/recording-stop-sequence';
+import type { JsonObject } from '@agent-device/contracts/client';
 import { measureCapturedWindow } from './captured-window.ts';
 import { chunkPathAt } from '@agent-device/capture-kit/recording-output-path';
 import {
@@ -83,11 +84,14 @@ export async function finalizeAndroidRecording(
       },
       // Each chunk is pulled until its host copy plays, which is the playability check for the pulled
       // set; the finalizer checks the export once more because that is the file the caller is served.
-      collect: (collectedPath) => pullChunks(transport, evidence.chunks, collectedPath),
+      collect: async (collectedPath) => {
+        await pullChunks(transport, evidence.chunks, collectedPath);
+        progress?.record({ [COLLECTED_CHUNKS_KEY]: evidence.chunks.length });
+      },
       finalize: ({ collectedPath, exportPath, stoppedAtMs }) =>
         exportCollectedChunks({
           host,
-          evidence,
+          count: evidence.chunks.length,
           recording,
           startedAtMs,
           stoppedAtMs,
@@ -101,31 +105,46 @@ export async function finalizeAndroidRecording(
   return await recordCompletionAndDisposeChunks(params, outcome);
 }
 
-/** Copies the collected set onto the caller's paths and finalizes the export, never the pulled set. */
-async function exportCollectedChunks(
+/** The chunk count journaled beside a collected set, for a stop that resumes from it alone. */
+export const COLLECTED_CHUNKS_KEY = 'androidCollectedChunks';
+
+export function collectedChunkCount(metadata: JsonObject | undefined): number | undefined {
+  const stored = metadata?.[COLLECTED_CHUNKS_KEY];
+  return typeof stored === 'number' && Number.isSafeInteger(stored) && stored > 0
+    ? stored
+    : undefined;
+}
+
+/**
+ * Copies the collected set onto the caller's paths and finalizes the export, never the pulled set. An
+ * `exclusive` export leaves a file already at a path in place and removes only what it wrote.
+ */
+export async function exportCollectedChunks(
   params: Readonly<{
     host: PlatformRuntimeHost;
-    evidence: NativeManifest;
+    count: number;
     recording: ScreenRecordingLiveSnapshot;
     startedAtMs: number;
     stoppedAtMs: number;
     collectedPath: string;
     exportPath: string;
+    exclusive?: boolean;
   }>,
 ): Promise<ScreenRecordingFinalization> {
-  const { host, evidence, recording, collectedPath, exportPath } = params;
+  const { host, count, recording, collectedPath, exportPath } = params;
   const files = chunkFilePairs({
     collectedPath,
     exportPath,
     exportClientPath: recording.clientOutPath,
-    count: evidence.chunks.length,
+    count,
   });
   const chunked = files.length > 1;
   let finalization: Awaited<
     ReturnType<PlatformRuntimeHost['screenRecording']['finalize']['complete']>
   >;
+  const written: string[] = [];
   try {
-    await copyCollectedChunksToExport(host, files);
+    await copyCollectedChunksToExport(host, files, params.exclusive === true, written);
     finalization = await host.screenRecording.finalize.complete({
       outputPath: exportPath,
       showTouches: chunked ? false : recording.showTouches,
@@ -136,7 +155,8 @@ async function exportCollectedChunks(
     });
   } catch (error) {
     // The caller's paths only ever hold bytes the finalizer accepted. The collected set stays for the retry.
-    for (const { served } of files) await host.screenRecording.outputs.remove(served.path);
+    const owned = params.exclusive ? written : files.map(({ served }) => served.path);
+    for (const servedPath of owned) await host.screenRecording.outputs.remove(servedPath);
     throw error;
   }
   // The length is measured on the pulled set because those are the bytes the recorder wrote; the
@@ -152,9 +172,16 @@ async function exportCollectedChunks(
 async function copyCollectedChunksToExport(
   host: PlatformRuntimeHost,
   files: readonly Readonly<{ collected: ScreenRecordingChunk; served: ScreenRecordingChunk }>[],
+  exclusive: boolean,
+  written: string[],
 ): Promise<void> {
   for (const { collected, served } of files) {
-    await host.screenRecording.outputs.copy({ from: collected.path, to: served.path });
+    await host.screenRecording.outputs.copy({
+      from: collected.path,
+      to: served.path,
+      ...(exclusive ? { exclusive } : {}),
+    });
+    written.push(served.path);
   }
 }
 
@@ -163,7 +190,7 @@ async function copyCollectedChunksToExport(
  * second copy of the video behind with nothing left to read it. A refused removal is not a failure the
  * caller can act on, because their video already exists.
  */
-async function discardCollectedChunks(
+export async function discardCollectedChunks(
   host: PlatformRuntimeHost,
   collectedPath: string,
   count: number,
@@ -215,12 +242,13 @@ function finalizationFromExport(
  * export already earned. Its disposition is true of the moment it was written, and every reader — this
  * one included — re-reads that one field from the device rather than replaying it.
  */
-async function recordCompletionAndDisposeChunks(
+export async function recordCompletionAndDisposeChunks(
   params: Readonly<{
-    host: PlatformRuntimeHost;
     transport: Transport;
     evidence: NativeManifest;
     manifestPath: string;
+    /** The recording's own device files outside `evidence.chunks`, removed with them. */
+    abandonedPaths?: readonly string[];
   }>,
   outcome: Readonly<{ status: 'completed'; result: ScreenRecordingCompletion }>,
 ): Promise<FinishOutcome<ScreenRecordingCompletion>> {
@@ -231,6 +259,10 @@ async function recordCompletionAndDisposeChunks(
     createCompletedNativeManifest(evidence, outcome.result),
   );
   await cleanupChunks(transport, evidence.chunks);
+  for (const remotePath of params.abandonedPaths ?? []) {
+    if (!(await transport.remove(remotePath)))
+      throw new Error(`failed to remove Android recording artifact: ${remotePath}`);
+  }
   // Disposal is over once the device stops showing the chunks. A removal the device reported but did
   // not perform stays owed instead of being declared done by the call's return value.
   return {

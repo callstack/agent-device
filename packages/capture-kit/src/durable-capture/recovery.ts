@@ -1,4 +1,4 @@
-import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import {
@@ -14,11 +14,12 @@ import {
   type DurableCaptureRecoveryAuthority,
   type DurableCaptureRecoveryControl,
 } from './recovery-authority.ts';
-import { withDurableCaptureResourceFence } from './fence.ts';
+import { isCompletedDurableCaptureError, withDurableCaptureResourceFence } from './fence.ts';
 import type { DurableCaptureRecordDefinition } from './definition.ts';
 import { durableCaptureDiagnosticPrefix } from './labels.ts';
 import {
   cleanupDurableCaptureDescriptor,
+  finishDurableCaptureHandle,
   markCompletingDurableCapture,
   transitionCleanupOutcome,
 } from './transitions.ts';
@@ -53,10 +54,11 @@ export type DurableCaptureRecoveryParams<K extends string, H extends LiveResourc
    */
   acquisitionDeadlineMs?: number;
   /**
-   * What recovery does with a live reattached resource: dispose of it (the default), or `retain` it
-   * untouched, settling only terminal or cleanup-only records.
+   * What recovery does with a live reattached resource: dispose of it (the default), `finish` it as
+   * its own stop would while retaining an owner that could not be reached, or `retain` it untouched
+   * for a caller that must stay fast, settling only terminal or cleanup-only records.
    */
-  reattachedSettlement?: 'force-cleanup' | 'retain';
+  reattachedSettlement?: 'force-cleanup' | 'finish' | 'retain';
   onDiagnostic?: (diagnostic: ResourceDiagnostic) => void;
 };
 
@@ -183,6 +185,11 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
           report(params, 'retained', resourcePath, { reason: 'export-deferred' });
           return false;
         }
+        if (params.reattachedSettlement === 'finish')
+          return await finishReattachedCapture(params, resourcePath, envelope, {
+            handle,
+            control: authority.control,
+          });
         const cleanup = await withDurableCaptureResourceFence({
           store: params.definition.store,
           resourcePath,
@@ -215,7 +222,10 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
           !allowsDurableCaptureDescriptorCleanup(authority.reattached.reason) ||
           (params.reattachedSettlement === 'retain' &&
             authority.reattached.reason !==
-              DURABLE_RESOURCE_REASONS.transportNotReattachable.reason)
+              DURABLE_RESOURCE_REASONS.transportNotReattachable.reason) ||
+          // The cleanup re-read may find the owner back and remove an export nobody collected.
+          (params.reattachedSettlement === 'finish' &&
+            authority.reattached.reason === DURABLE_RESOURCE_REASONS.ownerUnavailable.reason)
         ) {
           report(params, 'retained', resourcePath, {
             reason: authority.reattached.reason,
@@ -234,6 +244,38 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
   } finally {
     await authority.control[Symbol.asyncDispose]();
   }
+}
+
+/** A finish that answers `transport-not-reattachable` found nothing to export: only cleanup is left. */
+async function finishReattachedCapture<K extends string, H extends LiveResourceHandle<C>, C>(
+  params: DurableCaptureRecoveryParams<K, H, C>,
+  resourcePath: string,
+  envelope: DurableResourceEnvelope<K>,
+  reattached: Readonly<{ handle: H; control: DurableCaptureRecoveryControl<K, H, C> }>,
+): Promise<boolean> {
+  try {
+    await finishDurableCaptureHandle(params.definition, {
+      handle: reattached.handle,
+      fence: envelope.fence,
+      resourcePath,
+      intent: 'capture',
+    });
+    return true;
+  } catch (error) {
+    if (isCompletedDurableCaptureError(error)) return true;
+    if (
+      !(error instanceof AppError) ||
+      error.details?.reason !== DURABLE_RESOURCE_REASONS.transportNotReattachable.reason
+    )
+      throw error;
+    report(params, 'nothing_to_export', resourcePath, { ...error.details, message: error.message });
+  }
+  const cleanup = await cleanupDurableCaptureDescriptor(params.definition, {
+    envelope,
+    resourcePath,
+    cleanup: () => reattached.control.cleanup(envelope),
+  });
+  return isConfirmedCleanup(cleanup);
 }
 
 async function transitionTerminal<K extends string, H extends LiveResourceHandle<C>, C>(

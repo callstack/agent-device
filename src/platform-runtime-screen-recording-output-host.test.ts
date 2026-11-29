@@ -40,6 +40,28 @@ test('copies over whatever already sits at the destination', async () => {
   expect(fs.readFileSync(to, 'utf8')).toBe('recorded');
 });
 
+test('an exclusive copy leaves a file already at the destination in place', async () => {
+  const root = mkdtempForTestSync('agent-device-recording-copy-');
+  const from = path.join(root, 'capture.collected.mp4');
+  const to = path.join(root, 'capture.mp4');
+  fs.writeFileSync(from, 'recorded');
+  fs.writeFileSync(to, 'written by someone else');
+  const host = createScreenRecordingOutputHost();
+
+  await expect(host.copy({ from, to, exclusive: true })).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(fs.readFileSync(to, 'utf8')).toBe('written by someone else');
+  await expect(host.exists(to)).resolves.toBe(true);
+  await expect(host.exists(path.join(root, 'absent.mp4'))).resolves.toBe(false);
+});
+
+test('a dangling symlink at a path reads as taken', async () => {
+  const root = mkdtempForTestSync('agent-device-recording-copy-');
+  const link = path.join(root, 'capture.mp4');
+  fs.symlinkSync(path.join(root, 'gone.mp4'), link);
+
+  await expect(createScreenRecordingOutputHost().exists(link)).resolves.toBe(true);
+});
+
 test('copying a recording that is not there fails rather than passing quietly', async () => {
   const root = mkdtempForTestSync('agent-device-recording-copy-');
   await expect(

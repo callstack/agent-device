@@ -108,13 +108,25 @@ export async function isPlayableVideo(
   host: HostEnvironment,
   deadline?: Deadline,
 ): Promise<boolean> {
+  return (await videoPlayability(filePath, host, deadline)) === 'playable';
+}
+
+/**
+ * {@link isPlayableVideo} with the validator run that timed out kept apart: `unknown` is a verdict
+ * nobody reached, so a caller deciding whether to keep the file can retry rather than drop it.
+ */
+export async function videoPlayability(
+  filePath: string,
+  host: HostEnvironment,
+  deadline?: Deadline,
+): Promise<'playable' | 'unplayable' | 'unknown'> {
   const container = await readVideoContainerKind(filePath);
-  if (!container) return false;
+  if (!container) return 'unplayable';
   // AVFoundation is the MP4 semantic validator. It does not reliably load WebM on supported
   // macOS hosts, so WebM completion is established by its EBML document type + Segment marker.
-  if (container === 'webm') return true;
+  if (container === 'webm') return 'playable';
   try {
-    if (deadline?.isExpired()) return false;
+    if (deadline?.isExpired()) return 'unknown';
     const validatorPath = await waitForValidatorCompile(
       host,
       deadline?.remainingMs() ?? VALIDATOR_COMPILE_WAIT_MS,
@@ -128,13 +140,13 @@ export async function isPlayableVideo(
       throw error;
     });
     // Without compiler-launch tooling, MP4 completion relies on the container check.
-    if (!validatorPath) return true;
+    if (!validatorPath) return 'playable';
     const runTimeoutMs = Math.min(
       VALIDATOR_RUN_TIMEOUT_MS,
       deadline?.remainingMs() ?? VALIDATOR_RUN_TIMEOUT_MS,
     );
     // A budget with no time left reads as not playable; `runCmd` would read a timeout of 0 as none.
-    if (runTimeoutMs <= 0) return false;
+    if (runTimeoutMs <= 0) return 'unknown';
     const result = await runSwiftHelper(host, validatorPath, [filePath], {
       allowFailure: true,
       timeoutMs: runTimeoutMs,
@@ -142,16 +154,14 @@ export async function isPlayableVideo(
       if (isCommandTimeoutError(error)) return undefined;
       throw error;
     });
-    if (!result) return false;
-    if (result.exitCode === 0) {
-      return true;
-    }
+    if (!result) return 'unknown';
+    if (result.exitCode === 0) return 'playable';
     if (isSwiftVideoValidatorUnavailable(result.stderr, result.stdout)) {
       throw unavailableVideoValidator(
         new AppError('COMMAND_FAILED', result.stderr, execFailureDetails(result)),
       );
     }
-    return false;
+    return 'unplayable';
   } catch (error) {
     if (isSwiftVideoValidatorError(error)) {
       throw unavailableVideoValidator(error);

@@ -22,8 +22,14 @@ import { cleanupVerifiedAndroidEvidence } from './cleanup.ts';
 import { nativeChunksDisposition } from './chunks.ts';
 import type { NativePathDisposition } from '@agent-device/contracts/recording-native-path';
 import { snapshot } from './live-snapshot.ts';
-import { finalizeAndroidRecording } from './finalize.ts';
+import { collectedChunkCount } from './finalize.ts';
+import {
+  finishFromCollectedCopy,
+  finishRecoveredRecording,
+  RECOVERED_COLLECTED_PATH_KEY,
+} from './recovered-export.ts';
 import { readStopCheckpoints } from '@agent-device/capture-kit/recording-stop-sequence';
+import { chunkPathAt } from '@agent-device/capture-kit/recording-output-path';
 
 type Transport = Awaited<ReturnType<PlatformRuntimeHost['screenRecording']['android']['resolve']>>;
 type Envelope = Parameters<
@@ -109,9 +115,12 @@ export async function reattachAndroidRecording(params: {
     descriptor: parsed.descriptor,
     signal: params.signal,
   });
-  // A stop that began may have left a copy on the host, which only an export may settle.
-  if (recovered.status === 'boot-ended' && !stopBegan(input.envelope.metadata))
-    return { status: 'missing' as const };
+  if (recovered.status === 'boot-ended')
+    return (
+      (await collectedCopyHandle(host, input, parsed.descriptor, recovered.recorderLiveAtMs)) ?? {
+        status: 'missing' as const,
+      }
+    );
   if (recovered.status !== 'matched')
     return unreattachable(
       recovered.status === 'transport-unavailable'
@@ -125,12 +134,49 @@ export async function reattachAndroidRecording(params: {
     input,
     descriptor: parsed.descriptor,
     evidence: recovered.evidence,
+    signal: params.signal,
   });
 }
 
-function stopBegan(metadata: Envelope['metadata']): boolean {
+/** The copy a stop collected on the host, for a recording whose device boot has ended. */
+async function collectedCopyHandle(
+  host: PlatformRuntimeHost,
+  input: Parameters<ScreenRecordingRuntimeOperations['screenRecordingReattach']>[0],
+  descriptor: AndroidRecordingDescriptor,
+  startedAtMs: number,
+) {
+  const metadata = input.envelope.metadata;
   const learned = readStopCheckpoints(metadata);
-  return learned.stoppedAtMs !== undefined || learned.collectedPath !== undefined;
+  const count = collectedChunkCount(metadata);
+  const stored = metadata?.[RECOVERED_COLLECTED_PATH_KEY];
+  const collectedPath = typeof stored === 'string' ? stored : learned.collectedPath;
+  if (count === undefined || collectedPath === undefined) return undefined;
+  if (learned.finalization === undefined) {
+    for (let index = 1; index <= count; index += 1) {
+      try {
+        await host.screenRecording.finalize.sniff({
+          outputPath: chunkPathAt(collectedPath, index),
+        });
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  const recording = inputFromDescriptor(input.envelope.sessionId, input.envelope.fence, descriptor);
+  const handle = createScreenRecordingLiveHandle(snapshot(recording, startedAtMs), {
+    finish: async (current, progress) =>
+      await finishFromCollectedCopy({
+        host,
+        recording: current,
+        sessionId: input.envelope.sessionId,
+        startedAtMs,
+        collectedPath,
+        count,
+        progress,
+      }),
+    forceCleanup: async () => ({ status: 'already-missing' }) as const,
+  });
+  return { status: 'active' as const, handle };
 }
 
 export async function cleanupAndroidRecording(params: {
@@ -171,8 +217,9 @@ async function reattachEvidence(params: {
   input: Parameters<ScreenRecordingRuntimeOperations['screenRecordingReattach']>[0];
   descriptor: AndroidRecordingDescriptor;
   evidence: NativeManifest;
+  signal?: AbortSignal;
 }) {
-  const { host, transport, device, input, descriptor, evidence } = params;
+  const { transport, evidence } = params;
   if (evidence.completion !== undefined) {
     const observed = await observeCompletedEvidence(transport, evidence);
     if (observed.status === 'terminal')
@@ -217,33 +264,46 @@ async function reattachEvidence(params: {
       DURABLE_RESOURCE_REASONS.transportNotReattachable.reason,
       'Android recording process ended before its artifact could be recovered.',
     );
-  const inputForHandle = inputFromDescriptor(
-    input.envelope.sessionId,
-    input.envelope.fence,
-    descriptor,
-  );
+  return { status: 'active' as const, handle: recoveredHandle(params) };
+}
+
+/** Disposal removes only host files this handle pulled and had not journaled. */
+function recoveredHandle(params: Parameters<typeof reattachEvidence>[0]) {
+  const { host, transport, device, input, descriptor, evidence } = params;
+  const recording = inputFromDescriptor(input.envelope.sessionId, input.envelope.fence, descriptor);
+  const unjournaled = new Set<string>();
+  const discardUnjournaled = async () => {
+    for (const filePath of unjournaled) await host.screenRecording.outputs.remove(filePath);
+    unjournaled.clear();
+  };
   let nativeCleanupConfirmed = false;
-  const handle = createScreenRecordingLiveHandle(snapshot(inputForHandle, evidence.startedAt), {
+  return createScreenRecordingLiveHandle(snapshot(recording, evidence.startedAt), {
     finish: async (current, progress) => {
-      const outcome = await finalizeAndroidRecording({
-        host,
-        transport,
-        evidence,
-        manifestPath: descriptor.manifestPath,
-        recording: current,
-        startedAtMs: evidence.startedAt,
-        reachedLimit: provesAndroidScreenRecordTermination(running),
-        progress,
-      });
-      nativeCleanupConfirmed = true;
-      return outcome;
+      try {
+        const outcome = await finishRecoveredRecording({
+          host,
+          transport,
+          evidence,
+          manifestPath: descriptor.manifestPath,
+          recording: current,
+          sessionId: input.envelope.sessionId,
+          progress,
+          signal: params.signal,
+          unjournaled,
+        });
+        nativeCleanupConfirmed = true;
+        return outcome;
+      } catch (error) {
+        await discardUnjournaled();
+        throw error;
+      }
     },
-    forceCleanup: async () =>
-      nativeCleanupConfirmed
-        ? ({ status: 'cleaned' } as const)
-        : await cleanupAndroidRecording({ transport, device, input }),
+    forceCleanup: async () => {
+      if (nativeCleanupConfirmed) return { status: 'cleaned' } as const;
+      await discardUnjournaled();
+      return await cleanupAndroidRecording({ transport, device, input });
+    },
   });
-  return { status: 'active' as const, handle };
 }
 
 type CompletedEvidenceObservation =

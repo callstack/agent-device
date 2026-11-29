@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { createDurableResourceEnvelope } from '../durable-resource-envelope.ts';
 import {
+  createTestCaptureDefinition,
   makeDurableCaptureContext,
   testCaptureDefinition,
   testCaptureStore,
@@ -81,3 +82,35 @@ test('a recovered stop removes nothing from a record that committed while author
     envelope: { lifecycle: 'completed', metadata: { phase: 'completed' } },
   });
 });
+
+test.each([
+  { kind: 'screen-recording', cleaned: false },
+  { kind: TEST_CAPTURE_KIND, cleaned: true },
+] as const)(
+  'a recovered Android stop whose owner could not be reached cleans up only a $kind that is not a recording',
+  async ({ kind, cleaned }) => {
+    const context = makeDurableCaptureContext();
+    writeOpenRecord(context.resourcePath, context);
+    const cleanup = vi.fn(async () => ({ status: 'cleaned' }) as const);
+
+    await expect(
+      finishRecoveredDurableCapture(
+        {
+          ...createTestCaptureDefinition(testCaptureStore),
+          resourceKind: kind,
+        } as typeof testCaptureDefinition,
+        {
+          resourcePath: context.resourcePath,
+          scope: makeScope(),
+          acquireControl: async () => ({
+            reattach: async () =>
+              ({ status: 'unreattachable', reason: 'owner-unavailable' }) as const,
+            cleanup,
+            [Symbol.asyncDispose]: async () => {},
+          }),
+        },
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'owner-unavailable' } });
+    expect(cleanup).toHaveBeenCalledTimes(cleaned ? 1 : 0);
+  },
+);

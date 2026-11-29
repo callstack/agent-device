@@ -58,7 +58,7 @@ test('reattaches complete matching evidence and refuses fence, session, or devic
   }
 });
 
-test('reattaches an ended pid with an artifact as finishable recovery and reports the 180s warning', async () => {
+test('reattaches an ended pid with an artifact as finishable recovery and reports the ended recorder', async () => {
   let manifest = '';
   const runtime = await start({
     writeManifest: async ({ contents }: { contents: string }) => {
@@ -75,7 +75,9 @@ test('reattaches an ended pid with an artifact as finishable recovery and report
   if (reattached.status === 'active')
     await expect(reattached.handle.finish()).resolves.toMatchObject({
       status: 'completed',
-      result: { warning: expect.stringContaining('likely after reaching the 180s platform limit') },
+      result: {
+        warning: expect.stringContaining('had already ended when this recording was recovered'),
+      },
     });
 });
 
@@ -124,7 +126,9 @@ test('discloses truncation when recovery proved the recorder gone before record 
   if (reattached.status === 'active')
     await expect(reattached.handle.finish()).resolves.toMatchObject({
       status: 'completed',
-      result: { warning: expect.stringContaining('likely after reaching the 180s platform limit') },
+      result: {
+        warning: expect.stringContaining('had already ended when this recording was recovered'),
+      },
     });
 });
 
@@ -586,23 +590,4 @@ test('asks no boot question of a device that cannot read the recording evidence'
     reason: 'owner-unavailable',
   });
   expect(boot).not.toHaveBeenCalled();
-});
-
-test('keeps a recording whose stop began fenced after a later boot, for an export', async () => {
-  let bootedAtMs = 0;
-  const lost = await startThenLoseEvidence({
-    boot: async () => ({ observed: true, bootedAtMs }),
-  });
-  bootedAtMs = lost.recorderLiveAtMs + 1;
-  // A stop that got as far as collecting may have left the only copy on the host.
-  const stopped = {
-    ...lost.envelope,
-    metadata: { ...lost.envelope.metadata, stoppedAtMs: lost.recorderLiveAtMs + 1 },
-  };
-
-  await expect(lost.runtime.screenRecordingReattach({ envelope: stopped })).resolves.toMatchObject({
-    status: 'unreattachable',
-    reason: 'ownership-fence-lost',
-  });
-  expect(lost.deviceCalls).toEqual([]);
 });

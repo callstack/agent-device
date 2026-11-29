@@ -48,6 +48,8 @@ function fakeRecordingHost(calls: string[], finalize?: () => Promise<Record<stri
         }),
         copy: vi.fn(async () => {}),
         remove: vi.fn(async () => 'removed' as const),
+        exists: vi.fn(async () => false),
+        size: vi.fn(async () => undefined),
       },
       finalize: {
         sniff: vi.fn(async () => {}),

@@ -72,9 +72,12 @@ export function recordingHost(overrides: Record<string, unknown>): PlatformRunti
       stopped.add(processIdentity.pid);
       return 'stopped' as const;
     },
-    pullPlayable: async (input: { remotePath: string; outputPath: string }) => {
+    pullPlayable: async (
+      input: { remotePath: string; outputPath: string },
+      signal?: AbortSignal,
+    ) => {
       const pulled = legacy.pullPlayable
-        ? await legacy.pullPlayable(input)
+        ? await legacy.pullPlayable(input, signal)
         : legacy.pull
           ? { ...(await legacy.pull(input)), playable: true }
           : { stdout: '', stderr: '', exitCode: 0, playable: true };

@@ -9,8 +9,8 @@ type Transport = Awaited<ReturnType<PlatformRuntimeHost['screenRecording']['andr
 
 const GRACEFUL_STOP_TIMEOUT_MS = 10_000;
 const STOP_POLL_INTERVAL_MS = 1_000;
-const PLAYABLE_PULL_ATTEMPTS = 3;
-const PLAYABLE_PULL_INTERVAL_MS = 1_000;
+export const PLAYABLE_PULL_ATTEMPTS = 3;
+export const PLAYABLE_PULL_INTERVAL_MS = 1_000;
 
 export class AndroidScreenRecordingStartRollbackUnconfirmed extends Error {
   constructor(cause: unknown) {

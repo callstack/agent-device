@@ -14,9 +14,13 @@ export function recordingFileStore(initial: Readonly<Record<string, string>> = {
 }> {
   const files = new Map(Object.entries(initial));
   const missing = (filePath: string) => new Error(`ENOENT: no such file, copyfile '${filePath}'`);
-  const copy = (from: string, to: string) => {
+  const copy = (from: string, to: string, exclusive?: boolean) => {
     const bytes = files.get(from);
     if (bytes === undefined) throw missing(from);
+    if (exclusive && files.has(to))
+      throw Object.assign(new Error(`EEXIST: file already exists, copyfile '${to}'`), {
+        code: 'EEXIST',
+      });
     files.set(to, bytes);
   };
   return {
@@ -26,9 +30,11 @@ export function recordingFileStore(initial: Readonly<Record<string, string>> = {
       prepare: async (outputPath) => {
         files.delete(outputPath);
       },
-      copy: async ({ from, to }) => {
-        copy(from, to);
+      copy: async ({ from, to, exclusive }) => {
+        copy(from, to, exclusive);
       },
+      exists: async (filePath) => files.has(filePath),
+      size: async (filePath) => files.get(filePath)?.length,
       remove: async (filePath) => {
         files.delete(filePath);
         return files.has(filePath) ? 'present' : 'removed';

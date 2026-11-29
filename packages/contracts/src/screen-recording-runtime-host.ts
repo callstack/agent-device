@@ -203,10 +203,11 @@ export type AndroidScreenRecordingTransport = Readonly<{
     remotePath: string,
     signal?: AbortSignal,
   ): Promise<AndroidScreenRecordingWriterSearch>;
+  /** `playabilityUnknown`: the validator ran out of time, so nobody established it does not play. */
   pullPlayable(
     input: Readonly<{ remotePath: string; outputPath: string }>,
     signal?: AbortSignal,
-  ): Promise<HostCommandResult & Readonly<{ playable: boolean }>>;
+  ): Promise<HostCommandResult & Readonly<{ playable: boolean; playabilityUnknown?: boolean }>>;
   remove(remotePath: string, signal?: AbortSignal): Promise<boolean>;
   manifestPathFor(remotePath: string): string;
   readManifest(
@@ -270,8 +271,13 @@ export type ScreenRecordingOutputHost = Readonly<{
    * A stop collects the recorder's file this way and writes the export from the collected copy, so
    * the recorder keeps its own file until an export exists. A missing source is an error rather than
    * a step to skip: a recording that is not there is something the stop has to say out loud.
+   * `exclusive` refuses with `EEXIST` instead of replacing a file at `to`.
    */
-  copy(input: Readonly<{ from: string; to: string }>): Promise<void>;
+  copy(input: Readonly<{ from: string; to: string; exclusive?: boolean }>): Promise<void>;
+  /** Whether anything, a dangling symlink included, sits at `filePath`. */
+  exists(filePath: string): Promise<boolean>;
+  /** The size of the file at `filePath`, or `undefined` when there is none. */
+  size(filePath: string): Promise<number | undefined>;
   /**
    * Removes one recording file and answers whether it is gone. It never throws: only the host can see
    * the path, so a refused removal is reported as `present` for the caller to disclose or ignore.

@@ -8,11 +8,20 @@ export function createScreenRecordingOutputHost(): ScreenRecordingRuntimeHost['o
       fs.mkdirSync(path.dirname(outputPath), { recursive: true });
       fs.rmSync(outputPath, { force: true });
     },
-    copy: async ({ from, to }) => {
+    copy: async ({ from, to, exclusive }) => {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       // No force, no silent skip: copying a recording that is not there is the failure the stop
-      // reports, and a half-written export is the thing this whole path exists to avoid.
-      fs.copyFileSync(from, to);
+      // reports. An exclusive copy refuses a file already at `to`; a copy cut short leaves a partial
+      // file there, which only the caller that journaled `to` may remove.
+      fs.copyFileSync(from, to, exclusive ? fs.constants.COPYFILE_EXCL : 0);
+    },
+    exists: async (filePath) => pathExists(filePath),
+    size: async (filePath) => {
+      try {
+        return fs.statSync(filePath).size;
+      } catch {
+        return undefined;
+      }
     },
     remove: async (filePath) => {
       try {
@@ -25,9 +34,10 @@ export function createScreenRecordingOutputHost(): ScreenRecordingRuntimeHost['o
   });
 }
 
+/** A dangling symlink is a path someone claimed, so it reads as present. */
 function pathExists(filePath: string): boolean {
   try {
-    fs.accessSync(filePath);
+    fs.lstatSync(filePath);
     return true;
   } catch {
     return false;
