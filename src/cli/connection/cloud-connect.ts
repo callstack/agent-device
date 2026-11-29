@@ -284,7 +284,7 @@ function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnecti
  * definitively rejected receipt leaves the record; any other answer keeps it for later activity.
  * It never changes a command outcome.
  */
-export async function sendHostedReceipt(
+async function sendHostedReceipt(
   location: ConnectionLocation,
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
