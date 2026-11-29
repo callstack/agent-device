@@ -15,7 +15,6 @@
 #import <poll.h>
 #import <sys/socket.h>
 #import <sys/stat.h>
-#import <sys/sysctl.h>
 #import <sys/types.h>
 #import <sys/un.h>
 #import <unistd.h>
@@ -87,20 +86,6 @@ static NSUInteger responseLimitForRequest(id request)
   return result >= 1024 && result <= kMaximumFrameBytes ? result : kMaximumFrameBytes;
 }
 
-/*
- * The target's start time as seconds and microseconds since the epoch. With the pid it names one
- * process for its whole life, so a relaunch is a new process even when the kernel reuses the pid.
- */
-static NSString *_Nullable processStartTime(pid_t pid)
-{
-  struct kinfo_proc info;
-  size_t size = sizeof(info);
-  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
-  if (sysctl(name, 4, &info, &size, NULL, 0) != 0 || size == 0 || info.kp_proc.p_pid != pid) return nil;
-  struct timeval started = info.kp_proc.p_starttime;
-  return [NSString stringWithFormat:@"%ld.%06d", (long)started.tv_sec, (int)started.tv_usec];
-}
-
 static NSDictionary *staleTarget(NSDictionary *request, NSString *code, NSString *message)
 {
   NSString *requestId = [request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"";
@@ -123,7 +108,7 @@ static NSDictionary *handleRequest(NSDictionary *request)
       pid.doubleValue != floor(pid.doubleValue) || pid.doubleValue < 1 || pid.doubleValue > INT_MAX) {
     return SnapshotBridgeHandleRequest(request);
   }
-  NSString *startTime = processStartTime(pid.intValue);
+  NSString *startTime = SnapshotBridgeProcessStartTime(pid.intValue);
   if (!startTime) {
     return staleTarget(request, @"target-process-unavailable", @"the target process exited before its tree was read");
   }
@@ -132,7 +117,7 @@ static NSDictionary *handleRequest(NSDictionary *request)
     return staleTarget(request, @"target-process-changed", @"the target pid names a new process");
   }
   NSDictionary *response = SnapshotBridgeHandleRequest(request);
-  if (![processStartTime(pid.intValue) isEqualToString:startTime]) {
+  if (![SnapshotBridgeProcessStartTime(pid.intValue) isEqualToString:startTime]) {
     return staleTarget(request, @"target-process-changed", @"the target process changed while its tree was read");
   }
   if (![response[@"ok"] isEqual:@YES]) return response;
