@@ -4,8 +4,8 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 /**
  * What the host says about a process, what one process-table read needs, and what a stop is told
  * and concludes. Types only:
- * `host-process.ts` re-exports them, nothing imports this module at runtime, so it adds no
- * module to any import closure.
+ * `host-process.ts` imports them and re-exports all but `WindowsProcessRow`. Nothing imports this
+ * module at runtime, so it adds no module to any import closure.
  */
 export type HostProcessInfo = {
   pid: number;

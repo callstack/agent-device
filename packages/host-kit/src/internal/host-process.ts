@@ -436,8 +436,8 @@ function parsePsIdentityRows(stdout: string): PsIdentityRow[] {
 }
 
 /**
- * One `/proc` read gives both facts, else the `ps` row does. A listed pid is read again, so a brief
- * first failure still ends in the `linux:` token that recorded owners are compared against.
+ * One `/proc` read gives both facts, else the `ps` row does. An ownership read reads `/proc` first
+ * here; a snapshot retries here, so a brief failure still ends in the recorded `linux:` token form.
  */
 function identityRows(
   { pid, state, lstart }: PsIdentityRow,

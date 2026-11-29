@@ -352,15 +352,8 @@ for (const [psState, procState, zombie] of [
         throw new Error('ENOENT');
       });
       const row = `4242 ${psState} Mon Nov  9 23:54:54 2026\n`;
-      psReturns(row);
       psAnswersIdentity({ identity: row, command: '4242 y\n' });
-      const expected = { state: procState, startTime: 'linux:test-boot:5371442' };
 
-      assert.deepEqual(readHostProcessIdentityObservations([4242]).get(4242), expected);
-      assert.deepEqual(
-        (await readHostProcessIdentityObservationsAsync([4242])).get(4242),
-        expected,
-      );
       assert.deepEqual(await readProcessIdentityFacts(4242), {
         startTime: 'linux:test-boot:5371442',
         command: 'y',
@@ -455,29 +448,34 @@ for (const probe of ['sync', 'async'] as const) {
 }
 
 for (const probe of ['sync', 'async'] as const) {
-  test(`a Linux ${probe} snapshot reads a listed pid again after a first read that failed`, async () => {
-    linuxHostWithProc({});
-    let statReads = 0;
-    mockProcReads((path) => {
-      if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
-      if (++statReads === 1) throw new Error('EIO');
-      return `303 (a) S ${Array(18).fill('0').join(' ')} 30300 0`;
+  for (const [psState, procState] of [
+    ['Z', 'S'],
+    ['S', 'Z'],
+  ] as const) {
+    test(`a Linux ${probe} snapshot reads a listed pid again after a failed first read (ps ${psState}, /proc ${procState})`, async () => {
+      linuxHostWithProc({});
+      let statReads = 0;
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+        if (++statReads === 1) throw new Error('EIO');
+        return `303 (a) ${procState} ${Array(18).fill('0').join(' ')} 30300 0`;
+      });
+      const row = `303 ${psState} Mon Aug 10 20:00:00 2026\n`;
+      psReturns(row);
+      psAnswersIdentity({ identity: row });
+
+      const observations =
+        probe === 'sync'
+          ? readHostProcessIdentityObservations([303])
+          : await readHostProcessIdentityObservationsAsync([303]);
+
+      assert.deepEqual(
+        [...observations],
+        [[303, { state: procState, startTime: 'linux:test-boot:30300' }]],
+      );
+      assert.equal(statReads, 2);
     });
-    const row = '303 Ss Mon Aug 10 20:00:00 2026\n';
-    psReturns(row);
-    psAnswersIdentity({ identity: row });
-
-    const observations =
-      probe === 'sync'
-        ? readHostProcessIdentityObservations([303])
-        : await readHostProcessIdentityObservationsAsync([303]);
-
-    assert.deepEqual(
-      [...observations],
-      [[303, { state: 'S', startTime: 'linux:test-boot:30300' }]],
-    );
-    assert.equal(statReads, 2);
-  });
+  }
 }
 
 test('Linux async identity reads never block on /proc', async () => {
