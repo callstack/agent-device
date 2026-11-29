@@ -37,18 +37,18 @@ test('a local bridge capture resolves its target while the surface probe is in f
 
 test('a surface capture ignores the target resolution the probe made unnecessary', async () => {
   const fallback = vi.fn(async () => surfaceRunnerResult());
+  const resolveTarget = vi.fn(async () => {
+    throw new Error('no app process');
+  });
   const route = createAppleSnapshotRoute(platformRuntimeHostFixture(), {
     source: sourceReturning(bridgeAcquisition()),
-    targets: targetsResolvedBy(
-      vi.fn(async () => {
-        throw new Error('no app process');
-      }),
-    ),
+    targets: targetsResolvedBy(resolveTarget),
     systemSurfaceForeground: async () => ({
       foreground: { kind: 'foreground', host: presentSurface.host } as const,
     }),
   });
 
   await expect(route.capture(ios, input, signal(), fallback)).resolves.toBeDefined();
+  expect(resolveTarget).toHaveBeenCalledOnce();
   expect(fallback).toHaveBeenCalledOnce();
 });
