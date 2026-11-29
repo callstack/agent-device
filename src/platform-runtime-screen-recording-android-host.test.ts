@@ -235,7 +235,7 @@ test('finds only exact screenrecord processes for the canonical remote path', as
           return result(
             '    1 init\n   41 screenrecord\n   42 screenrecord\n   43 sh\n   44 screenrecord\n   45 screenrecord\n',
           );
-        if (command.includes('/proc/1/') || command === 'test -d /proc/1') otherCalls.push(command);
+        if (/\/proc\/(1|43)(\/|$)/.test(command)) otherCalls.push(command);
         if (command === 'test -d /proc/45') return result('', '', candidateExited ? 1 : 0);
         if (/^test -d \/proc\/\d+$/.test(command)) return result();
         const pid = /\/proc\/(\d+)\//.exec(command)?.[1];
