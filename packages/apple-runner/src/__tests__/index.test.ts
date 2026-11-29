@@ -19,6 +19,7 @@ import {
   resolveRunnerDerivedPath,
 } from '../runner-xctestrun.ts';
 import { restoreLegacyXctestDeviceSetRedirect, runApplePressSeries } from '../index.ts';
+import { computeRunnerSourceFingerprint } from '../runner-source.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 import {
   REPO_ROOT_FOR_TEST,
@@ -203,15 +204,20 @@ const RUNNER_TEST_SOURCE = path.join(
   'RunnerTests.swift',
 );
 
-/** A project root holding one runner source; a checkout also holds the daemon's own source. */
+/**
+ * A project root holding one runner source. A checkout keeps it beside the daemon's own source; an
+ * installed package ships no source and keeps the runner sources under `dist/`.
+ */
 async function seedRunnerProjectRoot(root: string, layout: 'checkout' | 'installed') {
-  await fs.promises.mkdir(path.dirname(path.join(root, RUNNER_TEST_SOURCE)), { recursive: true });
-  await fs.promises.writeFile(path.join(root, RUNNER_TEST_SOURCE), 'final class RunnerTests {}\n');
+  const runnerSource = path.join(root, layout === 'installed' ? 'dist' : '', RUNNER_TEST_SOURCE);
+  await fs.promises.mkdir(path.dirname(runnerSource), { recursive: true });
+  await fs.promises.writeFile(runnerSource, 'final class RunnerTests {}\n');
   await fs.promises.writeFile(path.join(root, 'package.json'), '{"version":"0.0.0-test"}\n');
   if (layout === 'checkout') {
     await fs.promises.mkdir(path.join(root, 'src'), { recursive: true });
     await fs.promises.writeFile(path.join(root, 'src', 'daemon.ts'), '');
   }
+  return runnerSource;
 }
 
 test('resolveRunnerDerivedPath reuses cache path for identical runner source fingerprints', async () => {
@@ -250,6 +256,7 @@ test('an installed package reads its runner source fingerprint once per process'
   const root = path.join(await makeScratchDir(), 'installed');
   await seedRunnerProjectRoot(root, 'installed');
   const first = resolveExpectedRunnerCacheMetadata(iosSimulator, root).runnerSourceFingerprint;
+  assert.notEqual(first, computeRunnerSourceFingerprint(path.join(root, 'empty')));
   const readdir = vi.spyOn(fs, 'readdirSync');
 
   assert.equal(
