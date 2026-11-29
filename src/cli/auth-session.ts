@@ -192,6 +192,9 @@ export async function loginWithDeviceAuth(options: {
     throw await buildNonInteractiveLoginError(options.commandLabel ?? 'agent-device connect', env);
   }
   const cloudBaseUrl = await resolveCloudBaseUrl(env);
+  const { admitCredentialDestination } =
+    await import('@agent-device/host-kit/credential-admission');
+  admitCredentialDestination(cloudBaseUrl, env);
   const start = await postCloudAuthJson<DeviceAuthStartResponse>({
     baseUrl: cloudBaseUrl,
     pathName: DEVICE_AUTH_START_PATH,
@@ -503,6 +506,9 @@ export async function resolveCliSessionAccess(options: {
       const session = readExchangeableCliSession(stateDir);
       if (!session || isExpired(session.expiresAt, io?.now)) return null;
       await assertStoredSessionOrigin(session, env);
+      const { admitCredentialDestination } =
+        await import('@agent-device/host-kit/credential-admission');
+      admitCredentialDestination(session.cloudBaseUrl, env);
       return await exchangeCliSessionAccess({ stateDir, session, flags, io, catalogCredentials });
     },
     { io },
