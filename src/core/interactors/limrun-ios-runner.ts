@@ -15,6 +15,7 @@ import { AppError, TIMEOUT_REASONS } from '@agent-device/kernel/errors';
 import { readVersion } from '@agent-device/host-kit/version';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
+  CONFIGURATION_FILE,
   prepareLimrunRunnerProducts,
   uploadLimrunRunnerProducts,
   writeLimrunRunnerConfiguration,
@@ -154,7 +155,7 @@ export async function createLimrunIosRunner(
       const { directory } = products;
       await writeLimrunRunnerConfiguration(directory, bindAddress, ownedEndpoint, platform);
       await uploadLimrunRunnerProducts(products, apiUrl, session.token, signal, [
-        'Runner.xctestrun',
+        CONFIGURATION_FILE,
       ]);
       emitDiagnostic({
         level: 'info',
@@ -173,7 +174,7 @@ export async function createLimrunIosRunner(
               headers: { ...headers, 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 root: path.basename(directory),
-                xctestrun: 'Runner.xctestrun',
+                xctestrun: CONFIGURATION_FILE,
               }),
               signal,
               redirect: 'error',

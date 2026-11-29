@@ -23,7 +23,7 @@ export type LimrunRunnerProducts = Readonly<{
   appFiles: readonly RunnerProductFile[];
 }>;
 
-const CONFIGURATION_FILE = 'Runner.xctestrun';
+export const CONFIGURATION_FILE = 'Runner.xctestrun';
 
 /** Stages the version-matched release runner, or an explicitly supplied development build. */
 export async function prepareLimrunRunnerProducts(input: {

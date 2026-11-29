@@ -26,14 +26,14 @@ async function writeRunnerApp(directory: string): Promise<string> {
   return appPath;
 }
 
-function stageRunnerApp(directory: string, appPath: string) {
+function stageRunnerApp(directory: string, appPath: string, signal = new AbortController().signal) {
   return prepareLimrunRunnerProducts({
     directory,
     appPath,
     version: '0.1.0',
     bindAddress: '10.244.1.2',
     endpoint,
-    signal: new AbortController().signal,
+    signal,
   });
 }
 
@@ -130,18 +130,33 @@ test('staging refuses a runner app that contains a symbolic link', async () => {
   });
 });
 
-test('a stalled app file read fails staging at its deadline', async () => {
+test.each([
+  {
+    trigger: 'its deadline',
+    abort: (deadline: AbortController) =>
+      deadline.abort(new DOMException('Staging expired', 'TimeoutError')),
+    error: {
+      code: 'COMMAND_FAILED',
+      details: { reason: TIMEOUT_REASONS.operationDeadline.reason },
+    },
+  },
+  {
+    trigger: 'a canceled request',
+    abort: (_deadline: AbortController, request: AbortController) => request.abort(),
+    error: { code: 'COMMAND_FAILED', details: { reason: 'request_canceled' } },
+  },
+])('a stalled app file read fails staging at $trigger', async ({ abort, error }) => {
   const directory = await mkdtempForTest('runner-products-');
   const appPath = await writeRunnerApp(directory);
   const deadline = new AbortController();
+  const request = new AbortController();
   const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
   const readFile = vi.spyOn(fs, 'readFile').mockReturnValue(new Promise<never>(() => {}));
-  const failed = expect(stageRunnerApp(directory, appPath)).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { reason: TIMEOUT_REASONS.operationDeadline.reason },
-  });
+  const failed = expect(stageRunnerApp(directory, appPath, request.signal)).rejects.toMatchObject(
+    error,
+  );
   await vi.waitFor(() => expect(readFile).toHaveBeenCalled());
-  deadline.abort(new DOMException('Staging expired', 'TimeoutError'));
+  abort(deadline, request);
   await failed;
   expect(timeout).toHaveBeenCalledExactlyOnceWith(300_000);
 });
