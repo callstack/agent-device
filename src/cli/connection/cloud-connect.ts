@@ -144,8 +144,8 @@ export function commitHostedGeneration(
 /**
  * Best-effort cleanup of a generation that did not commit, after a stop, a failure, or a crash
  * found by the next connect. The lease release and the broker session end settle independently.
- * Returns `released` only when both are confirmed; otherwise the closing record keeps the key and
- * attachment for `disconnect`, and the lease TTL and session deadline bound what remains.
+ * Returns `released` only when both are confirmed. It removes no files: the caller, which holds
+ * the lock, forgets the generation. The lease TTL and session deadline bound what remains.
  */
 export async function closeHostedGeneration(
   location: ConnectionLocation,
@@ -161,16 +161,18 @@ export async function closeHostedGeneration(
     releaseLease(),
     endBrokerSession(access, record),
   ]);
-  if (lease.status === 'rejected' || broker.status === 'rejected') return 'unconfirmed';
-  forgetUncommittedGeneration(location, record);
-  return 'released';
+  return lease.status === 'fulfilled' && broker.status === 'fulfilled' ? 'released' : 'unconfirmed';
 }
 
-/** Removes what an uncommitted generation left locally. */
+/**
+ * Removes what an uncommitted generation left locally. The caller holds the connection lock; a
+ * newer generation's files are never touched.
+ */
 export function forgetUncommittedGeneration(
   location: ConnectionLocation,
   record: CloudConnectionRecord,
 ): void {
+  if (readCloudConnectionQuietly(location)?.generation !== record.generation) return;
   removeCloudAttachment(location);
   removeCloudState(location, readRemoteConnectionState(location), record);
   removeCloudConnection(location);
@@ -304,6 +306,20 @@ export async function sendHostedReceipt(
   await tryWithConnectionLock(location, forget);
 }
 
+/** The longest a command waits at exit for the receipt; a later delivery retries it. */
+const RECEIPT_EXIT_CAP_MS = 1_000;
+
+/** Sends the receipt within the exit cap. It never fails the caller. */
+export async function sendReceiptWithin(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  access: HostedCloudAccess,
+): Promise<void> {
+  await settleWithin(() => sendHostedReceipt(location, record, access), RECEIPT_EXIT_CAP_MS).catch(
+    () => undefined,
+  );
+}
+
 /** Retries a saved receipt on activity in its session, without the lock or a wait on dispatch. */
 export async function retryHostedReceipt(
   location: ConnectionLocation,
@@ -311,14 +327,16 @@ export async function retryHostedReceipt(
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   if (record?.phase !== 'committed' || !record.receipt) return;
-  const access = await resolveHostedCloudAccess({
-    env: host.env,
-    stateDir: location.stateDir,
-    interactive: false,
-    savedOrigin: record.origin,
-  });
-  if (!sameHostedAccount(record, access)) return;
-  await sendHostedReceipt(location, record, access);
+  const send = async () => {
+    const access = await resolveHostedCloudAccess({
+      env: host.env,
+      stateDir: location.stateDir,
+      interactive: false,
+      savedOrigin: record.origin,
+    });
+    if (sameHostedAccount(record, access)) await sendHostedReceipt(location, record, access);
+  };
+  await settleWithin(send, RECEIPT_EXIT_CAP_MS).catch(() => undefined);
 }
 
 export async function releaseCloudConnection(options: {
@@ -331,10 +349,8 @@ export async function releaseCloudConnection(options: {
   const { client, location, state, record, host } = options;
   const binding = cloudBindingForTeardown(location, state, record);
   const brokerRelease = await verifyBrokerRelease({ location, record, host, binding });
-  // The broker takes a first receipt only while the session runs; teardown never waits for it.
-  if (brokerRelease && record) {
-    void sendHostedReceipt(location, record, brokerRelease.access).catch(() => undefined);
-  }
+  // The broker takes a first receipt only while the session runs: one capped attempt before end.
+  if (brokerRelease && record) await sendReceiptWithin(location, record, brokerRelease.access);
   const releasedId = await releaseBrokerSession(brokerRelease);
   if (releasedId) {
     const proofRecord = record ?? (binding && prepareReleasedCloudConnection(location, binding));

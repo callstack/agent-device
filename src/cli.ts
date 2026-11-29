@@ -258,6 +258,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         await handleRunCliFailure(error, ctx, logTailStopper);
       } finally {
         if (logTailStopper) logTailStopper();
+        await pendingReadinessReceipt;
       }
     },
   );
@@ -502,12 +503,16 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
   }
 }
 
-/** Retries the session's committed readiness receipt beside the command, never delaying it. */
+/**
+ * Retries the session's committed readiness receipt beside the command. The command's exit waits
+ * for it within its one-second cap.
+ */
+let pendingReadinessReceipt: Promise<void> | undefined;
 function sendSavedReadinessReceipts(
   host: HostEnvironment,
   location: { stateDir: string; session: string },
 ): void {
-  void import('./cli/connection/cloud-connect.ts')
+  pendingReadinessReceipt = import('./cli/connection/cloud-connect.ts')
     .then(({ retryHostedReceipt }) => retryHostedReceipt(location, host))
     .catch(() => undefined);
 }

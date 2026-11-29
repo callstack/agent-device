@@ -39,12 +39,12 @@ import {
   type ConnectionLocation,
 } from '../connection/cloud-connection-record.ts';
 import {
+  sendReceiptWithin,
   closeHostedGeneration,
   commitHostedGeneration,
   forgetUncommittedGeneration,
   openHostedGeneration,
   releaseCloudConnection,
-  sendHostedReceipt,
   type CloudConnectionRelease,
   type OpenedHostedGeneration,
 } from '../connection/cloud-connect.ts';
@@ -186,9 +186,9 @@ export async function connectHostedCloud(
         mapError: (error) => budget.stopError('lock', error) ?? error,
       },
     );
-    // After the result and outside the lock: the report never delays or fails the connection.
+    // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
-    if (committed) void sendHostedReceipt(location, committed, access).catch(() => undefined);
+    if (committed) await sendReceiptWithin(location, committed, access);
     return connected;
   } finally {
     process.off('SIGINT', onInterrupt);
@@ -229,6 +229,8 @@ function isSameCommittedIntent(
 }
 
 const CLEANUP_TIMEOUT_MS = 15_000;
+const UNCONFIRMED_CLEANUP_HINT =
+  'Run agent-device disconnect --session <name> to end what this connect left. If the hosted broker is still allocating, retry it after a minute; the lease and session also expire on their own.';
 
 /** Best-effort cleanup of an uncommitted generation that a crash left; it is forgotten either way. */
 async function cleanUncommittedGeneration(
@@ -288,8 +290,16 @@ async function connectCloudProfile(
       });
     }
   } catch (error) {
+    const record = readCloudConnectionQuietly(location);
     const cleanup = await closeWithin(params, location, access);
-    if (error instanceof AppError) error.details = { ...error.details, cleanup };
+    if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
+    if (error instanceof AppError) {
+      error.details = {
+        ...error.details,
+        cleanup,
+        ...(cleanup === 'unconfirmed' ? { hint: UNCONFIRMED_CLEANUP_HINT } : {}),
+      };
+    }
     throw error;
   }
 }
@@ -402,11 +412,10 @@ async function acquireReadinessLease(
   platform: 'ios' | 'android',
   budget: ConnectBudget,
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {
-  // `--device` and `--os` chose the broker offering; the lease names the device from here on.
+  // `--device` and `--os` choose the model of a new lease; a granted lease names its device.
   const flags: CliFlags = {
     ...bound.flags,
-    device: undefined,
-    osVersion: undefined,
+    ...(state.leaseId ? { device: undefined, osVersion: undefined } : {}),
     session: state.session,
     platform,
   };

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import { forgetUncommittedGeneration } from '../cli/connection/cloud-connect.ts';
 import fs from 'node:fs';
 import {
   cloudAttachmentPath,
@@ -342,12 +343,12 @@ test('a proxy front leases inside connect, probes the leased device, and the fir
   const env = cloudEnv();
   proxyFrontBroker();
   const front = withLeaseAllocation();
-  const connected = await runCliCapture([...connectArgs, '--vendor', 'provider-a'], {
-    env,
-    sendToDaemon: front,
-  });
+  const args = [...connectArgs, '--vendor', 'provider-a', '--device', 'iPhone 17 Pro'];
+  const connected = await runCliCapture(args, { env, sendToDaemon: front });
   expect(connected.code, connected.stdout).toBeNull();
   expect(connected.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'settings']);
+  // The front grants the requested model, not its default one.
+  expect(connected.calls[0]?.flags?.device).toBe('iPhone 17 Pro');
   const leaseId = connected.calls[0]?.meta?.leaseId;
   expect(connected.calls[1]).toMatchObject({
     session: 'cloud-qa',
@@ -417,7 +418,10 @@ test('Ctrl-C during an allocation in flight exits 130, settles the lease and ses
   // is unconfirmed: the key, the lease scope and the attachment stay for disconnect.
   // The broker session ends regardless of the lease outcome.
   expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
-  expect(JSON.parse(result.stdout).error.details.cleanup).toBe('unconfirmed');
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    details: expect.objectContaining({ cleanup: 'unconfirmed' }),
+    hint: expect.stringMatching(/agent-device disconnect/),
+  });
   expect(readCloudConnection(locationOf(env))).toMatchObject({
     phase: 'closing',
     hostedLeaseId: proposed,
@@ -428,4 +432,18 @@ test('Ctrl-C during an allocation in flight exits 130, settles the lease and ses
   const retried = await runCliCapture(connectArgs, { env, sendToDaemon: front });
   expect(retried.code, retried.stdout).toBeNull();
   expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
+});
+
+test('forgetting an uncommitted generation never removes a newer generation', () => {
+  const env = cloudEnv();
+  const newer = {
+    session: 'cloud-qa',
+    generation: 'newer',
+    phase: 'pending' as const,
+    origin: 'https://cloud.example',
+    fingerprint: 'f',
+  };
+  writeCloudConnection(locationOf(env), newer);
+  forgetUncommittedGeneration(locationOf(env), { ...newer, generation: 'older', phase: 'closing' });
+  expect(readCloudConnection(locationOf(env))?.generation).toBe('newer');
 });

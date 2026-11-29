@@ -92,9 +92,7 @@ export function startConnectBudget(options: {
         elapsedMs,
         budgetMs: totalMs,
         ...(typeof causeReason === 'string' ? { causeReason } : {}),
-        hint: cancelled
-          ? 'Run connect again to start a new request. Connect ended the allocation it could find.'
-          : 'Run connect again with the same options. A new attempt starts a new budget.',
+        hint: 'Run connect again to start a new request with a new budget.',
       },
       cause,
     );
