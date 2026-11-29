@@ -55,7 +55,7 @@ test.each(['sweep', 'close'] as const)(
       for (const response of responses) {
         const details = response.error?.data?.details;
         expect(details?.reason).toBe('LEASE_NOT_FOUND');
-        if (details?.endedLeases) expect(details.dispatched).toBe('unknown');
+        if (details?.endedLeases) expect(details).toMatchObject({ dispatched: 'unknown' });
       }
       expect(
         responses.flatMap((response) => response.error?.data?.details?.endedLeases ?? []),
