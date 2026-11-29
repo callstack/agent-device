@@ -1,9 +1,11 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
+  androidHelperNewerError,
   inspectInstalledAndroidHelper,
   installAndroidHelperPackage,
   verifyAndroidHelperApkChecksum,
 } from './helper-package-install.ts';
+import { isAndroidHelperNewerError } from './helper-artifacts.ts';
 import {
   androidAdbResultError,
   runAdbShell,
@@ -35,9 +37,15 @@ const SNAPSHOT_HELPER_INSTALL_REASONS = {
   notCurrent: { reason: 'android-snapshot-helper-not-current' },
 } as const satisfies ReasonTable<'android snapshot helper'>;
 
-/** A `current-only` check found no current helper: nothing ran, so there is nothing to recover. */
-export function isAndroidSnapshotHelperNotCurrentError(error: unknown): boolean {
-  return asAppError(error).details?.reason === SNAPSHOT_HELPER_INSTALL_REASONS.notCurrent.reason;
+/**
+ * The install step refused before anything ran: a `current-only` check found no current helper, or
+ * the device holds a newer helper that is not this build's to stop or reset. Nothing to recover.
+ */
+export function isAndroidSnapshotHelperInstallRefusal(error: unknown): boolean {
+  return (
+    asAppError(error).details?.reason === SNAPSHOT_HELPER_INSTALL_REASONS.notCurrent.reason ||
+    isAndroidHelperNewerError(error)
+  );
 }
 
 /**
@@ -116,7 +124,6 @@ export async function ensureAndroidSnapshotHelper(options: {
       packageName,
       versionCode,
       installedVersionCode: cachedVersionCode,
-      installedSha256: sha256,
       installed: false,
       reason: 'current',
     };
@@ -154,6 +161,15 @@ export async function ensureAndroidSnapshotHelper(options: {
       installed: false,
       reason,
     };
+  }
+  // Every policy that would install refuses a newer helper; `install -r` could not replace it.
+  if (installedVersionCode !== undefined && installedVersionCode > versionCode) {
+    throw androidHelperNewerError({
+      helperLabel: 'Android snapshot helper',
+      packageName,
+      versionCode,
+      installedVersionCode,
+    });
   }
   if (installPolicy === 'current-only') {
     throw new AppError(

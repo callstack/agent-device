@@ -1,4 +1,6 @@
+import { answerInstalledAndroidHelperRead } from '@agent-device/test-kit';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
@@ -63,18 +65,16 @@ export function flingPlan() {
   );
 }
 
-// Wraps an executor that answers the shared install-decision probe as "already
-// current" (a much newer installed versionCode) so tests can focus on the
-// gesture/viewport call that follows without also faking an install flow.
+// Wraps an executor that answers the shared install-decision reads as "already current" (the
+// fixture APK at the manifest's versionCode) so tests can focus on the gesture/viewport call that
+// follows without also faking an install flow.
 export function currentVersionAdb(handleInstrument: AndroidAdbExecutor): AndroidAdbExecutor {
   return async (args, options) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: `package:${ANDROID_TOUCH_HELPER_MANIFEST.packageName} versionCode:999999`,
-        stderr: '',
-      };
-    }
+    const installedRead = answerInstalledAndroidHelperRead(args, {
+      apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
+      manifest: ANDROID_TOUCH_HELPER_MANIFEST,
+    });
+    if (installedRead) return installedRead;
     return handleInstrument(args, options);
   };
 }

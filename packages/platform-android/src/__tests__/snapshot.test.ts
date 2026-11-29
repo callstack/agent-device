@@ -27,7 +27,6 @@ import {
   androidHelperInstrumentationOutput as helperOutput,
   createPersistentSnapshotHelperProvider,
   isAndroidHelperRuntimeForceStop as isHelperRuntimeReset,
-  ANDROID_HELPER_INSTALLED_VERSION_PROBE as installedHelperProbe,
   androidSystemWindowOnlyXml,
   type FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
@@ -45,6 +44,7 @@ import {
   captureDiagnostics,
   resetSnapshotTestState,
 } from './test-utils/android-snapshot-test-world.ts';
+import { answerInstalledSnapshotHelperRead } from './test-utils/android-snapshot-helper.ts';
 
 beforeEach(resetSnapshotTestState);
 
@@ -205,13 +205,8 @@ test('snapshotAndroid uses the injected helper artifact', async () => {
   const timeouts: Array<number | undefined> = [];
   const helperAdb: AndroidAdbExecutor = async (args, options) => {
     timeouts.push(options?.timeoutMs);
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (args.includes('instrument')) {
       return {
         exitCode: 0,
@@ -233,13 +228,15 @@ test('snapshotAndroid uses the injected helper artifact', async () => {
   assert.equal(result.androidSnapshot.installReason, 'current');
   assert.equal(result.androidSnapshot.captureMode, 'interactive-windows');
   assert.equal(result.androidSnapshot.windowCount, 1);
-  assert.deepEqual(timeouts, [5000, 30000]);
+  // The version probe, the installed APK's path and pull, then the capture.
+  assert.deepEqual(timeouts, [5000, 10000, 10000, 30000]);
   assert.equal(mockRunCmd.mock.calls.length, 0);
 });
 
 test('snapshotAndroid reports helper-side truncation on the public snapshot result', async () => {
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) return installedHelperProbe;
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (args.includes('instrument')) {
       return {
         exitCode: 0,
@@ -268,7 +265,8 @@ test('snapshotAndroid reports helper-side truncation on the public snapshot resu
 test('snapshotAndroid discloses unavailable sibling order for API 23 helper trees', async () => {
   const captured: string[] = [];
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) return installedHelperProbe;
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (args.includes('instrument')) {
       const xml = captured.shift();
       if (!xml) throw new Error('unexpected extra capture');
@@ -291,13 +289,8 @@ test('snapshotAndroid discloses unavailable sibling order for API 23 helper tree
 
 test('snapshotAndroid emits helper phase diagnostics', async () => {
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (args.includes('instrument')) {
       return {
         exitCode: 0,
@@ -333,13 +326,8 @@ test('snapshotAndroid resolves helper adb through scoped provider', async () => 
     snapshotHelperArtifact: helperArtifact,
     exec: async (args) => {
       adbCalls.push(args);
-      if (args.includes('--show-versioncode')) {
-        return {
-          exitCode: 0,
-          stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-          stderr: '',
-        };
-      }
+      const installedRead = answerInstalledSnapshotHelperRead(args);
+      if (installedRead) return installedRead;
       if (isAndroidSdkVersionCommand(args)) {
         return { exitCode: 0, stdout: '35', stderr: '' };
       }
@@ -368,9 +356,47 @@ test('snapshotAndroid resolves helper adb through scoped provider', async () => 
   assert.equal(result.androidSnapshot.helperVersion, helperArtifact.manifest.version);
   assert.deepEqual(
     adbCalls.map((args) => args[0]),
-    ['shell', 'shell'],
+    ['shell', 'shell', 'pull', 'shell'],
   );
   assert.equal(mockRunCmd.mock.calls.length, 0);
+});
+
+test('snapshotAndroid refuses a provider helper artifact older than the installed helper and leaves it alone', async () => {
+  const adbCalls: string[] = [];
+  const provider: AndroidAdbProvider = {
+    snapshotHelperArtifact: helperArtifact,
+    exec: async (args) => {
+      adbCalls.push(args.join(' '));
+      if (args.includes('--show-versioncode')) {
+        return {
+          exitCode: 0,
+          stdout: `package:${helperArtifact.manifest.packageName} versionCode:${helperArtifact.manifest.versionCode + 1}`,
+          stderr: '',
+        };
+      }
+      if (isAndroidSdkVersionCommand(args)) return { exitCode: 0, stdout: '35', stderr: '' };
+      throw new Error(`unexpected scoped helper adb args: ${args.join(' ')}`);
+    },
+    install: async () => {
+      throw new Error('install must not run for a newer helper');
+    },
+  };
+
+  await assert.rejects(
+    withAndroidAdbProvider(provider, { serial: device.id }, async () => snapshotAndroid(device)),
+    (error) => {
+      assert(error instanceof AppError);
+      assert.equal(error.details?.reason, 'newer');
+      assert.equal(error.details?.installedVersionCode, helperArtifact.manifest.versionCode + 1);
+      assert.match(error.message, /is newer than this agent-device/);
+      return true;
+    },
+  );
+  // Nothing ran against the newer helper: no uninstall, install, force-stop, or instrumentation.
+  assert.deepEqual(
+    adbCalls.filter((call) => !call.includes('--show-versioncode') && !call.includes('getprop')),
+    [],
+  );
 });
 
 test('snapshotAndroid stops command-scoped persistent helper session after capture', async () => {
@@ -595,13 +621,8 @@ test('snapshotAndroid fails closed when the helper fails', async () => {
   const adbCalls: (readonly string[])[] = [];
   const helperAdb: AndroidAdbExecutor = async (args) => {
     adbCalls.push(args);
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
       return { exitCode: 0, stdout: '', stderr: '' };
     }
@@ -624,7 +645,8 @@ test('snapshotAndroid fails closed when helper returns only system windows', asy
   const helperXml = androidSystemWindowOnlyXml();
   const helperAdb: AndroidAdbExecutor = async (args) => {
     adbCalls.push(args);
-    if (args.includes('--show-versioncode')) return installedHelperProbe;
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
       return { exitCode: 0, stdout: '', stderr: '' };
     }

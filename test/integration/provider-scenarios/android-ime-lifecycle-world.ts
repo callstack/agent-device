@@ -1,3 +1,6 @@
+import { answerInstalledAndroidHelperRead } from '@agent-device/test-kit';
+import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
+
 type AndroidImeAdbResult = {
   stdout: string;
   stderr: string;
@@ -85,21 +88,13 @@ export function createAndroidProviderShellState(): AndroidProviderShellState {
 
 /** Models the provider-side durable test-IME state used by lifecycle integration scenarios. */
 export function androidImeLifecycleAdbResult(
-  key: string,
   args: readonly string[],
   state: AndroidProviderShellState | undefined,
 ): AndroidImeAdbResult | undefined {
-  if (
-    key === 'shell cmd package list packages --show-versioncode com.callstack.agentdevice.imehelper'
-  ) {
-    // A newer provider-installed helper takes the actual durable activation/recovery path without
-    // adding an unrelated helper-installation fixture to each scenario.
-    return {
-      stdout: 'package:com.callstack.agentdevice.imehelper versionCode:999999\n',
-      stderr: '',
-      exitCode: 0,
-    };
-  }
+  // The provider's helper is already installed, so the scenario takes the actual durable
+  // activation/recovery path without adding an unrelated helper-installation fixture to each one.
+  const installedRead = answerInstalledAndroidHelperRead(args, ANDROID_IME_HELPER_FIXTURE_ARTIFACT);
+  if (installedRead) return installedRead;
   if (!state) return undefined;
   if (argsStartWith(args, ['shell', 'settings', 'get', 'secure']) && args[4]) {
     return {

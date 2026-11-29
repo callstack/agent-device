@@ -1,5 +1,6 @@
 import type { AndroidSnapshotHelperArtifact } from '@agent-device/platform-android/mechanics';
 import { fileURLToPath } from 'node:url';
+import { answerInstalledAndroidHelperRead } from '@agent-device/test-kit';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
 const SNAPSHOT_HELPER_FIXTURE_APK_PATH = fileURLToPath(
@@ -45,4 +46,11 @@ export function androidSnapshotHelperOutput(
       : [`INSTRUMENTATION_RESULT: pixelDensity=${options.pixelDensity}`]),
     'INSTRUMENTATION_CODE: 0',
   ].join('\n');
+}
+
+/** Answers the install reads as a device that already holds the fixture helper. */
+export function answerInstalledSnapshotHelperRead(
+  args: readonly string[],
+): ReturnType<typeof answerInstalledAndroidHelperRead> {
+  return answerInstalledAndroidHelperRead(args, ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT);
 }

@@ -310,7 +310,10 @@ decides which backends it tries.
 ## Android capture behavior
 
 - Android snapshots need the bundled Android snapshot helper. The first snapshot checks for the
-  helper APK and installs it if it is missing or outdated. If the helper is missing or fails, the
+  helper APK and installs it if it is missing, outdated, or a different build of the same version.
+  A helper that a newer `agent-device` installed is refused with reason `newer` and left in place:
+  use that newer version, or run `adb uninstall <package>` so this version installs its own. If the
+  helper is missing or fails, the
   error says so directly. In a source checkout, run `pnpm build:android` before verifying on
   Android.
 - On local ADB sessions the helper stays running between captures, and

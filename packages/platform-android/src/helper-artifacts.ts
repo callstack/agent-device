@@ -62,11 +62,22 @@ export const ANDROID_HELPER_INSTALL_STATE_REASONS = {
   missing: { reason: 'missing' },
   // The installed helper's versionCode is below the bundled artifact's.
   outdated: { reason: 'outdated' },
+  // The installed helper's versionCode is above the bundled artifact's. A newer helper may speak a
+  // protocol this build does not, so the install refuses it and leaves it on the device.
+  newer: { reason: 'newer' },
   // The installed helper matches the artifact's versionCode but not its APK checksum.
   mismatched: { reason: 'mismatched' },
   // The installed helper's APK checksum could not be read, so its currency stays unproven.
   unverifiable: { reason: 'unverifiable' },
 } as const satisfies ReasonTable<'android helper install'>;
+
+/** The typed refusal of a helper newer than this build's (`androidHelperNewerError`). */
+export function isAndroidHelperNewerError(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason
+  );
+}
 
 type AndroidHelperInstallStateRows = typeof ANDROID_HELPER_INSTALL_STATE_REASONS;
 type AndroidHelperInstallStateReason =
@@ -81,6 +92,7 @@ export type InstalledAndroidHelperState =
   | {
       reason:
         | AndroidHelperInstallStateRows['outdated']['reason']
+        | AndroidHelperInstallStateRows['newer']['reason']
         | AndroidHelperInstallStateRows['unverifiable']['reason'];
       installedVersionCode: number;
       installedSha256?: never;
@@ -90,7 +102,7 @@ export type InstalledAndroidHelperState =
       installedVersionCode: number;
       installedSha256: string;
     }
-  | { reason: 'current'; installedVersionCode: number; installedSha256?: string };
+  | { reason: 'current'; installedVersionCode: number; installedSha256: string };
 
 // --- Manifest field validators, shared by every helper's manifest parser ---------------------
 

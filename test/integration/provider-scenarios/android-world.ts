@@ -246,7 +246,7 @@ export function respondToAndroidSettingsAdbCommand(
   const result =
     androidDisplayRotationAdbResult(key, options.ime) ??
     androidDeviceAvailabilityAdbResult(key, args, options.pidof) ??
-    androidImeLifecycleAdbResult(key, args, options.ime) ??
+    androidImeLifecycleAdbResult(args, options.ime) ??
     androidClipboardAdbResult(key, clipboardText) ??
     androidMetricsAdbResult(key) ??
     androidPackageAdbResult(key, args, options.dumpsysWindow) ??

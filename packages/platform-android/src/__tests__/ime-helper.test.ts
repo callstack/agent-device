@@ -119,36 +119,125 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
   assert.deepEqual(installCalls, [{ apkPath, replace: true }]);
 });
 
-test('ensureAndroidImeHelper skips install when a newer version is already present', async () => {
-  const tmpDir = await mkdtempForTest('ime-helper-current-');
-  const apkPath = path.join(tmpDir, 'helper.apk');
-  await fs.writeFile(apkPath, 'helper-apk');
+/**
+ * A device whose IME helper package reports `versionCode` and whose provider install sets it to the
+ * bundled one. Any other adb call, an uninstall included, fails the test.
+ */
+function imeHelperDevice(installedVersionCode: number | undefined) {
+  const device = { versionCode: installedVersionCode, steps: [] as string[] };
   const adb: AndroidAdbExecutor = async (args) => {
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode + 1}`,
+        stdout:
+          device.versionCode === undefined
+            ? ''
+            : `package:${manifest.packageName} versionCode:${device.versionCode}`,
         stderr: '',
       };
+    }
+    if (isImeListCall(args)) {
+      return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
     }
     throw new Error(`unexpected adb call: ${args.join(' ')}`);
   };
   const adbProvider: AndroidAdbProvider = {
     exec: adb,
     install: async () => {
-      throw new Error('install should not be called when a newer version is present');
+      device.steps.push('install');
+      device.versionCode = manifest.versionCode;
+      return { exitCode: 0, stdout: 'Success', stderr: '' };
     },
   };
+  return { device, adb, adbProvider };
+}
 
-  const result = await ensureAndroidImeHelper({
-    adb,
-    adbProvider,
-    artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
-    deviceKey: 'android:emulator-5554',
+function assertNewerImeHelperRefusal(error: unknown): true {
+  assert(error instanceof AppError);
+  assert.equal(error.details?.reason, 'newer');
+  assert.equal(error.details?.packageName, PACKAGE);
+  assert.equal(error.details?.versionCode, manifest.versionCode);
+  assert.equal(error.details?.installedVersionCode, manifest.versionCode + 1);
+  assert.match(String(error.details?.hint), /adb uninstall com\.callstack\.agentdevice\.imehelper/);
+  return true;
+}
+
+test('ensureAndroidImeHelper refuses a newer installed helper and leaves it installed', async () => {
+  const tmpDir = await mkdtempForTest('ime-helper-newer-');
+  const apkPath = path.join(tmpDir, 'helper.apk');
+  await fs.writeFile(apkPath, 'helper-apk');
+  const { device, adb, adbProvider } = imeHelperDevice(manifest.versionCode + 1);
+  const ensure = () =>
+    ensureAndroidImeHelper({
+      adb,
+      adbProvider,
+      artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
+      deviceKey: 'android:emulator-5554',
+    });
+
+  await assert.rejects(ensure, assertNewerImeHelperRefusal);
+  assert.deepEqual(device.steps, []);
+  assert.equal(device.versionCode, manifest.versionCode + 1);
+
+  // The refusal is not remembered: once the newer helper is gone, this build installs its own.
+  device.versionCode = undefined;
+  assert.equal((await ensure()).reason, 'missing');
+  assert.deepEqual(device.steps, ['install']);
+});
+
+test('a remembered IME helper decision refuses a newer helper and reports no digest it did not read', async () => {
+  const tmpDir = await mkdtempForTest('ime-helper-newer-cached-');
+  const apkPath = path.join(tmpDir, 'helper.apk');
+  await fs.writeFile(apkPath, 'helper-apk');
+  const { device, adb, adbProvider } = imeHelperDevice(undefined);
+  const ensure = () =>
+    ensureAndroidImeHelper({
+      adb,
+      adbProvider,
+      artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
+      deviceKey: 'android:emulator-5554',
+    });
+
+  assert.equal((await ensure()).reason, 'missing');
+  assert.deepEqual(await ensure(), {
+    packageName: PACKAGE,
+    versionCode: manifest.versionCode,
+    installedVersionCode: manifest.versionCode,
+    installed: false,
+    reason: 'current',
   });
 
-  assert.equal(result.installed, false);
-  assert.equal(result.reason, 'current');
+  // A newer build installs its helper while this build's decision is remembered.
+  device.versionCode = manifest.versionCode + 1;
+  await assert.rejects(ensure, assertNewerImeHelperRefusal);
+  assert.deepEqual(device.steps, ['install']);
+});
+
+test('ensureAndroidImeHelper keeps the transport failure of the version read and remembers nothing', async () => {
+  const tmpDir = await mkdtempForTest('ime-helper-probe-fails-');
+  const apkPath = path.join(tmpDir, 'helper.apk');
+  await fs.writeFile(apkPath, 'helper-apk');
+  const offline = new AppError('COMMAND_FAILED', 'adb: device offline', {
+    adbFailure: 'device_offline',
+  });
+  let probes = 0;
+  const adb: AndroidAdbExecutor = async (args) => {
+    if (!args.includes('--show-versioncode'))
+      throw new Error(`unexpected adb call: ${args.join(' ')}`);
+    probes += 1;
+    throw offline;
+  };
+  const ensure = () =>
+    ensureAndroidImeHelper({
+      adb,
+      adbProvider: { exec: adb },
+      artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
+      deviceKey: 'android:emulator-5554',
+    });
+
+  await assert.rejects(ensure, (error) => error === offline);
+  await assert.rejects(ensure, (error) => error === offline);
+  assert.equal(probes, 2);
 });
 
 test('ensureAndroidImeHelper returns from an install once the IME is registered', async () => {

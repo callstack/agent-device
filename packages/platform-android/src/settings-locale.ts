@@ -120,9 +120,9 @@ async function requireLocaleApiLevel(device: DeviceInfo, signal?: AbortSignal): 
 
 /**
  * The helper's base APK, which `app_process` loads as the shell user. The install step may trust
- * a cached decision or a higher installed versionCode, so this path proves its own bytes: the file
- * that runs is the one whose SHA-256 matches the trusted manifest. Every failure here precedes the
- * locale write, so it states `dispatched: no` and names a helper install that preparation completed.
+ * a cached decision, so this path proves its own bytes: the file that runs is the one whose SHA-256
+ * matches the trusted manifest. Every failure here precedes the locale write, so it states
+ * `dispatched: no` and names a helper install that preparation completed.
  */
 async function readVerifiedHelperApkPath(
   device: DeviceInfo,

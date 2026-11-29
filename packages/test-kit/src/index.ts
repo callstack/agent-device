@@ -2,6 +2,10 @@
 // loads every module below; each is free of import-time side effects. Tests import helpers from
 // '@agent-device/test-kit', never from a file path.
 
+export {
+  answerInstalledAndroidHelperRead,
+  installedAndroidHelperApkPath,
+} from './android-installed-helper.ts';
 export { assertRejectsAppError, assertThrowsAppError } from './app-error.ts';
 export { createTestAppLogLiveHandle } from './app-log-live-handle.ts';
 export {

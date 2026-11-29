@@ -18,6 +18,7 @@ import {
   type AndroidTestImeDeviceRecord,
 } from './ime-settings-record.ts';
 import { activeTestImeDevices, withAndroidTestImeRecoveryLock } from './ime-state.ts';
+import { isAndroidHelperNewerError } from './helper-artifacts.ts';
 
 // The activation transaction: acquire the helper, durably record the restore target, write the
 // crash-recovery marker, and only then switch the IME — confirming each step by read-back.
@@ -88,6 +89,8 @@ async function activateAndroidTestImeAfterStartupRecovery(
     artifact = await selectAndroidImeHelperArtifact(adbProvider);
     await ensureAndroidImeHelper({ adb, adbProvider, artifact, deviceKey });
   } catch (error) {
+    // A newer helper is not an unavailable one: the caller must see the refusal and its recovery.
+    if (isAndroidHelperNewerError(error)) throw error;
     return androidTestImeUnavailableOutcome(error);
   }
   const { manifest } = artifact;

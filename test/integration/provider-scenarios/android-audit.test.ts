@@ -46,7 +46,7 @@ function settingsAdbProvider(xml: string): AndroidAdbProvider {
     imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
     exec: async (args) => {
       const key = args.join(' ');
-      const imeResult = androidImeLifecycleAdbResult(key, [...args], ime);
+      const imeResult = androidImeLifecycleAdbResult([...args], ime);
       if (imeResult) return imeResult;
       if (key === 'shell getprop sys.boot_completed') {
         return { stdout: '1\n', stderr: '', exitCode: 0 };
@@ -101,7 +101,7 @@ test('Provider-backed integration Android audit converts captured pixels to dp b
     imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
     exec: async (args) => {
       const key = args.join(' ');
-      const imeResult = androidImeLifecycleAdbResult(key, [...args], ime);
+      const imeResult = androidImeLifecycleAdbResult([...args], ime);
       if (imeResult) return imeResult;
       if (key === 'shell getprop sys.boot_completed') {
         return { stdout: '1\n', stderr: '', exitCode: 0 };

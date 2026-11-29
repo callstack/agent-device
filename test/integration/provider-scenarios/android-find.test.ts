@@ -228,7 +228,7 @@ function androidFindAdbResult(
   includeDuplicateAppsRow: boolean,
   ime: ReturnType<typeof createAndroidProviderShellState>,
 ): { stdout: string; stderr: string; exitCode: number } {
-  const imeResult = androidImeLifecycleAdbResult(args.join(' '), args, ime);
+  const imeResult = androidImeLifecycleAdbResult(args, ime);
   if (imeResult) return imeResult;
   const imeAck = androidImeBroadcastAckResult(args);
   if (imeAck) return imeAck;

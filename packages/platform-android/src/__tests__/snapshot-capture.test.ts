@@ -15,6 +15,7 @@ import {
   androidSnapshotQualityDevice as device,
   androidSnapshotQualityHelperArtifact as helperArtifact,
 } from './snapshot-quality-fixtures.ts';
+import { answerInstalledSnapshotHelperRead } from './test-utils/android-snapshot-helper.ts';
 
 const SCREEN_XML = '<hierarchy><node text="row" bounds="[0,0][1080,200]" /></hierarchy>';
 
@@ -68,13 +69,8 @@ function helperAdbServing(
     'INSTRUMENTATION_CODE: 0',
   ].join('\n');
   return async (args) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (args.includes('instrument')) {
       return { exitCode: 0, stdout, stderr: '' };
     }

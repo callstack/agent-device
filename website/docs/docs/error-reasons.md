@@ -478,6 +478,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `missing` | The device has no package installed under the helper's name. |
 | `outdated` | The installed helper's versionCode is below the bundled artifact's. |
+| `newer` | The installed helper's versionCode is above the bundled artifact's. A newer helper may speak a protocol this build does not, so the install refuses it and leaves it on the device. |
 | `mismatched` | The installed helper matches the artifact's versionCode but not its APK checksum. |
 | `unverifiable` | The installed helper's APK checksum could not be read, so its currency stays unproven. |
 

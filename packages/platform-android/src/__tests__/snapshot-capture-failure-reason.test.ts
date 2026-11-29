@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { normalizeError } from '@agent-device/kernel/errors';
 import { isAndroidCaptureFailureReason } from '@agent-device/contracts/android-snapshot-quality';
-import type { AndroidAdbExecutor, AndroidAdbExecutorResult } from '../adb-executor.ts';
+import type { AndroidAdbExecutor } from '../adb-executor.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  answerInstalledSnapshotHelperRead,
+} from './test-utils/android-snapshot-helper.ts';
 import { isAndroidSnapshotTimeoutError } from '@agent-device/capture-kit/snapshot-timeout-policy';
 import './test-utils/android-host-test-setup.ts';
 
@@ -44,22 +47,13 @@ function createHelperAdb(
   handlers: Partial<Record<'instrument' | 'activity', AndroidAdbExecutor>>,
 ): AndroidAdbExecutor {
   return async (args, options) => {
-    const version = helperVersionResponse(args);
-    if (version) return version;
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (isHelperForceStop(args)) return { exitCode: 0, stdout: '', stderr: '' };
     const operation = helperOperation(args);
     const handler = operation ? handlers[operation] : undefined;
     if (handler) return await handler(args, options);
     throw new Error(`unexpected helper adb args: ${args.join(' ')}`);
-  };
-}
-
-function helperVersionResponse(args: readonly string[]): AndroidAdbExecutorResult | undefined {
-  if (!args.includes('--show-versioncode')) return undefined;
-  return {
-    exitCode: 0,
-    stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:999999',
-    stderr: '',
   };
 }
 

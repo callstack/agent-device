@@ -70,11 +70,11 @@ async function ensureAndroidHelperPackageInstalled(options: {
     // The cache skips the checksums, never the presence check: an emulator that is wiped or
     // restored from a snapshot keeps its serial but may no longer have the helper.
     const installedVersionCode = await readInstalledAndroidPackageVersionCode(adb, packageName);
-    if (installedVersionCode !== undefined && installedVersionCode >= versionCode) {
+    if (installedVersionCode === versionCode) {
       return {
         packageName,
         versionCode,
-        installedSha256: sha256,
+        installedVersionCode,
         installed: false,
         reason: 'current',
       };
@@ -99,6 +99,14 @@ async function ensureAndroidHelperPackageInstalled(options: {
     };
   }
 
+  if (state.reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason) {
+    throw androidHelperNewerError({
+      helperLabel,
+      packageName,
+      versionCode,
+      installedVersionCode: state.installedVersionCode,
+    });
+  }
   const result = await installAndroidHelperPackage(apkPath, {
     provider: adbProvider,
     replace: true,
@@ -142,7 +150,8 @@ export async function inspectInstalledAndroidHelper(options: {
       installedVersionCode,
       reason: ANDROID_HELPER_INSTALL_STATE_REASONS.outdated.reason,
     };
-  if (installedVersionCode > versionCode) return { installedVersionCode, reason: 'current' };
+  if (installedVersionCode > versionCode)
+    return { installedVersionCode, reason: ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason };
 
   try {
     const installedSha256 = await readInstalledAndroidPackageSha256(
@@ -166,6 +175,30 @@ export async function inspectInstalledAndroidHelper(options: {
       reason: ANDROID_HELPER_INSTALL_STATE_REASONS.unverifiable.reason,
     };
   }
+}
+
+/**
+ * A helper installed by a newer agent-device may speak a protocol this build does not. The package
+ * name does not prove who installed it, so this build refuses it instead of removing it.
+ */
+export function androidHelperNewerError(options: {
+  helperLabel: string;
+  packageName: string;
+  versionCode: number;
+  installedVersionCode: number;
+}): AppError {
+  const { helperLabel, packageName, versionCode, installedVersionCode } = options;
+  return new AppError(
+    'COMMAND_FAILED',
+    `The ${helperLabel} on the device (versionCode ${installedVersionCode}) is newer than this agent-device's (versionCode ${versionCode}).`,
+    {
+      reason: ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason,
+      packageName,
+      versionCode,
+      installedVersionCode,
+      hint: `Use the agent-device version that installed this helper or a newer one, or run adb uninstall ${packageName} on this device so this version installs its own.`,
+    },
+  );
 }
 
 // Resolves an npm-bundled helper artifact: parses/validates its manifest, confirms the APK exists.

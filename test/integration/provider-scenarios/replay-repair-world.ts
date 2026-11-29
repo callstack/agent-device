@@ -20,7 +20,7 @@ export function androidRepairAdbResult(
   } else if (args[0] === 'shell' && args[1] === 'am' && args[2]?.startsWith('start')) {
     stoppedSettings.delete(shellState);
   }
-  const ime = androidImeLifecycleAdbResult(args.join(' '), args, shellState);
+  const ime = androidImeLifecycleAdbResult(args, shellState);
   if (ime) return ime;
   if (args.join(' ') === 'shell getprop sys.boot_completed') {
     return { stdout: '1\n', stderr: '', exitCode: 0 };

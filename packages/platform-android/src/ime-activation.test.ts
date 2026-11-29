@@ -13,6 +13,8 @@ import {
   resetAndroidTestImeActivationCacheForTests,
 } from './ime-state.ts';
 import { resetAndroidImeHelperInstallCache } from './ime-helper.ts';
+import { bindAndroidAdbTestHost } from './__tests__/test-utils/android-host-test-setup.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './__tests__/test-utils/android-snapshot-helper.ts';
 
 const DEVICE: DeviceInfo = {
   platform: 'android',
@@ -141,6 +143,65 @@ test('an unobtainable helper is an outcome that mutates nothing', async () => {
   expect(result).not.toHaveProperty('hint');
   expect(state.settings.has('agent_device_ime_helper_previous_ime')).toBe(false);
   expect(host.markerStore.get(STATE_DIR)).toBeUndefined();
+});
+
+test('a newer selected provider IME helper is refused with its keyboard and restore target kept', async () => {
+  bindAndroidAdbTestHost();
+  const providerArtifact: AndroidImeHelperArtifact = {
+    apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
+    manifest: {
+      ...ARTIFACT.manifest,
+      sha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+    },
+  };
+  // A newer build's unclosed session left its helper keyboard selected over the user's keyboard.
+  const state: FakeImeDeviceState = {
+    settings: new Map([
+      ['default_input_method', HELPER_SERVICE],
+      ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
+    ]),
+  };
+  const deviceAdb = fakeImeDeviceAdb(state);
+  const calls: string[] = [];
+  const exec: AndroidAdbExecutor = async (args, options) => {
+    calls.push(args.join(' '));
+    if (args.includes('--show-versioncode')) {
+      return {
+        exitCode: 0,
+        stdout: `package:${providerArtifact.manifest.packageName} versionCode:${providerArtifact.manifest.versionCode + 1}`,
+        stderr: '',
+      };
+    }
+    return await deviceAdb(args, options);
+  };
+
+  // The refusal reaches the caller instead of the silent helper-unavailable fallback.
+  await expect(
+    withAndroidAdbProvider(
+      {
+        exec,
+        imeHelperArtifact: providerArtifact,
+        install: async () => {
+          throw new Error('install must not run for a newer helper');
+        },
+      },
+      { serial: DEVICE.id },
+      async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+    ),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: 'newer',
+      packageName: 'com.callstack.agentdevice.imehelper',
+      hint: expect.stringContaining('adb uninstall com.callstack.agentdevice.imehelper'),
+    },
+  });
+  expect(calls.filter((call) => call.startsWith('uninstall'))).toEqual([]);
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
+  expect(calls.filter((call) => /\bime (set|enable|disable)\b|settings put/.test(call))).toEqual(
+    [],
+  );
 });
 
 async function withDeviceAdb<T>(exec: AndroidAdbExecutor, task: () => Promise<T>): Promise<T> {

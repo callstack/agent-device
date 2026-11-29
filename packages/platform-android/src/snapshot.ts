@@ -55,7 +55,7 @@ import {
   getLiveAndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
-import { isAndroidSnapshotHelperNotCurrentError } from './snapshot-helper-install.ts';
+import { isAndroidSnapshotHelperInstallRefusal } from './snapshot-helper-install.ts';
 import {
   getAndroidSnapshotHelperSessionDeviceKey,
   isAndroidSnapshotHelperRuntimeOccupiedError,
@@ -613,7 +613,7 @@ async function captureAndroidHelperContentAttempt(params: {
     helperCapture = formatAndroidHelperCaptureResult(capture, artifact, install.reason);
   } catch (error) {
     options.signal?.throwIfAborted();
-    if (isAndroidSnapshotHelperNotCurrentError(error)) throw error;
+    if (isAndroidSnapshotHelperInstallRefusal(error)) throw error;
     return {
       outcome: 'captured',
       capture: await rejectAndroidHelperCaptureFailure({

@@ -12,6 +12,7 @@ import './test-utils/android-host-test-setup.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  answerInstalledAndroidHelperRead,
   assertDispatchDisclosureDriversMatchRows,
   DISPATCH_DISCLOSURE_TABLE_PATH,
   dispatchDisclosureRowsOwnedBy,
@@ -372,13 +373,8 @@ test('a provider artifact that mismatches the live session helper stops it and r
       // Artifact B is already current on the device, so no install happens: the session started
       // by artifact A must be invalidated by the helper-identity guard, not the install path.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
-          return {
-            exitCode: 0,
-            stdout: `package:${providerArtifact.manifest.packageName} versionCode:999999`,
-            stderr: '',
-          };
-        }
+        const installedRead = answerInstalledAndroidHelperRead(args, providerArtifact);
+        if (installedRead) return installedRead;
         instrumentArgs = [...args];
         return {
           exitCode: 0,
@@ -440,16 +436,11 @@ test('a same-version artifact with a different sha stops the live session and ru
   let instrumentArgs: string[] | undefined;
   const result = await withAndroidAdbProvider(
     {
-      // A is reported already current by versionCode, so no install occurs: only the sha in the
+      // A is already current on the device, so no install occurs: only the sha in the
       // session helper identity can reveal that the live session runs B's binary.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
-          return {
-            exitCode: 0,
-            stdout: `package:${artifactA.manifest.packageName} versionCode:999999`,
-            stderr: '',
-          };
-        }
+        const installedRead = answerInstalledAndroidHelperRead(args, artifactA);
+        if (installedRead) return installedRead;
         instrumentArgs = [...args];
         return {
           exitCode: 0,

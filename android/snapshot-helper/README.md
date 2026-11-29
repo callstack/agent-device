@@ -37,7 +37,8 @@ CI must name that version; a local build without it uses the newest version unde
 and says so on stderr.
 `pnpm prepack` builds the npm-bundled helper into `android/snapshot-helper/dist`; npm users get
 that APK in the package and the first helper-backed `snapshot` installs it automatically when
-missing or outdated.
+missing, outdated, or a different build of the same version. A helper with a higher versionCode is
+refused with reason `newer` and left installed; uninstall it to let this version install its own.
 
 ## Run
 

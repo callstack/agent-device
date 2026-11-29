@@ -37,7 +37,9 @@ vi.mock('../ime-helper.ts', async (importOriginal) => {
   };
 });
 
+import { answerInstalledAndroidHelperRead } from '@agent-device/test-kit';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import { withAndroidAdbProvider, type AndroidAdbExecutor } from '../adb-executor.ts';
 import { activateAndroidTestIme } from '../ime-activation.ts';
 import { resetAndroidImeHelperInstallCache } from '../ime-helper.ts';
@@ -103,12 +105,6 @@ function fakeDeviceState(initialIme: string) {
   // simulates a device that refuses the switch (so the restore read-back mismatches).
   const blockedImeSetTargets = new Set<string>();
 
-  function handleShowVersionCode(): FakeAdbResult {
-    return installed
-      ? ok('package:com.callstack.agentdevice.imehelper versionCode:19002')
-      : { exitCode: 1, stdout: '', stderr: 'not found' };
-  }
-
   function handleImeSet(args: readonly string[]): FakeAdbResult {
     imeSetCalls++;
     const target = args[3] as string;
@@ -157,7 +153,15 @@ function fakeDeviceState(initialIme: string) {
   };
 
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) return handleShowVersionCode();
+    if (installed) {
+      const installedRead = answerInstalledAndroidHelperRead(args, {
+        apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
+        manifest: { packageName: 'com.callstack.agentdevice.imehelper', versionCode: 1 },
+      });
+      if (installedRead) return installedRead;
+    } else if (args.includes('--show-versioncode')) {
+      return { exitCode: 1, stdout: '', stderr: 'not found' };
+    }
     const handler = handlers[args.slice(0, 3).join(' ')];
     if (!handler) throw new Error(`unexpected adb call: ${args.join(' ')}`);
     return handler(args);

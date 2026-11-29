@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { AndroidAdbExecutor } from '../../adb-executor.ts';
 import type { AndroidSnapshotHelperArtifact } from '../../snapshot-helper-types.ts';
+import { answerInstalledAndroidHelperRead } from '@agent-device/test-kit';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
 const SNAPSHOT_HELPER_FIXTURE_APK_PATH = fileURLToPath(
@@ -31,13 +32,8 @@ export function createAndroidSnapshotHelperExecutor(options: {
   readonly captureXml: () => string | Promise<string>;
 }): AndroidAdbExecutor {
   return async (args, execOptions) => {
-    if (isAndroidSnapshotHelperVersionProbe(args)) {
-      return {
-        exitCode: 0,
-        stdout: `package:${SNAPSHOT_HELPER_PACKAGE} versionCode:999999`,
-        stderr: '',
-      };
-    }
+    const installedRead = answerInstalledSnapshotHelperRead(args);
+    if (installedRead) return installedRead;
     if (isAndroidSnapshotHelperCapture(args)) {
       return {
         exitCode: 0,
@@ -69,17 +65,19 @@ function androidSnapshotHelperOutput(xml: string): string {
   ].join('\n');
 }
 
-function isAndroidSnapshotHelperVersionProbe(args: readonly string[]): boolean {
-  return args.includes('--show-versioncode') && args.includes(SNAPSHOT_HELPER_PACKAGE);
-}
-
 export function androidSnapshotHelperScriptResponse(
   args: readonly string[],
   captureXml: () => string,
 ): string | undefined {
-  if (isAndroidSnapshotHelperVersionProbe(args)) {
-    return `package:${SNAPSHOT_HELPER_PACKAGE} versionCode:999999`;
-  }
+  const installedRead = answerInstalledSnapshotHelperRead(args);
+  if (installedRead) return installedRead.stdout;
   if (isAndroidSnapshotHelperCapture(args)) return androidSnapshotHelperOutput(captureXml());
   return undefined;
+}
+
+/** Answers the install reads as a device that already holds the fixture helper. */
+export function answerInstalledSnapshotHelperRead(
+  args: readonly string[],
+): ReturnType<typeof answerInstalledAndroidHelperRead> {
+  return answerInstalledAndroidHelperRead(args, ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT);
 }

@@ -5,6 +5,7 @@ export type AndroidSnapshotCaptureMode = 'interactive-windows' | 'active-window'
 export type AndroidSnapshotHelperInstallReason =
   | 'missing'
   | 'outdated'
+  | 'newer'
   | 'mismatched'
   | 'unverifiable'
   | 'forced'

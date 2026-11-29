@@ -6,6 +6,7 @@ import { resolveLocalDaemonCodeIdentity } from '@agent-device/daemon-client';
 import { parseReplayScriptDetailed } from '@agent-device/ad-script';
 import { createProviderScenarioHarness } from './harness.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
+import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import {
   createAndroidProviderShellState,
@@ -30,6 +31,7 @@ async function repairPublication(root: string) {
   const daemon = await createProviderScenarioHarness({
     androidAdbProvider: () => ({
       snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+      imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
       exec: async (args) => {
         updateAndroidProviderImeShellState(args, shellState);
         return androidRepairAdbResult(args, shellState);
