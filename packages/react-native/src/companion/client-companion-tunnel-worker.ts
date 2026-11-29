@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   COMPANION_TUNNEL_LEASE_CHECK_INTERVAL_MS,
   COMPANION_TUNNEL_RECONNECT_DELAY_MS,
@@ -28,7 +27,6 @@ const COMPANION_REGISTER_TIMEOUT_MS = 5_000;
 const COMPANION_REGISTER_MAX_RETRY_DELAY_MS = 60_000;
 
 export type CompanionTunnelWorkerRuntime = {
-  delay?: (ms: number) => Promise<void>;
   exit?: (code: number) => void;
   leaseCheckIntervalMs?: number;
   reconnectDelayMs?: number;
@@ -278,10 +276,11 @@ function shouldKeepWorkerRunning(options: CompanionTunnelWorkerOptions): boolean
 }
 
 async function handleBridgeHttpRequest(
-  bridgeSocket: WebSocket,
+  generation: BridgeGeneration,
   message: Extract<MetroCompanionRequest, { type: 'http-request' }>,
   options: CompanionTunnelWorkerOptions,
 ): Promise<void> {
+  if (generation.closed) return;
   try {
     const response = await fetch(
       new URL(message.path, `${normalizeBaseUrl(options.localBaseUrl)}/`),
@@ -291,8 +290,10 @@ async function handleBridgeHttpRequest(
         ...(message.bodyBase64 ? { body: Buffer.from(message.bodyBase64, 'base64') } : {}),
       },
     );
+    if (generation.closed) return;
     const body = Buffer.from(await response.arrayBuffer());
-    sendJson(bridgeSocket, {
+    if (generation.closed) return;
+    sendJson(generation.bridgeSocket, {
       type: 'http-response',
       requestId: message.requestId,
       status: response.status,
@@ -300,7 +301,8 @@ async function handleBridgeHttpRequest(
       ...(body.length > 0 ? { bodyBase64: body.toString('base64') } : {}),
     });
   } catch (error) {
-    sendJson(bridgeSocket, {
+    if (generation.closed) return;
+    sendJson(generation.bridgeSocket, {
       type: 'http-error',
       requestId: message.requestId,
       message: error instanceof Error ? error.message : String(error),
@@ -309,19 +311,27 @@ async function handleBridgeHttpRequest(
 }
 
 async function handleBridgeWebSocketOpen(
-  bridgeSocket: WebSocket,
+  generation: BridgeGeneration,
   message: Extract<MetroCompanionRequest, { type: 'ws-open' }>,
   options: CompanionTunnelWorkerOptions,
-  upstreamSockets: Map<string, WebSocket>,
 ): Promise<void> {
+  if (generation.closed) return;
+  const previousSocket = generation.upstreamSockets.get(message.streamId);
   const upstreamSocket = new WebSocket(toUpstreamWebSocketUrl(options.localBaseUrl, message.path));
+  generation.upstreamSockets.set(message.streamId, upstreamSocket);
+  if (previousSocket) {
+    closeSocketQuietly(previousSocket, 1012, 'stream replaced');
+  }
   upstreamSocket.binaryType = 'arraybuffer';
   let opened = false;
+  const ownsStream = () =>
+    !generation.closed && generation.upstreamSockets.get(message.streamId) === upstreamSocket;
   upstreamSocket.addEventListener('message', (event) => {
     void (async () => {
-      if (!opened) return;
+      if (!opened || !ownsStream()) return;
       const payload = await bufferFromWebSocketData(event.data);
-      sendJson(bridgeSocket, {
+      if (!opened || !ownsStream()) return;
+      sendJson(generation.bridgeSocket, {
         type: 'ws-frame',
         streamId: message.streamId,
         dataBase64: payload.toString('base64'),
@@ -332,9 +342,10 @@ async function handleBridgeWebSocketOpen(
     });
   });
   upstreamSocket.addEventListener('close', (event) => {
-    upstreamSockets.delete(message.streamId);
+    if (!ownsStream()) return;
+    generation.upstreamSockets.delete(message.streamId);
     if (!opened) return;
-    sendJson(bridgeSocket, {
+    sendJson(generation.bridgeSocket, {
       type: 'ws-close',
       streamId: message.streamId,
       code: event.code,
@@ -342,28 +353,33 @@ async function handleBridgeWebSocketOpen(
     });
   });
   upstreamSocket.addEventListener('error', () => {
-    if (!opened) return;
-    sendJson(bridgeSocket, {
+    if (!opened || !ownsStream()) return;
+    sendJson(generation.bridgeSocket, {
       type: 'ws-close',
       streamId: message.streamId,
       code: 1011,
       reason: 'Upstream WebSocket error.',
     });
   });
-  upstreamSockets.set(message.streamId, upstreamSocket);
   try {
     await waitForSocketOpen(upstreamSocket, 'Upstream');
+    if (!ownsStream()) {
+      closeSocketQuietly(upstreamSocket, 1012, 'bridge disconnected');
+      return;
+    }
     opened = true;
-    sendJson(bridgeSocket, {
+    sendJson(generation.bridgeSocket, {
       type: 'ws-open-result',
       streamId: message.streamId,
       success: true,
       headers: {},
     });
   } catch (error) {
-    upstreamSockets.delete(message.streamId);
+    const stillOwnsStream = ownsStream();
+    if (stillOwnsStream) generation.upstreamSockets.delete(message.streamId);
     closeSocketQuietly(upstreamSocket, 1011, 'open failed');
-    sendJson(bridgeSocket, {
+    if (!stillOwnsStream) return;
+    sendJson(generation.bridgeSocket, {
       type: 'ws-open-result',
       streamId: message.streamId,
       success: false,
@@ -373,65 +389,89 @@ async function handleBridgeWebSocketOpen(
 }
 
 function handleBridgeWebSocketFrame(
+  generation: BridgeGeneration,
   message: Extract<MetroCompanionRequest, { type: 'ws-frame' }>,
-  upstreamSockets: Map<string, WebSocket>,
 ): void {
-  const upstreamSocket = upstreamSockets.get(message.streamId);
+  if (generation.closed) return;
+  const upstreamSocket = generation.upstreamSockets.get(message.streamId);
   if (!upstreamSocket || upstreamSocket.readyState !== WS_READY_STATE_OPEN) return;
   const payload = Buffer.from(message.dataBase64, 'base64');
+  if (generation.closed || generation.upstreamSockets.get(message.streamId) !== upstreamSocket) return;
   upstreamSocket.send(message.binary ? payload : payload.toString('utf8'));
 }
 
 function handleBridgeWebSocketClose(
+  generation: BridgeGeneration,
   message: Extract<MetroCompanionRequest, { type: 'ws-close' }>,
-  upstreamSockets: Map<string, WebSocket>,
 ): void {
-  const upstreamSocket = upstreamSockets.get(message.streamId);
+  if (generation.closed) return;
+  const upstreamSocket = generation.upstreamSockets.get(message.streamId);
   if (!upstreamSocket) return;
-  upstreamSockets.delete(message.streamId);
+  if (generation.upstreamSockets.get(message.streamId) !== upstreamSocket) return;
+  generation.upstreamSockets.delete(message.streamId);
   closeSocketQuietly(upstreamSocket, message.code, message.reason ?? 'bridge requested close');
 }
 
 async function handleBridgeMessage(
-  bridgeSocket: WebSocket,
+  generation: BridgeGeneration,
   message: MetroCompanionRequest,
   options: CompanionTunnelWorkerOptions,
-  upstreamSockets: Map<string, WebSocket>,
 ): Promise<void> {
+  if (generation.closed) return;
   switch (message.type) {
     case 'ping': {
-      sendJson(bridgeSocket, { type: 'pong', timestamp: message.timestamp });
+      sendJson(generation.bridgeSocket, { type: 'pong', timestamp: message.timestamp });
       return;
     }
     case 'http-request': {
-      await handleBridgeHttpRequest(bridgeSocket, message, options);
+      await handleBridgeHttpRequest(generation, message, options);
       return;
     }
     case 'ws-open': {
-      await handleBridgeWebSocketOpen(bridgeSocket, message, options, upstreamSockets);
+      await handleBridgeWebSocketOpen(generation, message, options);
       return;
     }
     case 'ws-frame': {
-      handleBridgeWebSocketFrame(message, upstreamSockets);
+      handleBridgeWebSocketFrame(generation, message);
       return;
     }
     case 'ws-close': {
-      handleBridgeWebSocketClose(message, upstreamSockets);
+      handleBridgeWebSocketClose(generation, message);
       return;
     }
   }
+}
+
+type BridgeGeneration = {
+  bridgeSocket: WebSocket;
+  closed: boolean;
+  upstreamSockets: Map<string, WebSocket>;
+};
+
+function createBridgeGeneration(bridgeSocket: WebSocket): BridgeGeneration {
+  return { bridgeSocket, closed: false, upstreamSockets: new Map() };
+}
+
+function closeBridgeGeneration(generation: BridgeGeneration): void {
+  if (generation.closed) return;
+  generation.closed = true;
+  for (const socket of generation.upstreamSockets.values()) {
+    closeSocketQuietly(socket, 1012, 'bridge disconnected');
+  }
+  generation.upstreamSockets.clear();
 }
 
 export async function runCompanionTunnelWorker(
   options: CompanionTunnelWorkerOptions,
   runtime: CompanionTunnelWorkerRuntime = {},
 ): Promise<void> {
-  const upstreamSockets = new Map<string, WebSocket>();
   let shutdownRequested = false;
   let activeBridgeSocket: WebSocket | null = null;
+  let activeBridgeGeneration: BridgeGeneration | null = null;
   let activeRegistrationComplete = false;
   let activeUnregister: Promise<void> | null = null;
-  const runtimeDelay = runtime.delay ?? delay;
+  let reconnectTimer: NodeJS.Timeout | null = null;
+  let resolveReconnectWait: (() => void) | null = null;
   let resolveShutdownRequested!: () => void;
   const shutdownRequestedPromise = new Promise<void>((resolve) => {
     resolveShutdownRequested = resolve;
@@ -439,6 +479,23 @@ export async function runCompanionTunnelWorker(
   const exitWorker = () => {
     runtime.exit?.(0);
   };
+  const cancelReconnectWait = () => {
+    if (!resolveReconnectWait) return;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    const resolve = resolveReconnectWait;
+    resolveReconnectWait = null;
+    resolve();
+  };
+  const waitForReconnect = (ms: number) =>
+    new Promise<void>((resolve) => {
+      resolveReconnectWait = resolve;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        resolveReconnectWait = null;
+        resolve();
+      }, ms);
+    });
   const unregisterActiveRegistration = async () => {
     if (!activeRegistrationComplete && !activeUnregister) return;
     activeUnregister ??= unregisterCompanion(options).finally(() => {
@@ -450,9 +507,13 @@ export async function runCompanionTunnelWorker(
   const requestShutdown = () => {
     if (shutdownRequested) return;
     shutdownRequested = true;
+    cancelReconnectWait();
     resolveShutdownRequested();
     if (activeRegistrationComplete) {
       void unregisterActiveRegistration().finally(exitWorker);
+    }
+    if (activeBridgeGeneration) {
+      closeBridgeGeneration(activeBridgeGeneration);
     }
     if (activeBridgeSocket) {
       closeSocketQuietly(activeBridgeSocket, 1000, 'companion stopping');
@@ -493,30 +554,41 @@ export async function runCompanionTunnelWorker(
         }
         const bridgeSocket = new WebSocket(registration.wsUrl);
         activeBridgeSocket = bridgeSocket;
+        const generation = createBridgeGeneration(bridgeSocket);
+        activeBridgeGeneration = generation;
         bridgeSocket.binaryType = 'arraybuffer';
+        bridgeSocket.addEventListener('close', () => closeBridgeGeneration(generation));
+        bridgeSocket.addEventListener('error', () => {
+          closeBridgeGeneration(generation);
+          closeSocketQuietly(bridgeSocket, 1011, 'bridge error');
+        });
         try {
           await waitForSocketOpen(bridgeSocket, 'Bridge');
+          if (generation.closed) continue;
           bridgeSocket.addEventListener('message', (event) => {
             void (async () => {
               const message = await parseBridgeMessage(event);
-              await handleBridgeMessage(bridgeSocket, message, options, upstreamSockets);
+              if (generation.closed) return;
+              await handleBridgeMessage(generation, message, options);
             })().catch((error) => {
               console.error(error instanceof Error ? error.message : String(error));
             });
           });
           await Promise.race([waitForSocketShutdown(bridgeSocket), shutdownRequestedPromise]);
         } finally {
-          activeBridgeSocket = null;
-          upstreamSockets.forEach((socket) =>
-            closeSocketQuietly(socket, 1012, 'bridge disconnected'),
-          );
-          upstreamSockets.clear();
+          closeBridgeGeneration(generation);
+          if (activeBridgeGeneration === generation) activeBridgeGeneration = null;
+          if (activeBridgeSocket === bridgeSocket) activeBridgeSocket = null;
           if (registered) {
             await unregisterActiveRegistration();
             registered = false;
           }
         }
       } catch (error) {
+        if (activeBridgeGeneration?.bridgeSocket === activeBridgeSocket) {
+          closeBridgeGeneration(activeBridgeGeneration);
+          activeBridgeGeneration = null;
+        }
         activeBridgeSocket = null;
         if (registered) {
           await unregisterActiveRegistration();
@@ -539,9 +611,10 @@ export async function runCompanionTunnelWorker(
       if (retryDelayOverrideMs === undefined) {
         registerRetryDelayMs = nextRetryDelay(registerRetryDelayMs);
       }
-      await runtimeDelay(delayMs);
+      await waitForReconnect(delayMs);
     }
   } finally {
+    cancelReconnectWait();
     clearInterval(lifetimeHandle);
     if (runtime.registerProcessSignals) {
       process.off('SIGTERM', requestShutdown);
