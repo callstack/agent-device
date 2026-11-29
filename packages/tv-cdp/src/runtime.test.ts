@@ -370,18 +370,45 @@ test('a lease whose TV connects after shutdown starts is refused and never liste
   );
 });
 
-test('a tunnel lost in the background that cannot be removed fails the lease release', async () => {
-  const { runtime, device, tunnel } = await tvRuntime({
+test('a failed removal reserves the TV until concurrent release retries finish', async () => {
+  let attempts = 0;
+  const retryStarted = Promise.withResolvers<void>();
+  const retry = Promise.withResolvers<void>();
+  const { runtime, device, tunnel } = await openedTv({
     removal: async () => {
-      throw new AppError('COMMAND_FAILED', 'forward --remove failed');
+      if (++attempts === 1) throw new AppError('COMMAND_FAILED', 'forward --remove failed');
+      retryStarted.resolve();
+      await retry.promise;
     },
   });
-  await runtime.getInteractor(device)!.open(APP_ID);
+  const interactor = runtime.getInteractor(device)!;
   for (const listener of tunnel.onClose) listener();
 
   await assert.rejects(runtime.leaseLifecycle.release(lease('lease-a')), {
     message: 'forward --remove failed',
   });
+  assert.equal(runtime.getInteractor(device), undefined);
+  await assert.rejects(interactor.open(APP_ID), /lease ended/);
+  await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+    code: 'DEVICE_IN_USE',
+  });
+
+  const first = runtime.leaseLifecycle.release(lease('lease-a'));
+  const second = runtime.leaseLifecycle.release(lease('lease-a'));
+  const releases = Promise.all([first, second]);
+  try {
+    await Promise.race([retryStarted.promise, releases]);
+    assert.equal(tunnel.closed, 2);
+    await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+      code: 'DEVICE_IN_USE',
+    });
+  } finally {
+    retry.resolve();
+  }
+  assert.deepEqual(await releases, [{}, {}]);
+  assert.equal(tunnel.closed, 2);
+  assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
+  await assert.rejects(interactor.open(APP_ID), /lease ended/);
 });
 
 test('a cancelled open closes the tunnel it opened', async () => {

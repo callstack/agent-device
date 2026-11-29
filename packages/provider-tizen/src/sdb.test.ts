@@ -44,9 +44,10 @@ afterEach(() => {
 function fakeTv(env: Record<string, string> = {}) {
   const log = path.join(mkdtempForTestSync('sdb-calls-'), 'calls');
   writeFileSync(log, '');
-  const sdb = createSdb(() => SDB, { ...process.env, SDB_CALLS: log, ...env });
+  const hostEnv: Record<string, string | undefined> = { ...process.env, SDB_CALLS: log, ...env };
+  const sdb = createSdb(() => SDB, hostEnv);
   const calls = () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
-  return { sdb, tv: sdb.forDevice(SERIAL), calls };
+  return { sdb, tv: sdb.forDevice(SERIAL), calls, hostEnv };
 }
 
 const forwardedPort = (calls: readonly string[]) =>
@@ -80,25 +81,29 @@ async function servePageOnForward(calls: () => string[]) {
   cleanups.push(() => void server.close());
 }
 
-test('launch kills the app, forwards the debug port it prints and returns the page; close removes the forward', async () => {
-  const { tv, calls } = fakeTv({ SDB_DEBUG: 'port' });
+test('close retries failed forward removal and joins concurrent calls', async () => {
+  const { tv, calls, hostEnv } = fakeTv({ SDB_DEBUG: 'port', SDB_REMOVE_FAIL: 'remove failed' });
 
   const launching = tv.launch(APP_ID, { settleMs: 0 });
   await servePageOnForward(calls);
   const tunnel = await launching;
-  let notified = false;
+  let notifications = 0;
   tunnel.onClose(() => {
-    notified = true;
+    notifications++;
   });
+  await assert.rejects(tunnel.close(), /remove failed/);
+  delete hostEnv.SDB_REMOVE_FAIL;
+  await Promise.all([tunnel.close(), tunnel.close()]);
   await tunnel.close();
 
   assert.equal(tunnel.target.webSocketDebuggerUrl, 'ws://localhost/devtools/page/1');
-  assert.equal(notified, true);
+  assert.equal(notifications, 1);
   const localPort = forwardedPort(calls());
   assert.deepEqual(calls(), [
     `-s ${SERIAL} shell 0 was_kill ${APP_ID}`,
     `-s ${SERIAL} shell 0 debug ${APP_ID}`,
     `-s ${SERIAL} forward tcp:${localPort} tcp:${DEBUG_PORT}`,
+    `-s ${SERIAL} forward --remove tcp:${localPort}`,
     `-s ${SERIAL} forward --remove tcp:${localPort}`,
   ]);
 });

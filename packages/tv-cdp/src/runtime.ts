@@ -199,7 +199,7 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
   const tvId = (device: DeviceInfo) => device.id.slice(devicePrefix.length);
   const sessionFor = (device: DeviceInfo) => {
     const session = ownsDevice(device) ? sessions.get(tvId(device)) : undefined;
-    return session?.retirement ? undefined : session;
+    return session?.retirementAbort.signal.aborted ? undefined : session;
   };
   const getInteractor = (device: DeviceInfo, signal?: AbortSignal): Interactor | undefined => {
     const session = sessionFor(device);
@@ -218,7 +218,7 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     refuseWhileShuttingDown();
     const { leaseId } = lease;
     const leased = leases.get(leaseId);
-    if (leased && !sessions.get(leased.id)?.retirement) {
+    if (leased && !sessions.get(leased.id)?.retirementAbort.signal.aborted) {
       return { device: tvDevice(platform, leased) };
     }
     const existing = allocations.get(leaseId);
@@ -259,20 +259,24 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     const leased = leases.get(leaseId);
     if (!leased) return cancelledAllocation;
     const session = sessions.get(leased.id)!;
-    session.retirement ??= Promise.resolve().then(async () => {
-      try {
-        session.retirementAbort.abort();
-        // CDP disconnect rejects pending replies. Vendor commands and local capture work
-        // settle on their own promises.
-        detachPage(session);
-        await Promise.allSettled(session.operations);
-        await finishTeardown(session);
-      } finally {
-        sessions.delete(leased.id);
-        leases.delete(leaseId);
-      }
-    });
-    await session.retirement;
+    if (!session.releaseAttempt) {
+      const retry = session.retirementAbort.signal.aborted;
+      session.releaseAttempt = Promise.resolve().then(async () => {
+        try {
+          // CDP disconnect rejects pending replies. Vendor commands and local capture work
+          // settle on their own promises.
+          detachPage(session);
+          await Promise.allSettled(session.operations);
+          await finishTeardown(session, retry);
+          sessions.delete(leased.id);
+          leases.delete(leaseId);
+        } finally {
+          session.releaseAttempt = undefined;
+        }
+      });
+      session.retirementAbort.abort();
+    }
+    await session.releaseAttempt;
     return true;
   }
 
@@ -286,7 +290,9 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     deviceInventoryProvider: async (request: { leaseProvider?: string; leaseId?: string }) => {
       if (request.leaseProvider !== provider || !request.leaseId) return null;
       const leased = leases.get(request.leaseId);
-      return leased && !sessions.get(leased.id)?.retirement ? [tvDevice(platform, leased)] : null;
+      return leased && !sessions.get(leased.id)?.retirementAbort.signal.aborted
+        ? [tvDevice(platform, leased)]
+        : null;
     },
     ownsDevice,
     getInteractor,
@@ -342,7 +348,8 @@ function createTvPlatformRuntime(
       const { signal } = request.scope;
       const { facts, touchFacts } = tvFacts(platform, device, owner);
       const boundSession = sessionFor(device);
-      const activeSession = () => (boundSession?.retirement ? undefined : boundSession);
+      const activeSession = () =>
+        boundSession?.retirementAbort.signal.aborted ? undefined : boundSession;
       const resolveInteractor = () => {
         const session = activeSession();
         return session && createPageInteractor(session, platform.remoteKeys, signal);
