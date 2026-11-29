@@ -111,14 +111,14 @@ export const bootTargetHeadlessUse = defineUse({
 });
 export const appsRuntimeUse = defineUse({ required: ['ensureReady', 'listApps'] });
 /**
- * `keyboardEnter` is CONDITIONAL on every `snapshot`/`diff` capture use (ADR 0019 §2): an owner that
- * serves Return lets the text snapshot fold the software keyboard into one notice that names
- * `keyboard enter`; an owner that does not keeps every key line, Return included, as the only way
- * to submit.
+ * `keyboardEnter` and `keyboardDismiss` are CONDITIONAL on every `snapshot`/`diff` capture use
+ * (ADR 0019 §2): a text snapshot may fold the software keyboard into one notice only when its owner
+ * serves the routes that notice names. Otherwise every key line stays, Return included, as the only
+ * way to submit.
  */
 export const captureSnapshotUse = defineUse({
   required: ['captureSnapshot'],
-  conditional: ['keyboardEnter'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 export const viewportRuntimeUse = defineUse({ required: ['setViewport'] });
 export const focusRuntimeUse = defineUse({ required: ['focusPoint'] });
@@ -466,11 +466,11 @@ export function resolveScrollRuntimePlan(
 }
 const captureSnapshotWithCustomActionsUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithCustomActions'],
-  conditional: ['keyboardEnter'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 const captureSnapshotWithoutActiveAppUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp'],
-  conditional: ['keyboardEnter'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 const captureSnapshotWithCustomActionsWithoutActiveAppUse = defineUse({
   required: [
@@ -478,7 +478,7 @@ const captureSnapshotWithCustomActionsWithoutActiveAppUse = defineUse({
     'captureSnapshotWithCustomActions',
     'captureSnapshotWithoutActiveApp',
   ],
-  conditional: ['keyboardEnter'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 
 const selectorCaptureUse = defineUse({

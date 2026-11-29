@@ -368,6 +368,9 @@ export type RawSnapshotNode = {
   /** Keyboard tap-surface membership, including hosted app controls; independent of settle ownership.
    * Omission means unevaluated. Survives ancestor removal. */
   keyboardOwned?: boolean;
+  /** Android: the node belongs to a `TYPE_INPUT_METHOD` window (the software keyboard itself).
+   * Unlike `keyboardOwned`, it never marks app controls the keyboard hosts. */
+  inputMethodWindow?: true;
   /**
    * Content above the visible area that scrolling can reveal. Vertical axis by construction: no
    * producer publishes it for a horizontal-only scroller.

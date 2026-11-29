@@ -199,3 +199,41 @@ test('folds a Compose role node into its clickable parent only when every guard 
     'android.widget.Button',
   );
 });
+
+test('every node of the input method window is keyboard-owned, whatever its package', () => {
+  // The input method is an unlisted package, and it draws its own back button with a framework
+  // resource id; the status bar and app windows sit beside it.
+  const tree = parseUiHierarchyTree(`<hierarchy>
+    <node class="android.widget.FrameLayout" package="com.android.systemui"
+      resource-id="com.android.systemui:id/status_bar_container" bounds="[0,0][400,24]"
+      window-bounds="[0,0][400,24]" window-index="0" window-type="3" visible-to-user="true">
+      <node class="android.widget.TextView" package="com.android.systemui" text="Clock"
+        bounds="[0,0][40,24]" visible-to-user="true" />
+    </node>
+    <node class="android.widget.FrameLayout" package="com.example" bounds="[0,24][400,800]"
+      window-bounds="[0,24][400,800]" window-index="1" window-type="1" window-focused="true"
+      visible-to-user="true">
+      <node class="android.widget.EditText" package="com.example" text="Search" bounds="[20,40][380,90]"
+        clickable="true" focused="true" visible-to-user="true" />
+    </node>
+    <node class="android.widget.FrameLayout" package="org.example.keys" bounds="[0,500][400,800]"
+      window-bounds="[0,500][400,800]" window-index="2" window-type="2" visible-to-user="true">
+      <node class="android.widget.FrameLayout" package="org.example.keys" content-desc="q"
+        bounds="[0,520][40,580]" clickable="true" visible-to-user="true" />
+      <node class="android.widget.ImageView" package="org.example.keys"
+        resource-id="android:id/input_method_nav_back" content-desc="Back"
+        bounds="[0,760][40,800]" clickable="true" visible-to-user="true" />
+    </node>
+  </hierarchy>`);
+
+  const { nodes } = buildUiHierarchySnapshot(tree, undefined, {});
+  const owned = (label: string) => nodes.find((node) => node.label === label)?.keyboardOwned;
+  expect(owned('q')).toBe(true);
+  expect(owned('Back')).toBe(true);
+  expect(owned('Clock')).toBeUndefined();
+  expect(owned('Search')).toBeUndefined();
+  const imeNodes = nodes.filter((node) => node.bundleId === 'org.example.keys');
+  expect(imeNodes).toHaveLength(3);
+  expect(imeNodes.every((node) => node.keyboardOwned && node.inputMethodWindow)).toBe(true);
+  expect(nodes.filter((node) => node.inputMethodWindow)).toHaveLength(3);
+});

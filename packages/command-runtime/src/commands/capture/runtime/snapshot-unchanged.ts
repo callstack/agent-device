@@ -141,6 +141,7 @@ const PRESENTATION_SCALAR_FIELDS = {
   windowTitle: true,
   surface: true,
   keyboardOwned: true,
+  inputMethodWindow: true,
   hiddenContentAbove: true,
   hiddenContentBelow: true,
   interactionBlocked: true,

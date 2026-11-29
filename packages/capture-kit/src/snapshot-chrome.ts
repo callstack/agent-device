@@ -394,7 +394,26 @@ export function collectKeyboardChromeRefs(nodes: SnapshotNode[]): ReadonlySet<st
  * every node.
  */
 export function withoutKeyboardChrome(nodes: SnapshotNode[]): SnapshotNode[] {
-  const { strippedIndexes } = collectKeyboardChrome(nodes);
+  return withoutNodes(nodes, collectKeyboardChrome(nodes).strippedIndexes);
+}
+
+/**
+ * Android input method window nodes removed from `nodes`: the producer publishes every node of a
+ * `TYPE_INPUT_METHOD` window as `inputMethodWindow`. `keyboardOwned` is not enough: it also marks app
+ * controls the keyboard hosts, which stay. A status or navigation bar node is never removed. Kept
+ * nodes are reparented as in `withoutKeyboardChrome`. The agent-facing text snapshot uses it;
+ * `--json` and `--raw` keep every node.
+ */
+export function withoutAndroidInputMethodWindow(nodes: SnapshotNode[]): SnapshotNode[] {
+  const strippedIndexes = new Set(
+    nodes
+      .filter((node) => node.inputMethodWindow === true && node.systemBar === undefined)
+      .map((node) => node.index),
+  );
+  return withoutNodes(nodes, strippedIndexes);
+}
+
+function withoutNodes(nodes: SnapshotNode[], strippedIndexes: ReadonlySet<number>): SnapshotNode[] {
   if (strippedIndexes.size === 0) return nodes;
   // Per node: its nearest kept node (itself when kept) and how many removed nodes sit at or above it.
   const ancestry = new Map<number, { keptIndex: number | undefined; removed: number }>();

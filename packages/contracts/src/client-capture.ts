@@ -72,6 +72,12 @@ export type CaptureSnapshotResult = {
    */
   keyboardEnterServed?: true;
   /**
+   * Text-presentation fact: the bound device serves `keyboard dismiss`. An Android text snapshot folds
+   * the input method window into one notice only when this and `keyboardEnterServed` are both
+   * present, because that notice names both routes. CLI `--json` output omits it.
+   */
+  keyboardDismissServed?: true;
+  /**
    * The box the node rects are measured in, as the producer measured it (#3182). Same coordinate
    * space and orientation as the rects beside it, so a consumer scales and clips against the screen
    * it is being shown instead of inferring it from the largest rect on screen.
