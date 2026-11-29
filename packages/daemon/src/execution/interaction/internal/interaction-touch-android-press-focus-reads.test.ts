@@ -1,0 +1,197 @@
+import { beforeEach, expect, test } from 'vitest';
+import { attachRefs } from '@agent-device/kernel/snapshot';
+import type {
+  AndroidObservationAdapter,
+  AndroidObservationHost,
+} from '@agent-device/contracts/android-observation';
+import { createAndroidObservationAdapter } from '@agent-device/platform-android';
+import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
+import { makeAnrDialogObservation } from '../../../__tests__/support/android-anr-observation.ts';
+import { touchCreateCommandSurface } from '../../../__tests__/support/touch-command-surface-fake.ts';
+import {
+  getRuntimeBindings,
+  mockTapPoint,
+  resetGetRuntimeFixture,
+} from '../../__tests__/interaction-get-runtime-fixture.ts';
+import { contextFromFlags, makeAndroidSession } from './__tests__/interaction-touch-fixtures.ts';
+import { handleInteractionCommands } from '../index.ts';
+
+// What a full local `press` costs in focus reads: one read before the dispatch, and one read after
+// it when that read proves the app kept the focus with no blocking dialog. Any other post-dispatch
+// answer keeps the escape guard and the after-command dialog check on their own reads.
+
+const APP = 'com.example.app';
+const LAUNCHER = 'com.google.android.apps.nexuslauncher';
+const PERMISSION = 'com.google.android.permissioncontroller';
+
+type Phase = 'pre' | 'post';
+type FocusReads = Record<Phase, number>;
+
+let dispatched = false;
+
+beforeEach(() => {
+  resetGetRuntimeFixture();
+  dispatched = false;
+  mockTapPoint.mockImplementation(async () => {
+    dispatched = true;
+    return { pressed: true };
+  });
+});
+
+function currentPhase(): Phase {
+  return dispatched ? 'post' : 'pre';
+}
+
+function focusDump(packageName: string): string {
+  return `  mCurrentFocus=Window{a1b2c3 u0 ${packageName}/${packageName}.MainActivity}`;
+}
+
+/** The production adapter with no live helper: every focus read is a `dumpsys` spawn. */
+function dumpsOnlyObservation(afterDispatch: string): {
+  observation: AndroidObservationAdapter;
+  dumps: FocusReads;
+} {
+  const dumps: FocusReads = { pre: 0, post: 0 };
+  const runAdb: AndroidObservationHost['runAdb'] = async (_device, args) => {
+    if (!args.includes('dumpsys')) return { exitCode: 0, stdout: '', stderr: '' };
+    dumps[currentPhase()] += 1;
+    return { exitCode: 0, stdout: dispatched ? afterDispatch : focusDump(APP), stderr: '' };
+  };
+  const observation = createAndroidObservationAdapter({
+    runAdb,
+    readSnapshotNodes: async () => [],
+    openApp: async () => undefined,
+  });
+  return { observation, dumps };
+}
+
+/** A live helper answers each focus question with one `focus` request. */
+function liveHelperObservation(afterDispatch: string): {
+  observation: AndroidObservationAdapter;
+  focusRequests: FocusReads;
+} {
+  const focusRequests: FocusReads = { pre: 0, post: 0 };
+  const focusedPackage = () => {
+    focusRequests[currentPhase()] += 1;
+    return dispatched ? afterDispatch : APP;
+  };
+  const observation: AndroidObservationAdapter = {
+    ...createAndroidObservationAdapter({
+      runAdb: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      readSnapshotNodes: async () => [],
+      openApp: async () => undefined,
+    }),
+    readBlockingDialog: async () => ({ status: 'clear', focusedPackage: focusedPackage() }),
+    readAppFocus: async (_device, appBundleId) => focusedPackage() === appBundleId,
+    readAppState: async () => ({ package: dispatched ? afterDispatch : APP }),
+  };
+  return { observation, focusRequests };
+}
+
+async function pressInApp(observation: AndroidObservationAdapter) {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'android-press-focus-reads';
+  const session = makeAndroidSession(sessionName);
+  session.appBundleId = APP;
+  session.snapshot = {
+    nodes: attachRefs([
+      {
+        index: 0,
+        type: 'android.widget.Button',
+        label: 'Continue',
+        rect: { x: 16, y: 40, width: 120, height: 48 },
+        enabled: true,
+        hittable: true,
+      },
+    ]),
+    createdAt: Date.now(),
+    backend: 'android',
+  };
+  sessionStore.publish(sessionName, session);
+  return await handleInteractionCommands({
+    createCommandSurface: touchCreateCommandSurface,
+    req: { token: 't', session: sessionName, command: 'press', positionals: ['@e1'], flags: {} },
+    sessionName,
+    sessionStore,
+    contextFromFlags,
+    ...getRuntimeBindings(),
+    androidObservation: observation,
+  });
+}
+
+test('a press that keeps the app focused reads one window dump before and one after', async () => {
+  const { observation, dumps } = dumpsOnlyObservation(focusDump(APP));
+
+  const response = await pressInApp(observation);
+
+  expect(response).toMatchObject({ ok: true });
+  expect(response?.ok && response.data?.warning).toBeFalsy();
+  expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  expect(dumps).toEqual({ pre: 1, post: 1 });
+});
+
+test('a press that keeps the app focused sends one helper focus request before and one after', async () => {
+  const { observation, focusRequests } = liveHelperObservation(APP);
+
+  const response = await pressInApp(observation);
+
+  expect(response).toMatchObject({ ok: true });
+  expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  expect(focusRequests).toEqual({ pre: 1, post: 1 });
+});
+
+test('an unknown focus after the press keeps the escape guard and the dialog check on their own reads', async () => {
+  const { observation, dumps } = dumpsOnlyObservation('');
+
+  const response = await pressInApp(observation);
+
+  expect(response).toMatchObject({ ok: true });
+  // The proof read walks both window dumps. The escape guard's focus read and foreground read each
+  // walk the window and activity dumps. The after-command check walks both window dumps again.
+  expect(dumps).toEqual({ pre: 1, post: 12 });
+});
+
+test.each([
+  ['a dumps-only host', () => dumpsOnlyObservation(focusDump(PERMISSION)).observation],
+  ['a live helper', () => liveHelperObservation(PERMISSION).observation],
+])('a permission prompt after the press still warns on %s', async (_host, makeObservation) => {
+  const response = await pressInApp(makeObservation());
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: { warning: expect.stringMatching(/^press .+ opened an Android permission dialog/) },
+  });
+});
+
+test.each([
+  ['a dumps-only host', () => dumpsOnlyObservation(focusDump(LAUNCHER)).observation],
+  ['a live helper', () => liveHelperObservation(LAUNCHER).observation],
+])('a launcher after the press is still refused on %s', async (_host, makeObservation) => {
+  await expect(pressInApp(makeObservation())).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: expect.stringContaining(`left ${APP} and foregrounded ${LAUNCHER}.`),
+  });
+});
+
+test('an app ANR after the press is still recovered and reported', async () => {
+  const { observation: inApp } = liveHelperObservation(APP);
+  const anr = makeAnrDialogObservation(APP);
+  const observation: AndroidObservationAdapter = {
+    ...anr.observation,
+    readBlockingDialog: async (device) =>
+      await (dispatched ? anr.observation : inApp).readBlockingDialog(device),
+    readAppFocus: async (device, appBundleId, options) =>
+      await (dispatched ? anr.observation : inApp).readAppFocus(device, appBundleId, options),
+  };
+
+  const response = await pressInApp(observation);
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      message: expect.stringContaining(`Android app ANR appeared after press; ${APP} was closed`),
+    },
+  });
+  expect(anr.events).toContain(`open ${APP}`);
+});

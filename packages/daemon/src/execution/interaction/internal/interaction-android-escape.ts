@@ -14,7 +14,13 @@ import type { SessionState } from '../../../core/session-state.ts';
  */
 export async function assertAndroidPressStayedInApp(
   session: SessionState,
-  touch: { command: string; targetLabel: string; focusedPackageBefore?: string },
+  touch: {
+    command: string;
+    targetLabel: string;
+    focusedPackageBefore?: string;
+    /** One post-dispatch read; true proves the session app focused with no blocking dialog. */
+    proveSessionAppFocused?: () => Promise<boolean>;
+  },
   observation?: AndroidObservationAdapter,
 ): Promise<string | undefined> {
   // CONSERVATIVE: an unread pre-dispatch focus runs the guard; it is no evidence that an escape
@@ -27,6 +33,7 @@ export async function assertAndroidPressStayedInApp(
   ) {
     return undefined;
   }
+  if (await touch.proveSessionAppFocused?.()) return undefined;
   const surface = await detectAndroidEscapeSurface(session, observation);
   if (!surface) return undefined;
 

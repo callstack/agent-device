@@ -122,6 +122,26 @@ export async function ensureAndroidBlockingSystemDialogReady(params: {
   });
 }
 
+/**
+ * One post-action read that answers both post-action questions when it is unambiguous: no blocking
+ * dialog is focused and the session app owns the focused window. Any other answer proves nothing,
+ * and the caller keeps its own separate reads.
+ */
+export async function readAndroidSessionAppFocusedWithoutDialog(
+  session: SessionState,
+  observation: AndroidObservationAdapter | undefined,
+): Promise<boolean> {
+  if (
+    session.device.platform !== 'android' ||
+    !session.appBundleId ||
+    isProviderOwnedSession(session)
+  ) {
+    return false;
+  }
+  const observed = await requireObservation(observation).readBlockingDialog(session.device);
+  return observed.status === 'clear' && observed.focusedPackage === session.appBundleId;
+}
+
 async function recoverAppOwnedAndroidBlockingSystemDialogSafely(
   session: SessionState,
   observation: AndroidObservationAdapter,
