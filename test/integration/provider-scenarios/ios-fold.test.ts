@@ -123,7 +123,7 @@ test('timed fold keyframes reach simulator HID through the public client and dae
     appleToolProvider: () => ({
       ...tool.provider,
       runCommand: async (command, args) => {
-        const probeAnswer = toolchainProbeAnswer(command, args);
+        const probeAnswer = toolchainProbeAnswer(command);
         if (probeAnswer) return probeAnswer;
         assert.equal(command, 'xcrun');
         assert.ok(args.includes('clang'));
@@ -253,7 +253,7 @@ function createFoldLedgerAppleToolProvider(params: {
     ...recording.provider,
     runCommand: async (cmd, args, options) => {
       await record('runCommand', [cmd, ...args], options);
-      const probeAnswer = toolchainProbeAnswer(cmd, args);
+      const probeAnswer = toolchainProbeAnswer(cmd);
       if (probeAnswer) return probeAnswer;
       assert.equal(cmd, 'xcrun', `unexpected runCommand call: ${cmd} ${args.join(' ')}`);
       assert.ok(args.includes('clang'), `unexpected xcrun call: ${args.join(' ')}`);
