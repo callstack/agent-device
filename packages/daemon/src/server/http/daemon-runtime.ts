@@ -802,13 +802,7 @@ async function startDaemonRuntimeOnHost(
     const requests = await drainInFlightRequests();
     await serversClosed;
     await leaseSessionEnd.drain();
-    // Hand healthy runners off before durable session teardown. The lifecycle gateway later
-    // terminates only still-owned generations once all resources have finalized.
-    //
-    // The scope is what makes this step observable: a SIGTERM shutdown has no request, and therefore
-    // no diagnostics scope, so `emitDiagnostic` would drop every detach reason. Daemon debug level is
-    // forced on here because the declines are the point of the record — a handoff that silently
-    // skipped is indistinguishable from a rebuild (#2681).
+    // Hand runners off before session teardown. Force debug for detach refusals during SIGTERM (#2681).
     let handedOffRunners: readonly string[] = [];
     try {
       await withDaemonDiagnosticsScope({ logPath }, async () => {
@@ -849,9 +843,7 @@ async function startDaemonRuntimeOnHost(
           data: {
             releasedLeaseIds: drain.released.map((lease) => lease.leaseId),
             pendingLeaseIds: drain.pending.map((lease) => lease.leaseId),
-            // The drain only sees work it still holds, so the refusals the finalizer was given are
-            // reported here as well: they are leases this daemon will not end, and this is the
-            // shutdown's one summary.
+            // Include releases that the finalizer could not hand to the drain.
             refusedLeaseIds: [...leaseFinalization.refused],
             releasedDeviceKeys: shutdownClaimLedger.claims.released.map((claim) => claim.deviceKey),
             orphanedDeviceKeys: shutdownClaimLedger.claims.orphaned.map((claim) => claim.deviceKey),

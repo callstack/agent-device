@@ -155,11 +155,25 @@ test('openHarmonyApp keeps the module flag ahead of launch args on the bm dump r
     launchArgs: ['--ps', 'configKey', 'debug'],
   });
 
-  assert.deepEqual(hdc.calls.map((call) => call.args), [
-    ['bm', 'dump', '-n', 'com.example.application'],
-    ['aa', 'start', '-a', 'EntryAbility', '-b', 'com.example.application', '-m', 'entry',
-      '--ps', 'configKey', 'debug'],
-  ]);
+  assert.deepEqual(
+    hdc.calls.map((call) => call.args),
+    [
+      ['bm', 'dump', '-n', 'com.example.application'],
+      [
+        'aa',
+        'start',
+        '-a',
+        'EntryAbility',
+        '-b',
+        'com.example.application',
+        '-m',
+        'entry',
+        '--ps',
+        'configKey',
+        'debug',
+      ],
+    ],
+  );
 });
 
 test('openHarmonyApp refuses an ability name outside the module grammar before any hdc call', async () => {

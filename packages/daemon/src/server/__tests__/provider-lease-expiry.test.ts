@@ -722,7 +722,7 @@ test('daemon startup recovers inherited lease records only after it holds the re
 });
 
 test.each(['success', 'failure'])(
-  'a release that reports %s after shutdown stays durable without callbacks',
+  'a release that reports %s after registration handoff leaves the record and callbacks alone',
   async (result) => {
     vi.useFakeTimers();
     const stateDir = mkdtempForTestSync('agent-device-expired-provider-lease-');
@@ -759,7 +759,7 @@ test.each(['success', 'failure'])(
       expect(await drained).toEqual({ pending: [lease], unknown: [lease], released: [] });
       expect(recoverExpiredLease).toHaveBeenCalledTimes(1);
 
-      releaser.shutdown();
+      releaser.finishPersistence({ retainRegistration: false });
       finishHeldRelease();
       await vi.advanceTimersByTimeAsync(60_000);
 
@@ -772,11 +772,11 @@ test.each(['success', 'failure'])(
         fs.readFileSync(`${stateDir}/expired-provider-leases.json`, 'utf8'),
       ) as { leases: DeviceLease[] };
       expect(record.leases.map((entry) => entry.leaseId)).toEqual([lease.leaseId]);
-      await expect(admitted).resolves.toEqual({
-        status: 'refused',
-        reason: 'closed',
-        durable: true,
-      });
+      await expect(admitted).resolves.toEqual(
+        result === 'success'
+          ? { status: 'released' }
+          : { status: 'refused', reason: 'closed', durable: true },
+      );
     } finally {
       releaser.shutdown();
       vi.useRealTimers();
