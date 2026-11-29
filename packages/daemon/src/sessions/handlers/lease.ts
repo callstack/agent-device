@@ -101,8 +101,10 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
-      const resolveSessionRef = args.resolveSessionRef ?? resolveRequestSessionRef;
-      const ref = resolveSessionRef(req, sessionStore.lookup(sessionName));
+      const addressed = sessionStore.lookup(sessionName);
+      const ref = args.resolveSessionRef
+        ? args.resolveSessionRef(req, addressed)
+        : resolveRequestSessionRef(req, addressed, leaseRegistry);
       const artifactScope = resolveSessionLeaseScope(req, ref?.session);
       return {
         ok: true,
