@@ -287,8 +287,8 @@ test('persists intent before POST and keeps its key in a closing record after a 
     );
   });
 
-  // The stopped connect looks its allocation up by key; an unknown key leaves the closing record.
-  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  // The stopped connect cannot confirm its cleanup, so the closing record stays.
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const timedOut = await runCliCapture(connectArgs, { env });
   expect(JSON.parse(timedOut.stdout).error).toMatchObject({
     code: 'COMMAND_FAILED',
@@ -298,15 +298,7 @@ test('persists intent before POST and keeps its key in a closing record after a 
   const closing = readCloudConnection(location);
   expect(closing).toMatchObject({ phase: 'closing', generation: expect.any(String) });
   expect(closing?.generation).toBe(postKey(fetchMock.mock.calls[0]![1]));
-  for (const args of [[...connectArgs, '--max-minutes', '30'], connectArgs]) {
-    const refused = await runCliCapture(args, { env });
-    expect(JSON.parse(refused.stdout).error).toMatchObject({
-      code: 'COMMAND_FAILED',
-      details: { reason: 'cloud_connect_pending_conflict' },
-    });
-  }
   expect(fetchMock).toHaveBeenCalledTimes(2);
-  expect(readCloudConnection(location)).toEqual(closing);
 });
 
 test('disconnect uses an observed ID and retains it when DELETE fails', async () => {
@@ -395,44 +387,38 @@ test.each([
 );
 
 test.each([
-  { status: 400, reason: 'invalid_request', code: 'COMMAND_FAILED', clears: true },
-  { status: 402, reason: 'insufficient_balance', code: 'INVALID_ARGS', clears: true },
-  { status: 422, reason: 'no_vendor_matches', code: 'COMMAND_FAILED', clears: true },
-  { status: 409, reason: 'session_not_running', code: 'COMMAND_FAILED', clears: true },
-  { status: 405, reason: undefined, code: 'COMMAND_FAILED', clears: true },
-  { status: 409, reason: 'session_not_running', code: 'COMMAND_FAILED', clears: false },
-  { status: 409, reason: 'other_conflict', code: 'COMMAND_FAILED', clears: false },
-])(
-  'create rejection $status $reason clears pending state ($clears)',
-  async ({ status, reason, code, clears }) => {
-    const env = cloudEnv();
-    const fetchMock = stubCloudApi();
-    fetchMock.mockResolvedValueOnce(
-      Response.json(
-        {
-          error: reason,
-          message: 'The cloud session is no longer running.',
-        },
-        { status },
-      ),
-    );
-    if (status === 409 && clears) {
-      fetchMock.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'settled' }));
-    }
-    const refused = await runCliCapture(connectArgs, { env });
-    expect(JSON.parse(refused.stdout).error).toMatchObject({
-      code,
-      details: { status, ...(reason && reason !== 'other_conflict' ? { reason } : {}) },
-    });
-    if (reason === 'other_conflict') expect(refused.stdout).not.toContain(reason);
-    if (status === 409 && clears) {
-      const [url, init] = fetchMock.mock.calls[1]!;
-      expect(init.method).toBe('GET');
-      expect(url.searchParams.get('idempotencyKey')).toBe(postKey(fetchMock.mock.calls[0]![1]));
-    } else expect(fetchMock).toHaveBeenCalledTimes(reason === 'session_not_running' ? 2 : 1);
-    expect(readCloudConnection(locationOf(env))?.phase).toBe(clears ? undefined : 'pending');
-  },
-);
+  { status: 400, reason: 'invalid_request', code: 'COMMAND_FAILED' },
+  { status: 402, reason: 'insufficient_balance', code: 'INVALID_ARGS' },
+  { status: 422, reason: 'no_vendor_matches', code: 'COMMAND_FAILED' },
+  { status: 409, reason: 'session_not_running', code: 'COMMAND_FAILED' },
+  { status: 405, reason: undefined, code: 'COMMAND_FAILED' },
+  { status: 409, reason: 'other_conflict', code: 'COMMAND_FAILED' },
+])('create rejection $status $reason clears the record', async ({ status, reason, code }) => {
+  const env = cloudEnv();
+  const fetchMock = stubCloudApi();
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      { error: reason, message: 'The cloud session is no longer running.' },
+      { status },
+    ),
+  );
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  const refused = await runCliCapture(connectArgs, { env });
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    code,
+    details: {
+      status,
+      cleanup: 'released',
+      ...(reason && reason !== 'other_conflict' ? { reason } : {}),
+    },
+  });
+  if (reason === 'other_conflict') expect(refused.stdout).not.toContain(reason);
+  const [url, init] = fetchMock.mock.calls[1]!;
+  expect(init.method).toBe('GET');
+  expect(url.searchParams.get('idempotencyKey')).toBe(postKey(fetchMock.mock.calls[0]![1]));
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(readCloudConnection(locationOf(env))).toBeNull();
+});
 
 test.each(['pending', 'committed', 'closing'] as const)(
   'dispatch refuses a local route when cloud ownership becomes %s after resolution',
@@ -946,24 +932,14 @@ test('refuses a broker bearer offered as an attachment token', async () => {
   expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
 });
 
-test('an invalid ID cannot replace an attempt key or enter a DELETE URL', async () => {
+test('an invalid ID cannot enter a DELETE URL', async () => {
   const env = cloudEnv();
   const fetchMock = stubCloudApi();
   fetchMock.mockResolvedValueOnce(Response.json({ ...hostedDevice, id: '\ud800' }));
-  // The broker cannot find the allocation by key, so the stopped connect keeps its key.
   fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   expect((await runCliCapture(connectArgs, { env })).code).toBe(1);
-  expect(readCloudConnection(locationOf(env))).toMatchObject({ phase: 'closing' });
-  expect(readCloudConnection(locationOf(env))?.id).toBeUndefined();
-  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
-  const result = await runCliCapture(['disconnect', '--json'], { env });
-  expect(JSON.parse(result.stdout).error.details.reason).toBe(
-    'cloud_connection_allocation_unconfirmed',
-  );
-  expect(readCloudConnection(locationOf(env))?.generation).toBe(
-    postKey(fetchMock.mock.calls[0]![1]),
-  );
-  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'GET']);
+  expect(readCloudConnection(locationOf(env))).toBeNull();
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET']);
 });
 
 test.each([true, false])('refuses scoped attachment token echoes (RPC success %s)', async (ok) => {

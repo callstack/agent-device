@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
-import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
+import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import {
   readRemoteConnectionState,
@@ -21,7 +21,6 @@ import { runCliCapture } from './cli-capture.ts';
 import {
   cloudEnv,
   connectArgs,
-  crashDuringAllocation,
   hostedDevice,
   locationOf,
   stubCloudApi,
@@ -62,28 +61,6 @@ test.each([undefined, 'old', 'alias'] as const)(
     expect(JSON.parse(String(mock.mock.calls[0]?.[1].body)).accepts).toEqual([
       'agent-device-daemon',
     ]);
-  },
-);
-
-test.each([undefined, 'current'] as const)(
-  'keeps the transport offer of a pending allocation after plugin inventory changes (%s)',
-  async (firstVersion) => {
-    const env = limrunEnv(firstVersion);
-    const mock = stubCloudApi();
-    const pending = await crashDuringAllocation(env, mock, args('ios'));
-    const changedEnv = {
-      ...env,
-      AGENT_DEVICE_HOME: mkdtempForTestSync('changed-hosted-limrun-home-'),
-      TEST_HOSTED_LIMRUN: firstVersion ? undefined : 'current',
-    };
-    const retried = await runCliCapture(args('ios'), { env: changedEnv });
-    expect(retried.code, retried.stdout).toBeNull();
-    // The stopped POST, its empty lookup, then the resumed POST.
-    expect(mock.mock.calls).toHaveLength(3);
-    expect(mock.mock.calls[2]?.[1].body).toBe(mock.mock.calls[0]?.[1].body);
-    expect(new Headers(mock.mock.calls[2]?.[1].headers).get('idempotency-key')).toBe(
-      pending.generation,
-    );
   },
 );
 

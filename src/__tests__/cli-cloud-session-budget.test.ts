@@ -8,12 +8,9 @@ import { runCliCapture } from './cli-capture.ts';
 import {
   cloudEnv,
   connectArgs,
-  crashDuringAllocation,
-  hostedDevice,
   locationOf,
   postKey,
   stubCloudApi,
-  timeOutAllocation,
 } from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
@@ -23,35 +20,6 @@ afterEach(() => {
 
 const cappedArgs = [...connectArgs, '--max-usd', '0.50'];
 
-test('connects with --max-usd through the bounded route and resumes with the same cap and key', async () => {
-  const env = cloudEnv();
-  const location = locationOf(env);
-  const fetchMock = stubCloudApi();
-  const pending = await crashDuringAllocation(env, fetchMock, cappedArgs);
-  const changedCap = await runCliCapture([...connectArgs, '--max-usd', '0.60', '--force'], { env });
-  expect(JSON.parse(changedCap.stdout).error.details.reason).toBe('cloud_connect_pending_conflict');
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  fetchMock.mockResolvedValueOnce(Response.json(hostedDevice, { status: 200 }));
-  const resumed = await runCliCapture(cappedArgs, { env });
-  expect(resumed.code, resumed.stderr || resumed.stdout).toBeNull();
-  const posts = fetchMock.mock.calls.filter(([, init]) => init.method === 'POST');
-  expect(posts.map(([url]) => url.pathname)).toEqual(Array(2).fill('/v1/sessions/bounded'));
-  expect(posts.map(([, init]) => postKey(init))).toEqual([pending.generation, pending.generation]);
-  expect(JSON.parse(String(posts[1]![1].body))).toMatchObject({ maxUsdMicros: '500000' });
-  expect(readCloudConnection(location)).toMatchObject({ phase: 'committed', id: hostedDevice.id });
-});
-
-test('a stopped capped connect is not resumed by a retry', async () => {
-  const env = cloudEnv();
-  const fetchMock = stubCloudApi();
-  const closing = await timeOutAllocation(env, fetchMock, cappedArgs);
-  const callsBeforeRetry = fetchMock.mock.calls.length;
-  const retry = await runCliCapture(cappedArgs, { env });
-  expect(JSON.parse(retry.stdout).error.details.reason).toBe('cloud_connect_pending_conflict');
-  expect(fetchMock.mock.calls).toHaveLength(callsBeforeRetry);
-  expect(readCloudConnection(locationOf(env))).toEqual(closing);
-});
-
 test('the hosted auth gate accepts a padded cloud provider with a spend cap', async () => {
   const fetchMock = stubCloudApi();
   const connected = await runCliCapture(
@@ -60,6 +28,9 @@ test('the hosted auth gate accepts a padded cloud provider with a spend cap', as
   );
   expect(connected.code, connected.stdout).toBeNull();
   expect(fetchMock.mock.calls[0]?.[0].pathname).toBe('/v1/sessions/bounded');
+  expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).toMatchObject({
+    maxUsdMicros: '500000',
+  });
 });
 
 test.each([404, 405])(
@@ -68,6 +39,7 @@ test.each([404, 405])(
     const env = cloudEnv();
     const fetchMock = stubCloudApi();
     fetchMock.mockResolvedValueOnce(new Response(null, { status }));
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
     const refused = await runCliCapture(cappedArgs, { env });
     expect(JSON.parse(refused.stdout).error).toMatchObject({
       code: 'COMMAND_FAILED',
@@ -75,6 +47,7 @@ test.each([404, 405])(
     });
     expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url.pathname])).toEqual([
       ['POST', '/v1/sessions/bounded'],
+      ['GET', '/v1/sessions'],
     ]);
     expect(readCloudConnection(locationOf(env))).toBeNull();
     expect(readRemoteConnectionState(locationOf(env))).toBeNull();
@@ -106,6 +79,7 @@ test.each([
   fetchMock.mockResolvedValueOnce(
     body ? Response.json(body, { status }) : new Response(null, { status }),
   );
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   const refused = await runCliCapture(
     [...cappedArgs, '--app-url', 'https://artifacts.example/app.zip'],
     { env },
@@ -115,6 +89,7 @@ test.each([
   );
   expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url.pathname])).toEqual([
     ['POST', '/v1/sessions/preloaded'],
+    ['GET', '/v1/sessions'],
   ]);
   expect(readCloudConnection(locationOf(env))).toBeNull();
   expect(readRemoteConnectionState(locationOf(env))).toBeNull();
@@ -140,20 +115,22 @@ test.each([
   const env = cloudEnv();
   const fetchMock = stubCloudApi();
   fetchMock.mockResolvedValueOnce(Response.json(rejection.body, { status: rejection.status }));
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   const refused = await runCliCapture(cappedArgs, { env });
   const { error } = JSON.parse(refused.stdout);
   expect(error.code).toBe('INVALID_ARGS');
   expect(error.hint).toEqual(expect.stringMatching(/^(Top up|Raise --max-usd)/));
   expect(error.details).toEqual({
     status: rejection.status,
+    cleanup: 'released',
     reason: rejection.status === 422 ? 'budget_exceeded' : 'insufficient_balance',
     ...Object.fromEntries(Object.entries(rejection.body).filter(([key]) => key !== 'error')),
   });
-  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(readCloudConnection(locationOf(env))).toBeNull();
   const changed = await runCliCapture([...connectArgs, '--max-usd', '0.75'], { env });
   expect(changed.code, changed.stdout).toBeNull();
-  expect(postKey(fetchMock.mock.calls[1]![1])).not.toBe(postKey(fetchMock.mock.calls[0]![1]));
+  expect(postKey(fetchMock.mock.calls[2]![1])).not.toBe(postKey(fetchMock.mock.calls[0]![1]));
 });
 
 test.each(['0', '1e2', '0.0000001', '-1'])(
@@ -206,16 +183,4 @@ test('refuses a project config cap before contacting the cloud API', async () =>
     message: expect.stringContaining('"maxUsd" is not allowed in project config'),
   });
   expect(fetchMock).not.toHaveBeenCalled();
-});
-
-test('a definitive response to a resumed request does not erase an earlier uncertain POST', async () => {
-  const env = cloudEnv();
-  const broker = stubCloudApi();
-  const pending = await crashDuringAllocation(env, broker, cappedArgs);
-  const retry = broker
-    .mockResolvedValueOnce(Response.json({ error: 'budget_exceeded' }, { status: 422 }))
-    .mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
-  expect((await runCliCapture(cappedArgs, { env })).code).toBe(1);
-  expect(readCloudConnection(locationOf(env))).toEqual(pending);
-  expect(retry.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'POST', 'GET']);
 });

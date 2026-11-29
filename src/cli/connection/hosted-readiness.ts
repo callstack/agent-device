@@ -7,7 +7,7 @@ import {
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 
 export const HOSTED_READINESS_REASONS = {
-  // The hosted session was not allocated or did not answer before the connect budget ran out.
+  // The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step.
   timeout: { reason: 'connect_timeout', commands: ['connect'] },
   // The caller interrupted connect before the hosted device was ready.
   cancelled: { reason: 'connect_cancelled', commands: ['connect'] },

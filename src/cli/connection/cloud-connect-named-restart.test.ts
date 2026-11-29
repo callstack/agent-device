@@ -8,11 +8,7 @@ import {
   stubFetchWithReceipts,
   withLeaseAllocation,
 } from '../../__tests__/cli-cloud-session.fixtures.ts';
-import {
-  cloudAttachmentPath,
-  readCloudConnection,
-  writeCloudConnection,
-} from './cloud-connection-record.ts';
+import { cloudAttachmentPath, readCloudConnection } from './cloud-connection-record.ts';
 
 const sessionName = 'restart-qa';
 const connectArgs = ['connect', 'cloud', '--platform', 'ios', '--json'];
@@ -134,7 +130,7 @@ test('a named restart of a proxy front reuses the lease id that connect allocate
     sendToDaemon: front,
   });
   expect(first.code, first.stderr || first.stdout).toBeNull();
-  expect(first.calls.map(({ command }) => command)).toEqual(['devices', 'lease_heartbeat', 'open']);
+  expect(first.calls.map(({ command }) => command)).toEqual(['lease_heartbeat', 'open']);
   expect(first.calls.at(-1)).toMatchObject({ command: 'open', meta: { leaseId } });
 
   const restarted = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
@@ -198,63 +194,6 @@ test('a second CLI invocation with the same state directory and session name reu
   expect(readRemoteConnectionState(locationOf(stateDir))?.cloudSession?.id).toBe(
     '00000000-0000-4000-8000-000000000001',
   );
-});
-
-test('a lost preload response fences its key, and a crashed attempt binds retry to the same archive and key', async () => {
-  const stateDir = freshStateDir();
-  const broker = stubBroker();
-  const appUrl = 'https://archives.example/build.zip';
-  const args = [...connectArgs, '--app-url', appUrl, '--max-usd', '0.50'];
-  broker.loseNextCreateResponse();
-  const crashed = await runCliCapture(args, { env: processEnv(stateDir) });
-  expect(JSON.parse(crashed.stdout).error.details).toMatchObject({
-    reason: 'connect_timeout',
-    cleanup: 'unconfirmed',
-  });
-  vi.restoreAllMocks();
-  // The broker holds funds for the key, and the CLI keeps the key in a closing record.
-  const closing = readCloudConnection(locationOf(stateDir));
-  expect(closing).toMatchObject({ phase: 'closing' });
-  expect(broker.holds.size).toBe(1);
-  expect(fs.existsSync(cloudAttachmentPath(locationOf(stateDir)))).toBe(false);
-  const callsAfterTimeout = broker.calls.length;
-  const refused = await runCliCapture(args, { env: processEnv(stateDir) });
-  expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connect_pending_conflict');
-  expect(broker.calls).toHaveLength(callsAfterTimeout);
-
-  // A connect process that died mid-create leaves a pending record instead.
-  writeCloudConnection(locationOf(stateDir), { ...closing!, phase: 'pending' });
-
-  const mismatch = await runCliCapture(
-    [...connectArgs, '--app-url=https://archives.example/another.zip', '--max-usd', '0.50'],
-    { env: processEnv(stateDir) },
-  );
-  expect(JSON.parse(mismatch.stdout).error.details.reason).toBe('cloud_connect_pending_conflict');
-  expect(broker.posts()).toHaveLength(1);
-
-  const restarted = await runCliCapture(
-    [...connectArgs, '--app-url', 'HTTPS://ARCHIVES.EXAMPLE:443/build.zip', '--max-usd', '0.50'],
-    { env: processEnv(stateDir) },
-  );
-  expect(restarted.code, restarted.stderr || restarted.stdout).toBeNull();
-
-  expect(broker.posts()).toEqual(
-    Array(2).fill({
-      method: 'POST',
-      path: '/v1/sessions/preloaded',
-      key: expect.stringMatching(/\S/),
-      body: expect.objectContaining({ app: { url: appUrl }, maxUsdMicros: '500000' }),
-    }),
-  );
-  expect(broker.posts()[1]?.key).toBe(broker.posts()[0]?.key);
-  expect(restarted.stdout + restarted.stderr).not.toContain(appUrl);
-  expect(broker.holds.size).toBe(1);
-  expect(readCloudConnection(locationOf(stateDir))).toMatchObject({
-    phase: 'committed',
-    id: '00000000-0000-4000-8000-000000000001',
-  });
-  const opened = await runCliCapture(['open', '--json'], { env: processEnv(stateDir) });
-  expect(opened.calls[0]?.flags?.daemonBaseUrl).toBe(attach.daemonBaseUrl);
 });
 
 test('a lost create response that the broker can find is ended, and the retry starts a new generation', async () => {

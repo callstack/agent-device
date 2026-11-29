@@ -7,10 +7,7 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import { expect, vi } from 'vitest';
-import {
-  readCloudConnection,
-  writeCloudConnection,
-} from '../cli/connection/cloud-connection-record.ts';
+import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
 import { hostedReadinessReply, runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 
 export const sessionName = 'cloud-qa';
@@ -94,8 +91,8 @@ export function timeOutNextCreate(
 }
 
 /**
- * Stops a connect at its budget while the broker cannot find the allocation by key. The closing
- * record then stays, with the original key, and the clock mocks are restored.
+ * Stops a connect at its budget while the broker cannot answer the lookup of the allocation. The
+ * closing record then stays, with the original key, and the clock mocks are restored.
  */
 export async function timeOutAllocation(
   env: ScopedCloudEnv,
@@ -103,8 +100,7 @@ export async function timeOutAllocation(
   args: readonly string[] = connectArgs,
 ) {
   timeOutNextCreate(fetchMock);
-  // An empty lookup cannot rule out a late create, so the closing record stays.
-  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const result = await runCliCapture([...args], { env });
   expect(JSON.parse(result.stdout).error.details).toMatchObject({
     reason: 'connect_timeout',
@@ -114,17 +110,6 @@ export async function timeOutAllocation(
   const closing = readCloudConnection(locationOf(env));
   expect(closing?.phase).toBe('closing');
   return closing!;
-}
-
-/** A connect process that died after its POST leaves a pending record; a stopped connect never does. */
-export async function crashDuringAllocation(
-  env: ScopedCloudEnv,
-  fetchMock: ReturnType<typeof stubCloudApi>,
-  args: readonly string[] = connectArgs,
-) {
-  const closing = await timeOutAllocation(env, fetchMock, args);
-  writeCloudConnection(locationOf(env), { ...closing, phase: 'pending' });
-  return readCloudConnection(locationOf(env))!;
 }
 
 export function postKey(init: RequestInit): string | null {

@@ -37,11 +37,7 @@ test('a proxy-front attachment allocates its lease at connect and open reuses th
     sendToDaemon: front,
   });
   expect(opened.code, opened.stderr || opened.stdout).toBeNull();
-  expect(opened.calls.map(({ command }) => command)).toEqual([
-    'devices',
-    'lease_heartbeat',
-    'open',
-  ]);
+  expect(opened.calls.map(({ command }) => command)).toEqual(['lease_heartbeat', 'open']);
   const open = opened.calls[1];
   expect(allocate?.flags?.daemonBaseUrl).toBe(hostedDevice.attach.daemonBaseUrl);
   expect(allocate?.meta?.leaseProvider).toBe('proxy');
