@@ -447,12 +447,6 @@ export class LeaseRegistry {
     return { ...lease };
   }
 
-  /** Refuses a lease the registry does not hold, whatever its scope. */
-  assertLeaseActive(leaseId: string): void {
-    this.cleanupExpiredLeases();
-    this.getActiveLease(normalizeLeaseId(leaseId) ?? leaseId);
-  }
-
   assertLeaseAdmission(request: AdmissionRequest): void {
     const scope = normalizeLeaseAdmissionRequest(request);
     this.cleanupExpiredLeases();
