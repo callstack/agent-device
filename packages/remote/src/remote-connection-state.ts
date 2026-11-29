@@ -93,17 +93,8 @@ export type RemoteConnectionRequestMetadata = Pick<
 >;
 
 /**
- * A resolved device projected onto the axes a remote connection records it on.
- *
- * A `DeviceInfo` carries the INTERNAL platform axis (`apple`, with `appleOs` as the OS
- * discriminant), while every field above — `platform`, `target`, `deviceKey`, `leaseBackend` —
- * speaks the PUBLIC leaf axis (`ios`/`macos`, ADR 0009). This is where the two axes meet, so those
- * fields can never disagree about which axis a device was named on. Reading `device.platform`
- * directly instead was #2962: an iOS device recorded `apple` while the connection held `ios`, and
- * the scope check compared the two and refused every iOS install and open on a proxy lease.
- *
- * Each rule it composes stays with its owning module; this answers only "which device, named how,
- * rented by whom".
+ * Projects the internal Apple family onto the public leaf axes (ADR 0009).
+ * All recorded selectors and lease labels use that same projection (#2962).
  */
 export type ConnectionDeviceScope = Readonly<{
   platform: PublicPlatform;
@@ -592,10 +583,7 @@ export function buildRemoteConnectionDefaults(
       ...profile,
       remoteConfig: state.remoteConfigPath,
       daemonBaseUrl: state.daemon?.baseUrl ?? profile.daemonBaseUrl,
-      // Deliberately not sourced from state: the daemon bearer token is never
-      // persisted to the connection-state file (ADR 0007). It is resolved
-      // from the profile here, and from the flag/env/CLI-session chain in
-      // resolveRemoteAuth (src/cli/auth-session.ts) at command dispatch time.
+      // ADR 0007: read the bearer from the profile or command credentials, separate from session state.
       daemonAuthToken: profile.daemonAuthToken,
       daemonTransport: state.daemon?.transport ?? profile.daemonTransport,
       daemonServerMode: state.daemon?.serverMode ?? profile.daemonServerMode,

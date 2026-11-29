@@ -124,7 +124,7 @@ export async function materializeRemoteConnectionForCommand(options: {
       positionals: options.positionals,
       leaseLedger,
       reusedLeaseCheck: options.reusedLeaseCheck,
-      savedState: existingState ?? undefined,
+      savedState: existing ? savedState : undefined,
       // Decided before the lease is reused, from what preparation below will read.
       preparesRuntime: (leaseFlags) =>
         willPrepareRuntime({ ...options, flags: leaseFlags, runtime: nextRuntime }),

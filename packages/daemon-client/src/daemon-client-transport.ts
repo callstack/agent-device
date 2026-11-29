@@ -527,9 +527,11 @@ function remoteResendPort(
     leaseCheckedByAdmission: options.leaseCheckedByAdmission,
     resend: async (budgetMs) =>
       await sendRequestWithTransport(info, req, statePaths, budgetMs, transport, options),
-    readHealth: async (probeMs) => await readRemoteDaemonHealth(info, probeMs, options.signal, options.dispatch),
+    readHealth: async (probeMs) =>
+      await readRemoteDaemonHealth(info, probeMs, options.signal, options.dispatch),
     // Live reads only: another call may refill the cache while recovery waits.
-    probeHealth: async (probeMs, signal) => await readRemoteDaemonHealth(info, probeMs, signal, options.dispatch),
+    probeHealth: async (probeMs, signal) =>
+      await readRemoteDaemonHealth(info, probeMs, signal, options.dispatch),
     invalidateHealth: async () => await invalidateRemoteDaemonHealth(info),
     refuseIfAborted: () => refuseAbortedRequest(options.signal, req.meta?.requestId),
     budgetSpent: () => requestTimeoutError(timeoutMs ?? 0, req.meta?.requestId, false),
@@ -923,11 +925,7 @@ async function sendHttpRequest(
           }, timeoutMs)
         : undefined;
 
-    // Destroying the request closes this one connection, which is what makes the daemon mark the
-    // request canceled. The timeout timer is cleared because an abort is never a timeout: nothing
-    // may run the timeout's runner sweep or daemon reset after the caller canceled. The settle goes
-    // first so the `error` the destroy surfaces arrives after `settled` and cannot rewrite the
-    // typed cancellation into a transport failure.
+    // Settle before destroying the request so the socket error cannot replace the typed cancellation.
     const onCallerAbort = (): void => {
       if (settled) return;
       if (timeoutHandle) clearTimeout(timeoutHandle);

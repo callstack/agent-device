@@ -808,11 +808,7 @@ async function tryReuseExistingXctestrun(
   }
 }
 
-// Cache probe for preflight surfaces (doctor): runs the same no-build reuse
-// evaluation as the ensure path (cache metadata + content-manifest validation),
-// so a partial, restored, or tampered cache never reports as ready. It reads the
-// runner source fingerprint (a checkout every call, an installed package once per
-// process) and tool versions, and digests the products, but never builds.
+// Doctor checks cache metadata and product digests without building. Installed source fingerprints are read once per process.
 export async function hasCachedAppleRunnerArtifact(device: DeviceInfo): Promise<boolean> {
   try {
     const projectRoot = findProjectRoot();
