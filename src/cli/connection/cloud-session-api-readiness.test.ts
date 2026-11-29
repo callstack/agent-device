@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { PAID_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
+import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
 import { createCloudSession, postCloudReadinessReceipt } from './cloud-session-api.ts';
 
-const testBudget = () => startConnectBudget({ totalMs: PAID_CONNECT_BUDGET_MS });
+const testBudget = () => startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
 const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
 const request = {
   platform: 'android',
@@ -29,45 +29,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test.each([
-  { route: 'plain', request, path: '/v1/sessions' },
-  {
-    route: 'bounded',
-    request: { ...request, maxUsdMicros: '1000000' },
-    path: '/v1/sessions/bounded',
-  },
-  {
-    route: 'preloaded',
-    request: { ...request, app: { url: 'https://cdn.example/app.apk' } },
-    path: '/v1/sessions/preloaded',
-  },
-])('offers Readiness-Protocol 1 on the $route create route', async ({ request: body, path }) => {
+test('a create offers no readiness negotiation header', async () => {
   const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) =>
     Response.json(response, { status: 201 }),
   );
   vi.stubGlobal('fetch', fetchMock);
-  await createCloudSession(access, body, attempt, testBudget());
-  const [url, init] = fetchMock.mock.calls[0]!;
-  expect(url.pathname).toBe(path);
-  expect(init.headers).toMatchObject({ 'Readiness-Protocol': '1' });
-});
-
-test.each([
-  { header: '1', readiness: 1 },
-  { header: undefined, readiness: undefined },
-  { header: '2', readiness: undefined },
-])('reads the readiness acknowledgement $header from the create response', async (row) => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () =>
-      Response.json(response, {
-        status: 201,
-        headers: row.header ? { 'Readiness-Protocol': row.header } : {},
-      }),
-    ),
+  await createCloudSession(access, request, attempt, testBudget());
+  expect(Object.keys(fetchMock.mock.calls[0]![1].headers as object)).not.toContain(
+    'Readiness-Protocol',
   );
-  const session = await createCloudSession(access, request, attempt, testBudget());
-  expect(session.readiness).toBe(row.readiness);
 });
 
 test('a cancelled create stops retrying and reports connect_cancelled', async () => {
@@ -78,7 +48,10 @@ test('a cancelled create stops retrying and reports connect_cancelled', async ()
     return new Response(null, { status: 503 });
   });
   vi.stubGlobal('fetch', fetchMock);
-  const budget = startConnectBudget({ totalMs: PAID_CONNECT_BUDGET_MS, cancel: interrupt.signal });
+  const budget = startConnectBudget({
+    totalMs: HOSTED_CONNECT_BUDGET_MS,
+    cancel: interrupt.signal,
+  });
   await expect(createCloudSession(access, request, attempt, budget)).rejects.toMatchObject({
     details: { reason: 'connect_cancelled', stage: 'allocation' },
   });

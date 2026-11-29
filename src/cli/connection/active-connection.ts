@@ -27,7 +27,7 @@ function stagedLeaseOf(location: {
   session: string;
 }): HostedLeaseScope | undefined {
   const record = readCloudConnection(location);
-  const scope = record?.staged?.scope;
+  const scope = record?.staged?.state;
   const leaseId = scope?.leaseId ?? record?.hostedLeaseId;
   return scope && leaseId ? { ...scope, leaseId } : undefined;
 }

@@ -6,8 +6,12 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonResponse } from '@agent-device/daemon-client';
-import { vi } from 'vitest';
-import { hostedReadinessReply, type CapturedDaemonRequest } from './cli-capture.ts';
+import { expect, vi } from 'vitest';
+import {
+  readCloudConnection,
+  writeCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
+import { hostedReadinessReply, runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 
 export const sessionName = 'cloud-qa';
 export const hostedDevice = {
@@ -34,6 +38,11 @@ export function cloudEnv() {
   };
 }
 
+/** A cloud environment, with or without its API key (a stored login replaces the key). */
+type ScopedCloudEnv = Omit<ReturnType<typeof cloudEnv>, 'AGENT_DEVICE_CLOUD_API_KEY'> & {
+  AGENT_DEVICE_CLOUD_API_KEY?: string;
+};
+
 export function stubCloudApi(
   response: typeof hostedDevice & { fallbackFrom?: string[] } = hostedDevice,
 ) {
@@ -42,13 +51,29 @@ export function stubCloudApi(
     if (init.method === 'GET') return Response.json({ id: response.id, state: 'running' });
     return new Response(null, { status: 204 });
   });
-  vi.stubGlobal('fetch', fetchMock);
+  stubFetchWithReceipts(fetchMock);
   return fetchMock;
+}
+
+/**
+ * Installs `fetchMock` as the broker, except that it accepts every readiness receipt itself, so
+ * replies a test queues on the mock reach the session calls they were meant for.
+ */
+export function stubFetchWithReceipts(
+  fetchMock: (url: URL, init: RequestInit) => Promise<Response>,
+): void {
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) =>
+    init.method === 'POST' && url.pathname.endsWith('/readiness')
+      ? new Response(null, { status: 204 })
+      : await fetchMock(url, init),
+  );
 }
 
 export const connectArgs = ['connect', 'cloud', '--platform', 'ios', '--json'];
 
-export function locationOf(env: ReturnType<typeof cloudEnv>) {
+export function locationOf(
+  env: Pick<ScopedCloudEnv, 'AGENT_DEVICE_STATE_DIR' | 'AGENT_DEVICE_SESSION'>,
+) {
   return { stateDir: env.AGENT_DEVICE_STATE_DIR, session: env.AGENT_DEVICE_SESSION };
 }
 
@@ -66,6 +91,40 @@ export function timeOutNextCreate(
     if (response) return response;
     throw new DOMException('request timed out', 'TimeoutError');
   });
+}
+
+/**
+ * Stops a connect at its budget while the broker cannot find the allocation by key. The closing
+ * record then stays, with the original key, and the clock mocks are restored.
+ */
+export async function timeOutAllocation(
+  env: ScopedCloudEnv,
+  fetchMock: ReturnType<typeof stubCloudApi>,
+  args: readonly string[] = connectArgs,
+) {
+  timeOutNextCreate(fetchMock);
+  // An empty lookup cannot rule out a late create, so the closing record stays.
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  const result = await runCliCapture([...args], { env });
+  expect(JSON.parse(result.stdout).error.details).toMatchObject({
+    reason: 'connect_timeout',
+    cleanup: 'unconfirmed',
+  });
+  vi.restoreAllMocks();
+  const closing = readCloudConnection(locationOf(env));
+  expect(closing?.phase).toBe('closing');
+  return closing!;
+}
+
+/** A connect process that died after its POST leaves a pending record; a stopped connect never does. */
+export async function crashDuringAllocation(
+  env: ScopedCloudEnv,
+  fetchMock: ReturnType<typeof stubCloudApi>,
+  args: readonly string[] = connectArgs,
+) {
+  const closing = await timeOutAllocation(env, fetchMock, args);
+  writeCloudConnection(locationOf(env), { ...closing, phase: 'pending' });
+  return readCloudConnection(locationOf(env))!;
 }
 
 export function postKey(init: RequestInit): string | null {

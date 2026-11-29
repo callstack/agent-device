@@ -47,6 +47,8 @@ export const CLOUD_CONNECTION_REASONS = {
   rollbackFailed: { reason: 'cloud_connect_rollback_failed' },
   // The cloud returned a different session ID for the same request.
   idChanged: { reason: 'cloud_session_id_changed' },
+  // A direct and a hosted connection cannot replace each other under one session name.
+  kindConflict: { reason: 'connection_kind_conflict', commands: ['connect'] },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
 export type ConnectionLocation = { stateDir: string; session: string };
@@ -63,20 +65,18 @@ export type CloudConnectionRecord = {
   deadlineAt?: string;
   hostedLeaseId?: string;
   brokerReleased?: true;
-  /** 1 when the hosted broker acknowledged `Readiness-Protocol: 1` for this generation. */
-  readiness?: 1;
+  /** The connect budget class of this generation, kept for a resumed attempt. */
+  budgetMs?: number;
   /** Wall-clock end of the original connect budget. A restarted connect resumes only before it. */
   readyBy?: string;
-  /** The lease scope and grant of a generation `connect` has bound but not yet committed. */
-  staged?: StagedHostedLease;
-  /** The device an unleased route answered the readiness check from. */
+  /** The candidate connection state and grant of a generation bound but not yet committed. */
+  staged?: { state: RemoteConnectionState };
+  /** The state a committed generation published; a crash before the state file is rolled forward. */
+  published?: RemoteConnectionState;
+  /** The device that answered the readiness check. */
   target?: { platform: 'ios' | 'android'; id: string };
-};
-
-/** What the connect owner and the attachment daemon need before the connection state exists. */
-export type StagedHostedLease = {
-  binding: CloudSessionBinding;
-  scope: HostedLeaseScope;
+  /** The committed readiness observation, kept until the hosted broker answers for good. */
+  receipt?: { elapsedMs: number | null };
 };
 
 export type HostedLeaseScope = Pick<
@@ -302,28 +302,36 @@ function hasValidCloudRecordFingerprint(record: Record<string, unknown>): boolea
 
 function hasValidReadinessFields(record: Record<string, unknown>): boolean {
   return (
-    (record.readiness === undefined || record.readiness === 1) &&
+    (record.budgetMs === undefined || Number.isSafeInteger(record.budgetMs)) &&
     (record.readyBy === undefined || typeof record.readyBy === 'string') &&
-    (record.staged === undefined || isStagedHostedLease(record.staged)) &&
-    (record.target === undefined || isProbedTarget(record.target))
+    (record.staged === undefined || isConnectionStateShape(asCloudRecord(record.staged)?.state)) &&
+    (record.published === undefined || isConnectionStateShape(record.published)) &&
+    (record.target === undefined || isProbedTarget(record.target)) &&
+    (record.receipt === undefined || isReceipt(record.receipt))
   );
 }
 
-function isStagedHostedLease(value: unknown): boolean {
-  const staged = asCloudRecord(value);
-  const binding = asCloudRecord(staged?.binding);
-  const scope = asCloudRecord(staged?.scope);
+/** The fields a binding reads from a staged or published connection state. */
+function isConnectionStateShape(value: unknown): boolean {
+  const state = asCloudRecord(value);
+  const binding = asCloudRecord(state?.cloudSession);
   return (
+    typeof state?.session === 'string' &&
+    typeof state.tenant === 'string' &&
+    typeof state.runId === 'string' &&
     ['id', 'baseUrl', 'vendor', 'deadlineAt', 'generation'].every(
       (key) => typeof binding?.[key] === 'string',
     ) &&
     (binding?.transport === 'agent-device-daemon' || binding?.transport === 'limrun') &&
-    typeof scope?.tenant === 'string' &&
-    typeof scope.runId === 'string' &&
     ['leaseBackend', 'leaseProvider', 'clientId', 'deviceKey', 'leaseId'].every(
-      (key) => scope[key] === undefined || typeof scope[key] === 'string',
+      (key) => state[key] === undefined || typeof state[key] === 'string',
     )
   );
+}
+
+function isReceipt(value: unknown): boolean {
+  const elapsedMs = asCloudRecord(value)?.elapsedMs;
+  return elapsedMs === null || (Number.isSafeInteger(elapsedMs) && (elapsedMs as number) >= 0);
 }
 
 function isProbedTarget(value: unknown): boolean {
@@ -437,21 +445,23 @@ export function readBindableCloudConnection(
   generation: string,
 ): { record: CloudConnectionRecord; scope: HostedLeaseScope; binding: CloudSessionBinding } {
   const record = readCloudConnection(location);
-  const staged = record?.phase === 'pending' ? record.staged : undefined;
+  const staged = record?.phase === 'pending' ? record.staged?.state : undefined;
   if (!record || !staged) {
     const current = readCurrentCloudConnection(location, generation);
     return { record: current.record, scope: current.state, binding: current.binding };
   }
+  const binding = staged.cloudSession;
   if (
+    !binding ||
     record.brokerReleased ||
     record.generation !== generation ||
-    staged.binding.generation !== generation ||
-    staged.binding.id !== record.id
+    binding.generation !== generation ||
+    binding.id !== record.id
   ) {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   }
-  assertCloudConnectionDeadline(location, record, staged.binding.transport);
-  return { record, scope: staged.scope, binding: staged.binding };
+  assertCloudConnectionDeadline(location, record, binding.transport);
+  return { record, scope: staged, binding };
 }
 
 /** The committed generation that a command may use. */
@@ -672,6 +682,8 @@ function cloudConnectionRecoveryHint(
       return `Sign back in to the owning hosted account or use the original API key. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
+    case CLOUD_CONNECTION_REASONS.kindConflict.reason:
+      return 'Run agent-device disconnect --session <name> first, then connect again. --force does not switch between a direct and a hosted connection.';
     default:
       return 'Run agent-device disconnect in this session to recover it, then reconnect.';
   }

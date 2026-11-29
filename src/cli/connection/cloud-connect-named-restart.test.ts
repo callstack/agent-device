@@ -7,7 +7,11 @@ import {
   proxyFrontDevice,
   withLeaseAllocation,
 } from '../../__tests__/cli-cloud-session.fixtures.ts';
-import { cloudAttachmentPath, readCloudConnection } from './cloud-connection-record.ts';
+import {
+  cloudAttachmentPath,
+  readCloudConnection,
+  writeCloudConnection,
+} from './cloud-connection-record.ts';
 
 const sessionName = 'restart-qa';
 const connectArgs = ['connect', 'cloud', '--platform', 'ios', '--json'];
@@ -195,19 +199,30 @@ test('a second CLI invocation with the same state directory and session name reu
   );
 });
 
-test('a lost preload response binds retry to the same archive and idempotency key', async () => {
+test('a lost preload response fences its key, and a crashed attempt binds retry to the same archive and key', async () => {
   const stateDir = freshStateDir();
   const broker = stubBroker();
   const appUrl = 'https://archives.example/build.zip';
   const args = [...connectArgs, '--app-url', appUrl, '--max-usd', '0.50'];
   broker.loseNextCreateResponse();
   const crashed = await runCliCapture(args, { env: processEnv(stateDir) });
-  expect(JSON.parse(crashed.stdout).error.details.reason).toBe('cloud_session_connect_timeout');
+  expect(JSON.parse(crashed.stdout).error.details).toMatchObject({
+    reason: 'connect_timeout',
+    cleanup: 'unconfirmed',
+  });
   vi.restoreAllMocks();
-  // The broker holds funds for the key, and the CLI holds only a pending intent.
-  expect(readCloudConnection(locationOf(stateDir))).toMatchObject({ phase: 'pending' });
+  // The broker holds funds for the key, and the CLI keeps the key in a closing record.
+  const closing = readCloudConnection(locationOf(stateDir));
+  expect(closing).toMatchObject({ phase: 'closing' });
   expect(broker.holds.size).toBe(1);
   expect(fs.existsSync(cloudAttachmentPath(locationOf(stateDir)))).toBe(false);
+  const callsAfterTimeout = broker.calls.length;
+  const refused = await runCliCapture(args, { env: processEnv(stateDir) });
+  expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connect_pending_conflict');
+  expect(broker.calls).toHaveLength(callsAfterTimeout);
+
+  // A connect process that died mid-create leaves a pending record instead.
+  writeCloudConnection(locationOf(stateDir), { ...closing!, phase: 'pending' });
 
   const mismatch = await runCliCapture(
     [...connectArgs, '--app-url=https://archives.example/another.zip', '--max-usd', '0.50'],
@@ -247,8 +262,9 @@ test('a lost create response that the broker can find is ended, and the retry st
   broker.loseNextCreateResponse({ lookupFinds: true });
   const crashed = await runCliCapture(connectArgs, { env: processEnv(stateDir) });
   expect(JSON.parse(crashed.stdout).error.details).toMatchObject({
-    reason: 'cloud_session_connect_timeout',
+    reason: 'connect_timeout',
     stage: 'allocation',
+    cleanup: 'released',
   });
   vi.restoreAllMocks();
   expect(broker.calls.map((call) => call.method)).toEqual(['POST', 'GET', 'DELETE']);

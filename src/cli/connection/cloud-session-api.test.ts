@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { resolveHostedCloudAccess } from './cloud-access.ts';
-import { PAID_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
+import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
 import {
   readCloudSessionRequest,
   createCloudSession,
@@ -11,7 +11,7 @@ import {
   parseMaxUsdMicros,
 } from './cloud-session-api.ts';
 
-const testBudget = () => startConnectBudget({ totalMs: PAID_CONNECT_BUDGET_MS });
+const testBudget = () => startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
 
 const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
 const request = {
@@ -306,7 +306,7 @@ test('stops allocation polling at the connect deadline', async () => {
   const result = expect(
     createCloudSession(access, request, { ...attempt, observeId }, testBudget()),
   ).rejects.toMatchObject({
-    details: { reason: 'cloud_session_connect_timeout' },
+    details: { reason: 'connect_timeout', stage: 'allocation' },
   });
   await vi.advanceTimersByTimeAsync(240_000);
   await result;

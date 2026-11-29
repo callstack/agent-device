@@ -49,7 +49,7 @@ function useFakeClock() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
 }
 
-const scope = { session: 'qa-readiness', daemonBaseUrl: 'https://daemon.example' };
+const scope = { session: 'qa', daemonBaseUrl: 'https://daemon.example' };
 
 test('an unleased route reads text size from the single booted device it found', async () => {
   const { client, update } = fakeClient({});
@@ -58,7 +58,7 @@ test('an unleased route reads text size from the single booted device it found',
     platform: 'android',
     scope,
     budget,
-    leased: false,
+    expectedId: undefined,
   });
   expect(target).toEqual({ platform: 'android', id: 'emulator-5554' });
   expect(update).toHaveBeenCalledWith(
@@ -66,7 +66,7 @@ test('an unleased route reads text size from the single booted device it found',
       setting: 'text-size',
       platform: 'android',
       serial: 'emulator-5554',
-      session: 'qa-readiness',
+      session: 'qa',
     }),
   );
   expect(update.mock.calls[0]![0]).not.toHaveProperty('state');
@@ -81,23 +81,35 @@ test('an iOS read selects the simulator by udid', async () => {
     ],
   });
   const budget = startConnectBudget({ totalMs: 240_000 });
-  await observeHostedGuest(client, { platform: 'ios', scope, budget, leased: false });
+  await observeHostedGuest(client, { platform: 'ios', scope, budget, expectedId: undefined });
   expect(update).toHaveBeenCalledWith(expect.objectContaining({ udid: 'SIM-1' }));
   budget.dispose();
 });
 
-test('a leased route reads under the lease without listing devices', async () => {
+test('a leased route reads the device its lease names without listing devices', async () => {
   const { client, list, update } = fakeClient({});
   const budget = startConnectBudget({ totalMs: 240_000 });
-  await observeHostedGuest(client, {
+  const target = await observeHostedGuest(client, {
     platform: 'android',
     scope: { ...scope, leaseId: 'lease-1' },
     budget,
-    leased: true,
+    leasedId: 'emulator-5560',
   });
   expect(list).not.toHaveBeenCalled();
-  expect(update).toHaveBeenCalledWith(expect.objectContaining({ leaseId: 'lease-1' }));
-  expect(update.mock.calls[0]![0]).not.toHaveProperty('serial');
+  expect(update).toHaveBeenCalledWith(
+    expect.objectContaining({ leaseId: 'lease-1', serial: 'emulator-5560' }),
+  );
+  expect(target).toEqual({ platform: 'android', id: 'emulator-5560' });
+  budget.dispose();
+});
+
+test('a revalidation that finds another device fails as target_mismatch', async () => {
+  const { client, update } = fakeClient({ devices: [[device({ id: 'emulator-5556' })]] });
+  const budget = startConnectBudget({ totalMs: 240_000 });
+  await expect(
+    observeHostedGuest(client, { platform: 'android', scope, budget, expectedId: 'emulator-5554' }),
+  ).rejects.toMatchObject({ details: { reason: 'target_mismatch' } });
+  expect(update).not.toHaveBeenCalled();
   budget.dispose();
 });
 
@@ -111,7 +123,7 @@ test('a device that is still booting is polled until it boots', async () => {
     platform: 'android',
     scope,
     budget,
-    leased: false,
+    expectedId: undefined,
   });
   await vi.advanceTimersByTimeAsync(1_000);
   await expect(observed).resolves.toEqual({ platform: 'android', id: 'emulator-5554' });
@@ -125,7 +137,7 @@ test('two booted devices fail as target_mismatch without picking one', async () 
   });
   const budget = startConnectBudget({ totalMs: 240_000 });
   await expect(
-    observeHostedGuest(client, { platform: 'android', scope, budget, leased: false }),
+    observeHostedGuest(client, { platform: 'android', scope, budget, expectedId: undefined }),
   ).rejects.toMatchObject({ details: { reason: 'target_mismatch', bootedCount: 2 } });
   expect(update).not.toHaveBeenCalled();
   budget.dispose();
@@ -137,7 +149,7 @@ test('only devices of another platform or physical devices fail as target_mismat
   });
   const budget = startConnectBudget({ totalMs: 240_000 });
   await expect(
-    observeHostedGuest(client, { platform: 'android', scope, budget, leased: false }),
+    observeHostedGuest(client, { platform: 'android', scope, budget, expectedId: undefined }),
   ).rejects.toMatchObject({ details: { reason: 'target_mismatch', foreignCount: 2 } });
   budget.dispose();
 });
@@ -151,7 +163,7 @@ test.each([
   const { client, update } = fakeClient({ settings: [reply] });
   const budget = startConnectBudget({ totalMs: 240_000 });
   await expect(
-    observeHostedGuest(client, { platform: 'android', scope, budget, leased: true }),
+    observeHostedGuest(client, { platform: 'android', scope, budget, leasedId: undefined }),
   ).rejects.toMatchObject({ details: { reason: 'probe_invalid_reply', stage: 'probe' } });
   expect(update).toHaveBeenCalledTimes(1);
   budget.dispose();
@@ -164,7 +176,7 @@ test.each(['UNSUPPORTED_OPERATION', 'NOT_IMPLEMENTED', 'UNSUPPORTED_PLATFORM'])(
     const { client } = fakeClient({ settings: [cause] });
     const budget = startConnectBudget({ totalMs: 240_000 });
     await expect(
-      observeHostedGuest(client, { platform: 'ios', scope, budget, leased: true }),
+      observeHostedGuest(client, { platform: 'ios', scope, budget, leasedId: undefined }),
     ).rejects.toMatchObject({ details: { reason: 'probe_unsupported', causeCode: code }, cause });
     budget.dispose();
   },
@@ -174,7 +186,7 @@ test('a refused credential fails at once and keeps its own code', async () => {
   const { client, update } = fakeClient({ settings: [new AppError('UNAUTHORIZED', 'no')] });
   const budget = startConnectBudget({ totalMs: 240_000 });
   await expect(
-    observeHostedGuest(client, { platform: 'ios', scope, budget, leased: true }),
+    observeHostedGuest(client, { platform: 'ios', scope, budget, leasedId: undefined }),
   ).rejects.toMatchObject({ code: 'UNAUTHORIZED', details: { stage: 'probe' } });
   expect(update).toHaveBeenCalledTimes(1);
   budget.dispose();
@@ -191,7 +203,7 @@ test('a typed transient transport failure is retried, a failure with the same te
     platform: 'android',
     scope,
     budget,
-    leased: true,
+    leasedId: undefined,
   });
   await vi.advanceTimersByTimeAsync(250);
   await expect(observed).resolves.toBeDefined();
@@ -199,7 +211,12 @@ test('a typed transient transport failure is retried, a failure with the same te
 
   const sameText = fakeClient({ settings: [new AppError('COMMAND_FAILED', 'Daemon unavailable')] });
   await expect(
-    observeHostedGuest(sameText.client, { platform: 'android', scope, budget, leased: true }),
+    observeHostedGuest(sameText.client, {
+      platform: 'android',
+      scope,
+      budget,
+      leasedId: undefined,
+    }),
   ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
   expect(sameText.update).toHaveBeenCalledTimes(1);
   budget.dispose();
@@ -213,7 +230,7 @@ test('a guest that never answers ends at the deadline as connect_timeout', async
     platform: 'android',
     scope,
     budget,
-    leased: false,
+    expectedId: undefined,
   });
   const settled = expect(observed).rejects.toMatchObject({
     details: { reason: 'connect_timeout', stage: 'probe' },

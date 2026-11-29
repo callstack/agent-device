@@ -490,7 +490,7 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
-  sendSavedReadinessReceipts(ctx.host, location.stateDir);
+  sendSavedReadinessReceipts(ctx.host, location);
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
@@ -502,13 +502,13 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
   }
 }
 
-/**
- * Sends readiness receipts `connect` could not deliver. It runs beside the command and never delays
- * or fails it; an undelivered receipt stays saved for later activity.
- */
-function sendSavedReadinessReceipts(host: HostEnvironment, stateDir: string): void {
-  void import('./cli/connection/cloud-readiness-receipt.ts')
-    .then(({ deliverReadinessReceipts }) => deliverReadinessReceipts({ stateDir, host }))
+/** Retries the session's committed readiness receipt beside the command, never delaying it. */
+function sendSavedReadinessReceipts(
+  host: HostEnvironment,
+  location: { stateDir: string; session: string },
+): void {
+  void import('./cli/connection/cloud-connect.ts')
+    .then(({ retryHostedReceipt }) => retryHostedReceipt(location, host))
     .catch(() => undefined);
 }
 

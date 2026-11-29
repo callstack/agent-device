@@ -55,13 +55,8 @@ export type CreatedCloudSession = {
   attachment: CloudAttachment;
   viewerUrl?: string;
   fallbackFrom?: string[];
-  /** 1 when the hosted broker acknowledged `Readiness-Protocol: 1` for this session. */
-  readiness?: 1;
 };
 
-/** Offered on every create. The hosted broker echoes it on the routes that accept a receipt. */
-const READINESS_PROTOCOL_HEADER = 'Readiness-Protocol';
-const READINESS_PROTOCOL_VERSION = '1';
 const READINESS_RECEIPT_TIMEOUT_MS = 2_000;
 
 const SESSIONS_PATH = '/v1/sessions';
@@ -182,7 +177,6 @@ export async function createCloudSession(
   );
   const record = await postCloudSession(access, request, attempt, budget).finally(stop);
   const session = parseCloudSession(record.body, record.id, access, request);
-  if (record.readiness) session.readiness = 1;
   if (
     archiveUrl &&
     (containsCloudCredential(session, [archiveUrl]) ||
@@ -279,12 +273,7 @@ function readSafeProgressDeadline(body: Record<string, unknown>, accessToken: st
   if (!containsCloudCredential([body.deadlineAt, deadline], credentials)) return deadline;
 }
 
-type CreatedResponse = {
-  kind: 'created';
-  id: string;
-  body: Record<string, unknown>;
-  readiness: boolean;
-};
+type CreatedResponse = { kind: 'created'; id: string; body: Record<string, unknown> };
 
 async function postCloudSession(
   access: CloudAccess,
@@ -302,7 +291,6 @@ async function postCloudSession(
     authorization: `Bearer ${access.accessToken}`,
     'content-type': 'application/json',
     'Idempotency-Key': attempt.key,
-    [READINESS_PROTOCOL_HEADER]: READINESS_PROTOCOL_VERSION,
   };
   const body = JSON.stringify(request);
   const credentials = [
@@ -419,11 +407,9 @@ async function readCreateResponse(
   }
   if (isCreateRejectionStatus(status))
     return readCreateRefusal(response, status, needs, url.origin);
-  const readiness =
-    response.headers.get(READINESS_PROTOCOL_HEADER)?.trim() === READINESS_PROTOCOL_VERSION;
   const body = asCloudRecord(await readCloudJsonResponse(response, CREATE_RESPONSE_MESSAGES));
   if (!body || !isSessionId(body.id)) throw invalidSession();
-  return { kind: 'created', id: body.id, body, readiness };
+  return { kind: 'created', id: body.id, body };
 }
 
 async function readCreateRefusal(

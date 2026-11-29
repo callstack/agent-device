@@ -99,6 +99,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_api_key_required` | The configured cloud origin needs its own API key or CLI login. |
 | `cloud_catalog_key_origin_mismatch` | The API key and selected cloud endpoint specify different origins. |
 | `connection_busy` | A connection operation is in progress for the session. |
+| `connection_kind_conflict` | A direct and a hosted connection cannot replace each other under one session name. |
 | `cloud_invalid_app_url` | The app URL is not a valid HTTPS archive reference. |
 | `app_source_unsupported` | The cloud API or offering cannot preload an app from a URL. |
 | `invalid_app_source` | The cloud refused the app URL for the selected offering. |
@@ -690,6 +691,7 @@ These reasons can come from more than one command.
 | `cloud_connection_expired` | The cloud session passed its deadline. |
 | `cloud_connect_rollback_failed` | The cloud did not confirm cleanup after attachment failed. |
 | `cloud_session_id_changed` | The cloud returned a different session ID for the same request. |
+| `connection_kind_conflict` | A direct and a hosted connection cannot replace each other under one session name. |
 | `cloud_limrun_plugin_required` | No compatible Limrun plugin is installed or available for scoped hosted attachments. |
 | `cloud_attachment_daemon_stop_unconfirmed` | The client could not confirm its attachment daemon stopped. |
 | `cloud_invalid_app_url` | The app URL is not a valid HTTPS archive reference. |

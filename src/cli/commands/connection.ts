@@ -6,11 +6,14 @@ import {
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
-import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
+import {
+  forgetCloudConnection,
+  releaseCloudConnection,
+  rollForwardHostedCommit,
+} from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
   leaseReleaseWarning,
-  warnLeaseReleaseFailure,
   type CloudConnection,
   type HostedPublication,
   type HostedReadiness,
@@ -107,14 +110,9 @@ export const connectCommand: ClientCommandHandler = async (input) => {
     if (flags.session === undefined && (record || previous?.cloudSession)) {
       throw remoteSessionRequiredError(undefined);
     }
-    const pending = record?.phase === 'pending' && !record.brokerReleased ? record : null;
-    if (pending) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
-    if (previous?.cloudSession && !flags.force) throw activeConnectionConflict(previous);
-    if (record && !flags.force) {
-      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
-    }
-    const connection = { location, record, state: previous, host };
-    return await connectDirectProfile(params, stateDir, provider, connection);
+    // A hosted connection ends with disconnect before a direct one takes its name.
+    if (record || previous?.cloudSession) throw connectionKindConflict();
+    return await connectDirectProfile(params, stateDir, provider);
   });
 };
 
@@ -124,10 +122,8 @@ async function connectDirectProfile(
   params: ConnectionCommandParams,
   stateDir: string,
   provider: ConnectProvider | undefined,
-  connection: CloudConnection,
 ): Promise<boolean> {
   const { flags, host } = params;
-  const replacingCloud = connection.record || connection.state?.cloudSession;
   const resolved = await resolveConnectProviderProfile({
     flags,
     stateDir,
@@ -135,30 +131,14 @@ async function connectDirectProfile(
     env: host.env,
     provider,
   });
-  if (!replacingCloud) return await saveConnectProfile(params, stateDir, resolved);
-  return await saveConnectProfile(params, stateDir, resolved, {
-    beforeCommit: async () => {
-      warnLeaseReleaseFailure(
-        await releaseCloudConnection({ ...connection, client: params.client }),
-        connection.location.session,
-      );
-    },
-    onCommitted: () => removeCloudConnection(connection.location),
-  });
+  return await saveConnectProfile(params, stateDir, resolved);
 }
 
 async function saveConnectProfile(
   { flags, client, host }: Parameters<ClientCommandHandler>[0],
   stateDir: string,
   resolved: ResolvedConnectProfile,
-  publication?:
-    | HostedPublication
-    | {
-        cloud?: undefined;
-        prove?: undefined;
-        beforeCommit: () => void | Promise<void>;
-        onCommitted: () => void;
-      },
+  publication?: HostedPublication,
 ): Promise<boolean> {
   const cloud = publication?.cloud;
   const { flags: connectFlags, connection: connectionMetadata } = scopeConnectProfile(
@@ -200,23 +180,16 @@ async function saveConnectProfile(
     remoteConfigPath: resolved.remoteConfigPath,
     checkedRpcTarget,
   });
-  if (cloud) state.cloudSession = cloud.binding;
-  await publication?.beforeCommit();
   let published = state;
-  let onCommitted = publication?.prove ? undefined : publication?.onCommitted;
   let hostedReadiness: HostedReadiness | undefined;
-  if (publication?.prove) {
-    // The candidate stays in memory and in the private record until its device answers.
-    const proved = await publication.prove(state);
+  if (publication) {
+    // The hosted owner stages, proves and publishes the candidate in one operation.
+    const proved = await publication.publish({ ...state, cloudSession: publication.cloud.binding });
     published = proved.state;
-    onCommitted = proved.onCommitted;
     hostedReadiness = proved.readiness;
+  } else {
+    writeRemoteConnectionState({ stateDir, state });
   }
-  writeRemoteConnectionState({
-    stateDir,
-    state: published,
-    onSessionRecordCommitted: onCommitted,
-  });
   const previousLeaseNotice = await cleanupForcedPreviousConnection(
     client,
     connectFlags,
@@ -328,6 +301,10 @@ function assertCompatibleConnectionOrForce(
   if (!previous || isCompatibleConnection(previous, options)) return;
   if (options.flags.force) return;
   throw activeConnectionConflict(previous);
+}
+
+function connectionKindConflict(): AppError {
+  return cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.kindConflict.reason);
 }
 
 function activeConnectionConflict(previous: RemoteConnectionState): AppError {
@@ -541,6 +518,8 @@ export const disconnectCommand: ClientCommandHandler = async ({
         const state = readRemoteConnectionState(location);
         return await disconnectForget({ client, location, state, host }, flags);
       }
+      // A commit that a crash left unpublished is published, so its session ends with it.
+      rollForwardHostedCommit(location);
       const record = readCloudConnection(location);
       const current = readRemoteConnectionState(location);
       const state =

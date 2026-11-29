@@ -9,8 +9,11 @@ import {
   type ProbedTarget,
 } from './hosted-readiness.ts';
 
-/** Each guest read is short; a slower answer is retried while the budget lasts. */
-const PROBE_ATTEMPT_TIMEOUT_MS = 5_000;
+/**
+ * One read may take as long as the slow first reads measured on hosted iOS (about 9 s), within
+ * the remaining budget; a read that outlives it is retried.
+ */
+const PROBE_ATTEMPT_TIMEOUT_MS = 15_000;
 const PROBE_BACKOFF_MIN_MS = 250;
 const PROBE_BACKOFF_MAX_MS = 2_000;
 
@@ -52,8 +55,9 @@ class NotReady extends Error {}
 
 /**
  * Reads one OS setting on the assigned guest: `settings text-size` without a value, which never
- * launches an app, changes a setting, or installs a runner. A lease names the device. Without one,
- * the hosted daemon must show exactly one booted virtual device on the platform.
+ * launches an app, changes a setting, or installs a runner. A lease names its device. Without a
+ * lease, the hosted daemon must show exactly one booted virtual device on the platform, and it
+ * must be the expected one when connect already committed a device.
  */
 export async function observeHostedGuest(
   client: ProbeClient,
@@ -61,13 +65,15 @@ export async function observeHostedGuest(
     platform: 'ios' | 'android';
     scope: ProbeScope;
     budget: ConnectBudget;
-    leased: boolean;
-  },
+  } & ({ leasedId: string | undefined } | { expectedId: string | undefined }),
 ): Promise<ProbedTarget> {
   const { platform, scope, budget } = options;
-  const id = options.leased
-    ? undefined
-    : await retryProbe(budget, (signal) => resolveSingleTarget(client, platform, scope, signal));
+  const id =
+    'leasedId' in options
+      ? options.leasedId
+      : await retryProbe(budget, (signal) =>
+          resolveSingleTarget(client, platform, scope, signal, options.expectedId),
+        );
   await retryProbe(budget, async (signal) => {
     const reply = await client.settings.update({
       ...scope,
@@ -78,7 +84,7 @@ export async function observeHostedGuest(
     });
     assertTextSizeReply(reply);
   });
-  return Object.freeze({ platform, id: id ?? scope.leaseId ?? 'leased' });
+  return Object.freeze({ platform, ...(id ? { id } : {}) });
 }
 
 function selector(platform: 'ios' | 'android', id: string | undefined) {
@@ -91,6 +97,7 @@ async function resolveSingleTarget(
   platform: 'ios' | 'android',
   scope: ProbeScope,
   signal: AbortSignal,
+  expectedId: string | undefined,
 ): Promise<string> {
   const devices = await client.devices.list({ ...scope, platform, signal });
   const foreign = devices.filter(
@@ -98,8 +105,9 @@ async function resolveSingleTarget(
   );
   const candidates = devices.filter((device) => !foreign.includes(device));
   const booted = candidates.filter((device) => device.booted === true);
-  if (booted.length === 1) return booted[0]!.id;
-  if (booted.length > 1 || (candidates.length === 0 && foreign.length > 0)) {
+  const only = booted.length === 1 ? booted[0]!.id : undefined;
+  if (only !== undefined && (expectedId === undefined || only === expectedId)) return only;
+  if (only !== undefined || booted.length > 1 || (candidates.length === 0 && foreign.length > 0)) {
     throw new AppError(
       'COMMAND_FAILED',
       'The hosted daemon shows no single booted device for this allocation.',

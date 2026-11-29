@@ -2607,23 +2607,25 @@ Use `--max-usd <decimal>` to cap what the session can charge, for example `--max
 
 `connect cloud` succeeds only when the assigned device is ready. After the hosted broker allocates the session, `connect` reads the device's text size setting (`settings text-size` without a value) over the same route and lease that the next command uses. The check never launches an app, changes a setting, or installs a runner. The next command uses the device without another wait. App launch and the UI automation runner start belong to the command that needs them.
 
-One budget covers the whole connect. It starts after sign-in succeeds, so the time you spend signing in is not included. It covers the connection lock, allocation, the lease, and the readiness check: 240 seconds for paid routing, including a paid `--vendor` such as `expo` or `limrun`, or 300 seconds when `--vendor` names an owner pool. A session that ends earlier ends the budget at its deadline.
+One budget covers the whole connect. It starts after sign-in succeeds, so the time you spend signing in is not included. It covers the connection lock, allocation, the lease, the readiness check, and publication: 300 seconds for every vendor, paid or owner pool. The hosted broker applies each provider's own, shorter allocation limit. A session that ends earlier ends the budget at its deadline.
 
 While `connect` waits, it prints progress on stderr: `allocating`, `waiting for lease`, `checking device`, and `cleaning up`. The session deadline appears when the cloud service reports it. With `--json`, stdout contains one result when the command finishes. A ready result has `ready: true` and `readyElapsedMs`, the milliseconds from sign-in to the device reply. `readyElapsedMs` is `null` when a restarted connect finished an earlier attempt.
 
-If the device does not become ready, `connect` ends the hosted session and fails with exit status 1, or 130 after Ctrl-C. `error.details.cleanup` is `released` when the session and its lease ended, or `unconfirmed` when `disconnect` must finish the cleanup. `error.details.stage` names the step: `lock`, `allocation`, `lease`, or `probe`. `error.details.reason` names the cause:
+If the device does not become ready, `connect` ends the hosted session and fails with exit status 1, or 130 after Ctrl-C. `error.details.cleanup` is `released` when the session and its lease ended, or `unconfirmed` when `disconnect` must finish the cleanup. `error.details.stage` names the step: `lock`, `allocation`, `lease`, `probe`, or `publish`. `error.details.reason` names the cause:
 
 | Reason | Meaning |
 | --- | --- |
 | `connect_timeout` | The session was not allocated, leased, or ready before the budget ended. `details.stage` names the step. |
 | `connect_cancelled` | You interrupted `connect`. |
-| `target_mismatch` | The hosted daemon shows no single booted device for the session. |
+| `target_mismatch` | The hosted daemon shows no single booted device for the session, or a retry found a different device than the one `connect` committed. |
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
 | `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
 
-Run the same `connect` again to retry. If the session is already ready, `connect` reads the device again and reports the same session without a new allocation.
+Run the same `connect` again to retry. If the session is already ready, `connect` reads the same device again, under its open app session if one exists, and reports the same session without a new allocation. A ready session in another account is refused with `cloud_connection_credential_mismatch`.
 
-When the hosted broker supports it, `connect` reports the readiness time once. A report that cannot be delivered is retried by the next command or `disconnect`. A lost report never changes the result.
+`connect cloud` refuses with `connection_kind_conflict` while the session name holds a direct connection, and a direct `connect` refuses while it holds a hosted one. `--force` does not switch between them: run `disconnect` first. With `--force`, `connect cloud` replaces a hosted connection of the same name, and it ends the old allocation before it creates the new one.
+
+After the device is ready, `connect` reports the readiness time to the hosted broker once. A report that cannot be delivered is retried by the next command in that session and once before `disconnect` ends the session. A lost report never delays a command or changes its result.
 
 A hosted session can run behind a proxy front, which leases its device the way `connect proxy` does. `connect` takes that lease before the readiness check, and later commands use it. `disconnect` attempts to release the lease after the hosted broker confirms the session ended. If the front is unreachable, the lease ends when its heartbeats stop. After the session deadline, the next session command or `disconnect` removes the expired session. Sessions without a proxy front run commands on the hosted daemon directly, with no lease.
 

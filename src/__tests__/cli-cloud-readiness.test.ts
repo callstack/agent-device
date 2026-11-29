@@ -1,6 +1,13 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
-import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import {
+  readRemoteConnectionState,
+  removeRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
+import fs from 'node:fs';
+import {
+  cloudAttachmentPath,
+  readCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
 import { hostedReadinessReply, runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 import {
   cloudEnv,
@@ -16,19 +23,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A hosted broker that acknowledges readiness and records every receipt. */
-function stubReadinessBroker(options: { ack?: boolean; receipt?: number } = {}) {
-  const session = { ...hostedDevice };
+/** A hosted broker with one session per key that records every call and readiness receipt. */
+function stubBroker(options: { session?: typeof hostedDevice; receipt?: () => Response } = {}) {
+  const session = options.session ?? hostedDevice;
   const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
     if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
-      return new Response(null, { status: options.receipt ?? 204 });
+      return options.receipt?.() ?? new Response(null, { status: 204 });
     }
-    if (init.method === 'POST') {
-      return Response.json(session, {
-        status: 201,
-        headers: options.ack === false ? {} : { 'Readiness-Protocol': '1' },
-      });
-    }
+    if (init.method === 'POST') return Response.json(session, { status: 201 });
     if (init.method === 'GET') return Response.json({ id: session.id, state: 'running' });
     return new Response(null, { status: 204 });
   });
@@ -43,50 +45,86 @@ function stubReadinessBroker(options: { ack?: boolean; receipt?: number } = {}) 
   return {
     fetchMock,
     calls,
+    methods: () => calls().map(({ method, path }) => `${method} ${path}`),
     receipts: () => calls().filter((call) => call.path.endsWith('/readiness')),
   };
 }
 
-test('connect succeeds only after the device answers, and reports one receipt', async () => {
+const sessionPath = `/v1/sessions/${hostedDevice.id}`;
+
+test('connect succeeds only after the device answers, commits its device, and reports one receipt', async () => {
   const env = cloudEnv();
-  const broker = stubReadinessBroker();
+  const broker = stubBroker();
   const result = await runCliCapture(connectArgs, { env });
   expect(result.code, result.stdout).toBeNull();
-  const probe = result.calls.map(({ command, session }) => [command, session]);
-  expect(probe).toEqual([
-    ['devices', 'cloud-qa-readiness'],
-    ['settings', 'cloud-qa-readiness'],
+  expect(result.calls.map(({ command, session }) => [command, session])).toEqual([
+    ['devices', 'cloud-qa'],
+    ['settings', 'cloud-qa'],
   ]);
   expect(result.calls[1]?.flags).toMatchObject({ udid: 'HOSTED-SIM-1' });
   const data = JSON.parse(result.stdout).data;
   expect(data).toMatchObject({ cloudSessionId: hostedDevice.id, ready: true });
-  expect(data.readyElapsedMs).toEqual(expect.any(Number));
-  const [receipt] = broker.receipts();
-  expect(broker.receipts()).toHaveLength(1);
   const record = readCloudConnection(locationOf(env));
-  expect(receipt).toMatchObject({
-    path: `/v1/sessions/${hostedDevice.id}/readiness`,
-    key: record?.generation,
-    body: { elapsedMs: data.readyElapsedMs },
+  expect(broker.receipts()).toEqual([
+    {
+      method: 'POST',
+      path: `${sessionPath}/readiness`,
+      key: record?.generation,
+      body: { elapsedMs: data.readyElapsedMs },
+    },
+  ]);
+  expect(record).toMatchObject({
+    phase: 'committed',
+    target: { platform: 'ios', id: 'HOSTED-SIM-1' },
   });
-  expect(record).toMatchObject({ phase: 'committed', readiness: 1 });
   expect(record?.receipt).toBeUndefined();
+  expect(record?.staged).toBeUndefined();
   expect(result.stderr).toMatch(/connect cloud: checking device/);
 });
 
-test('a broker without the readiness acknowledgement still gets a probed device and no receipt', async () => {
+test('the first command after connect selects the device that answered', async () => {
   const env = cloudEnv();
-  const broker = stubReadinessBroker({ ack: false });
-  const result = await runCliCapture(connectArgs, { env });
-  expect(result.code, result.stdout).toBeNull();
-  expect(result.calls.map(({ command }) => command)).toEqual(['devices', 'settings']);
-  expect(broker.receipts()).toEqual([]);
-  expect(readCloudConnection(locationOf(env))?.readiness).toBeUndefined();
+  stubBroker();
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const snapshot = await runCliCapture(['snapshot', '--json'], { env });
+  expect(snapshot.calls.at(-1)).toMatchObject({
+    command: 'snapshot',
+    flags: expect.objectContaining({ udid: 'HOSTED-SIM-1' }),
+  });
 });
 
-test('an invalid readiness reply fails connect with its reason and ends the session', async () => {
+test('an unreachable receipt endpoint never fails connect, and the committed receipt is retried', async () => {
   const env = cloudEnv();
-  const broker = stubReadinessBroker();
+  let receiptStatus = 503;
+  const broker = stubBroker({ receipt: () => new Response(null, { status: receiptStatus }) });
+  const connected = await runCliCapture(connectArgs, { env });
+  expect(connected.code, connected.stdout).toBeNull();
+  const saved = readCloudConnection(locationOf(env))?.receipt;
+  expect(saved).toEqual({ elapsedMs: expect.any(Number) });
+
+  receiptStatus = 204;
+  const command = await runCliCapture(['devices', '--json'], { env });
+  expect(command.code, command.stdout).toBeNull();
+  await vi.waitFor(() => expect(readCloudConnection(locationOf(env))?.receipt).toBeUndefined());
+  expect(broker.receipts().map(({ body }) => body)).toEqual([saved, saved]);
+});
+
+test('disconnect sends a committed receipt once before it ends the session, and a 503 never blocks it', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker({ receipt: () => new Response(null, { status: 503 }) });
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const disconnected = await runCliCapture(['disconnect', '--json'], { env });
+  expect(disconnected.code, disconnected.stdout).toBeNull();
+  expect(broker.methods().slice(-2)).toEqual([
+    `POST ${sessionPath}/readiness`,
+    `DELETE ${sessionPath}`,
+  ]);
+  expect(readCloudConnection(locationOf(env))).toBeNull();
+});
+
+test('an invalid readiness reply fails connect, ends the session, and reports the cleanup', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker();
   const result = await runCliCapture(connectArgs, {
     env,
     sendToDaemon: async (req) =>
@@ -98,33 +136,39 @@ test('an invalid readiness reply fails connect with its reason and ends the sess
   expect(JSON.parse(result.stdout).error.details).toMatchObject({
     reason: 'probe_invalid_reply',
     stage: 'probe',
+    cleanup: 'released',
   });
-  expect(broker.calls().map(({ method }) => method)).toEqual(['POST', 'DELETE']);
-  expect(broker.receipts()).toEqual([]);
+  expect(broker.methods()).toEqual(['POST /v1/sessions', `DELETE ${sessionPath}`]);
   expect(readCloudConnection(locationOf(env))).toBeNull();
   expect(readRemoteConnectionState(locationOf(env))).toBeNull();
 });
 
-test('a receipt the broker could not take is retried on disconnect before the session ends', async () => {
+test('a proof that arrives after the deadline is not published', async () => {
   const env = cloudEnv();
-  const broker = stubReadinessBroker({ receipt: 503 });
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
-  const saved = readCloudConnection(locationOf(env))?.receipt;
-  expect(saved).toEqual({ elapsedMs: expect.any(Number) });
-
-  broker.fetchMock.mockImplementationOnce(async () => new Response(null, { status: 204 }));
-  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
-  const tail = broker.calls().slice(-2);
-  expect(tail.map(({ method, path }) => [method, path])).toEqual([
-    ['POST', `/v1/sessions/${hostedDevice.id}/readiness`],
-    ['DELETE', `/v1/sessions/${hostedDevice.id}`],
-  ]);
-  expect(tail[0]?.body).toEqual(saved);
+  const broker = stubBroker();
+  const result = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) => {
+      if (req.command === 'settings') {
+        vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 300_001);
+      }
+      return hostedReadinessReply(req)!;
+    },
+  });
+  expect(result.code).toBe(1);
+  expect(JSON.parse(result.stdout).error.details).toMatchObject({
+    reason: 'connect_timeout',
+    cleanup: 'released',
+  });
+  expect(broker.receipts()).toEqual([]);
+  expect(broker.methods()).toContain(`DELETE ${sessionPath}`);
+  expect(readRemoteConnectionState(locationOf(env))).toBeNull();
+  expect(readCloudConnection(locationOf(env))).toBeNull();
 });
 
-test('an identical connect revalidates the committed device and sends no second receipt', async () => {
+test('an identical connect checks the committed device again and sends no second receipt', async () => {
   const env = cloudEnv();
-  const broker = stubReadinessBroker();
+  const broker = stubBroker();
   expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
   const first = readCloudConnection(locationOf(env));
 
@@ -135,33 +179,163 @@ test('an identical connect revalidates the committed device and sends no second 
     cloudSessionId: hostedDevice.id,
     ready: true,
   });
-  expect(broker.calls().filter(({ method }) => method === 'POST')).toHaveLength(2);
+  expect(broker.methods().filter((call) => call === 'POST /v1/sessions')).toHaveLength(1);
   expect(broker.receipts()).toHaveLength(1);
   expect(readCloudConnection(locationOf(env))).toEqual(first);
 });
 
-test('a proxy front leases its device inside connect, and the first command reuses that lease', async () => {
+test('an identical connect that finds another device fails without touching the session', async () => {
   const env = cloudEnv();
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (_url: URL, init: RequestInit) =>
-      init.method === 'POST'
-        ? Response.json(proxyFrontDevice, { status: 201 })
-        : new Response(null, { status: 204 }),
-    ),
+  const broker = stubBroker();
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const result = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'devices'
+        ? {
+            ok: true,
+            data: {
+              devices: [
+                {
+                  platform: 'ios',
+                  target: 'mobile',
+                  kind: 'simulator',
+                  id: 'OTHER',
+                  name: 'x',
+                  booted: true,
+                },
+              ],
+            },
+          }
+        : hostedReadinessReply(req)!,
+  });
+  expect(result.code).toBe(1);
+  expect(JSON.parse(result.stdout).error.details.reason).toBe('target_mismatch');
+  expect(broker.methods().filter((call) => call.startsWith('DELETE'))).toEqual([]);
+  expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
+});
+
+test('a commit that a crash left unpublished is rolled forward, so disconnect ends it', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker();
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  // The record commits first; a crash before the state file leaves only the record.
+  removeRemoteConnectionState(locationOf(env));
+  const disconnected = await runCliCapture(['disconnect', '--json'], { env });
+  expect(disconnected.code, disconnected.stdout).toBeNull();
+  expect(broker.methods().at(-1)).toBe(`DELETE ${sessionPath}`);
+  expect(readCloudConnection(locationOf(env))).toBeNull();
+  expect(readRemoteConnectionState(locationOf(env))).toBeNull();
+});
+
+test('a direct connection refuses connect cloud before any allocation, even with --force', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker();
+  const direct = await runCliCapture(
+    [
+      'connect',
+      'proxy',
+      '--daemon-base-url',
+      'https://proxy.example/agent-device',
+      '--daemon-auth-token',
+      'proxy-token',
+      '--json',
+    ],
+    { env },
   );
+  expect(direct.code, direct.stdout).toBeNull();
+  for (const args of [connectArgs, [...connectArgs, '--force']]) {
+    const refused = await runCliCapture(args, { env });
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stdout).error.details.reason).toBe('connection_kind_conflict');
+  }
+  expect(broker.calls()).toEqual([]);
+  expect(readRemoteConnectionState(locationOf(env))?.cloudSession).toBeUndefined();
+});
+
+test('a hosted connection refuses a direct connect, even with --force', async () => {
+  const env = cloudEnv();
+  stubBroker();
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const refused = await runCliCapture(
+    [
+      'connect',
+      'proxy',
+      '--daemon-base-url',
+      'https://proxy.example/agent-device',
+      '--daemon-auth-token',
+      'proxy-token',
+      '--force',
+      '--json',
+    ],
+    { env },
+  );
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error.details.reason).toBe('connection_kind_conflict');
+  expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
+});
+
+test('a forced hosted replacement whose device fails ends both allocations and keeps nothing published', async () => {
+  const env = cloudEnv();
+  const second = { ...hostedDevice, id: '00000000-0000-4000-8000-000000000002' };
+  let creates = 0;
+  const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
+    if (init.method === 'POST' && !url.pathname.endsWith('/readiness')) {
+      creates += 1;
+      return Response.json(creates === 1 ? hostedDevice : second, { status: 201 });
+    }
+    return new Response(null, { status: 204 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const replaced = await runCliCapture([...connectArgs, '--force'], {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'no' } }
+        : hostedReadinessReply(req)!,
+  });
+  expect(replaced.code).toBe(1);
+  expect(JSON.parse(replaced.stdout).error.details).toMatchObject({
+    reason: 'probe_unsupported',
+    cleanup: 'released',
+  });
+  const deletes = fetchMock.mock.calls
+    .filter(([, init]) => init.method === 'DELETE')
+    .map(([url]) => url.pathname);
+  expect(deletes).toEqual([sessionPath, `/v1/sessions/${second.id}`]);
+  expect(readCloudConnection(locationOf(env))).toBeNull();
+  expect(readRemoteConnectionState(locationOf(env))).toBeNull();
+});
+
+function proxyFrontBroker() {
+  const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
+    if (init.method === 'POST' && !url.pathname.endsWith('/readiness')) {
+      return Response.json(proxyFrontDevice, { status: 201 });
+    }
+    return new Response(null, { status: 204 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+test('a proxy front leases inside connect, probes the leased device, and the first command reuses that lease', async () => {
+  const env = cloudEnv();
+  proxyFrontBroker();
   const front = withLeaseAllocation();
   const connected = await runCliCapture([...connectArgs, '--vendor', 'provider-a'], {
     env,
     sendToDaemon: front,
   });
   expect(connected.code, connected.stdout).toBeNull();
-  const commands = connected.calls.map(({ command }) => command);
-  expect(commands).toEqual(['lease_allocate', 'settings']);
+  expect(connected.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'settings']);
   const leaseId = connected.calls[0]?.meta?.leaseId;
-  expect(connected.calls[1]?.meta).toMatchObject({ leaseId });
-  expect(connected.calls[1]?.session).toBe('cloud-qa');
-  expect(JSON.parse(connected.stdout).data).toMatchObject({ leaseId, ready: true });
+  expect(connected.calls[1]).toMatchObject({
+    session: 'cloud-qa',
+    meta: expect.objectContaining({ leaseId }),
+    flags: expect.objectContaining({ udid: expect.any(String) }),
+  });
+  expect(readCloudConnection(locationOf(env))?.hostedLeaseId).toBe(leaseId);
 
   const opened = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
     env,
@@ -177,22 +351,57 @@ test('a proxy front leases its device inside connect, and the first command reus
 
 test('a lease the proxy front refuses fails connect at the lease stage and ends the session', async () => {
   const env = cloudEnv();
-  const fetchMock = vi.fn(async (_url: URL, init: RequestInit) =>
-    init.method === 'POST'
-      ? Response.json(proxyFrontDevice, { status: 201 })
-      : new Response(null, { status: 204 }),
-  );
-  vi.stubGlobal('fetch', fetchMock);
+  const fetchMock = proxyFrontBroker();
   const result = await runCliCapture(connectArgs, {
     env,
     sendToDaemon: async (req: CapturedDaemonRequest) =>
       req.command === 'lease_allocate'
         ? { ok: false, error: { code: 'UNAUTHORIZED', message: 'Front refused the lease.' } }
-        : { ok: true, data: {} },
+        : { ok: true, data: { released: false, absent: true } },
   });
   expect(result.code).toBe(1);
-  expect(JSON.parse(result.stdout).error.code).toBe('UNAUTHORIZED');
-  expect(result.calls.map(({ command }) => command)).toEqual(['lease_allocate']);
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: 'UNAUTHORIZED',
+    details: { stage: 'lease', cleanup: 'released' },
+  });
   expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
   expect(readCloudConnection(locationOf(env))).toBeNull();
+});
+
+test('Ctrl-C during an allocation in flight exits 130, releases by the original id, and keeps what an unconfirmed release needs', async () => {
+  const env = cloudEnv();
+  const fetchMock = proxyFrontBroker();
+  const front = withLeaseAllocation();
+  const releases: unknown[] = [];
+  const result = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req, options) => {
+      if (req.command === 'lease_allocate') {
+        // The front grants the lease while the client cancels, so the client never sees the grant.
+        process.emit('SIGINT');
+        await front(req);
+        await new Promise((resolve) => options?.signal?.addEventListener('abort', resolve));
+        throw new DOMException('aborted', 'AbortError');
+      }
+      if (req.command === 'lease_release') releases.push(req.meta?.leaseId);
+      return await front(req);
+    },
+  });
+  expect(result.code).toBe(130);
+  expect(JSON.parse(result.stdout).error.details).toMatchObject({
+    reason: 'connect_cancelled',
+    stage: 'lease',
+  });
+  const proposed = result.calls.find(({ command }) => command === 'lease_allocate')?.meta?.leaseId;
+  expect(releases).toEqual([proposed]);
+  // This front scopes a release by the device key of a grant the client never saw, so the release
+  // is unconfirmed: the key, the lease scope and the attachment stay for disconnect.
+  expect(JSON.parse(result.stdout).error.details.cleanup).toBe('unconfirmed');
+  expect(readCloudConnection(locationOf(env))).toMatchObject({
+    phase: 'closing',
+    hostedLeaseId: proposed,
+    staged: { state: expect.objectContaining({ tenant: 'cloud' }) },
+  });
+  expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(true);
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST']);
 });
