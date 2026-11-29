@@ -321,20 +321,42 @@ test('a close that fails with its tunnel removal keeps its own error and names t
   });
 });
 
-test('a cancelled open stops waiting for the previous tunnel removal', async () => {
-  const pending: (() => void)[] = [];
+test('release retains a removal that fails after a cancelled open stopped waiting', async () => {
+  const removalStarted = Promise.withResolvers<void>();
+  const removal = Promise.withResolvers<void>();
+  const removalError = new AppError('COMMAND_FAILED', 'forward --remove failed');
+  let attempts = 0;
   const { runtime, device } = await tvRuntime({
-    removal: () => new Promise((resolve) => pending.push(() => resolve())),
+    removal: async () => {
+      if (++attempts !== 1) return;
+      removalStarted.resolve();
+      await removal.promise;
+    },
   });
-  await runtime.getInteractor(device)!.open(APP_ID);
+  const interactor = runtime.getInteractor(device)!;
+  await interactor.open(APP_ID);
   const cancel = new AbortController();
-  cancel.abort();
-
   const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
+  const cancelled = assert.rejects(reopening, isRequestCanceledError);
 
-  await assert.rejects(reopening, isRequestCanceledError);
-  assert.ok(pending.length > 0);
-  for (const finish of pending) finish();
+  try {
+    await removalStarted.promise;
+    cancel.abort();
+    await cancelled;
+  } finally {
+    removal.reject(removalError);
+  }
+
+  await assert.rejects(interactor.close!(APP_ID), removalError);
+  await assert.rejects(interactor.close!(APP_ID), removalError);
+  assert.equal(attempts, 1);
+  await assert.rejects(runtime.leaseLifecycle.release(lease('lease-a')), removalError);
+  await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+    code: 'DEVICE_IN_USE',
+  });
+  await runtime.leaseLifecycle.release(lease('lease-a'));
+  assert.equal(attempts, 2);
+  assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
 });
 
 test('a runtime that is shutting down refuses new leases', async () => {

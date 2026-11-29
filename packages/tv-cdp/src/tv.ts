@@ -43,6 +43,9 @@ export type TvPlatform = Readonly<{
   connectTv(requested: string | undefined): Promise<TvConnection>;
 }>;
 
+export type TunnelRemoval = () => Promise<void>;
+export type TunnelRemovalResult = { error: unknown } | undefined;
+
 export type TvSession = {
   readonly tv: TvConnection;
   readonly label: string;
@@ -55,7 +58,7 @@ export type TvSession = {
   /** Concurrent releases share the current cleanup attempt. */
   releaseAttempt?: Promise<void>;
   tunnel?: PageTunnel;
-  teardown?: { remove: () => Promise<void>; result: Promise<{ error: unknown } | undefined> };
+  readonly removals: Map<TunnelRemoval, Promise<TunnelRemovalResult>>;
   page?: CdpSession;
 };
 

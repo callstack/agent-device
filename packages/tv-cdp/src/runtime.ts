@@ -240,6 +240,7 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
         label,
         logs: new Map(),
         operations: new Set(),
+        removals: new Map(),
         retirementAbort: new AbortController(),
       });
       const entry = { id: tv.id, name: tv.name };

@@ -19,7 +19,14 @@ import { connectCdp, listTargets, withTunnelRemoval } from './cdp.ts';
 import { keyEvents, supportedRemoteButtons, type KeyDefinition, type RemoteKeys } from './keys.ts';
 import { createPageLog, type PageLog } from './page-log.ts';
 import { SNAPSHOT_EXPRESSION, type SnapshotCapture } from './snapshot.ts';
-import { runTvOperation, tvLeaseEnded, type PageTunnel, type TvSession } from './tv.ts';
+import {
+  runTvOperation,
+  tvLeaseEnded,
+  type PageTunnel,
+  type TunnelRemoval,
+  type TunnelRemovalResult,
+  type TvSession,
+} from './tv.ts';
 
 const TARGET_WATCH_INTERVAL_MS = 1000;
 
@@ -139,28 +146,30 @@ export function detachPage(session: TvSession) {
   if (tunnel) startRemoval(session, () => tunnel.close());
 }
 
-function startRemoval(session: TvSession, remove: () => Promise<void>) {
+function startRemoval(session: TvSession, remove: TunnelRemoval) {
   const result = Promise.resolve()
     .then(remove)
     .then(
       () => {
-        session.teardown = undefined;
+        if (session.removals.get(remove) === result) session.removals.delete(remove);
         return undefined;
       },
       (error: unknown) => ({ error }),
     );
-  session.teardown = { remove, result };
+  session.removals.set(remove, result);
 }
 
 /** Waits for the removal unless the request is cancelled. The session retains failed removals. */
-async function settleTeardown(teardown: TvSession['teardown'], signal: AbortSignal | undefined) {
-  if (!teardown) return undefined;
-  if (!signal) return await teardown.result;
-  if (signal.aborted) return undefined;
-  return await new Promise<{ error: unknown } | undefined>((resolve) => {
+async function settleTeardown(session: TvSession, signal?: AbortSignal) {
+  if (!session.removals.size || signal?.aborted) return undefined;
+  const result = Promise.all(session.removals.values()).then((results) =>
+    results.find((failure) => failure !== undefined),
+  );
+  if (!signal) return await result;
+  return await new Promise<TunnelRemovalResult>((resolve) => {
     const cancelled = () => resolve(undefined);
     signal.addEventListener('abort', cancelled, { once: true });
-    void teardown.result.then((failure) => {
+    void result.then((failure) => {
       signal.removeEventListener('abort', cancelled);
       resolve(failure);
     });
@@ -168,8 +177,11 @@ async function settleTeardown(teardown: TvSession['teardown'], signal: AbortSign
 }
 
 export async function finishTeardown(session: TvSession, retry = false) {
-  if (retry && session.teardown) startRemoval(session, session.teardown.remove);
-  const failure = await session.teardown?.result;
+  if (retry) {
+    // The previous release drained the operations and waited for every removal.
+    for (const remove of session.removals.keys()) startRemoval(session, remove);
+  }
+  const failure = await settleTeardown(session);
   if (failure) throw failure.error;
 }
 
@@ -179,7 +191,7 @@ async function failAfterTeardown(
   primary: unknown,
   signal: AbortSignal | undefined,
 ): Promise<never> {
-  const failure = await settleTeardown(session.teardown, signal);
+  const failure = await settleTeardown(session, signal);
   if (failure) throw withTunnelRemoval(primary, failure.error);
   throw primary;
 }
@@ -265,15 +277,15 @@ export function createPageInteractor(
     open: (app, options) =>
       runLifecycle(async () => {
         detachPage(session);
-        const failure = await settleTeardown(session.teardown, signal);
+        const failure = await settleTeardown(session, signal);
         if (session.retirementAbort.signal.aborted) throw interruptedOpen(session, app);
-        if (session.teardown && signal?.aborted) throw createRequestCanceledError();
+        if (session.removals.size && signal?.aborted) throw createRequestCanceledError();
         if (failure) throw failure.error;
         const tunnel = await tv.launch(app, {
           relaunch: options?.terminateRunningApp === true,
           signal,
           retainFailedRemoval: (remove, error) => {
-            session.teardown = { remove, result: Promise.resolve({ error }) };
+            session.removals.set(remove, Promise.resolve({ error }));
           },
         });
         await attachPage(session, app, tunnel, signal);
