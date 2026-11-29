@@ -164,6 +164,7 @@ test('bridge close retains ownership until one upstream close acknowledgement', 
     JSON.stringify({ type: 'ws-close', streamId: 'close-stream', code: 1000, reason: 'done' }),
   );
 
+  await nextTurn();
   assert.deepEqual(upstream.closeCalls, [{ code: 1000, reason: 'done' }]);
   upstream.emitClose(1000, 'done');
   upstream.emitClose(1000, 'duplicate');
