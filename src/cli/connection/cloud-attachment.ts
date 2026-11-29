@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { DaemonTransport } from '@agent-device/daemon-client';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -22,6 +21,7 @@ import {
   cloudConnectionUnavailable,
   readCurrentCloudConnection,
   writeCloudConnection,
+  type CloudConnectionRecord,
   withCloudConnectionOwner,
   type ConnectionLocation,
 } from './cloud-connection-record.ts';
@@ -91,11 +91,29 @@ export async function bindCloudAttachment(options: CloudAttachmentOptions) {
   const { location, session } = options;
   if (session.transport === 'limrun') await requireHostedLimrunPlugin(options.host.env);
   return await withCloudConnectionOwner(location, session.generation, () =>
-    bindAttachmentFlags(options),
+    bindAttachmentFlags(options, false),
   );
 }
 
-function bindAttachmentFlags(options: CloudAttachmentOptions): {
+/**
+ * Binds a generation for the connect owner, which already holds the connection lock: the staged
+ * generation of its readiness check, or the committed one it revalidates.
+ */
+export async function bindOwnedCloudAttachment(options: CloudAttachmentOptions) {
+  if (options.session.transport === 'limrun') await requireHostedLimrunPlugin(options.host.env);
+  return bindAttachmentFlags(options, true);
+}
+
+export type BoundCloudAttachment = ReturnType<typeof bindAttachmentFlags>;
+
+function readOwnedGeneration(location: ConnectionLocation, generation: string, owner: boolean) {
+  return readCurrentCloudConnection(location, generation, owner ? 'staged' : 'committed');
+}
+
+function bindAttachmentFlags(
+  options: CloudAttachmentOptions,
+  owner: boolean,
+): {
   host: HostEnvironment;
   flags: CliFlags;
   token: string;
@@ -104,20 +122,25 @@ function bindAttachmentFlags(options: CloudAttachmentOptions): {
   /** A proxy front keeps the connection's lease scope, so its commands carry the lease. */
   proxyFront: boolean;
 } {
-  const attachment = resolveCloudAttachment(options.location, options.session);
+  const { location, session } = options;
+  const attachment = resolveCloudAttachment(location, session);
   const env = { ...options.host.env };
   delete env.AGENT_DEVICE_DAEMON_BASE_URL;
   delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
   delete env.AGENT_DEVICE_DAEMON_TRANSPORT;
   delete env.AGENT_DEVICE_DAEMON_SERVER_MODE;
+  const { record, state: scope } = readOwnedGeneration(location, session.generation, owner);
+  const proxyFront =
+    attachment.kind === 'agent-device-daemon' && attachment.leasing === 'proxy-front';
+  // A proxy front committed before connect named its lease keeps the lease the front issued.
+  const namesLease =
+    attachment.kind === 'limrun' || (proxyFront && (owner || !!record.hostedLeaseId));
+  const hostedLease = namesLease
+    ? hostedLeaseFor(location, session.generation, record, owner)
+    : undefined;
   if (attachment.kind === 'limrun') {
     delete env.AGENT_DEVICE_CLOUD_API_KEY;
     delete env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN;
-    const { location, session } = options;
-    const { record } = readCurrentCloudConnection(location, session.generation);
-    const hostedLeaseId = record.hostedLeaseId ?? randomBytes(16).toString('hex');
-    if (record.hostedLeaseId === undefined)
-      writeCloudConnection(location, { ...record, hostedLeaseId });
     return {
       host: {
         ...options.host,
@@ -140,51 +163,57 @@ function bindAttachmentFlags(options: CloudAttachmentOptions): {
       },
       token: attachment.token,
       daemonStateDir: cloudLimrunDaemonDir(location, session),
-      hostedLease: {
-        id: hostedLeaseId,
-        replaceSettled: (id) => replaceHostedLeaseId(location, session.generation, id),
-      },
+      hostedLease,
       proxyFront: false,
     };
   }
-  const proxyFront = attachment.leasing === 'proxy-front';
-  // A proxy front keeps the lease scope its connection holds, so every command names the same lease.
-  const leaseScope = proxyFront ? proxyFrontLeaseScope(options) : undefined;
   return {
     host: { ...options.host, env },
     token: attachment.daemonAuthToken,
     proxyFront,
+    hostedLease,
     flags: {
       ...options.flags,
+      ...probedDeviceSelector(options.flags, record.target),
       remoteConfig: undefined,
       daemonBaseUrl: attachment.daemonBaseUrl,
       daemonAuthToken: attachment.daemonAuthToken,
       daemonTransport: 'http',
-      tenant: leaseScope?.tenant,
-      runId: leaseScope?.runId,
+      // A proxy front keeps the lease scope its connection holds, so every command names the lease.
+      tenant: proxyFront ? (scope.tenant ?? options.flags.tenant) : undefined,
+      runId: proxyFront ? (scope.runId ?? options.flags.runId) : undefined,
       sessionIsolation: undefined,
-      leaseId: leaseScope?.leaseId,
-      leaseBackend: leaseScope?.leaseBackend,
+      leaseId: proxyFront ? scope.leaseId : undefined,
+      leaseBackend: proxyFront ? scope.leaseBackend : undefined,
     },
   };
 }
 
-/**
- * The stored connection's lease scope. Before the connection is stored, the tenant and run come
- * from the connection defaults the invocation carries.
- */
-function proxyFrontLeaseScope(options: CloudAttachmentOptions): {
-  tenant: string | undefined;
-  runId: string | undefined;
-  leaseId: string | undefined;
-  leaseBackend: CliFlags['leaseBackend'];
-} {
-  const stored = readRemoteConnectionState(options.location);
+/** The device the readiness check answered from, unless the command names a device itself. */
+function probedDeviceSelector(
+  flags: CliFlags,
+  target: CloudConnectionRecord['target'],
+): Partial<CliFlags> {
+  if (!target || flags.device || flags.udid || flags.serial) return {};
+  return target.platform === 'ios' ? { udid: target.id } : { serial: target.id };
+}
+
+/** The lease id this generation names, saved before any allocation can use it. */
+function hostedLeaseFor(
+  location: ConnectionLocation,
+  generation: string,
+  record: CloudConnectionRecord,
+  owner: boolean,
+): HostedConnectionLease {
+  const id = record.hostedLeaseId ?? randomBytes(16).toString('hex');
+  if (record.hostedLeaseId === undefined)
+    writeCloudConnection(location, { ...record, hostedLeaseId: id });
   return {
-    tenant: stored?.tenant ?? options.flags.tenant,
-    runId: stored?.runId ?? options.flags.runId,
-    leaseId: stored?.leaseId,
-    leaseBackend: stored?.leaseBackend,
+    id,
+    replaceSettled: (settled) =>
+      owner
+        ? Promise.resolve(replaceHostedLeaseIdLocked(location, generation, settled, true))
+        : replaceHostedLeaseId(location, generation, settled),
   };
 }
 
@@ -193,15 +222,24 @@ async function replaceHostedLeaseId(
   generation: string,
   settledId: string,
 ): Promise<string> {
-  return await withCloudConnectionOwner(location, generation, () => {
-    const { record } = readCurrentCloudConnection(location, generation);
-    const currentId = record.hostedLeaseId;
-    if (!currentId) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-    if (currentId !== settledId) return currentId;
-    const hostedLeaseId = randomBytes(16).toString('hex');
-    writeCloudConnection(location, { ...record, hostedLeaseId });
-    return hostedLeaseId;
-  });
+  return await withCloudConnectionOwner(location, generation, () =>
+    replaceHostedLeaseIdLocked(location, generation, settledId, false),
+  );
+}
+
+function replaceHostedLeaseIdLocked(
+  location: ConnectionLocation,
+  generation: string,
+  settledId: string,
+  owner: boolean,
+): string {
+  const { record } = readOwnedGeneration(location, generation, owner);
+  const currentId = record.hostedLeaseId;
+  if (!currentId) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  if (currentId !== settledId) return currentId;
+  const hostedLeaseId = randomBytes(16).toString('hex');
+  writeCloudConnection(location, { ...record, hostedLeaseId });
+  return hostedLeaseId;
 }
 
 export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) {
@@ -221,13 +259,18 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
   )
     throw refuse();
   const location = { stateDir, session };
-  const { record, state, binding } = readCurrentCloudConnection(location, generation);
-  if (!record.hostedLeaseId || !state.leaseBackend || binding.transport !== 'limrun')
+  // The connect owner starts this daemon for the staged generation before it commits.
+  const {
+    record,
+    state: scope,
+    binding,
+  } = readCurrentCloudConnection(location, generation, 'staged');
+  if (!record.hostedLeaseId || !scope.leaseBackend || binding.transport !== 'limrun')
     throw refuse();
   const attachment = resolveCloudAttachment(location, binding);
   if (attachment.kind !== 'limrun') throw refuse();
   const assertCurrent = () => {
-    const current = readCurrentCloudConnection(location, generation).record.hostedLeaseId;
+    const current = readCurrentCloudConnection(location, generation, 'staged').record.hostedLeaseId;
     if (!current) throw refuse();
     return current;
   };
@@ -247,12 +290,12 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
     generation,
     lease: {
       leaseId: record.hostedLeaseId,
-      tenantId: state.tenant,
-      runId: state.runId,
-      backend: state.leaseBackend,
-      leaseProvider: state.leaseProvider,
-      deviceKey: state.deviceKey,
-      clientId: state.clientId,
+      tenantId: scope.tenant,
+      runId: scope.runId,
+      backend: scope.leaseBackend,
+      leaseProvider: scope.leaseProvider,
+      deviceKey: scope.deviceKey,
+      clientId: scope.clientId,
     },
   };
 }
