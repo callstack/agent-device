@@ -38,6 +38,38 @@ test('recreates a removed event log directory on append', async () => {
   assert.equal(JSON.parse(fs.readFileSync(eventLogPath, 'utf8')).kind, 'request.finished');
 });
 
+test('recreates a directory removed during rotation', async () => {
+  const dir = path.join(mkdtempForTestSync('event-rotation-removed-'), 'session');
+  fs.mkdirSync(dir);
+  const eventLogPath = resolveSessionEventLogPath(dir);
+  fs.writeFileSync(eventLogPath, `${JSON.stringify({ version: 1, ts: 'fixed', session: 'default', kind: 'request.started', summary: 'x'.repeat(100) })}\n`);
+  const rename = fs.promises.rename.bind(fs.promises);
+  vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async (source, destination) => {
+    fs.rmSync(dir, { recursive: true });
+    return rename(source, destination);
+  });
+  appendSessionEvent(eventLogPath, 'default', { kind: 'request.finished' }, { AGENT_DEVICE_EVENT_LOG_MAX_BYTES: '200' });
+  await flushSessionEventLogWrites(eventLogPath);
+  assert.equal(JSON.parse(fs.readFileSync(eventLogPath, 'utf8')).kind, 'request.finished');
+});
+
+test('reports a non-directory parent as a mkdir failure', async () => {
+  const root = mkdtempForTestSync('event-parent-file-');
+  const parent = path.join(root, 'file');
+  fs.writeFileSync(parent, 'block');
+  const eventLogPath = resolveSessionEventLogPath(path.join(parent, 'session'));
+  const logPath = path.join(root, 'diagnostics.ndjson');
+  await withDiagnosticsScope({ debug: true, logPath }, async () => {
+    appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, {});
+    await flushSessionEventLogWrites(eventLogPath);
+  });
+  const records = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const failure = records.find((record) => record.phase === 'session_event_log_write_failed');
+  assert.equal(failure?.data.operation, 'mkdir');
+  assert.equal(failure?.data.errno, 'ENOTDIR');
+  assert.equal(fs.readFileSync(parent, 'utf8'), 'block');
+});
+
 test('a partial failed append refuses later appends and cursor reads without changing evidence', async () => {
   const eventLogPath = resolveSessionEventLogPath(
     mkdtempForTestSync('agent-device-event-log-partial-'),

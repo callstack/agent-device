@@ -144,8 +144,34 @@ function queueEventLogWrite(eventLogPath: string, line: string, env: NodeJS.Proc
       try {
         await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
       } catch (error) {
-        reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
-        return;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+          return;
+        }
+        try {
+          await fs.promises.stat(path.dirname(eventLogPath));
+          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+          return;
+        } catch (parentError) {
+          const parentCode = (parentError as NodeJS.ErrnoException).code;
+          if (parentCode !== 'ENOENT' && parentCode !== 'ENOTDIR') {
+            reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+            return;
+          }
+        }
+        try {
+          await fs.promises.mkdir(path.dirname(eventLogPath), { recursive: true });
+        } catch (mkdirError) {
+          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'mkdir', mkdirError);
+          return;
+        }
+        try {
+          await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
+        } catch (retryError) {
+          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', retryError);
+          return;
+        }
       }
       try {
         await fs.promises.appendFile(eventLogPath, line, 'utf8');
