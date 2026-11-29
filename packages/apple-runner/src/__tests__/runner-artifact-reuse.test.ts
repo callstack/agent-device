@@ -11,6 +11,7 @@ import path from 'node:path';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { resolveRunnerCacheMetadataPath } from '../runner-cache.ts';
 import { ensureXctestrunArtifact } from '../runner-artifact.ts';
+import { computeRunnerSourceFingerprint } from '../runner-source.ts';
 import {
   createRunnerPhaseBudget,
   markRunnerXctestrunArtifactBadForRun,
@@ -633,4 +634,40 @@ test('ensureXctestrunArtifact rethrows unexpected cached macOS runner repair err
   await assert.rejects(ensureXctestrunArtifact(macOsDevice, {}), /permission denied/);
   assert.equal(mockRunCmdStreaming.mock.calls.length, 0);
   assert.equal(fs.existsSync(existingXctestrunPath), true);
+});
+
+test('a build refreshes the remembered installed runner fingerprint before it keys the build', async () => {
+  // An installed tree edited in place under one version (a local tarball reinstall, a patch) must
+  // not have its new bytes built and certified under the fingerprint remembered before the edit.
+  const root = path.join(await makeScratchDir(), 'installed');
+  const runnerSource = path.join(
+    root,
+    'dist',
+    'apple',
+    'runner',
+    'AgentDeviceRunner',
+    'AgentDeviceRunnerUITests',
+    'RunnerTests.swift',
+  );
+  await fs.promises.mkdir(path.dirname(runnerSource), { recursive: true });
+  await fs.promises.writeFile(runnerSource, 'final class RunnerTests {}\n');
+  await fs.promises.writeFile(path.join(root, 'package.json'), '{"version":"0.0.0-test"}\n');
+  appleRunnerTestHost.update({ findProjectRoot: () => root });
+  withRunnerDerivedPathEnv(path.join(await makeScratchDir(), 'derived'));
+
+  const before = resolveExpectedRunnerCacheMetadata(macOsDevice, root).runnerSourceFingerprint;
+  await fs.promises.writeFile(runnerSource, 'final class RunnerTests { let patched = true }\n');
+  assert.equal(
+    resolveExpectedRunnerCacheMetadata(macOsDevice, root).runnerSourceFingerprint,
+    before,
+    'reuse checks answer from the remembered fingerprint',
+  );
+
+  // The fixture tree has no buildable project, so the route stops after it keys the build.
+  await ensureXctestrunArtifact(macOsDevice, {}).catch(() => undefined);
+
+  // The route refreshed the fingerprint from the patched bytes, and later reuse reads agree.
+  const after = resolveExpectedRunnerCacheMetadata(macOsDevice, root).runnerSourceFingerprint;
+  assert.notEqual(after, before);
+  assert.equal(after, computeRunnerSourceFingerprint(root));
 });
