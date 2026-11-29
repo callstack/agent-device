@@ -9,7 +9,7 @@ export type CloudAllocationProgress =
 
 /** One progress line on stderr. Stdout keeps the single command result. */
 export function writeConnectProgress(
-  stage: 'checking device' | 'waiting for lease' | 'cleaning up',
+  stage: 'checking device' | 'waiting for lease',
   budget?: ConnectBudget,
 ): void {
   const elapsed = budget ? `, ${Math.floor(budget.elapsedMs() / 1_000)}s elapsed` : '';

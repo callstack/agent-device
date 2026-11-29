@@ -6,11 +6,7 @@ import {
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
-import {
-  forgetCloudConnection,
-  releaseCloudConnection,
-  rollForwardHostedCommit,
-} from '../connection/cloud-connect.ts';
+import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
   leaseReleaseWarning,
@@ -518,8 +514,6 @@ export const disconnectCommand: ClientCommandHandler = async ({
         const state = readRemoteConnectionState(location);
         return await disconnectForget({ client, location, state, host }, flags);
       }
-      // A commit that a crash left unpublished is published, so its session ends with it.
-      rollForwardHostedCommit(location);
       const record = readCloudConnection(location);
       const current = readRemoteConnectionState(location);
       const state =

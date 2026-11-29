@@ -351,7 +351,7 @@ function buildMaterializedLeaseState(
 }
 
 /** The host allocated a `macos-app` lease and ends it itself; a tenant never releases it. */
-export function isHostAllocatedLease(state: Pick<RemoteConnectionState, 'leaseBackend'>): boolean {
+export function isHostAllocatedLease(state: RemoteConnectionState): boolean {
   return state.leaseBackend === 'macos-app';
 }
 
@@ -383,10 +383,7 @@ export async function releaseRemoteConnectionLease(
  */
 export async function releaseProxyFrontConnectionLease(
   client: AgentDeviceClient,
-  state: Pick<
-    RemoteConnectionState,
-    'tenant' | 'runId' | 'leaseId' | 'leaseBackend' | 'leaseProvider' | 'clientId' | 'deviceKey'
-  >,
+  state: RemoteConnectionState,
   attachment: { daemonBaseUrl: string; daemonAuthToken: string },
   timeoutMs?: number,
 ): ReturnType<AgentDeviceClient['leases']['release']> {

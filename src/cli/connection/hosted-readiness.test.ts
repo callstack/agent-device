@@ -109,22 +109,17 @@ function pendingRecord(): CloudConnectionRecord {
   };
 }
 
-function mint(record: CloudConnectionRecord, extra: { leaseId?: string; resumed?: boolean } = {}) {
+function mint(record: CloudConnectionRecord, extra: { leaseId?: string } = {}) {
   const budget = startConnectBudget({ totalMs: 240_000 });
   const ready = mintReadyTarget(record, {
     binding,
     target: { platform: 'ios', id: 'SIM-1' },
     leaseId: extra.leaseId,
     budget,
-    resumed: extra.resumed ?? false,
   });
   budget.dispose();
   return ready;
 }
-
-test('a resumed proof reports no elapsed time', () => {
-  expect(mint(pendingRecord(), { resumed: true }).elapsedMs).toBeNull();
-});
 
 test('a proof is only minted for the generation and session it bound', () => {
   const budget = startConnectBudget({ totalMs: 240_000 });
@@ -137,7 +132,6 @@ test('a proof is only minted for the generation and session it bound', () => {
         binding: other,
         target: { platform: 'ios', id: 'SIM-1' },
         budget,
-        resumed: false,
       }),
     ).toThrow(AppError);
   }
@@ -161,7 +155,6 @@ test('no ready target is minted after the budget ran out', () => {
       binding,
       target: { platform: 'ios', id: 'SIM-1' },
       budget,
-      resumed: false,
     }),
   ).toThrow(
     expect.objectContaining({ details: expect.objectContaining({ reason: 'connect_timeout' }) }),

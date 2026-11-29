@@ -65,24 +65,11 @@ export type CloudConnectionRecord = {
   deadlineAt?: string;
   hostedLeaseId?: string;
   brokerReleased?: true;
-  /** The connect budget class of this generation, kept for a resumed attempt. */
-  budgetMs?: number;
-  /** Wall-clock end of the original connect budget. A restarted connect resumes only before it. */
-  readyBy?: string;
-  /** The candidate connection state and grant of a generation bound but not yet committed. */
-  staged?: { state: RemoteConnectionState };
-  /** The state a committed generation published; a crash before the state file is rolled forward. */
-  published?: RemoteConnectionState;
   /** The device that answered the readiness check. */
   target?: { platform: 'ios' | 'android'; id: string };
   /** The committed readiness observation, kept until the hosted broker answers for good. */
-  receipt?: { elapsedMs: number | null };
+  receipt?: { elapsedMs: number };
 };
-
-export type HostedLeaseScope = Pick<
-  RemoteConnectionState,
-  'tenant' | 'runId' | 'leaseBackend' | 'leaseProvider' | 'clientId' | 'deviceKey' | 'leaseId'
->;
 
 function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -302,36 +289,14 @@ function hasValidCloudRecordFingerprint(record: Record<string, unknown>): boolea
 
 function hasValidReadinessFields(record: Record<string, unknown>): boolean {
   return (
-    (record.budgetMs === undefined || Number.isSafeInteger(record.budgetMs)) &&
-    (record.readyBy === undefined || typeof record.readyBy === 'string') &&
-    (record.staged === undefined || isConnectionStateShape(asCloudRecord(record.staged)?.state)) &&
-    (record.published === undefined || isConnectionStateShape(record.published)) &&
     (record.target === undefined || isProbedTarget(record.target)) &&
     (record.receipt === undefined || isReceipt(record.receipt))
   );
 }
 
-/** The fields a binding reads from a staged or published connection state. */
-function isConnectionStateShape(value: unknown): boolean {
-  const state = asCloudRecord(value);
-  const binding = asCloudRecord(state?.cloudSession);
-  return (
-    typeof state?.session === 'string' &&
-    typeof state.tenant === 'string' &&
-    typeof state.runId === 'string' &&
-    ['id', 'baseUrl', 'vendor', 'deadlineAt', 'generation'].every(
-      (key) => typeof binding?.[key] === 'string',
-    ) &&
-    (binding?.transport === 'agent-device-daemon' || binding?.transport === 'limrun') &&
-    ['leaseBackend', 'leaseProvider', 'clientId', 'deviceKey', 'leaseId'].every(
-      (key) => state[key] === undefined || typeof state[key] === 'string',
-    )
-  );
-}
-
 function isReceipt(value: unknown): boolean {
   const elapsedMs = asCloudRecord(value)?.elapsedMs;
-  return elapsedMs === null || (Number.isSafeInteger(elapsedMs) && (elapsedMs as number) >= 0);
+  return Number.isSafeInteger(elapsedMs) && (elapsedMs as number) >= 0;
 }
 
 function isProbedTarget(value: unknown): boolean {
@@ -437,37 +402,14 @@ function assertCloudConnectionOwner(
 }
 
 /**
- * The generation that the connect owner or its attachment daemon may bind: the committed one, or
- * the pending one whose candidate scope `connect` staged in the private record.
+ * The committed generation that a command may use. `staged` also admits the pending generation
+ * whose candidate state `connect` wrote for its readiness check; only the connect owner and its
+ * attachment daemon pass it. The pending record keeps every other command off that state.
  */
-export function readBindableCloudConnection(
-  location: ConnectionLocation,
-  generation: string,
-): { record: CloudConnectionRecord; scope: HostedLeaseScope; binding: CloudSessionBinding } {
-  const record = readCloudConnection(location);
-  const staged = record?.phase === 'pending' ? record.staged?.state : undefined;
-  if (!record || !staged) {
-    const current = readCurrentCloudConnection(location, generation);
-    return { record: current.record, scope: current.state, binding: current.binding };
-  }
-  const binding = staged.cloudSession;
-  if (
-    !binding ||
-    record.brokerReleased ||
-    record.generation !== generation ||
-    binding.generation !== generation ||
-    binding.id !== record.id
-  ) {
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  }
-  assertCloudConnectionDeadline(location, record, binding.transport);
-  return { record, scope: staged, binding };
-}
-
-/** The committed generation that a command may use. */
 export function readCurrentCloudConnection(
   location: ConnectionLocation,
   generation: string,
+  admit: 'committed' | 'staged' = 'committed',
 ): {
   record: CloudConnectionRecord;
   state: RemoteConnectionState;
@@ -478,7 +420,7 @@ export function readCurrentCloudConnection(
   const binding = state?.cloudSession;
   if (
     !record ||
-    record.phase !== 'committed' ||
+    (record.phase !== 'committed' && (admit !== 'staged' || record.phase !== 'pending')) ||
     record.brokerReleased ||
     record.generation !== generation ||
     state?.session !== location.session ||
@@ -573,13 +515,10 @@ export async function cleanExpiredCloudAttachments(
       } catch {
         return;
       }
-      // A pending generation that bound a lease or daemon ends it before its attachment goes.
-      const staged = current.phase === 'pending' && current.hostedLeaseId !== undefined;
-      if (proxyFront && (current.phase !== 'pending' || staged)) {
-        // The attachment goes either way: a failed release ends by the front's lease TTL.
+      if (proxyFront && current.phase !== 'pending') {
         await releaseExpiredProxyFront(location, proxyFront).catch(() => undefined);
         removeCloudAttachment(location);
-      } else if ((current.phase === 'pending' && !staged) || kind === 'agent-device-daemon') {
+      } else if (current.phase === 'pending' || kind === 'agent-device-daemon') {
         removeCloudAttachment(location);
       } else {
         await retireExpiredDaemon(location, current.generation).then(

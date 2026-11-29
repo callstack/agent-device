@@ -63,6 +63,10 @@ export async function resolveProxyLeaseState(options: {
   flags: CliFlags;
   leaseBackend?: LeaseBackend;
 }): Promise<ResolvedLeaseState> {
+  // A selector for the device the saved lease already names reuses that lease without inventory.
+  if (options.state.leaseId && selectsLeasedDevice(options.state.deviceKey, options.flags)) {
+    return { state: options.state };
+  }
   if (!proxyLeaseAllocatingDaemonCommands.has(resolveDaemonCommandName(options.command))) {
     if (options.state.leaseId && options.state.deviceKey) return { state: options.state };
     throw new AppError(
@@ -87,6 +91,12 @@ export async function resolveProxyLeaseState(options: {
     return { state: options.state, allocateBySpec: true };
   }
   return await resolveProxyLeaseStateLocally(options);
+}
+
+function selectsLeasedDevice(deviceKey: string | undefined, flags: CliFlags): boolean {
+  const leased = parseConnectionDeviceKey(deviceKey);
+  const selected = leased?.identityFlag === 'udid' ? flags.udid : flags.serial;
+  return leased !== undefined && selected === leased.id && !flags.device;
 }
 
 function hasLeaseDeviceSpec(flags: CliFlags): boolean {

@@ -1,12 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import {
-  readRemoteConnectionState,
-  removeRemoteConnectionState,
-} from '@agent-device/remote/remote-connection-state';
+import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import fs from 'node:fs';
 import {
   cloudAttachmentPath,
   readCloudConnection,
+  writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
 import { hostedReadinessReply, runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 import {
@@ -24,7 +22,9 @@ afterEach(() => {
 });
 
 /** A hosted broker with one session per key that records every call and readiness receipt. */
-function stubBroker(options: { session?: typeof hostedDevice; receipt?: () => Response } = {}) {
+function stubBroker(
+  options: { session?: typeof hostedDevice; receipt?: () => Response | Promise<Response> } = {},
+) {
   const session = options.session ?? hostedDevice;
   const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
     if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
@@ -78,7 +78,6 @@ test('connect succeeds only after the device answers, commits its device, and re
     target: { platform: 'ios', id: 'HOSTED-SIM-1' },
   });
   expect(record?.receipt).toBeUndefined();
-  expect(record?.staged).toBeUndefined();
   expect(result.stderr).toMatch(/connect cloud: checking device/);
 });
 
@@ -107,6 +106,14 @@ test('an unreachable receipt endpoint never fails connect, and the committed rec
   expect(command.code, command.stdout).toBeNull();
   await vi.waitFor(() => expect(readCloudConnection(locationOf(env))?.receipt).toBeUndefined());
   expect(broker.receipts().map(({ body }) => body)).toEqual([saved, saved]);
+});
+
+test('a receipt response held open delays neither connect nor disconnect', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker({ receipt: () => new Promise<never>(() => {}) as never });
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
+  expect(broker.methods()).toContain(`DELETE ${sessionPath}`);
 });
 
 test('disconnect sends a committed receipt once before it ends the session, and a 503 never blocks it', async () => {
@@ -215,17 +222,29 @@ test('an identical connect that finds another device fails without touching the 
   expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
 });
 
-test('a commit that a crash left unpublished is rolled forward, so disconnect ends it', async () => {
+test('a connect a crash left uncommitted is ended by the next connect, which starts fresh', async () => {
   const env = cloudEnv();
+  const leftover = '00000000-0000-4000-8000-0000000000aa';
+  writeCloudConnection(locationOf(env), {
+    session: 'cloud-qa',
+    generation: 'crashed-generation',
+    phase: 'pending',
+    origin: 'https://cloud.example',
+    fingerprint: 'f',
+    accountBinding: 'unused',
+    id: leftover,
+  });
   const broker = stubBroker();
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
-  // The record commits first; a crash before the state file leaves only the record.
-  removeRemoteConnectionState(locationOf(env));
-  const disconnected = await runCliCapture(['disconnect', '--json'], { env });
-  expect(disconnected.code, disconnected.stdout).toBeNull();
-  expect(broker.methods().at(-1)).toBe(`DELETE ${sessionPath}`);
-  expect(readCloudConnection(locationOf(env))).toBeNull();
-  expect(readRemoteConnectionState(locationOf(env))).toBeNull();
+  const retried = await runCliCapture(connectArgs, { env });
+  expect(retried.code, retried.stdout).toBeNull();
+  expect(broker.methods().slice(0, 2)).toEqual([
+    `DELETE /v1/sessions/${leftover}`,
+    'POST /v1/sessions',
+  ]);
+  expect(readCloudConnection(locationOf(env))).toMatchObject({
+    phase: 'committed',
+    id: hostedDevice.id,
+  });
 });
 
 test('a direct connection refuses connect cloud before any allocation, even with --force', async () => {
@@ -368,7 +387,7 @@ test('a lease the proxy front refuses fails connect at the lease stage and ends 
   expect(readCloudConnection(locationOf(env))).toBeNull();
 });
 
-test('Ctrl-C during an allocation in flight exits 130, releases by the original id, and keeps what an unconfirmed release needs', async () => {
+test('Ctrl-C during an allocation in flight exits 130, settles the lease and session independently, and the next connect starts fresh', async () => {
   const env = cloudEnv();
   const fetchMock = proxyFrontBroker();
   const front = withLeaseAllocation();
@@ -396,12 +415,17 @@ test('Ctrl-C during an allocation in flight exits 130, releases by the original 
   expect(releases).toEqual([proposed]);
   // This front scopes a release by the device key of a grant the client never saw, so the release
   // is unconfirmed: the key, the lease scope and the attachment stay for disconnect.
+  // The broker session ends regardless of the lease outcome.
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
   expect(JSON.parse(result.stdout).error.details.cleanup).toBe('unconfirmed');
   expect(readCloudConnection(locationOf(env))).toMatchObject({
     phase: 'closing',
     hostedLeaseId: proposed,
-    staged: { state: expect.objectContaining({ tenant: 'cloud' }) },
   });
   expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(true);
-  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST']);
+
+  // The next connect makes one more best-effort attempt, forgets the attempt, and starts fresh.
+  const retried = await runCliCapture(connectArgs, { env, sendToDaemon: front });
+  expect(retried.code, retried.stdout).toBeNull();
+  expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
 });

@@ -19,11 +19,9 @@ import {
   cloudAttachmentPath,
   readCloudCredentialJson,
   cloudConnectionUnavailable,
-  readBindableCloudConnection,
   readCurrentCloudConnection,
   writeCloudConnection,
   type CloudConnectionRecord,
-  type HostedLeaseScope,
   withCloudConnectionOwner,
   type ConnectionLocation,
 } from './cloud-connection-record.ts';
@@ -44,18 +42,6 @@ export function writeCloudAttachment(
     flag: 'wx',
     mode: 0o600,
   });
-}
-
-/** The saved attachment, or undefined when it is missing or unreadable. */
-export function readSavedCloudAttachment(
-  location: ConnectionLocation,
-): CloudAttachment | undefined {
-  try {
-    if (!admitCloudCredentialDirectory(location)) return undefined;
-    return parseCloudAttachment(readCloudCredentialJson(cloudAttachmentPath(location)));
-  } catch {
-    return undefined;
-  }
 }
 
 function resolveCloudAttachment(
@@ -121,9 +107,7 @@ export async function bindOwnedCloudAttachment(options: CloudAttachmentOptions) 
 export type BoundCloudAttachment = ReturnType<typeof bindAttachmentFlags>;
 
 function readOwnedGeneration(location: ConnectionLocation, generation: string, owner: boolean) {
-  if (owner) return readBindableCloudConnection(location, generation);
-  const { record, state, binding } = readCurrentCloudConnection(location, generation);
-  return { record, scope: state as HostedLeaseScope, binding };
+  return readCurrentCloudConnection(location, generation, owner ? 'staged' : 'committed');
 }
 
 function bindAttachmentFlags(
@@ -145,7 +129,7 @@ function bindAttachmentFlags(
   delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
   delete env.AGENT_DEVICE_DAEMON_TRANSPORT;
   delete env.AGENT_DEVICE_DAEMON_SERVER_MODE;
-  const { record, scope } = readOwnedGeneration(location, session.generation, owner);
+  const { record, state: scope } = readOwnedGeneration(location, session.generation, owner);
   const proxyFront =
     attachment.kind === 'agent-device-daemon' && attachment.leasing === 'proxy-front';
   // A proxy front committed before connect named its lease keeps the lease the front issued.
@@ -276,13 +260,17 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
     throw refuse();
   const location = { stateDir, session };
   // The connect owner starts this daemon for the staged generation before it commits.
-  const { record, scope, binding } = readBindableCloudConnection(location, generation);
+  const {
+    record,
+    state: scope,
+    binding,
+  } = readCurrentCloudConnection(location, generation, 'staged');
   if (!record.hostedLeaseId || !scope.leaseBackend || binding.transport !== 'limrun')
     throw refuse();
   const attachment = resolveCloudAttachment(location, binding);
   if (attachment.kind !== 'limrun') throw refuse();
   const assertCurrent = () => {
-    const current = readBindableCloudConnection(location, generation).record.hostedLeaseId;
+    const current = readCurrentCloudConnection(location, generation, 'staged').record.hostedLeaseId;
     if (!current) throw refuse();
     return current;
   };

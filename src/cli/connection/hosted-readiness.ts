@@ -141,13 +141,9 @@ export class ReadyTarget {
   readonly transport: CloudSessionBinding['transport'];
   readonly target: ProbedTarget;
   readonly leaseId: string | undefined;
-  /** Null when a restarted process lost the original monotonic start. */
-  readonly elapsedMs: number | null;
+  readonly elapsedMs: number;
 
-  constructor(
-    token: typeof MINT,
-    proof: Omit<ReadyTarget, 'elapsedMs'> & { elapsedMs: number | null },
-  ) {
+  constructor(token: typeof MINT, proof: Omit<ReadyTarget, never>) {
     if (token !== MINT) throw connectionChanged();
     this.generation = proof.generation;
     this.sessionId = proof.sessionId;
@@ -171,7 +167,6 @@ export function mintReadyTarget(
     target: ProbedTarget;
     leaseId?: string;
     budget: ConnectBudget;
-    resumed: boolean;
   },
 ): ReadyTarget {
   const { binding, budget } = observed;
@@ -190,7 +185,7 @@ export function mintReadyTarget(
     transport: binding.transport,
     target: observed.target,
     leaseId: observed.leaseId,
-    elapsedMs: observed.resumed ? null : budget.elapsedMs(),
+    elapsedMs: budget.elapsedMs(),
   });
 }
 
