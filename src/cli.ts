@@ -246,11 +246,30 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
               }),
             });
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
-              clientFor: (config, clientHost) =>
-                createAgentDeviceClient(config, {
+              clientFor: (config, clientHost, attachment) => {
+                const raw = resolveRunTransport(deps, clientHost);
+                // A hosted attachment's replies must not echo its credential, as for commands.
+                const guarded = attachment
+                  ? import('./cli/connection/cloud-attachment.ts').then((module) =>
+                      module.protectConnectionTransport(
+                        {
+                          command: ctx.command,
+                          effectiveFlags: { daemonAuthToken: attachment.token },
+                          cloudSession: attachment.cloudSession,
+                          cloudAttachmentToken: attachment.token,
+                          daemonPaths: ctx.daemonPaths,
+                        },
+                        raw,
+                      ),
+                    )
+                  : Promise.resolve(raw);
+                return createAgentDeviceClient(config, {
                   host: clientHost,
-                  transport: createClientDaemonTransport(resolveRunTransport(deps, clientHost)),
-                }),
+                  transport: createClientDaemonTransport(async (request, options) =>
+                    (await guarded)(request, options),
+                  ),
+                });
+              },
             });
           },
         });

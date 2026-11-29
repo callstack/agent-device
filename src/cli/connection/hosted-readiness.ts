@@ -75,6 +75,7 @@ export function startConnectBudget(options: {
 
   const stopError: ConnectBudget['stopError'] = (stage, cause) => {
     if (!controller.signal.aborted && startedAt + totalMs - now() > 0) return undefined;
+    stop({ kind: 'deadline' });
     const reason = controller.signal.reason as BudgetStop | undefined;
     const cancelled = reason?.kind === 'cancel';
     const elapsedMs = Math.round(now() - startedAt);

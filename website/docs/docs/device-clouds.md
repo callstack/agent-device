@@ -26,7 +26,7 @@ Use a device cloud or farm when an agent needs to drive a hosted mobile device w
 
 ## Shared workflow
 
-Every provider runs through the local `agent-device` daemon. `connect` checks your credentials and configuration, then saves non-secret connection state; it does not allocate a device. BrowserStack, AWS Device Farm, and TestMu AI allocate a hosted session on `open`. Limrun allocates an instance on the first device command, such as `install` or `open`. Revyl allocates a device on the first device command, usually `open`.
+Every provider on this page runs through the local `agent-device` daemon. `connect` checks your credentials and configuration, then saves non-secret connection state; it does not allocate a device. BrowserStack, AWS Device Farm, and TestMu AI allocate a hosted session on `open`. Limrun allocates an instance on the first device command, such as `install` or `open`. Revyl allocates a device on the first device command, usually `open`.
 
 A hosted session from `agent-device connect cloud` works differently: the hosted broker allocates the device during `connect`, and `connect` succeeds only after the device answers a readiness check. The next command uses that device without another wait. See [Rent a cloud device](/docs/commands#rent-a-cloud-device) for the budget, progress, and failure reasons.
 

@@ -142,7 +142,7 @@ type ProbeVerdict = 'retry' | AppError;
 
 function classifyProbeFailure(error: unknown): ProbeVerdict {
   if (error instanceof NotReady) return 'retry';
-  if (!(error instanceof AppError)) return 'retry';
+  if (!(error instanceof AppError)) throw error;
   const reason = error.details?.reason;
   if (reason === HOSTED_READINESS_REASONS.probeInvalidReply.reason) return error;
   if (reason === HOSTED_READINESS_REASONS.targetMismatch.reason) return error;

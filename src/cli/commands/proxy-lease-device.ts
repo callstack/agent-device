@@ -96,7 +96,9 @@ export async function resolveProxyLeaseState(options: {
 function selectsLeasedDevice(deviceKey: string | undefined, flags: CliFlags): boolean {
   const leased = parseConnectionDeviceKey(deviceKey);
   const selected = leased?.identityFlag === 'udid' ? flags.udid : flags.serial;
-  return leased !== undefined && selected === leased.id && !flags.device;
+  return (
+    leased !== undefined && selected === leased.id && !flags.device && !hasLeaseDeviceSpec(flags)
+  );
 }
 
 function hasLeaseDeviceSpec(flags: CliFlags): boolean {

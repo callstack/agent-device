@@ -79,8 +79,8 @@ function hostedLeaseReply(req: CapturedDaemonRequest, platform: 'ios' | 'android
         leaseProvider: meta.leaseProvider,
         clientId: meta.clientId,
         deviceKey: meta.deviceKey,
-        created: req.command === 'lease_allocate',
       },
+      reused: req.command !== 'lease_allocate',
     },
   };
 }

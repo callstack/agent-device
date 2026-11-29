@@ -473,6 +473,7 @@ function boundClient(
       ...buildRemoteConnectionRequestMetadata(state),
     },
     bound.host,
+    state.cloudSession ? { token: bound.token, cloudSession: state.cloudSession } : undefined,
   );
 }
 

@@ -222,7 +222,7 @@ test('a typed transient transport failure is retried, a failure with the same te
   budget.dispose();
 });
 
-test('a guest that never answers ends at the deadline as connect_timeout', async () => {
+test('a device that never boots ends at the deadline as connect_timeout', async () => {
   useFakeClock();
   const { client } = fakeClient({ devices: [[]] });
   const budget = startConnectBudget({ totalMs: 10_000 });
