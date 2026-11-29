@@ -14,7 +14,6 @@ const WAIVED_TOPICS: Record<string, string> = {
     'Derived command/configuration reference, not a planning loop; catalog completeness is structurally tested.',
   macos: 'macOS surface guidance is thin and stable; no observed planning regressions yet.',
   maestro: 'Compatibility reference, not a planning loop; conformance is oracle-tested instead.',
-  'physical-device': 'Needs device-specific setup guidance; no portable planning task defined yet.',
   'react-devtools':
     'Profiling-window guidance; add cases when render-diagnosis planning regresses.',
 };
