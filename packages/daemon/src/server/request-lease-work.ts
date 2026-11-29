@@ -1,3 +1,4 @@
+import { isBoundedCompositeRequest, resolveLeaseScope } from '../core/lease-context.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import {
@@ -17,6 +18,19 @@ export function inactiveLease(dispatched: 'no' | 'unknown' = 'no'): AppError {
     reason: LEASE_REASONS.notFound.reason,
     dispatched,
   });
+}
+
+export function refusesExpirySettlement(
+  req: DaemonRequest,
+  leaseId: string,
+  settling: boolean,
+): boolean {
+  return (
+    req.command === 'batch' ||
+    req.command === 'replay' ||
+    isBoundedCompositeRequest(req) ||
+    (!settling && req.command !== 'close' && resolveLeaseScope(req).leaseId === leaseId)
+  );
 }
 
 export async function waitForLeaseSettlement(params: {
