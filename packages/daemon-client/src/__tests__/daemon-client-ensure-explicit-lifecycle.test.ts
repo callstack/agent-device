@@ -6,7 +6,6 @@ import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_TEARDOWN_GRACE_MS } from '@agent-device/daemon-contracts/daemon-process';
 import { DAEMON_QUIESCE_COMMAND } from '@agent-device/daemon-contracts/daemon-resolution';
-import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import { isProcessAlive } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import {
@@ -38,23 +37,6 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
   sleep: vi.fn(async () => {}),
 }));
-// Reading the registration judges its lock owner, and one judgement runs one process-table snapshot.
-// A contention budget judges a registration these cases keep alive and unchanged, so its inspection is
-// read once from the real host and replayed for the rest of the loop. The seam answers only that one
-// lock path, and `afterEach` clears it.
-let recordedRegistrationLock:
-  | { readonly lockPath: string; readonly inspection: ProcessLockInspection }
-  | undefined;
-vi.mock('@agent-device/host-kit/file', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@agent-device/host-kit/file')>();
-  return {
-    ...actual,
-    inspectProcessLock: (lockPath: string) =>
-      recordedRegistrationLock?.lockPath === lockPath
-        ? recordedRegistrationLock.inspection
-        : actual.inspectProcessLock(lockPath),
-  };
-});
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
@@ -143,30 +125,12 @@ afterEach(async () => {
     spawn.mockReset();
     vi.mocked(sleep).mockReset();
     vi.mocked(sleep).mockImplementation(async () => {});
-    recordedRegistrationLock = undefined;
     await finishRegisteredDaemonFixtures();
   });
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1)
     throw new AggregateError(failures, 'teardown reported more than one problem');
 });
-
-/**
- * Leaves the lock inspection of this registration at what the host really says right now. A daemon
- * that keeps changing under `ensureDaemon` is judged once per attempt and one judgement runs one
- * process-table snapshot, so the whole budget is snapshots of a registration these cases keep alive
- * and unchanged. The first snapshot is the host's own answer, taken here.
- */
-function registrationLockStaysAsRecorded(
-  paths: ReturnType<typeof stateDirAndPaths>['paths'],
-): void {
-  const inspection = inspectProcessLock(paths.lockPath);
-  if (inspection.state !== 'held')
-    assert.fail(
-      `the registered daemon must hold its own registration lock, saw "${inspection.state}"`,
-    );
-  recordedRegistrationLock = { lockPath: paths.lockPath, inspection };
-}
 
 /**
  * The budget clock, moved by this file: every wait advances it by `stepMs` while the loop keeps asking
@@ -736,7 +700,6 @@ test('ensureDaemon reports contention when the daemon keeps changing under it', 
     version: '0.0.0-stale',
     capabilities: ['quiesce'],
   });
-  registrationLockStaysAsRecorded(paths);
   const clock = judgeAgainBudgetOnMovedClock(15_000);
 
   try {
@@ -889,7 +852,6 @@ test('a quiesce the daemon never hears is judged again, not reported as a transp
     version: '0.0.0-stale',
     capabilities: ['quiesce'],
   });
-  registrationLockStaysAsRecorded(paths);
   const clock = judgeAgainBudgetOnMovedClock(15_000);
 
   const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));

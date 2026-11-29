@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { AppError } from '@agent-device/kernel/errors';
 import path from 'node:path';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
@@ -12,6 +12,18 @@ import {
   type DaemonInfo,
 } from '../daemon-client-metadata.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+
+const processTools = vi.hoisted(() => [] as string[]);
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    spawnSync: ((command: string, ...rest: never[]) => {
+      processTools.push(command);
+      return (actual.spawnSync as (...args: unknown[]) => unknown)(command, ...rest);
+    }) as typeof actual.spawnSync,
+  };
+});
 
 // The reuse decision is only as good as the identity that survives the round trip
 // through `daemon.json`: a client cannot compare what the file lost (#2458).
@@ -132,4 +144,21 @@ test('present invalid or unreadable metadata never admits a new daemon', async (
     (error: unknown) =>
       error instanceof AppError && error.details?.reason === 'daemon-record-unreadable',
   );
+});
+
+test('reading the registered daemon runs no process tool', async () => {
+  // Every client request reads the registration, and its lock owner is compared with the record
+  // only, so a process-table read here would cost each request a blocking `ps` run for nothing.
+  const [stateDir] = scratchStateDir();
+  const paths = resolveDaemonPaths(stateDir);
+  const registration = await tryAcquireDaemonRegistration(paths);
+  if (registration.status !== 'acquired') throw new Error('registration refused');
+  registration.owner.publish({ httpPort: 41_234, token: 'local-secret', version: '0.0.0-test' });
+  try {
+    processTools.length = 0;
+    assert.equal((await readRegisteredDaemon(paths, { required: true })).token, 'local-secret');
+    assert.deepEqual(processTools, []);
+  } finally {
+    await registration.owner.finish();
+  }
 });
