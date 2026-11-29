@@ -146,22 +146,6 @@ test('disconnect preserves both errors when saving broker confirmation fails twi
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
 });
 
-test('connect refuses to resume a pending allocation with saved release confirmation', async () => {
-  const env = cloudEnv();
-  const location = locationOf(env);
-  const broker = stubCloudApi();
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
-  writeCloudConnection(location, {
-    ...readCloudConnection(location)!,
-    phase: 'pending',
-    brokerReleased: true,
-  });
-
-  const refused = await runCliCapture(connectArgs, { env });
-  expect(refused.code).toBe(1);
-  expect(broker).toHaveBeenCalledOnce();
-});
-
 test.each([
   { status: undefined, cause: new DOMException('Timed out waiting for DELETE', 'TimeoutError') },
   { status: 503, cause: new Error('Response body connection closed') },

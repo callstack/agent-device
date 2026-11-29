@@ -135,6 +135,7 @@ export function renderConnectSuccess(options: {
   previousLeaseNotice?: PreviousLeaseReleaseNotice;
   env: NodeJS.ProcessEnv;
   fallbackFrom?: string[];
+  hostedReadiness?: HostedReadinessResult;
 }): string {
   const { state, readiness, runtimePreparation, previousLeaseNotice, env } = options;
   if (!readiness) {
@@ -161,7 +162,11 @@ export function renderConnectSuccess(options: {
   }
   if (readiness.device) lines.push(renderDevice(readiness.device));
   if (readiness.app) lines.push(renderApp(state, readiness.app, env));
-  lines.push(readiness.preparationMessage);
+  lines.push(
+    options.hostedReadiness
+      ? renderHostedReadiness(options.hostedReadiness)
+      : readiness.preparationMessage,
+  );
   lines.push('Next:');
   lines.push(...readiness.nextSteps.map((step) => `  ${step}`));
   lines.push(...(readiness.notes ?? []));
@@ -175,6 +180,14 @@ function renderVendorFallback(vendor: string, unavailable: string[]): string {
   return `Using ${vendor}. ${unavailable.join(', ')} ${verb} unavailable.`;
 }
 
+/** A hosted connection answered a fresh OS read on its device; elapsed is null after a restart. */
+export type HostedReadinessResult = { elapsedMs: number | null };
+
+function renderHostedReadiness({ elapsedMs }: HostedReadinessResult): string {
+  const elapsed = elapsedMs === null ? '' : ` in ${(elapsedMs / 1_000).toFixed(1)}s`;
+  return `The hosted device is ready: it answered a fresh OS read${elapsed}. The next command uses it directly.`;
+}
+
 export function serializeConnectionState(options: {
   state: RemoteConnectionState;
   runtimePreparation?: RuntimePreparationNotice;
@@ -182,6 +195,7 @@ export function serializeConnectionState(options: {
   previousLeaseNotice?: PreviousLeaseReleaseNotice;
   env: NodeJS.ProcessEnv;
   fallbackFrom?: string[];
+  hostedReadiness?: HostedReadinessResult;
 }): Record<string, unknown> {
   const { state, runtimePreparation, readiness, previousLeaseNotice, env } = options;
   const leasePreparation = buildLeasePreparationNotice(state, readiness, env);
@@ -207,6 +221,9 @@ export function serializeConnectionState(options: {
           deadlineAt: state.cloudSession.deadlineAt,
           viewerAvailable: state.cloudSession.viewerAvailable === true,
           ...(options.fallbackFrom?.length ? { fallbackFrom: options.fallbackFrom } : {}),
+          ...(options.hostedReadiness
+            ? { ready: true, readyElapsedMs: options.hostedReadiness.elapsedMs }
+            : {}),
         }
       : {}),
     ...buildReadinessFields(readiness, leasePreparation),

@@ -47,6 +47,8 @@ export const CLOUD_CONNECTION_REASONS = {
   rollbackFailed: { reason: 'cloud_connect_rollback_failed' },
   // The cloud returned a different session ID for the same request.
   idChanged: { reason: 'cloud_session_id_changed' },
+  // A direct and a hosted connection cannot replace each other under one session name.
+  kindConflict: { reason: 'connection_kind_conflict', commands: ['connect'] },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
 export type ConnectionLocation = { stateDir: string; session: string };
@@ -63,6 +65,10 @@ export type CloudConnectionRecord = {
   deadlineAt?: string;
   hostedLeaseId?: string;
   brokerReleased?: true;
+  /** The device that answered the readiness check. */
+  target?: { platform: 'ios' | 'android'; id: string };
+  /** The committed readiness observation, kept until the hosted broker answers for good. */
+  receipt?: { elapsedMs: number };
 };
 
 function hash(value: string): string {
@@ -73,18 +79,24 @@ export function cloudConnectionDir({ stateDir, session }: ConnectionLocation): s
   return path.join(stateDir, 'cloud-connections', hash(session));
 }
 
+const CONNECTION_LOCK_TIMEOUT_MS = 180_000;
+
 export async function withConnectionLock<T>(
   stateDir: string,
   session: string,
   task: () => Promise<T>,
   onContention?: () => void,
+  wait?: { timeoutMs: number; signal: AbortSignal; mapError: (error: unknown) => unknown },
 ): Promise<T> {
   return await withProcessLock({
     acquire: () =>
       acquireProcessLock({
         ...connectionLockOptions({ stateDir, session }),
-        timeoutMs: 180_000,
+        timeoutMs: Math.min(CONNECTION_LOCK_TIMEOUT_MS, wait?.timeoutMs ?? Infinity),
+        signal: wait?.signal,
         onContention,
+      }).catch((error: unknown) => {
+        throw wait ? wait.mapError(error) : error;
       }),
     task,
   });
@@ -238,6 +250,7 @@ function isCloudConnectionRecord(
     (record.deadlineAt === undefined || typeof record.deadlineAt === 'string') &&
     (record.hostedLeaseId === undefined || typeof record.hostedLeaseId === 'string') &&
     (record.brokerReleased === undefined || record.brokerReleased === true) &&
+    hasValidReadinessFields(record) &&
     hasValidStoredAccepts(record.accepts) &&
     (record.phase === 'pending' || record.phase === 'committed' || record.phase === 'closing')
   );
@@ -271,6 +284,25 @@ function hasValidCloudRecordFingerprint(record: Record<string, unknown>): boolea
       record.phase === 'closing' &&
       record.brokerReleased === true &&
       typeof record.id === 'string')
+  );
+}
+
+function hasValidReadinessFields(record: Record<string, unknown>): boolean {
+  return (
+    (record.target === undefined || isProbedTarget(record.target)) &&
+    (record.receipt === undefined || isReceipt(record.receipt))
+  );
+}
+
+function isReceipt(value: unknown): boolean {
+  const elapsedMs = asCloudRecord(value)?.elapsedMs;
+  return Number.isSafeInteger(elapsedMs) && (elapsedMs as number) >= 0;
+}
+
+function isProbedTarget(value: unknown): boolean {
+  const target = asCloudRecord(value);
+  return (
+    (target?.platform === 'ios' || target?.platform === 'android') && typeof target.id === 'string'
   );
 }
 
@@ -326,13 +358,17 @@ export function prepareReleasedCloudConnection(
   };
 }
 
+export function cloudRequestFingerprint(request: CloudSessionRequest): string {
+  return hash(JSON.stringify(request));
+}
+
 export function prepareCloudConnection(
   session: string,
   request: CloudSessionRequest,
   origin: string,
   pending: CloudConnectionRecord | null,
 ): CloudConnectionRecord {
-  const fingerprint = hash(JSON.stringify(request));
+  const fingerprint = cloudRequestFingerprint(request);
   if (pending) {
     if (
       pending.phase !== 'pending' ||
@@ -365,9 +401,15 @@ function assertCloudConnectionOwner(
   readCurrentCloudConnection(location, generation);
 }
 
+/**
+ * The committed generation that a command may use. `staged` also admits the pending generation
+ * whose candidate state `connect` wrote for its readiness check; only the connect owner and its
+ * attachment daemon pass it. The pending record keeps every other command off that state.
+ */
 export function readCurrentCloudConnection(
   location: ConnectionLocation,
   generation: string,
+  admit: 'committed' | 'staged' = 'committed',
 ): {
   record: CloudConnectionRecord;
   state: RemoteConnectionState;
@@ -378,7 +420,7 @@ export function readCurrentCloudConnection(
   const binding = state?.cloudSession;
   if (
     !record ||
-    record.phase !== 'committed' ||
+    (record.phase !== 'committed' && (admit !== 'staged' || record.phase !== 'pending')) ||
     record.brokerReleased ||
     record.generation !== generation ||
     state?.session !== location.session ||
@@ -474,7 +516,6 @@ export async function cleanExpiredCloudAttachments(
         return;
       }
       if (proxyFront && current.phase !== 'pending') {
-        // The attachment goes either way: a failed release ends by the front's lease TTL.
         await releaseExpiredProxyFront(location, proxyFront).catch(() => undefined);
         removeCloudAttachment(location);
       } else if (current.phase === 'pending' || kind === 'agent-device-daemon') {
@@ -580,6 +621,8 @@ function cloudConnectionRecoveryHint(
       return `Sign back in to the owning hosted account or use the original API key. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
+    case CLOUD_CONNECTION_REASONS.kindConflict.reason:
+      return 'Run agent-device disconnect --session <name> first, then connect again. --force does not switch between a direct and a hosted connection.';
     default:
       return 'Run agent-device disconnect in this session to recover it, then reconnect.';
   }
