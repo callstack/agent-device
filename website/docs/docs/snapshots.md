@@ -408,6 +408,8 @@ was not evaluated. On native XCTest captures, an `Other` node identified as
 `Keyboard` node. App controls in the assistant remain part of settle observations.
 Android helper captures also mark each node of the input method window with `inputMethodWindow: true`.
 The text snapshot folds only those nodes, so app controls the keyboard hosts stay listed.
+Those nodes also report `keyboardOwned: true`, for any keyboard app.
+So `audit snapshot` treats them as system controls, and the tap guard treats a tap on them as a keyboard tap.
 
 The Android keyboard band is the input method window's bounds, the box around the area it takes
 touches in. On Android 13 (API 33) and later the helper also checks that this area is one rectangle.
