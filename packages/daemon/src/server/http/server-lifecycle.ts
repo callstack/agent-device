@@ -1,29 +1,14 @@
 import {
-  resolveDaemonCodeOrigin,
-  resolveDaemonCodeSignature,
-  type DaemonCodeOrigin,
-} from '@agent-device/host-kit/code-signature';
+  resolveDaemonCodeIdentity,
+  type DaemonCodeIdentity,
+} from '@agent-device/host-kit/code-identity';
 import { findProjectRoot } from '@agent-device/host-kit/version';
 
 export { readVersion } from '@agent-device/host-kit/version';
 
-export type DaemonCodeIdentity = { origin: DaemonCodeOrigin; codeSignature?: string };
-
-/**
- * What a daemon publishes about the code it is running. Only a checkout is signed: clients compare
- * installed trees by origin and version alone. The cache loads on demand, which keeps it out of the
- * startup closure of an installed daemon.
- */
+/** What a daemon publishes about the code it is running: the entry its own process loaded. */
 export async function resolveRunningDaemonCodeIdentity(): Promise<DaemonCodeIdentity> {
-  const root = findProjectRoot();
-  const origin = resolveDaemonCodeOrigin(root);
-  if (origin === 'installed') return { origin };
-  const { resolveCachedDaemonCodeSignature } =
-    await import('@agent-device/host-kit/code-signature-cache');
-  return {
-    origin,
-    codeSignature: resolveDaemonCodeSignature(root, resolveCachedDaemonCodeSignature),
-  };
+  return await resolveDaemonCodeIdentity({ entry: process.argv[1], root: findProjectRoot() });
 }
 
 /** Reads a decimal integer env value; unset, empty, and any other spelling read as unset. */

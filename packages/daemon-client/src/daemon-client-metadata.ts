@@ -1,7 +1,7 @@
 import { readProcessLock } from '@agent-device/host-kit/file';
 import { isProcessPid } from '@agent-device/host-kit/process';
 import type { LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
   admitDaemonStateRoot,
   readDaemonCapabilities,

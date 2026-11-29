@@ -14,7 +14,10 @@ vi.mock('@agent-device/host-kit/version', async (importOriginal) => {
   return { ...actual, findProjectRoot: () => runningTree.root ?? actual.findProjectRoot() };
 });
 
-/** A two-module daemon tree: `src/` is what makes it a checkout, `dist/` alone is installed. */
+/**
+ * A two-module daemon tree. `package.json` beside `src/daemon.ts` is what marks a checkout;
+ * `dist/` alone is installed.
+ */
 function runFromTree(sourceDir: 'src' | 'dist') {
   const root = fs.realpathSync.native(mkdtempForTestSync('agent-device-daemon-identity-tree-'));
   const extension = sourceDir === 'src' ? 'ts' : 'js';

@@ -74,6 +74,7 @@ import {
   type RuntimeStateHandle,
 } from '@agent-device/host-kit/runtime-slots';
 import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
+import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   readCurrentOwnerIdentity,
@@ -86,7 +87,6 @@ import {
   parseIntegerEnv,
   readVersion,
   resolveRunningDaemonCodeIdentity,
-  type DaemonCodeIdentity,
 } from './server-lifecycle.ts';
 import {
   tryAcquireDaemonRegistration,

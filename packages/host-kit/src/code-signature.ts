@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { findProjectRoot, isSourceCheckoutProjectRoot } from './version.ts';
+import { findProjectRoot } from './version.ts';
 
 // Any quoted, relative-path-shaped string literal is treated as a module
 // specifier, rather than matching the `import`/`export`/`from` grammar
@@ -55,43 +55,16 @@ export type DaemonCodeGraphWalk = {
   readonly absentPaths: readonly string[];
 };
 
-/**
- * The signature of the entry this process runs, as `sign` reads it: the walk, or the
- * cache's replay of it (`code-signature-cache.ts`, which imports this module and so is
- * passed in). A process without an entry is `'unknown'`.
- */
-export function resolveDaemonCodeSignature(
-  root: string,
-  sign: (entryPath: string, root: string) => string = computeDaemonCodeSignature,
-): string {
-  const entryPath = process.argv[1];
-  if (!entryPath) return 'unknown';
-  return sign(entryPath, root);
-}
-
-/**
- * Which tree a daemon's code came from, and so what could have changed it since the
- * version it reports.
- *
- * A signature only means something against a tree that can be re-read, so this answers
- * first: two installed trees of one version hold the same artifact and have nothing to
- * compare (#2458), while a checkout's code moves under a version that does not move
- * with it. A running daemon publishes its own answer, and signs only a checkout
- * (`packages/daemon/src/server/http/server-lifecycle.ts`), because the question is about the code that
- * is RUNNING, not only about the client asking it.
- */
-export type DaemonCodeOrigin = 'installed' | 'checkout';
-
-export function resolveDaemonCodeOrigin(root: string = findProjectRoot()): DaemonCodeOrigin {
-  return isSourceCheckoutProjectRoot(root) ? 'checkout' : 'installed';
-}
-
+/** `onWalk` receives the walk the signature is formatted from. */
 export function computeDaemonCodeSignature(
   entryPath: string,
   root: string = findProjectRoot(),
+  onWalk?: (walk: DaemonCodeGraphWalk) => void,
 ): string {
   try {
-    return formatDaemonCodeSignature(walkDaemonCodeGraph(entryPath, root).files);
+    const walk = walkDaemonCodeGraph(entryPath, root);
+    onWalk?.(walk);
+    return formatDaemonCodeSignature(walk.files);
   } catch {
     return 'unknown';
   }

@@ -36,7 +36,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import { withDaemonDiagnosticsScope } from './daemon-diagnostics-scope.ts';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
   admitDaemonStateRoot,
   resolveDaemonPaths,
