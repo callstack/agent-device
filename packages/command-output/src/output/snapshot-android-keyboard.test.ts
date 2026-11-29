@@ -27,6 +27,7 @@ const NODES: SnapshotNode[] = [
     identifier: 'com.google.android.inputmethod.latin:id/key_pos_0_0',
     bundleId: 'com.google.android.inputmethod.latin',
     keyboardOwned: true,
+    inputMethodWindow: true,
     rect: { x: 0, y: 1600, width: 108, height: 150 },
     hittable: true,
     depth: 0,
@@ -39,6 +40,7 @@ const NODES: SnapshotNode[] = [
     label: '1',
     bundleId: 'com.google.android.inputmethod.latin',
     keyboardOwned: true,
+    inputMethodWindow: true,
     rect: { x: 60, y: 1610, width: 30, height: 40 },
     depth: 1,
     ref: 'e3',
@@ -50,6 +52,7 @@ const NODES: SnapshotNode[] = [
     identifier: 'com.google.android.inputmethod.latin:id/key_pos_ime_action',
     bundleId: 'com.google.android.inputmethod.latin',
     keyboardOwned: true,
+    inputMethodWindow: true,
     rect: { x: 900, y: 2150, width: 180, height: 150 },
     hittable: true,
     depth: 0,
@@ -62,6 +65,7 @@ const NODES: SnapshotNode[] = [
     identifier: 'android:id/input_method_nav_back',
     bundleId: 'com.google.android.inputmethod.latin',
     keyboardOwned: true,
+    inputMethodWindow: true,
     rect: { x: 0, y: 2300, width: 100, height: 100 },
     hittable: true,
     depth: 0,
@@ -147,9 +151,8 @@ test('snapshot --json omits both keyboard route facts the text collapse reads', 
   assert.match(output.text ?? '', /Collapsed 4 Android keyboard nodes/);
 });
 
-test('formatSnapshotText keeps a keyboard-owned node that carries no Android package', () => {
-  // An Apple provider marks an app control hosted on the keyboard as keyboard-owned; it sets no
-  // node package, so the Android collapse must not take it.
+test('formatSnapshotText keeps a keyboard-owned node outside the input method window', () => {
+  // keyboardOwned also marks app controls the keyboard hosts; only inputMethodWindow nodes fold.
   const hostedControl: SnapshotNode = {
     index: 0,
     type: 'XCUIElementTypeButton',

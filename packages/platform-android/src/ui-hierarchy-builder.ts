@@ -513,7 +513,9 @@ function createAndroidRawSnapshotNode(
     ...androidScrollActionHints(node, state.hidden),
     ...(systemChrome ? { systemChrome: true } : {}),
     ...(systemBar ? { systemBar } : {}),
-    ...(state.inputMethodWindowNodes.has(node) ? { keyboardOwned: true } : {}),
+    ...(state.inputMethodWindowNodes.has(node)
+      ? { keyboardOwned: true, inputMethodWindow: true as const }
+      : {}),
   };
 }
 

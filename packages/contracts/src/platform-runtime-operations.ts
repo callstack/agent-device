@@ -112,9 +112,9 @@ export const bootTargetHeadlessUse = defineUse({
 export const appsRuntimeUse = defineUse({ required: ['ensureReady', 'listApps'] });
 /**
  * `keyboardEnter` and `keyboardDismiss` are CONDITIONAL on every `snapshot`/`diff` capture use
- * (ADR 0019 §2): an owner that serves the routes a text snapshot's keyboard notice names lets it fold
- * the software keyboard into that notice; an owner that does not keeps every key line, Return
- * included, as the only way to submit.
+ * (ADR 0019 §2): a text snapshot may fold the software keyboard into one notice only when its owner
+ * serves the routes that notice names. Otherwise every key line stays, Return included, as the only
+ * way to submit.
  */
 export const captureSnapshotUse = defineUse({
   required: ['captureSnapshot'],

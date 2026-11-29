@@ -232,4 +232,8 @@ test('every node of the input method window is keyboard-owned, whatever its pack
   expect(owned('Back')).toBe(true);
   expect(owned('Clock')).toBeUndefined();
   expect(owned('Search')).toBeUndefined();
+  const imeNodes = nodes.filter((node) => node.bundleId === 'org.example.keys');
+  expect(imeNodes).toHaveLength(3);
+  expect(imeNodes.every((node) => node.keyboardOwned && node.inputMethodWindow)).toBe(true);
+  expect(nodes.filter((node) => node.inputMethodWindow)).toHaveLength(3);
 });

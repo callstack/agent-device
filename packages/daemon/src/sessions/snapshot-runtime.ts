@@ -69,8 +69,9 @@ export async function dispatchSnapshotViaRuntime(
       const stamped = {
         ...published,
         ...(refsGeneration === undefined ? {} : { refsGeneration }),
-        // Text-presentation fact: the text snapshot may fold the keyboard into a notice that names
-        // `keyboard enter` only where the bound device serves it. JSON output strips it.
+        // Text-presentation facts: the text snapshot may fold the keyboard into a notice that names
+        // `keyboard enter` (and on Android `keyboard dismiss`) only where the bound device serves
+        // those routes. CLI `snapshot --json` strips them.
         ...(keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
         ...(keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
       };

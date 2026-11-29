@@ -406,6 +406,8 @@ no membership. Both decisions survive filtering and scoping. An omitted field me
 was not evaluated. On native XCTest captures, an `Other` node identified as
 `SystemInputAssistantView` and its descendants belong to that surface even when the tree has no
 `Keyboard` node. App controls in the assistant remain part of settle observations.
+Android helper captures also mark each node of the input method window with `inputMethodWindow: true`.
+The text snapshot folds only those nodes, so app controls the keyboard hosts stay listed.
 
 The Android keyboard band is the input method window's bounds, the box around the area it takes
 touches in. On Android 13 (API 33) and later the helper also checks that this area is one rectangle.

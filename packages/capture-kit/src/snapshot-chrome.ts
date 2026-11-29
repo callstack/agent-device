@@ -399,20 +399,15 @@ export function withoutKeyboardChrome(nodes: SnapshotNode[]): SnapshotNode[] {
 
 /**
  * Android input method window nodes removed from `nodes`: the producer publishes every node of a
- * `TYPE_INPUT_METHOD` window as `keyboardOwned`, and `bundleId` marks the node as Android-produced
- * (Apple producers set no node package). A status or navigation bar node is never removed. Kept
+ * `TYPE_INPUT_METHOD` window as `inputMethodWindow`. `keyboardOwned` is not enough: it also marks app
+ * controls the keyboard hosts, which stay. A status or navigation bar node is never removed. Kept
  * nodes are reparented as in `withoutKeyboardChrome`. The agent-facing text snapshot uses it;
  * `--json` and `--raw` keep every node.
  */
 export function withoutAndroidInputMethodWindow(nodes: SnapshotNode[]): SnapshotNode[] {
   const strippedIndexes = new Set(
     nodes
-      .filter(
-        (node) =>
-          node.keyboardOwned === true &&
-          node.bundleId !== undefined &&
-          node.systemBar === undefined,
-      )
+      .filter((node) => node.inputMethodWindow === true && node.systemBar === undefined)
       .map((node) => node.index),
   );
   return withoutNodes(nodes, strippedIndexes);

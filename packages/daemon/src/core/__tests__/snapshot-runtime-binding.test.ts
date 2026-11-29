@@ -294,6 +294,10 @@ test('the capture carries each keyboard route fact only when the owner facts ser
   expect(enterOnly.ok && enterOnly.keyboardEnterServed).toBe(true);
   expect(enterOnly.ok && 'keyboardDismissServed' in enterOnly).toBe(false);
 
+  const both = await admitAndBind({ enter: true, dismiss: true });
+  expect(both.ok && both.keyboardEnterServed).toBe(true);
+  expect(both.ok && both.keyboardDismissServed).toBe(true);
+
   const dismissOnly = await admitAndBind({ enter: false, dismiss: true });
   expect(dismissOnly.ok && dismissOnly.keyboardDismissServed).toBe(true);
   expect(dismissOnly.ok && 'keyboardEnterServed' in dismissOnly).toBe(false);
