@@ -585,10 +585,12 @@ test.each([
       ),
       allowed
         ? /401/
-        : {
-            code: 'INVALID_ARGS',
-            message: 'Refusing to send a credential in cleartext to http://bridge.example.test.',
-          },
+        : (error: unknown) =>
+            error instanceof AppError &&
+            error.code === 'INVALID_ARGS' &&
+            error.message ===
+              'Refusing to send a credential in cleartext to http://bridge.example.test.' &&
+            error.details?.reason === 'insecure_credential_transport',
     );
   } finally {
     vi.unstubAllGlobals();
