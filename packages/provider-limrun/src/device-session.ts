@@ -71,7 +71,7 @@ type LimrunRecordingClient = {
   startRecordingSession(options: {
     recordingId: string;
     quality?: LimrunRecordingQuality;
-    persist?: boolean;
+    persist?: { ttlSeconds: number };
   }): Promise<string>;
   stopRecordingSession(recordingId: string): Promise<string>;
 };
@@ -169,6 +169,9 @@ function createIosDeviceSession(session: LimrunIosSession): LimrunIosDeviceSessi
   };
 }
 
+/** How long Limrun keeps a recording of an attached instance: 48 hours. */
+const ATTACHED_RECORDING_PERSIST = Object.freeze({ ttlSeconds: 48 * 60 * 60 });
+
 function createRecordingOperations(session: {
   readonly client: LimrunRecordingClient;
   readonly token: string;
@@ -178,7 +181,7 @@ function createRecordingOperations(session: {
   const { client, token } = session;
   const host = session.dependencies.host;
   // The instance owner is someone else, so the finished MP4 outlives this session for them to list.
-  const persist = session.ownership === 'attached';
+  const persist = session.ownership === 'attached' ? ATTACHED_RECORDING_PERSIST : undefined;
   return {
     startRecording: async (options: { recordingId: string; quality?: LimrunRecordingQuality }) => {
       await client.startRecordingSession(persist ? { ...options, persist } : options);
