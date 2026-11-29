@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -9,8 +8,6 @@ import {
   ensureHostDirectory,
   hostFileExistsSync,
   hostHomeDirectory,
-  readHostBinaryFile,
-  readHostDirectory,
   readHostTextFile,
   renameHostPath,
   writeHostTextFile,
@@ -219,44 +216,6 @@ function resolveInstalledMacOsHelperPath(): string {
   return path.join(MACOS_HELPER_INSTALL_ROOT, MACOS_HELPER_PRODUCT_NAME);
 }
 
-async function listMacOsHelperSourceFiles(root: string): Promise<string[]> {
-  const entries = await readHostDirectory(root, { withFileTypes: true });
-  const files = await Promise.all(
-    entries.map(async (entry) => {
-      const entryPath = path.join(root, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === '.build') return [];
-        return await listMacOsHelperSourceFiles(entryPath);
-      }
-      if (!entry.isFile()) return [];
-      if (!entry.name.endsWith('.swift') && entry.name !== 'Package.swift') return [];
-      return [entryPath];
-    }),
-  );
-  return files.flat().sort();
-}
-
-async function computeMacOsHelperFingerprint(packageRoot: string): Promise<string> {
-  const files = await listMacOsHelperSourceFiles(packageRoot);
-  const hash = createHash('sha256');
-  for (const filePath of files) {
-    hash.update(path.relative(packageRoot, filePath));
-    hash.update('\0');
-    hash.update(await readHostBinaryFile(filePath));
-    hash.update('\0');
-  }
-  const swiftVersion = await runAppleToolCommand('swift', ['--version'], {
-    allowFailure: true,
-    cwd: packageRoot,
-    timeoutMs: 10_000,
-  });
-  hash.update('swift-version');
-  hash.update('\0');
-  hash.update(swiftVersion.stdout || swiftVersion.stderr || `exit:${swiftVersion.exitCode}`);
-  hash.update('\0');
-  return hash.digest('hex');
-}
-
 async function readInstalledMacOsHelperFingerprint(): Promise<string | null> {
   try {
     const data = JSON.parse(await readHostTextFile(MACOS_HELPER_MANIFEST_PATH)) as {
@@ -266,6 +225,15 @@ async function readInstalledMacOsHelperFingerprint(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** Read on every call: another checkout can replace the shared install at any time. */
+async function isMacOsHelperInstalled(fingerprint: string): Promise<boolean> {
+  if ((await readInstalledMacOsHelperFingerprint()) !== fingerprint) return false;
+  return await accessHostFile(resolveInstalledMacOsHelperPath()).then(
+    () => true,
+    () => false,
+  );
 }
 
 async function ensureMacOsHelperBinary(env: Readonly<EnvMap>): Promise<string> {
@@ -278,16 +246,14 @@ async function ensureMacOsHelperBinary(env: Readonly<EnvMap>): Promise<string> {
   }
 
   const packageRoot = resolveMacOsHelperPackageRoot();
-  const sourceFingerprint = await computeMacOsHelperFingerprint(packageRoot);
+  const { resolveMacOsHelperFingerprint } = await import('./helper-fingerprint.ts');
+  const { fingerprint, installed } = await resolveMacOsHelperFingerprint(
+    packageRoot,
+    isMacOsHelperInstalled,
+  );
   const installedPath = resolveInstalledMacOsHelperPath();
-  try {
-    const installedFingerprint = await readInstalledMacOsHelperFingerprint();
-    if (installedFingerprint === sourceFingerprint) {
-      await accessHostFile(installedPath);
-      return installedPath;
-    }
-  } catch {
-    // Build/install below.
+  if (installed) {
+    return installedPath;
   }
 
   const sourceBinary = resolveMacOsHelperSourceBinaryPath();
@@ -303,7 +269,7 @@ async function ensureMacOsHelperBinary(env: Readonly<EnvMap>): Promise<string> {
   await chmodHostFile(installedPath, 0o755);
   await writeHostTextFile(
     MACOS_HELPER_MANIFEST_PATH,
-    `${JSON.stringify({ fingerprint: sourceFingerprint }, null, 2)}\n`,
+    `${JSON.stringify({ fingerprint }, null, 2)}\n`,
   );
   return installedPath;
 }
