@@ -26,7 +26,11 @@ import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 
 import { withKeyedLock } from '@agent-device/kernel/keyed-lock';
 
-import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
+import {
+  findProjectRoot,
+  isSourceCheckoutProjectRoot,
+  readVersion,
+} from '@agent-device/host-kit/version';
 import { isRecord } from '@agent-device/kernel/record';
 import { parseBooleanLiteral } from '@agent-device/kernel/source-value';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -99,6 +103,7 @@ export const appleRunnerHost: AppleRunnerHost = {
   signalPidsBestEffort,
   signalProcessGroupBestEffort,
   findProjectRoot,
+  isSourceCheckoutProjectRoot,
   readVersion,
   acquireProcessLock,
   withProcessLock,

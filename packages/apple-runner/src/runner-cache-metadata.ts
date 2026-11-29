@@ -4,7 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { hostEnvironment, isEnvTruthy, findProjectRoot, readVersion } from './host.ts';
+import { createTtlMemo } from '@agent-device/kernel/ttl-memo';
+import {
+  hostEnvironment,
+  isEnvTruthy,
+  findProjectRoot,
+  isSourceCheckoutProjectRoot,
+  readVersion,
+} from './host.ts';
 import {
   resolveRunnerBuildDestinationFamily,
   resolveRunnerDerivedBaseName,
@@ -141,7 +148,7 @@ export function resolveExpectedRunnerCacheMetadata(
   return {
     schemaVersion: RUNNER_CACHE_SCHEMA_VERSION,
     packageVersion: readVersion(projectRoot),
-    runnerSourceFingerprint: computeRunnerSourceFingerprint(projectRoot),
+    runnerSourceFingerprint: readRunnerSourceFingerprint(projectRoot),
     ...requireRunnerToolchainFingerprint(
       resolveRunnerSdkName(platformName, device.kind),
       budget?.signal,
@@ -160,6 +167,23 @@ export function resolveExpectedRunnerCacheMetadata(
     runnerArchBuildSettings: resolveRunnerArchBuildSettings(env),
     runnerSandboxBuildArgs: resolveRunnerSandboxBuildArgs(env),
   };
+}
+
+/**
+ * The runner source fingerprint is read for every runner command that reuses a session. Its walk
+ * stats every runner source file, about 2.5 ms on macOS. An installed package's sources change only
+ * with its version, and a new version replaces the daemon, so its fingerprint holds for the life of
+ * this process. A checkout's sources change under one version, so each reuse reads them again.
+ */
+const installedRunnerSourceFingerprints = createTtlMemo<string, string>();
+
+function readRunnerSourceFingerprint(projectRoot: string): string {
+  if (isSourceCheckoutProjectRoot(projectRoot)) return computeRunnerSourceFingerprint(projectRoot);
+  const remembered = installedRunnerSourceFingerprints.get(projectRoot);
+  if (remembered !== undefined) return remembered;
+  const fingerprint = computeRunnerSourceFingerprint(projectRoot);
+  installedRunnerSourceFingerprints.set(projectRoot, fingerprint);
+  return fingerprint;
 }
 
 export function resolveRunnerDerivedPath(
