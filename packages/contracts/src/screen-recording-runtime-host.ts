@@ -48,6 +48,31 @@ export type AppleScreenRecordingAvailability =
  */
 export type ApplePhysicalDeviceRecorder = 'runner' | 'usb-capture';
 
+/**
+ * Why USB screen capture of a physical iOS device ended before its first frame. The runner then
+ * records instead, and the recording result names the reason.
+ */
+export const IOS_USB_CAPTURE_FALLBACK_REASONS = {
+  // No USB screen-capture source with the device name appeared on the host.
+  deviceNotFound: { reason: 'ios_usb_capture_device_not_found' },
+  // The capture source opened but sent no frame before the first-frame timeout.
+  noFrames: { reason: 'ios_usb_capture_no_frames' },
+  // macOS camera access is not authorized for the app that launched the daemon. Nothing prompts for it.
+  cameraAccessNotAuthorized: { reason: 'ios_usb_capture_camera_access_not_authorized' },
+  // Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout.
+  startBusy: { reason: 'ios_usb_capture_start_busy' },
+  // Another Apple device in the daemon's inventory, cabled or wireless, has the device name.
+  deviceNameShared: { reason: 'ios_usb_capture_device_name_shared' },
+} as const satisfies ReasonTable<'record'>;
+
+export type IosUsbCaptureFallbackReason =
+  (typeof IOS_USB_CAPTURE_FALLBACK_REASONS)[keyof typeof IOS_USB_CAPTURE_FALLBACK_REASONS]['reason'];
+
+/** A USB capture start: recording once its first frame is written, or unavailable before that. */
+export type IosUsbCaptureStart =
+  | Readonly<{ status: 'recording'; process: ScreenRecordingBackgroundProcess }>
+  | Readonly<{ status: 'unavailable'; reason: IosUsbCaptureFallbackReason; message: string }>;
+
 export type AppleScreenRecordingClockAnchor = Readonly<{
   wallClockAtMs: number;
   uptimeMs: number;
@@ -70,7 +95,7 @@ export type AppleScreenRecordingHost = Readonly<{
     device: DeviceInfo,
     outputPath: string,
     signal?: AbortSignal,
-  ): Promise<ScreenRecordingBackgroundProcess>;
+  ): Promise<IosUsbCaptureStart>;
   inspectProcess(marker: ManagedProcessIdentity): Promise<ManagedProcessOwnership>;
   terminateProcess(
     marker: ManagedProcessIdentity,

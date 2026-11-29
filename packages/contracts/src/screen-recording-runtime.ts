@@ -88,11 +88,21 @@ export type ScreenRecordingLiveSnapshot = Readonly<{
   runnerStartedAtUptimeMs?: number;
   runnerSessionId?: string;
   invalidatedReason?: string;
+  /**
+   * Why the runner records a physical iOS device whose USB screen capture ended before its first
+   * frame. Absent when the first recorder chosen records.
+   */
+  recorderFallbackReason?: string;
 }>;
 
 /** Final metadata needed to render the unchanged public recording-stop response. */
 export type ScreenRecordingCompletion = Readonly<{
   backend: string;
+  /**
+   * Why the runner records a physical iOS device whose USB screen capture ended before its first
+   * frame. Absent when the first recorder chosen records.
+   */
+  recorderFallbackReason?: string;
   outPath: string;
   clientOutPath?: string;
   startedAt: number;

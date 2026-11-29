@@ -686,10 +686,13 @@ test('a physical iPhone records through USB screen capture when the host selects
           calls.push(`usb-capture:${device.name}`);
           files.files.set(recorderPath, 'fake-video');
           return {
-            markers: [usbCaptureIdentity],
-            wait: Promise.resolve({ stdout: '', stderr: '', exitCode: 0 }),
-            terminate: async () => {
-              calls.push('usb-capture-stop');
+            status: 'recording',
+            process: {
+              markers: [usbCaptureIdentity],
+              wait: Promise.resolve({ stdout: '', stderr: '', exitCode: 0 }),
+              terminate: async () => {
+                calls.push('usb-capture-stop');
+              },
             },
           };
         },
@@ -723,6 +726,72 @@ test('a physical iPhone records through USB screen capture when the host selects
   ]);
 });
 
+test('USB capture that ends before its first frame falls back to the runner and says why', async () => {
+  const calls: string[] = [];
+  const files = recordingFileStore();
+  const operations = createAppleScreenRecordingOperations({
+    host: appleHost({
+      files,
+      apple: {
+        physicalDeviceRecorder: async () => 'usb-capture',
+        startUsbCapture: async (_device, recorderPath) => {
+          calls.push('usb-capture');
+          files.files.set(recorderPath, 'partial');
+          return {
+            status: 'unavailable',
+            reason: 'ios_usb_capture_no_frames',
+            message: 'The USB screen-capture source sent no frame',
+          };
+        },
+        runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
+          calls.push(`runner:${request.kind}`);
+          return request.kind === 'start' ? coreDeviceRunnerStart : {};
+        },
+      },
+    }),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+
+  const started = await operations.screenRecordingStart(input({ scope: 'app' }));
+  expect(started.envelope.descriptor.body).toMatchObject({ backend: 'runner' });
+  const handle = started.pendingHandle.transfer();
+  expect(handle.inspect()).toMatchObject({
+    backend: 'runner AVAssetWriter',
+    recorderFallbackReason: 'ios_usb_capture_no_frames',
+  });
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'completed',
+    result: { recorderFallbackReason: 'ios_usb_capture_no_frames' },
+  });
+  expect(calls).toEqual(['usb-capture', 'runner:start', 'runner:stop']);
+  expect([...files.files.keys()].some((filePath) => filePath.includes('native'))).toBe(false);
+});
+
+test('a USB capture start failure that is not a fallback reason fails the start', async () => {
+  const runRunner = vi.fn(async () => coreDeviceRunnerStart);
+  const operations = createAppleScreenRecordingOperations({
+    host: appleHost({
+      apple: {
+        physicalDeviceRecorder: async () => 'usb-capture',
+        startUsbCapture: async () => {
+          throw new Error('two capture sources have this name');
+        },
+        runRunner,
+      },
+    }),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+
+  await expect(operations.screenRecordingStart(input({ scope: 'app' }))).rejects.toThrow(
+    'two capture sources have this name',
+  );
+  expect(runRunner).not.toHaveBeenCalled();
+});
+
 test('a USB capture recording whose daemon died restores its export only on a physical iPhone', async () => {
   const files = recordingFileStore();
   const recorderHost = (inspectProcess: () => Promise<'missing'>) =>
@@ -733,9 +802,12 @@ test('a USB capture recording whose daemon died restores its export only on a ph
         startUsbCapture: async (_device, recorderPath) => {
           files.files.set(recorderPath, 'fake-video');
           return {
-            markers: [processIdentity],
-            wait: new Promise(() => {}),
-            terminate: async () => {},
+            status: 'recording',
+            process: {
+              markers: [processIdentity],
+              wait: new Promise(() => {}),
+              terminate: async () => {},
+            },
           };
         },
         inspectProcess,

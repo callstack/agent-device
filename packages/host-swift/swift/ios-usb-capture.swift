@@ -26,7 +26,8 @@ import Foundation
 /// - 3: no capture device with that name appeared within the device timeout.
 /// - 4: more than one capture device has that name.
 /// - 5: no frame was written within the first-frame timeout or before SIGINT or SIGTERM; no file is usable.
-/// - 6: macOS camera access is denied for the process that launched the recorder.
+/// - 6: macOS camera access is not authorized for the process that launched the recorder. The helper
+///   checks before anything else and never asks for access.
 /// - 7: the capture device disconnected or the session failed after recording began; the file is finished.
 /// - 8: macOS refused to expose capture devices, or the capture session or the writer could not start,
 ///   or the writer refused the first frame.
@@ -191,21 +192,10 @@ func allowScreenCaptureDevices() {
   }
 }
 
+/// Never asks for access: a prompt would stop a recording that the caller started unattended.
 func ensureCameraAccess() {
-  switch AVCaptureDevice.authorizationStatus(for: .video) {
-  case .authorized:
-    return
-  case .notDetermined:
-    let decided = DispatchSemaphore(value: 0)
-    var granted = false
-    AVCaptureDevice.requestAccess(for: .video) { answer in
-      granted = answer
-      decided.signal()
-    }
-    decided.wait()
-    if !granted { fail(.permissionDenied, "macOS camera access was not granted") }
-  default:
-    fail(.permissionDenied, "macOS camera access is denied")
+  guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+    fail(.permissionDenied, "macOS camera access is not authorized")
   }
 }
 

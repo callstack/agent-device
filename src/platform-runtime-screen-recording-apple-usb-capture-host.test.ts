@@ -2,22 +2,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { beforeEach, expect, test, vi } from 'vitest';
 import {
+  deviceNameIsUnique,
+  selectApplePhysicalDeviceRecorder,
   startAppleUsbCaptureRecording,
+  UsbCaptureUnavailable,
   usbCaptureStartError,
 } from './platform-runtime-screen-recording-apple-usb-capture-host.ts';
 
-const swiftCache = vi.hoisted(() => ({
-  compileSwiftSources: vi.fn<() => Promise<string>>(),
-  startSwiftHelper: vi.fn(),
+const hostRecorder = vi.hoisted(() => ({ startAppleHostRecorder: vi.fn() }));
+vi.mock('./platform-runtime-screen-recording-apple-host-recorder.ts', () => hostRecorder);
+vi.mock('@agent-device/host-swift/swift-cache', () => ({
+  compileSwiftSources: async () => '/cache/ios-usb-capture',
+  startSwiftHelper: async () => {
+    throw new Error('the host recorder is faked');
+  },
 }));
-vi.mock('@agent-device/host-swift/swift-cache', () => swiftCache);
 
 beforeEach(() => {
-  swiftCache.compileSwiftSources.mockReset();
-  swiftCache.startSwiftHelper.mockReset();
+  hostRecorder.startAppleHostRecorder.mockReset();
 });
 
 const HELPER_SOURCE = path.resolve(
@@ -39,21 +45,29 @@ function helperExitCodes(): Record<string, number> {
   return Object.fromEntries([...cases].map(([, name, code]) => [name, Number(code)]));
 }
 
-test('each start failure the helper declares maps to its typed reason', () => {
+test('each start failure the helper declares maps to a fallback or a typed reason', () => {
   const codes = helperExitCodes();
-  const expected = [
-    ['deviceNotFound', 'ios_usb_capture_device_not_found', true],
-    ['deviceAmbiguous', 'ios_usb_capture_device_ambiguous', false],
-    ['noFrames', 'ios_usb_capture_no_frames', true],
-    ['permissionDenied', 'ios_usb_capture_permission_denied', false],
-    ['startBusy', 'ios_usb_capture_start_busy', true],
-    ['startLockUnusable', 'ios_usb_capture_start_lock_unusable', false],
+  const fallbacks = [
+    ['deviceNotFound', 'ios_usb_capture_device_not_found'],
+    ['noFrames', 'ios_usb_capture_no_frames'],
+    ['permissionDenied', 'ios_usb_capture_camera_access_not_authorized'],
+    ['startBusy', 'ios_usb_capture_start_busy'],
   ] as const;
-  for (const [name, reason, retriable] of expected) {
+  for (const [name, reason] of fallbacks) {
+    expect(codes[name], `CaptureExit.${name}`).toBeTypeOf('number');
+    const error = exitedWith(codes[name]!);
+    expect(error).toBeInstanceOf(UsbCaptureUnavailable);
+    expect(error).toMatchObject({ reason });
+  }
+  const failures = [
+    ['deviceAmbiguous', 'ios_usb_capture_device_ambiguous'],
+    ['startLockUnusable', 'ios_usb_capture_start_lock_unusable'],
+  ] as const;
+  for (const [name, reason] of failures) {
     expect(codes[name], `CaptureExit.${name}`).toBeTypeOf('number');
     expect(exitedWith(codes[name]!)).toMatchObject({
       code: 'COMMAND_FAILED',
-      details: { reason, retriable },
+      details: { reason, retriable: false },
     });
   }
 });
@@ -92,35 +106,83 @@ const HOST_MAC: DeviceInfo = {
   booted: true,
 };
 
-async function startWithInventory(target: DeviceInfo, inventory: readonly DeviceInfo[]) {
-  return await withTestDeviceInventory(
-    { local: async () => inventory },
-    async () =>
-      await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, target, '/tmp/usb-capture.mp4'),
+/** IORegistry output with one USB device per serial number. */
+function usbRegistry(serials: readonly string[]): string {
+  return serials.map((serial) => `+-o iPhone\n    "USB Serial Number" = "${serial}"\n`).join('');
+}
+
+async function selectWith(target: DeviceInfo, usbSerials: readonly string[]) {
+  return await withCommandExecutorOverride(
+    async (command) => {
+      expect(command).toBe('/usr/sbin/ioreg');
+      return { stdout: usbRegistry(usbSerials), stderr: '', exitCode: 0 };
+    },
+    async () => await selectApplePhysicalDeviceRecorder(target),
   );
 }
 
-test('a name that a cabled and a wireless device share refuses before the helper compiles', async () => {
-  const cabled = iphone('CABLED-UDID');
-  const wireless = iphone('WIRELESS-UDID');
-
-  await expect(startWithInventory(cabled, [cabled, wireless, HOST_MAC])).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: {
-      reason: 'ios_usb_capture_device_ambiguous',
-      retriable: false,
-      matchingDeviceIds: ['CABLED-UDID', 'WIRELESS-UDID'],
-    },
-  });
-  expect(swiftCache.compileSwiftSources).not.toHaveBeenCalled();
-  expect(swiftCache.startSwiftHelper).not.toHaveBeenCalled();
+test('an iPhone on a USB cable of this host selects USB capture', async () => {
+  await expect(
+    selectWith(iphone('00008130-001824261190001C'), ['7423J07', '00008130001824261190001C']),
+  ).resolves.toBe('usb-capture');
 });
 
-test('a name that only the target device has goes on to compile the helper', async () => {
-  const target = iphone('CABLED-UDID');
-  const compileFailure = new Error('compile reached');
-  swiftCache.compileSwiftSources.mockRejectedValue(compileFailure);
+test('an iPhone on no USB cable of this host selects the runner', async () => {
+  await expect(
+    selectWith(iphone('00008110-000A796C1104801E'), ['00008130001824261190001C']),
+  ).resolves.toBe('runner');
+});
 
-  await expect(startWithInventory(target, [target, HOST_MAC])).rejects.toBe(compileFailure);
-  expect(swiftCache.startSwiftHelper).not.toHaveBeenCalled();
+async function uniqueIn(target: DeviceInfo, inventory: readonly DeviceInfo[]) {
+  return await withTestDeviceInventory(
+    { local: async () => inventory },
+    async () => await deviceNameIsUnique(target),
+  );
+}
+
+test('a name that a cabled and a wireless device share is not unique', async () => {
+  const cabled = iphone('00008130-001824261190001C');
+  const wireless = iphone('00008110-000A796C1104801E');
+  await expect(uniqueIn(cabled, [cabled, wireless, HOST_MAC])).resolves.toBe(false);
+  await expect(uniqueIn(cabled, [cabled, HOST_MAC])).resolves.toBe(true);
+  await expect(uniqueIn(cabled, [wireless])).resolves.toBe(false);
+});
+
+test('a capture whose name the inventory shows twice is discarded so the runner records', async () => {
+  const cabled = iphone('00008130-001824261190001C');
+  const wireless = iphone('00008110-000A796C1104801E');
+  const terminate = vi.fn(async () => {});
+  hostRecorder.startAppleHostRecorder.mockResolvedValue({
+    markers: [],
+    wait: Promise.resolve({ stdout: '', stderr: '', exitCode: 0 }),
+    terminate,
+  });
+  const started = await withTestDeviceInventory(
+    { local: async () => [cabled, wireless] },
+    async () =>
+      await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, cabled, '/tmp/usb-capture.mp4'),
+  );
+  expect(started).toMatchObject({
+    status: 'unavailable',
+    reason: 'ios_usb_capture_device_name_shared',
+  });
+  expect(terminate).toHaveBeenCalledOnce();
+});
+
+test('a capture whose name only the target has is kept', async () => {
+  // Another device than the test above, whose capture closed and so waits out its settle time.
+  const cabled = iphone('00008120-000C1D2E3F40001E');
+  const process = {
+    markers: [],
+    wait: new Promise<never>(() => {}),
+    terminate: vi.fn(async () => {}),
+  };
+  hostRecorder.startAppleHostRecorder.mockResolvedValue(process);
+  const started = await withTestDeviceInventory(
+    { local: async () => [cabled] },
+    async () =>
+      await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, cabled, '/tmp/usb-capture.mp4'),
+  );
+  expect(started).toEqual({ status: 'recording', process });
+  expect(process.terminate).not.toHaveBeenCalled();
 });
