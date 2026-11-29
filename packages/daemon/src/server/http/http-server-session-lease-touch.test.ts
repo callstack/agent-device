@@ -58,9 +58,9 @@ test('a refused request writes no event into the leased session, and the owner r
 });
 
 test.each([
-  ['no lease id', {}],
-  ['a lease id that is not active', { leaseId: 'f'.repeat(32) }],
-])('a close with %s does not end an expired leased session', async (_name, scope) => {
+  ['no lease id', {}, 'LEASE_SESSION_MISMATCH'],
+  ['a lease id that is not active', { leaseId: 'f'.repeat(32) }, 'LEASE_NOT_FOUND'],
+])('a close with %s does not end an expired leased session', async (_name, scope, reason) => {
   if (!world) return;
   const ref = world.publishLeasedSession(world.sessionName);
   world.passLeaseDeadline();
@@ -69,7 +69,7 @@ test.each([
 
   expect(closed.error?.data, JSON.stringify(closed)).toMatchObject({
     code: 'UNAUTHORIZED',
-    details: { reason: 'LEASE_SESSION_MISMATCH' },
+    details: { reason },
   });
   expect(JSON.stringify(closed)).not.toContain(world.leaseId);
   expect(JSON.stringify(closed)).not.toContain('endedLeases');
@@ -295,12 +295,14 @@ test('doctor with the lease id after the deadline leaves the session to the leas
   expect(response.error?.data?.details?.reason).toBe('LEASE_NOT_FOUND');
 
   expect(world.requestTeardown.stopSnapshotHelper).not.toHaveBeenCalled();
+  expect(world.expiryTeardown).not.toHaveBeenCalled();
+  world.leaseRegistry.consumeExpiredLeases();
   await world.expiryOwnerSettled();
   expect(world.expiryTeardown).toHaveBeenCalledTimes(1);
   expect(world.expiryTeardown.mock.calls[0]?.[0].lifetime).toBe(ref.lifetime);
 });
 
-test('the owner request after the deadline ends its own expired session', async () => {
+test('only the close settles an expired owner session after a refused snapshot', async () => {
   if (!world) return;
   world.publishLeasedSession(world.sessionName);
   world.passLeaseDeadline();
@@ -308,7 +310,17 @@ test('the owner request after the deadline ends its own expired session', async 
   const snapshot = await world.send('snapshot', [], world.owner);
 
   expect(snapshot.error?.data?.code, JSON.stringify(snapshot)).toBe('UNAUTHORIZED');
-  expect(snapshot.error?.data?.details?.reason).toBe('LEASE_NOT_FOUND');
+  expect(snapshot.error?.data?.details).toMatchObject({
+    reason: 'LEASE_NOT_FOUND',
+    dispatched: 'no',
+  });
+  expect(world.sessionStore.get(world.sessionName)).toBeDefined();
+  expect(world.expiryTeardown).not.toHaveBeenCalled();
+  const closed = await world.send('close', [], world.owner);
+  expect(closed.error?.data?.details).toMatchObject({
+    reason: 'LEASE_NOT_FOUND',
+    endedLeases: [{ leaseId: world.leaseId, outcome: 'released' }],
+  });
   expect(world.sessionStore.get(world.sessionName)).toBeUndefined();
 });
 
@@ -590,7 +602,8 @@ test('close and reopen at one address give a second lease a fresh journal', asyn
     ],
   });
   expect(secondPage.result?.data?.path).not.toBe(firstPath);
-  expectLeaseIdRefusal(await send('events', [], owner));
+  const staleOwner = await send('events', [], owner);
+  expect(staleOwner.error?.data?.details?.reason).toBe('LEASE_NOT_FOUND');
   expect((await send('close', [], secondOwner)).result?.ok).toBe(true);
 
   for (let cycle = 0; cycle < 3; cycle += 1) {
