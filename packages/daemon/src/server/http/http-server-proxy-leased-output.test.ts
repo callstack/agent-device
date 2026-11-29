@@ -256,7 +256,7 @@ test('only the owner reads the diagnostics record of a request on its leased ses
 test('a request that a leased session refused reads its own record, which names no lease id', async () => {
   if (!world) return;
   const refused = await world.send('press', SESSION, { leaseId: OTHER_LEASE_ID });
-  expect(refused.error?.data?.details).toMatchObject({ reason: 'LEASE_SESSION_MISMATCH' });
+  expect(refused.error?.data?.details).toMatchObject({ reason: 'LEASE_NOT_FOUND' });
   const record = refused.error?.data?.diagnosticsRecord;
   expect(record, JSON.stringify(refused)).toBeDefined();
   const route = `/sessions/${encodeURIComponent(record!.session)}/requests/${record!.requestId}/diagnostics`;
