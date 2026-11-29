@@ -657,6 +657,21 @@ const COMPOSE_ROLE_CLASS_NAMES = new Set([
 ]);
 const COMPOSE_CONTAINER_CLASS_NAME = 'android.view.view';
 
+/**
+ * Whether a raw hierarchy node of `rawClass` can be the node the regular projection published as
+ * `publishedType`: the same class, or a Compose container published with its role node's class.
+ */
+export function androidRawClassMatchesPublishedType(
+  rawClass: string | null,
+  publishedType: string,
+): boolean {
+  if (rawClass === publishedType) return true;
+  return (
+    rawClass?.toLowerCase() === COMPOSE_CONTAINER_CLASS_NAME &&
+    COMPOSE_ROLE_CLASS_NAMES.has(publishedType.toLowerCase())
+  );
+}
+
 /** Each Compose container the regular projection publishes with its role node's class. */
 function collectComposeRoleFolds(
   root: AndroidUiHierarchy,

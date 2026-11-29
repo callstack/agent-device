@@ -22,6 +22,8 @@ import { createProviderScenarioHarness, type ProviderScenarioHarness } from './h
 const APP = 'com.android.settings';
 const AMOUNT = `${APP}:id/amount`;
 const NOTE = `${APP}:id/note`;
+const TIP = `${APP}:id/tip`;
+const EDIT_TEXT = 'android.widget.EditText';
 const SELECTION = { platform: 'android' as const, serial: PROVIDER_SCENARIO_ANDROID.id };
 const UPPER = 100;
 const LOWER = 300;
@@ -39,10 +41,13 @@ const VERIFY = ['capture:immediate', 'capture:immediate'];
 
 type Field = {
   id: string;
+  className: string;
   text: string;
   top: number;
   focused: boolean;
   visible: boolean;
+  /** Compose's childless role child: the snapshot publishes the field with this class. */
+  composeRole?: string;
 };
 
 type Device = {
@@ -53,6 +58,8 @@ type Device = {
   events: string[];
   afterCapture?: (command: string) => void;
   afterInput?: () => void;
+  /** Which capture lacks cache-invalidation evidence; every other capture is fresh. */
+  staleCapture?: 'pre-read';
 };
 
 type FillTarget = 'selector' | 'point' | 'ref';
@@ -142,21 +149,175 @@ test(
   SCENARIO_TIMEOUT_MS,
 );
 
-test(
-  'Android selector fill types into the field that took the point after resolution',
-  async () => {
+type ElementTarget = Exclude<FillTarget, 'point'>;
+
+const DUPLICATES = [{ hiddenDuplicate: false }, { hiddenDuplicate: true }];
+
+const MOVED_CASES: Array<{ target: ElementTarget; hiddenDuplicate: boolean }> = [
+  { target: 'selector', hiddenDuplicate: false },
+  { target: 'selector', hiddenDuplicate: true },
+  { target: 'ref', hiddenDuplicate: false },
+];
+
+test.each(MOVED_CASES)(
+  'Android $target fill refuses before input when the resolved field left the point (hidden duplicate: $hiddenDuplicate)',
+  async ({ target, hiddenDuplicate }) => {
+    await withFillScenario(createDevice({ hiddenDuplicate }), async ({ daemon, device }) => {
+      const positionals = await elementPositionals(daemon, device, target);
+      device.events.length = 0;
+
+      const response = await fill(daemon, [...positionals, '42']);
+
+      assert.equal(response.statusCode, 500, JSON.stringify(response.json));
+      const error = response.json?.error?.data;
+      assert.equal(error?.code, 'COMMAND_FAILED', JSON.stringify(response.json));
+      const details = error?.details as Record<string, unknown>;
+      assert.equal(details.reason, 'android_fill_target_moved');
+      assert.equal(details.dispatched, 'no');
+      // Selector resolution captures once; a ref resolves from the frame its snapshot issued.
+      const resolution = target === 'selector' ? ['capture:full'] : [];
+      assert.deepEqual(device.events, [...resolution, PRE_READ]);
+      assert.deepEqual(
+        device.fields.map(({ id, text }) => [id, text]),
+        [[AMOUNT, 'old'], [NOTE, 'memo'], ...(hiddenDuplicate ? [[AMOUNT, 'recycled']] : [])],
+      );
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+/** Changes after resolution that leave no visible node with `amount`'s identity at the point. */
+const IDENTITY_LOST_CASES: Array<{ change: string; mutate: (device: Device) => void }> = [
+  {
+    change: 'the resolved field is gone and another field took the point',
+    mutate: (device) => {
+      // The view at the point rebinds to another field; nothing on screen is `amount` any more.
+      for (const field of device.fields) if (field.id === AMOUNT) field.id = TIP;
+    },
+  },
+  {
+    change: 'a node with the same id but another class holds the point',
+    mutate: (device) => {
+      for (const field of device.fields) {
+        if (field.id === AMOUNT) field.className = 'android.widget.AutoCompleteTextView';
+      }
+    },
+  },
+];
+
+test.each(IDENTITY_LOST_CASES)(
+  'Android selector fill refuses before input when $change',
+  async ({ mutate }) => {
     await withFillScenario(createDevice(), async ({ daemon, device }) => {
       device.afterCapture = (command) => {
         if (command !== 'snapshot') return;
         device.afterCapture = undefined;
-        swapSlots(device);
+        mutate(device);
       };
+      device.events.length = 0;
+
+      const response = await fill(daemon, [`id="${AMOUNT}"`, '42']);
+
+      assert.equal(response.statusCode, 500, JSON.stringify(response.json));
+      const details = response.json?.error?.data?.details as Record<string, unknown>;
+      assert.equal(details.reason, 'android_fill_target_moved');
+      assert.equal(details.dispatched, 'no');
+      assert.deepEqual(device.events, ['capture:full', PRE_READ]);
+      assert.deepEqual(
+        device.fields.map(({ text }) => text),
+        ['old', 'memo'],
+      );
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android selector fill writes a Compose field the snapshot published with its role class',
+  async () => {
+    const device = createDevice();
+    const amount = device.fields[0]!;
+    amount.className = 'android.view.View';
+    amount.composeRole = 'android.widget.Spinner';
+    await withFillScenario(device, async ({ daemon }) => {
+      const snapshot = await daemon
+        .client()
+        .capture.snapshot({ interactiveOnly: true, ...SELECTION });
+      const published = snapshot.nodes.find((node) => node.identifier === AMOUNT);
+      assert.equal(published?.type, 'android.widget.Spinner', JSON.stringify(snapshot.nodes));
+      device.events.length = 0;
+
+      const data = assertRpcOk(await fill(daemon, [`id="${AMOUNT}"`, '42']));
+
+      assert.equal(data.targetIdentity, undefined, JSON.stringify(data));
+      assert.deepEqual(device.events, ['capture:full', PRE_READ, 'input', ...VERIFY]);
+      assert.deepEqual(
+        device.fields.map(({ text }) => text),
+        ['42', 'memo'],
+      );
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android selector fill reports a checked target without the unverified flag',
+  async () => {
+    await withFillScenario(createDevice(), async ({ daemon }) => {
+      const data = assertRpcOk(await fill(daemon, [`id="${AMOUNT}"`, '42']));
+
+      assert.equal(data.targetIdentity, undefined, JSON.stringify(data));
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android selector fill runs but reports its target identity unverified when the pre-read is stale',
+  async () => {
+    await withFillScenario(createDevice(), async ({ daemon, device }) => {
+      device.staleCapture = 'pre-read';
+
+      const data = assertRpcOk(await fill(daemon, [`id="${AMOUNT}"`, '42']));
+
+      assert.equal(data.targetIdentity, 'unverified', JSON.stringify(data));
+      assert.deepEqual(visibleFields(device), [
+        { id: AMOUNT, text: '42', top: UPPER, focused: true },
+        { id: NOTE, text: 'memo', top: LOWER, focused: false },
+      ]);
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test.each(DUPLICATES)(
+  'Android selector fill writes the resolved field that still holds the point (hidden duplicate: $hiddenDuplicate)',
+  async ({ hiddenDuplicate }) => {
+    await withFillScenario(createDevice({ hiddenDuplicate }), async ({ daemon, device }) => {
       device.events.length = 0;
 
       assertRpcOk(await fill(daemon, [`id="${AMOUNT}"`, '42']));
 
-      // The pre-read sees the moved layout, but the dispatch point stays the resolved one.
       assert.deepEqual(device.events, ['capture:full', PRE_READ, 'input', ...VERIFY]);
+      assert.deepEqual(visibleFields(device), [
+        { id: AMOUNT, text: '42', top: UPPER, focused: true },
+        { id: NOTE, text: 'memo', top: LOWER, focused: false },
+      ]);
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android point fill writes whichever field holds the point',
+  async () => {
+    await withFillScenario(createDevice(), async ({ daemon, device }) => {
+      swapSlots(device);
+      device.events.length = 0;
+
+      assertRpcOk(await fill(daemon, [...POINT, '42']));
+
+      assert.deepEqual(device.events, [PRE_READ, 'input', ...VERIFY]);
       assert.deepEqual(visibleFields(device), [
         { id: AMOUNT, text: 'old', top: LOWER, focused: false },
         { id: NOTE, text: '42', top: UPPER, focused: true },
@@ -188,9 +349,31 @@ async function fillPositionals(
   return [`@${amount.ref}`];
 }
 
+/** Resolves `amount`, then the two visible fields trade places before the fill reads the point. */
+async function elementPositionals(
+  daemon: ProviderScenarioHarness,
+  device: Device,
+  target: ElementTarget,
+): Promise<string[]> {
+  if (target === 'selector') {
+    device.afterCapture = (command) => {
+      if (command !== 'snapshot') return;
+      device.afterCapture = undefined;
+      swapSlots(device);
+    };
+    return [`id="${AMOUNT}"`];
+  }
+  const snapshot = await daemon.client().capture.snapshot({ interactiveOnly: true, ...SELECTION });
+  const amount = snapshot.nodes.find((node) => node.identifier === AMOUNT);
+  assert.ok(amount, JSON.stringify(snapshot.nodes));
+  swapSlots(device);
+  return [`@${amount.ref}`];
+}
+
 function createDevice(options: { hiddenDuplicate?: boolean; label?: boolean } = {}): Device {
   const field = (id: string, text: string, top: number, visible = true): Field => ({
     id,
+    className: EDIT_TEXT,
     text,
     top,
     visible,
@@ -214,15 +397,20 @@ function swapSlots(device: Device): void {
   }
 }
 
-function visibleFields(device: Device): Array<Omit<Field, 'visible'>> {
-  return device.fields.flatMap(({ visible, ...field }) => (visible ? [field] : []));
+function visibleFields(device: Device): Array<Pick<Field, 'id' | 'text' | 'top' | 'focused'>> {
+  return device.fields.flatMap(({ id, text, top, focused, visible }) =>
+    visible ? [{ id, text, top, focused }] : [],
+  );
 }
 
 function hierarchyXml(device: Device): string {
-  const fields = device.fields.map(
-    (field) =>
-      `<node class="android.widget.EditText" resource-id="${field.id}" package="${APP}" text="${field.text}" bounds="[20,${field.top}][370,${field.top + 60}]" clickable="true" enabled="true" focusable="true" focused="${field.focused}" password="false" visible-to-user="${field.visible}" />`,
-  );
+  const fields = device.fields.map((field) => {
+    const bounds = `[20,${field.top}][370,${field.top + 60}]`;
+    const attrs = `class="${field.className}" resource-id="${field.id}" package="${APP}" text="${field.text}" bounds="${bounds}" clickable="true" enabled="true" focusable="true" focused="${field.focused}" password="false" visible-to-user="${field.visible}"`;
+    if (!field.composeRole) return `<node ${attrs} />`;
+    const role = `<node class="${field.composeRole}" package="${APP}" bounds="${bounds}" enabled="true" visible-to-user="${field.visible}" />`;
+    return `<node ${attrs}>${role}</node>`;
+  });
   const label = device.label
     ? [
         `<node class="android.widget.TextView" package="${APP}" text="Total due" bounds="[40,115][200,145]" enabled="true" visible-to-user="true" />`,
@@ -378,13 +566,17 @@ function answerSessionCommand(
   assert.match(command.name, /^snapshot(-immediate)?$/);
   if (device.events.includes('input')) vi.setSystemTime(Date.now() + SAMPLE_CLOCK_STEP_MS);
   device.events.push(command.name === 'snapshot' ? 'capture:full' : 'capture:immediate');
+  const stale =
+    device.staleCapture === 'pre-read' &&
+    command.name === 'snapshot-immediate' &&
+    !device.events.includes('input');
   const xml = hierarchyXml(device);
   device.afterCapture?.(command.name);
   // The completeness facts the fill's identity proof requires.
   return respond(
     {
       rootPresent: 'true',
-      cacheInvalidated: 'true',
+      cacheInvalidated: stale ? 'false' : 'true',
       truncated: 'false',
       missingRootWindowTypes: '',
       captureMode: 'interactive-windows',

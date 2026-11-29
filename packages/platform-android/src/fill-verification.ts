@@ -3,6 +3,7 @@ import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
 import { containsPoint } from '@agent-device/kernel/rect';
+import type { Rect } from '@agent-device/kernel/snapshot';
 import {
   buildFillFailureDetails,
   isSensitiveFillDiagnosticNode,
@@ -17,6 +18,7 @@ import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
 import { androidUiNodes, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
 import { ANDROID_WINDOW_TYPE_INPUT_METHOD } from './ui-hierarchy-node.ts';
+import { androidRawClassMatchesPublishedType } from './ui-hierarchy-builder.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import type {
   FillUnconfirmedVerification,
@@ -40,9 +42,21 @@ type AndroidTextAtPointScan = {
   anyAtPoint: AndroidFillVerificationCandidate | null;
 };
 
+/**
+ * What the pre-read shows about the node the fill resolved. `absent` means no visible node with
+ * its identity covers the point; `movedTo` names where one is visible instead. `unverified`
+ * means the capture is not fresh enough to show either.
+ */
+export type AndroidResolvedFillTargetCheck =
+  | { kind: 'covers_point' }
+  | { kind: 'absent'; movedTo?: Rect }
+  | { kind: 'unverified' };
+
 type AndroidFillTargetCapture = {
   targetInput: AndroidFillVerificationNode | null;
   uniqueIdentity: boolean;
+  /** Present only when the fill carried a resolved identity. */
+  resolvedTarget?: AndroidResolvedFillTargetCheck;
 };
 
 type AndroidFillVerificationContext = {
@@ -132,17 +146,49 @@ async function readAndroidFillTargetAtPoint(
   x: number,
   y: number,
   helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
 ): Promise<AndroidFillTargetCapture> {
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
   const observation = parseAndroidFillObservation(capture.xml, capture.metadata);
   const context = await readAndroidFillVerificationContext(device, observation);
   const targetInput = inspectAndroidTextAtPoint(observation, x, y, context).targetInput;
+  const fresh = completeFreshAndroidFillCapture(capture.metadata);
   return {
     targetInput,
-    uniqueIdentity:
-      completeFreshAndroidFillCapture(capture.metadata) &&
-      uniqueAndroidFillTarget(observation.nodes, targetInput),
+    uniqueIdentity: fresh && uniqueAndroidFillTarget(observation.nodes, targetInput),
+    ...(resolvedTarget?.identifier
+      ? {
+          resolvedTarget: fresh
+            ? checkResolvedAndroidFillTarget(observation.nodes, resolvedTarget, x, y)
+            : { kind: 'unverified' as const },
+        }
+      : {}),
   };
+}
+
+/**
+ * Whether a visible node with the resolved identity (resource id, package, class) still covers the
+ * point. The class compares as the snapshot published it, so a Compose role fold matches its raw
+ * container. A wrapper with that identity around the point passes. No visible match is `absent`: the
+ * field left the screen, so whatever holds the point now is another node.
+ */
+function checkResolvedAndroidFillTarget(
+  nodes: readonly AndroidUiNodeMetadata[],
+  target: ElementTextTarget,
+  x: number,
+  y: number,
+): AndroidResolvedFillTargetCheck {
+  const matches = nodes.flatMap((node) =>
+    node.rect &&
+    node.visibleToUser !== false &&
+    node.resourceId === target.identifier &&
+    (!target.bundleId || node.packageName === target.bundleId) &&
+    (!target.type || androidRawClassMatchesPublishedType(node.className, target.type))
+      ? [node.rect]
+      : [],
+  );
+  if (matches.some((rect) => containsPoint(rect, x, y))) return { kind: 'covers_point' };
+  return matches[0] ? { kind: 'absent', movedTo: matches[0] } : { kind: 'absent' };
 }
 
 export async function readAndroidFillTargetBeforeMutation(
@@ -150,9 +196,10 @@ export async function readAndroidFillTargetBeforeMutation(
   x: number,
   y: number,
   helper: AndroidHelperSessionOptions = {},
+  resolvedTarget?: ElementTextTarget,
 ): Promise<AndroidFillTargetCapture | null> {
   try {
-    return await readAndroidFillTargetAtPoint(device, x, y, helper);
+    return await readAndroidFillTargetAtPoint(device, x, y, helper, resolvedTarget);
   } catch (error) {
     emitDiagnostic({
       level: 'warn',

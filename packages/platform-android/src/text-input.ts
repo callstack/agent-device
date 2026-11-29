@@ -4,12 +4,18 @@
  * Pointer, key, and gesture actions stay in `input-actions.ts`; what the field ended up holding is
  * `fill-verification.ts`.
  */
-import type { FillUnconfirmedVerification } from '@agent-device/contracts/fill-evidence';
+import type {
+  FillTargetIdentityEvidence,
+  FillUnconfirmedVerification,
+} from '@agent-device/contracts/fill-evidence';
+import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
+import type { Point, Rect } from '@agent-device/kernel/snapshot';
 import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
 import {
   AppError,
+  discloseDispatch,
   discloseDispatchAfterSteps,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
@@ -103,8 +109,11 @@ export async function fillAndroid(
   text: string,
   delayMs = 0,
   helper: AndroidHelperSessionOptions = {},
-): Promise<FillUnconfirmedVerification | void> {
-  const fill = () => fillAndroidTarget(device, { x, y, text, delayMs }, helper);
+  resolvedTarget?: ElementTextTarget,
+): Promise<
+  (FillUnconfirmedVerification & FillTargetIdentityEvidence) | FillTargetIdentityEvidence | void
+> {
+  const fill = () => fillAndroidTarget(device, { x, y, text, delayMs }, helper, resolvedTarget);
   if (helper.helperSessionScope === 'daemon-session') return await fill();
   return await holdAndroidSnapshotHelperSessionForOperation(
     getAndroidSnapshotHelperSessionDeviceKey(device),
@@ -116,9 +125,24 @@ async function fillAndroidTarget(
   device: DeviceInfo,
   input: { x: number; y: number; text: string; delayMs: number },
   helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
+): Promise<
+  (FillUnconfirmedVerification & FillTargetIdentityEvidence) | FillTargetIdentityEvidence | void
+> {
+  const { x, y } = input;
+  const preRead = await readAndroidFillTargetForInput(device, { x, y }, helper, resolvedTarget);
+  const result = await fillAndroidAfterPreRead(device, input, helper, preRead.capture);
+  if (!preRead.identityUnverified) return result;
+  return { ...result, targetIdentity: 'unverified' };
+}
+
+async function fillAndroidAfterPreRead(
+  device: DeviceInfo,
+  input: { x: number; y: number; text: string; delayMs: number },
+  helper: AndroidHelperSessionOptions,
+  beforeCapture: Awaited<ReturnType<typeof readAndroidFillTargetBeforeMutation>>,
 ): Promise<FillUnconfirmedVerification | void> {
   const { x, y, text, delayMs } = input;
-  const beforeCapture = await readAndroidFillTargetBeforeMutation(device, x, y, helper);
   const beforeTarget = beforeCapture?.targetInput ?? null;
   const providerText = resolveAndroidTextInjector(device);
   if (providerText) {
@@ -298,7 +322,58 @@ const ANDROID_TEXT_ROUTE_REASONS = {
     reason: 'android_test_ime_rebind_unconfirmed',
     commands: ['type'],
   },
+  // No visible node with the resolved identity covers the fill point.
+  fillTargetMoved: { reason: 'android_fill_target_moved', commands: ['fill'] },
 } as const satisfies ReasonTable<'fill'>;
+
+/**
+ * The pre-mutation read of the fill point. It refuses before any input when no visible node with
+ * the resolved identity covers the point. A failed or stale pre-read cannot show that, and main
+ * tolerates a failed pre-read, so the fill runs and reports its identity as unverified.
+ */
+async function readAndroidFillTargetForInput(
+  device: DeviceInfo,
+  point: Point,
+  helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
+) {
+  const capture = await readAndroidFillTargetBeforeMutation(
+    device,
+    point.x,
+    point.y,
+    helper,
+    resolvedTarget,
+  );
+  const check = capture?.resolvedTarget;
+  if (resolvedTarget && check?.kind === 'absent') {
+    throw androidFillTargetMovedError(point, resolvedTarget, check.movedTo);
+  }
+  return {
+    capture,
+    identityUnverified: !!resolvedTarget?.identifier && check?.kind !== 'covers_point',
+  };
+}
+
+function androidFillTargetMovedError(
+  point: Point,
+  target: ElementTextTarget,
+  movedTo: Rect | undefined,
+) {
+  return discloseDispatch(
+    new AppError(
+      'COMMAND_FAILED',
+      `No visible ${target.identifier} covers (${point.x}, ${point.y}) before input`,
+      {
+        reason: ANDROID_TEXT_ROUTE_REASONS.fillTargetMoved.reason,
+        identifier: target.identifier,
+        point,
+        ...(movedTo ? { movedToRect: movedTo } : {}),
+        hint: 'Nothing was typed. Retry the fill with a selector so it resolves the field again, or run snapshot -i before using an @ref.',
+      },
+    ),
+    'no',
+  );
+}
 
 /**
  * Rebinds the test IME so the focused field gets a fresh input session, or throws: a helper whose
