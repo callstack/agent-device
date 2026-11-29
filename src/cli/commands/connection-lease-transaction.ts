@@ -260,6 +260,7 @@ async function materializeLeaseForCommand(options: {
     flags: nextFlags,
     leaseBackend,
     policy,
+    env: options.env,
     allocateBySpec: resolvedLeaseState.allocateBySpec,
     savedState: options.savedState,
     preparesRuntime: options.preparesRuntime?.(nextFlags) ?? true,

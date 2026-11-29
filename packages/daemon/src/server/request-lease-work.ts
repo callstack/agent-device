@@ -12,10 +12,10 @@ import { deviceLeaseBusyError } from '../resources/lease-registry-scope.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { NeedSettlement } from './lease-session-end.ts';
 
-export function inactiveLease(): AppError {
+export function inactiveLease(dispatched: 'no' | 'unknown' = 'no'): AppError {
   return new AppError('UNAUTHORIZED', 'Lease is not active', {
     reason: LEASE_REASONS.notFound.reason,
-    dispatched: 'no',
+    dispatched,
   });
 }
 
@@ -38,9 +38,9 @@ export async function waitForLeaseSettlement(params: {
   if (attempt.ownerLeaseId) {
     if (settled && req.command === 'close' && attempt.settlement.takeReceipt())
       recordEndedLease(req, attempt.ownerLeaseId);
-    throw inactiveLease();
+    throw inactiveLease('unknown');
   }
-  if (!attempt.successorIsCurrent?.()) throw inactiveLease();
+  if (!attempt.successorIsCurrent?.()) throw inactiveLease('unknown');
   if (!settled) throw leaseRegistry.leaseEndRefusal(attempt.leaseId) ?? deviceLeaseBusyError();
   return attempt.successorIsCurrent;
 }

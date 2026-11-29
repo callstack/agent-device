@@ -52,8 +52,11 @@ test.each(['sweep', 'close'] as const)(
       teardown.release.resolve();
 
       const responses = await Promise.all([firstClose, secondClose]);
-      for (const response of responses)
-        expect(response.error?.data?.details?.reason).toBe('LEASE_NOT_FOUND');
+      for (const response of responses) {
+        const details = response.error?.data?.details;
+        expect(details?.reason).toBe('LEASE_NOT_FOUND');
+        if (details?.endedLeases) expect(details.dispatched).toBe('unknown');
+      }
       expect(
         responses.flatMap((response) => response.error?.data?.details?.endedLeases ?? []),
       ).toEqual([{ leaseId: daemon.leaseId, outcome: 'released' }]);

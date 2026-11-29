@@ -489,9 +489,9 @@ export function createExpiredProviderLeaseReleaser(options: {
         options.needsProviderRelease?.(lease) === false ||
         (await releaseExpiredProviderLease(recover, lease));
       if (isClosed()) {
-        if (released && !persistenceClosed && !hasRentalRecord(lease)) {
+        if (released && !hasRentalRecord(lease)) {
           pendingRecoveryLeases.delete(lease.leaseId);
-          if (!persistPendingLeases()) retirementWrite = 'pending';
+          if (!persistenceClosed && !persistPendingLeases()) retirementWrite = 'pending';
         }
         return;
       }

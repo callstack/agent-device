@@ -376,7 +376,8 @@ async function ensureRemoteDaemon(
       recovery: healthRecovery,
       deadline,
       hint: REMOTE_DAEMON_UNREACHABLE_HINT,
-      probe: async (probeMs, signal) => await cachedRemoteDaemonHealth(remoteInfo, probeMs, signal, healthRecovery?.dispatch),
+      probe: async (probeMs, signal) =>
+        await cachedRemoteDaemonHealth(remoteInfo, probeMs, signal, healthRecovery?.dispatch),
     });
   }
   remoteInfo.capabilities = remoteDaemonCapabilities(health);
