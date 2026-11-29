@@ -985,6 +985,9 @@ async function proxyErrorResponse(error: unknown, request: Request): Promise<Res
       ok: false,
       error: normalized.message,
       code: normalized.code,
+      ...(normalized.details?.reason === 'insecure_credential_transport'
+        ? { details: { reason: normalized.details.reason }, hint: normalized.hint }
+        : {}),
       ...details,
     },
     { status: normalized.code === 'INVALID_ARGS' ? 400 : 500 },

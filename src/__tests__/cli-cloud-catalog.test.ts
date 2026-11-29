@@ -111,7 +111,7 @@ test.each(['user config', 'configured file', 'explicit config'])(
 );
 
 test.each([
-  ['http://issuer.example', undefined, 'cloud_invalid_origin'],
+  ['http://issuer.example', undefined, 'insecure_credential_transport'],
   ['https://issuer.example', 'invalid origin secret', 'cloud_invalid_origin'],
   ['https://issuer.example', 'https://elsewhere.example', 'cloud_login_origin_mismatch'],
 ])(
@@ -313,7 +313,7 @@ test('reports an invalid catalog key origin without offering a login or sending 
     env: {
       AGENT_DEVICE_STATE_DIR: mkdtempForTestSync('cloud-catalog-key-origin-'),
       AGENT_DEVICE_CLOUD_API_KEY: 'test-catalog-key',
-      AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: 'http://untrusted.example/',
+      AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: 'ftp://untrusted.example/',
     },
   });
   const { error } = JSON.parse(result.stdout);
