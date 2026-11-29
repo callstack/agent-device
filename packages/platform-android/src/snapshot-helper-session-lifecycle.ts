@@ -133,8 +133,8 @@ const operationHolds = (): Map<string, AndroidSnapshotHelperOperationHold> =>
 /**
  * Runs one backend operation as an owner of the session generation its captures start. Inside the
  * hold, each capture is still a fresh read, but it reuses the held generation instead of releasing
- * it. Piggyback commands see no session, so the operation's input takes the transport it takes
- * without one. Operations that overlap on one device, nested or concurrent, share the hold: the last
+ * it. Other commands on the device piggyback on the held generation as on any live session; the
+ * operation's own input dispatch decides whether it uses it. Operations that overlap on one device, nested or concurrent, share the hold: the last
  * holder to return or throw stops the generation the holders started. A generation that was live
  * when the hold began belongs to another owner and keeps running.
  */
@@ -223,13 +223,11 @@ export async function acquireAndroidSnapshotHelperSession(
 
 /**
  * The live session for a device, or `undefined` when none is running. Commands that may only
- * piggyback on an existing session — never start one — read ownership through this. Under an
- * operation hold it answers `undefined`: the held generation serves that operation's captures only.
+ * piggyback on an existing session — never start one — read ownership through this.
  */
 export async function getLiveAndroidSnapshotHelperSession(
   deviceKey: string,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
-  if (operationHolds().has(deviceKey)) return undefined;
   const session = sessions().get(deviceKey);
   if (session && hasAndroidSnapshotHelperProcessEnded(session.process)) {
     await stopAndroidSnapshotHelperSession(deviceKey, { force: true });

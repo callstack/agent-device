@@ -41,7 +41,7 @@ import {
 } from './ime-helper.ts';
 import { getAndroidTestImeOwnership } from './ime-state.ts';
 import { discloseAdbInputDispatch } from './adb-failure.ts';
-import { focusAndroid } from './input-actions.ts';
+import { focusAndroid, type AndroidInputDispatchOptions } from './input-actions.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
 import { holdAndroidSnapshotHelperSessionForOperation } from './snapshot-helper-session-lifecycle.ts';
 import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-retirement.ts';
@@ -93,7 +93,8 @@ export async function typeAndroid(device: DeviceInfo, text: string, delayMs = 0)
 /**
  * Replaces the text of the field at the point. Outside a daemon session, the fill owns the helper
  * generation its reads start: the pre-read and the verification samples share one helper start and
- * one stop, and the helper is stopped before the fill returns.
+ * one stop, and the helper is stopped before the fill returns. The held helper serves the fill's
+ * reads only; the fill's own input stays off it.
  */
 export async function fillAndroid(
   device: DeviceInfo,
@@ -126,9 +127,11 @@ async function fillAndroidTarget(
     const verification = await verifyAndroidFilledText(device, x, y, text, helper);
     return completeAndroidFillVerification(text, beforeTarget, verification);
   }
+  const inputDispatch = resolveAndroidFillInputDispatch(helper);
   const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
   if (
     delayMs === 0 &&
+    inputDispatch.channel !== 'adb-shell' &&
     (await runAndroidAutomationHelper(device, {
       action: 'input',
       input: { kind: 'fill', x, y, text },
@@ -142,7 +145,7 @@ async function fillAndroidTarget(
   let dispatchedSteps = 0;
   try {
     for (const attempt of buildAndroidShellFillAttempts(delayMs)) {
-      await focusAndroid(device, x, y);
+      await focusAndroid(device, x, y, inputDispatch);
       dispatchedSteps += 1;
       const channel = await admitAndroidTextChannel(device, 'fill', text);
       if (channel.backend === 'test-ime') {
@@ -175,6 +178,13 @@ async function fillAndroidTarget(
   }
 
   return completeAndroidFillVerification(text, beforeTarget, lastVerification);
+}
+
+/** Only a daemon-session fill dispatches its input over the helper session. */
+function resolveAndroidFillInputDispatch(
+  helper: AndroidHelperSessionOptions,
+): AndroidInputDispatchOptions {
+  return helper.helperSessionScope === 'daemon-session' ? {} : { channel: 'adb-shell' };
 }
 
 type AndroidShellFillAttempt = {
@@ -393,7 +403,7 @@ async function fillAndroidImeHelper(
     ) {
       await confirmAndroidTestImeRebound(device);
     }
-    await focusAndroid(device, x, y);
+    await focusAndroid(device, x, y, resolveAndroidFillInputDispatch(helper));
     dispatchedSteps += 1;
     return await attemptFill();
   };

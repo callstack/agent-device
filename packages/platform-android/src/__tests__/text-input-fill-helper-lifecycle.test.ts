@@ -5,6 +5,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import { fillAndroid } from '../text-input.ts';
+import { pressAndroid } from '../input-actions.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
 import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
 import {
@@ -28,6 +29,7 @@ type FillWorld = {
   processes: FakeAndroidProcess[];
   captures: number;
   helperInputs: string[];
+  helperTaps: number;
   providerFills: string[];
   provider: AndroidAdbProvider;
 };
@@ -37,7 +39,7 @@ function createFillWorld(
     providerText?: boolean;
     helperInputFails?: boolean;
     shellTextError?: Error;
-    beforeShellText?: () => Promise<void>;
+    beforeShellText?: () => Promise<unknown>;
   } = {},
 ): FillWorld {
   let fieldText = 'old';
@@ -47,6 +49,7 @@ function createFillWorld(
     processes: [],
     captures: 0,
     helperInputs: [],
+    helperTaps: 0,
     providerFills: [],
   } as unknown as FillWorld;
   const persistent = createPersistentSnapshotHelperProvider({
@@ -55,6 +58,10 @@ function createFillWorld(
     processes: world.processes,
     sessionCommands: ['input', 'snapshot-immediate'],
     sessionInput: (input) => {
+      if (input.kind === 'tap') {
+        world.helperTaps += 1;
+        return;
+      }
       world.helperInputs.push(input.text ?? '');
       fieldText = input.text ?? '';
     },
@@ -73,6 +80,7 @@ function createFillWorld(
     snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
     exec: async (args, execOptions) => {
       if (args.join(' ') === 'shell input keyevent KEYCODE_DEL') fieldText = '';
+      if (args.join(' ') === 'shell input tap 10 10') world.calls.push(args);
       if (args[0] === 'shell' && args[1] === 'input' && args[2] === 'text') {
         world.calls.push(args);
         await options.beforeShellText?.();
@@ -121,6 +129,10 @@ function shellTextInputs(world: FillWorld): number {
   return world.calls.filter((args) => args[1] === 'input' && args[2] === 'text').length;
 }
 
+function shellFocusTaps(world: FillWorld): number {
+  return world.calls.filter((args) => args.join(' ') === 'shell input tap 10 10').length;
+}
+
 test('an app-less fill starts and stops one helper across its pre-read and verification samples', async () => {
   const world = createFillWorld();
 
@@ -131,9 +143,42 @@ test('an app-less fill starts and stops one helper across its pre-read and verif
   assert.equal(world.spawnArgs.length, 1);
   assert.equal(helperStops(world), 1);
   assert.equal(world.processes[0]?.exitCode, 0);
-  // The held helper serves reads only: the text still goes over the shell channel.
+  // The held helper serves reads only: the focus tap and the text still go over the shell channel.
   assert.deepEqual(world.helperInputs, []);
+  assert.equal(world.helperTaps, 0);
+  assert.equal(shellFocusTaps(world), 1);
   assert.equal(shellTextInputs(world), 1);
+});
+
+test('other commands on the device piggyback on the helper an app-less fill holds', async () => {
+  let spawnsDuringFill: number | undefined;
+  let stopsDuringFill: number | undefined;
+  let helperRunningDuringFill: boolean | undefined;
+  const world = createFillWorld({
+    beforeShellText: async () => {
+      // An unrelated command-scope read and a tap arrive while the fill types.
+      await captureAndroidUiHierarchy(ANDROID_EMULATOR, {});
+      await pressAndroid(ANDROID_EMULATOR, 50, 50);
+      spawnsDuringFill = world.spawnArgs.length;
+      stopsDuringFill = helperStops(world);
+      helperRunningDuringFill = world.processes[0]?.exitCode === null;
+    },
+  });
+
+  await runFill(world);
+
+  assert.equal(spawnsDuringFill, 1);
+  assert.equal(stopsDuringFill, 0);
+  assert.equal(helperRunningDuringFill, true);
+  // The unrelated tap reused the held helper; the fill's own input stayed on the shell channel.
+  assert.equal(world.helperTaps, 1);
+  assert.deepEqual(world.helperInputs, []);
+  assert.equal(shellFocusTaps(world), 1);
+  assert.equal(shellTextInputs(world), 1);
+  // The pre-read, the unrelated read, and the two verification samples.
+  assert.equal(world.captures, 4);
+  assert.equal(world.spawnArgs.length, 1);
+  assert.equal(helperStops(world), 1);
 });
 
 test('a daemon-session fill keeps its helper and dispatches over helper input', async () => {

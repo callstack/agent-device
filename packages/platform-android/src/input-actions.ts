@@ -33,11 +33,12 @@ import { executeAndroidTouchPlan, readAndroidGestureViewportReading } from './to
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
 
 /**
- * What a caller may steer on a dispatched input command: cancellation only. The wider executor
- * options stay out on purpose — `allowFailure` would let a dispatch claim success over a failed
- * adb command, which no input dispatch may do.
+ * What a caller may steer on a dispatched input command: cancellation, and `channel: 'adb-shell'`
+ * to keep the dispatch off a live helper session. The wider executor options stay out on purpose —
+ * `allowFailure` would let a dispatch claim success over a failed adb command, which no input
+ * dispatch may do.
  */
-export type AndroidInputDispatchOptions = Readonly<{ signal?: AbortSignal }>;
+export type AndroidInputDispatchOptions = Readonly<{ signal?: AbortSignal; channel?: 'adb-shell' }>;
 
 export async function pressAndroid(
   device: DeviceInfo,
@@ -49,6 +50,7 @@ export async function pressAndroid(
   try {
     if (
       !options?.signal &&
+      options?.channel !== 'adb-shell' &&
       (await runAndroidAutomationHelper(device, { action: 'input', input: { kind: 'tap', x, y } }))
     )
       return;
@@ -309,8 +311,13 @@ export async function longPressAndroid(
   );
 }
 
-export async function focusAndroid(device: DeviceInfo, x: number, y: number): Promise<void> {
-  await pressAndroid(device, x, y);
+export async function focusAndroid(
+  device: DeviceInfo,
+  x: number,
+  y: number,
+  options?: AndroidInputDispatchOptions,
+): Promise<void> {
+  await pressAndroid(device, x, y, options);
 }
 
 export async function scrollAndroid(
