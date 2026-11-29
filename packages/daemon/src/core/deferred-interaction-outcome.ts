@@ -73,7 +73,19 @@ export type DeferredInteractionOutcomeMark = {
    * one surface, which is exactly when that published tree may stand as the baseline.
    */
   settle?: SettleObservation | undefined;
+  /**
+   * Set when the dispatch sent no gesture: the surface `holdDeferredSurface` read before the ADR 0014
+   * seam. The mutation then marks nothing, and the session keeps what it held before it.
+   */
+  noGesture?: HeldDeferredSurface | undefined;
 };
+
+/** The session's deferred surface as a mutation found it, before its ADR 0014 seam could retire it. */
+export type HeldDeferredSurface = { readonly surface: DeferredSurface | undefined };
+
+export function holdDeferredSurface(session: SessionState): HeldDeferredSurface {
+  return { surface: session.deferredSurface };
+}
 
 export function markDeferredInteractionOutcome(
   params: DeferredInteractionOutcomeMark & { session: SessionState },
@@ -87,7 +99,16 @@ export function markDeferredInteractionOutcome(
     androidFreshnessBaseline,
     preActionTree,
     settle,
+    noGesture,
   } = params;
+  if (noGesture) {
+    // Nothing moved, so the earlier mutation's record still describes the screen. A `stabilize`
+    // record survives the seam on its own; a `recheck` record the seam retired comes back.
+    if (noGesture.surface?.kind === 'recheck' && session.deferredSurface === undefined) {
+      session.deferredSurface = noGesture.surface;
+    }
+    return;
+  }
   if (isNavigationSensitiveAction(action)) {
     // A converged settle stored its final capture as the session snapshot (`diff` is attached only
     // then). When the helper also proved that capture a complete read after a cache reset, it is

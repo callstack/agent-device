@@ -332,6 +332,10 @@ test('usageForCommand resolves gestures help topic', async () => {
   assert.match(help, /Rare iOS accessibility gap/);
   assert.match(help, /agent-device click @e66 --button secondary --platform macos/);
   assert.match(help, /fixed pixel wheel steps/);
+  assert.match(
+    help,
+    /reports passes: 0 sent no gesture and adds no wait of its own; a wait owed by an earlier gesture still applies/,
+  );
 });
 
 test('usageForCommand resolves tv help topic', async () => {

@@ -9,7 +9,11 @@ import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import { ensureAndroidBlockingSystemDialogReady } from './android-system-dialog.ts';
-import { markDeferredInteractionOutcome } from '../core/deferred-interaction-outcome.ts';
+import {
+  holdDeferredSurface,
+  markDeferredInteractionOutcome,
+  type HeldDeferredSurface,
+} from '../core/deferred-interaction-outcome.ts';
 import {
   augmentScrollVisualizationResult,
   recordTouchVisualizationEvent,
@@ -94,6 +98,7 @@ export async function dispatchGenericCommand(params: {
     ...contextFromFlags(req.flags, current.appBundleId, current.trace?.outPath),
     surface: current.surface,
   };
+  const heldSurface = holdDeferredSurface(current);
   // ADR 0014 side-effect seam for generic-route leaves (back/home/rotate/scroll/
   // tv-remote/app-switcher/viewport/focus). Effect classification
   // is the honesty guard that decides which of these mutate; expire the frame
@@ -121,6 +126,7 @@ export async function dispatchGenericCommand(params: {
     recorded,
     data,
     actionStartedAt,
+    heldSurface,
     readinessWarning:
       preflightReadiness.status === 'recovered' ? preflightReadiness.warning : undefined,
     observeSettle: settlePlan.observe,
@@ -142,6 +148,7 @@ async function finalizeGenericCommand(params: {
   recorded: RecordedGenericRequest;
   data: Record<string, unknown> | void;
   actionStartedAt: number;
+  heldSurface: HeldDeferredSurface;
   readinessWarning: string | undefined;
   observeSettle?: () => Promise<SettleObservation | undefined>;
   androidObservation?: AndroidObservationAdapter;
@@ -169,14 +176,13 @@ async function finalizeGenericCommand(params: {
     clientArtifactPaths: req.meta?.clientArtifactPaths,
   });
 
-  if (dispatchedGesture(command, data)) {
-    markDeferredInteractionOutcome({
-      session: sessionStore.requireCurrent(ref),
-      command,
-      positionals: params.resolvedPositionals,
-      flags: req.flags,
-    });
-  }
+  markDeferredInteractionOutcome({
+    session: sessionStore.requireCurrent(ref),
+    command,
+    positionals: params.resolvedPositionals,
+    flags: req.flags,
+    noGesture: dispatchedGesture(command, data) ? undefined : params.heldSurface,
+  });
 
   // Strictly after the deferred-outcome markers so settle's first capture folds
   // in the #1542 post-gesture stabilization, and after the recorded action so
@@ -192,8 +198,7 @@ async function finalizeGenericCommand(params: {
 
 /**
  * A pass-counted scroll (`--until`, `top`/`bottom`) that stopped on its first capture sent no
- * gesture, so it owes no deferred outcome. Skipping the mark also keeps a stabilization an earlier
- * gesture still owes.
+ * gesture, so it owes no deferred outcome and keeps the one an earlier mutation left.
  */
 function dispatchedGesture(command: string, data: Record<string, unknown> | void): boolean {
   if (command !== 'scroll' || !data) return true;
