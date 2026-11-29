@@ -77,7 +77,9 @@ test('the local signature agrees with the uncached walk over the launch entry', 
 });
 
 for (const mode of ['built', 'source'] as const) {
-  test(`a ${mode} checkout client fingerprints its launch entry through the stat-validated cache`, async () => {
+  test(`a ${mode} checkout client fingerprints its launch entry through the stat-validated cache`, async ({
+    skip,
+  }) => {
     // A built checkout runs Vitest without `--experimental-strip-types`, so it routes the DIST
     // entry; stub the mode marker to reach the source entry. Either walk reads every module of its
     // graph, so a repeated question must answer from `statSync` alone.
@@ -86,6 +88,10 @@ for (const mode of ['built', 'source'] as const) {
     resetAllProcessMemosForTests();
     try {
       const spec = resolveDaemonLaunchSpec();
+      // An unbuilt checkout launches its source even without the mode marker, so it has no built
+      // entry to cover.
+      if (mode === 'built' && spec.useSrc) skip('the checkout has no built daemon entry');
+      assert.equal(spec.useSrc, mode === 'source');
       const entryPath = spec.useSrc ? spec.srcPath : spec.distPath;
       const entryTree = path.join(spec.root, spec.useSrc ? 'src' : 'dist');
       const expected = computeDaemonCodeSignature(entryPath, spec.root);
