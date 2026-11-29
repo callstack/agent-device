@@ -111,7 +111,7 @@ test('device release --stale settles a provably dead owner daemonlessly and refu
   }
 });
 
-test('device status --stale offers the exact release command for provably dead owners', async () => {
+test('device status --stale offers the exact release command for reclaimable owners', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
   try {
     writeClaim(claimsDir, {
@@ -129,7 +129,7 @@ test('device status --stale offers the exact release command for provably dead o
     });
     assert.match(
       result.stdout,
-      /Release provably dead owners with: agent-device device release --stale/,
+      /Release reclaimable owners with: agent-device device release --stale/,
     );
   } finally {
     fs.rmSync(claimsDir, { recursive: true, force: true });
