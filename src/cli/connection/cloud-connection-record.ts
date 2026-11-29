@@ -63,6 +63,12 @@ export type CloudConnectionRecord = {
   deadlineAt?: string;
   hostedLeaseId?: string;
   brokerReleased?: true;
+  /** 1 when the hosted broker acknowledged `Readiness-Protocol: 1` for this generation. */
+  readiness?: 1;
+  /** Wall-clock end of the original connect budget. A restarted connect resumes only before it. */
+  readyBy?: string;
+  /** The readiness receipt the hosted broker has not acknowledged yet. */
+  receipt?: { elapsedMs: number | null };
 };
 
 function hash(value: string): string {
@@ -73,18 +79,24 @@ export function cloudConnectionDir({ stateDir, session }: ConnectionLocation): s
   return path.join(stateDir, 'cloud-connections', hash(session));
 }
 
+const CONNECTION_LOCK_TIMEOUT_MS = 180_000;
+
 export async function withConnectionLock<T>(
   stateDir: string,
   session: string,
   task: () => Promise<T>,
   onContention?: () => void,
+  wait?: { timeoutMs: number; signal: AbortSignal; mapError: (error: unknown) => unknown },
 ): Promise<T> {
   return await withProcessLock({
     acquire: () =>
       acquireProcessLock({
         ...connectionLockOptions({ stateDir, session }),
-        timeoutMs: 180_000,
+        timeoutMs: Math.min(CONNECTION_LOCK_TIMEOUT_MS, wait?.timeoutMs ?? Infinity),
+        signal: wait?.signal,
         onContention,
+      }).catch((error: unknown) => {
+        throw wait ? wait.mapError(error) : error;
       }),
     task,
   });
@@ -238,6 +250,7 @@ function isCloudConnectionRecord(
     (record.deadlineAt === undefined || typeof record.deadlineAt === 'string') &&
     (record.hostedLeaseId === undefined || typeof record.hostedLeaseId === 'string') &&
     (record.brokerReleased === undefined || record.brokerReleased === true) &&
+    hasValidReadinessFields(record) &&
     hasValidStoredAccepts(record.accepts) &&
     (record.phase === 'pending' || record.phase === 'committed' || record.phase === 'closing')
   );
@@ -272,6 +285,20 @@ function hasValidCloudRecordFingerprint(record: Record<string, unknown>): boolea
       record.brokerReleased === true &&
       typeof record.id === 'string')
   );
+}
+
+function hasValidReadinessFields(record: Record<string, unknown>): boolean {
+  return (
+    (record.readiness === undefined || record.readiness === 1) &&
+    (record.readyBy === undefined || typeof record.readyBy === 'string') &&
+    hasValidStoredReceipt(record.receipt)
+  );
+}
+
+function hasValidStoredReceipt(receipt: unknown): boolean {
+  if (receipt === undefined) return true;
+  const elapsedMs = asCloudRecord(receipt)?.elapsedMs;
+  return elapsedMs === null || (Number.isSafeInteger(elapsedMs) && (elapsedMs as number) >= 0);
 }
 
 function hasValidStoredAccepts(accepts: unknown): boolean {
@@ -326,13 +353,17 @@ export function prepareReleasedCloudConnection(
   };
 }
 
+export function cloudRequestFingerprint(request: CloudSessionRequest): string {
+  return hash(JSON.stringify(request));
+}
+
 export function prepareCloudConnection(
   session: string,
   request: CloudSessionRequest,
   origin: string,
   pending: CloudConnectionRecord | null,
 ): CloudConnectionRecord {
-  const fingerprint = hash(JSON.stringify(request));
+  const fingerprint = cloudRequestFingerprint(request);
   if (pending) {
     if (
       pending.phase !== 'pending' ||
@@ -365,9 +396,14 @@ function assertCloudConnectionOwner(
   readCurrentCloudConnection(location, generation);
 }
 
+/**
+ * The committed generation that a command may use. `staged` also admits the pending generation that
+ * `connect` staged for its readiness check; only the connect owner and its attachment daemon pass it.
+ */
 export function readCurrentCloudConnection(
   location: ConnectionLocation,
   generation: string,
+  admit: 'committed' | 'staged' = 'committed',
 ): {
   record: CloudConnectionRecord;
   state: RemoteConnectionState;
@@ -378,7 +414,7 @@ export function readCurrentCloudConnection(
   const binding = state?.cloudSession;
   if (
     !record ||
-    record.phase !== 'committed' ||
+    (record.phase !== 'committed' && (admit !== 'staged' || record.phase !== 'pending')) ||
     record.brokerReleased ||
     record.generation !== generation ||
     state?.session !== location.session ||

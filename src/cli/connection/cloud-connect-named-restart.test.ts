@@ -51,7 +51,9 @@ function stubBroker(attachment: typeof attach = attach) {
     viewerUrl: 'https://viewer.example/session?token=private',
     attach: attachment,
   });
-  const loseNextCreateResponse = { armed: false };
+  const loseNextCreateResponse = { armed: false, lookupFinds: false };
+  // The stopped connect looks its allocation up by key; by default the broker cannot find it.
+  let lookupUnknown = false;
   const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
     const key = new Headers(init.headers).get('Idempotency-Key');
     calls.push({
@@ -72,6 +74,8 @@ function stubBroker(attachment: typeof attach = attach) {
       if (loseNextCreateResponse.armed) {
         loseNextCreateResponse.armed = false;
         vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 240_001);
+        vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 240_001);
+        lookupUnknown = !loseNextCreateResponse.lookupFinds;
         throw new DOMException('request timed out', 'TimeoutError');
       }
       return Response.json(created(hold.id), { status: 201 });
@@ -82,19 +86,26 @@ function stubBroker(attachment: typeof attach = attach) {
       }
       return new Response(null, { status: 204 });
     }
+    if (lookupUnknown) {
+      lookupUnknown = false;
+      return Response.json({ error: 'not_found' }, { status: 404 });
+    }
     return Response.json({ id: '00000000-0000-4000-8000-000000000001', state: 'running' });
   });
   vi.stubGlobal('fetch', fetchMock);
   return {
     calls,
     holds: byKey,
-    loseNextCreateResponse: () => (loseNextCreateResponse.armed = true),
+    loseNextCreateResponse: (options: { lookupFinds?: boolean } = {}) => {
+      loseNextCreateResponse.armed = true;
+      loseNextCreateResponse.lookupFinds = options.lookupFinds ?? false;
+    },
     posts: () => calls.filter((call) => call.method === 'POST'),
     deletes: () => calls.filter((call) => call.method === 'DELETE'),
   };
 }
 
-test('a named restart of a proxy front reuses the first run lease id', async () => {
+test('a named restart of a proxy front reuses the lease id that connect allocated', async () => {
   const stateDir = freshStateDir();
   stubBroker(proxyFrontDevice.attach);
   // One front serves both CLI invocations, so it still holds the lease the first run allocated.
@@ -105,15 +116,21 @@ test('a named restart of a proxy front reuses the first run lease id', async () 
     answers.push({ command: req.command, data: response.ok ? response.data : undefined });
     return response;
   };
-  expect((await runCliCapture(connectArgs, { env: processEnv(stateDir) })).code).toBeNull();
+  const connected = await runCliCapture(connectArgs, {
+    env: processEnv(stateDir),
+    sendToDaemon: front,
+  });
+  expect(connected.code, connected.stderr || connected.stdout).toBeNull();
+  const leaseId = connected.calls.find((call) => call.command === 'lease_allocate')?.meta?.leaseId;
+  expect(leaseId).toEqual(expect.any(String));
 
   const first = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
     env: processEnv(stateDir),
     sendToDaemon: front,
   });
   expect(first.code, first.stderr || first.stdout).toBeNull();
-  const leaseId = first.calls.find((call) => call.command === 'lease_allocate')?.meta?.leaseId;
-  expect(leaseId).toEqual(expect.any(String));
+  expect(first.calls.map(({ command }) => command)).toEqual(['lease_heartbeat', 'open']);
+  expect(first.calls.at(-1)).toMatchObject({ command: 'open', meta: { leaseId } });
 
   const restarted = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
     env: processEnv(stateDir),
@@ -128,7 +145,12 @@ test('a named restart of a proxy front reuses the first run lease id', async () 
     answers.some((answer) => answer.command.startsWith('lease_') && isReused(answer.data)),
   ).toBe(true);
   expect(
-    (await runCliCapture(['disconnect', '--json'], { env: processEnv(stateDir) })).code,
+    (
+      await runCliCapture(['disconnect', '--json'], {
+        env: processEnv(stateDir),
+        sendToDaemon: front,
+      })
+    ).code,
   ).toBeNull();
 });
 
@@ -181,7 +203,7 @@ test('a lost preload response binds retry to the same archive and idempotency ke
   broker.loseNextCreateResponse();
   const crashed = await runCliCapture(args, { env: processEnv(stateDir) });
   expect(JSON.parse(crashed.stdout).error.details.reason).toBe('cloud_session_connect_timeout');
-  vi.mocked(Date.now).mockRestore();
+  vi.restoreAllMocks();
   // The broker holds funds for the key, and the CLI holds only a pending intent.
   expect(readCloudConnection(locationOf(stateDir))).toMatchObject({ phase: 'pending' });
   expect(broker.holds.size).toBe(1);
@@ -219,6 +241,25 @@ test('a lost preload response binds retry to the same archive and idempotency ke
   expect(opened.calls[0]?.flags?.daemonBaseUrl).toBe(attach.daemonBaseUrl);
 });
 
+test('a lost create response that the broker can find is ended, and the retry starts a new generation', async () => {
+  const stateDir = freshStateDir();
+  const broker = stubBroker();
+  broker.loseNextCreateResponse({ lookupFinds: true });
+  const crashed = await runCliCapture(connectArgs, { env: processEnv(stateDir) });
+  expect(JSON.parse(crashed.stdout).error.details).toMatchObject({
+    reason: 'cloud_session_connect_timeout',
+    stage: 'allocation',
+  });
+  vi.restoreAllMocks();
+  expect(broker.calls.map((call) => call.method)).toEqual(['POST', 'GET', 'DELETE']);
+  expect(readCloudConnection(locationOf(stateDir))).toBeNull();
+
+  const retried = await runCliCapture(connectArgs, { env: processEnv(stateDir) });
+  expect(retried.code, retried.stderr || retried.stdout).toBeNull();
+  const [firstPost, secondPost] = broker.posts();
+  expect(secondPost?.key).not.toBe(firstPost?.key);
+});
+
 test.each([
   ['a missing attachment file', (file: string) => fs.rmSync(file)],
   ['an attachment file that is not JSON', (file: string) => fs.writeFileSync(file, '{not json')],
@@ -254,11 +295,13 @@ test.each([
     expect(readCloudConnection(locationOf(stateDir))).toMatchObject({ phase: 'committed' });
 
     const reconnect = await runCliCapture(connectArgs, { env: processEnv(stateDir) });
+    // The identical connect re-checks the committed binding, which cannot attach: no new session.
     expect(JSON.parse(reconnect.stdout).error).toMatchObject({
-      code: 'INVALID_ARGS',
-      details: { session: sessionName },
+      code: 'COMMAND_FAILED',
+      details: { reason: 'cloud_attachment_unavailable' },
     });
     expect(broker.posts()).toHaveLength(1);
+    expect(broker.deletes()).toEqual([]);
 
     expect(
       (await runCliCapture(['disconnect', '--json'], { env: processEnv(stateDir) })).code,
@@ -270,12 +313,19 @@ test.each([
   },
 );
 
-test('connect on a named session that is already bound conflicts, and --force ends the old device before creating a new one', async () => {
+test('connect on a named session that is already bound re-checks it, a different connect conflicts, and --force ends the old device before creating a new one', async () => {
   const stateDir = freshStateDir();
   const broker = stubBroker();
   expect((await runCliCapture(connectArgs, { env: processEnv(stateDir) })).code).toBeNull();
 
-  const conflict = await runCliCapture(connectArgs, { env: processEnv(stateDir) });
+  const again = await runCliCapture(connectArgs, { env: processEnv(stateDir) });
+  expect(again.code, again.stderr || again.stdout).toBeNull();
+  expect(JSON.parse(again.stdout).data.cloudSessionId).toBe('00000000-0000-4000-8000-000000000001');
+  expect(again.calls.map(({ command }) => command)).toEqual(['devices', 'settings']);
+
+  const conflict = await runCliCapture([...connectArgs, '--max-minutes', '30'], {
+    env: processEnv(stateDir),
+  });
   expect(conflict.code).toBe(1);
   expect(JSON.parse(conflict.stdout).error).toMatchObject({ code: 'INVALID_ARGS' });
   expect(broker.posts()).toHaveLength(1);

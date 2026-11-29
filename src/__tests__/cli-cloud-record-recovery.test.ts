@@ -31,6 +31,8 @@ async function timeOutAllocation(
   fetchMock: ReturnType<typeof stubCloudApi>,
 ) {
   timeOutNextCreate(fetchMock);
+  // The stopped connect looks its allocation up by key to end it; an unknown key leaves the record.
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   const result = await runCliCapture(connectArgs, { env });
   expect(JSON.parse(result.stdout).error.details.reason).toBe('cloud_session_connect_timeout');
   vi.restoreAllMocks();
@@ -51,7 +53,7 @@ test('refuses a retry from another account before it requests an allocation', as
     details: { reason: 'cloud_connection_credential_mismatch' },
     hint: expect.stringContaining('disconnect --forget'),
   });
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET']);
   expect(readCloudConnection(location)).toEqual(pending);
 });
 
@@ -87,10 +89,11 @@ test('a 429 retry under the original credential keeps the pending generation', a
     status: 429,
     reason: 'concurrency_limit',
   });
-  expect(fetchMock.mock.calls.map(([, init]) => postKey(init))).toEqual([
-    pending?.generation,
-    pending?.generation,
-  ]);
+  expect(
+    fetchMock.mock.calls
+      .filter(([, init]) => init.method === 'POST')
+      .map(([, init]) => postKey(init)),
+  ).toEqual([pending?.generation, pending?.generation]);
   expect(readCloudConnection(location)).toEqual(pending);
 });
 
@@ -119,11 +122,12 @@ test.each([
   expect(readCloudConnection(location)?.generation).toBe(pending?.generation);
   expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual([
     'POST',
+    'GET',
     'POST',
     'GET',
     'GET',
   ]);
-  for (const [url] of fetchMock.mock.calls.slice(2)) {
+  for (const [url] of fetchMock.mock.calls.filter(([, init]) => init.method === 'GET')) {
     expect(url.searchParams.get('idempotencyKey')).toBe(pending?.generation);
   }
 });
@@ -276,12 +280,13 @@ test.each([
     const result = await runCliCapture(['disconnect', '--json'], { env: loginEnv });
     expect(result.code, result.stdout).toBeNull();
     expect(readCloudConnection(location)).toBeNull();
-    const [url, init] = fetchMock.mock.calls[3]!;
+    const [url, init] = fetchMock.mock.calls[4]!;
     expect(url.searchParams.get('idempotencyKey')).toBe(pending?.generation);
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer rotated-access-token');
     expect(fetchMock.mock.calls.map(([, call]) => call.method)).toEqual([
       'POST',
       'POST',
+      'GET',
       'POST',
       'GET',
       'DELETE',
@@ -339,6 +344,31 @@ test.each([
     expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_session_invalid');
     expect(refused.stdout + refused.stderr).not.toContain(hostedDevice.id);
     expect(readCloudConnection(location)).toEqual(pending);
-    expect(broker.mock.calls.map(([, request]) => request.method)).toEqual(['POST', 'GET']);
+    expect(broker.mock.calls.map(([, request]) => request.method)).toEqual(['POST', 'GET', 'GET']);
   },
 );
+
+test('an inconclusive refusal to end an observed allocation keeps its lease ID', async () => {
+  const env = cloudEnv();
+  const fetchMock = stubCloudApi();
+  timeOutNextCreate(
+    fetchMock,
+    Response.json(
+      {
+        error: 'allocation_in_progress',
+        id: hostedDevice.id,
+      },
+      { status: 409 },
+    ),
+  );
+  // The stopped connect's DELETE of the observed allocation fails, so the record keeps the ID.
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  expect((await runCliCapture(connectArgs, { env })).code).toBe(1);
+  vi.restoreAllMocks();
+  expect(readCloudConnection(locationOf(env))?.id).toBe(hostedDevice.id);
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'rate_limited' }, { status: 429 }));
+  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBe(1);
+  expect(readCloudConnection(locationOf(env))?.id).toBe(hostedDevice.id);
+  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
+  expect(fetchMock.mock.calls.at(-1)?.[0].pathname).toBe(`/v1/sessions/${hostedDevice.id}`);
+});

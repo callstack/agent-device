@@ -24,6 +24,7 @@ import type {
   LeaseDevice,
 } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
+import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
 import {
   applyDefaultPlatformBinding,
@@ -225,7 +226,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         const commandProgress = createCommandProgressState();
         const { dispatchWithLeaseAdmission } =
           await import('./cli/commands/connection-lease-admission.ts');
-        const { createCliDaemonTransport } = await import('./cli/cli-daemon-transport.ts');
+        const { createCliDaemonTransport, createClientDaemonTransport } =
+          await import('./cli/cli-daemon-transport.ts');
         await dispatchWithLeaseAdmission(ctx.leaseAdmission?.checked, transport, {
           rematerialize: async (check) => await resolveRemoteContext(ctx, transport, check),
           dispatch: async (send) => {
@@ -243,7 +245,13 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 cloudLocation: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
               }),
             });
-            await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress);
+            await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
+              clientFor: (config, clientHost) =>
+                createAgentDeviceClient(config, {
+                  host: clientHost,
+                  transport: createClientDaemonTransport(resolveRunTransport(deps, clientHost)),
+                }),
+            });
           },
         });
       } catch (error) {
@@ -482,6 +490,7 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
+  await retrySavedReadinessReceipt(ctx.host, location, session.generation);
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
@@ -491,6 +500,25 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     ctx.connectionMetadata = undefined;
     ctx.commandConnection = null;
   }
+}
+
+/** Delivers a readiness receipt that `connect` could not deliver, before ordinary use. */
+async function retrySavedReadinessReceipt(
+  host: HostEnvironment,
+  location: { stateDir: string; session: string },
+  generation: string,
+): Promise<void> {
+  const { readCloudConnection } = await import('./cli/connection/cloud-connection-record.ts');
+  const record = (() => {
+    try {
+      return readCloudConnection(location);
+    } catch {
+      return null;
+    }
+  })();
+  if (!record?.receipt || record.generation !== generation) return;
+  const { retryReadinessReceipt } = await import('./cli/connection/cloud-connect.ts');
+  await retryReadinessReceipt(location, generation, host);
 }
 
 async function resolveRemoteContext(
@@ -662,6 +690,7 @@ async function dispatchCliCommand(
   client: ReturnType<typeof createAgentDeviceClient>,
   replayTestReporterRuntime: ReplayTestReporterRuntime | undefined,
   commandProgress: CommandProgressState,
+  clients: { clientFor: NonNullable<ClientCommandParams['clientFor']> },
 ): Promise<void> {
   const { command, positionals, effectiveFlags } = ctx;
   if (command === 'batch') {
@@ -712,6 +741,7 @@ async function dispatchCliCommand(
       commandProgress,
       leaseDevice: ctx.leaseDevice,
       claimedConnection: ctx.claimedConnection,
+      clientFor: clients.clientFor,
     })
   ) {
     return;
@@ -761,7 +791,8 @@ async function handleRunCliFailure(
   // Node flushes stdout/stderr synchronously only to a file or TTY, and this
   // CLI is commonly piped by whatever is driving it. `exitAfterFlush` waits
   // for the writes above to actually reach the pipe first.
-  await exitAfterFlush(1);
+  const { exitCodeForFailure } = await import('./cli/connection/hosted-readiness.ts');
+  await exitAfterFlush(exitCodeForFailure(appErr));
 }
 
 function isDebugRequested(argv: string[]): boolean {

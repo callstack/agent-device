@@ -7,7 +7,7 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import { vi } from 'vitest';
-import type { CapturedDaemonRequest } from './cli-capture.ts';
+import { hostedReadinessReply, type CapturedDaemonRequest } from './cli-capture.ts';
 
 export const sessionName = 'cloud-qa';
 export const hostedDevice = {
@@ -58,9 +58,11 @@ export function timeOutNextCreate(
   beforeReply?: () => void,
 ): void {
   const clock = vi.spyOn(Date, 'now');
+  const monotonic = vi.spyOn(performance, 'now');
   fetchMock.mockImplementationOnce(async () => {
     beforeReply?.();
     clock.mockReturnValue(Date.now() + 240_001);
+    monotonic.mockReturnValue(performance.now() + 240_001);
     if (response) return response;
     throw new DOMException('request timed out', 'TimeoutError');
   });
@@ -126,7 +128,7 @@ export function withLeaseAllocation(
         return { ok: true, data: { endedLeases: [{ leaseId, outcome: 'released' }] } };
       }
     }
-    return inner ? await inner(req) : { ok: true, data: {} };
+    return inner ? await inner(req) : (hostedReadinessReply(req) ?? { ok: true, data: {} });
   };
 }
 

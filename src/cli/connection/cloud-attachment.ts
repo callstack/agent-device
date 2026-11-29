@@ -91,11 +91,29 @@ export async function bindCloudAttachment(options: CloudAttachmentOptions) {
   const { location, session } = options;
   if (session.transport === 'limrun') await requireHostedLimrunPlugin(options.host.env);
   return await withCloudConnectionOwner(location, session.generation, () =>
-    bindAttachmentFlags(options),
+    bindAttachmentFlags(options, 'committed', false),
   );
 }
 
-function bindAttachmentFlags(options: CloudAttachmentOptions): {
+/**
+ * Binds a generation for the connect owner, which already holds the connection lock: the staged
+ * generation of its readiness check, or the committed one it revalidates.
+ */
+export async function bindOwnedCloudAttachment(
+  options: CloudAttachmentOptions,
+  admit: 'committed' | 'staged',
+) {
+  if (options.session.transport === 'limrun') await requireHostedLimrunPlugin(options.host.env);
+  return bindAttachmentFlags(options, admit, true);
+}
+
+export type BoundCloudAttachment = ReturnType<typeof bindAttachmentFlags>;
+
+function bindAttachmentFlags(
+  options: CloudAttachmentOptions,
+  admit: 'committed' | 'staged',
+  lockHeld: boolean,
+): {
   host: HostEnvironment;
   flags: CliFlags;
   token: string;
@@ -114,7 +132,7 @@ function bindAttachmentFlags(options: CloudAttachmentOptions): {
     delete env.AGENT_DEVICE_CLOUD_API_KEY;
     delete env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN;
     const { location, session } = options;
-    const { record } = readCurrentCloudConnection(location, session.generation);
+    const { record } = readCurrentCloudConnection(location, session.generation, admit);
     const hostedLeaseId = record.hostedLeaseId ?? randomBytes(16).toString('hex');
     if (record.hostedLeaseId === undefined)
       writeCloudConnection(location, { ...record, hostedLeaseId });
@@ -142,7 +160,10 @@ function bindAttachmentFlags(options: CloudAttachmentOptions): {
       daemonStateDir: cloudLimrunDaemonDir(location, session),
       hostedLease: {
         id: hostedLeaseId,
-        replaceSettled: (id) => replaceHostedLeaseId(location, session.generation, id),
+        replaceSettled: (id) =>
+          lockHeld
+            ? Promise.resolve(replaceHostedLeaseIdLocked(location, session.generation, id, admit))
+            : replaceHostedLeaseId(location, session.generation, id),
       },
       proxyFront: false,
     };
@@ -193,15 +214,24 @@ async function replaceHostedLeaseId(
   generation: string,
   settledId: string,
 ): Promise<string> {
-  return await withCloudConnectionOwner(location, generation, () => {
-    const { record } = readCurrentCloudConnection(location, generation);
-    const currentId = record.hostedLeaseId;
-    if (!currentId) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-    if (currentId !== settledId) return currentId;
-    const hostedLeaseId = randomBytes(16).toString('hex');
-    writeCloudConnection(location, { ...record, hostedLeaseId });
-    return hostedLeaseId;
-  });
+  return await withCloudConnectionOwner(location, generation, () =>
+    replaceHostedLeaseIdLocked(location, generation, settledId, 'committed'),
+  );
+}
+
+function replaceHostedLeaseIdLocked(
+  location: ConnectionLocation,
+  generation: string,
+  settledId: string,
+  admit: 'committed' | 'staged',
+): string {
+  const { record } = readCurrentCloudConnection(location, generation, admit);
+  const currentId = record.hostedLeaseId;
+  if (!currentId) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  if (currentId !== settledId) return currentId;
+  const hostedLeaseId = randomBytes(16).toString('hex');
+  writeCloudConnection(location, { ...record, hostedLeaseId });
+  return hostedLeaseId;
 }
 
 export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) {
@@ -221,13 +251,14 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
   )
     throw refuse();
   const location = { stateDir, session };
-  const { record, state, binding } = readCurrentCloudConnection(location, generation);
+  // The connect owner starts this daemon for the staged generation before it commits.
+  const { record, state, binding } = readCurrentCloudConnection(location, generation, 'staged');
   if (!record.hostedLeaseId || !state.leaseBackend || binding.transport !== 'limrun')
     throw refuse();
   const attachment = resolveCloudAttachment(location, binding);
   if (attachment.kind !== 'limrun') throw refuse();
   const assertCurrent = () => {
-    const current = readCurrentCloudConnection(location, generation).record.hostedLeaseId;
+    const current = readCurrentCloudConnection(location, generation, 'staged').record.hostedLeaseId;
     if (!current) throw refuse();
     return current;
   };

@@ -641,12 +641,12 @@ test.each(['ios', 'android'] as const)(
     expect(connected.stdout + connected.stderr).not.toContain(scopedToken);
     const saved = readRemoteConnectionState(location)!;
     expect(saved.cloudSession).toMatchObject({ transport: 'limrun', id: hostedDevice.id });
+    expect(readCloudConnection(location)).toMatchObject({ hostedLeaseId: saved.leaseId ?? '-' });
     const generated = fs.readFileSync(saved.remoteConfigPath, 'utf8');
     expect(generated).not.toContain(scopedToken);
     expect(JSON.parse(generated)).toMatchObject({ tenant: 'cloud', session: location.session });
     const attachmentFile = cloudAttachmentPath(location);
     expect(fs.statSync(attachmentFile).mode & 0o077).toBe(0);
-
     const bind = (suppliedEnv = env) =>
       bindCloudAttachment({
         host: createTestHostEnvironment({ env: suppliedEnv }),
@@ -679,7 +679,6 @@ test.each(['ios', 'android'] as const)(
     expect(attached.host.env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN).toBeUndefined();
     expect(attached.flags.daemonAuthToken).toBeUndefined();
     expect(attached.daemonStateDir).toMatch(/cloud-connections.*daemon-/);
-
     writeHostedDaemonRegistration(location);
     let duringDelete: { stops: number; credentialPresent: boolean; phase?: string } | undefined;
     mock.mockImplementationOnce(async () => {
@@ -717,7 +716,7 @@ test.each(['leaseId', 'endedLeaseId'] as const)(
     const staleId = 'f'.repeat(32);
     writeRemoteConnectionState({
       stateDir: location.stateDir,
-      state: { ...state, [field]: staleId },
+      state: { ...state, leaseId: undefined, [field]: staleId },
     });
     const attachment = await bindCloudAttachment({
       location,
@@ -727,7 +726,6 @@ test.each(['leaseId', 'endedLeaseId'] as const)(
     });
     expect(attachment.hostedLease?.id).not.toBe(staleId);
     expect(readCloudConnection(location)?.hostedLeaseId).toBe(attachment.hostedLease?.id);
-
     const response = await runCliCapture(['artifacts', '--json'], {
       env,
       sendToDaemon: async (request) => {
@@ -774,6 +772,11 @@ test('a conflicting active hosted lease keeps its authoritative id', async () =>
   const broker = stubCloudApi();
   broker.mockResolvedValueOnce(Response.json(limrunLease('ios'), { status: 201 }));
   expect((await runCliCapture(args('ios'), { env })).code).toBeNull();
+  const connected = readRemoteConnectionState(location)!;
+  writeRemoteConnectionState({
+    stateDir: location.stateDir,
+    state: { ...connected, leaseId: undefined },
+  });
   const allocations: (string | undefined)[] = [];
   const response = await runCliCapture(['devices', '--json'], {
     env,
@@ -890,7 +893,11 @@ test('a stale materialization cannot overwrite the replacement cloud session', a
       remoteConfig: state.remoteConfigPath,
     },
     cloudGeneration: state.cloudSession?.generation,
-    selection: { stateDir: location.stateDir, state, existing: true },
+    selection: {
+      stateDir: location.stateDir,
+      state: { ...state, leaseId: undefined },
+      existing: true,
+    },
     client: createTestClient({
       allocate: async (request) => {
         signalAllocating();
@@ -931,7 +938,6 @@ test.each(['saved record', 'state only'] as const)(
       broker.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'running' }));
       methods.splice(1, 0, 'GET');
     }
-
     stop.mockRejectedValueOnce(new Error('private retirement failure'));
     const disconnect = await runCliCapture(['disconnect', '--json'], { env });
     expect(JSON.parse(disconnect.stdout).error.details.reason).toBe(
@@ -948,7 +954,6 @@ test.each(['saved record', 'state only'] as const)(
     const refused = await runCliCapture(['snapshot', '--json'], { env });
     expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connection_changed');
     expect(refused.calls).toEqual([]);
-
     const retryOptions = { env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined } };
     stop.mockRejectedValueOnce(new Error('private retirement failure'));
     const stillClosing = await runCliCapture(['disconnect', '--json'], retryOptions);
@@ -957,7 +962,6 @@ test.each(['saved record', 'state only'] as const)(
     );
     expect(readCloudConnection(location)).toMatchObject({ phase: 'closing', brokerReleased: true });
     expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(methods);
-
     const recovered = await runCliCapture(['disconnect', '--json'], retryOptions);
     expect(JSON.parse(recovered.stdout).data.released).toBe(true);
     expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(methods);

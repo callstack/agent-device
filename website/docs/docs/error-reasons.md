@@ -111,6 +111,11 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
+| `connect_timeout` | The hosted device did not answer the readiness check before the connect budget ran out. |
+| `connect_cancelled` | The caller interrupted connect before the hosted device was ready. |
+| `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
+| `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
+| `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
 
 ### `disconnect`
 

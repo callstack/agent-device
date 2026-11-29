@@ -147,6 +147,29 @@ function mockCloudSessionCreate(): ReturnType<typeof vi.fn> {
   return fetchMock;
 }
 
+// A hosted daemon that answers the readiness check: one booted device and a text-size read.
+const hostedReadyClient = {
+  devices: {
+    list: async () => [
+      {
+        platform: 'ios',
+        target: 'mobile',
+        kind: 'simulator',
+        id: 'HOSTED-SIM-1',
+        name: 'Hosted device',
+        booted: true,
+      },
+    ],
+  },
+  settings: {
+    update: async () => ({
+      setting: 'text-size',
+      category: 'large',
+      platformValue: 'UICTContentSizeCategoryL',
+    }),
+  },
+} as unknown as AgentDeviceClient;
+
 async function connectWithNoLogin(stateDir: string): Promise<void> {
   const stdoutCapture = beginStdoutCapture();
   try {
@@ -163,6 +186,7 @@ async function connectWithNoLogin(stateDir: string): Promise<void> {
         stateDir,
       },
       client: {} as AgentDeviceClient,
+      clientFor: () => hostedReadyClient,
     });
   } finally {
     stdoutCapture.restore();

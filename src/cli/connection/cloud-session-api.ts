@@ -1,6 +1,7 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
+import type { ConnectBudget } from './hosted-readiness.ts';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import {
@@ -56,7 +57,14 @@ export type CreatedCloudSession = {
   attachment: CloudAttachment;
   viewerUrl?: string;
   fallbackFrom?: string[];
+  /** 1 when the hosted broker acknowledged `Readiness-Protocol: 1` for this session. */
+  readiness?: 1;
 };
+
+/** Offered on every create. The hosted broker echoes it on the routes that accept a receipt. */
+const READINESS_PROTOCOL_HEADER = 'Readiness-Protocol';
+const READINESS_PROTOCOL_VERSION = '1';
+const READINESS_RECEIPT_TIMEOUT_MS = 2_000;
 
 const SESSIONS_PATH = '/v1/sessions';
 const PRELOADED_SESSIONS_PATH = '/v1/sessions/preloaded';
@@ -75,9 +83,6 @@ const LIMIT_REFUSAL_MESSAGES = {
   key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
   account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
 } as const;
-const CONNECT_TIMEOUT_MS = 240_000;
-// Give the provider its two-minute allocation window and leave time to recover a lost response.
-const CREATE_REQUEST_TIMEOUT_MS = 125_000;
 const CREATE_RETRY_INTERVAL_MS = 2_000;
 const PROGRESS_REQUEST_TIMEOUT_MS = 1_500;
 const RETRY_CREATION = Symbol('retry cloud session creation');
@@ -167,17 +172,19 @@ export async function createCloudSession(
   access: CloudAccess,
   request: CloudSessionRequest,
   attempt: CloudCreateAttempt,
+  budget: ConnectBudget,
 ): Promise<CreatedCloudSession> {
   const archiveUrl = request.app?.url;
   if (archiveUrl) {
     registerDiagnosticSensitiveValue(archiveUrl);
     registerDiagnosticSensitiveValue(encodeURIComponent(archiveUrl));
   }
-  const stop = startCloudConnectProgress(CONNECT_TIMEOUT_MS, (signal) =>
+  const stop = startCloudConnectProgress(budget, (signal) =>
     readCloudAllocationProgress(access, attempt.key, signal),
   );
-  const record = await postCloudSession(access, request, attempt).finally(stop);
+  const record = await postCloudSession(access, request, attempt, budget).finally(stop);
   const session = parseCloudSession(record.body, record.id, access, request);
+  if (record.readiness) session.readiness = 1;
   if (
     archiveUrl &&
     (containsCloudCredential(session, [archiveUrl]) ||
@@ -274,12 +281,18 @@ function readSafeProgressDeadline(body: Record<string, unknown>, accessToken: st
   if (!containsCloudCredential([body.deadlineAt, deadline], credentials)) return deadline;
 }
 
-type CreatedResponse = { kind: 'created'; id: string; body: Record<string, unknown> };
+type CreatedResponse = {
+  kind: 'created';
+  id: string;
+  body: Record<string, unknown>;
+  readiness: boolean;
+};
 
 async function postCloudSession(
   access: CloudAccess,
   request: CloudSessionRequest,
   attempt: CloudCreateAttempt,
+  budget: ConnectBudget,
 ): Promise<CreatedResponse> {
   const route = request.app
     ? PRELOADED_SESSIONS_PATH
@@ -291,6 +304,7 @@ async function postCloudSession(
     authorization: `Bearer ${access.accessToken}`,
     'content-type': 'application/json',
     'Idempotency-Key': attempt.key,
+    [READINESS_PROTOCOL_HEADER]: READINESS_PROTOCOL_VERSION,
   };
   const body = JSON.stringify(request);
   const credentials = [
@@ -298,18 +312,13 @@ async function postCloudSession(
     ...(access.credentials ?? []),
     ...(request.app ? [request.app.url, encodeURIComponent(request.app.url)] : []),
   ];
-  const deadline = Date.now() + CONNECT_TIMEOUT_MS;
   let observeInitialRejection = attempt.observeInitialRejection;
-  for (let remaining = CONNECT_TIMEOUT_MS; remaining > 0; remaining = deadline - Date.now()) {
+  // One create waits up to the remaining budget. A lost response is replayed with the same key.
+  for (;;) {
+    budget.assertOpen('allocation', CLOUD_SESSION_API_REASONS.timeout.reason);
     const value = await requestCreateResponse(
       url,
-      {
-        method: 'POST',
-        redirect: 'error',
-        headers,
-        body,
-        signal: AbortSignal.timeout(Math.min(remaining, CREATE_REQUEST_TIMEOUT_MS)),
-      },
+      { method: 'POST', redirect: 'error', headers, body, signal: budget.signal },
       request.needs,
       credentials,
       observeInitialRejection,
@@ -317,12 +326,9 @@ async function postCloudSession(
     observeInitialRejection = undefined;
     const created = observeCreateResponse(value, access, attempt);
     if (created) return created;
-    const wait = Math.min(CREATE_RETRY_INTERVAL_MS, deadline - Date.now());
-    if (wait > 0) await sleep(wait);
+    const wait = Math.min(CREATE_RETRY_INTERVAL_MS, budget.remainingMs());
+    if (wait > 0) await sleep(wait, budget.signal).catch(() => undefined);
   }
-  throw new AppError('COMMAND_FAILED', 'Timed out waiting for the cloud session API.', {
-    reason: CLOUD_SESSION_API_REASONS.timeout.reason,
-  });
 }
 
 function observeCreateResponse(
@@ -415,9 +421,11 @@ async function readCreateResponse(
   }
   if (isCreateRejectionStatus(status))
     return readCreateRefusal(response, status, needs, url.origin);
+  const readiness =
+    response.headers.get(READINESS_PROTOCOL_HEADER)?.trim() === READINESS_PROTOCOL_VERSION;
   const body = asCloudRecord(await readCloudJsonResponse(response, CREATE_RESPONSE_MESSAGES));
   if (!body || !isSessionId(body.id)) throw invalidSession();
-  return { kind: 'created', id: body.id, body };
+  return { kind: 'created', id: body.id, body, readiness };
 }
 
 async function readCreateRefusal(
@@ -661,6 +669,44 @@ function formatUsdMicros(micros: string): string {
     .padStart(USD_FRACTION_DIGITS, '0')
     .replace(/0+$/, '');
   return `${negative ? '-' : ''}$${whole}.${fraction.padEnd(2, '0')}`;
+}
+
+export type ReadinessReceiptOutcome = 'accepted' | 'rejected' | 'unconfirmed';
+
+/**
+ * Reports one readiness observation with the original create key. 204 accepts it, also on replay;
+ * 404, 409 and 422 reject it for good. Any other answer leaves the receipt for a later attempt.
+ */
+export async function postCloudReadinessReceipt(
+  access: CloudAccess,
+  id: string,
+  key: string,
+  elapsedMs: number | null,
+): Promise<ReadinessReceiptOutcome> {
+  if (!isSessionId(id)) throw invalidSession();
+  assertSafeAllocationId(id, access);
+  try {
+    const response = await fetchCloudApi(
+      new URL(`${SESSIONS_PATH}/${id}/readiness`, access.cloudBaseUrl),
+      {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          authorization: `Bearer ${access.accessToken}`,
+          'content-type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify({ elapsedMs }),
+        signal: AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
+      },
+    );
+    await response.body?.cancel().catch(() => undefined);
+    if (response.status === 204 || response.status === 200) return 'accepted';
+    if ([404, 409, 422].includes(response.status)) return 'rejected';
+    return 'unconfirmed';
+  } catch {
+    return 'unconfirmed';
+  }
 }
 
 export async function deleteCloudSession(access: CloudAccess, id: string): Promise<void> {

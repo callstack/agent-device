@@ -113,6 +113,7 @@ test('connects through a hosted daemon with the scoped daemon token and ends the
         'content-type': 'application/json',
         authorization: 'Bearer cloud-api-test-key',
         'Idempotency-Key': expect.any(String),
+        'Readiness-Protocol': '1',
       },
     ],
     [
@@ -201,7 +202,10 @@ test('shows the viewer only by request and preserves the connection after a fail
   const duplicate = await runCliCapture(['connect', 'cloud', '--platform', 'ios', '--json'], {
     env,
   });
-  expect(duplicate.code).toBe(1);
+  // An identical connect re-checks the committed session's device instead of creating another.
+  expect(duplicate.code, duplicate.stderr || duplicate.stdout).toBeNull();
+  expect(JSON.parse(duplicate.stdout).data.cloudSessionId).toBe(hostedDevice.id);
+  expect(duplicate.calls.map(({ command }) => command)).toContain('settings');
   expect(fetchMock).toHaveBeenCalledOnce();
 
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
@@ -283,11 +287,14 @@ test('persists intent before POST and reuses its key after a timed-out connect',
     );
   });
 
+  // The stopped connect looks its allocation up by key; an unknown key leaves the pending record.
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   const timedOut = await runCliCapture(connectArgs, { env });
   expect(JSON.parse(timedOut.stdout).error).toMatchObject({
     code: 'COMMAND_FAILED',
-    details: { reason: 'cloud_session_connect_timeout' },
+    details: { reason: 'cloud_session_connect_timeout', stage: 'allocation' },
   });
+  vi.restoreAllMocks();
   const incompatible = await runCliCapture([...connectArgs, '--max-minutes', '30', '--force'], {
     env,
   });
@@ -295,11 +302,13 @@ test('persists intent before POST and reuses its key after a timed-out connect',
     code: 'COMMAND_FAILED',
     details: { reason: 'cloud_connect_pending_conflict' },
   });
-  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   fetchMock.mockResolvedValueOnce(Response.json(hostedDevice, { status: 200 }));
   const resumed = await runCliCapture(connectArgs, { env });
   expect(resumed.code).toBeNull();
-  const keys = fetchMock.mock.calls.map(([, init]) => postKey(init));
+  const keys = fetchMock.mock.calls
+    .filter(([, init]) => init.method === 'POST')
+    .map(([, init]) => postKey(init));
   expect(keys).toEqual([expect.any(String), keys[0]]);
   expect(readCloudConnection(location)).toMatchObject({ phase: 'committed', id: hostedDevice.id });
 });
@@ -317,9 +326,12 @@ test('disconnect uses an observed ID and retains it when DELETE fails', async ()
       },
     ),
   );
+  // The stopped connect ends the observed allocation by its ID; this DELETE fails.
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const timedOut = await runCliCapture(connectArgs, { env });
-  expect(JSON.parse(timedOut.stdout).error.details.reason).toBe('cloud_session_connect_timeout');
+  expect(JSON.parse(timedOut.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
   expect(readCloudConnection(location)?.id).toBe(hostedDevice.id);
+  vi.restoreAllMocks();
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const failed = await runCliCapture(['disconnect', '--json'], { env });
   expect(JSON.parse(failed.stdout).error).toMatchObject({
@@ -332,6 +344,7 @@ test('disconnect uses an observed ID and retains it when DELETE fails', async ()
     ['POST', '/v1/sessions'],
     ['DELETE', '/v1/sessions/00000000-0000-4000-8000-000000000001'],
     ['DELETE', '/v1/sessions/00000000-0000-4000-8000-000000000001'],
+    ['DELETE', '/v1/sessions/00000000-0000-4000-8000-000000000001'],
   ]);
   expect(readCloudConnection(location)).toBeNull();
 });
@@ -342,20 +355,26 @@ test.each([
   { status: 200, state: 'failed', deletes: false },
   { status: 200, state: 'settled', deletes: false },
   { status: 404, state: undefined, deletes: false },
+  { status: 404, state: undefined, deletes: false, bare: true },
 ])(
-  'disconnect looks up an unknown allocation with GET ($status, state $state, DELETE $deletes)',
-  async ({ status, state, deletes }) => {
+  'disconnect looks up an unknown allocation with GET ($status, state $state, DELETE $deletes, bare $bare)',
+  async ({ status, state, deletes, bare }) => {
     const env = cloudEnv();
     const location = locationOf(env);
     const fetchMock = stubCloudApi();
     timeOutNextCreate(fetchMock);
+    // The stopped connect looks its allocation up by key; an unknown key leaves the record.
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
     const timedOut = await runCliCapture(connectArgs, { env });
     expect(JSON.parse(timedOut.stdout).error.details.reason).toBe('cloud_session_connect_timeout');
+    vi.restoreAllMocks();
     expect(readCloudConnection(location)?.id).toBeUndefined();
     fetchMock.mockResolvedValueOnce(
-      Response.json(status === 404 ? { error: 'not_found' } : { id: hostedDevice.id, state }, {
-        status,
-      }),
+      bare
+        ? new Response(null, { status })
+        : Response.json(status === 404 ? { error: 'not_found' } : { id: hostedDevice.id, state }, {
+            status,
+          }),
     );
     const result = await runCliCapture(['disconnect', '--json'], { env });
     if (status === 404) {
@@ -366,11 +385,11 @@ test.each([
       expect(result.code, result.stdout).toBeNull();
     }
     const [, first] = fetchMock.mock.calls[0]!;
-    const [lookup, recovery] = fetchMock.mock.calls[1]!;
+    const [lookup, recovery] = fetchMock.mock.calls[2]!;
     expect(lookup.searchParams.get('idempotencyKey')).toBe(postKey(first));
     expect(recovery.body).toBeUndefined();
     expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(
-      deletes ? ['POST', 'GET', 'DELETE'] : ['POST', 'GET'],
+      deletes ? ['POST', 'GET', 'GET', 'DELETE'] : ['POST', 'GET', 'GET'],
     );
     if (status === 404) {
       expect(readCloudConnection(location)?.generation).toBe(postKey(first));
@@ -928,38 +947,6 @@ test('refuses a broker bearer offered as an attachment token', async () => {
   expect(result.stdout + result.stderr).not.toContain(env.AGENT_DEVICE_CLOUD_API_KEY);
   expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(false);
   expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
-});
-
-test('retains an unknown attempt when lookup only returns a bare 404', async () => {
-  const env = cloudEnv();
-  const fetchMock = stubCloudApi();
-  timeOutNextCreate(fetchMock);
-  expect((await runCliCapture(connectArgs, { env })).code).toBe(1);
-  fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
-  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBe(1);
-  expect(readCloudConnection(locationOf(env))).toMatchObject({ phase: 'pending' });
-  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET']);
-});
-
-test('an inconclusive create refusal keeps an already observed lease ID', async () => {
-  const env = cloudEnv();
-  const fetchMock = stubCloudApi();
-  timeOutNextCreate(
-    fetchMock,
-    Response.json(
-      {
-        error: 'allocation_in_progress',
-        id: hostedDevice.id,
-      },
-      { status: 409 },
-    ),
-  );
-  expect((await runCliCapture(connectArgs, { env })).code).toBe(1);
-  fetchMock.mockResolvedValueOnce(Response.json({ error: 'rate_limited' }, { status: 429 }));
-  expect((await runCliCapture(connectArgs, { env })).code).toBe(1);
-  expect(readCloudConnection(locationOf(env))?.id).toBe(hostedDevice.id);
-  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
-  expect(fetchMock.mock.calls.at(-1)?.[0].pathname).toBe(`/v1/sessions/${hostedDevice.id}`);
 });
 
 test('an invalid ID cannot replace an attempt key or enter a DELETE URL', async () => {

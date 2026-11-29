@@ -27,11 +27,14 @@ test('connects with --max-usd through the bounded route and resumes with the sam
   const location = locationOf(env);
   const fetchMock = stubCloudApi();
   timeOutNextCreate(fetchMock);
+  // The stopped connect looks its allocation up by key; an unknown key leaves the pending record.
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   const timedOut = await runCliCapture(cappedArgs, { env });
   expect(JSON.parse(timedOut.stdout).error.details.reason).toBe('cloud_session_connect_timeout');
+  vi.restoreAllMocks();
   const changedCap = await runCliCapture([...connectArgs, '--max-usd', '0.60', '--force'], { env });
   expect(JSON.parse(changedCap.stdout).error.details.reason).toBe('cloud_connect_pending_conflict');
-  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   fetchMock.mockResolvedValueOnce(Response.json(hostedDevice, { status: 200 }));
   const resumed = await runCliCapture(cappedArgs, { env });
   expect(resumed.code, resumed.stderr || resumed.stdout).toBeNull();
@@ -204,6 +207,7 @@ test('a definitive response to a resumed request does not erase an earlier uncer
   const env = cloudEnv();
   const broker = stubCloudApi();
   timeOutNextCreate(broker);
+  broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   expect((await runCliCapture(cappedArgs, { env })).code).toBe(1);
   vi.restoreAllMocks();
   const pending = readCloudConnection(locationOf(env));
@@ -212,5 +216,5 @@ test('a definitive response to a resumed request does not erase an earlier uncer
     .mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   expect((await runCliCapture(cappedArgs, { env })).code).toBe(1);
   expect(readCloudConnection(locationOf(env))).toEqual(pending);
-  expect(retry.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'POST', 'GET']);
+  expect(retry.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'POST', 'GET']);
 });

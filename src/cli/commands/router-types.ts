@@ -1,6 +1,6 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CliFlags } from '@agent-device/contracts/command';
-import type { LeaseDevice } from '@agent-device/contracts/client';
+import type { AgentDeviceClientConfig, LeaseDevice } from '@agent-device/contracts/client';
 import type { RemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { CliCommandName } from '@agent-device/command-registry/catalog';
@@ -21,6 +21,8 @@ export type ClientCommandParams = {
   leaseDevice?: LeaseDevice;
   /** The record `disconnect` claimed before its client was built, or `null` when it claimed none. */
   claimedConnection?: RemoteConnectionState | null;
+  /** Builds a client on this run's daemon transport for another daemon or host environment. */
+  clientFor?: (config: AgentDeviceClientConfig, host: HostEnvironment) => AgentDeviceClient;
 };
 
 /**

@@ -14,9 +14,18 @@ import {
   deleteCloudSession,
   isDefinitiveCloudCreateRejection,
   lookupCloudSession,
+  postCloudReadinessReceipt,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from './cloud-session-api.ts';
+import {
+  mintReadyTarget,
+  publishCommittedConnection,
+  startHostedConnectionMachine,
+  type ConnectBudget,
+  type ProbedTarget,
+  type ReadyTarget,
+} from './hosted-readiness.ts';
 import {
   assertCloudRecordSession,
   cloudConnectionUnavailable,
@@ -25,9 +34,11 @@ import {
   admitCloudConnectionFilesForForget,
   prepareCloudConnection,
   prepareReleasedCloudConnection,
+  readCloudConnection,
   readProxyFrontAttachment,
   removeCloudAttachment,
   removeCloudConnection,
+  withCloudConnectionOwner,
   writeCloudConnection,
   type CloudConnectionRecord,
   type ConnectionLocation,
@@ -44,51 +55,246 @@ import {
 import { removeGeneratedRemoteConfigIfUnused } from './generated-config.ts';
 import { stopMetroCleanup } from '../commands/connection-metro-runtime.ts';
 
+/** What the attach step of a hosted connect may do with its bound generation. */
+export type HostedConnectionGate = {
+  /** Mints the proof right after the guest answered. */
+  ready(observed: { target: ProbedTarget; leaseId?: string }): ReadyTarget;
+  /** Publishes the generation. Only a ready target of this generation commits it. */
+  commit(ready: ReadyTarget): void;
+};
+
 export async function connectCloudSession<T>(options: {
   location: ConnectionLocation;
   pending: CloudConnectionRecord | null;
   request: CloudSessionRequest;
   access: HostedCloudAccess;
+  budget: ConnectBudget;
   attach: (
     session: CreatedCloudSession & { binding: CloudSessionBinding },
-    commit: () => void,
+    gate: HostedConnectionGate,
   ) => Promise<T>;
 }): Promise<T> {
-  const { location, request, access, pending, attach } = options;
+  const { location, request, access, attach, budget } = options;
+  const pending = await resumablePending(options);
   const record = prepareCloudConnection(location.session, request, access.cloudBaseUrl, pending);
-  if (pending) await recoverPendingAccount(access, record);
-  else record.accountBinding = hostedCloudAccountBinding(access);
+  const machine = startHostedConnectionMachine(record.generation, pending ? 'pending' : 'absent');
+  if (!pending) {
+    record.accountBinding = hostedCloudAccountBinding(access);
+    record.readyBy = new Date(Date.now() + budget.remainingMs()).toISOString();
+  }
+  machine.send('reserve');
   writeCloudConnection(location, record);
   removeCloudAttachment(location);
   let attaching = false;
   let rejectedBeforeRetry = false;
   try {
-    const session = await createCloudSession(access, request, {
-      ...cloudAttempt(location, record),
-      observeInitialRejection: () => {
-        rejectedBeforeRetry = !pending;
+    const session = await createCloudSession(
+      access,
+      request,
+      {
+        ...cloudAttempt(location, record),
+        observeInitialRejection: () => {
+          rejectedBeforeRetry = !pending;
+        },
       },
-    });
+      budget,
+    );
     const binding = { ...session.binding, generation: record.generation };
-    record.deadlineAt = session.binding.deadlineAt;
-    writeCloudConnection(location, record);
+    recordAllocation(location, record, session, budget);
     attaching = true;
-    return await attach({ ...session, binding }, () => {
-      writeCloudConnection(location, { ...record, phase: 'committed' });
-      record.phase = 'committed';
-    });
+    machine.send('bind');
+    const result = await attach(
+      { ...session, binding },
+      {
+        ready: (observed) =>
+          mintReadyTarget(record, { ...observed, budget, resumed: pending !== null }),
+        commit: (ready) => {
+          Object.assign(record, publishCommittedConnection(location, ready));
+          machine.send('commit');
+        },
+      },
+    );
+    await deliverReadinessReceipt(location, record, access);
+    return result;
   } catch (error) {
     if (record.phase !== 'committed') {
-      await cleanRejectedConnection(
+      const event = closingEvent(budget);
+      machine.send(event);
+      await closeUncommitted({
         location,
         record,
         access,
         error,
+        event,
         attaching,
         rejectedBeforeRetry,
-      );
+      });
     }
     throw error;
+  }
+}
+
+/** The pending generation to resume, or null when there is none or it outlived its budget. */
+async function resumablePending(options: {
+  location: ConnectionLocation;
+  pending: CloudConnectionRecord | null;
+  request: CloudSessionRequest;
+  access: HostedCloudAccess;
+  budget: ConnectBudget;
+}): Promise<CloudConnectionRecord | null> {
+  const { location, pending, request, access, budget } = options;
+  if (!pending) return null;
+  prepareCloudConnection(location.session, request, access.cloudBaseUrl, pending);
+  await recoverPendingAccount(access, pending);
+  return (await endLapsedAttempt(location, pending, access, budget)) ? null : pending;
+}
+
+function recordAllocation(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  session: CreatedCloudSession,
+  budget: ConnectBudget,
+): void {
+  record.deadlineAt = session.binding.deadlineAt;
+  if (session.readiness) record.readiness = 1;
+  else delete record.readiness;
+  writeCloudConnection(location, record);
+  // No wait outlives the hosted session itself.
+  budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(record.deadlineAt) - Date.now()));
+}
+
+async function closeUncommitted(options: {
+  location: ConnectionLocation;
+  record: CloudConnectionRecord;
+  access: HostedCloudAccess;
+  error: unknown;
+  event: 'cancel' | 'deadline' | 'refuse';
+  attaching: boolean;
+  rejectedBeforeRetry: boolean;
+}): Promise<void> {
+  const { location, record, access, error, event, attaching } = options;
+  const stopped = event !== 'refuse';
+  if (stopped && !attaching) await adoptStoppedAllocation(access, record);
+  await cleanRejectedConnection(
+    location,
+    record,
+    access,
+    error,
+    attaching || (stopped && record.id !== undefined),
+    options.rejectedBeforeRetry,
+  );
+}
+
+/** A stopped connect ends what the broker allocated under its key, when it can find it. */
+async function adoptStoppedAllocation(
+  access: HostedCloudAccess,
+  record: CloudConnectionRecord,
+): Promise<void> {
+  if (record.id || !sameHostedAccount(record, access)) return;
+  const found = await lookupCloudSession(access, record.generation).catch(() => undefined);
+  if (found?.active) record.id = found.id;
+}
+
+function closingEvent(budget: ConnectBudget): 'cancel' | 'deadline' | 'refuse' {
+  if (!budget.signal.aborted) return 'refuse';
+  return (budget.signal.reason as { kind?: string } | undefined)?.kind === 'cancel'
+    ? 'cancel'
+    : 'deadline';
+}
+
+/**
+ * A restarted connect resumes a pending generation only within its original budget. Past it, the
+ * attempt ends: the broker session is looked up by its key and ended, and connect starts a new
+ * generation. Returns whether the attempt ended.
+ */
+async function endLapsedAttempt(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  access: HostedCloudAccess,
+  budget: ConnectBudget,
+): Promise<boolean> {
+  if (record.readyBy === undefined) return false;
+  const readyBy = Date.parse(record.readyBy);
+  if (Number.isFinite(readyBy) && readyBy > Date.now()) {
+    budget.limitTo(budget.elapsedMs() + (readyBy - Date.now()));
+    return false;
+  }
+  let found: { id: string; active: boolean } | undefined = record.id
+    ? { id: record.id, active: true }
+    : undefined;
+  if (!found) {
+    try {
+      found = await lookupCloudSession(access, record.generation);
+    } catch {
+      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+    }
+  }
+  markCloudConnectionClosing(location, record);
+  removeCloudAttachment(location);
+  if (found?.active) {
+    try {
+      await deleteCloudSession(access, found.id);
+    } catch {
+      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.rollbackFailed.reason);
+    }
+  }
+  removeCloudState(location, readRemoteConnectionState(location), record);
+  removeCloudConnection(location);
+  return true;
+}
+
+/**
+ * Sends a saved readiness receipt once, within its short cap. An accepted or permanently rejected
+ * receipt leaves the record; any other answer keeps it for later user activity.
+ */
+async function deliverReadinessReceipt(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  access: HostedCloudAccess,
+): Promise<void> {
+  if (!record.receipt || record.readiness !== 1 || !record.id) return;
+  const outcome = await postCloudReadinessReceipt(
+    access,
+    record.id,
+    record.generation,
+    record.receipt.elapsedMs,
+  );
+  if (outcome === 'unconfirmed') return;
+  delete record.receipt;
+  try {
+    writeCloudConnection(location, record);
+  } catch (error) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'hosted_readiness_receipt_write',
+      data: { error: errorMessage(error) },
+    });
+  }
+}
+
+/** Retries a saved receipt on later user activity. It never changes the command outcome. */
+export async function retryReadinessReceipt(
+  location: ConnectionLocation,
+  generation: string,
+  host: HostEnvironment,
+): Promise<void> {
+  try {
+    const pending = readCloudConnection(location);
+    if (!pending?.receipt || pending.generation !== generation) return;
+    const access = await resolveHostedCloudAccess({
+      env: host.env,
+      stateDir: location.stateDir,
+      interactive: false,
+      savedOrigin: pending.origin,
+    });
+    if (!sameHostedAccount(pending, access)) return;
+    await withCloudConnectionOwner(location, generation, async () => {
+      const record = readCloudConnection(location);
+      if (record?.generation === generation)
+        await deliverReadinessReceipt(location, record, access);
+    });
+  } catch {
+    // Receipt loss never changes device success.
   }
 }
 
@@ -251,6 +457,8 @@ export async function releaseCloudConnection(options: {
   const { client, location, state, record, host } = options;
   const binding = cloudBindingForTeardown(location, state, record);
   const brokerRelease = await verifyBrokerRelease({ location, record, host, binding });
+  if (brokerRelease && record)
+    await deliverReadinessReceipt(location, record, brokerRelease.access);
   const releasedId = await releaseBrokerSession(brokerRelease);
   if (releasedId) {
     const proofRecord = record ?? (binding && prepareReleasedCloudConnection(location, binding));
