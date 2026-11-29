@@ -133,7 +133,7 @@ function driveFakeTime(): () => Promise<void> {
   };
 }
 
-const BASE_URL = 'http://remote-mac.example.test:7777/agent-device';
+const BASE_URL = 'http://127.0.0.1:7777/agent-device';
 
 let tokenSeq = 0;
 /** A token of its own per test: the process health cache is keyed by it. */

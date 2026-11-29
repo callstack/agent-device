@@ -2,7 +2,7 @@ import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const CLOUD_ORIGIN_REASONS = {
-  // The cloud API origin is not HTTPS or loopback HTTP, or includes user information.
+  // The cloud API origin is not an HTTP(S) URL or includes user information.
   invalid: { reason: 'cloud_invalid_origin', commands: ['auth', 'connect'] },
 } as const satisfies ReasonTable<'cloud auth'>;
 
@@ -13,8 +13,15 @@ export function parseCloudOrigin(value: string, configured?: CloudOriginVariable
 }
 
 export function parseCloudUrl(value: string, configured?: CloudOriginVariable): URL {
-  const url = parseCloudEndpoint(value, 'https:', 'http:');
-  if (url) return url;
+  const url = URL.parse(value);
+  if (
+    url &&
+    !url.username &&
+    !url.password &&
+    (url.protocol === 'https:' || url.protocol === 'http:')
+  ) {
+    return url;
+  }
   throw new AppError(
     'INVALID_ARGS',
     configured ? `Invalid ${configured}.` : 'Invalid saved cloud API origin.',

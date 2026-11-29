@@ -34,6 +34,11 @@ import {
   incompatibleRemoteProtocolError,
   refuseOversizedDaemonRequest,
 } from './daemon-client-rpc.ts';
+import {
+  healthProbeExpired,
+  readRemoteHealthRefusal,
+  unreachableDaemonHealth,
+} from './daemon-client-health-response.ts';
 import { handleRequestTimeout } from './daemon-client-timeout.ts';
 import { isRemoteDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -196,7 +201,7 @@ async function probeTransportEndpoint(
   const { probeHttpEndpoint, probeLoopbackPort } =
     await import('./daemon-client-loopback-probe.ts');
   if (transport !== 'http') return await probeLoopbackPort(info.port, 'socket', timeoutMs);
-  const endpoint = daemonHealthEndpoint(info);
+  const endpoint = daemonHttpEndpoint(info, 'health');
   if (!endpoint) return { reachable: false };
   return await probeHttpEndpoint({
     endpoint,
@@ -214,7 +219,9 @@ export async function readRemoteDaemonHealth(
   callerSignal?: AbortSignal,
   dispatch?: DaemonDispatch,
 ): Promise<RemoteDaemonHealth> {
-  const health = await readDaemonHttpHealth(info, probeTimeoutMs, callerSignal, dispatch);
+  const health = await readDaemonHttpHealth(info, probeTimeoutMs, callerSignal, dispatch, {
+    reportCredentialRefusal: true,
+  });
   if (!info.baseUrl || !health.reachable) return health;
   // Check each link's protocol before sending RPC.
   const incompatible = [health, health.upstream].find(
@@ -225,10 +232,6 @@ export async function readRemoteDaemonHealth(
   if (!incompatible) return health;
   const proxy = incompatible === health.upstream ? { service: health.service } : undefined;
   throw incompatibleRemoteProtocolError(info.baseUrl, incompatible, proxy);
-}
-
-function daemonHealthEndpoint(info: DaemonInfo): string | null {
-  return daemonHttpEndpoint(info, 'health');
 }
 
 function daemonHttpEndpoint(
@@ -247,8 +250,9 @@ async function readDaemonHttpHealth(
   probeTimeoutMs?: number,
   callerSignal?: AbortSignal,
   dispatch?: DaemonDispatch,
+  options?: { reportCredentialRefusal: true },
 ): Promise<RemoteDaemonHealth> {
-  const endpoint = daemonHealthEndpoint(info);
+  const endpoint = daemonHttpEndpoint(info, 'health');
   if (!endpoint) return { reachable: false };
   const url = new URL(endpoint);
   const timeoutMs = Math.min(
@@ -294,11 +298,16 @@ async function readDaemonHttpHealth(
           });
           res.on('end', () => {
             const statusCode = res.statusCode ?? 500;
-            resolve(
-              healthProbeExpired(timeoutSignal, deadline)
-                ? { reachable: false, timedOut: true }
-                : { reachable: statusCode < 500, statusCode, ...readHealthPayload(body) },
-            );
+            if (healthProbeExpired(timeoutSignal, deadline)) {
+              resolve({ reachable: false, timedOut: true });
+              return;
+            }
+            const refusal =
+              options?.reportCredentialRefusal && info.baseUrl
+                ? readRemoteHealthRefusal(statusCode, body)
+                : undefined;
+            if (refusal) reject(refusal);
+            else resolve({ reachable: statusCode < 500, statusCode, ...readHealthPayload(body) });
           });
           res.on('error', () => resolve(unreachable()));
           res.on('aborted', () => resolve(unreachable()));
@@ -314,16 +323,6 @@ async function readDaemonHttpHealth(
       req.end();
     }).catch(reject);
   });
-}
-
-function unreachableDaemonHealth(timeoutSignal: AbortSignal, deadline: number): RemoteDaemonHealth {
-  return healthProbeExpired(timeoutSignal, deadline)
-    ? { reachable: false, timedOut: true }
-    : { reachable: false };
-}
-
-function healthProbeExpired(signal: AbortSignal, deadline: number): boolean {
-  return signal.aborted || performance.now() >= deadline;
 }
 
 function readHealthPayload(body: string): Omit<RemoteDaemonHealth, 'reachable' | 'statusCode'> {

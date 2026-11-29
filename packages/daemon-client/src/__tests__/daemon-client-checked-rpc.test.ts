@@ -308,6 +308,75 @@ test.each([
   },
 );
 
+const unsafeUpstream = {
+  code: 'INVALID_ARGS',
+  message: 'Refusing to send a credential in cleartext to http://upstream.example.test.',
+  hint: 'Use https, a loopback upstream, or your own upstreamFetch.',
+  details: { reason: 'insecure_credential_transport' },
+};
+
+test('connect reports a proxy credential refusal from health before interpreting its protocol', async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        ok: false,
+        code: unsafeUpstream.code,
+        error: unsafeUpstream.message,
+        hint: unsafeUpstream.hint,
+        details: unsafeUpstream.details,
+        rpcProtocolVersion: DAEMON_RPC_PROTOCOL_VERSION + 1,
+      }),
+    );
+  });
+  try {
+    const baseUrl = `http://127.0.0.1:${await listenOnLoopback(server)}/agent-device`;
+    await expect(
+      assertRemoteServesCheckedRpc({ daemonBaseUrl: baseUrl }, createTestHostEnvironment()),
+    ).rejects.toMatchObject({
+      code: unsafeUpstream.code,
+      message: unsafeUpstream.message,
+      details: { ...unsafeUpstream.details, hint: unsafeUpstream.hint, dispatched: 'no' },
+    });
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});
+
+test.each(['legacy', 'checked'] as const)(
+  '%s RPC reports a proxy credential refusal without requesting diagnostics or exposing the URL path',
+  async (mode) => {
+    const daemon = await remoteDaemon({
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'test',
+        error: { code: -32602, message: unsafeUpstream.message, data: unsafeUpstream },
+      }),
+    });
+    try {
+      const baseUrl = `${daemon.baseUrl}/private-proxy-path`;
+      const flags = mode === 'checked' ? { daemonRpc: 'checked' } : {};
+      const result = sendToDaemon(sessionList(baseUrl, flags));
+      await expect(result).rejects.toMatchObject({
+        code: unsafeUpstream.code,
+        message: unsafeUpstream.message,
+        details: { ...unsafeUpstream.details, hint: unsafeUpstream.hint, dispatched: 'no' },
+      });
+      const failure: unknown = await result.catch((error: unknown) => error);
+      expect(JSON.stringify(failure)).not.toContain('private-proxy-path');
+      expect(routes(daemon.seen)).toEqual(
+        mode === 'checked'
+          ? ['POST /private-proxy-path/rpc/checked']
+          : ['GET /private-proxy-path/health', 'POST /private-proxy-path/rpc'],
+      );
+    } finally {
+      await daemon.close();
+    }
+  },
+);
+
 test('the connect probe is refused by remote trust validation before any request leaves', async () => {
   const requests = vi.spyOn(http, 'request');
   try {
