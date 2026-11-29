@@ -85,6 +85,7 @@ import { finalizeDaemonResponse } from './request-finalization.ts';
 import { refreshRecordingHealth } from '../sessions/request-recording-health.ts';
 import {
   inactiveLease,
+  refusesExpirySettlement,
   runAdmittedLeaseWork,
   waitForLeaseSettlement,
 } from './request-lease-work.ts';
@@ -367,12 +368,7 @@ export async function createRequestExecutionScope(params: {
       const successorIsCurrent = await authenticateExpiry(ref, lease.leaseId);
       if (
         !hasOuterLocks &&
-        (command === 'batch' ||
-          command === 'replay' ||
-          isBoundedCompositeRequest(scopedReq) ||
-          (command !== 'close' &&
-            resolveLeaseScope(scopedReq).leaseId === lease.leaseId &&
-            !settlement))
+        refusesExpirySettlement(scopedReq, lease.leaseId, settlement !== undefined)
       ) {
         return { kind: 'refused', error: inactiveLease() };
       }
