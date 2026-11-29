@@ -96,12 +96,11 @@ export type AppOpenOptions = AgentDeviceRequestOverrides &
     // `--foreground` FlagDefinition's `inputDescription`) verbatim, pinned to it by
     // `commands/command-input-option-field.test.ts`.
     /**
-     * Include an initial interactive snapshot in a fresh open response. With no
-     * app argument, discover the sole running app on the sole booted iOS
-     * simulator; ambiguous environments fail closed. On HarmonyOS with an app
-     * target, the open fails with details.reason open-not-foreground when the
-     * app never holds the foreground within 5s, or
-     * open-foreground-probe-unreadable when no read succeeds in that budget.
+     * Include an initial interactive snapshot. Without an app, discover the sole running
+     * app on the sole booted iOS simulator; ambiguity fails closed. On HarmonyOS with an
+     * app target, the open fails with details.reason open-not-foreground when the app
+     * never holds the foreground within 5s, or open-foreground-probe-unreadable when no
+     * read succeeds in that budget.
      */
     foreground?: boolean;
     saveScript?: boolean | string;
