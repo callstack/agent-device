@@ -138,7 +138,7 @@ function requestToAbandon(server: http.Server, baseUrl: string) {
   });
   let answered = false;
   const request = http.get(
-    diagnosticsUrl(baseUrl, 'default', 'abc123'),
+    diagnosticsUrl(baseUrl, 'default', RECORD_ID),
     { headers: { authorization: 'Bearer daemon-secret' } },
     () => {
       answered = true;
@@ -256,7 +256,7 @@ test('request diagnostics answers JSON when the record fails on its first read',
   if (await skipWhenLoopbackUnavailable(t)) return;
 
   await withDiagnosticsServer(async ({ baseUrl, sessionsDir }) => {
-    writeRecord(sessionsDir, 'default', 'abc123');
+    writeRecord(sessionsDir, 'default', RECORD_ID);
     // The open succeeds, so the failure lands after the route took ownership of the
     // read: a first-read EIO, or a record removed under a Windows handle.
     const createReadStream = fs.createReadStream;
@@ -280,7 +280,7 @@ test('request diagnostics answers JSON when the record fails on its first read',
     );
     let response: Response | undefined;
     try {
-      response = await fetch(diagnosticsUrl(baseUrl, 'default', 'abc123'), {
+      response = await fetch(diagnosticsUrl(baseUrl, 'default', RECORD_ID), {
         headers: { authorization: 'Bearer daemon-secret' },
       });
       expect(response.status).toBe(500);
@@ -298,7 +298,7 @@ test('a caller that hangs up mid-download releases the record read stream', asyn
   if (await skipWhenLoopbackUnavailable(t)) return;
 
   await withDiagnosticsServer(async ({ baseUrl, sessionsDir }) => {
-    writeRecord(sessionsDir, 'default', 'abc123', Buffer.alloc(LARGE_RECORD_BYTES, 7));
+    writeRecord(sessionsDir, 'default', RECORD_ID, Buffer.alloc(LARGE_RECORD_BYTES, 7));
     const createReadStream = fs.createReadStream;
     const streams: Array<{ stream: fs.ReadStream; closed: Promise<void> }> = [];
     const reads = vi.spyOn(fs, 'createReadStream').mockImplementation((file, options) => {
@@ -313,7 +313,7 @@ test('a caller that hangs up mid-download releases the record read stream', asyn
       });
       return stream;
     });
-    const url = new URL(diagnosticsUrl(baseUrl, 'default', 'abc123'));
+    const url = new URL(diagnosticsUrl(baseUrl, 'default', RECORD_ID));
     let status = 0;
     const hungUp = new Promise<void>((resolve) => {
       const request = http.request(
@@ -367,7 +367,7 @@ test.for([
     if (await skipWhenLoopbackUnavailable(t)) return;
 
     await withDiagnosticsServer(async ({ baseUrl, sessionsDir, server }) => {
-      writeRecord(sessionsDir, 'default', 'abc123');
+      writeRecord(sessionsDir, 'default', RECORD_ID);
       const held = holdRecordOpens();
       try {
         const caller = requestToAbandon(server, baseUrl);
@@ -386,7 +386,7 @@ test('a caller gone before the record read stream exists leaves a failed open ca
   if (await skipWhenLoopbackUnavailable(t)) return;
 
   await withDiagnosticsServer(async ({ baseUrl, sessionsDir, server }) => {
-    writeRecord(sessionsDir, 'default', 'abc123');
+    writeRecord(sessionsDir, 'default', RECORD_ID);
     const stat = fs.promises.stat;
     let finishStat: (() => void) | undefined;
     const stats = vi.spyOn(fs.promises, 'stat').mockImplementationOnce(async (file) => {
