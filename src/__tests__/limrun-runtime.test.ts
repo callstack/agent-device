@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { deferred } from '../platform-runtime-device-ready-http.fixtures.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -957,7 +956,7 @@ test('Limrun runtimes keep their hosts in concurrent deferred Android callbacks'
 test('Limrun restart requires evidence of the rental and deletes an attributed instance once', async () => {
   const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
   const lease = iosLease('lease-recovered');
-  const lookup = deferred<LimrunInstancePage>();
+  const lookup = Promise.withResolvers<LimrunInstancePage>();
   limrunMockState.iosList.mockImplementationOnce(() => lookup.promise);
   try {
     const recovery = runtime.recoverExpiredLease!(lease);
