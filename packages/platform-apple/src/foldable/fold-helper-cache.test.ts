@@ -46,22 +46,33 @@ test('a cache hit does not build, and a source or toolchain change does', async 
 
   let builds = 0;
   let xcodeVersion = 'Xcode 16.4\nBuild version 16F6';
-  const host = fakeFoldHelperHost(
+  const fake = fakeFoldHelperHost(
     () => {
       builds += 1;
       return `binary-${builds}`;
     },
     () => xcodeVersion,
   );
+  const probes: string[] = [];
+  const host: SnapshotSourceHost = {
+    ...fake,
+    run: async (command, args, options) => {
+      if (command !== 'xcrun') probes.push([command, ...args].join(' '));
+      return await fake.run(command, args, options);
+    },
+  };
+  const oneProbeEach = ['xcodebuild -version', 'sw_vers'];
 
   try {
     const first = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
     assert.equal(builds, 1);
     assert.equal(await readFile(first.path, 'utf8'), 'binary-1');
+    assert.deepEqual(probes.splice(0), oneProbeEach);
 
     const hit = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
     assert.equal(hit.path, first.path);
     assert.equal(builds, 1);
+    assert.deepEqual(probes.splice(0), oneProbeEach);
 
     await writeFile(path.join(sourceRoot, 'Fold.m'), 'fold source v2');
     const sourceChanged = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
@@ -72,6 +83,7 @@ test('a cache hit does not build, and a source or toolchain change does', async 
     const toolchainChanged = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
     assert.notEqual(toolchainChanged.path, sourceChanged.path);
     assert.equal(builds, 3);
+    assert.deepEqual(probes, [...oneProbeEach, ...oneProbeEach]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
