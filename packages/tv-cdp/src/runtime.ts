@@ -68,7 +68,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { appLogDescriptorCodec } from './app-log-descriptor.ts';
 import { supportedRemoteButtons } from './keys.ts';
 import { createPageInteractor, detachPage, finishTeardown } from './page-interactor.ts';
-import type { TvPlatform, TvSession } from './tv.ts';
+import { runTvOperation, type TvPlatform, type TvSession } from './tv.ts';
 
 const INSTANCE = 'local';
 /** The interactor families a TV admits an operation of; every other family stays refused. */
@@ -235,7 +235,13 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
           hint: 'Disconnect the session that holds the TV, or wait for its lease to expire.',
         });
       }
-      sessions.set(tv.id, { tv, label, logs: new Map() });
+      sessions.set(tv.id, {
+        tv,
+        label,
+        logs: new Map(),
+        operations: new Set(),
+        retirementAbort: new AbortController(),
+      });
       const entry = { id: tv.id, name: tv.name };
       leases.set(leaseId, entry);
       return { device: tvDevice(platform, entry) };
@@ -255,8 +261,11 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     const session = sessions.get(leased.id)!;
     session.retirement ??= Promise.resolve().then(async () => {
       try {
+        session.retirementAbort.abort();
+        // CDP disconnect rejects pending replies. Vendor commands and local capture work
+        // settle on their own promises.
         detachPage(session);
-        await session.lifecycle;
+        await Promise.allSettled(session.operations);
         await finishTeardown(session);
       } finally {
         sessions.delete(leased.id);
@@ -277,9 +286,7 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     deviceInventoryProvider: async (request: { leaseProvider?: string; leaseId?: string }) => {
       if (request.leaseProvider !== provider || !request.leaseId) return null;
       const leased = leases.get(request.leaseId);
-      return leased && !sessions.get(leased.id)?.retirement
-        ? [tvDevice(platform, leased)]
-        : null;
+      return leased && !sessions.get(leased.id)?.retirement ? [tvDevice(platform, leased)] : null;
     },
     ownsDevice,
     getInteractor,
@@ -394,8 +401,16 @@ function createTvPlatformRuntime(
         binding: bindProviderApplicationLifecycleInteractor({ device, signal, resolveInteractor }),
       });
       const appOperations: Pick<PlatformRuntimeOperations, 'listApps' | 'appState'> = {
-        listApps: async () => await requireSession().tv.listApps({ signal }),
-        appState: async () => ({ package: await visibleAttachedApp(requireSession()) }),
+        listApps: async () => {
+          const session = requireSession();
+          return await runTvOperation(session, () => session.tv.listApps({ signal }));
+        },
+        appState: async () => {
+          const session = requireSession();
+          return await runTvOperation(session, async () => ({
+            package: await visibleAttachedApp(session),
+          }));
+        },
       };
       return Object.freeze({
         device,

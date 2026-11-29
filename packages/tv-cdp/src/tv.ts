@@ -1,3 +1,5 @@
+import { AppError } from '@agent-device/kernel/errors';
+
 import type { CdpSession, CdpTarget } from './cdp.ts';
 import type { RemoteKeys } from './keys.ts';
 import type { PageLog } from './page-log.ts';
@@ -39,13 +41,33 @@ export type TvSession = {
   readonly tv: TvConnection;
   readonly label: string;
   readonly logs: Map<string, PageLog>;
+  readonly operations: Set<Promise<unknown>>;
+  readonly retirementAbort: AbortController;
   appId?: string;
   /** Settles after all queued open and close operations, regardless of their outcomes. */
   lifecycle?: Promise<void>;
-  /** Revokes access immediately and holds the TV until lifecycle operations and removals settle. */
+  /** Revokes access immediately and holds the TV until admitted operations and removals settle. */
   retirement?: Promise<void>;
   tunnel?: PageTunnel;
   /** Resolves to the first tunnel removal that failed since the last close or release. */
   teardown?: Promise<unknown>;
   page?: CdpSession;
 };
+
+export function tvLeaseEnded(session: TvSession): AppError {
+  return new AppError('COMMAND_FAILED', `The ${session.label} TV lease ended`);
+}
+
+export async function runTvOperation<T>(
+  session: TvSession,
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (session.retirement) throw tvLeaseEnded(session);
+  const pending = operation();
+  session.operations.add(pending);
+  try {
+    return await pending;
+  } finally {
+    session.operations.delete(pending);
+  }
+}

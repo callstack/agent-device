@@ -19,7 +19,7 @@ import { connectCdp, listTargets, withTunnelRemoval } from './cdp.ts';
 import { keyEvents, supportedRemoteButtons, type KeyDefinition, type RemoteKeys } from './keys.ts';
 import { createPageLog, type PageLog } from './page-log.ts';
 import { SNAPSHOT_EXPRESSION, type SnapshotCapture } from './snapshot.ts';
-import type { PageTunnel, TvSession } from './tv.ts';
+import { runTvOperation, tvLeaseEnded, type PageTunnel, type TvSession } from './tv.ts';
 
 const TARGET_WATCH_INTERVAL_MS = 1000;
 
@@ -108,8 +108,10 @@ function watchTarget(session: TvSession, tunnel: PageTunnel) {
   const { page } = session;
   const port = Number(new URL(tunnel.target.webSocketDebuggerUrl).port);
   const check = async () => {
-    if (session.page !== page) return;
-    const targets = await listTargets(port).catch(() => undefined);
+    if (session.retirement || session.page !== page) return;
+    const targets = await runTvOperation(session, () =>
+      listTargets(port, session.retirementAbort.signal),
+    ).catch(() => undefined);
     if (session.page !== page) return;
     const gone =
       targets &&
@@ -151,10 +153,7 @@ export function detachPage(session: TvSession) {
  * Waits for every tunnel the session closed and resolves true, or resolves false as soon as the
  * request is cancelled; a removal still running keeps its outcome for a later close or release.
  */
-async function settleTeardown(
-  teardown: TvSession['teardown'],
-  signal: AbortSignal | undefined,
-) {
+async function settleTeardown(teardown: TvSession['teardown'], signal: AbortSignal | undefined) {
   if (!teardown) return true;
   if (!signal) {
     await teardown;
@@ -189,8 +188,8 @@ async function failAfterTeardown(
   if (teardown && (await settleTeardown(teardown, signal))) {
     try {
       await finishTeardown(session, teardown);
-    } catch (failure) {
-      throw withTunnelRemoval(primary, failure);
+    } catch (error) {
+      throw withTunnelRemoval(primary, error);
     }
   }
   throw primary;
@@ -202,12 +201,13 @@ export function createPageInteractor(
   signal?: AbortSignal,
 ): Interactor {
   const { tv, label } = session;
-  const leaseEnded = () => new AppError('COMMAND_FAILED', `The ${label} TV lease ended`);
+  const pauseInput = (milliseconds: number) =>
+    sleep(milliseconds, undefined, { signal: session.retirementAbort.signal });
   const unsupported = (what: string) => async (): Promise<never> => {
     throw new AppError('UNSUPPORTED_OPERATION', `${what} is not supported on ${label}`);
   };
   const page = () => {
-    if (session.retirement) throw leaseEnded();
+    if (session.retirement) throw tvLeaseEnded(session);
     if (!session.page) {
       throw new AppError('COMMAND_FAILED', `No ${label} app is attached. Run open <appId> first.`);
     }
@@ -226,7 +226,7 @@ export function createPageInteractor(
       [0, 0],
     ] as const) {
       await mouse({ type: 'mouseMoved', x: x + dx, y: y + dy });
-      await sleep(60);
+      await pauseInput(60);
     }
   };
 
@@ -234,7 +234,7 @@ export function createPageInteractor(
     await hover(x, y);
     const common = { x, y, button: 'left', clickCount: 1 };
     await mouse({ type: 'mousePressed', ...common });
-    await sleep(holdMs);
+    await pauseInput(holdMs);
     await mouse({ type: 'mouseReleased', ...common });
   };
 
@@ -258,18 +258,19 @@ export function createPageInteractor(
     await page().send('Input.insertText', { text });
   };
 
-  const runLifecycle = <T>(operation: () => Promise<T>): Promise<T> => {
-    if (session.retirement) return Promise.reject(leaseEnded());
-    const result = (session.lifecycle ?? Promise.resolve()).then(() => {
-      if (session.retirement) throw leaseEnded();
-      return operation();
+  const run = <T>(operation: () => Promise<T>) => runTvOperation(session, operation);
+  const runLifecycle = <T>(operation: () => Promise<T>): Promise<T> =>
+    run(() => {
+      const result = (session.lifecycle ?? Promise.resolve()).then(() => {
+        if (session.retirement) throw tvLeaseEnded(session);
+        return operation();
+      });
+      session.lifecycle = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
     });
-    session.lifecycle = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  };
 
   return {
     open: (app, options) =>
@@ -288,7 +289,7 @@ export function createPageInteractor(
     close: (app) =>
       runLifecycle(async () => {
         detachPage(session);
-        if (session.retirement) throw leaseEnded();
+        if (session.retirement) throw tvLeaseEnded(session);
         try {
           await tv.close(app, { signal });
         } catch (error) {
@@ -296,94 +297,84 @@ export function createPageInteractor(
         }
         await finishTeardown(session);
       }),
-    async tap(x, y) {
-      await press(x, y, 100);
-    },
-    async longPress(x, y, durationMs = 800) {
-      await press(x, y, durationMs);
-    },
-    async hover(x, y) {
-      await hover(x, y);
-    },
-    async focus(x, y) {
-      await press(x, y, 100);
-    },
-    async type(text) {
-      await insertText(text);
-    },
-    async fill(x, y, text) {
-      await press(x, y, 100);
-      await page().evaluate(SELECT_FOCUSED_CONTENTS);
-      if (text) await insertText(text);
-      else await pressKeyEvents(BACKSPACE);
-    },
+    tap: (x, y) => run(() => press(x, y, 100)),
+    longPress: (x, y, durationMs = 800) => run(() => press(x, y, durationMs)),
+    hover: (x, y) => run(() => hover(x, y)),
+    focus: (x, y) => run(() => press(x, y, 100)),
+    type: (text) => run(() => insertText(text)),
+    fill: (x, y, text) =>
+      run(async () => {
+        await press(x, y, 100);
+        await page().evaluate(SELECT_FOCUSED_CONTENTS);
+        if (text) await insertText(text);
+        else await pressKeyEvents(BACKSPACE);
+      }),
     // A wheel event has no duration, so durationMs does not apply.
-    async scroll(direction, options) {
-      const viewport = await page().evaluate<{ width: number; height: number }>(
-        '({ width: innerWidth, height: innerHeight })',
-      );
-      const area = options?.containerRect ?? { x: 0, y: 0, ...viewport };
-      const span = direction === 'left' || direction === 'right' ? area.width : area.height;
-      const distance = Math.round(options?.pixels ?? span * (options?.amount ?? 0.6));
-      const delta: Record<ScrollDirection, { deltaX: number; deltaY: number }> = {
-        up: { deltaX: 0, deltaY: -distance },
-        down: { deltaX: 0, deltaY: distance },
-        left: { deltaX: -distance, deltaY: 0 },
-        right: { deltaX: distance, deltaY: 0 },
-      };
-      await mouse({
-        type: 'mouseWheel',
-        x: area.x + area.width / 2,
-        y: area.y + area.height / 2,
-        ...delta[direction],
-      });
-    },
-    async screenshot(outPath) {
-      // A hidden page renders no frames, so the capture would never answer.
-      if ((await page().evaluate<string>('document.visibilityState')) === 'hidden') {
-        throw new AppError(
-          'COMMAND_FAILED',
-          `${session.appId} is in the background, so there is no frame to capture`,
-          { hint: `Bring it back with open ${session.appId}.` },
+    scroll: (direction, options) =>
+      run(async () => {
+        const viewport = await page().evaluate<{ width: number; height: number }>(
+          '({ width: innerWidth, height: innerHeight })',
         );
-      }
-      const { data } = await page().send<{ data: string }>('Page.captureScreenshot', {
-        format: 'png',
-      });
-      await writeFile(outPath, Buffer.from(data, 'base64'));
-      return {};
-    },
-    async snapshot(options = {}) {
-      const capture = await page().evaluate<SnapshotCapture>(SNAPSHOT_EXPRESSION);
-      const captureScale = snapshotCaptureScaleFrom(capture.pageScale);
-      const viewport = snapshotViewportSizeFrom({ x: 0, y: 0, ...capture.viewport });
-      return shapeDesktopSurfaceSnapshot(
-        stampSnapshotIdentity(
-          {
-            nodes: annotateSnapshotNodesCoveredByPolicy(
-              capture.nodes,
-              (node) => capture.covers[node.index] ?? false,
-            ),
-            truncated: capture.truncated,
-            appName: capture.title,
-            appBundleId: session.appId,
-            // Page.captureScreenshot magnifies CSS px by the page scale and not by
-            // devicePixelRatio: webOS reports 1.5 for a 1280x720 app yet captures it unscaled.
-            ...(captureScale ? { captureScale } : {}),
-            ...(viewport ? { viewport } : {}),
-          },
-          { backend: 'android', producer: 'cdp-dom' },
-        ),
-        options,
-        isInteractiveElement,
-      );
-    },
-    async back() {
-      await pressKey('back');
-    },
-    async tvRemote(button) {
-      await pressKey(button);
-    },
+        const area = options?.containerRect ?? { x: 0, y: 0, ...viewport };
+        const span = direction === 'left' || direction === 'right' ? area.width : area.height;
+        const distance = Math.round(options?.pixels ?? span * (options?.amount ?? 0.6));
+        const delta: Record<ScrollDirection, { deltaX: number; deltaY: number }> = {
+          up: { deltaX: 0, deltaY: -distance },
+          down: { deltaX: 0, deltaY: distance },
+          left: { deltaX: -distance, deltaY: 0 },
+          right: { deltaX: distance, deltaY: 0 },
+        };
+        await mouse({
+          type: 'mouseWheel',
+          x: area.x + area.width / 2,
+          y: area.y + area.height / 2,
+          ...delta[direction],
+        });
+      }),
+    screenshot: (outPath) =>
+      run(async () => {
+        // A hidden page renders no frames, so the capture would never answer.
+        if ((await page().evaluate<string>('document.visibilityState')) === 'hidden') {
+          throw new AppError(
+            'COMMAND_FAILED',
+            `${session.appId} is in the background, so there is no frame to capture`,
+            { hint: `Bring it back with open ${session.appId}.` },
+          );
+        }
+        const { data } = await page().send<{ data: string }>('Page.captureScreenshot', {
+          format: 'png',
+        });
+        await writeFile(outPath, Buffer.from(data, 'base64'));
+        return {};
+      }),
+    snapshot: (options = {}) =>
+      run(async () => {
+        const capture = await page().evaluate<SnapshotCapture>(SNAPSHOT_EXPRESSION);
+        const captureScale = snapshotCaptureScaleFrom(capture.pageScale);
+        const viewport = snapshotViewportSizeFrom({ x: 0, y: 0, ...capture.viewport });
+        return shapeDesktopSurfaceSnapshot(
+          stampSnapshotIdentity(
+            {
+              nodes: annotateSnapshotNodesCoveredByPolicy(
+                capture.nodes,
+                (node) => capture.covers[node.index] ?? false,
+              ),
+              truncated: capture.truncated,
+              appName: capture.title,
+              appBundleId: session.appId,
+              // Page.captureScreenshot magnifies CSS px by the page scale and not by
+              // devicePixelRatio: webOS reports 1.5 for a 1280x720 app yet captures it unscaled.
+              ...(captureScale ? { captureScale } : {}),
+              ...(viewport ? { viewport } : {}),
+            },
+            { backend: 'android', producer: 'cdp-dom' },
+          ),
+          options,
+          isInteractiveElement,
+        );
+      }),
+    back: () => run(() => pressKey('back')),
+    tvRemote: (button) => run(() => pressKey(button)),
     setOrientation: unsupported('Orientation'),
     setSetting: unsupported('Settings'),
   };

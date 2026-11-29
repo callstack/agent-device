@@ -184,6 +184,7 @@ type FakeTvOptions = Readonly<{
   onLaunch?: () => Promise<unknown>;
   removal?: () => Promise<void>;
   appClose?: () => Promise<void>;
+  appList?: () => Promise<void>;
 }>;
 
 // One physical TV that answers to any requested name, as an IP and IP:port reach the same Tizen TV.
@@ -193,6 +194,7 @@ async function tvRuntime(options: FakeTvOptions = {}) {
     onLaunch = async () => undefined,
     removal = async () => undefined,
     appClose = async () => undefined,
+    appList = async () => undefined,
   } = options;
   const page = await fakePage();
   const tunnel = { closed: 0, onClose: [] as (() => void)[] };
@@ -220,6 +222,7 @@ async function tvRuntime(options: FakeTvOptions = {}) {
     },
     listApps: async (listOptions) => {
       signals.listApps.push(listOptions?.signal);
+      await appList();
       return [{ id: APP_ID, name: 'Example' }];
     },
   });
@@ -241,8 +244,8 @@ async function tvRuntime(options: FakeTvOptions = {}) {
   return { runtime, platformModule, device: allocated.device, page, tunnel, signals };
 }
 
-async function openedTv() {
-  const opened = await tvRuntime();
+async function openedTv(options?: FakeTvOptions) {
+  const opened = await tvRuntime(options);
   await opened.runtime.getInteractor(opened.device)!.open(APP_ID);
   return opened;
 }
@@ -779,8 +782,8 @@ function unusedRuntimeHost(): PlatformRuntimeHost {
   return new Proxy({}, { get: () => facet }) as PlatformRuntimeHost;
 }
 
-async function boundTv() {
-  const opened = await openedTv();
+async function boundTv(options?: FakeTvOptions) {
+  const opened = await openedTv(options);
   const owner = await opened.platformModule.loadRuntime(unusedRuntimeHost());
   const binding = await owner.bind({ device: opened.device, intent: { kind: 'ordinary' }, scope });
   return { ...opened, binding };
@@ -822,19 +825,40 @@ test('close and apps hand the request signal to the TV', async () => {
   assert.deepEqual(signals.close, [scope.signal]);
 });
 
-test('a platform binding cannot access a replacement lease on the same TV', async () => {
-  const { binding, device, runtime } = await boundTv();
+test('release drains an in-flight app list and revokes its binding before TV handoff', async () => {
+  const listStarted = Promise.withResolvers<void>();
+  const list = Promise.withResolvers<void>();
+  const { binding, device, runtime, signals } = await boundTv({
+    appList: () => {
+      listStarted.resolve();
+      return list.promise;
+    },
+  });
+  const listApps = () => binding.operations.listApps!({ device, filter: 'user-installed' });
+  const listing = listApps();
+  await listStarted.promise;
+  const releasing = runtime.leaseLifecycle.release(lease('lease-a'));
 
-  await runtime.leaseLifecycle.release(lease('lease-a'));
+  try {
+    await assert.rejects(listApps(), { code: 'COMMAND_FAILED' });
+    await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+      code: 'DEVICE_IN_USE',
+    });
+  } finally {
+    list.resolve();
+  }
+
+  assert.deepEqual(await listing, [{ id: APP_ID, name: 'Example' }]);
+  await releasing;
   assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
-
   await assert.rejects(
-    binding.operations.listApps!({ device, filter: 'user-installed' }),
+    listApps(),
     (error: unknown) =>
       error instanceof AppError &&
-      /has no active session/.test(error.message) &&
+      error.code === 'COMMAND_FAILED' &&
       error.details?.hint === 'Run connect webos, then open <appId>.',
   );
+  assert.deepEqual(signals.listApps, [scope.signal]);
 });
 
 test('a control a tap would miss is marked covered by what the page hit, and stays interactive', async () => {
