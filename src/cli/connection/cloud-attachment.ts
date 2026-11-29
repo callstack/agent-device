@@ -190,7 +190,7 @@ function bindAttachmentFlags(
     hostedLease,
     flags: {
       ...options.flags,
-      ...(proxyFront ? {} : probedDeviceSelector(options.flags, record.target)),
+      ...probedDeviceSelector(options.flags, record.target),
       remoteConfig: undefined,
       daemonBaseUrl: attachment.daemonBaseUrl,
       daemonAuthToken: attachment.daemonAuthToken,

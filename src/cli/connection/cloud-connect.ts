@@ -278,11 +278,11 @@ async function settleGeneration(
     const outcome = await adoptStoppedAllocation(access, record);
     if (outcome === 'unknown') return 'unconfirmed';
     if (outcome === 'active' && record.id) await deleteCloudSession(access, record.id);
-  } catch (cause) {
+  } catch (error) {
     emitDiagnostic({
       level: 'warn',
       phase: 'hosted_generation_cleanup_unconfirmed',
-      data: { generation: record.generation, error: errorMessage(cause) },
+      data: { generation: record.generation, error: errorMessage(error) },
     });
     return 'unconfirmed';
   }

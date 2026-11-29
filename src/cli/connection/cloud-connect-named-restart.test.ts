@@ -5,6 +5,7 @@ import { readRemoteConnectionState } from '@agent-device/remote/remote-connectio
 import { runCliCapture } from '../../__tests__/cli-capture.ts';
 import {
   proxyFrontDevice,
+  stubFetchWithReceipts,
   withLeaseAllocation,
 } from '../../__tests__/cli-cloud-session.fixtures.ts';
 import {
@@ -77,8 +78,8 @@ function stubBroker(attachment: typeof attach = attach) {
       }
       if (loseNextCreateResponse.armed) {
         loseNextCreateResponse.armed = false;
-        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 240_001);
-        vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 240_001);
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_001);
+        vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 300_001);
         lookupUnknown = !loseNextCreateResponse.lookupFinds;
         throw new DOMException('request timed out', 'TimeoutError');
       }
@@ -96,7 +97,7 @@ function stubBroker(attachment: typeof attach = attach) {
     }
     return Response.json({ id: '00000000-0000-4000-8000-000000000001', state: 'running' });
   });
-  vi.stubGlobal('fetch', fetchMock);
+  stubFetchWithReceipts(fetchMock);
   return {
     calls,
     holds: byKey,
@@ -133,7 +134,7 @@ test('a named restart of a proxy front reuses the lease id that connect allocate
     sendToDaemon: front,
   });
   expect(first.code, first.stderr || first.stdout).toBeNull();
-  expect(first.calls.map(({ command }) => command)).toEqual(['lease_heartbeat', 'open']);
+  expect(first.calls.map(({ command }) => command)).toEqual(['devices', 'lease_heartbeat', 'open']);
   expect(first.calls.at(-1)).toMatchObject({ command: 'open', meta: { leaseId } });
 
   const restarted = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {

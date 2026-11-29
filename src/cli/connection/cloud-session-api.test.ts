@@ -308,9 +308,9 @@ test('stops allocation polling at the connect deadline', async () => {
   ).rejects.toMatchObject({
     details: { reason: 'connect_timeout', stage: 'allocation' },
   });
-  await vi.advanceTimersByTimeAsync(240_000);
+  await vi.advanceTimersByTimeAsync(300_000);
   await result;
-  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(120);
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(150);
   expect(observeId).toHaveBeenCalledWith(response.id);
 });
 

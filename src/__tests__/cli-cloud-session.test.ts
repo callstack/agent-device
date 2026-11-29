@@ -107,7 +107,6 @@ test('connects through a hosted daemon with the scoped daemon token and ends the
   expect(
     fetchMock.mock.calls.map(([url, init]) => [url.pathname, init.method, init.headers]),
   ).toEqual([
-    ['/v1/vendors', 'GET', { authorization: 'Bearer cloud-api-test-key' }],
     [
       '/v1/sessions',
       'POST',
@@ -115,7 +114,6 @@ test('connects through a hosted daemon with the scoped daemon token and ends the
         'content-type': 'application/json',
         authorization: 'Bearer cloud-api-test-key',
         'Idempotency-Key': expect.any(String),
-        'Readiness-Protocol': '1',
       },
     ],
     [
@@ -594,7 +592,7 @@ test('disconnect refuses a cloud record whose saved session does not own the dir
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
 });
 
-test('a failed forced direct replacement leaves the cloud rental usable', async () => {
+test('a forced direct replacement is refused and leaves the cloud rental usable', async () => {
   const env = { ...cloudEnv(), TEST_CLOUD_PLUGIN: '1' };
   const fetchMock = stubCloudApi();
   expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
@@ -609,7 +607,9 @@ test('a failed forced direct replacement leaves the cloud rental usable', async 
       },
     },
   );
-  expect(JSON.parse(failed.stdout).error).toMatchObject({ code: 'INVALID_ARGS' });
+  expect(JSON.parse(failed.stdout).error).toMatchObject({
+    details: { reason: 'connection_kind_conflict' },
+  });
   expect(fetchMock).toHaveBeenCalledOnce();
   expect(readRemoteConnectionState(locationOf(env))?.cloudSession?.id).toBe(hostedDevice.id);
   expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
@@ -950,8 +950,10 @@ test('an invalid ID cannot replace an attempt key or enter a DELETE URL', async 
   const env = cloudEnv();
   const fetchMock = stubCloudApi();
   fetchMock.mockResolvedValueOnce(Response.json({ ...hostedDevice, id: '\ud800' }));
+  // The broker cannot find the allocation by key, so the stopped connect keeps its key.
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   expect((await runCliCapture(connectArgs, { env })).code).toBe(1);
-  expect(readCloudConnection(locationOf(env))).toMatchObject({ phase: 'pending' });
+  expect(readCloudConnection(locationOf(env))).toMatchObject({ phase: 'closing' });
   expect(readCloudConnection(locationOf(env))?.id).toBeUndefined();
   fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   const result = await runCliCapture(['disconnect', '--json'], { env });
@@ -961,7 +963,7 @@ test('an invalid ID cannot replace an attempt key or enter a DELETE URL', async 
   expect(readCloudConnection(locationOf(env))?.generation).toBe(
     postKey(fetchMock.mock.calls[0]![1]),
   );
-  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET']);
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'GET']);
 });
 
 test.each([true, false])('refuses scoped attachment token echoes (RPC success %s)', async (ok) => {

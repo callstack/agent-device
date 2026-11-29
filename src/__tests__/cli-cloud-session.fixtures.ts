@@ -86,8 +86,8 @@ export function timeOutNextCreate(
   const monotonic = vi.spyOn(performance, 'now');
   fetchMock.mockImplementationOnce(async () => {
     beforeReply?.();
-    clock.mockReturnValue(Date.now() + 240_001);
-    monotonic.mockReturnValue(performance.now() + 240_001);
+    clock.mockReturnValue(Date.now() + 300_001);
+    monotonic.mockReturnValue(performance.now() + 300_001);
     if (response) return response;
     throw new DOMException('request timed out', 'TimeoutError');
   });
@@ -187,7 +187,26 @@ export function withLeaseAllocation(
         return { ok: true, data: { endedLeases: [{ leaseId, outcome: 'released' }] } };
       }
     }
-    return inner ? await inner(req) : (hostedReadinessReply(req) ?? { ok: true, data: {} });
+    if (inner) return await inner(req);
+    // A command that selects the leased device resolves it from the front's device list.
+    if (req.command === 'devices' && req.flags?.udid === HOSTED_UDID) {
+      return {
+        ok: true,
+        data: {
+          devices: [
+            {
+              platform: 'ios',
+              target: 'mobile',
+              kind: 'simulator',
+              id: HOSTED_UDID,
+              name: device.model,
+              booted: true,
+            },
+          ],
+        },
+      };
+    }
+    return hostedReadinessReply(req) ?? { ok: true, data: {} };
   };
 }
 

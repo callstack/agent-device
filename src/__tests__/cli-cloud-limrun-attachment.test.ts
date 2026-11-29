@@ -21,6 +21,7 @@ import { runCliCapture } from './cli-capture.ts';
 import {
   cloudEnv,
   connectArgs,
+  crashDuringAllocation,
   hostedDevice,
   locationOf,
   stubCloudApi,
@@ -69,10 +70,7 @@ test.each([undefined, 'current'] as const)(
   async (firstVersion) => {
     const env = limrunEnv(firstVersion);
     const mock = stubCloudApi();
-    mock.mockResolvedValueOnce(Response.json({ ...hostedDevice, id: 'bad id' }));
-    expect((await runCliCapture(args('ios'), { env })).code).toBe(1);
-    const pending = readCloudConnection(locationOf(env));
-    expect(pending?.phase).toBe('pending');
+    const pending = await crashDuringAllocation(env, mock, args('ios'));
     const changedEnv = {
       ...env,
       AGENT_DEVICE_HOME: mkdtempForTestSync('changed-hosted-limrun-home-'),
@@ -80,10 +78,11 @@ test.each([undefined, 'current'] as const)(
     };
     const retried = await runCliCapture(args('ios'), { env: changedEnv });
     expect(retried.code, retried.stdout).toBeNull();
-    expect(mock.mock.calls).toHaveLength(2);
-    expect(mock.mock.calls[1]?.[1].body).toBe(mock.mock.calls[0]?.[1].body);
-    expect(new Headers(mock.mock.calls[1]?.[1].headers).get('idempotency-key')).toBe(
-      pending?.generation,
+    // The stopped POST, its empty lookup, then the resumed POST.
+    expect(mock.mock.calls).toHaveLength(3);
+    expect(mock.mock.calls[2]?.[1].body).toBe(mock.mock.calls[0]?.[1].body);
+    expect(new Headers(mock.mock.calls[2]?.[1].headers).get('idempotency-key')).toBe(
+      pending.generation,
     );
   },
 );

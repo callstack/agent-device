@@ -421,7 +421,14 @@ async function acquireReadinessLease(
   platform: 'ios' | 'android',
   budget: ConnectBudget,
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {
-  const flags: CliFlags = { ...bound.flags, session: state.session, platform };
+  // `--device` and `--os` chose the broker offering; the lease names the device from here on.
+  const flags: CliFlags = {
+    ...bound.flags,
+    device: undefined,
+    osVersion: undefined,
+    session: state.session,
+    platform,
+  };
   try {
     // Allocates as the first `open` would, without an app: connect never sends `open` itself.
     const acquired = await acquireConnectionLease({
