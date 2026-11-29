@@ -321,43 +321,50 @@ test('a close that fails with its tunnel removal keeps its own error and names t
   });
 });
 
-test('release retains a removal that fails after a cancelled open stopped waiting', async () => {
-  const removalStarted = Promise.withResolvers<void>();
-  const removal = Promise.withResolvers<void>();
-  const removalError = new AppError('COMMAND_FAILED', 'forward --remove failed');
-  let attempts = 0;
-  const { runtime, device } = await tvRuntime({
-    removal: async () => {
-      if (++attempts !== 1) return;
-      removalStarted.resolve();
-      await removal.promise;
-    },
-  });
-  const interactor = runtime.getInteractor(device)!;
-  await interactor.open(APP_ID);
-  const cancel = new AbortController();
-  const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
-  const cancelled = assert.rejects(reopening, isRequestCanceledError);
+test.each(['open', 'close'] as const)(
+  'a later %s retries a failed removal after a cancelled open',
+  async (operation) => {
+    const removalStarted = Promise.withResolvers<void>();
+    const removal = Promise.withResolvers<void>();
+    const removalError = new AppError('COMMAND_FAILED', 'forward --remove failed');
+    let attempts = 0;
+    let removalWorks = false;
+    const { runtime, device } = await tvRuntime({
+      removal: async () => {
+        if (++attempts !== 1) {
+          if (!removalWorks) throw removalError;
+          return;
+        }
+        removalStarted.resolve();
+        await removal.promise;
+      },
+    });
+    const interactor = runtime.getInteractor(device)!;
+    await interactor.open(APP_ID);
+    const cancel = new AbortController();
+    const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
+    const cancelled = assert.rejects(reopening, isRequestCanceledError);
 
-  try {
-    await removalStarted.promise;
-    cancel.abort();
-    await cancelled;
-  } finally {
-    removal.reject(removalError);
-  }
+    try {
+      await removalStarted.promise;
+      cancel.abort();
+      await cancelled;
+    } finally {
+      removal.reject(removalError);
+    }
 
-  await assert.rejects(interactor.close!(APP_ID), removalError);
-  await assert.rejects(interactor.close!(APP_ID), removalError);
-  assert.equal(attempts, 1);
-  await assert.rejects(runtime.leaseLifecycle.release(lease('lease-a')), removalError);
-  await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
-    code: 'DEVICE_IN_USE',
-  });
-  await runtime.leaseLifecycle.release(lease('lease-a'));
-  assert.equal(attempts, 2);
-  assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
-});
+    const retry = () => interactor[operation]!(APP_ID);
+    await assert.rejects(retry(), removalError);
+
+    const failedAttempts = attempts;
+    await assert.rejects(retry(), removalError);
+    assert.equal(attempts, failedAttempts + 1);
+
+    removalWorks = true;
+    await retry();
+    assert.equal(attempts, failedAttempts + 2);
+  },
+);
 
 test('a runtime that is shutting down refuses new leases', async () => {
   const { runtime } = await tvRuntime();
@@ -398,17 +405,18 @@ test('a failed removal reserves the TV until concurrent release retries finish',
   const retry = Promise.withResolvers<void>();
   const { runtime, device, tunnel } = await openedTv({
     removal: async () => {
-      if (++attempts === 1) throw new AppError('COMMAND_FAILED', 'forward --remove failed');
+      if (++attempts <= 2) throw new AppError('COMMAND_FAILED', 'forward --remove failed');
       retryStarted.resolve();
       await retry.promise;
     },
   });
   const interactor = runtime.getInteractor(device)!;
-  for (const listener of tunnel.onClose) listener();
+  await assert.rejects(interactor.close!(APP_ID), { message: 'forward --remove failed' });
 
   await assert.rejects(runtime.leaseLifecycle.release(lease('lease-a')), {
     message: 'forward --remove failed',
   });
+  assert.equal(tunnel.closed, 2);
   assert.equal(runtime.getInteractor(device), undefined);
   await assert.rejects(interactor.open(APP_ID), /lease ended/);
   await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
@@ -420,7 +428,7 @@ test('a failed removal reserves the TV until concurrent release retries finish',
   const releases = Promise.all([first, second]);
   try {
     await Promise.race([retryStarted.promise, releases]);
-    assert.equal(tunnel.closed, 2);
+    assert.equal(tunnel.closed, 3);
     await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
       code: 'DEVICE_IN_USE',
     });
@@ -428,7 +436,7 @@ test('a failed removal reserves the TV until concurrent release retries finish',
     retry.resolve();
   }
   assert.deepEqual(await releases, [{}, {}]);
-  assert.equal(tunnel.closed, 2);
+  assert.equal(tunnel.closed, 3);
   assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
   await assert.rejects(interactor.open(APP_ID), /lease ended/);
 });

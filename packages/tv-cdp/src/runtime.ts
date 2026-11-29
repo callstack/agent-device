@@ -261,14 +261,13 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     if (!leased) return cancelledAllocation;
     const session = sessions.get(leased.id)!;
     if (!session.releaseAttempt) {
-      const retry = session.retirementAbort.signal.aborted;
       session.releaseAttempt = Promise.resolve().then(async () => {
         try {
           // CDP disconnect rejects pending replies. Vendor commands and local capture work
           // settle on their own promises.
           detachPage(session);
           await Promise.allSettled(session.operations);
-          await finishTeardown(session, retry);
+          await finishTeardown(session);
           sessions.delete(leased.id);
           leases.delete(leaseId);
         } finally {

@@ -58,7 +58,10 @@ export type TvSession = {
   /** Concurrent releases share the current cleanup attempt. */
   releaseAttempt?: Promise<void>;
   tunnel?: PageTunnel;
-  readonly removals: Map<TunnelRemoval, Promise<TunnelRemovalResult>>;
+  readonly removals: Map<
+    TunnelRemoval,
+    { pending: Promise<TunnelRemovalResult> } | { error: unknown }
+  >;
   page?: CdpSession;
 };
 
