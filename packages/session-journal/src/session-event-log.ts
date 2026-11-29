@@ -117,6 +117,49 @@ function reportEventLogFailure(
   });
 }
 
+async function prepareEventLogAppend(
+  eventLogPath: string,
+  maxBytes: number,
+  lineBytes: number,
+): Promise<boolean> {
+  try {
+    await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+      return false;
+    }
+    try {
+      const parent = await fs.promises.stat(path.dirname(eventLogPath));
+      if (parent.isDirectory()) {
+        reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+        return false;
+      }
+    } catch (parentError) {
+      const parentCode = (parentError as NodeJS.ErrnoException).code;
+      if (parentCode !== 'ENOENT' && parentCode !== 'ENOTDIR') {
+        reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+        return false;
+      }
+    }
+  }
+  try {
+    await fs.promises.mkdir(path.dirname(eventLogPath), { recursive: true });
+  } catch (mkdirError) {
+    reportEventLogFailure(eventLogPath, 'maintenance-failed', 'mkdir', mkdirError);
+    return false;
+  }
+  try {
+    await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
+  } catch (retryError) {
+    reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', retryError);
+    return false;
+  }
+  return true;
+}
+
 function queueEventLogWrite(eventLogPath: string, line: string, env: NodeJS.ProcessEnv): void {
   const maxBytes = resolveSessionEventLogMaxBytes(env);
   const lineBytes = Buffer.byteLength(line, 'utf8');
@@ -141,38 +184,7 @@ function queueEventLogWrite(eventLogPath: string, line: string, env: NodeJS.Proc
   current.bytes += lineBytes;
   current.pending = current.pending
     .then(async () => {
-      try {
-        await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
-          return;
-        }
-        try {
-          await fs.promises.stat(path.dirname(eventLogPath));
-          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
-          return;
-        } catch (parentError) {
-          const parentCode = (parentError as NodeJS.ErrnoException).code;
-          if (parentCode !== 'ENOENT' && parentCode !== 'ENOTDIR') {
-            reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
-            return;
-          }
-        }
-        try {
-          await fs.promises.mkdir(path.dirname(eventLogPath), { recursive: true });
-        } catch (mkdirError) {
-          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'mkdir', mkdirError);
-          return;
-        }
-        try {
-          await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
-        } catch (retryError) {
-          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', retryError);
-          return;
-        }
-      }
+      if (!(await prepareEventLogAppend(eventLogPath, maxBytes, lineBytes))) return;
       try {
         await fs.promises.appendFile(eventLogPath, line, 'utf8');
       } catch (error) {
