@@ -143,9 +143,9 @@ By default, `/rpc`, `/health` and request diagnostics use global `fetch`.
 
 The default transport sends `upstreamToken` to `upstreamBaseUrl`, so use https, a loopback
 upstream (`localhost`, `127.0.0.0/8`, or `::1`), or your own `upstreamFetch`. For any other URL,
-0.21.x `createDaemonProxy` warns on stderr, and 0.22 refuses to send the token, with reason
-`insecure_credential_transport`. With `upstreamFetch`, the URL is not checked: your transport owns
-the route.
+the default transport refuses to send the token before opening a connection. The proxy returns
+HTTP 400 (`INVALID_ARGS`) with reason `insecure_credential_transport`. The default transport has
+no environment override. If you provide `upstreamFetch`, your transport owns the route.
 
 ### Reach the daemon over your own transport
 
