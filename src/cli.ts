@@ -490,7 +490,7 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
-  await retrySavedReadinessReceipt(ctx.host, location, session.generation);
+  sendSavedReadinessReceipts(ctx.host, location.stateDir);
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
@@ -502,23 +502,14 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
   }
 }
 
-/** Delivers a readiness receipt that `connect` could not deliver, before ordinary use. */
-async function retrySavedReadinessReceipt(
-  host: HostEnvironment,
-  location: { stateDir: string; session: string },
-  generation: string,
-): Promise<void> {
-  const { readCloudConnection } = await import('./cli/connection/cloud-connection-record.ts');
-  const record = (() => {
-    try {
-      return readCloudConnection(location);
-    } catch {
-      return null;
-    }
-  })();
-  if (!record?.receipt || record.generation !== generation) return;
-  const { retryReadinessReceipt } = await import('./cli/connection/cloud-connect.ts');
-  await retryReadinessReceipt(location, generation, host);
+/**
+ * Sends readiness receipts `connect` could not deliver. It runs beside the command and never delays
+ * or fails it; an undelivered receipt stays saved for later activity.
+ */
+function sendSavedReadinessReceipts(host: HostEnvironment, stateDir: string): void {
+  void import('./cli/connection/cloud-readiness-receipt.ts')
+    .then(({ deliverReadinessReceipts }) => deliverReadinessReceipts({ stateDir, host }))
+    .catch(() => undefined);
 }
 
 async function resolveRemoteContext(

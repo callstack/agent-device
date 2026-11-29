@@ -10,31 +10,43 @@ import {
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { remoteSessionRequiredError } from '@agent-device/contracts/lease-scope';
-import { resolveHostedCloudAccess, type HostedCloudAccess } from '../connection/cloud-access.ts';
 import {
+  matchesHostedCloudAccount,
+  resolveHostedCloudAccess,
+  type HostedCloudAccess,
+} from '../connection/cloud-access.ts';
+import {
+  lookupCloudSession,
   readCloudSessionRequest,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from '../connection/cloud-session-api.ts';
 import {
   bindOwnedCloudAttachment,
+  readSavedCloudAttachment,
   writeCloudAttachment,
   type BoundCloudAttachment,
 } from '../connection/cloud-attachment.ts';
+import type { CloudAttachment } from '../connection/cloud-attachment-schema.ts';
+import { listCloudVendors } from '../connection/cloud-catalog.ts';
+import { deliverReadinessReceipts } from '../connection/cloud-readiness-receipt.ts';
 import { hasHostedLimrunPlugin, stopHostedLimrunDaemon } from '../connection/cloud-limrun.ts';
 import {
   cloudConnectionUnavailable,
   cloudRequestFingerprint,
   CLOUD_CONNECTION_REASONS,
   readCloudConnection,
+  readProxyFrontAttachment,
   refuseContendedConnection,
   withConnectionLock,
   type CloudConnectionRecord,
   type ConnectionLocation,
+  type HostedLeaseScope,
 } from '../connection/cloud-connection-record.ts';
 import {
   connectCloudSession,
   releaseCloudConnection,
+  stagedLeaseScope,
   type CloudConnectionRelease,
   type HostedConnectionGate,
 } from '../connection/cloud-connect.ts';
@@ -52,7 +64,11 @@ import {
   requireConnectionTarget,
 } from '../connection/generated-config.ts';
 import { writeStderr } from '../process-exit.ts';
-import { acquireConnectionLease, createLeaseLedger } from './connection-lease-transaction.ts';
+import {
+  acquireConnectionLease,
+  createLeaseLedger,
+  releaseProxyFrontConnectionLease,
+} from './connection-lease-transaction.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 import type { ResolvedConnectProfile } from '../connection/connect-provider-adapters.ts';
 
@@ -100,11 +116,7 @@ export async function connectHostedCloud(
   location: ConnectionLocation,
   options: {
     save: SaveConnectProfile;
-    writeRevalidated: (
-      params: ConnectionCommandParams,
-      state: RemoteConnectionState,
-      readiness: HostedReadiness,
-    ) => Promise<boolean>;
+    writeRevalidated: WriteRevalidated;
     activeConnectionConflict: (previous: RemoteConnectionState) => AppError;
   },
 ): Promise<boolean> {
@@ -125,12 +137,13 @@ export async function connectHostedCloud(
   const interrupt = new AbortController();
   const onInterrupt = () => interrupt.abort();
   process.once('SIGINT', onInterrupt);
+  // A pending attempt keeps its saved cutoff; a new one learns its class before it allocates.
   const budget = startConnectBudget({
-    totalMs: flags.vendor ? OWNER_POOL_CONNECT_BUDGET_MS : PAID_CONNECT_BUDGET_MS,
+    totalMs: OWNER_POOL_CONNECT_BUDGET_MS,
     cancel: interrupt.signal,
   });
   try {
-    return await withConnectionLock(
+    const connected = await withConnectionLock(
       location.stateDir,
       location.session,
       async () => {
@@ -144,18 +157,17 @@ export async function connectHostedCloud(
             : undefined;
         const request = readCloudSessionRequest(flags, accepts);
         const connection = { location, record, state: previous, host };
-        if (!flags.force && isSameCommittedIntent(record, previous, request, access)) {
-          return await revalidateHostedConnection(
-            params,
-            { ...connection, record },
-            budget,
-            options,
-          );
+        if (!flags.force && (await isSameCommittedIntent(record, previous, request, access))) {
+          budget.limitTo(PAID_CONNECT_BUDGET_MS);
+          return await revalidateHostedConnection(params, connection, budget, options);
         }
-        if (previous && !pending && !flags.force) throw options.activeConnectionConflict(previous);
+        if (previous?.cloudSession && !pending && !flags.force) {
+          throw options.activeConnectionConflict(previous);
+        }
         if (record && !pending && !flags.force) {
           throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
         }
+        if (!pending) await limitToRequestedClass(budget, request, access);
         return await connectCloudProfile(params, connection, {
           pending,
           request,
@@ -171,10 +183,30 @@ export async function connectHostedCloud(
         mapError: (error) => budget.stopError('lock', error) ?? error,
       },
     );
+    // Outside the lock and after the result: the report never delays the connection.
+    await deliverReadinessReceipts({ stateDir: location.stateDir, host, access });
+    return connected;
   } finally {
     process.off('SIGINT', onInterrupt);
     budget.dispose();
   }
+}
+
+/**
+ * Paid routes get 240 s and an owner pool 300 s. A named vendor that the hosted broker lists as a
+ * paid vendor is paid; any other named vendor is an owner pool. No vendor means paid routing.
+ */
+async function limitToRequestedClass(
+  budget: ConnectBudget,
+  request: CloudSessionRequest,
+  access: HostedCloudAccess,
+): Promise<void> {
+  if (request.vendor === undefined) return budget.limitTo(PAID_CONNECT_BUDGET_MS);
+  const paid = await listCloudVendors(access.cloudBaseUrl, access.accessToken).then(
+    (rows) => rows.some((row) => row.vendor === request.vendor),
+    () => true,
+  );
+  if (paid) budget.limitTo(PAID_CONNECT_BUDGET_MS);
 }
 
 function readCloudConnectionHint(location: ConnectionLocation): CloudConnectionRecord | null {
@@ -186,20 +218,32 @@ function readCloudConnectionHint(location: ConnectionLocation): CloudConnectionR
   }
 }
 
-function isSameCommittedIntent(
+/** The same options on a committed generation that the current account owns. */
+async function isSameCommittedIntent(
   record: CloudConnectionRecord | null,
   state: RemoteConnectionState | null,
   request: CloudSessionRequest,
   access: HostedCloudAccess,
-): record is CloudConnectionRecord {
-  return (
-    record?.phase === 'committed' &&
-    !record.brokerReleased &&
-    record.origin === access.cloudBaseUrl &&
-    record.fingerprint === cloudRequestFingerprint(request) &&
-    state?.cloudSession?.generation === record.generation &&
-    state.cloudSession.id === record.id
-  );
+): Promise<boolean> {
+  if (
+    record?.phase !== 'committed' ||
+    record.brokerReleased ||
+    !record.id ||
+    record.origin !== access.cloudBaseUrl ||
+    record.fingerprint !== cloudRequestFingerprint(request) ||
+    state?.cloudSession?.generation !== record.generation ||
+    state.cloudSession.id !== record.id
+  ) {
+    return false;
+  }
+  if (record.accountBinding !== undefined) {
+    if (matchesHostedCloudAccount(access, record.accountBinding)) return true;
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
+  }
+  // A record without an account binding proves ownership by its original create key.
+  const found = await lookupCloudSession(access, record.generation).catch(() => undefined);
+  if (found?.id === record.id && found.active) return true;
+  throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
 }
 
 async function connectCloudProfile(
@@ -221,7 +265,8 @@ async function connectCloudProfile(
       location.session,
     );
   }
-  const replacingDirect = pending && state && !state.cloudSession;
+  // A hosted candidate replaces a direct connection only once its device answered.
+  const replacingDirect = state !== null && !state.cloudSession;
   const connectParams = replacingDirect
     ? { ...params, flags: { ...params.flags, force: true } }
     : params;
@@ -231,8 +276,8 @@ async function connectCloudProfile(
     request,
     access,
     budget,
+    releaseStaged: (staged) => releaseStagedLease(params, location, staged),
     attach: async (session, gate) => {
-      if (!isProxyFront(session)) budget.limitTo(PAID_CONNECT_BUDGET_MS);
       const { stateDir } = location;
       const resolved = await resolveCloudSessionProfile(
         { flags: connectParams.flags, stateDir, cwd: host.cwd, env: host.env },
@@ -241,13 +286,14 @@ async function connectCloudProfile(
       try {
         return await options.save(connectParams, stateDir, resolved, {
           cloud: session,
-          beforeCommit: () => writeCloudAttachment(location, session.attachment),
-          prove: async (staged) =>
+          beforeCommit: () => keepCloudAttachment(location, session.attachment),
+          prove: async (candidate) =>
             await proveHostedConnection({
               params: connectParams,
               location,
               binding: session.binding,
-              state: staged,
+              candidate,
+              resumedLeaseId: stagedLeaseScope(pending)?.leaseId,
               budget,
               gate,
             }),
@@ -262,22 +308,59 @@ async function connectCloudProfile(
   });
 }
 
-function isProxyFront(session: CreatedCloudSession): boolean {
-  return (
-    session.attachment.kind === 'agent-device-daemon' &&
-    session.attachment.leasing === 'proxy-front'
-  );
+/** A resumed generation keeps the attachment it already holds when the broker replays it. */
+function keepCloudAttachment(location: ConnectionLocation, attachment: CloudAttachment): void {
+  try {
+    writeCloudAttachment(location, attachment);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (JSON.stringify(readSavedCloudAttachment(location)) !== JSON.stringify(attachment)) {
+      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+    }
+  }
 }
 
+/** Ends what a staged generation holds, before its attachment or record goes. */
+async function releaseStagedLease(
+  params: ConnectionCommandParams,
+  location: ConnectionLocation,
+  known: CloudConnectionRecord,
+): Promise<void> {
+  // The record on disk holds the lease id the binding proposed before it allocated.
+  let record = known;
+  try {
+    record = readCloudConnection(location) ?? known;
+  } catch {
+    // Release what this process knows.
+  }
+  const scope = stagedLeaseScope(record);
+  const proxyFront = readProxyFrontAttachment(location);
+  if (proxyFront && scope) {
+    await releaseProxyFrontConnectionLease(
+      params.client,
+      scope,
+      proxyFront,
+      LEASE_RELEASE_TIMEOUT_MS,
+    );
+  }
+  if (record.staged?.binding.transport === 'limrun') {
+    await stopHostedLimrunDaemon(location, record.generation, params.host);
+  }
+}
+
+const LEASE_RELEASE_TIMEOUT_MS = 5_000;
+
 /**
- * Binds the staged generation as the next command will, takes its lease, and reads the guest. On
- * failure the lease this attempt allocated is released and the attachment daemon is stopped.
+ * Stages the candidate scope, binds the generation as the next command will, takes its lease, and
+ * reads the guest. The scope and grant are saved before and after allocation, so a stop or crash
+ * can release the exact lease. The caller ends the staged lease when this fails.
  */
 async function proveHostedConnection(options: {
   params: ConnectionCommandParams;
   location: ConnectionLocation;
   binding: CloudSessionBinding;
-  state: RemoteConnectionState;
+  candidate: RemoteConnectionState;
+  resumedLeaseId: string | undefined;
   budget: ConnectBudget;
   gate: HostedConnectionGate;
 }): Promise<{
@@ -286,33 +369,28 @@ async function proveHostedConnection(options: {
   onCommitted: () => void;
 }> {
   const { params, location, binding, budget, gate } = options;
-  const ledger = createLeaseLedger();
-  let bound: BoundCloudAttachment | undefined;
-  try {
-    bound = await bindOwnedCloudAttachment(
-      { host: params.host, flags: params.flags, location, session: binding },
-      'staged',
-    );
-    const observed = await observeBoundGuest(params, bound, options.state, budget, ledger);
-    const ready = gate.ready({ target: observed.target, leaseId: observed.state.leaseId });
-    return {
-      state: observed.state,
-      readiness: { elapsedMs: ready.elapsedMs },
-      onCommitted: () => {
-        gate.commit(ready);
-        ledger.transfer(observed.state.leaseId);
-      },
-    };
-  } catch (error) {
-    const failure = await ledger.releaseOwnedOnFailure(error);
-    if (bound?.daemonStateDir) {
-      writeConnectProgress('cleaning up', budget);
-      await stopHostedLimrunDaemon(location, binding.generation, params.host).catch(
-        () => undefined,
-      );
-    }
-    throw failure;
-  }
+  const candidate = { ...options.candidate, leaseId: options.resumedLeaseId };
+  gate.stage(leaseScopeOf(candidate));
+  const bound = await bindOwnedCloudAttachment({
+    host: params.host,
+    flags: params.flags,
+    location,
+    session: binding,
+  });
+  const observed = await observeBoundGuest(params, bound, candidate, budget, (granted) =>
+    gate.stage(leaseScopeOf(granted)),
+  );
+  const ready = gate.ready({ target: observed.target, leaseId: observed.state.leaseId });
+  return {
+    state: observed.state,
+    readiness: { elapsedMs: ready.elapsedMs },
+    onCommitted: () => gate.commit(ready, observed.state),
+  };
+}
+
+function leaseScopeOf(state: RemoteConnectionState): HostedLeaseScope {
+  const { tenant, runId, leaseBackend, leaseProvider, clientId, deviceKey, leaseId } = state;
+  return { tenant, runId, leaseBackend, leaseProvider, clientId, deviceKey, leaseId };
 }
 
 async function observeBoundGuest(
@@ -320,7 +398,7 @@ async function observeBoundGuest(
   bound: BoundCloudAttachment,
   state: RemoteConnectionState,
   budget: ConnectBudget,
-  ledger: ReturnType<typeof createLeaseLedger>,
+  onGranted?: (state: RemoteConnectionState) => void,
 ) {
   const platform = params.flags.platform;
   if (platform !== 'ios' && platform !== 'android') {
@@ -332,22 +410,8 @@ async function observeBoundGuest(
   if (leased) {
     writeConnectProgress('waiting for lease', budget);
     budget.assertOpen('lease');
-    const leaseFlags = { ...bound.flags, session: state.session, platform };
-    // Allocates as the first `open` would, without an app: connect never sends `open` itself.
-    const acquired = await acquireConnectionLease({
-      command: PUBLIC_COMMANDS.open,
-      client,
-      state,
-      nextFlags: leaseFlags,
-      positionals: [],
-      leaseLedger: ledger,
-      env: bound.host.env,
-      hostedLease: bound.hostedLease,
-      savedState: state.leaseId ? state : undefined,
-    }).catch((error: unknown) => {
-      throw budget.stopError('lease', error) ?? error;
-    });
-    nextState = acquired.state;
+    nextState = await acquireReadinessLease(client, bound, state, platform, budget);
+    onGranted?.(nextState);
   }
   writeConnectProgress('checking device', budget);
   const target = await observeHostedGuest(client, {
@@ -357,6 +421,49 @@ async function observeBoundGuest(
     scope: probeScope(bound, nextState, leased),
   });
   return { state: nextState, target };
+}
+
+/** Takes or renews the lease within the budget: allocation and heartbeat stop with it. */
+async function acquireReadinessLease(
+  client: AgentDeviceClient,
+  bound: BoundCloudAttachment,
+  state: RemoteConnectionState,
+  platform: 'ios' | 'android',
+  budget: ConnectBudget,
+): Promise<RemoteConnectionState> {
+  try {
+    // Allocates as the first `open` would, without an app: connect never sends `open` itself.
+    const acquired = await acquireConnectionLease({
+      command: PUBLIC_COMMANDS.open,
+      client: withSignal(client, budget.signal),
+      state,
+      nextFlags: { ...bound.flags, session: state.session, platform },
+      positionals: [],
+      leaseLedger: createLeaseLedger(),
+      env: bound.host.env,
+      hostedLease: bound.hostedLease,
+      savedState: state.leaseId ? state : undefined,
+    });
+    return acquired.state;
+  } catch (error) {
+    const stop = budget.stopError('lease', error);
+    if (stop) throw stop;
+    if (error instanceof AppError) error.details = { ...error.details, stage: 'lease' };
+    throw error;
+  }
+}
+
+/** The lease and device calls of the readiness lease end when the connect budget ends. */
+function withSignal(client: AgentDeviceClient, signal: AbortSignal): AgentDeviceClient {
+  return {
+    ...client,
+    devices: { ...client.devices, list: (options) => client.devices.list({ ...options, signal }) },
+    leases: {
+      ...client.leases,
+      allocate: (options) => client.leases.allocate({ ...options, signal }),
+      heartbeat: (options) => client.leases.heartbeat({ ...options, signal }),
+    },
+  };
 }
 
 function boundClient(
@@ -382,8 +489,9 @@ function boundClient(
 }
 
 /**
- * A leased route reads under the connection's own session, where the lease names the device. An
- * unleased route reads under a private session address with an explicit device selector.
+ * The probe reads under the connection's own session. On a fresh connection no session exists
+ * there; on a revalidation the open app session keeps its runner, which a sessionless read on an
+ * iOS simulator would stop.
  */
 function probeScope(
   bound: BoundCloudAttachment,
@@ -391,7 +499,7 @@ function probeScope(
   leased: boolean,
 ): ProbeScope {
   return {
-    session: leased ? state.session : `${state.session}-readiness`,
+    session: state.session,
     daemonBaseUrl: bound.flags.daemonBaseUrl,
     daemonAuthToken: bound.flags.daemonAuthToken,
     daemonTransport: bound.flags.daemonTransport,
@@ -407,43 +515,36 @@ function probeScope(
   };
 }
 
+type WriteRevalidated = (
+  params: ConnectionCommandParams,
+  state: RemoteConnectionState,
+  readiness: HostedReadiness,
+) => Promise<boolean>;
+
 /**
  * An identical retry of a committed hosted connection reads its device again under the existing
  * binding and lease, then reports the same connection. It sends no second receipt.
  */
 async function revalidateHostedConnection(
   params: ConnectionCommandParams,
-  connection: CloudConnection & { record: CloudConnectionRecord },
+  connection: CloudConnection,
   budget: ConnectBudget,
-  options: {
-    writeRevalidated: (
-      params: ConnectionCommandParams,
-      state: RemoteConnectionState,
-      readiness: HostedReadiness,
-    ) => Promise<boolean>;
-  },
+  options: { writeRevalidated: WriteRevalidated },
 ): Promise<boolean> {
   const { location, state } = connection;
   const binding = state?.cloudSession;
   if (!state || !binding) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  const ledger = createLeaseLedger();
-  try {
-    const bound = await bindOwnedCloudAttachment(
-      { host: params.host, flags: params.flags, location, session: binding },
-      'committed',
-    );
-    const observed = await observeBoundGuest(params, bound, state, budget, ledger);
-    if (observed.state.leaseId !== state.leaseId) {
-      writeRemoteConnectionState({
-        stateDir: location.stateDir,
-        state: observed.state,
-        onSessionRecordCommitted: () => ledger.transfer(observed.state.leaseId),
-      });
-    }
-    return await options.writeRevalidated(params, observed.state, {
-      elapsedMs: budget.elapsedMs(),
-    });
-  } catch (error) {
-    throw await ledger.releaseOwnedOnFailure(error);
+  const bound = await bindOwnedCloudAttachment({
+    host: params.host,
+    flags: params.flags,
+    location,
+    session: binding,
+  });
+  const observed = await observeBoundGuest(params, bound, state, budget);
+  if (observed.state.leaseId !== state.leaseId) {
+    writeRemoteConnectionState({ stateDir: location.stateDir, state: observed.state });
   }
+  return await options.writeRevalidated(params, observed.state, {
+    elapsedMs: budget.elapsedMs(),
+  });
 }

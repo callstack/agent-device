@@ -206,8 +206,7 @@ async function saveConnectProfile(
   let onCommitted = publication?.prove ? undefined : publication?.onCommitted;
   let hostedReadiness: HostedReadiness | undefined;
   if (publication?.prove) {
-    // Staged: the pending record keeps every other command off this state until it commits.
-    writeRemoteConnectionState({ stateDir, state });
+    // The candidate stays in memory and in the private record until its device answers.
     const proved = await publication.prove(state);
     published = proved.state;
     onCommitted = proved.onCommitted;

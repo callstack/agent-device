@@ -56,7 +56,7 @@ export function hostedReadinessReply(req: CapturedDaemonRequest): DaemonResponse
   if (req.command === 'lease_allocate' || req.command === 'lease_heartbeat') {
     return hostedLeaseReply(req, platform);
   }
-  if (req.command === 'devices' && req.session?.endsWith('-readiness')) {
+  if (req.command === 'devices') {
     return { ok: true, data: { devices: [hostedProbeDevice(platform)] } };
   }
   if (req.command === 'settings' && req.positionals?.[0] === 'text-size' && !req.positionals[1]) {

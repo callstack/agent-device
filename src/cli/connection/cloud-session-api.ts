@@ -34,8 +34,6 @@ const CLOUD_SESSION_API_REASONS = {
   appPreloadFailed: { reason: 'app_preload_failed', commands: ['connect'] },
   // The spend cap is not a positive decimal in micro-USD precision.
   budgetFormat: { reason: 'cloud_invalid_max_usd', commands: ['connect'] },
-  // The cloud did not finish allocating a session before the connect deadline.
-  timeout: { reason: 'cloud_session_connect_timeout', commands: ['connect'] },
   // The cloud API has no route that can enforce a spend cap.
   budgetUnsupported: { reason: 'budget_cap_unsupported', commands: ['connect'] },
   // The requested spend cap cannot cover the cost to start the session.
@@ -315,7 +313,7 @@ async function postCloudSession(
   let observeInitialRejection = attempt.observeInitialRejection;
   // One create waits up to the remaining budget. A lost response is replayed with the same key.
   for (;;) {
-    budget.assertOpen('allocation', CLOUD_SESSION_API_REASONS.timeout.reason);
+    budget.assertOpen('allocation');
     const value = await requestCreateResponse(
       url,
       { method: 'POST', redirect: 'error', headers, body, signal: budget.signal },

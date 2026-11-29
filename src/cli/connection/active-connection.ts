@@ -13,6 +13,7 @@ import {
   cloudConnectionUnavailable,
   readCloudConnection,
   withCloudConnectionOwner,
+  type HostedLeaseScope,
 } from './cloud-connection-record.ts';
 import {
   type CloudSessionBinding,
@@ -20,10 +21,21 @@ import {
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 
+/** The lease a pending generation granted, or the id it proposed before it allocated. */
+function stagedLeaseOf(location: {
+  stateDir: string;
+  session: string;
+}): HostedLeaseScope | undefined {
+  const record = readCloudConnection(location);
+  const scope = record?.staged?.scope;
+  const leaseId = scope?.leaseId ?? record?.hostedLeaseId;
+  return scope && leaseId ? { ...scope, leaseId } : undefined;
+}
+
 export async function resolveCloudAdmission(options: {
   /** Ends the lease of an expired proxy front, through the hosted daemon that issued it. */
   releaseProxyFrontLease?: (
-    state: RemoteConnectionState,
+    state: HostedLeaseScope,
     attachment: ProxyFrontAttachment,
   ) => Promise<void>;
   command: string;
@@ -46,7 +58,7 @@ export async function resolveCloudAdmission(options: {
     },
     async (location, attachment) => {
       const release = options.releaseProxyFrontLease;
-      const state = readRemoteConnectionState(location);
+      const state = readRemoteConnectionState(location) ?? stagedLeaseOf(location);
       if (!release || !state) return;
       try {
         await release(state, attachment);

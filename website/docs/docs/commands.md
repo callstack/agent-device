@@ -2607,16 +2607,15 @@ Use `--max-usd <decimal>` to cap what the session can charge, for example `--max
 
 `connect cloud` succeeds only when the assigned device is ready. After the hosted broker allocates the session, `connect` reads the device's text size setting (`settings text-size` without a value) over the same route and lease that the next command uses. The check never launches an app, changes a setting, or installs a runner. The next command uses the device without another wait. App launch and the UI automation runner start belong to the command that needs them.
 
-One budget covers the whole connect. It starts after sign-in succeeds, so the time you spend signing in is not included. It covers the connection lock, allocation, the lease, and the readiness check: 240 seconds for a paid vendor, or 300 seconds when `--vendor` names an owner pool. A session that ends earlier ends the budget at its deadline.
+One budget covers the whole connect. It starts after sign-in succeeds, so the time you spend signing in is not included. It covers the connection lock, allocation, the lease, and the readiness check: 240 seconds for paid routing, including a paid `--vendor` such as `expo` or `limrun`, or 300 seconds when `--vendor` names an owner pool. A session that ends earlier ends the budget at its deadline.
 
 While `connect` waits, it prints progress on stderr: `allocating`, `waiting for lease`, `checking device`, and `cleaning up`. The session deadline appears when the cloud service reports it. With `--json`, stdout contains one result when the command finishes. A ready result has `ready: true` and `readyElapsedMs`, the milliseconds from sign-in to the device reply. `readyElapsedMs` is `null` when a restarted connect finished an earlier attempt.
 
-If the device does not become ready, `connect` ends the hosted session and fails with exit status 1, or 130 after Ctrl-C. `error.details.stage` names the step: `lock`, `allocation`, `lease`, or `probe`. `error.details.reason` names the cause:
+If the device does not become ready, `connect` ends the hosted session and fails with exit status 1, or 130 after Ctrl-C. `error.details.cleanup` is `released` when the session and its lease ended, or `unconfirmed` when `disconnect` must finish the cleanup. `error.details.stage` names the step: `lock`, `allocation`, `lease`, or `probe`. `error.details.reason` names the cause:
 
 | Reason | Meaning |
 | --- | --- |
-| `connect_timeout` | The device did not answer before the budget ended. |
-| `cloud_session_connect_timeout` | The hosted broker did not allocate a session before the budget ended. |
+| `connect_timeout` | The session was not allocated, leased, or ready before the budget ended. `details.stage` names the step. |
 | `connect_cancelled` | You interrupted `connect`. |
 | `target_mismatch` | The hosted daemon shows no single booted device for the session. |
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |

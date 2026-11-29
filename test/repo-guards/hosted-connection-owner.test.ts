@@ -11,7 +11,7 @@ const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 
 const OWNER = 'src/cli/connection/hosted-readiness.ts';
 const SOURCE_ROOT = path.join(REPO_ROOT, 'src');
 const COMMITTED_WRITE = /\bphase\s*:\s*['"]committed['"]/;
-const READY_BRAND_CAST = /\bas\s+(?:unknown\s+as\s+)?ReadyTarget\b/;
+const READY_TARGET_CONSTRUCTION = /\bnew\s+ReadyTarget\b/;
 
 function productionSources(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -27,7 +27,7 @@ test('only the hosted connection owner writes a committed record or mints a read
     .filter((file) => file !== OWNER)
     .filter((file) => {
       const source = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
-      return COMMITTED_WRITE.test(source) || READY_BRAND_CAST.test(source);
+      return COMMITTED_WRITE.test(source) || READY_TARGET_CONSTRUCTION.test(source);
     });
   assert.deepEqual(offenders, []);
 });
@@ -35,5 +35,5 @@ test('only the hosted connection owner writes a committed record or mints a read
 test('the owner still holds both writes, so the ratchet guards a live rule', () => {
   const source = fs.readFileSync(path.join(REPO_ROOT, OWNER), 'utf8');
   assert.match(source, COMMITTED_WRITE);
-  assert.match(source, READY_BRAND_CAST);
+  assert.match(source, READY_TARGET_CONSTRUCTION);
 });

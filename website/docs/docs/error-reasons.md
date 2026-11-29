@@ -104,14 +104,13 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `invalid_app_source` | The cloud refused the app URL for the selected offering. |
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
-| `cloud_session_connect_timeout` | The cloud did not finish allocating a session before the connect deadline. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
 | `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
 | `insufficient_balance` | The account balance cannot cover the cost to start the session. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
-| `connect_timeout` | The hosted device did not answer the readiness check before the connect budget ran out. |
+| `connect_timeout` | The hosted session was not allocated or did not answer before the connect budget ran out. |
 | `connect_cancelled` | The caller interrupted connect before the hosted device was ready. |
 | `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
@@ -698,7 +697,6 @@ These reasons can come from more than one command.
 | `invalid_app_source` | The cloud refused the app URL for the selected offering. |
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
-| `cloud_session_connect_timeout` | The cloud did not finish allocating a session before the connect deadline. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
 | `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
 | `insufficient_balance` | The account balance cannot cover the cost to start the session. |

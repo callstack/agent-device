@@ -8,9 +8,14 @@ import {
   type CloudConnectionRecord,
   type ConnectionLocation,
 } from './cloud-connection-record.ts';
+import { saveReadinessReceipt } from './cloud-readiness-receipt.ts';
+import type {
+  CloudSessionBinding,
+  RemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 
 export const HOSTED_READINESS_REASONS = {
-  // The hosted device did not answer the readiness check before the connect budget ran out.
+  // The hosted session was not allocated or did not answer before the connect budget ran out.
   timeout: { reason: 'connect_timeout', commands: ['connect'] },
   // The caller interrupted connect before the hosted device was ready.
   cancelled: { reason: 'connect_cancelled', commands: ['connect'] },
@@ -37,17 +42,14 @@ export type HostedConnectionEvent =
   | 'reserve'
   | 'bind'
   | 'commit'
-  | 'revalidate'
   | 'refuse'
   | 'cancel'
-  | 'deadline'
-  | 'disconnect'
-  | 'expire'
-  | 'released';
+  | 'deadline';
 
 /**
- * The transition table of one CLI connection generation (ADR 0040). `bound` is an in-process
- * state: the record on disk stays `pending` until the owner commits it.
+ * The transitions `connect` enforces for one CLI connection generation (ADR 0040). `bound` is an
+ * in-process state: the record on disk stays `pending` until the owner commits it. `committed` and
+ * `closing` end this owner's part; disconnect and expiry belong to the teardown owner.
  */
 const HOSTED_CONNECTION_TRANSITIONS = {
   absent: { reserve: 'pending' },
@@ -59,8 +61,8 @@ const HOSTED_CONNECTION_TRANSITIONS = {
     deadline: 'closing',
   },
   bound: { commit: 'committed', refuse: 'closing', cancel: 'closing', deadline: 'closing' },
-  committed: { revalidate: 'committed', disconnect: 'closing', expire: 'closing' },
-  closing: { released: 'absent' },
+  committed: {},
+  closing: {},
 } as const satisfies Record<
   HostedConnectionPhase,
   Partial<Record<HostedConnectionEvent, HostedConnectionPhase>>
@@ -120,13 +122,9 @@ export type ConnectBudget = {
   /** Shortens the total budget. A longer total has no effect. */
   limitTo(totalMs: number): void;
   /** Throws the typed stop when the budget is spent or the caller cancelled. */
-  assertOpen(stage: HostedConnectStage, timeoutReason?: string): void;
+  assertOpen(stage: HostedConnectStage): void;
   /** The typed stop for an aborted budget, or undefined while it is open. */
-  stopError(
-    stage: HostedConnectStage,
-    cause?: unknown,
-    timeoutReason?: string,
-  ): AppError | undefined;
+  stopError(stage: HostedConnectStage, cause?: unknown): AppError | undefined;
   dispose(): void;
 };
 
@@ -155,7 +153,7 @@ export function startConnectBudget(options: {
   else options.cancel?.addEventListener('abort', onCancel, { once: true });
   if (!controller.signal.aborted) schedule();
 
-  const stopError: ConnectBudget['stopError'] = (stage, cause, timeoutReason) => {
+  const stopError: ConnectBudget['stopError'] = (stage, cause) => {
     if (!controller.signal.aborted && startedAt + totalMs - now() > 0) return undefined;
     const reason = controller.signal.reason as BudgetStop | undefined;
     const cancelled = reason?.kind === 'cancel';
@@ -169,7 +167,7 @@ export function startConnectBudget(options: {
       {
         reason: cancelled
           ? HOSTED_READINESS_REASONS.cancelled.reason
-          : (timeoutReason ?? HOSTED_READINESS_REASONS.timeout.reason),
+          : HOSTED_READINESS_REASONS.timeout.reason,
         stage,
         elapsedMs,
         budgetMs: totalMs,
@@ -191,8 +189,8 @@ export function startConnectBudget(options: {
       totalMs = next;
       schedule();
     },
-    assertOpen(stage, timeoutReason) {
-      const error = stopError(stage, undefined, timeoutReason);
+    assertOpen(stage) {
+      const error = stopError(stage);
       if (error) {
         stop({ kind: 'deadline' });
         throw error;
@@ -209,61 +207,114 @@ export function startConnectBudget(options: {
 /** The device a readiness read answered from. */
 export type ProbedTarget = Readonly<{ platform: 'ios' | 'android'; id: string }>;
 
-declare const readyTargetBrand: unique symbol;
+const MINT = Symbol('ready target');
 
 /**
- * Proof that a fresh guest read succeeded on the bound target of one generation. Only this module
- * constructs it, and only a ready target can commit a hosted generation.
+ * Proof that a fresh guest read succeeded on the bound route, target and lease of one generation.
+ * The class is nominal and only this module can construct it, so only a probed target commits.
  */
-export type ReadyTarget = Readonly<{
-  [readyTargetBrand]: true;
-  generation: string;
-  sessionId: string;
-  target: ProbedTarget;
-  leaseId?: string;
+export class ReadyTarget {
+  readonly #proof = MINT;
+  readonly generation: string;
+  readonly sessionId: string;
+  readonly transport: CloudSessionBinding['transport'];
+  readonly target: ProbedTarget;
+  readonly leaseId: string | undefined;
   /** Null when a restarted process lost the original monotonic start. */
-  elapsedMs: number | null;
-}>;
+  readonly elapsedMs: number | null;
+
+  constructor(
+    token: typeof MINT,
+    proof: Omit<ReadyTarget, 'elapsedMs'> & { elapsedMs: number | null },
+  ) {
+    if (token !== MINT) throw connectionChanged();
+    this.generation = proof.generation;
+    this.sessionId = proof.sessionId;
+    this.transport = proof.transport;
+    this.target = Object.freeze({ ...proof.target });
+    this.leaseId = proof.leaseId;
+    this.elapsedMs = proof.elapsedMs;
+    Object.freeze(this);
+  }
+
+  static isMinted(value: ReadyTarget): boolean {
+    return #proof in value && value.#proof === MINT;
+  }
+}
 
 /** Mints the proof after the probe answered and the generation still owns the record. */
 export function mintReadyTarget(
   record: CloudConnectionRecord,
-  observed: { target: ProbedTarget; leaseId?: string; budget: ConnectBudget; resumed: boolean },
+  observed: {
+    binding: CloudSessionBinding;
+    target: ProbedTarget;
+    leaseId?: string;
+    budget: ConnectBudget;
+    resumed: boolean;
+  },
 ): ReadyTarget {
-  if (record.phase === 'closing' || !record.id) throw connectionChanged();
-  observed.budget.assertOpen('probe');
-  return Object.freeze({
+  const { binding, budget } = observed;
+  if (
+    record.phase === 'closing' ||
+    !record.id ||
+    binding.id !== record.id ||
+    binding.generation !== record.generation
+  ) {
+    throw connectionChanged();
+  }
+  budget.assertOpen('probe');
+  return new ReadyTarget(MINT, {
     generation: record.generation,
     sessionId: record.id,
+    transport: binding.transport,
     target: observed.target,
-    ...(observed.leaseId ? { leaseId: observed.leaseId } : {}),
-    elapsedMs: observed.resumed ? null : observed.budget.elapsedMs(),
-  }) as unknown as ReadyTarget;
+    leaseId: observed.leaseId,
+    elapsedMs: observed.resumed ? null : budget.elapsedMs(),
+  });
 }
 
 /**
- * The only write of a `committed` hosted record. A generation commits only with its ready target.
- * It commits the record as it stands on disk, so fields the binding wrote, such as the hosted lease
- * id, stay. The receipt is saved for delivery when the hosted broker negotiated readiness.
+ * The only write of a `committed` hosted record. A generation commits only with its ready target,
+ * and only when the state it publishes names the same session, route and lease the probe used. It
+ * commits the record as it stands on disk, so fields the binding wrote, such as the hosted lease
+ * id, stay. The receipt is saved first when the hosted broker negotiated readiness.
  */
 export function publishCommittedConnection(
   location: ConnectionLocation,
   ready: ReadyTarget,
+  state: RemoteConnectionState,
 ): CloudConnectionRecord {
   const record = readCloudConnection(location);
+  const binding = state.cloudSession;
   if (
+    !ReadyTarget.isMinted(ready) ||
     !record ||
+    record.phase !== 'pending' ||
+    record.brokerReleased ||
     ready.generation !== record.generation ||
     ready.sessionId !== record.id ||
-    record.phase !== 'pending' ||
-    record.brokerReleased
+    binding?.generation !== ready.generation ||
+    binding.id !== ready.sessionId ||
+    binding.transport !== ready.transport ||
+    state.leaseId !== ready.leaseId ||
+    (state.platform !== undefined && state.platform !== ready.target.platform)
   ) {
     throw connectionChanged();
   }
+  if (record.readiness === 1 && record.accountBinding !== undefined) {
+    saveReadinessReceipt(location.stateDir, {
+      origin: record.origin,
+      id: ready.sessionId,
+      key: record.generation,
+      elapsedMs: ready.elapsedMs,
+      accountBinding: record.accountBinding,
+    });
+  }
+  const { staged: _staged, ...rest } = record;
   const committed: CloudConnectionRecord = {
-    ...record,
+    ...rest,
     phase: 'committed',
-    ...(record.readiness === 1 ? { receipt: { elapsedMs: ready.elapsedMs } } : {}),
+    ...(ready.leaseId === undefined ? { target: { ...ready.target } } : {}),
   };
   writeCloudConnection(location, committed);
   return committed;
