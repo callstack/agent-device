@@ -433,7 +433,7 @@ extension RunnerTests {
 #if os(iOS)
     var health = mainOwned.accessibilityHealth
     let windowSource: SynthesizedWindowSource
-    let referenceFrame: CGRect
+    let geometry: SurfaceGeometry
     if requestLitPanel != nil {
       let booked = try requireRequestLitPanelSurface(app: app)
       guard let context = SynthesizedCoordinateContext(
@@ -444,26 +444,27 @@ extension RunnerTests {
       return context
     }
     if let resolved = resolveRunnerWindowElement(app: app) {
-      referenceFrame = resolved.frame
+      geometry = surfaceGeometry(windowFrame: resolved.frame, app: app)
+      let soleScreen = soleScreenGeometry(app: app, phoneOnly: true, orientation: geometry.orientation)
       windowSource = .resolved(
         resolved.window,
-        fillsSoleScreen: soleScreenReferenceFrame(app: app, phoneOnly: true) == resolved.frame
+        fillsSoleScreen: soleScreen?.windowOnScreen.rect == resolved.frame
       )
     } else {
-      let soleScreenFrame = soleScreenReferenceFrame(app: app)
+      let soleScreen = soleScreenGeometry(app: app)
       NSLog(
         "AGENT_DEVICE_RUNNER_SYNTHESIZED_SOLE_SCREEN_ROUTE resolved=%@",
-        soleScreenFrame.map { NSCoder.string(for: $0) } ?? "none"
+        soleScreen.map { NSCoder.string(for: $0.windowOnScreen.rect) } ?? "none"
       )
-      guard let soleScreenFrame else { return nil }
-      referenceFrame = soleScreenFrame
+      guard let soleScreen else { return nil }
+      geometry = soleScreen
       // The windows query just failed on this tree, so this gesture's keyboard probes and XCTest
       // fallbacks would fail on it too, after XCTest's own retries.
       health = .unavailable
       windowSource = .soleScreen
     }
     return SynthesizedCoordinateContext(
-      validating: surfaceGeometry(windowFrame: referenceFrame, app: app),
+      validating: geometry,
       windowSource: windowSource,
       accessibilityHealth: health
     )
@@ -480,9 +481,9 @@ extension RunnerTests {
   @MainActor
   func deferredWindowTapContext(app: XCUIApplication) -> SynthesizedCoordinateContext? {
 #if os(iOS)
-    guard requestLitPanel == nil, let frame = soleScreenReferenceFrame(app: app, phoneOnly: true) else { return nil }
+    guard requestLitPanel == nil, let geometry = soleScreenGeometry(app: app, phoneOnly: true) else { return nil }
     return SynthesizedCoordinateContext(
-      validating: surfaceGeometry(windowFrame: frame, app: app),
+      validating: geometry,
       windowSource: .deferred,
       accessibilityHealth: mainOwned.accessibilityHealth
     )
@@ -514,7 +515,7 @@ extension RunnerTests {
   }
 
 #if os(iOS)
-  /// The reference frame of the sole-screen route, read without the app's accessibility tree: when
+  /// Sole-screen geometry with a single app orientation sample: when
   /// the app provably fills the device's only screen, its window is that screen. A deep app tree
   /// makes the windows query fail with `kAXErrorIllegalArgument`, and without this route every
   /// synthesized tap and scroll on such a screen failed even though synthesis itself needs no tree.
@@ -526,13 +527,18 @@ extension RunnerTests {
   /// so a caller asking on every gesture skips the admission's screens query, which dispatch repeats
   /// anyway, and never pays an iPad's fills-screen probe.
   @MainActor
-  func soleScreenReferenceFrame(app: XCUIApplication, phoneOnly: Bool = false) -> CGRect? {
+  func soleScreenGeometry(
+    app: XCUIApplication,
+    phoneOnly: Bool = false,
+    orientation: Int? = nil
+  ) -> SurfaceGeometry? {
     let admitted = phoneOnly ? UIDevice.current.userInterfaceIdiom == .phone : soleScreenRouteAdmits(app)
     guard admitted else { return nil }
-    let orientation = Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
-    return soleDisplayPortraitSize().flatMap {
-      Self.soleScreenReferenceFrame(portraitSize: $0, interfaceOrientation: orientation)
-    }
+    let orientation = orientation ?? Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
+    guard let size = soleDisplayPortraitSize(),
+          let frame = Self.soleScreenReferenceFrame(portraitSize: size, interfaceOrientation: orientation)
+    else { return nil }
+    return SurfaceGeometry(windowOnScreen: SurfaceRect(frame), panelNativeSize: nil, orientation: orientation)
   }
 
   /// The sole-screen admission rule `RunnerResolveSoleScreen` owns: an iPhone by its idiom, an iPad
