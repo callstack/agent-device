@@ -24,6 +24,7 @@ import type {
   LeaseDevice,
 } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
+import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
 import {
   applyDefaultPlatformBinding,
@@ -225,7 +226,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         const commandProgress = createCommandProgressState();
         const { dispatchWithLeaseAdmission } =
           await import('./cli/commands/connection-lease-admission.ts');
-        const { createCliDaemonTransport } = await import('./cli/cli-daemon-transport.ts');
+        const { createCliDaemonTransport, createClientDaemonTransport } =
+          await import('./cli/cli-daemon-transport.ts');
         await dispatchWithLeaseAdmission(ctx.leaseAdmission?.checked, transport, {
           rematerialize: async (check) => await resolveRemoteContext(ctx, transport, check),
           dispatch: async (send) => {
@@ -243,13 +245,39 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 cloudLocation: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
               }),
             });
-            await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress);
+            await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
+              clientFor: (config, clientHost, attachment) => {
+                const raw = resolveRunTransport(deps, clientHost);
+                // A hosted attachment's replies must not echo its credential, as for commands.
+                const guarded = attachment
+                  ? import('./cli/connection/cloud-attachment.ts').then((module) =>
+                      module.protectConnectionTransport(
+                        {
+                          command: ctx.command,
+                          effectiveFlags: { daemonAuthToken: attachment.token },
+                          cloudSession: attachment.cloudSession,
+                          cloudAttachmentToken: attachment.token,
+                          daemonPaths: ctx.daemonPaths,
+                        },
+                        raw,
+                      ),
+                    )
+                  : Promise.resolve(raw);
+                return createAgentDeviceClient(config, {
+                  host: clientHost,
+                  transport: createClientDaemonTransport(async (request, options) =>
+                    (await guarded)(request, options),
+                  ),
+                });
+              },
+            });
           },
         });
       } catch (error) {
         await handleRunCliFailure(error, ctx, logTailStopper);
       } finally {
         if (logTailStopper) logTailStopper();
+        await pendingReadinessReceipt;
       }
     },
   );
@@ -482,6 +510,7 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
+  sendSavedReadinessReceipts(ctx.host, location);
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
@@ -491,6 +520,20 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     ctx.connectionMetadata = undefined;
     ctx.commandConnection = null;
   }
+}
+
+/**
+ * Retries the session's committed readiness receipt beside the command. The command's exit waits
+ * for it within its one-second cap.
+ */
+let pendingReadinessReceipt: Promise<void> | undefined;
+function sendSavedReadinessReceipts(
+  host: HostEnvironment,
+  location: { stateDir: string; session: string },
+): void {
+  pendingReadinessReceipt = import('./cli/connection/cloud-connect.ts')
+    .then(({ retryHostedReceipt }) => retryHostedReceipt(location, host))
+    .catch(() => undefined);
 }
 
 async function resolveRemoteContext(
@@ -662,6 +705,7 @@ async function dispatchCliCommand(
   client: ReturnType<typeof createAgentDeviceClient>,
   replayTestReporterRuntime: ReplayTestReporterRuntime | undefined,
   commandProgress: CommandProgressState,
+  clients: { clientFor: NonNullable<ClientCommandParams['clientFor']> },
 ): Promise<void> {
   const { command, positionals, effectiveFlags } = ctx;
   if (command === 'batch') {
@@ -712,6 +756,7 @@ async function dispatchCliCommand(
       commandProgress,
       leaseDevice: ctx.leaseDevice,
       claimedConnection: ctx.claimedConnection,
+      clientFor: clients.clientFor,
     })
   ) {
     return;
@@ -761,7 +806,8 @@ async function handleRunCliFailure(
   // Node flushes stdout/stderr synchronously only to a file or TTY, and this
   // CLI is commonly piped by whatever is driving it. `exitAfterFlush` waits
   // for the writes above to actually reach the pipe first.
-  await exitAfterFlush(1);
+  const { exitCodeForFailure } = await import('./cli/connection/hosted-readiness.ts');
+  await exitAfterFlush(exitCodeForFailure(appErr));
 }
 
 function isDebugRequested(argv: string[]): boolean {
