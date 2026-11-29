@@ -155,7 +155,9 @@ The origin is `checkout`, `installed-package`, or `unknown`, with the version an
 `metadata.commit` and `metadata.agentDeviceVersion` describe the harness checkout.
 `AGENT_DEVICE_PERF_CLI` replaces the CLI. It does not replace the SDK.
 The override is `unknown` unless it is one path to the `bin` entry of an installed `agent-device` package or of a git checkout.
-A summary without `metadata.origin` is `unknown`.
+Older harness versions did not record `metadata.origin`.
+If such a summary has a `runId`, has the `ref` `main`, and is not `dirty`, the comparison reads it as `checkout`.
+Each other summary without `metadata.origin` is `unknown`.
 
 If an origin is `unknown`, or if the CLI or SDK origin differs between the compared runs, each step that both sides measured gets the timing verdict `incomparable-origin`.
 The comparison names those runs. It still judges failures.

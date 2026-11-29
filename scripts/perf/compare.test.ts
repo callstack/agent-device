@@ -212,11 +212,61 @@ test('refuses runs of unknown origin even when both sides are unknown, and keeps
   assert.equal(comparison.rows[0]?.failures, 'new-failures');
 });
 
-test('reads an artifact without an origin record as unknown origin', () => {
-  const recorded = JSON.parse(JSON.stringify(slower())) as PerfSummary;
-  delete recorded.metadata.origin;
-  const historical = parsePerfSummary(recorded, 'old/summary.json');
-  const comparison = compareToQuietNights(slower(), historical);
+// The metadata of `perf-ios-summary` from scheduled run 46217057081, written before
+// `metadata.origin` existed.
+const NIGHTLY_METADATA: PerfSummary['metadata'] = {
+  commit: '89e65e9099d11f1f15fab96a17c6371a79006503',
+  ref: 'main',
+  dirty: false,
+  runId: '46217057081',
+  runAttempt: '1',
+  agentDeviceVersion: '0.21.45-dev',
+  host: {
+    os: 'darwin 25.3.0',
+    arch: 'arm64',
+    cpu: 'Apple M4 Pro (Virtual)',
+    cores: 6,
+    memoryGb: 24,
+  },
+  xcode: 'Xcode 26.6 Build version 17F113',
+  node: 'v24.13.1',
+  device: {
+    name: 'iPhone 17 Pro',
+    udid: '2B2616F6-DEDD-4A00-BF00-491F8130D75F',
+    runtime: 'iOS-26-2',
+  },
+  fixture: {
+    appId: 'com.callstack.agentdevicelab',
+    appPath: '/Users/runner/_work/agent-device/agent-device/.tmp/fixture-app/AgentDeviceTester.app',
+  },
+};
+
+function historical(steps: StepFixture[], metadata: Partial<PerfSummary['metadata']> = {}) {
+  const summary = { ...summaryFixture(steps), metadata: { ...NIGHTLY_METADATA, ...metadata } };
+  return parsePerfSummary(JSON.parse(JSON.stringify(summary)), 'old/summary.json');
+}
+
+test('judges a recorded checkout run against earlier nightly artifacts without an origin', () => {
+  const comparison = compareRuns(
+    { summary: slower(), label: 'tonight' },
+    [1, 2, 3].map((n) => ({ summary: historical(flat(1000)), label: `night ${n}` })),
+  );
+  assert.equal(comparison.rows[0]?.timing, 'regression');
+  const inferred = {
+    kind: 'checkout',
+    version: '0.21.45-dev',
+    commit: '89e65e9099d11f1f15fab96a17c6371a79006503',
+    dirty: false,
+  };
+  assert.deepEqual(comparison.baseline[0]?.origin, { cli: inferred, sdk: inferred });
+});
+
+test.each([
+  ['a manual run', { runId: undefined, runAttempt: undefined }],
+  ['a CI run of another branch', { ref: 'perf/experiment' }],
+  ['a run of a dirty tree', { dirty: true }],
+])('reads %s without an origin record as unknown origin', (_, metadata) => {
+  const comparison = compareToQuietNights(slower(), historical(flat(1000), metadata));
   assert.deepEqual(comparison.baseline.at(-1)?.origin, {
     cli: { kind: 'unknown' },
     sdk: { kind: 'unknown' },

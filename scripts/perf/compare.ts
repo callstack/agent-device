@@ -6,6 +6,7 @@ import type {
   Measurement,
   PerfSummary,
   Platform,
+  RunMetadata,
   Stat,
 } from './types.ts';
 
@@ -99,13 +100,28 @@ export type Comparison = {
   rows: ComparisonRow[];
 };
 
-/** The measured executables of a run. A missing or unrecognized record reads as `unknown`. */
-function measuredOrigin(summary: PerfSummary): MeasuredOrigin {
+/**
+ * The origin of a summary from a harness that did not record `metadata.origin`. The nightly
+ * workflow on `main` never replaced the CLI or the SDK of the checkout in a run that uploaded this
+ * summary schema, so a clean CI run of `main` measured the checkout.
+ */
+function unrecordedOrigin(metadata: RunMetadata): ExecutableOrigin {
+  const { runId, ref, dirty, commit, agentDeviceVersion } = metadata;
+  if (!runId || ref !== 'main' || dirty !== false) return { kind: 'unknown' };
+  return { kind: 'checkout', version: agentDeviceVersion, commit, dirty };
+}
+
+/** The measured executables of a run. An unrecognized record reads as `unknown`. */
+function measuredOrigin({ metadata }: PerfSummary): MeasuredOrigin {
+  const recorded = metadata.origin;
+  if (recorded === undefined) {
+    const origin = unrecordedOrigin(metadata);
+    return { cli: origin, sdk: origin };
+  }
   const read = (origin: ExecutableOrigin | undefined): ExecutableOrigin =>
     origin?.kind === 'checkout' || origin?.kind === 'installed-package'
       ? origin
       : { kind: 'unknown' };
-  const recorded = summary.metadata.origin;
   return { cli: read(recorded?.cli), sdk: read(recorded?.sdk) };
 }
 
