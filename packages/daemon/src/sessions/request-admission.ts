@@ -25,6 +25,7 @@ import {
 import {
   LEASE_REASONS,
   leaseScopeToHeartbeatRequest,
+  normalizeLeaseId,
   remoteSessionRequiredError,
 } from '@agent-device/contracts/lease-scope';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
@@ -179,7 +180,7 @@ function assertNamedDifferentLeaseActive(
   leaseRegistry: LeaseRegistry | undefined,
 ): void {
   if (ignoresSessionLease(req.command) || !session?.lease || !leaseRegistry) return;
-  const { leaseId } = resolveLeaseScope(req);
+  const leaseId = normalizeLeaseId(resolveLeaseScope(req).leaseId);
   if (leaseId && leaseId !== session.lease.leaseId && !leaseRegistry.inspectActiveLease(leaseId)) {
     throw new AppError('UNAUTHORIZED', 'Lease is not active', {
       reason: LEASE_REASONS.notFound.reason,

@@ -137,7 +137,7 @@ test('a replay that sends the lease id in its flags runs its steps on the leased
   expect(response.ok, JSON.stringify(response)).toBe(true);
 });
 
-test('a batch step that names another lease id is refused even when the batch sends the right one', async () => {
+test('a batch step that names an inactive lease id is refused even when the batch sends the right one', async () => {
   const { handler, leaseId } = leasedRouter();
 
   const response = await handler({
@@ -152,7 +152,7 @@ test('a batch step that names another lease id is refused even when the batch se
   });
 
   expect(response.ok, JSON.stringify(response)).toBe(false);
-  expect(JSON.stringify(response)).toContain('LEASE_SESSION_MISMATCH');
+  expect(response).toMatchObject({ error: { details: { reason: 'LEASE_NOT_FOUND' } } });
 });
 
 test('a batch step that names another lease id is refused when the batch sends the right one in meta', async () => {
