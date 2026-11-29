@@ -9,7 +9,8 @@ For default-set rotation, omit `--set <set>`.
   A successful synthesis acknowledgement does not prove a hit.
   Examine the runner and simulator `testmanagerd`/BackBoard logs for display identity and delivery.
   The resolved app window owns gesture coordinates and its target screen.
-- Pose: after a fold, take another snapshot.
+- Pose: a pose change makes every earlier ref and coordinate stale.
+  After it, take a fresh snapshot.
   Verify locally with Device Hub stopped and the simulator booted through `simctl boot`.
   Test both sets (`--ios-simulator-device-set`):
   - All three poses.

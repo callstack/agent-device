@@ -12,7 +12,9 @@ Use the harness command to promote discoveries. Do not manually copy inputs that
 
 Mutation declarations are in `scripts/mutation/modules.ts`.
 Test ownership is in `scripts/mutation/ownership.ts`.
-Scores are advisory.
+`scripts/mutation/run.ts` uses `KERNEL_MODULES` weekly and `LANE_SOURCES` for PR canaries.
+Dispatch with `--with-dependencies` adds `LANE_DEPENDENCIES`.
+Scores are advisory. Incomplete sweeps fail.
 Before a pilot, read `pnpm mutation:run --help`.
 Concurrency torture uses production lock decisions.
 Run `pnpm test:concurrency-torture`.
