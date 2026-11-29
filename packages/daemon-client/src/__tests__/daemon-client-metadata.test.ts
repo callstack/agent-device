@@ -153,7 +153,12 @@ test('reading the registered daemon runs no process tool', async () => {
   const paths = resolveDaemonPaths(stateDir);
   const registration = await tryAcquireDaemonRegistration(paths);
   if (registration.status !== 'acquired') throw new Error('registration refused');
-  registration.owner.publish({ httpPort: 41_234, token: 'local-secret', version: '0.0.0-test' });
+  registration.owner.publish({
+    httpPort: 41_234,
+    token: 'local-secret',
+    version: '0.0.0-test',
+    codeOrigin: 'installed',
+  });
   try {
     processTools.length = 0;
     assert.equal((await readRegisteredDaemon(paths, { required: true })).token, 'local-secret');
