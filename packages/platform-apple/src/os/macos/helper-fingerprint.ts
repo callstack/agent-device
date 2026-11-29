@@ -13,11 +13,20 @@ import { runAppleToolCommand } from '../../core/tool-provider.ts';
 /** The symlink `xcode-select -s` writes. */
 const XCODE_SELECT_LINK_PATH = '/var/db/xcode_select_link';
 
-/** Where `swift` sits under an Xcode developer dir, the Command Line Tools, or an `Xcode.app`. */
-const SWIFT_COMPILER_PATHS = [
-  'Toolchains/XcodeDefault.xctoolchain/usr/bin/swift',
-  'usr/bin/swift',
-  'Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift',
+/**
+ * Where `swift` sits under an Xcode developer dir, the Command Line Tools, or an `Xcode.app`, and
+ * where an Xcode bundle keeps its version file relative to the same dir.
+ */
+const SWIFT_TOOLCHAIN_LAYOUTS = [
+  {
+    compiler: 'Toolchains/XcodeDefault.xctoolchain/usr/bin/swift',
+    bundleVersion: '../version.plist',
+  },
+  { compiler: 'usr/bin/swift' },
+  {
+    compiler: 'Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift',
+    bundleVersion: 'Contents/version.plist',
+  },
 ];
 
 let remembered: { inputs: string; fingerprint: string } | undefined;
@@ -56,27 +65,35 @@ async function readFingerprintInputs(packageRoot: string): Promise<string | unde
   return JSON.stringify([packageRoot, compiler, sources]);
 }
 
-async function stampSelectedSwiftCompiler(): Promise<string | undefined> {
-  const developerDir = commandDeveloperDir() ?? readXcodeSelection();
+/** The compiler, and its Xcode bundle's version file where there is one. */
+async function stampSelectedSwiftCompiler(): Promise<string[] | undefined> {
+  const developerDir = resolveSelectedDeveloperDir();
   if (!developerDir) return undefined;
-  for (const compilerPath of SWIFT_COMPILER_PATHS) {
-    const stamp = await stampFile(path.join(developerDir, compilerPath)).catch(() => undefined);
-    if (stamp) return stamp;
+  for (const { compiler, bundleVersion } of SWIFT_TOOLCHAIN_LAYOUTS) {
+    const compilerStamp = await stampFileIfPresent(path.join(developerDir, compiler));
+    if (!compilerStamp) continue;
+    const bundleStamp =
+      bundleVersion && (await stampFileIfPresent(path.join(developerDir, bundleVersion)));
+    return bundleStamp ? [compilerStamp, bundleStamp] : [compilerStamp];
   }
   return undefined;
 }
 
-function readXcodeSelection(): string | undefined {
+function resolveSelectedDeveloperDir(): string | undefined {
   try {
-    return realHostPathSync(XCODE_SELECT_LINK_PATH);
+    return realHostPathSync(commandDeveloperDir() ?? XCODE_SELECT_LINK_PATH);
   } catch {
     return undefined;
   }
 }
 
+async function stampFileIfPresent(filePath: string): Promise<string | undefined> {
+  return await stampFile(filePath).catch(() => undefined);
+}
+
 async function stampFile(filePath: string): Promise<string> {
-  const { size, mtimeMs } = await hostFileStat(filePath);
-  return `${filePath}:${size}:${mtimeMs}`;
+  const { dev, ino, size, mtimeMs } = await hostFileStat(filePath);
+  return `${filePath}:${dev}:${ino}:${size}:${mtimeMs}`;
 }
 
 async function listMacOsHelperSourceFiles(root: string): Promise<string[]> {

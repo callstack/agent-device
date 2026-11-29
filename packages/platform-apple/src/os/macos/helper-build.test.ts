@@ -306,6 +306,37 @@ test('the macOS helper asks the compiler again when the toolchain selection chan
   assert.deepEqual(await costOfOneCommand(), REREAD);
 });
 
+test('the macOS helper asks the compiler again when its Xcode bundle version file changes', async () => {
+  const versionFile = path.join(layout.xcodeSelection as string, '..', 'version.plist');
+  await fs.writeFile(versionFile, 'build 1\n');
+  await askTheHelperForTheFrontmostApp();
+  assert.deepEqual(await costOfOneCommand(), REUSED);
+  const { atime, mtime } = await fs.stat(versionFile);
+
+  // A replaced bundle: another file under the same path, with the same size and modification time.
+  await fs.writeFile(`${versionFile}.next`, 'build 2\n');
+  await fs.utimes(`${versionFile}.next`, atime, mtime);
+  await fs.rename(`${versionFile}.next`, versionFile);
+  layout.swiftVersion = swiftVersion('6.3');
+  assert.deepEqual(await costOfOneCommand(), REBUILT);
+  assert.deepEqual(await costOfOneCommand(), REUSED);
+
+  // The same file with a new modification time costs one probe.
+  await fs.utimes(versionFile, atime, new Date(mtime.getTime() + 2_000));
+  assert.deepEqual(await costOfOneCommand(), REREAD);
+  assert.deepEqual(await costOfOneCommand(), REUSED);
+});
+
+test('the macOS helper reuses its fingerprint under a developer dir with no bundle version file', async () => {
+  const commandLineTools = path.join(path.dirname(layout.repoRoot), 'CommandLineTools');
+  await fs.mkdir(path.join(commandLineTools, 'usr', 'bin'), { recursive: true });
+  await fs.writeFile(path.join(commandLineTools, 'usr', 'bin', 'swift'), 'swift-frontend\n');
+  layout.xcodeSelection = commandLineTools;
+
+  assert.deepEqual(await costOfOneCommand(), REBUILT);
+  assert.deepEqual(await costOfOneCommand(), REUSED);
+});
+
 test('the macOS helper asks again after a failed compiler version probe', async () => {
   layout.swiftVersion = { exitCode: 1, stdout: '' };
   assert.deepEqual(await costOfOneCommand(), REBUILT);
