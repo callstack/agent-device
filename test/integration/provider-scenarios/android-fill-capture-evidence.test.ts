@@ -15,7 +15,7 @@ import {
   createAndroidProviderShellState,
   updateAndroidProviderImeShellState,
 } from './android-ime-lifecycle-world.ts';
-import { assertRpcError, assertRpcOk } from './assertions.ts';
+import { assertRpcOk } from './assertions.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
 import { createProviderScenarioHarness, type ProviderScenarioHarness } from './harness.ts';
 
@@ -97,14 +97,14 @@ test.each(TARGETS)(
       device.afterInput = () => swapSlots(device);
       device.events.length = 0;
 
-      const error = assertRpcError(
-        await fill(daemon, [...positionals, '']),
-        500,
-        'COMMAND_FAILED',
-        /Android fill verification failed/,
-      );
+      const response = await fill(daemon, [...positionals, '']);
 
-      assert.equal((error.details as Record<string, unknown>).dispatched, 'unknown');
+      assert.equal(response.statusCode, 500, JSON.stringify(response.json));
+      const error = response.json?.error?.data;
+      assert.equal(error?.code, 'COMMAND_FAILED', JSON.stringify(response.json));
+      const details = error?.details as Record<string, unknown>;
+      assert.equal(details.failureReason, 'text_mismatch');
+      assert.equal(details.dispatched, 'unknown');
       assert.deepEqual(device.events, [...resolution, PRE_READ, 'input', ...VERIFY]);
       assert.deepEqual(visibleFields(device), [
         { id: AMOUNT, text: '', top: LOWER, focused: true },
