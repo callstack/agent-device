@@ -107,7 +107,7 @@ test('iOS device session exposes reusable capabilities without its raw client', 
 });
 
 test.each([
-  ['attached', { recordingId: 'rec', quality: 5, persist: true }],
+  ['attached', { recordingId: 'rec', quality: 5, persist: { ttlSeconds: 172_800 } }],
   ['created', { recordingId: 'rec', quality: 5 }],
 ] as const)(
   'a %s instance starts recordings with the matching persistence',
