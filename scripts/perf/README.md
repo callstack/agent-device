@@ -170,11 +170,13 @@ daemon process spawns, runner command sends, and runner preflights.
 `OPERATION_COUNTERS` in `profile.ts` lists what each count covers.
 
 - A run's count is the median over its successful samples that have a profile.
-- A count is `more` or `fewer` when tonight is above or below the count of every baseline night.
+- A count is `more` or `fewer` when tonight is above or below the count of every baseline night that has a covered count.
+  Nights with a `missing profile` or `no successful sample` are skipped.
   So a lasting change is reported until one night with the new count joins the baseline.
 - `0` is a measured zero. `missing profile` means that no successful sample has a readable request log.
   `no successful sample` and `not instrumented` are not zeros either.
   Android does not instrument runner sends or preflights.
-- Runs that get no timing verdict because of their executable origin get no count comparison.
+- If the target or any baseline night has an unknown executable origin, no step of the target gets a count comparison.
+  The same applies if the CLI or SDK origin of any baseline night differs from the target.
 
 A changed count is a workflow warning. No count fails the run.

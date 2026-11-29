@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
-import { EXEC_COMMAND_PHASE } from '@agent-device/host-kit/command';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  EXEC_COMMAND_PHASE,
+  runCmdBackground,
+  runCmdDetachedMonitored,
+  runCmdSync,
+} from '@agent-device/host-kit/command';
+import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import { RETRY_PHASE } from '@agent-device/host-kit/retry';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { test } from 'vitest';
 import { buildMeasurement } from './measurement.ts';
 import {
@@ -9,7 +18,7 @@ import {
   renderOperationCounts,
   type CountRow,
 } from './operation-counts.ts';
-import { profileRequestLog, type OperationCounter } from './profile.ts';
+import { OPERATION_COUNTERS, profileRequestLog, type OperationCounter } from './profile.ts';
 import { summaryFixture } from './summary.fixtures.ts';
 import type { MeasuredOrigin, PerfSummary, Platform, Sample } from './types.ts';
 
@@ -121,6 +130,20 @@ test('counts a resent command, but not connect retries inside one send', () => {
   const result = row(compare(three(resent), baseline), 'runner-sends');
   assert.equal(medianOf(result.target), 2);
   assert.equal(result.change, 'more');
+});
+
+test('counts `detached: true` spawns, but not synchronous or `runCmdDetached` ones', async () => {
+  const logPath = path.join(mkdtempForTestSync('perf-spawn-scope-'), 'request.ndjson');
+  const quit = ['-e', ''];
+  await withDiagnosticsScope({ debug: true, logPath }, async () => {
+    await runCmdBackground(process.execPath, quit).wait;
+    await runCmdBackground(process.execPath, quit, { detached: true }).wait;
+    runCmdSync(process.execPath, quit);
+    await runCmdDetachedMonitored(process.execPath, quit).exited;
+  });
+  const profile = profileRequestLog(fs.readFileSync(logPath, 'utf8'));
+  const spawns = OPERATION_COUNTERS.find((counter) => counter.id === 'spawns')!;
+  assert.equal(spawns.count(profile), 2);
 });
 
 test('reports a genuine zero as a covered count', () => {

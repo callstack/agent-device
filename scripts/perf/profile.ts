@@ -154,8 +154,9 @@ export const OPERATION_COUNTERS: readonly OperationCounter[] = [
     id: 'spawns',
     label: 'process spawns',
     platforms: ['ios', 'android'],
+    // A settled event does not record `detached`, so those spawns cannot be told apart.
     scope:
-      'daemon host commands that settled during the request; client-side, synchronous, and detached spawns are not counted',
+      'daemon host commands that settled during the request, `detached: true` ones included; client-side, synchronous, and `runCmdDetached` spawns are not counted',
     count: (profile) => sumTimings(profile.spawns).count,
   },
   {
