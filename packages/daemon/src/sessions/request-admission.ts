@@ -160,7 +160,7 @@ export function visibleDoctorSessionRef(
 export function resolveRequestSessionRef(
   req: DaemonRequest,
   ref: SessionRef | undefined,
-  leaseRegistry: LeaseRegistry,
+  leaseRegistry?: LeaseRegistry,
 ): SessionRef | undefined {
   if (ref?.session.lease && ignoresSessionLease(req.command)) return undefined;
   assertNamedDifferentLeaseActive(req, ref?.session, leaseRegistry);
