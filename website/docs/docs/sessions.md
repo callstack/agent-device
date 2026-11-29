@@ -169,8 +169,8 @@ isn't, `agent-device device status` shows what holds the device.
 
 ## Release a device another session or workspace holds
 
-Each daemon claims the devices its sessions use. A claim whose owner is live, or can't be proven
-gone, blocks `open` from another workspace, and blocks device-mutating commands like `install`
+Each daemon claims the devices its sessions use. A claim whose owner isn't reclaimable (defined
+below) blocks `open` from another workspace, and blocks device-mutating commands like `install`
 from any other owner — another session, or the same session name from another workspace.
 List the claims on this host without starting a daemon:
 
