@@ -66,14 +66,18 @@ function dumpsOnlyObservation(afterDispatch: string): {
   return { observation, dumps };
 }
 
-/** A live helper answers each focus question with one `focus` request. */
-function liveHelperObservation(afterDispatch: string): {
+/**
+ * An adapter whose blocking-dialog and app-focus reads each answer from focus alone, as the
+ * production adapter does with a live helper: one helper `focus` request per read
+ * (packages/platform-android/src/observation.test.ts proves that mapping). Counts adapter reads.
+ */
+function focusAnswerObservation(afterDispatch: string): {
   observation: AndroidObservationAdapter;
-  focusRequests: FocusReads;
+  focusReads: FocusReads;
 } {
-  const focusRequests: FocusReads = { pre: 0, post: 0 };
+  const focusReads: FocusReads = { pre: 0, post: 0 };
   const focusedPackage = () => {
-    focusRequests[currentPhase()] += 1;
+    focusReads[currentPhase()] += 1;
     return dispatched ? afterDispatch : APP;
   };
   const observation: AndroidObservationAdapter = {
@@ -86,7 +90,7 @@ function liveHelperObservation(afterDispatch: string): {
     readAppFocus: async (_device, appBundleId) => focusedPackage() === appBundleId,
     readAppState: async () => ({ package: dispatched ? afterDispatch : APP }),
   };
-  return { observation, focusRequests };
+  return { observation, focusReads };
 }
 
 async function pressInApp(observation: AndroidObservationAdapter) {
@@ -131,14 +135,14 @@ test('a press that keeps the app focused reads one window dump before and one af
   expect(dumps).toEqual({ pre: 1, post: 1 });
 });
 
-test('a press that keeps the app focused sends one helper focus request before and one after', async () => {
-  const { observation, focusRequests } = liveHelperObservation(APP);
+test('a press that keeps the app focused makes one focus read before and one after on a focus-answering host', async () => {
+  const { observation, focusReads } = focusAnswerObservation(APP);
 
   const response = await pressInApp(observation);
 
   expect(response).toMatchObject({ ok: true });
   expect(mockTapPoint).toHaveBeenCalledTimes(1);
-  expect(focusRequests).toEqual({ pre: 1, post: 1 });
+  expect(focusReads).toEqual({ pre: 1, post: 1 });
 });
 
 test('an unknown focus after the press costs no more window dumps than separate reads', async () => {
@@ -172,7 +176,7 @@ test('a launcher after the press reads one blocking-dialog dump and one foregrou
 
 test.each([
   ['a dumps-only host', () => dumpsOnlyObservation(focusDump(PERMISSION)).observation],
-  ['a live helper', () => liveHelperObservation(PERMISSION).observation],
+  ['a focus-answering host', () => focusAnswerObservation(PERMISSION).observation],
 ])('a permission prompt after the press still warns on %s', async (_host, makeObservation) => {
   const response = await pressInApp(makeObservation());
 
@@ -184,16 +188,16 @@ test.each([
 
 test.each([
   ['a dumps-only host', () => dumpsOnlyObservation(focusDump(LAUNCHER)).observation],
-  ['a live helper', () => liveHelperObservation(LAUNCHER).observation],
+  ['a focus-answering host', () => focusAnswerObservation(LAUNCHER).observation],
 ])('a launcher after the press is still refused on %s', async (_host, makeObservation) => {
   await expect(pressInApp(makeObservation())).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
-    message: expect.stringContaining(`left ${APP} and foregrounded ${LAUNCHER}.`),
+    details: { expectedPackage: APP, foregroundPackage: LAUNCHER },
   });
 });
 
 test('an app ANR after the press is still recovered and reported', async () => {
-  const { observation: inApp } = liveHelperObservation(APP);
+  const { observation: inApp } = focusAnswerObservation(APP);
   const anr = makeAnrDialogObservation(APP);
   const observation: AndroidObservationAdapter = {
     ...anr.observation,
