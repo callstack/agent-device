@@ -41,11 +41,21 @@ type AndroidTextAtPointScan = {
   anyAtPoint: AndroidFillVerificationCandidate | null;
 };
 
+/**
+ * What the pre-read shows about the node the fill resolved. `absent` means no visible node with
+ * its identity covers the point; `movedTo` names where one is visible instead. `unverified`
+ * means the capture is not fresh enough to show either.
+ */
+export type AndroidResolvedFillTargetCheck =
+  | { kind: 'covers_point' }
+  | { kind: 'absent'; movedTo?: Rect }
+  | { kind: 'unverified' };
+
 type AndroidFillTargetCapture = {
   targetInput: AndroidFillVerificationNode | null;
   uniqueIdentity: boolean;
-  /** Where the resolved node is now, when the capture shows it visible away from the point. */
-  resolvedTargetMovedTo?: Rect;
+  /** Present only when the fill carried a resolved identity. */
+  resolvedTarget?: AndroidResolvedFillTargetCheck;
 };
 
 type AndroidFillVerificationContext = {
@@ -141,37 +151,42 @@ async function readAndroidFillTargetAtPoint(
   const observation = parseAndroidFillObservation(capture.xml, capture.metadata);
   const context = await readAndroidFillVerificationContext(device, observation);
   const targetInput = inspectAndroidTextAtPoint(observation, x, y, context).targetInput;
+  const fresh = completeFreshAndroidFillCapture(capture.metadata);
   return {
     targetInput,
-    uniqueIdentity:
-      completeFreshAndroidFillCapture(capture.metadata) &&
-      uniqueAndroidFillTarget(observation.nodes, targetInput),
-    resolvedTargetMovedTo: movedAndroidFillTarget(observation.nodes, resolvedTarget, x, y),
+    uniqueIdentity: fresh && uniqueAndroidFillTarget(observation.nodes, targetInput),
+    ...(resolvedTarget?.identifier
+      ? {
+          resolvedTarget: fresh
+            ? checkResolvedAndroidFillTarget(observation.nodes, resolvedTarget, x, y)
+            : { kind: 'unverified' as const },
+        }
+      : {}),
   };
 }
 
 /**
- * The resolved node's rect when every visible node with its identity now lies away from the
- * point. A node that still covers the point (the field itself, or a wrapper around it) passes, and
- * a capture without the identity proves nothing.
+ * Whether a visible node with the resolved identity (resource id, package, class) still covers the
+ * point. A wrapper with that identity around the point passes. No visible match is `absent`: the
+ * field left the screen, so whatever holds the point now is another node.
  */
-function movedAndroidFillTarget(
+function checkResolvedAndroidFillTarget(
   nodes: readonly AndroidUiNodeMetadata[],
-  target: ElementTextTarget | undefined,
+  target: ElementTextTarget,
   x: number,
   y: number,
-): Rect | undefined {
-  if (!target?.identifier) return undefined;
+): AndroidResolvedFillTargetCheck {
   const matches = nodes.flatMap((node) =>
     node.rect &&
     node.visibleToUser !== false &&
     node.resourceId === target.identifier &&
-    (!target.bundleId || node.packageName === target.bundleId)
+    (!target.bundleId || node.packageName === target.bundleId) &&
+    (!target.type || node.className === target.type)
       ? [node.rect]
       : [],
   );
-  if (matches.some((rect) => containsPoint(rect, x, y))) return undefined;
-  return matches[0];
+  if (matches.some((rect) => containsPoint(rect, x, y))) return { kind: 'covers_point' };
+  return matches[0] ? { kind: 'absent', movedTo: matches[0] } : { kind: 'absent' };
 }
 
 export async function readAndroidFillTargetBeforeMutation(

@@ -434,5 +434,5 @@ function resolvedFillTarget(
 ): { target: ElementTextTarget } | Record<string, never> {
   const node = resolved.kind === 'point' ? undefined : resolved.node;
   if (!node?.identifier) return {};
-  return { target: { identifier: node.identifier, bundleId: node.bundleId } };
+  return { target: { identifier: node.identifier, bundleId: node.bundleId, type: node.type } };
 }

@@ -7,7 +7,7 @@ import type {
 } from '@agent-device/kernel/snapshot';
 import type { ResponseCost } from '@agent-device/kernel/contracts';
 import type { ClickButton } from './click-button.ts';
-import type { FillUnconfirmedVerification } from './fill-evidence.ts';
+import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 
 export type InteractionSelectorTarget = {
   kind: 'selector';
@@ -441,16 +441,17 @@ export type ClickCommandResponseData = PressCommandResponseData;
 type TouchFillExtras = {
   text: string;
   delayMs?: number;
-} & (
-  | {
-      verification?: never;
-      requested?: never;
-      before?: never;
-      after?: never;
-      target?: never;
-    }
-  | FillUnconfirmedVerification
-);
+} & FillTargetIdentityEvidence &
+  (
+    | {
+        verification?: never;
+        requested?: never;
+        before?: never;
+        after?: never;
+        target?: never;
+      }
+    | FillUnconfirmedVerification
+  );
 
 export type FillCommandResponseData =
   | (TouchResponsePoint & TouchFillExtras)

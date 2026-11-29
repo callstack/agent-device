@@ -22,6 +22,7 @@ import { createProviderScenarioHarness, type ProviderScenarioHarness } from './h
 const APP = 'com.android.settings';
 const AMOUNT = `${APP}:id/amount`;
 const NOTE = `${APP}:id/note`;
+const TIP = `${APP}:id/tip`;
 const SELECTION = { platform: 'android' as const, serial: PROVIDER_SCENARIO_ANDROID.id };
 const UPPER = 100;
 const LOWER = 300;
@@ -39,6 +40,7 @@ const VERIFY = ['capture:immediate', 'capture:immediate'];
 
 type Field = {
   id: string;
+  className: string;
   text: string;
   top: number;
   focused: boolean;
@@ -50,6 +52,8 @@ type Device = {
   fields: Field[];
   events: string[];
   afterCapture?: (command: string) => void;
+  /** Which capture lacks cache-invalidation evidence; every other capture is fresh. */
+  staleCapture?: 'pre-read';
 };
 
 type ElementTarget = 'selector' | 'ref';
@@ -89,6 +93,84 @@ test.each(MOVED_CASES)(
   SCENARIO_TIMEOUT_MS,
 );
 
+const EDIT_TEXT = 'android.widget.EditText';
+
+/** Changes after resolution that leave no visible node with `amount`'s identity at the point. */
+const IDENTITY_LOST_CASES: Array<{ change: string; mutate: (device: Device) => void }> = [
+  {
+    change: 'the resolved field is gone and another field took the point',
+    mutate: (device) => {
+      // The view at the point rebinds to another field; nothing on screen is `amount` any more.
+      for (const field of device.fields) if (field.id === AMOUNT) field.id = TIP;
+    },
+  },
+  {
+    change: 'a node with the same id but another class holds the point',
+    mutate: (device) => {
+      for (const field of device.fields) {
+        if (field.id === AMOUNT) field.className = 'android.widget.AutoCompleteTextView';
+      }
+    },
+  },
+];
+
+test.each(IDENTITY_LOST_CASES)(
+  'Android selector fill refuses before input when $change',
+  async ({ mutate }) => {
+    await withFillScenario(createDevice(), async ({ daemon, device }) => {
+      device.afterCapture = (command) => {
+        if (command !== 'snapshot') return;
+        device.afterCapture = undefined;
+        mutate(device);
+      };
+      device.events.length = 0;
+
+      const response = await fill(daemon, [`id="${AMOUNT}"`, '42']);
+
+      assert.equal(response.statusCode, 500, JSON.stringify(response.json));
+      const details = response.json?.error?.data?.details as Record<string, unknown>;
+      assert.equal(details.reason, 'android_fill_target_moved');
+      assert.equal(details.dispatched, 'no');
+      assert.deepEqual(device.events, ['capture:full', PRE_READ]);
+      assert.deepEqual(
+        device.fields.map(({ text }) => text),
+        ['old', 'memo'],
+      );
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android selector fill reports a checked target without the unverified flag',
+  async () => {
+    await withFillScenario(createDevice(), async ({ daemon }) => {
+      const data = assertRpcOk(await fill(daemon, [`id="${AMOUNT}"`, '42']));
+
+      assert.equal(data.targetIdentity, undefined, JSON.stringify(data));
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android selector fill runs but reports its target identity unverified when the pre-read is stale',
+  async () => {
+    await withFillScenario(createDevice(), async ({ daemon, device }) => {
+      device.staleCapture = 'pre-read';
+
+      const data = assertRpcOk(await fill(daemon, [`id="${AMOUNT}"`, '42']));
+
+      assert.equal(data.targetIdentity, 'unverified', JSON.stringify(data));
+      assert.deepEqual(visibleFields(device), [
+        { id: AMOUNT, className: EDIT_TEXT, text: '42', top: UPPER, focused: true },
+        { id: NOTE, className: EDIT_TEXT, text: 'memo', top: LOWER, focused: false },
+      ]);
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
 test.each(DUPLICATES)(
   'Android selector fill writes the resolved field that still holds the point (hidden duplicate: $hiddenDuplicate)',
   async ({ hiddenDuplicate }) => {
@@ -99,8 +181,8 @@ test.each(DUPLICATES)(
 
       assert.deepEqual(device.events, ['capture:full', PRE_READ, 'input', ...VERIFY]);
       assert.deepEqual(visibleFields(device), [
-        { id: AMOUNT, text: '42', top: UPPER, focused: true },
-        { id: NOTE, text: 'memo', top: LOWER, focused: false },
+        { id: AMOUNT, className: EDIT_TEXT, text: '42', top: UPPER, focused: true },
+        { id: NOTE, className: EDIT_TEXT, text: 'memo', top: LOWER, focused: false },
       ]);
     });
   },
@@ -118,8 +200,8 @@ test(
 
       assert.deepEqual(device.events, [PRE_READ, 'input', ...VERIFY]);
       assert.deepEqual(visibleFields(device), [
-        { id: AMOUNT, text: 'old', top: LOWER, focused: false },
-        { id: NOTE, text: '42', top: UPPER, focused: true },
+        { id: AMOUNT, className: EDIT_TEXT, text: 'old', top: LOWER, focused: false },
+        { id: NOTE, className: EDIT_TEXT, text: '42', top: UPPER, focused: true },
       ]);
     });
   },
@@ -160,6 +242,7 @@ async function elementPositionals(
 function createDevice(options: { hiddenDuplicate?: boolean } = {}): Device {
   const field = (id: string, text: string, top: number, visible = true): Field => ({
     id,
+    className: EDIT_TEXT,
     text,
     top,
     visible,
@@ -189,7 +272,7 @@ function visibleFields(device: Device): Array<Omit<Field, 'visible'>> {
 function hierarchyXml(device: Device): string {
   const fields = device.fields.map(
     (field) =>
-      `<node class="android.widget.EditText" resource-id="${field.id}" package="${APP}" text="${field.text}" bounds="[20,${field.top}][370,${field.top + 60}]" clickable="true" enabled="true" focusable="true" focused="${field.focused}" password="false" visible-to-user="${field.visible}" />`,
+      `<node class="${field.className}" resource-id="${field.id}" package="${APP}" text="${field.text}" bounds="[20,${field.top}][370,${field.top + 60}]" clickable="true" enabled="true" focusable="true" focused="${field.focused}" password="false" visible-to-user="${field.visible}" />`,
   );
   return [
     '<hierarchy rotation="0">',
@@ -340,12 +423,16 @@ function answerSessionCommand(
   assert.match(command.name, /^snapshot(-immediate)?$/);
   if (device.events.includes('input')) vi.setSystemTime(Date.now() + SAMPLE_CLOCK_STEP_MS);
   device.events.push(command.name === 'snapshot' ? 'capture:full' : 'capture:immediate');
+  const stale =
+    device.staleCapture === 'pre-read' &&
+    command.name === 'snapshot-immediate' &&
+    !device.events.includes('input');
   const xml = hierarchyXml(device);
   device.afterCapture?.(command.name);
   return respond(
     {
       rootPresent: 'true',
-      cacheInvalidated: 'true',
+      cacheInvalidated: stale ? 'false' : 'true',
       truncated: 'false',
       missingRootWindowTypes: '',
       captureMode: 'interactive-windows',

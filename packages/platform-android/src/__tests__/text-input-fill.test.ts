@@ -266,6 +266,49 @@ test('fillAndroid delegates target replacement to provider-native text injection
   ]);
 });
 
+test('fillAndroid fills but reports the resolved identity unverified when the pre-read capture fails', async () => {
+  let captures = 0;
+  let value = '';
+  let result: Awaited<ReturnType<typeof fillAndroid>>;
+  await withAndroidAdbProvider(
+    {
+      snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+      exec: createAndroidSnapshotHelperExecutor({
+        exec: async (args) => {
+          throw new Error(`unexpected adb call: ${args.join(' ')}`);
+        },
+        captureXml: () => {
+          captures += 1;
+          if (captures === 1) throw new Error('pre-read capture failed');
+          return phoneInputXml(value);
+        },
+      }),
+      text: async (request) => {
+        value = request.text;
+      },
+    },
+    { serial: ANDROID_EMULATOR.id },
+    async () => {
+      result = await fillAndroid(
+        ANDROID_EMULATOR,
+        10,
+        10,
+        '42',
+        0,
+        {},
+        {
+          identifier: 'com.example:id/phone',
+          bundleId: 'com.example',
+          type: 'android.widget.EditText',
+        },
+      );
+    },
+  );
+
+  assert.equal(value, '42');
+  assert.deepEqual(result!, { targetIdentity: 'unverified' });
+});
+
 test('fillAndroid returns target-bound unconfirmed evidence when an input mask reformats text', async () => {
   const calls: unknown[] = [];
   let value = '12 123 4567';
