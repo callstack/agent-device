@@ -14,6 +14,7 @@ import {
   createLiveTestHostEnvironment,
   mkdtempForTestSync,
   pinOwnProcessStartTime,
+  staleBirthTokenLike,
 } from '@agent-device/test-kit';
 
 pinOwnProcessStartTime(hostProcess);
@@ -136,7 +137,7 @@ test('device status --stale offers the exact release command for reclaimable own
   }
 });
 
-test('device release --stale renders per-claim outcomes with a live-owner hint in text mode', async () => {
+test('device release --stale renders per-claim outcomes with refusal hints in text mode', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
   const stateDir = mkdtempForTestSync('agent-device-cli-release-state-');
   const owner = readCurrentOwnerIdentity();
@@ -159,6 +160,15 @@ test('device release --stale renders per-claim outcomes with a live-owner hint i
       ownerStartTime: owner.startTime,
       stateDir: process.cwd(),
     });
+    writeClaim(claimsDir, {
+      deviceKey: 'local:android:none:emulator-5558',
+      id: 'emulator-5558',
+      name: 'Reused Pixel',
+      session: 'reused-session',
+      ownerPid: owner.pid,
+      ownerStartTime: staleBirthTokenLike(owner.startTime),
+      stateDir: process.cwd(),
+    });
 
     const result = await runCliCapture(['device', 'release', '--stale'], {
       env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir },
@@ -166,6 +176,14 @@ test('device release --stale renders per-claim outcomes with a live-owner hint i
     assert.match(result.stdout, /released android Dead Pixel session=dead-session/);
     assert.match(result.stdout, /refused android Live Pixel session=live-session[^\n]*live-owner/);
     assert.match(result.stdout, /agent-device daemon stop --state-dir/);
+    assert.match(
+      result.stdout,
+      /refused android Reused Pixel session=reused-session[^\n]*owner-pid-reused \(owner-process-reused\); only reclaimable owners are released/,
+    );
+    assert.equal(
+      fs.existsSync(hashedClaimPath(claimsDir, 'local:android:none:emulator-5558')),
+      true,
+    );
   } finally {
     fs.rmSync(claimsDir, { recursive: true, force: true });
     fs.rmSync(stateDir, { recursive: true, force: true });
