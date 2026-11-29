@@ -397,7 +397,8 @@ export async function completeOpenCommand(params: {
     tookOverDeviceClaim,
     hidePreviousClaimOwner:
       req.internal?.admittedLease?.backend === 'macos-app' ||
-      (tookOverDeviceClaim !== undefined && !claimOwnerVisible(req, sessionStore, tookOverDeviceClaim)),
+      (tookOverDeviceClaim !== undefined &&
+        !claimOwnerVisible(req, sessionStore, tookOverDeviceClaim)),
     replacedRuntimeHintsWarning,
   });
   recordPublishedOpen({
