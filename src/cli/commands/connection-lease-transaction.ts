@@ -385,10 +385,12 @@ export async function releaseProxyFrontConnectionLease(
   client: AgentDeviceClient,
   state: RemoteConnectionState,
   attachment: { daemonBaseUrl: string; daemonAuthToken: string },
+  timeoutMs?: number,
 ): ReturnType<AgentDeviceClient['leases']['release']> {
   if (!state.leaseId || isHostAllocatedLease(state)) return { released: false };
   try {
     return await client.leases.release({
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
       tenant: state.tenant,
       runId: state.runId,
       leaseId: state.leaseId,

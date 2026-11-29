@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { resolveHostedCloudAccess } from './cloud-access.ts';
+import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
 import {
   readCloudSessionRequest,
   createCloudSession,
@@ -9,6 +10,8 @@ import {
   lookupCloudSession,
   parseMaxUsdMicros,
 } from './cloud-session-api.ts';
+
+const testBudget = () => startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
 
 const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
 const request = {
@@ -86,7 +89,7 @@ test('does not report an initial rejection after an uncertain POST', async () =>
   );
   const observeInitialRejection = vi.fn();
   const refused = expect(
-    createCloudSession(access, request, { ...attempt, observeInitialRejection }),
+    createCloudSession(access, request, { ...attempt, observeInitialRejection }, testBudget()),
   ).rejects.toMatchObject({ details: { status: 400 } });
   await vi.advanceTimersByTimeAsync(2000);
   await refused;
@@ -129,7 +132,7 @@ test('POSTs the requested limits with the cloud key and delivers the scoped atta
     Response.json(response, { status: 201 }),
   );
   vi.stubGlobal('fetch', fetchMock);
-  const result = await createCloudSession(access, request, attempt);
+  const result = await createCloudSession(access, request, attempt, testBudget());
   expect(fetchMock).toHaveBeenCalledOnce();
   const [url, init] = fetchMock.mock.calls[0]!;
   expect(url.href).toBe('https://cloud.example/v1/sessions');
@@ -185,6 +188,7 @@ test('sends app and spend cap together to the preloaded route', async () => {
     access,
     readCloudSessionRequest({ ...baseFlags, appUrl, maxUsd: '0.50' }),
     attempt,
+    testBudget(),
   );
 
   expect(JSON.stringify(session)).not.toContain(appUrl);
@@ -214,7 +218,12 @@ test.each([
     vi.fn(async () => Response.json({ ...response, ...echo(canonical) }, { status: 201 })),
   );
   await expect(
-    createCloudSession(access, readCloudSessionRequest({ ...baseFlags, appUrl }), attempt),
+    createCloudSession(
+      access,
+      readCloudSessionRequest({ ...baseFlags, appUrl }),
+      attempt,
+      testBudget(),
+    ),
   ).rejects.toMatchObject({ details: { reason: 'cloud_session_invalid' } });
 });
 
@@ -235,6 +244,7 @@ test.each([
       access,
       readCloudSessionRequest({ ...baseFlags, appUrl, maxUsd: '0.50' }),
       attempt,
+      testBudget(),
     ),
   ).rejects.toMatchObject({ details: { reason, status } });
   expect(fetchMock).toHaveBeenCalledOnce();
@@ -262,7 +272,7 @@ test('retries transport and allocation failures on a two-second interval with on
   );
   vi.stubGlobal('fetch', fetchMock);
   const observeId = vi.fn();
-  const connected = createCloudSession(access, request, { ...attempt, observeId });
+  const connected = createCloudSession(access, request, { ...attempt, observeId }, testBudget());
   const creates = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').length;
   expect(creates()).toBe(1);
   for (const callCount of [2, 3, 4, 5]) {
@@ -294,13 +304,13 @@ test('stops allocation polling at the connect deadline', async () => {
   vi.stubGlobal('fetch', fetchMock);
   const observeId = vi.fn();
   const result = expect(
-    createCloudSession(access, request, { ...attempt, observeId }),
+    createCloudSession(access, request, { ...attempt, observeId }, testBudget()),
   ).rejects.toMatchObject({
-    details: { reason: 'cloud_session_connect_timeout' },
+    details: { reason: 'connect_timeout', stage: 'allocation' },
   });
-  await vi.advanceTimersByTimeAsync(240_000);
+  await vi.advanceTimersByTimeAsync(300_000);
   await result;
-  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(120);
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(150);
   expect(observeId).toHaveBeenCalledWith(response.id);
 });
 
@@ -315,7 +325,12 @@ test.each([
   vi.stubGlobal('fetch', fetchMock);
   const observeId = vi.fn();
   await expect(
-    createCloudSession(access, { ...request, needs: ['adb', 'viewer'] }, { ...attempt, observeId }),
+    createCloudSession(
+      access,
+      { ...request, needs: ['adb', 'viewer'] },
+      { ...attempt, observeId },
+      testBudget(),
+    ),
   ).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     details: { status, ...(reason ? { reason } : {}) },
@@ -330,7 +345,8 @@ test('reports typed device and os rejections', async () => {
       'fetch',
       vi.fn(async () => Response.json(body, { status })),
     );
-  const create = () => createCloudSession(access, request, { ...attempt, observeId: vi.fn() });
+  const create = () =>
+    createCloudSession(access, request, { ...attempt, observeId: vi.fn() }, testBudget());
   respond(400, { error: 'invalid_request', field: 'os', detail: 'unknown version' });
   await expect(create()).rejects.toMatchObject({
     code: 'INVALID_ARGS',
@@ -364,7 +380,7 @@ test('refuses a non-loopback plaintext daemon attachment', async () => {
     'fetch',
     vi.fn(async () => Response.json(body, { status: 201 })),
   );
-  await expect(createCloudSession(access, request, attempt)).rejects.toMatchObject({
+  await expect(createCloudSession(access, request, attempt, testBudget())).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     details: { reason: 'cloud_session_invalid' },
   });
@@ -377,7 +393,7 @@ test('keeps optional plugin attachments outside the core transport', async () =>
     vi.fn(async () => Response.json({ ...response, transport: 'limrun' }, { status: 201 })),
   );
   await expect(
-    createCloudSession(access, request, { ...attempt, observeId }),
+    createCloudSession(access, request, { ...attempt, observeId }, testBudget()),
   ).rejects.toMatchObject({
     details: { reason: 'cloud_transport_unsupported' },
   });
@@ -389,7 +405,7 @@ test('leaves an unusable created session to the connection owner to end', async 
     Response.json({ ...response, attach: { kind: 'unknown' } }, { status: 201 }),
   );
   vi.stubGlobal('fetch', fetchMock);
-  await expect(createCloudSession(access, request, attempt)).rejects.toMatchObject({
+  await expect(createCloudSession(access, request, attempt, testBudget())).rejects.toMatchObject({
     details: { reason: 'cloud_session_invalid' },
   });
   expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST']);
@@ -412,7 +428,9 @@ test('accepts loopback plaintext for the cloud API and daemon', async () => {
     Response.json({ ...response, attach }, { status: 201 }),
   );
   vi.stubGlobal('fetch', fetchMock);
-  await expect(createCloudSession(localAccess, request, attempt)).resolves.toMatchObject({
+  await expect(
+    createCloudSession(localAccess, request, attempt, testBudget()),
+  ).resolves.toMatchObject({
     attachment: attach,
   });
   expect(fetchMock.mock.calls[0]?.[0].origin).toBe('http://localhost:3000');
@@ -472,7 +490,7 @@ test('POSTs a capped request to the bounded route with the cap as a string', asy
     Response.json({ ...response, reservedUsdMicros: '200000' }, { status: 201 }),
   );
   vi.stubGlobal('fetch', fetchMock);
-  await createCloudSession(access, cappedRequest, attempt);
+  await createCloudSession(access, cappedRequest, attempt, testBudget());
   expect(fetchMock).toHaveBeenCalledOnce();
   const [url, init] = fetchMock.mock.calls[0]!;
   expect(url.href).toBe('https://cloud.example/v1/sessions/bounded');
@@ -492,7 +510,7 @@ test('keeps retrying a capped request on the bounded route only', async () => {
     .mockRejectedValueOnce(new TypeError('fetch failed'))
     .mockResolvedValueOnce(Response.json(response, { status: 201 }));
   vi.stubGlobal('fetch', fetchMock);
-  const created = createCloudSession(access, cappedRequest, attempt);
+  const created = createCloudSession(access, cappedRequest, attempt, testBudget());
   await vi.advanceTimersByTimeAsync(4000);
   await expect(created).resolves.toMatchObject({ binding: { id: response.id } });
   expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
@@ -508,10 +526,15 @@ test.each([404, 405])(
     );
     vi.stubGlobal('fetch', fetchMock);
     const observeId = vi.fn();
-    const refused = await createCloudSession(access, cappedRequest, {
-      ...attempt,
-      observeId,
-    }).catch((error: unknown) => error);
+    const refused = await createCloudSession(
+      access,
+      cappedRequest,
+      {
+        ...attempt,
+        observeId,
+      },
+      testBudget(),
+    ).catch((error: unknown) => error);
     expect(refused).toMatchObject({
       code: 'COMMAND_FAILED',
       details: { status, reason: 'budget_cap_unsupported' },
@@ -528,7 +551,7 @@ test('does not report an ordinary-route 404 as an unsupported cap', async () => 
     'fetch',
     vi.fn(async () => Response.json({ error: 'not_found' }, { status: 404 })),
   );
-  const refused = await createCloudSession(access, request, attempt).catch(
+  const refused = await createCloudSession(access, request, attempt, testBudget()).catch(
     (error: unknown) => error,
   );
   expect(refused).not.toMatchObject({ details: { reason: 'budget_cap_unsupported' } });
@@ -539,9 +562,12 @@ async function refusal(status: number, body: unknown, req: object = request) {
     'fetch',
     vi.fn(async () => Response.json(body, { status })),
   );
-  const rejection: unknown = await createCloudSession(access, req as typeof request, attempt).catch(
-    (error: unknown) => error,
-  );
+  const rejection: unknown = await createCloudSession(
+    access,
+    req as typeof request,
+    attempt,
+    testBudget(),
+  ).catch((error: unknown) => error);
   expect(isDefinitiveCloudCreateRejection(rejection)).toBe(true);
   return rejection as { code: string; message: string; details: Record<string, unknown> };
 }
@@ -757,7 +783,7 @@ test.each([
       }),
     ),
   );
-  await expect(createCloudSession(access, request, attempt)).rejects.toMatchObject({
+  await expect(createCloudSession(access, request, attempt, testBudget())).rejects.toMatchObject({
     details: { reason: 'cloud_session_invalid' },
   });
 });
@@ -774,7 +800,7 @@ test('omits a scoped viewer link with an encoded attachment credential', async (
       }),
     ),
   );
-  await expect(createCloudSession(access, request, attempt)).resolves.toMatchObject({
+  await expect(createCloudSession(access, request, attempt, testBudget())).resolves.toMatchObject({
     binding: { id: response.id, viewerAvailable: false },
     viewerUrl: undefined,
   });
@@ -799,7 +825,7 @@ test('uses the normalized attachment bearer for both viewer filtering and storag
     ),
   );
   await expect(
-    createCloudSession(access, { ...request, accepts: ['limrun'] }, attempt),
+    createCloudSession(access, { ...request, accepts: ['limrun'] }, attempt, testBudget()),
   ).resolves.toMatchObject({
     attachment: { token },
     binding: { viewerAvailable: false },
@@ -817,7 +843,7 @@ test.each([
     'fetch',
     vi.fn(async () => Response.json({ ...response, deadlineAt })),
   );
-  await expect(createCloudSession(access, request, attempt)).resolves.toMatchObject({
+  await expect(createCloudSession(access, request, attempt, testBudget())).resolves.toMatchObject({
     binding: { deadlineAt: canonical },
   });
 });
@@ -833,7 +859,7 @@ test.each([
     'fetch',
     vi.fn(async () => Response.json({ ...response, deadlineAt })),
   );
-  await expect(createCloudSession(access, request, attempt)).rejects.toMatchObject({
+  await expect(createCloudSession(access, request, attempt, testBudget())).rejects.toMatchObject({
     details: { reason: 'cloud_session_invalid' },
   });
 });
@@ -860,6 +886,7 @@ test.each(['broker', 'daemon'] as const)(
         { ...access, accessToken: bearer === 'broker' ? deadlineAt : access.accessToken },
         request,
         attempt,
+        testBudget(),
       ),
     ).rejects.toMatchObject({ details: { reason: 'cloud_session_invalid' } });
   },
@@ -901,6 +928,7 @@ test.each([
       access,
       { ...request, vendor: 'limrun', accepts: ['agent-device-daemon', 'limrun'] },
       { ...attempt, observeId },
+      testBudget(),
     ),
   ).rejects.toMatchObject({ details: { reason: 'cloud_session_invalid' } });
   expect(observeId).toHaveBeenCalledWith(response.id);
