@@ -234,24 +234,27 @@ test('audit binds the heuristic capture alone on an owner without a native audit
   }
 });
 
-// The text snapshot folds the software keyboard only on this fact, so it must follow the owner's
-// keyboardEnter fact, not the presence of an implementation on the binding.
-test('the capture carries keyboardEnterServed only when the owner facts serve keyboardEnter', async () => {
+// The text snapshot folds the software keyboard only on these facts, so each must follow the owner's
+// own operation fact, not the presence of an implementation on the binding.
+test('the capture carries each keyboard route fact only when the owner facts serve that operation', async () => {
   const fixture = snapshotRuntimeFixture();
-  // Binding it must not press Return; a call would throw out of the capture.
-  const keyboardEnter = async (): Promise<never> => {
-    throw new Error('keyboardEnter must not run during a snapshot bind');
+  // Binding them must not press a key; a call would throw out of the capture.
+  const refuseCall = (operation: string) => async (): Promise<never> => {
+    throw new Error(`${operation} must not run during a snapshot bind`);
   };
-  const admitAndBind = async (served: boolean) => {
+  const fact = (served: boolean) =>
+    served
+      ? { available: true as const }
+      : unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason);
+  const admitAndBind = async (served: { enter: boolean; dismiss: boolean }) => {
     const inspectFacts: InspectDeviceRuntimeFacts = async (device) => {
       const facts = await fixture.inspectFacts(device);
       return {
         ...facts,
         operations: {
           ...facts.operations,
-          keyboardEnter: served
-            ? { available: true }
-            : unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason),
+          keyboardEnter: fact(served.enter),
+          keyboardDismiss: fact(served.dismiss),
         },
       };
     };
@@ -263,7 +266,8 @@ test('the capture carries keyboardEnterServed only when the owner facts serve ke
           facts: await inspectFacts(device),
           operations: {
             captureSnapshot: async () => ({ nodes: [] }) as unknown as SnapshotResult,
-            keyboardEnter,
+            keyboardEnter: refuseCall('keyboardEnter'),
+            keyboardDismiss: refuseCall('keyboardDismiss'),
           },
           [Symbol.asyncDispose]: async () => {},
         },
@@ -281,10 +285,16 @@ test('the capture carries keyboardEnterServed only when the owner facts serve ke
     });
   };
 
-  const refused = await admitAndBind(false);
+  const refused = await admitAndBind({ enter: false, dismiss: false });
   expect(refused.ok).toBe(true);
   expect(refused.ok && 'keyboardEnterServed' in refused).toBe(false);
+  expect(refused.ok && 'keyboardDismissServed' in refused).toBe(false);
 
-  const served = await admitAndBind(true);
-  expect(served.ok && served.keyboardEnterServed).toBe(true);
+  const enterOnly = await admitAndBind({ enter: true, dismiss: false });
+  expect(enterOnly.ok && enterOnly.keyboardEnterServed).toBe(true);
+  expect(enterOnly.ok && 'keyboardDismissServed' in enterOnly).toBe(false);
+
+  const dismissOnly = await admitAndBind({ enter: false, dismiss: true });
+  expect(dismissOnly.ok && dismissOnly.keyboardDismissServed).toBe(true);
+  expect(dismissOnly.ok && 'keyboardEnterServed' in dismissOnly).toBe(false);
 });

@@ -53,6 +53,8 @@ type SnapshotRuntimeCommandParams = SnapshotRuntimeRouteParams & {
     snapshotScope: string | undefined;
     /** The admitted owner serves `keyboardEnter` (the snapshot use's conditional operation). */
     keyboardEnterServed: boolean;
+    /** The admitted owner serves `keyboardDismiss` (the snapshot use's conditional operation). */
+    keyboardDismissServed: boolean;
     getSession(): SessionState | undefined;
   }): Promise<{ data: DaemonResponseData; record?: SnapshotRuntimeRecord }>;
 };
@@ -98,6 +100,7 @@ export async function dispatchSnapshotRuntimeCommand(
           device,
           snapshotScope,
           keyboardEnterServed: capture.keyboardEnterServed === true,
+          keyboardDismissServed: capture.keyboardDismissServed === true,
           getSession,
         });
       } catch (error) {

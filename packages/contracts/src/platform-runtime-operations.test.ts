@@ -78,7 +78,7 @@ test.each([
     {
       required: ['captureSnapshot', 'captureSnapshotWithCustomActions'],
       preferred: [],
-      conditional: ['keyboardEnter'],
+      conditional: ['keyboardEnter', 'keyboardDismiss'],
     },
   ],
   [
@@ -89,7 +89,7 @@ test.each([
     {
       required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp'],
       preferred: [],
-      conditional: ['keyboardEnter'],
+      conditional: ['keyboardEnter', 'keyboardDismiss'],
     },
   ],
   [
@@ -104,7 +104,7 @@ test.each([
         'captureSnapshotWithoutActiveApp',
       ],
       preferred: [],
-      conditional: ['keyboardEnter'],
+      conditional: ['keyboardEnter', 'keyboardDismiss'],
     },
   ],
 ] as const)(

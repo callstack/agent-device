@@ -84,6 +84,7 @@ export function serializeSnapshotResult(result: CaptureSnapshotResult): Record<s
     ...(result.visibility ? { visibility: result.visibility } : {}),
     ...(result.keyboard ? { keyboard: result.keyboard } : {}),
     ...(result.keyboardEnterServed ? { keyboardEnterServed: true } : {}),
+    ...(result.keyboardDismissServed ? { keyboardDismissServed: true } : {}),
     ...(result.viewport ? { viewport: result.viewport } : {}),
     ...(result.presentedSurface ? { presentedSurface: result.presentedSurface } : {}),
     ...(result.postGestureOutcome ? { postGestureOutcome: result.postGestureOutcome } : {}),

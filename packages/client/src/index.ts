@@ -667,6 +667,7 @@ function optionalSnapshotResponseFields(
     | 'visibility'
     | 'keyboard'
     | 'keyboardEnterServed'
+    | 'keyboardDismissServed'
     | 'viewport'
     | 'presentedSurface'
     | 'postGestureOutcome'
@@ -688,6 +689,7 @@ function optionalSnapshotResponseFields(
   return {
     ...(keyboard ? { keyboard } : {}),
     ...(data.keyboardEnterServed === true ? { keyboardEnterServed: true as const } : {}),
+    ...(data.keyboardDismissServed === true ? { keyboardDismissServed: true as const } : {}),
     ...(viewport ? { viewport } : {}),
     ...(presentedSurface ? { presentedSurface } : {}),
     ...(postGestureOutcome ? { postGestureOutcome } : {}),
