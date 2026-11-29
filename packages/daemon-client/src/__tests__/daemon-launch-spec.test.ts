@@ -76,31 +76,34 @@ test('the local signature agrees with the uncached walk over the launch entry', 
   assert.equal(await ownCheckoutCodeSignature(), computeDaemonCodeSignature(entryPath, spec.root));
 });
 
-test('a source client fingerprints the source entry through the stat-validated cache', async () => {
-  // A built checkout runs Vitest without `--experimental-strip-types`, so
-  // every other test in this file routes the DIST branch. This is the branch
-  // the cache exists for; stub the mode marker to reach it.
-  const execArgv = process.execArgv;
-  process.execArgv = [...execArgv, '--experimental-strip-types'];
-  resetAllProcessMemosForTests();
-  try {
-    const spec = resolveDaemonLaunchSpec();
-    assert.equal(spec.useSrc, true);
-    const expected = computeDaemonCodeSignature(spec.srcPath, spec.root);
-    assert.equal(await ownCheckoutCodeSignature(), expected);
-
-    const readSpy = vi.spyOn(fs, 'readFileSync');
-    assert.equal(await ownCheckoutCodeSignature(), expected);
-    const sourceReads = readSpy.mock.calls
-      .map(([target]) => target)
-      .filter((target): target is string => typeof target === 'string')
-      .filter((target) => target.startsWith(path.join(spec.root, 'src')));
-    assert.deepEqual(sourceReads, []);
-  } finally {
-    process.execArgv = execArgv;
+for (const mode of ['built', 'source'] as const) {
+  test(`a ${mode} checkout client fingerprints its launch entry through the stat-validated cache`, async () => {
+    // A built checkout runs Vitest without `--experimental-strip-types`, so it routes the DIST
+    // entry; stub the mode marker to reach the source entry. Either walk reads every module of its
+    // graph, so a repeated question must answer from `statSync` alone.
+    const execArgv = process.execArgv;
+    if (mode === 'source') process.execArgv = [...execArgv, '--experimental-strip-types'];
     resetAllProcessMemosForTests();
-  }
-});
+    try {
+      const spec = resolveDaemonLaunchSpec();
+      const entryPath = spec.useSrc ? spec.srcPath : spec.distPath;
+      const entryTree = path.join(spec.root, spec.useSrc ? 'src' : 'dist');
+      const expected = computeDaemonCodeSignature(entryPath, spec.root);
+      assert.equal(await ownCheckoutCodeSignature(), expected);
+
+      const readSpy = vi.spyOn(fs, 'readFileSync');
+      assert.equal(await ownCheckoutCodeSignature(), expected);
+      const entryTreeReads = readSpy.mock.calls
+        .map(([target]) => target)
+        .filter((target): target is string => typeof target === 'string')
+        .filter((target) => target.startsWith(entryTree));
+      assert.deepEqual(entryTreeReads, []);
+    } finally {
+      process.execArgv = execArgv;
+      resetAllProcessMemosForTests();
+    }
+  });
+}
 
 test('a reachable daemon newer than the client is refused, not replaced', async () => {
   assert.deepEqual(
