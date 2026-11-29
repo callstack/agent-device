@@ -318,9 +318,15 @@ test('refusal shape preserves serialized key matching and rejects extra lines', 
   const code = 'INSTRUMENTATION_STATUS_CODE: -1';
   assert.equal(classify([error, id, code].join('\n')), true);
   assert.equal(classify([id, error, code, '', '  '].join('\n')), true);
-  assert.equal(classify([id, 'INSTRUMENTATION_STATUS: Error,STATUS_CODE=missing'].join('\n') + '\n' + code), false);
+  assert.equal(
+    classify([id, 'INSTRUMENTATION_STATUS: Error,STATUS_CODE=missing'].join('\n') + '\n' + code),
+    false,
+  );
   assert.equal(classify([error, id, code, 'extra'].join('\n')), false);
-  assert.equal(classify([error, id, code, 'INSTRUMENTATION_STATUS: other=value'].join('\n')), false);
+  assert.equal(
+    classify([error, id, code, 'INSTRUMENTATION_STATUS: other=value'].join('\n')),
+    false,
+  );
   const cappedError = error.padEnd(4096, 'x');
   assert.equal(classify([cappedError, id, code].join('\n')), true);
   assert.equal(classify([`${cappedError}x`, id, code].join('\n')), false);
