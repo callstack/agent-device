@@ -108,7 +108,7 @@ export function leaseReleaseWarning(session: string, leaseReleaseError: string):
   return `Warning: the proxy front for session "${session}" did not confirm its lease release (${leaseReleaseError}); the lease ends when its heartbeats stop.`;
 }
 
-export function warnLeaseReleaseFailure(release: CloudConnectionRelease, session: string): void {
+function warnLeaseReleaseFailure(release: CloudConnectionRelease, session: string): void {
   if (release.leaseReleaseError) {
     writeStderr(`${leaseReleaseWarning(session, release.leaseReleaseError)}\n`);
   }
