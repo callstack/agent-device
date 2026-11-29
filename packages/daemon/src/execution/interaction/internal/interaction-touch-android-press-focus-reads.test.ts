@@ -18,8 +18,9 @@ import { handleInteractionCommands } from '../index.ts';
 
 // What a full local `press` costs in focus reads. One read before the dispatch. After it, one
 // blocking-dialog read that the escape guard and the after-command dialog check share. When that
-// read shows the app focused with no dialog, it answers both. Otherwise the escape guard reads the
-// foreground, and the after-command check acts on the shared read without reading again.
+// read shows the app focused with no dialog, it answers both. When it names another package, the
+// escape guard reads the foreground, and the after-command check acts on the shared read. When it
+// names no package, the escape guard reads the foreground, and the after-command check reads again.
 
 const APP = 'com.example.app';
 const LAUNCHER = 'com.google.android.apps.nexuslauncher';
@@ -145,16 +146,47 @@ test('a press that keeps the app focused makes one focus read before and one aft
   expect(focusReads).toEqual({ pre: 1, post: 1 });
 });
 
-test('an unknown focus after the press costs no more window dumps than separate reads', async () => {
+test('an unknown focus after the press reads the blocking dialog again after the escape guard', async () => {
   const { observation, dumps } = dumpsOnlyObservation('');
 
   const response = await pressInApp(observation);
 
   expect(response).toMatchObject({ ok: true });
-  // The shared read walks both window dumps. The escape guard's focus read and foreground read each
-  // walk the window and activity dumps. The after-command check reads nothing more. Separate reads
-  // cost 10 here as well: the after-command check walked both window dumps again.
-  expect(dumps).toEqual({ pre: 1, post: 10 });
+  // The shared read walks both window dumps. The escape guard's foreground read walks the window and
+  // activity dumps. The after-command check walks both window dumps again, so it is not older than
+  // the guard's reads. Separate reads cost 10: the guard also read app focus over the same dumps.
+  expect(dumps).toEqual({ pre: 1, post: 8 });
+});
+
+test('a blocking dialog that appears during the escape guard reads after an unknown focus is reported', async () => {
+  const { observation: inApp } = focusAnswerObservation(APP);
+  const anr = makeAnrDialogObservation(APP);
+  let dialogUp = false;
+  const observation: AndroidObservationAdapter = {
+    ...anr.observation,
+    readBlockingDialog: async (device) => {
+      if (!dispatched) return await inApp.readBlockingDialog(device);
+      return dialogUp ? await anr.observation.readBlockingDialog(device) : { status: 'unknown' };
+    },
+    readAppFocus: async (device, appBundleId, options) =>
+      await (dispatched ? anr.observation : inApp).readAppFocus(device, appBundleId, options),
+    // The dialog appears while the escape guard reads the foreground.
+    readAppState: async () => {
+      if (dispatched) dialogUp = true;
+      return {};
+    },
+  };
+
+  const response = await pressInApp(observation);
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      message: expect.stringContaining(`Android app ANR appeared after press; ${APP} was closed`),
+    },
+  });
+  expect(anr.events).toContain(`open ${APP}`);
 });
 
 test('a permission prompt after the press reads one blocking-dialog dump and one foreground dump', async () => {

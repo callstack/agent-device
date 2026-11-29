@@ -26,8 +26,10 @@ export type RefAdmissionContext = {
 
 /**
  * The after-command read, offered to a post-dispatch guard that needs the same focus facts.
- * `read` takes the read once. The after-command check then acts on that read and does not read
- * again. Undefined means the session takes no such read.
+ * `read` takes the read once. When that read names the focused package, the guard reads at most
+ * the foreground, and the after-command check acts on the shared read. Otherwise the guard runs
+ * its own reads, and the after-command check reads again so that it is not older than them.
+ * Undefined means the session takes no such read.
  */
 export type AndroidAfterActionRead = {
   read(): Promise<AndroidBlockingDialogObservation | undefined>;
@@ -93,7 +95,15 @@ export async function runWithAndroidDialogReadinessCheck<TResult>(
     command,
     phase: 'after-command',
     observation,
-    observed: await afterCommandRead,
+    observed: reusableAfterCommandRead(await afterCommandRead),
   });
   return { aborted: false, readiness, runtimeResult };
+}
+
+function reusableAfterCommandRead(
+  observed: AndroidBlockingDialogObservation | undefined,
+): AndroidBlockingDialogObservation | undefined {
+  return observed?.status === 'clear' && observed.focusedPackage !== undefined
+    ? observed
+    : undefined;
 }

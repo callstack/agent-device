@@ -40,8 +40,10 @@ export async function assertAndroidPressStayedInApp(
   // A clear read that names the focused package answers the app-focus question.
   const focusedPackage = observed?.status === 'clear' ? observed.focusedPackage : undefined;
   if (focusedPackage !== undefined && focusedPackage === session.appBundleId) return undefined;
+  // The shared read already asked the helper for focus. The foreground read repeats the app-focus
+  // read's dump fallback.
   const surface = await detectAndroidEscapeSurface(session, observation, {
-    appFocusRuledOut: focusedPackage !== undefined,
+    skipAppFocusRead: observed !== undefined,
   });
   if (!surface) return undefined;
 
