@@ -218,7 +218,7 @@ test('a replaced socket closes without signaling or affecting the current stream
   bridge.emitMessage(JSON.stringify({ type: 'ws-open', streamId: 'same-stream', path: '/second' }));
   const replacementUpstream = await harness.socket(2);
 
-  assert.deepEqual(firstUpstream.closeCalls, [{ code: 1012, reason: 'stream replaced' }]);
+  assert.deepEqual(firstUpstream.closeCalls, [{ code: 3001, reason: 'stream replaced' }]);
   replacementUpstream.open();
   await nextTurn();
   firstUpstream.emitClose(1000, 'late close');
