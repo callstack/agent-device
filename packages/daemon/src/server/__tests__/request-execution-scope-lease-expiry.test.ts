@@ -1,4 +1,3 @@
-import { createLeaseSessionEnd } from '../lease-session-end.ts';
 import { expect, test, vi } from 'vitest';
 import {
   daemonPlatformServicesFixture,

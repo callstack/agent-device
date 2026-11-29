@@ -121,6 +121,7 @@ test('buildOpenResult orders the claim, runtime hint cleanup, and launch confirm
       session: 'previous',
       workspace: '/tmp/previous',
       stateDir: '/tmp/previous-state',
+      ownerToken: 'previous-owner',
       bootedAtMs: 1,
     },
     replacedRuntimeHintsWarning,
@@ -146,6 +147,7 @@ const LEASE_TAKEOVER_RESULT = {
     session: 'previous-owner-session',
     workspace: '/tmp/previous-owner-workspace',
     stateDir: '/tmp/previous-owner-state',
+    ownerToken: 'previous-owner',
     bootedAtMs: 1,
   },
 };
