@@ -6,6 +6,7 @@ import { test, vi } from 'vitest';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
+import { inspectProcessLock } from '@agent-device/host-kit/file';
 import {
   readDaemonInfo,
   readRegisteredDaemon,
@@ -16,12 +17,16 @@ import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolu
 const processTools = vi.hoisted(() => [] as string[]);
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
+  const recorded =
+    <Run extends (command: string, ...rest: never[]) => unknown>(run: Run) =>
+    (command: string, ...rest: never[]) => {
+      processTools.push(command);
+      return run(command, ...rest);
+    };
   return {
     ...actual,
-    spawnSync: ((command: string, ...rest: never[]) => {
-      processTools.push(command);
-      return (actual.spawnSync as (...args: unknown[]) => unknown)(command, ...rest);
-    }) as typeof actual.spawnSync,
+    spawn: recorded(actual.spawn as never) as typeof actual.spawn,
+    spawnSync: recorded(actual.spawnSync as never) as typeof actual.spawnSync,
   };
 });
 
@@ -163,6 +168,9 @@ test('reading the registered daemon runs no process tool', async () => {
     processTools.length = 0;
     assert.equal((await readRegisteredDaemon(paths, { required: true })).token, 'local-secret');
     assert.deepEqual(processTools, []);
+    // The control: judging the same lock owner's liveness does reach the process table here.
+    assert.equal(inspectProcessLock(paths.lockPath).state, 'held');
+    assert.notDeepEqual(processTools, []);
   } finally {
     await registration.owner.finish();
   }
