@@ -708,6 +708,13 @@ test(
           assert.equal(expired.error.code, 'UNAUTHORIZED');
           assert.equal(expired.error.details?.reason, 'LEASE_NOT_FOUND');
           assert.equal(typeof expired.error.hint, 'string');
+          const closed = await run('close', [], firstLease.leaseId, {});
+          assert.equal(closed.ok, false);
+          if (closed.ok) return;
+          assert.equal(closed.error.details?.reason, 'LEASE_NOT_FOUND');
+          assert.deepEqual(closed.error.details?.endedLeases, [
+            { leaseId: firstLease.leaseId, outcome: 'released' },
+          ]);
           const secondLease = await allocate();
           assert.notEqual(secondLease.leaseId, firstLease.leaseId);
           assert.equal((await run('open', [APP], secondLease.leaseId)).ok, true);
