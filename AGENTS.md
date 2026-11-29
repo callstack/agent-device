@@ -29,6 +29,7 @@ For each question that remains, use the matching row.
 | Mutation experiments or base comparisons | `docs/agents/test-experiments.md` |
 | Gate selection, fuzzing, or mutation harnesses | `docs/agents/gates.md` |
 | Selector capture, polling, interaction fast paths, replay | `docs/agents/selector-capture.md` |
+| Request cost, process launches, caching, or benchmarks | `docs/agents/performance.md` |
 | A new or changed CLI flag | `docs/agents/cli-flags.md` |
 | A PR to open or update | `docs/agents/pull-requests.md` |
 | A change to review | `docs/agents/review.md` |
