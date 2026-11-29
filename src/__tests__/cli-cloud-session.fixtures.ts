@@ -24,12 +24,12 @@ export const hostedDevice = {
   },
 };
 
-export function cloudEnv() {
+export function cloudEnv(cloudBaseUrl = 'https://cloud.example') {
   return {
     AGENT_DEVICE_SESSION: sessionName,
     AGENT_DEVICE_STATE_DIR: mkdtempForTestSync('agent-device-cloud-session-'),
-    AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example',
-    AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: 'https://cloud.example',
+    AGENT_DEVICE_CLOUD_BASE_URL: cloudBaseUrl,
+    AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: cloudBaseUrl,
     AGENT_DEVICE_CLOUD_API_KEY: 'cloud-api-test-key',
   };
 }

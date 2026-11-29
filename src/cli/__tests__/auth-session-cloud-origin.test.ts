@@ -283,52 +283,50 @@ test.each([START, POLL, REFRESH])(
   },
 );
 
-test.each(['http://issuer.example', 'https://user:secret@issuer.example'])(
-  'refuses unsafe stored and configured origins before sending credentials (%s)',
-  async (issuer) => {
-    const stateDir = mkdtempForTestSync('agent-device-auth-unsafe-origin-');
-    writeCliSession({
-      stateDir,
-      session: {
-        version: 2,
-        id: 'unsafe-origin',
-        cloudBaseUrl: issuer,
-        refreshCredential: 'refresh-secret',
-        createdAt: '2026-01-01T00:00:00.000Z',
-      },
-    });
-    const requests: string[] = [];
-    for (const env of [{}, { AGENT_DEVICE_CLOUD_BASE_URL: issuer }]) {
-      await assert.rejects(
-        () => refreshWith(stateDir, env, requests),
-        (error) => {
-          const failure = normalizeError(error);
-          return (
-            failure.details?.reason === 'cloud_invalid_origin' &&
-            failure.message ===
-              (env.AGENT_DEVICE_CLOUD_BASE_URL
-                ? 'Invalid AGENT_DEVICE_CLOUD_BASE_URL.'
-                : 'Invalid saved cloud API origin.') &&
-            !JSON.stringify(failure).includes(issuer)
-          );
-        },
-      );
-    }
+test('refuses user information in stored and configured origins before sending credentials', async () => {
+  const issuer = 'https://user:secret@issuer.example';
+  const stateDir = mkdtempForTestSync('agent-device-auth-unsafe-origin-');
+  writeCliSession({
+    stateDir,
+    session: {
+      version: 2,
+      id: 'unsafe-origin',
+      cloudBaseUrl: issuer,
+      refreshCredential: 'refresh-secret',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  });
+  const requests: string[] = [];
+  for (const env of [{}, { AGENT_DEVICE_CLOUD_BASE_URL: issuer }]) {
     await assert.rejects(
-      () =>
-        loginAt(
-          stateDir,
-          async (url) => {
-            requests.push(String(url));
-            return jsonResponse({});
-          },
-          issuer,
-        ),
-      (error) => normalizeError(error).details?.reason === 'cloud_invalid_origin',
+      () => refreshWith(stateDir, env, requests),
+      (error) => {
+        const failure = normalizeError(error);
+        return (
+          failure.details?.reason === 'cloud_invalid_origin' &&
+          failure.message ===
+            (env.AGENT_DEVICE_CLOUD_BASE_URL
+              ? 'Invalid AGENT_DEVICE_CLOUD_BASE_URL.'
+              : 'Invalid saved cloud API origin.') &&
+          !JSON.stringify(failure).includes(issuer)
+        );
+      },
     );
-    assert.deepEqual(requests, []);
-  },
-);
+  }
+  await assert.rejects(
+    () =>
+      loginAt(
+        stateDir,
+        async (url) => {
+          requests.push(String(url));
+          return jsonResponse({});
+        },
+        issuer,
+      ),
+    (error) => normalizeError(error).details?.reason === 'cloud_invalid_origin',
+  );
+  assert.deepEqual(requests, []);
+});
 
 const suppliedCredentials = {
   accessToken: 'fixture-access-token',

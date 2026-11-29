@@ -1,3 +1,4 @@
+import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { DEFAULT_CLOUD_BASE_URL, resolveCliSessionAccess } from '../auth-session.ts';
@@ -21,7 +22,10 @@ export function resolveBoundCloudApiKey(
     env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN ?? DEFAULT_CLOUD_BASE_URL,
     'AGENT_DEVICE_CLOUD_API_KEY_ORIGIN',
   );
-  if (issuer === cloudBaseUrl) return accessToken;
+  if (issuer === cloudBaseUrl) {
+    admitCredentialDestination(cloudBaseUrl, env);
+    return accessToken;
+  }
   if (originMismatch) throw originMismatch();
   throw new AppError('UNAUTHORIZED', 'The cloud API key belongs to another API origin.', {
     reason: CLOUD_CATALOG_REASONS.keyOriginMismatch.reason,
