@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { createTtlMemo } from '@agent-device/kernel/ttl-memo';
 import {
   hostEnvironment,
   isEnvTruthy,
@@ -175,7 +174,7 @@ export function resolveExpectedRunnerCacheMetadata(
  * with its version, and a new version replaces the daemon, so its fingerprint holds for the life of
  * this process. A checkout's sources change under one version, so each reuse reads them again.
  */
-const installedRunnerSourceFingerprints = createTtlMemo<string, string>();
+const installedRunnerSourceFingerprints = new Map<string, string>();
 
 function readRunnerSourceFingerprint(projectRoot: string): string {
   if (isSourceCheckoutProjectRoot(projectRoot)) return computeRunnerSourceFingerprint(projectRoot);
