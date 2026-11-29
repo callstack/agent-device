@@ -50,8 +50,8 @@ test('the Simulator AX source returns raw acquisition facts and discloses unsupp
       ['/tmp/scoped-set'],
     );
     assert.equal(fixture.builds, 1);
-    // Three identity probes and one clang build: the identity read execs one Xcode-owned binary.
-    assert.equal(fixture.runs, 4);
+    // One `xcodebuild` probe, one `sw_vers` probe, and one clang build.
+    assert.equal(fixture.runs, 3);
     assert.equal(result.stage, 'acquired');
     assert.equal(result.acquisition.producer, 'simulator-ax-bridge');
     assert.equal(result.acquisition.intent, 'full');
@@ -110,7 +110,7 @@ test('the Simulator AX source returns raw acquisition facts and discloses unsupp
     });
     assert.equal(outcome.stage, 'failed');
     if (outcome.stage === 'failed') assert.equal(outcome.failure.kind, 'stale-target');
-    assert.equal(fixture.runs, 4);
+    assert.equal(fixture.runs, 3);
   } finally {
     await source.close();
     await rm(root, { recursive: true, force: true });
