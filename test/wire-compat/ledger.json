@@ -64,7 +64,7 @@
     "packages/daemon-client/src/daemon-client-rpc.ts#buildHttpRpcPayload": "sha256:8978ef89d3af866bd94fec52c586a0cbf3217ee9e60952fbc826e8208e5fa158",
     "packages/daemon-client/src/daemon-client-rpc.ts#handleDaemonHttpResponseBody": "sha256:3865f87abef8fc9a7e72c85aa62ffc5074ad79b32628e5f9f1b8e9b009a1a201",
     "packages/daemon-client/src/daemon-client-rpc.ts#parseDaemonHttpResponseBody": "sha256:0cbe39dbd09e321ec00854a1626a7d89b6344e59c6faabe2fe02504268b2d886",
-    "packages/daemon-client/src/daemon-client-rpc.ts#rejectDaemonHttpRpcError": "sha256:0189e2868139a1b0227478f3022ef8e9db413c9afd4de7eedba6be4cc651c9cd",
+    "packages/daemon-client/src/daemon-client-rpc.ts#rejectDaemonHttpRpcError": "sha256:71fa6f755671428fc20c96c023f10afd15cd1e08b598c18aafbd59a23888c178",
     "packages/daemon-client/src/daemon-client-rpc.ts#resolveDaemonHttpResult": "sha256:bb12e15a022c532aa55bb6ce714688d29c25f247f3dac690b68f19f3e357c35b",
     "packages/daemon-client/src/daemon-client-rpc.ts#toDaemonHttpRpcError": "sha256:888246763c48670e7da893054d025744654f8715c3b4906312617a2b5028316b",
     "packages/daemon-client/src/daemon-client-transport.ts#HEALTH_SERVICES": "sha256:3e9d09c1e78adf1d537aa22053e2dee7d35a33d37942721701476a0c06dff52b",
@@ -73,11 +73,11 @@
     "packages/daemon-client/src/daemon-client-transport.ts#RemoteDaemonHealth": "sha256:1ff542dadff6d92233c464b7d09052d809f36186bb60acdb572c48bfc1eb5c1f",
     "packages/daemon-client/src/daemon-client-transport.ts#RemoteDaemonHealthLink": "sha256:96a79a8ff5a078916ee7bffed1d9624d0ba9c0dcbd8e2c55f9abf37fccfef744",
     "packages/daemon-client/src/daemon-client-transport.ts#isHealthService": "sha256:ffd2c774e0efca5e5d2b01f9d37fe9b76aaf5e7569e07d9208fe667473771c10",
-    "packages/daemon-client/src/daemon-client-transport.ts#readDaemonHttpHealth": "sha256:daa6e91f50fe154f1779e53432d8ae85fbb317df1b09ada4234a8e87a8d6288f",
+    "packages/daemon-client/src/daemon-client-transport.ts#readDaemonHttpHealth": "sha256:3f410fd1f1e3c37d4860235e1aa0f951feb88f42d61c2363786c499a4e29ff5f",
     "packages/daemon-client/src/daemon-client-transport.ts#readHealthLink": "sha256:c4f638b4df43f572e105b6f8df578fe90ebf64cb56002e4d029a109bdbc167d1",
     "packages/daemon-client/src/daemon-client-transport.ts#readHealthPayload": "sha256:4e85ffc3e35e02379c393e9312344757e003cf1f0ad9eb8d1f77d90c81c861f1",
     "packages/daemon-client/src/daemon-client-transport.ts#readHealthVersion": "sha256:856bd74aa8b2f205b6b30855755f16391015bffc1b6a323f618b51c26e749bfd",
-    "packages/daemon-client/src/daemon-client-transport.ts#readRemoteDaemonHealth": "sha256:556e0fdae099926fc816964c5141d2630b03ace4ffd6be9034785942b75dfecb",
+    "packages/daemon-client/src/daemon-client-transport.ts#readRemoteDaemonHealth": "sha256:bb280d375da51631f0e0240ff86d1e3c51f417a4c79acb62ae010f2c49c4b6f8",
     "packages/daemon/src/server/downloadable-artifact-http.ts#DownloadableArtifactHttpAuthorizer": "sha256:1b2702a929ca9170db2ca97c08e3ab67e17edb3ee75325a576c4c1b9cdbebb44",
     "packages/daemon/src/server/downloadable-artifact-http.ts#DownloadableArtifactHttpRoute": "sha256:e63c4581ccde668913914149c9092d16ecf8a5cbd7ab33c6eb8617e77fc1015e",
     "packages/daemon/src/server/downloadable-artifact-http.ts#handleArtifactDownload": "sha256:488d9fa81e423fdc5f323a3cf0ecabebc8b0785649667c21122401aaf2b2e745",
@@ -360,8 +360,8 @@
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-transport.ts#readRemoteDaemonHealth",
-      "digest": "sha256:556e0fdae099926fc816964c5141d2630b03ace4ffd6be9034785942b75dfecb",
-      "rationale": "#2198 checks every link a command RPC crosses for protocol skew. #2650 caps a retry health probe at the request's remaining deadline. Health payload parsing and protocol mismatch refusal are unchanged; released peers still receive the same RPCs. #3178 threads the caller's optional AbortSignal through so a canceled call cuts a probe already in flight instead of waiting it out: the signal is client-local, never serialized, and the GET /health request and payload are unchanged. The mismatch refusal now names both versions and the side to upgrade in its message, with a new hint and a client-local upgradeSide detail; the comparison it makes, the /health request, and the refusal's code and existing detail fields are unchanged, and nothing new is serialized. It now flags the proxy link explicitly, carrying only the proxy's service, rather than inferring it from that name, so a proxy reporting an empty service is still named as a proxy; the comparison and the /health request are unchanged. The new optional callback is local to the client. Daemon and proxy protocol checks and the accepted health response are unchanged."
+      "digest": "sha256:bb280d375da51631f0e0240ff86d1e3c51f417a4c79acb62ae010f2c49c4b6f8",
+      "rationale": "#5191 surfaces the optional typed proxy credential refusal before capability and protocol checks. Existing health fields, the protocol comparison and the probe request are unchanged."
     },
     {
       "declaration": "packages/daemon/src/server/http/http-authorization.ts#authorizeAuxiliaryHttpRequest",
@@ -485,8 +485,8 @@
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-transport.ts#readDaemonHttpHealth",
-      "digest": "sha256:daa6e91f50fe154f1779e53432d8ae85fbb317df1b09ada4234a8e87a8d6288f",
-      "rationale": "The health-probe budget includes requester loading and response completion. The caller AbortSignal joins the probe timer only in-process; caller cancellation remains distinct from probe expiry. No signal, timedOut flag, request route, auth header or accepted health payload field changes on the wire, so released daemons and proxies parse and respond as before (ADR 0006). Client-only admission guards the actual health request handoff. The GET path, auth headers, response statuses and health payload accepted from existing peers are unchanged. The client deadline now bounds admission as well as the request. HTTP messages stay the same."
+      "digest": "sha256:3f410fd1f1e3c37d4860235e1aa0f951feb88f42d61c2363786c499a4e29ff5f",
+      "rationale": "#5191 optionally recognizes a typed proxy HTTP 400 for insecure upstream credentials. Health success and all released response shapes still use the same reader, and the GET is unchanged. The timeout evidence probe keeps its prior behavior."
     },
     {
       "declaration": "packages/remote/src/remote-request-diagnostics.ts#RemoteDiagnosticsEndpoint",
@@ -740,8 +740,8 @@
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-rpc.ts#rejectDaemonHttpRpcError",
-      "digest": "sha256:0189e2868139a1b0227478f3022ef8e9db413c9afd4de7eedba6be4cc651c9cd",
-      "rationale": "Admission controls client-side artifact and diagnostics requests after an error. The remote error projection consumes the same fields and does not require a new field from the peer. Hosted callers can suppress remote diagnostic localization through a client-local option. Accepted response framing and all transmitted RPC fields are unchanged. The client admits the diagnostics GET at send time, then receives and writes its body after release. The HTTP request and error framing are unchanged. Failed batch receipts use the same response fields and artifact IDs. The client admits only the receipt GET handoff and preserves the daemon error envelope."
+      "digest": "sha256:71fa6f755671428fc20c96c023f10afd15cd1e08b598c18aafbd59a23888c178",
+      "rationale": "#5191 recognizes an INVALID_ARGS reply with the optional insecure_credential_transport reason and reports it before localization. The RPC error envelope and all existing error handling for peers without that reason are unchanged."
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#DaemonArtifactEndpoint",
