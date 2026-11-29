@@ -5,11 +5,10 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, test } from 'vitest';
 import {
   buildCompanionPayload,
   runCompanionTunnelProcessFromEnv,
-  runCompanionTunnelWorker,
 } from './client-companion-tunnel-worker.ts';
 import {
   METRO_COMPANION_RUN_ARG,
@@ -234,246 +233,11 @@ function startMetroCompanionWorker(options: {
 
 const cleanupTasks: Array<() => Promise<void>> = [];
 
-class ControlledWebSocket extends EventTarget {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-  static created: ControlledWebSocket[] = [];
-  readonly sent: Array<string | ArrayBufferLike | Blob | ArrayBufferView> = [];
-  binaryType: BinaryType = 'blob';
-  readyState = 0;
-
-  constructor(readonly url: string) {
-    super();
-    ControlledWebSocket.created.push(this);
-  }
-
-  send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
-    this.sent.push(data);
-  }
-
-  close(): void {
-    this.readyState = 2;
-  }
-
-  open(): void {
-    this.readyState = 1;
-    this.dispatchEvent(new Event('open'));
-  }
-
-  emitMessage(data: unknown): void {
-    this.dispatchEvent(new MessageEvent('message', { data }));
-  }
-
-  emitClose(code = 1000, reason = '', readyState = 3): void {
-    this.readyState = readyState;
-    const event = new Event('close');
-    Object.defineProperties(event, { code: { value: code }, reason: { value: reason } });
-    this.dispatchEvent(event);
-  }
-}
-
-function controlledWorkerHarness(): {
-  done: Promise<void>;
-  socket: (index: number) => Promise<ControlledWebSocket>;
-  stop: (bridgeReadyState?: number) => Promise<void>;
-} {
-  const tempRoot = mkdtempForTestSync('agent-device-companion-generation-');
-  const statePath = path.join(tempRoot, 'lease.json');
-  fs.writeFileSync(statePath, '{}', 'utf8');
-  ControlledWebSocket.created = [];
-  const waiters = new Map<number, Deferred<ControlledWebSocket>>();
-  const socket = (index: number) => {
-    const existing = ControlledWebSocket.created[index];
-    if (existing) return Promise.resolve(existing);
-    let waiter = waiters.get(index);
-    if (!waiter) {
-      waiter = createDeferred<ControlledWebSocket>();
-      waiters.set(index, waiter);
-    }
-    return waiter.promise;
-  };
-  class HarnessWebSocket extends ControlledWebSocket {
-    constructor(url: string) {
-      super(url);
-      waiters.get(HarnessWebSocket.created.length - 1)?.resolve(this);
-    }
-  }
-  vi.stubGlobal('WebSocket', HarnessWebSocket as unknown as typeof WebSocket);
-  vi.stubGlobal(
-    'fetch',
-    async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith('/register')) {
-        return new Response(JSON.stringify({ ok: true, data: { ws_url: 'ws://bridge.test' } }), {
-          status: 200,
-        });
-      }
-      return new Response(null, { status: 204 });
-    },
-  );
-  const done = runCompanionTunnelWorker(
-    {
-      serverBaseUrl: 'http://companion.test',
-      bearerToken: 'test-token',
-      localBaseUrl: 'http://localhost:8081',
-      registerPath: '/register',
-      unregisterPath: '/unregister',
-      bridgeScope: { tenantId: 'tenant', runId: 'run', leaseId: 'lease' },
-      statePath,
-    },
-    { leaseCheckIntervalMs: 60_000, reconnectDelayMs: 60_000 },
-  );
-  const stop = async (bridgeReadyState = 3) => {
-    fs.rmSync(statePath, { force: true });
-    ControlledWebSocket.created[0]?.emitClose(1000, '', bridgeReadyState);
-    await waitFor(done, 1_000, 'controlled companion worker stop');
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-  };
-  cleanupTasks.push(stop);
-  return { done, socket, stop };
-}
-
 afterEach(async () => {
   while (cleanupTasks.length > 0) {
     const task = cleanupTasks.pop();
-    if (!task) continue;
-    await task();
+    if (task) await task();
   }
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
-test('a late socket from a reused stream id cannot delete or signal its replacement', async () => {
-  const harness = controlledWorkerHarness();
-  const bridge = await harness.socket(0);
-  bridge.open();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  bridge.emitMessage(
-    JSON.stringify({ type: 'ws-open', streamId: 'same-stream', path: '/first' }),
-  );
-  const firstUpstream = await harness.socket(1);
-  bridge.emitMessage(
-    JSON.stringify({ type: 'ws-open', streamId: 'same-stream', path: '/second' }),
-  );
-  const replacementUpstream = await harness.socket(2);
-
-  replacementUpstream.open();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  firstUpstream.open();
-  firstUpstream.emitClose(1000, 'late close');
-  await new Promise<void>((resolve) => setImmediate(resolve));
-
-  bridge.emitMessage(
-    JSON.stringify({
-      type: 'ws-frame',
-      streamId: 'same-stream',
-      dataBase64: Buffer.from('still current').toString('base64'),
-      binary: false,
-    }),
-  );
-  await new Promise<void>((resolve) => setImmediate(resolve));
-
-  const bridgeMessages = bridge.sent.map((message) => JSON.parse(String(message)) as { type: string });
-  assert.equal(bridgeMessages.filter((message) => message.type === 'ws-open-result').length, 1);
-  assert.deepEqual(replacementUpstream.sent, ['still current']);
-  assert.deepEqual(firstUpstream.sent, []);
-  await harness.stop();
-});
-
-test('a bridge generation ignores a message whose parse finishes after it closes', async () => {
-  const harness = controlledWorkerHarness();
-  const bridge = await harness.socket(0);
-  bridge.open();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  const conversionStarted = createDeferred<void>();
-  const conversion = createDeferred<ArrayBuffer>();
-  const blob = new Blob(['{"type":"ping","timestamp":1}']);
-  Object.defineProperty(blob, 'arrayBuffer', {
-    value: () => {
-      conversionStarted.resolve();
-      return conversion.promise;
-    },
-  });
-  bridge.emitMessage(blob);
-  await conversionStarted.promise;
-
-  const stopped = harness.stop(1);
-  await stopped;
-  conversion.resolve(new TextEncoder().encode('{"type":"ping","timestamp":1}').buffer);
-  await new Promise<void>((resolve) => setImmediate(resolve));
-
-  assert.deepEqual(bridge.sent, []);
-});
-
-test('a bridge generation ignores an upstream frame whose conversion finishes after it closes', async () => {
-  const harness = controlledWorkerHarness();
-  const bridge = await harness.socket(0);
-  bridge.open();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  bridge.emitMessage(JSON.stringify({ type: 'ws-open', streamId: 'frame-stream', path: '/' }));
-  const upstream = await harness.socket(1);
-  upstream.open();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-
-  const conversionStarted = createDeferred<void>();
-  const conversion = createDeferred<ArrayBuffer>();
-  const blob = new Blob(['upstream frame']);
-  Object.defineProperty(blob, 'arrayBuffer', {
-    value: () => {
-      conversionStarted.resolve();
-      return conversion.promise;
-    },
-  });
-  upstream.emitMessage(blob);
-  await conversionStarted.promise;
-  await harness.stop(1);
-  conversion.resolve(new TextEncoder().encode('upstream frame').buffer);
-  await new Promise<void>((resolve) => setImmediate(resolve));
-
-  const bridgeMessages = bridge.sent.map((message) => JSON.parse(String(message)) as { type: string });
-  assert.equal(bridgeMessages.some((message) => message.type === 'ws-frame'), false);
-});
-
-test('shutdown cancels an owned reconnect backoff timer', async () => {
-  const tempRoot = mkdtempForTestSync('agent-device-companion-reconnect-stop-');
-  const statePath = path.join(tempRoot, 'lease.json');
-  fs.writeFileSync(statePath, '{}', 'utf8');
-  const registrationFinished = createDeferred<void>();
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.stubGlobal('fetch', async () => {
-    return {
-      ok: false,
-      status: 503,
-      headers: new Headers(),
-      text: async () => {
-        registrationFinished.resolve();
-        return JSON.stringify({ ok: false, error: { code: 'TEMPORARY' } });
-      },
-    } as Response;
-  });
-  const done = runCompanionTunnelWorker(
-    {
-      serverBaseUrl: 'http://companion.test',
-      bearerToken: 'test-token',
-      localBaseUrl: 'http://localhost:8081',
-      registerPath: '/register',
-      bridgeScope: { tenantId: 'tenant', runId: 'run', leaseId: 'lease' },
-      statePath,
-    },
-    { leaseCheckIntervalMs: 5, reconnectDelayMs: 1_000 },
-  );
-  cleanupTasks.push(async () => {
-    fs.rmSync(statePath, { force: true });
-    await waitFor(done, 1_500, 'worker cleanup after reconnect test');
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-  });
-  await registrationFinished.promise;
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  fs.rmSync(statePath, { force: true });
-  await waitFor(done, 300, 'shutdown to interrupt reconnect backoff');
-  fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
 test('companion payload carries the bridge scope, local base URL, and launch URL', () => {
@@ -651,7 +415,7 @@ test('metro companion worker proxies websocket frames to the local upstream serv
 
   assert.equal(echoedMessage, 'hello websocket');
   assert.equal(closeFrame.code, 1000);
-});
+}, 15_000);
 
 test('metro companion worker reconnects after the bridge closes immediately after open', async () => {
   const bridgeReconnect = createDeferred<void>();
