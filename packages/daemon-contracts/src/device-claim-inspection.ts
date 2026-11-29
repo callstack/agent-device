@@ -46,11 +46,10 @@ export function inspectDeviceClaims(
   selectors: DeviceClaimSelectors,
   env: EnvMap,
 ): InspectedDeviceClaim[] {
-  const listed = readMatchingClaimFiles(selectors, env);
-  if ('claims' in listed) return listed.claims;
+  const entries = readDeviceClaimEntries(selectors, env);
   return classifyInspectedClaims(
-    listed.parsed,
-    readHostProcessIdentityObservations(claimOwnerPids(listed.parsed)),
+    entries,
+    readHostProcessIdentityObservations(claimOwnerPids(entries)),
   );
 }
 
@@ -59,27 +58,25 @@ export async function inspectDeviceClaimsAsync(
   selectors: DeviceClaimSelectors,
   env: EnvMap,
 ): Promise<InspectedDeviceClaim[]> {
-  const listed = readMatchingClaimFiles(selectors, env);
-  if ('claims' in listed) return listed.claims;
-  return classifyInspectedClaims(
-    listed.parsed,
-    await readHostProcessIdentityObservationsAsync(claimOwnerPids(listed.parsed)),
-  );
+  return await classifyDeviceClaimEntries(readDeviceClaimEntries(selectors, env));
 }
 
-function readMatchingClaimFiles(
+/**
+ * Every matching claim file, decoded and not judged, as {@link readDeviceClaimEntry} reads one. A
+ * claim directory that cannot be listed is one `unknown` entry, so it never reads as empty.
+ */
+export function readDeviceClaimEntries(
   selectors: DeviceClaimSelectors,
   env: EnvMap,
-): { parsed: InspectedDeviceClaim[] } | { claims: InspectedDeviceClaim[] } {
+): InspectedDeviceClaim[] {
   const root = resolveDeviceClaimRoot(env);
-  const listed = readClaimEntries(root);
-  if ('claims' in listed) return listed;
-  const parsed = listed.entries
+  const listed = readClaimDirectory(root);
+  if ('claims' in listed) return listed.claims;
+  return listed.entries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
     .map((entry) => readDeviceClaimEntry(path.join(root, entry.name)))
     .filter((entry): entry is InspectedDeviceClaim => entry !== null)
     .filter((entry) => matchesClaimSelectors(entry.claim, selectors));
-  return { parsed };
 }
 
 function claimOwnerPids(entries: readonly InspectedDeviceClaim[]): number[] {
@@ -89,15 +86,16 @@ function claimOwnerPids(entries: readonly InspectedDeviceClaim[]): number[] {
 function classifyInspectedClaims(
   entries: readonly InspectedDeviceClaim[],
   observations: OwnerObservations,
+  ownerDecides: (claim: DeviceClaim) => boolean = () => true,
 ): InspectedDeviceClaim[] {
   return entries.map((entry) =>
-    entry.claim
+    entry.claim && ownerDecides(entry.claim)
       ? classifyInspectedClaim(entry, observations.get(entry.claim.ownerPid) ?? null)
       : entry,
   );
 }
 
-function readClaimEntries(
+function readClaimDirectory(
   root: string,
 ): { entries: fs.Dirent[] } | { claims: InspectedDeviceClaim[] } {
   try {
@@ -150,9 +148,23 @@ export async function inspectDeviceClaimFile(
 export async function classifyDeviceClaimEntry(
   entry: InspectedDeviceClaim | null,
 ): Promise<InspectedDeviceClaim | null> {
-  if (!entry?.claim) return entry;
-  const observations = await readHostProcessIdentityObservationsAsync([entry.claim.ownerPid]);
-  return classifyInspectedClaim(entry, observations.get(entry.claim.ownerPid) ?? null);
+  if (!entry) return null;
+  return (await classifyDeviceClaimEntries([entry]))[0]!;
+}
+
+/**
+ * Judges, from one process-table snapshot and in the given order, the owners of the entries whose
+ * claim `ownerDecides` selects. Every other entry returns as read, and selecting none asks the host
+ * nothing.
+ */
+export async function classifyDeviceClaimEntries(
+  entries: readonly InspectedDeviceClaim[],
+  ownerDecides: (claim: DeviceClaim) => boolean = () => true,
+): Promise<InspectedDeviceClaim[]> {
+  const pids = claimOwnerPids(entries.filter((entry) => entry.claim && ownerDecides(entry.claim)));
+  if (pids.length === 0) return [...entries];
+  const observations = await readHostProcessIdentityObservationsAsync(pids);
+  return classifyInspectedClaims(entries, observations, ownerDecides);
 }
 
 /**
