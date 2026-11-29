@@ -76,26 +76,28 @@ test('the local signature agrees with the uncached walk over the launch entry', 
   assert.equal(await ownCheckoutCodeSignature(), computeDaemonCodeSignature(entryPath, spec.root));
 });
 
-test('a source client fingerprints the source entry through the stat-validated cache', async () => {
-  // A built checkout runs Vitest without `--experimental-strip-types`, so
-  // every other test in this file routes the DIST branch. This is the branch
-  // the cache exists for; stub the mode marker to reach it.
+// CI never builds `dist/`, so a built-entry case would only ever skip there. The cache is
+// entry-agnostic; this covers it through the source entry, which every checkout has.
+test('a checkout client fingerprints its launch entry through the stat-validated cache', async () => {
   const execArgv = process.execArgv;
   process.execArgv = [...execArgv, '--experimental-strip-types'];
   resetAllProcessMemosForTests();
   try {
     const spec = resolveDaemonLaunchSpec();
     assert.equal(spec.useSrc, true);
+    const entryTree = path.join(spec.root, 'src');
     const expected = computeDaemonCodeSignature(spec.srcPath, spec.root);
     assert.equal(await ownCheckoutCodeSignature(), expected);
 
+    // The walk reads every module of the graph, so a repeated question must answer from
+    // `statSync` alone.
     const readSpy = vi.spyOn(fs, 'readFileSync');
     assert.equal(await ownCheckoutCodeSignature(), expected);
-    const sourceReads = readSpy.mock.calls
+    const entryTreeReads = readSpy.mock.calls
       .map(([target]) => target)
       .filter((target): target is string => typeof target === 'string')
-      .filter((target) => target.startsWith(path.join(spec.root, 'src')));
-    assert.deepEqual(sourceReads, []);
+      .filter((target) => target.startsWith(entryTree));
+    assert.deepEqual(entryTreeReads, []);
   } finally {
     process.execArgv = execArgv;
     resetAllProcessMemosForTests();

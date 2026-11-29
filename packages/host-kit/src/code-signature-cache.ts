@@ -33,13 +33,13 @@ type CacheDocument = {
 };
 
 /**
- * The daemon code signature for a SOURCE checkout, where the import graph is
- * ~1,500 separate modules rather than a bundle — the daemon's own tree plus
- * every workspace package it reaches by specifier. The client fingerprints
- * that graph on every CLI invocation (`isReusableDaemonInfo`), and
- * rediscovering its edges means reading all of them: tens of milliseconds of a
- * ~245ms invocation, for a graph that is identical on every invocation but the
- * first one after an edit.
+ * The daemon code signature for a checkout. Its source graph is ~1,500
+ * separate modules — the daemon's own tree plus every workspace package it
+ * reaches by specifier — and its built entry is a bundle of ~130 chunks. The
+ * client fingerprints the graph it would launch on every request
+ * (`resolveLocalDaemonCodeIdentity`), and rediscovering its edges means reading all of
+ * them: tens of milliseconds for the source and ~12 ms for the bundle, for a
+ * graph that is identical on every request but the first one after an edit.
  *
  * So the walk is cached and revalidated by `statSync` alone, which is exactly
  * as strong as the walk it replaces because a document records the walk's
