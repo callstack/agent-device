@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { expect, test, vi } from 'vitest';
+import * as hostKitFile from '@agent-device/host-kit/file';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { loginWithDeviceAuth, resolveRemoteAuth, writeCliSession } from '../auth-session.ts';
 import { CLI_SESSION_FORMAT_VERSION } from '../cli-session-format.ts';
@@ -47,22 +48,28 @@ test('cloud login refuses plaintext outside loopback before its first request', 
   });
 });
 
-test('cloud refresh refuses a non-loopback plaintext issuer before exchange', async () => {
+test('cloud refresh refuses a non-loopback plaintext issuer before locking or exchange', async () => {
   const fetch = vi.fn();
-  await expect(
-    resolveRemoteAuth({
-      command: 'snapshot',
-      flags,
-      stateDir: storeSession('http://issuer.example.test'),
-      allowInteractiveLogin: false,
-      env: {},
-      io: { fetch },
-    }),
-  ).rejects.toMatchObject({
-    code: 'INVALID_ARGS',
-    details: { reason: 'insecure_credential_transport', origin: 'http://issuer.example.test' },
-  });
-  expect(fetch).not.toHaveBeenCalled();
+  const acquire = vi.spyOn(hostKitFile, 'acquireProcessLock');
+  try {
+    await expect(
+      resolveRemoteAuth({
+        command: 'snapshot',
+        flags,
+        stateDir: storeSession('http://issuer.example.test'),
+        allowInteractiveLogin: false,
+        env: {},
+        io: { fetch },
+      }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { reason: 'insecure_credential_transport', origin: 'http://issuer.example.test' },
+    });
+    expect(acquire).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    acquire.mockRestore();
+  }
 });
 
 test.each([

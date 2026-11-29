@@ -496,7 +496,7 @@ export async function resolveCliSessionAccess(options: {
   // lock and writes nothing. The credential is read again once the lock is held.
   const stored = readExchangeableCliSession(stateDir);
   if (!stored || isExpired(stored.expiresAt, io?.now)) return null;
-  await assertStoredSessionOrigin(stored, env);
+  await assertStoredSessionDestination(stored, env);
   // A refresh read is not a change the cloud will not repeat: a wait that times out fails with its
   // typed reason, and the next command asks again.
   const catalogCredentials = options.catalog ? new Set<string>() : undefined;
@@ -505,10 +505,7 @@ export async function resolveCliSessionAccess(options: {
     async () => {
       const session = readExchangeableCliSession(stateDir);
       if (!session || isExpired(session.expiresAt, io?.now)) return null;
-      await assertStoredSessionOrigin(session, env);
-      const { admitCredentialDestination } =
-        await import('@agent-device/host-kit/credential-admission');
-      admitCredentialDestination(session.cloudBaseUrl, env);
+      await assertStoredSessionDestination(session, env);
       return await exchangeCliSessionAccess({ stateDir, session, flags, io, catalogCredentials });
     },
     { io },
@@ -529,10 +526,18 @@ export async function resolveCliSessionAccess(options: {
  * The stored credential goes only to the cloud that issued it. An override that names another
  * origin would send it to that origin, so the command stops before any request.
  */
-async function assertStoredSessionOrigin(session: CliSessionRecord, env: EnvMap): Promise<void> {
+async function assertStoredSessionDestination(
+  session: CliSessionRecord,
+  env: EnvMap,
+): Promise<void> {
   const requestedOrigin = new URL(await resolveCloudBaseUrl(env, session.cloudBaseUrl)).origin;
   const storedOrigin = new URL(await resolveCloudBaseUrl({}, session.cloudBaseUrl)).origin;
-  if (requestedOrigin === storedOrigin) return;
+  if (requestedOrigin === storedOrigin) {
+    const { admitCredentialDestination } =
+      await import('@agent-device/host-kit/credential-admission');
+    admitCredentialDestination(session.cloudBaseUrl, env);
+    return;
+  }
   throw new AppError(
     'UNAUTHORIZED',
     'The stored CLI session belongs to another cloud API origin.',

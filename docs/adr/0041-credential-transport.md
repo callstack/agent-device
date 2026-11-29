@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-28). Enforcement shipped in 0.22 (#5182).
+Accepted (2026-11-28). Enforced from 0.22.
 ADR 0006 continues to govern checked RPC.
 
 ## Rules at a glance

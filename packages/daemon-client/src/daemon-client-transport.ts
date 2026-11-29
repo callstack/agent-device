@@ -6,7 +6,6 @@ import { AppError, createRequestCanceledError } from '@agent-device/kernel/error
 import { loadNodeHttpRequester, readNodeHttpResponseBody } from '@agent-device/host-kit/transport';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
-  readDaemonCapabilities,
   type DaemonPaths,
   type DaemonTransportPreference,
 } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -25,7 +24,6 @@ import {
   DAEMON_INSTANCE_REASONS,
   DAEMON_HTTP_UPSTREAM_INSTANCE_HEADER,
   DAEMON_RPC_PROTOCOL_VERSION,
-  type DaemonHealthPayload,
 } from '@agent-device/contracts/daemon-http';
 import { DAEMON_TRANSPORT_REASONS } from './daemon-client-transport-reasons.ts';
 import {
@@ -34,6 +32,13 @@ import {
   incompatibleRemoteProtocolError,
   refuseOversizedDaemonRequest,
 } from './daemon-client-rpc.ts';
+import {
+  readHealthLink,
+  readHealthPayload,
+  type DaemonHttpHealth,
+  type RemoteDaemonHealth,
+  type RemoteDaemonHealthLink,
+} from './daemon-client-health-payload.ts';
 import { handleRequestTimeout } from './daemon-client-timeout.ts';
 import { isRemoteDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -159,25 +164,7 @@ function daemonEndpointUnavailableError(transport: ResolvedDaemonTransport): App
   );
 }
 
-export type RemoteDaemonHealth = {
-  reachable: boolean;
-  statusCode?: number;
-  service?: string;
-  version?: string;
-  rpcProtocolVersion?: number;
-  instanceId?: string;
-  hostArch?: string;
-  capabilities?: DaemonInfo['capabilities'];
-  /** The daemon behind a proxy, as the proxy's health reported it. */
-  upstream?: RemoteDaemonHealthLink;
-  /** The probe ran out of its time budget before an answer, rather than failing outright. */
-  timedOut?: true;
-};
-
-type RemoteDaemonHealthLink = Pick<
-  RemoteDaemonHealth,
-  'service' | 'version' | 'rpcProtocolVersion' | 'instanceId' | 'hostArch' | 'capabilities'
->;
+export type { RemoteDaemonHealth } from './daemon-client-health-payload.ts';
 
 export async function probeDaemonReachability(
   info: DaemonInfo,
@@ -239,6 +226,7 @@ export async function readRemoteDaemonHealth(
   dispatch?: DaemonDispatch,
 ): Promise<RemoteDaemonHealth> {
   const health = await readDaemonHttpHealth(info, probeTimeoutMs, callerSignal, dispatch);
+  if (health.credentialRefusal) throw health.credentialRefusal;
   if (!info.baseUrl || !health.reachable) return health;
   // Check each link's protocol before sending RPC.
   const incompatible = [health, health.upstream].find(
@@ -271,7 +259,7 @@ async function readDaemonHttpHealth(
   probeTimeoutMs?: number,
   callerSignal?: AbortSignal,
   dispatch?: DaemonDispatch,
-): Promise<RemoteDaemonHealth> {
+): Promise<DaemonHttpHealth> {
   const endpoint = daemonHealthEndpoint(info);
   if (!endpoint) return { reachable: false };
   const url = new URL(endpoint);
@@ -321,7 +309,11 @@ async function readDaemonHttpHealth(
             resolve(
               healthProbeExpired(timeoutSignal, deadline)
                 ? { reachable: false, timedOut: true }
-                : { reachable: statusCode < 500, statusCode, ...readHealthPayload(body) },
+                : {
+                    reachable: statusCode < 500,
+                    statusCode,
+                    ...readHealthPayload(body, info.baseUrl ? statusCode : undefined),
+                  },
             );
           });
           res.on('error', () => resolve(unreachable()));
@@ -348,57 +340,6 @@ function unreachableDaemonHealth(timeoutSignal: AbortSignal, deadline: number): 
 
 function healthProbeExpired(signal: AbortSignal, deadline: number): boolean {
   return signal.aborted || performance.now() >= deadline;
-}
-
-function readHealthPayload(body: string): Omit<RemoteDaemonHealth, 'reachable' | 'statusCode'> {
-  try {
-    const parsed = JSON.parse(body) as { upstream?: unknown };
-    const upstream =
-      parsed.upstream && typeof parsed.upstream === 'object'
-        ? readHealthLink(parsed.upstream as Record<string, unknown>)
-        : undefined;
-    return {
-      ...readHealthLink(parsed as Record<string, unknown>),
-      ...(upstream ? { upstream } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function readHealthLink(parsed: Record<string, unknown>): RemoteDaemonHealthLink {
-  return {
-    service: isHealthService(parsed.service) ? parsed.service : undefined,
-    version: readHealthVersion(parsed.version),
-    rpcProtocolVersion:
-      typeof parsed.rpcProtocolVersion === 'number' ? parsed.rpcProtocolVersion : undefined,
-    ...(typeof parsed.instanceId === 'string' ? { instanceId: parsed.instanceId } : {}),
-    ...(typeof parsed.hostArch === 'string' ? { hostArch: parsed.hostArch } : {}),
-    ...(parsed.capabilities === undefined
-      ? {}
-      : { capabilities: readDaemonCapabilities(parsed.capabilities) }),
-  };
-}
-
-// The remote picks what /health says and agents read the refusal built from it, so only a service
-// the contract names and a version-shaped string are kept; anything else reads as absent.
-const HEALTH_SERVICES: Readonly<Record<DaemonHealthPayload['service'], true>> = {
-  'agent-device-daemon': true,
-  'agent-device-proxy': true,
-};
-const HEALTH_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-const HEALTH_VERSION_MAX_LENGTH = 64;
-
-function isHealthService(value: unknown): value is DaemonHealthPayload['service'] {
-  return typeof value === 'string' && Object.hasOwn(HEALTH_SERVICES, value);
-}
-
-function readHealthVersion(value: unknown): string | undefined {
-  return typeof value === 'string' &&
-    value.length <= HEALTH_VERSION_MAX_LENGTH &&
-    HEALTH_VERSION.test(value)
-    ? value
-    : undefined;
 }
 
 export async function sendRequest(

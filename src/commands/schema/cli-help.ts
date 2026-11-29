@@ -521,7 +521,8 @@ Device cloud interfaces:
   MCP exposes operational tools such as open, snapshot, click, close, and artifacts. It does not expose connect/disconnect. For direct-provider sessions, run CLI connect first in the same state dir. Use the CLI for sessions started by connect cloud.
 
 Cloud session security and recovery:
-  Cloud API and device endpoints require TLS. Loopback endpoints may use plaintext for local testing.
+  Cloud API URLs require HTTPS or loopback HTTP by default. Set AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 in the CLI environment to allow a plain HTTP cloud API URL on a protected route.
+  Device endpoints require TLS or loopback for local testing.
   Authenticate to the hosted API with agent-device auth login or AGENT_DEVICE_CLOUD_API_KEY.
   After a connect timeout, use the original hosted account or API key. Retry with the same session and allocation options, or run disconnect to check and end the pending session.
   If the connection record is malformed, unreadable, or unsafe, check the original account with the hosted broker and end any active session before repairing local state.
