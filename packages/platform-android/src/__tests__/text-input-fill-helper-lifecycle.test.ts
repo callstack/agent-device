@@ -7,7 +7,11 @@ import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-s
 import { fillAndroid } from '../text-input.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
 import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
-import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
+import {
+  holdAndroidSnapshotHelperSessionForOperation,
+  resetAndroidSnapshotHelperSessions,
+} from '../snapshot-helper-session-lifecycle.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
 import type { AndroidHelperSessionScope } from '../snapshot-helper-types.ts';
 import {
   createPersistentSnapshotHelperProvider,
@@ -33,6 +37,7 @@ function createFillWorld(
     providerText?: boolean;
     helperInputFails?: boolean;
     shellTextError?: Error;
+    beforeShellText?: () => Promise<void>;
   } = {},
 ): FillWorld {
   let fieldText = 'old';
@@ -70,6 +75,7 @@ function createFillWorld(
       if (args.join(' ') === 'shell input keyevent KEYCODE_DEL') fieldText = '';
       if (args[0] === 'shell' && args[1] === 'input' && args[2] === 'text') {
         world.calls.push(args);
+        await options.beforeShellText?.();
         if (options.shellTextError) throw options.shellTextError;
         fieldText = args[3] ?? '';
       }
@@ -191,6 +197,66 @@ test('an app-less fill leaves running a helper another owner started', async () 
   assert.equal(helperStops(world), 0);
   assert.equal(world.processes[0]?.exitCode, null);
   assert.deepEqual(world.helperInputs, []);
+});
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test('overlapping app-less fills on one device share the helper until the last one returns', async () => {
+  // The first fill starts the helper, then waits at its text input for the second fill to start and
+  // reach its own. The second waits there until the first has returned, so it still verifies over
+  // the helper after the first fill left.
+  const firstAtText = deferred();
+  const secondAtText = deferred();
+  const firstReturned = deferred();
+  let textInputs = 0;
+  const world = createFillWorld({
+    beforeShellText: async () => {
+      textInputs += 1;
+      if (textInputs === 1) {
+        firstAtText.resolve();
+        await secondAtText.promise;
+      } else {
+        secondAtText.resolve();
+        await firstReturned.promise;
+      }
+    },
+  });
+  const first = runFill(world).then(() => {
+    const stops = helperStops(world);
+    firstReturned.resolve();
+    return stops;
+  });
+  const second = firstAtText.promise.then(() => runFill(world)).then(() => helperStops(world));
+
+  assert.deepEqual(await Promise.all([first, second]), [0, 1]);
+  assert.equal(world.spawnArgs.length, 1);
+  assert.equal(world.processes[0]?.exitCode, 0);
+  assert.equal(shellTextInputs(world), 2);
+});
+
+test('a fill nested in an operation hold leaves the helper to the outer hold', async () => {
+  const world = createFillWorld();
+  let stopsWhenFillReturned: number | undefined;
+
+  await withAndroidAdbProvider(world.provider, { serial: ANDROID_EMULATOR.id }, async () => {
+    await holdAndroidSnapshotHelperSessionForOperation(
+      getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR),
+      async () => {
+        await fillAndroid(ANDROID_EMULATOR, 10, 10, 'hello');
+        stopsWhenFillReturned = helperStops(world);
+      },
+    );
+  });
+
+  assert.equal(stopsWhenFillReturned, 0);
+  assert.equal(world.spawnArgs.length, 1);
+  assert.equal(helperStops(world), 1);
 });
 
 function fieldXml(text: string): string {

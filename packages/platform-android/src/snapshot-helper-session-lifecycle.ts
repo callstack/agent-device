@@ -118,36 +118,46 @@ const failedSessionsSlot = Symbol('androidSnapshotHelperFailedSessions');
 const failedSessions = (): Map<string, number> =>
   runtimeSlot(failedSessionsSlot, () => new Map<string, number>());
 
-/** Device key → the session generation that was live when an operation hold began. */
+/**
+ * Device key → the operations holding the device and the session generation that was live when the
+ * first of them began. Concurrent and nested operations share one hold.
+ */
+type AndroidSnapshotHelperOperationHold = {
+  holders: number;
+  foundGeneration: AndroidSnapshotHelperSession | undefined;
+};
 const operationHoldsSlot = Symbol('androidSnapshotHelperOperationHolds');
-const operationHolds = (): Map<string, AndroidSnapshotHelperSession | undefined> =>
-  runtimeSlot(
-    operationHoldsSlot,
-    () => new Map<string, AndroidSnapshotHelperSession | undefined>(),
-  );
+const operationHolds = (): Map<string, AndroidSnapshotHelperOperationHold> =>
+  runtimeSlot(operationHoldsSlot, () => new Map<string, AndroidSnapshotHelperOperationHold>());
 
 /**
- * Runs one backend operation as the owner of the session generation its captures start, and stops
- * that generation when the operation returns or throws. Inside the hold, each capture is still a
- * fresh read, but it reuses the held generation instead of releasing it. Piggyback commands see no
- * session, so the operation's input takes the transport it takes without one. A generation that was
- * live when the hold began belongs to another owner and keeps running. A nested hold on the same
- * device runs inside the outer one.
+ * Runs one backend operation as an owner of the session generation its captures start. Inside the
+ * hold, each capture is still a fresh read, but it reuses the held generation instead of releasing
+ * it. Piggyback commands see no session, so the operation's input takes the transport it takes
+ * without one. Operations that overlap on one device, nested or concurrent, share the hold: the last
+ * holder to return or throw stops the generation the holders started. A generation that was live
+ * when the hold began belongs to another owner and keeps running.
  */
 export async function holdAndroidSnapshotHelperSessionForOperation<T>(
   deviceKey: string,
   operation: () => Promise<T>,
 ): Promise<T> {
-  if (operationHolds().has(deviceKey)) return await operation();
-  const foundGeneration = sessions().get(deviceKey);
-  operationHolds().set(deviceKey, foundGeneration);
+  const hold = operationHolds().get(deviceKey) ?? {
+    holders: 0,
+    foundGeneration: sessions().get(deviceKey),
+  };
+  hold.holders += 1;
+  operationHolds().set(deviceKey, hold);
   try {
     return await operation();
   } finally {
-    operationHolds().delete(deviceKey);
-    const current = sessions().get(deviceKey);
-    if (current && current !== foundGeneration) {
-      await stopAndroidSnapshotHelperSession(deviceKey);
+    hold.holders -= 1;
+    if (hold.holders === 0 && operationHolds().get(deviceKey) === hold) {
+      operationHolds().delete(deviceKey);
+      const current = sessions().get(deviceKey);
+      if (current && current !== hold.foundGeneration) {
+        await stopAndroidSnapshotHelperSession(deviceKey);
+      }
     }
   }
 }
