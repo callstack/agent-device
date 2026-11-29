@@ -161,8 +161,9 @@ test('the Simulator AX source refuses a tree that ends at content another proces
   }
 });
 
-// #2751: the check rides on the bridge request, so an acquisition spawns no surface probe. What it
-// still spawns is the target's two `ps` identity reads around the request, which guard pid reuse.
+// #2751: the check rides on the bridge request, so an acquisition spawns no surface probe. For a
+// target whose start time the guest has not reported, it still spawns the two `ps` identity reads
+// around the request, which guard pid reuse.
 test('the Simulator AX source asks the guest for running surface hosts only when told to', async () => {
   const root = await mkdtempForTest('agent-device-snapshot-adapter-surface-');
   const sourceRoot = path.join(root, 'source');
