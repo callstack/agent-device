@@ -157,7 +157,7 @@ full wait: if another waiter gets the device first, the rest keep waiting for wh
 budget, so several agents can queue on one device.
 
 `--wait` waits only for another session. A device claimed by another workspace's
-daemon is never waited for; `open` fails at once and names the command that releases it.
+daemon is never waited for; `open` fails at once and names the recovery command.
 Device-mutating commands like `install` and `reinstall` don't wait either: while a
 session other than yours holds the device, they fail at once with `DEVICE_IN_USE`.
 Copying the owner's `--session` address doesn't change that — the claim must also
@@ -167,8 +167,8 @@ isn't, `agent-device device status` shows what holds the device.
 
 ## Release a device another session or workspace holds
 
-Each daemon claims the devices its sessions use. A claim whose owner is live, or can't be proven
-gone, blocks `open` from another workspace, and blocks device-mutating commands like `install`
+Each daemon claims the devices its sessions use. A claim whose owner isn't reclaimable (defined
+below) blocks `open` from another workspace, and blocks device-mutating commands like `install`
 from any other owner — another session, or the same session name from another workspace.
 List the claims on this host without starting a daemon:
 
@@ -187,27 +187,28 @@ with `--platform` plus `--udid` (Apple) or `--serial` (Android).
 `--json` reports each claimed device once as `acquirable`, an inspection of whether a new session can
 take it now. It cannot see a reboot and runs no recovery, so `open` may decide differently.
 `blockedBy` names why not, and `owner` identifies the claim's owner when its record decodes: the
-holder that blocks the device or, on an acquirable device, the reclaimable dead owner `open` would
-settle. A daemon's own abandoned claim is reported as blocked by that live owner, but `open` through
-that same daemon may still take it. A stale claim whose owner is provably gone and retains no resource
-does not block by itself. `hiddenStaleClaims` counts the claim records this view hides and is not an
+holder that blocks the device or, on an acquirable device, the reclaimable owner `open` would settle.
+A reclaimable owner's process exited, or a newer daemon replaced it, and a replaced owner may still
+be running. A daemon's own abandoned claim is reported as blocked by that live owner, but `open`
+through that same daemon may still take it. A reclaimable owner that retains no resource does not
+block by itself. `hiddenStaleClaims` counts the claim records this view hides and is not an
 availability signal, so read `acquirable`: a hidden owner whose PID was reused or whose state
 directory is gone, and pending resource cleanup, each still block the device.
 
 To free a device:
 
-- If the owner is still running, close its session from its own workspace, or stop its daemon with
-  `agent-device daemon stop --state-dir <owner state dir>`.
-- If the owner provably can't release the claim, because its process exited or a newer daemon
-  replaced it, run `agent-device device release --stale`. It settles the durable resources that
-  owner left behind, then clears the claim; if those resources don't settle, the claim stays. Live,
-  uncertain, PID-reused, corrupt, and deleted-state-directory claims are refused with the reason;
-  `device release` never forces them.
+- If the owner is still running and not reclaimable, close its session from its own workspace, or
+  stop its daemon with `agent-device daemon stop --state-dir <owner state dir>`.
+- If the owner is reclaimable (its process exited, or a newer daemon replaced it, even if the
+  replaced daemon still runs), run `agent-device device release --stale`. It settles the durable
+  resources that owner left behind, then clears the claim; if those resources don't settle, the
+  claim stays. Every other claim, such as a live, uncertain, PID-reused, corrupt, or
+  deleted-state-directory one, is refused with the reason; `device release` never forces it.
 - `open` replaces such a claim itself once that owner's durable resources are settled.
 - If the device rebooted after a live owner's claim was taken, the reboot already ended that owner's
   app, runner, and accessibility session. `open` settles the owner's durable resources, takes the
   claim, and reports the release in `warnings`. `device release --stale` never checks for a
-  reboot, so it keeps refusing a claim whose owner is live.
+  reboot, so it keeps refusing a claim whose owner isn't reclaimable.
 
 ## Hold a device while an external command runs
 
