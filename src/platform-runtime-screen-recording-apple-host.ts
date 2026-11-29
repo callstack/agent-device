@@ -1,4 +1,8 @@
-import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
+import type {
+  ApplePhysicalDeviceRecorder,
+  ScreenRecordingRuntimeHost,
+} from '@agent-device/contracts/screen-recording-runtime-host';
+import { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
@@ -17,15 +21,21 @@ export function createAppleScreenRecordingHost(
         await import('./platform-runtime-screen-recording-apple-simulator-host.ts');
       return await startAppleSimulatorRecording(device, outputPath, signal);
     },
+    physicalDeviceRecorder: async (device) => await applePhysicalDeviceRecorder(host, device),
+    startUsbCapture: async (device, outputPath, signal) => {
+      const { startAppleUsbCaptureRecording } =
+        await import('./platform-runtime-screen-recording-apple-usb-capture-host.ts');
+      return await startAppleUsbCaptureRecording(host, device, outputPath, signal);
+    },
     inspectProcess: async (marker) => {
-      const { inspectAppleSimulatorRecordingProcess } =
-        await import('./platform-runtime-screen-recording-apple-simulator-host.ts');
-      return inspectAppleSimulatorRecordingProcess(marker);
+      const { inspectAppleHostRecorderProcess } =
+        await import('./platform-runtime-screen-recording-apple-host-recorder.ts');
+      return inspectAppleHostRecorderProcess(marker);
     },
     terminateProcess: async (marker) => {
-      const { terminateAppleSimulatorRecordingProcess } =
-        await import('./platform-runtime-screen-recording-apple-simulator-host.ts');
-      return await terminateAppleSimulatorRecordingProcess(marker);
+      const { terminateAppleHostRecorderProcess } =
+        await import('./platform-runtime-screen-recording-apple-host-recorder.ts');
+      return await terminateAppleHostRecorderProcess(marker);
     },
     inspectRunner: async (device, runnerSessionId, runnerAuthority) => {
       const { inspectAppleRunnerOwnership } =
@@ -69,4 +79,41 @@ async function appleScreenRecordingAvailability(device: DeviceInfo) {
         available: false,
         hint: 'This scoped Apple runner provider does not expose durable recording authority.',
       } as const);
+}
+
+const PHYSICAL_DEVICE_RECORDER_ENV = 'AGENT_DEVICE_IOS_DEVICE_RECORDER';
+
+/**
+ * The operator chooses USB screen capture per daemon. It records only through this host's own USB
+ * ports, so a scoped provider's device keeps its runner recorder.
+ */
+async function applePhysicalDeviceRecorder(
+  host: HostEnvironment,
+  device: DeviceInfo,
+): Promise<ApplePhysicalDeviceRecorder> {
+  if (device.kind !== 'device') return 'runner';
+  if (device.appleOs !== 'ios' && device.appleOs !== 'ipados') return 'runner';
+  const configured = host.env[PHYSICAL_DEVICE_RECORDER_ENV]?.trim() || 'runner';
+  if (configured !== 'runner' && configured !== 'usb-capture') {
+    throw new AppError(
+      'INVALID_ARGS',
+      `${PHYSICAL_DEVICE_RECORDER_ENV} must be runner or usb-capture, not ${configured}`,
+      {
+        hint: `Restart the daemon with ${PHYSICAL_DEVICE_RECORDER_ENV} unset, runner, or usb-capture.`,
+      },
+    );
+  }
+  if (configured === 'runner') return 'runner';
+  const [
+    { resolveAppleSimulatorScreenRecordingTransport },
+    { resolveAppleRunnerScreenRecordingTransport },
+  ] = await Promise.all([
+    import('./platform-runtime-screen-recording-apple-transport.ts'),
+    import('./platform-runtime-screen-recording-apple-runner-transport.ts'),
+  ]);
+  // USB capture replaces the runner recorder, so both recording transports must be this host's own.
+  return resolveAppleSimulatorScreenRecordingTransport().mode === 'local' &&
+    resolveAppleRunnerScreenRecordingTransport().authority === 'local-lease'
+    ? 'usb-capture'
+    : 'runner';
 }

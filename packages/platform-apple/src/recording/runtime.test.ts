@@ -670,3 +670,106 @@ test('compensates a runner finalizer failure without stopping the runner twice',
   await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
   expect(stop).toHaveBeenCalledOnce();
 });
+
+test('a physical iPhone records through USB screen capture when the host selects it', async () => {
+  const calls: string[] = [];
+  const files = recordingFileStore();
+  const ownedProcesses = { replace: vi.fn(), clear: vi.fn() };
+  const usbCaptureIdentity = { ...processIdentity, command: '/cache/bin/ios-usb-capture-abc' };
+  const operations = createAppleScreenRecordingOperations({
+    host: appleHost({
+      files,
+      ownedProcesses,
+      apple: {
+        physicalDeviceRecorder: async () => 'usb-capture',
+        startUsbCapture: async (device, recorderPath) => {
+          calls.push(`usb-capture:${device.name}`);
+          files.files.set(recorderPath, 'fake-video');
+          return {
+            markers: [usbCaptureIdentity],
+            wait: Promise.resolve({ stdout: '', stderr: '', exitCode: 0 }),
+            terminate: async () => {
+              calls.push('usb-capture-stop');
+            },
+          };
+        },
+        runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
+          calls.push(`runner:${request.kind}`);
+          return {};
+        },
+      },
+      complete: async ({ targetLabel }) => {
+        calls.push(`finalize:${targetLabel}`);
+        return {};
+      },
+    }),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+
+  const started = await operations.screenRecordingStart(input());
+  expect(started.envelope.descriptor.body).toMatchObject({ backend: 'usb-capture' });
+  const handle = started.pendingHandle.transfer();
+  expect(handle.inspect().backend).toBe('iOS USB screen capture');
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'completed',
+    result: { stopObservation: { recorder: 'confirmed' }, nativePathDisposition: 'retired' },
+  });
+
+  expect(calls).toEqual(['usb-capture:iPhone', 'usb-capture-stop', 'finalize:iOS recording']);
+  expect(ownedProcesses.replace).toHaveBeenCalledWith({ kind: 'session', sessionId: 'one' }, [
+    { ...usbCaptureIdentity, purpose: 'ios-usb-capture-recording' },
+  ]);
+});
+
+test('a USB capture recording whose daemon died restores its export only on a physical iPhone', async () => {
+  const files = recordingFileStore();
+  const recorderHost = (inspectProcess: () => Promise<'missing'>) =>
+    appleHost({
+      files,
+      apple: {
+        physicalDeviceRecorder: async () => 'usb-capture',
+        startUsbCapture: async (_device, recorderPath) => {
+          files.files.set(recorderPath, 'fake-video');
+          return {
+            markers: [processIdentity],
+            wait: new Promise(() => {}),
+            terminate: async () => {},
+          };
+        },
+        inspectProcess,
+      },
+    });
+  const started = await createAppleScreenRecordingOperations({
+    host: recorderHost(async () => 'missing'),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  }).screenRecordingStart(input());
+
+  const reattached = await createAppleScreenRecordingOperations({
+    host: recorderHost(async () => 'missing'),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  }).screenRecordingReattach({ envelope: started.envelope });
+  assert.equal(reattached.status, 'active');
+  if (reattached.status === 'active') {
+    await expect(reattached.handle.finish()).resolves.toMatchObject({
+      status: 'completed',
+      result: {
+        warning: expect.stringContaining('iOS USB screen capture had already ended'),
+      },
+    });
+  }
+
+  await expect(
+    createAppleScreenRecordingOperations({
+      host: recorderHost(async () => 'missing'),
+      device: simulator,
+      owner: localRuntimeOwner('apple'),
+      signal: new AbortController().signal,
+    }).screenRecordingReattach({ envelope: started.envelope }),
+  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'descriptor-invalid' });
+});

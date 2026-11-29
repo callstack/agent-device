@@ -12,7 +12,7 @@ import {
   unavailableFact,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
-import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
+import type { ScreenRecordingBackgroundProcess } from '@agent-device/contracts/screen-recording-runtime-host';
 import {
   SCREEN_RECORDING_OUTPUT_REASONS,
   type ScreenRecordingCompletion,
@@ -36,17 +36,49 @@ import {
   cleanupAppleRecording,
   createAppleRecordingEnvelope,
   reattachAppleRecording,
-  simulatorExportCoordinates,
+  hostRecorderExportCoordinates,
+  type AppleHostRecorderBackend,
   type AppleRecordingDescriptor,
   type AppleScreenRecordingOperationHost,
-  type AppleSimulatorExportRestore,
+  type AppleHostRecorderExportRestore,
 } from './recovery.ts';
 import { validateAppleSimulatorRecording } from './validation.ts';
 
-const SIMULATOR_BACKEND_LABEL = 'simctl recordVideo';
+/**
+ * A recorder that runs on the host and writes the device's screen to a file it owns: `simctl
+ * recordVideo` for a simulator, or USB screen capture for a physical iOS device on a cable.
+ */
+type AppleHostRecorderKind = Readonly<{
+  backend: AppleHostRecorderBackend;
+  label: string;
+  purpose: string;
+  start(
+    host: AppleScreenRecordingOperationHost,
+    device: DeviceInfo,
+    outputPath: string,
+    signal: AbortSignal,
+  ): Promise<ScreenRecordingBackgroundProcess>;
+}>;
 
-/** Names the export in finalizer messages for the Apple OS the simulator runs. */
-function simulatorTargetLabel(device: DeviceInfo): string {
+const HOST_RECORDERS: Readonly<Record<AppleHostRecorderBackend, AppleHostRecorderKind>> = {
+  simctl: {
+    backend: 'simctl',
+    label: 'simctl recordVideo',
+    purpose: 'simctl-screen-recording',
+    start: async (host, device, outputPath, signal) =>
+      await host.screenRecording.apple.startSimulator(device, outputPath, signal),
+  },
+  'usb-capture': {
+    backend: 'usb-capture',
+    label: 'iOS USB screen capture',
+    purpose: 'ios-usb-capture-recording',
+    start: async (host, device, outputPath, signal) =>
+      await host.screenRecording.apple.startUsbCapture(device, outputPath, signal),
+  },
+};
+
+/** Names the export in finalizer messages for the Apple OS the device runs. */
+function hostRecordingTargetLabel(device: DeviceInfo): string {
   return `${resolveApplePlatformName(undefined, device.appleOs)} recording`;
 }
 
@@ -79,7 +111,7 @@ export function createAppleScreenRecordingOperations(params: {
       return reattached.status === 'restore-export'
         ? {
             status: 'active',
-            handle: simulatorExportHandle({ host, device, restored: reattached }),
+            handle: hostRecorderExportHandle({ host, device, restored: reattached }),
           }
         : reattached;
     },
@@ -103,12 +135,19 @@ type AppleRecordingStartParams = Readonly<{
 
 async function startAppleRecording(params: AppleRecordingStartParams) {
   params.signal.throwIfAborted();
-  return params.device.kind === 'simulator'
-    ? await startAppleSimulatorRecording(params)
+  if (params.device.kind === 'simulator') {
+    return await startAppleHostRecording(params, HOST_RECORDERS.simctl);
+  }
+  const recorder = await params.host.screenRecording.apple.physicalDeviceRecorder(params.device);
+  return recorder === 'usb-capture'
+    ? await startAppleHostRecording(params, HOST_RECORDERS['usb-capture'])
     : await startAppleRunnerRecording(params);
 }
 
-async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
+async function startAppleHostRecording(
+  params: AppleRecordingStartParams,
+  recorder: AppleHostRecorderKind,
+) {
   const { host, device, owner, input, signal } = params;
   await validateAppleSimulatorRecording(device, input, host.screenRecording.apple.isRunnerBundleId);
   const clockAnchor = input.activeSessionApp
@@ -121,20 +160,20 @@ async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
     : undefined;
   // The recorder owns its own file and the export is produced from a copy of it (ADR 0024 2.3), so a
   // stop that fails midway cannot leave the caller's path holding bytes the next attempt has to guess
-  // about. `simctl` is told where to write; the caller's path is written once, from the copy.
+  // about. The recorder is told where to write; the caller's path is written once, from the copy.
   const nativePath = nativeRecordingPath(input.outputPath);
   await host.screenRecording.outputs.prepare(nativePath);
-  const nativeProcess = await host.screenRecording.apple.startSimulator(device, nativePath, signal);
+  const nativeProcess = await recorder.start(host, device, nativePath, signal);
   const processes = nativeProcess.markers;
   if (!processes || processes.length === 0) {
-    await settleAppleSimulatorProcess(nativeProcess).catch(() => {});
-    throw new Error('simctl recordVideo did not expose durable process identity');
+    await settleHostRecorderProcess(nativeProcess).catch(() => {});
+    throw new Error(`${recorder.label} did not expose durable process identity`);
   }
   try {
     signal.throwIfAborted();
     host.screenRecording.ownedProcesses.replace(
       { kind: 'session', sessionId: input.sessionId },
-      processes.map((process) => ({ ...process, purpose: 'simctl-screen-recording' })),
+      processes.map((process) => ({ ...process, purpose: recorder.purpose })),
     );
   } catch (error) {
     try {
@@ -142,22 +181,22 @@ async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
     } catch {
       // Preserve the spawn/publication error; startup cleanup still has the process handle.
     }
-    await settleAppleSimulatorProcess(nativeProcess).catch(() => {});
+    await settleHostRecorderProcess(nativeProcess).catch(() => {});
     throw error;
   }
   // The exit stays in scope because it is the one thing that explains an unreadable file: naming it
   // turns a permanent condition into a way out instead of a retry loop on the same bytes.
   let recorderExit: string | undefined;
   let recorderResult: HostCommandResult | undefined;
-  const stopSimulatorRecorder = async (): Promise<RecorderStop> => {
-    // An exited recorder is an observation about the recorder, not about the export: simctl wrote
+  const stopHostRecorder = async (): Promise<RecorderStop> => {
+    // An exited recorder is an observation about the recorder, not about the export: it wrote
     // whatever it wrote, and the playability rule is what answers whether that is a video
     // (ADR 0024 2.2). Refusing by exit code alone threw away a finished recording and left a retry
     // that could only re-read the same settled exit, so the exit is disclosed and collection proceeds.
     await nativeProcess.terminate();
     const result = await nativeProcess.wait;
     recorderResult = result;
-    recorderExit = describeSimctlRecorderExit(result);
+    recorderExit = describeHostRecorderExit(recorder.label, result);
     host.screenRecording.ownedProcesses.clear({ kind: 'session', sessionId: input.sessionId });
     return {
       observation: { recorder: 'confirmed' },
@@ -168,16 +207,16 @@ async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
           }),
     };
   };
-  const startedSnapshot = snapshot(input, SIMULATOR_BACKEND_LABEL, {}, clockAnchor);
+  const startedSnapshot = snapshot(input, recorder.label, {}, clockAnchor);
   return startResult({
     device,
     owner,
     input,
     descriptor: {
-      backend: 'simctl',
+      backend: recorder.backend,
       outputPath: nativePath,
       processes,
-      recording: simulatorExportCoordinates(startedSnapshot),
+      recording: hostRecorderExportCoordinates(startedSnapshot),
     },
     snapshot: startedSnapshot,
     finish: (current, progress) =>
@@ -185,10 +224,10 @@ async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
         snapshot: current,
         progress,
         steps: {
-          stop: stopSimulatorRecorder,
+          stop: stopHostRecorder,
           collect: async (collectedPath) => {
             try {
-              await collectSimulatorRecording(host, nativePath, collectedPath);
+              await collectHostRecording(host, nativePath, collectedPath);
             } catch (collectError) {
               throw recorderExitEndedTheRecording(collectError, recorderExit, recorderResult);
             }
@@ -198,7 +237,7 @@ async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
               return await finalizeAppleRecordingFromCollected({
                 host,
                 snapshot: current,
-                targetLabel: simulatorTargetLabel(device),
+                targetLabel: hostRecordingTargetLabel(device),
                 collectedPath,
                 exportPath,
                 nativePath,
@@ -213,7 +252,7 @@ async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
         },
       }),
     cleanup: async () => {
-      const result = await cleanupAppleSimulatorProcess(nativeProcess);
+      const result = await cleanupHostRecorderProcess(nativeProcess);
       if (result.status === 'cleaned' || result.status === 'already-missing') {
         host.screenRecording.ownedProcesses.clear({
           kind: 'session',
@@ -226,26 +265,27 @@ async function startAppleSimulatorRecording(params: AppleRecordingStartParams) {
 }
 
 /**
- * The stop a `simctl` recording gets when its recorder died with its daemon. There is no recorder left
+ * The stop a host recording gets when its recorder died with its daemon. There is no recorder left
  * to signal and no gesture event left to burn in, and every other step is the one the first stop would
  * have run — including which of them are still owed, which the shared sequence decides from the
  * checkpoints the first attempt journaled.
  */
-function simulatorExportHandle(
+function hostRecorderExportHandle(
   params: Readonly<{
     host: AppleScreenRecordingOperationHost;
     device: DeviceInfo;
-    restored: AppleSimulatorExportRestore;
+    restored: AppleHostRecorderExportRestore;
   }>,
 ): ScreenRecordingLiveHandle {
   const {
     host,
     device,
-    restored: { recording, nativePath, cleanup },
+    restored: { backend, recording, nativePath, cleanup },
   } = params;
+  const { label } = HOST_RECORDERS[backend];
   const snapshot: ScreenRecordingLiveSnapshot = Object.freeze({
     ...recording,
-    backend: SIMULATOR_BACKEND_LABEL,
+    backend: label,
     gestureEvents: [],
   });
   return createScreenRecordingLiveHandle(snapshot, {
@@ -257,17 +297,17 @@ function simulatorExportHandle(
           stop: async () => ({
             observation: { recorder: 'confirmed' as const },
             warning:
-              'simctl recordVideo had already ended when record stop reattached to it; ' +
+              `${label} had already ended when record stop reattached to it; ` +
               'the video covers only what the recorder wrote before it stopped.',
           }),
           collect: async (collectedPath) => {
-            await collectSimulatorRecording(host, nativePath, collectedPath);
+            await collectHostRecording(host, nativePath, collectedPath);
           },
           finalize: async ({ collectedPath, exportPath }) =>
             await finalizeAppleRecordingFromCollected({
               host,
               snapshot: current,
-              targetLabel: simulatorTargetLabel(device),
+              targetLabel: hostRecordingTargetLabel(device),
               collectedPath,
               exportPath,
               nativePath,
@@ -287,7 +327,7 @@ function simulatorExportHandle(
   });
 }
 
-async function collectSimulatorRecording(
+async function collectHostRecording(
   host: AppleScreenRecordingOperationHost,
   nativePath: string,
   collectedPath: string,
@@ -392,14 +432,14 @@ async function runAppleRecordingOperation<T>(operation: () => Promise<T>): Promi
   }
 }
 
-function describeSimctlRecorderExit(result: HostCommandResult): string | undefined {
+function describeHostRecorderExit(label: string, result: HostCommandResult): string | undefined {
   // A termination record stop asked for comes back with the signal still attached and the exit code
   // normalized to 0 by the host, so checking the signal first would blame the recorder for our own
   // SIGTERM escalation.
   if (result.exitCode === 0) return undefined;
   return result.signal
-    ? `simctl recordVideo was killed by ${result.signal}`
-    : `simctl recordVideo exited with code ${result.exitCode}`;
+    ? `${label} was killed by ${result.signal}`
+    : `${label} exited with code ${result.exitCode}`;
 }
 
 // An unreadable file is the one export failure the recorder's exit explains: the next `record stop`
@@ -438,24 +478,22 @@ function runnerDescriptorMatchesDevice(
   return remotePath !== undefined && /^tmp\/agent-device-recording-\d+\.mp4$/.test(remotePath);
 }
 
-async function settleAppleSimulatorProcess(
-  nativeProcess: Awaited<ReturnType<ScreenRecordingRuntimeHost['apple']['startSimulator']>>,
-) {
+async function settleHostRecorderProcess(nativeProcess: ScreenRecordingBackgroundProcess) {
   await nativeProcess.terminate();
   return await nativeProcess.wait;
 }
 
-async function cleanupAppleSimulatorProcess(
-  nativeProcess: Awaited<ReturnType<ScreenRecordingRuntimeHost['apple']['startSimulator']>>,
+async function cleanupHostRecorderProcess(
+  nativeProcess: ScreenRecordingBackgroundProcess,
 ): Promise<CleanupOutcome> {
   try {
-    await settleAppleSimulatorProcess(nativeProcess);
+    await settleHostRecorderProcess(nativeProcess);
     return { status: 'cleaned' };
   } catch (error) {
     return {
       status: 'cleanup-pending',
       reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
-      message: error instanceof Error ? error.message : 'Apple simulator cleanup failed',
+      message: error instanceof Error ? error.message : 'Apple host recorder cleanup failed',
     };
   }
 }

@@ -42,6 +42,12 @@ export type AppleScreenRecordingAvailability =
   | Readonly<{ available: true }>
   | Readonly<{ available: false; hint: string }>;
 
+/**
+ * Which recorder captures a physical iOS device: the XCTest runner on the device, or the host's USB
+ * screen-capture source for a device connected by cable.
+ */
+export type ApplePhysicalDeviceRecorder = 'runner' | 'usb-capture';
+
 export type AppleScreenRecordingClockAnchor = Readonly<{
   wallClockAtMs: number;
   uptimeMs: number;
@@ -55,6 +61,12 @@ export type AppleScreenRecordingHost = Readonly<{
     signal?: AbortSignal,
   ): Promise<AppleScreenRecordingRunnerResult>;
   startSimulator(
+    device: DeviceInfo,
+    outputPath: string,
+    signal?: AbortSignal,
+  ): Promise<ScreenRecordingBackgroundProcess>;
+  physicalDeviceRecorder(device: DeviceInfo): Promise<ApplePhysicalDeviceRecorder>;
+  startUsbCapture(
     device: DeviceInfo,
     outputPath: string,
     signal?: AbortSignal,
