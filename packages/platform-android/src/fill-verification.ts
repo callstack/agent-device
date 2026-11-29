@@ -18,6 +18,7 @@ import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
 import { androidUiNodes, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
 import { ANDROID_WINDOW_TYPE_INPUT_METHOD } from './ui-hierarchy-node.ts';
+import { androidRawClassMatchesPublishedType } from './ui-hierarchy-builder.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import type {
   FillUnconfirmedVerification,
@@ -167,7 +168,8 @@ async function readAndroidFillTargetAtPoint(
 
 /**
  * Whether a visible node with the resolved identity (resource id, package, class) still covers the
- * point. A wrapper with that identity around the point passes. No visible match is `absent`: the
+ * point. The class compares as the snapshot published it, so a Compose role fold matches its raw
+ * container. A wrapper with that identity around the point passes. No visible match is `absent`: the
  * field left the screen, so whatever holds the point now is another node.
  */
 function checkResolvedAndroidFillTarget(
@@ -181,7 +183,7 @@ function checkResolvedAndroidFillTarget(
     node.visibleToUser !== false &&
     node.resourceId === target.identifier &&
     (!target.bundleId || node.packageName === target.bundleId) &&
-    (!target.type || node.className === target.type)
+    (!target.type || androidRawClassMatchesPublishedType(node.className, target.type))
       ? [node.rect]
       : [],
   );

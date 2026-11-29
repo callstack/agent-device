@@ -45,6 +45,8 @@ type Field = {
   top: number;
   focused: boolean;
   visible: boolean;
+  /** Compose's childless role child: the snapshot publishes the field with this class. */
+  composeRole?: string;
 };
 
 type Device = {
@@ -135,6 +137,34 @@ test.each(IDENTITY_LOST_CASES)(
       assert.deepEqual(
         device.fields.map(({ text }) => text),
         ['old', 'memo'],
+      );
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android selector fill writes a Compose field the snapshot published with its role class',
+  async () => {
+    const device = createDevice();
+    const amount = device.fields[0]!;
+    amount.className = 'android.view.View';
+    amount.composeRole = 'android.widget.Spinner';
+    await withFillScenario(device, async ({ daemon }) => {
+      const snapshot = await daemon
+        .client()
+        .capture.snapshot({ interactiveOnly: true, ...SELECTION });
+      const published = snapshot.nodes.find((node) => node.identifier === AMOUNT);
+      assert.equal(published?.type, 'android.widget.Spinner', JSON.stringify(snapshot.nodes));
+      device.events.length = 0;
+
+      const data = assertRpcOk(await fill(daemon, [`id="${AMOUNT}"`, '42']));
+
+      assert.equal(data.targetIdentity, undefined, JSON.stringify(data));
+      assert.deepEqual(device.events, ['capture:full', PRE_READ, 'input', ...VERIFY]);
+      assert.deepEqual(
+        device.fields.map(({ text }) => text),
+        ['42', 'memo'],
       );
     });
   },
@@ -270,10 +300,13 @@ function visibleFields(device: Device): Array<Omit<Field, 'visible'>> {
 }
 
 function hierarchyXml(device: Device): string {
-  const fields = device.fields.map(
-    (field) =>
-      `<node class="${field.className}" resource-id="${field.id}" package="${APP}" text="${field.text}" bounds="[20,${field.top}][370,${field.top + 60}]" clickable="true" enabled="true" focusable="true" focused="${field.focused}" password="false" visible-to-user="${field.visible}" />`,
-  );
+  const fields = device.fields.map((field) => {
+    const bounds = `[20,${field.top}][370,${field.top + 60}]`;
+    const attrs = `class="${field.className}" resource-id="${field.id}" package="${APP}" text="${field.text}" bounds="${bounds}" clickable="true" enabled="true" focusable="true" focused="${field.focused}" password="false" visible-to-user="${field.visible}"`;
+    if (!field.composeRole) return `<node ${attrs} />`;
+    const role = `<node class="${field.composeRole}" package="${APP}" bounds="${bounds}" enabled="true" visible-to-user="${field.visible}" />`;
+    return `<node ${attrs}>${role}</node>`;
+  });
   return [
     '<hierarchy rotation="0">',
     `<node window-index="0" window-type="1" window-layer="1" window-active="true" window-focused="true" class="android.widget.FrameLayout" package="${APP}" bounds="[0,0][390,600]" enabled="true" visible-to-user="true">`,
