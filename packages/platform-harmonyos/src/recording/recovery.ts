@@ -1,5 +1,5 @@
 import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
-import { deviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
 import type { DurableDescriptorCodec } from '@agent-device/contracts/durable-resource-envelope';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
@@ -7,7 +7,7 @@ import {
   type ScreenRecordingStartInput,
   SCREEN_RECORDING_RESOURCE_KIND,
 } from '@agent-device/contracts/screen-recording-runtime';
-import { createDurableResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
+import { createOpenResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
 
 export type HarmonyRecordingDescriptor = Readonly<{
   backend: 'harmony-screen-recorder';
@@ -46,15 +46,9 @@ export function createHarmonyRecordingEnvelope(params: {
   input: ScreenRecordingStartInput;
   descriptor: HarmonyRecordingDescriptor;
 }) {
-  const { device, owner, input, descriptor } = params;
-  return createDurableResourceEnvelope({
-    resourceKind: SCREEN_RECORDING_RESOURCE_KIND,
-    sessionId: input.sessionId,
-    device: deviceIdentity(device),
-    owner,
-    fence: input.fence,
-    lifecycle: 'open',
-    descriptor: encodeDurableDescriptor(descriptorCodec, descriptor),
+  return createOpenResourceEnvelope(SCREEN_RECORDING_RESOURCE_KIND, {
+    ...params,
+    descriptor: encodeDurableDescriptor(descriptorCodec, params.descriptor),
   });
 }
 

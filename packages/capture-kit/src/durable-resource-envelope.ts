@@ -1,5 +1,11 @@
 import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
-import { decodeDeviceIdentity, isPlatform, type DeviceIdentity } from '@agent-device/kernel/device';
+import {
+  decodeDeviceIdentity,
+  deviceIdentity,
+  isPlatform,
+  type DeviceIdentity,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import type { JsonObject } from '@agent-device/contracts/client';
 import type {
   DurableDescriptorCodec,
@@ -102,6 +108,27 @@ export function createDurableResourceEnvelope<ResourceKind extends string>(input
     throw new TypeError(decoded.message);
   }
   return decoded.envelope as DurableResourceEnvelope<ResourceKind>;
+}
+
+/** The envelope a resource publishes when it starts: open, and fenced to the session that started it. */
+export function createOpenResourceEnvelope<ResourceKind extends string>(
+  resourceKind: ResourceKind,
+  params: {
+    device: DeviceInfo;
+    owner: RuntimeOwnerRef;
+    input: Readonly<{ sessionId: string; fence: ResourceOwnershipFence }>;
+    descriptor: EncodedDurableDescriptor;
+  },
+): DurableResourceEnvelope<ResourceKind> {
+  return createDurableResourceEnvelope({
+    resourceKind,
+    sessionId: params.input.sessionId,
+    device: deviceIdentity(params.device),
+    owner: params.owner,
+    fence: params.input.fence,
+    lifecycle: 'open',
+    descriptor: params.descriptor,
+  });
 }
 
 function invalidEnvelope(message: string): DurableEnvelopeDecodeOutcome {
