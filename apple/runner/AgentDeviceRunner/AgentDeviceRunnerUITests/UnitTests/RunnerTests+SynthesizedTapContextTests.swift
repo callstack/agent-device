@@ -124,7 +124,7 @@ extension RunnerTests {
     }
     XCTAssertNotNil(context.resolvedWindow)
     XCTAssertNil(context.dispatchWindow)
-    XCTAssertEqual(soleScreenReferenceFrame(app: app, phoneOnly: true), context.geometry.windowOnScreen.rect)
+    XCTAssertEqual(soleScreenGeometry(app: app, phoneOnly: true)?.windowOnScreen.rect, context.geometry.windowOnScreen.rect)
   }
 
   /// The coordinate tap command itself, with the daemon's evidence that no text input is under the
