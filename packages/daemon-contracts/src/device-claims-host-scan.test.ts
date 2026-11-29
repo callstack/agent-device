@@ -203,6 +203,49 @@ describe.each([
     },
   );
 
+  test.each(['open', 'install'])(
+    'a misnamed claim file does not refuse an %s and asks about no owner',
+    async (command) => {
+      const root = useClaimsRoot();
+      const foreign = await seedForeignClaim(root, scoped('foreign'), 'live');
+      const misnamed = path.join(root, 'misnamed.json');
+      fs.renameSync(resolveDeviceClaimPath(foreign.deviceKey, process.env), misnamed);
+      const before = fs.readFileSync(misnamed, 'utf8');
+      const params = { ...acquisition(host, root), command };
+      const snapshots = countSnapshots();
+
+      const preview = await inspectDeviceClaimAcquisition(params);
+      assert.deepEqual(
+        preview.map((settlement) => settlement.status),
+        ['available'],
+      );
+      const acquired =
+        command === 'open'
+          ? await acquireDeviceClaim(params)
+          : await acquireTransientDeviceClaim(params);
+      assert.equal(acquired.status, 'acquired');
+      assert.equal(fs.readFileSync(misnamed, 'utf8'), before);
+
+      assert.equal(snapshots.total(), 0);
+    },
+  );
+
+  test('a preview reports a claim once, from its canonical file, beside a misnamed copy', async () => {
+    const root = useClaimsRoot();
+    const conflict = await seedForeignClaim(root, scoped('foreign'), 'live');
+    const canonical = resolveDeviceClaimPath(conflict.deviceKey, process.env);
+    fs.copyFileSync(canonical, path.join(root, 'misnamed.json'));
+    const snapshots = countSnapshots();
+
+    const preview = await inspectDeviceClaimAcquisition(acquisition(host, root));
+
+    assert.deepEqual(
+      preview.filter((settlement) => settlement.status !== 'available'),
+      [{ status: 'conflict', conflict }],
+    );
+    assert.equal(snapshots.total(), 1);
+  });
+
   test('a preview judges every owner that decides in one batch', async () => {
     const root = useClaimsRoot();
     const abandoned = await claim(scoped('abandoned'), root);

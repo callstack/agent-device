@@ -142,9 +142,17 @@ async function inspectOverlappingHostScopedClaims(
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
 ): Promise<InspectedClaimSettlement[]> {
   const overlapping = readDeviceClaimEntries({}, params.env).filter(
-    ({ claim }) => !claim || isClaimOfHostScopedDevice(identity, claim),
+    ({ fileName, claim }) =>
+      !claim ||
+      (isClaimOfHostScopedDevice(identity, claim) &&
+        isCanonicalClaimFile(fileName, claim.deviceKey, params.env)),
   );
   return await judgeOverlappingHostScopedClaims(overlapping, params.stateDir, owner);
+}
+
+/** An acquisition reads a decoded claim only from the file its device key names. */
+function isCanonicalClaimFile(fileName: string, deviceKey: string, env: EnvMap): boolean {
+  return path.basename(resolveDeviceClaimPath(deviceKey, env)) === fileName;
 }
 
 /** The host a host-scoped device (ADR 0035) belongs to, or `undefined` for a host itself. */
