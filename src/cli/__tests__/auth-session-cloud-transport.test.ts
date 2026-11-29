@@ -1,12 +1,10 @@
-// Cloud login, refresh and profile requests warn before a credential goes over plain http to a host
-// that is not loopback. The stored issuer is judged too, and the override covers it.
-
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'vitest';
-import { beginStderrCapture, mkdtempForTestSync, type StreamCapture } from '@agent-device/test-kit';
+import { test } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { loginWithDeviceAuth, resolveRemoteAuth, writeCliSession } from '../auth-session.ts';
 import { CLI_SESSION_FORMAT_VERSION } from '../cli-session-format.ts';
-import { resolveCloudConnectProfile } from '../connection/cloud-profile.ts';
+import { resolveHostedCloudAccess } from '../connection/cloud-access.ts';
 
 const flags = {
   json: false,
@@ -14,22 +12,6 @@ const flags = {
   version: false,
   daemonBaseUrl: 'https://bridge.agent-device.dev',
 };
-
-let stderr: StreamCapture | undefined;
-afterEach(() => {
-  stderr?.restore();
-});
-
-/** A cloud that records the stderr written by the time each request reaches it. */
-function recordingCloud(answer: (url: string) => unknown) {
-  stderr = beginStderrCapture();
-  const atSend: string[] = [];
-  const fetch = async (url: URL | RequestInfo): Promise<Response> => {
-    atSend.push(stderr!.read());
-    return Response.json(answer(String(url)));
-  };
-  return { atSend, fetch };
-}
 
 function storeSession(cloudBaseUrl: string): string {
   const stateDir = mkdtempForTestSync('agent-device-cloud-transport-');
@@ -46,81 +28,54 @@ function storeSession(cloudBaseUrl: string): string {
   return stateDir;
 }
 
-test('login warns before the first request to a plain http cloud', async () => {
-  const cloud = recordingCloud((url) =>
-    url.endsWith('/start')
-      ? {
-          deviceCode: 'device-secret',
-          userCode: 'ABCD-EFGH',
-          verificationUri: 'https://cloud.example.test/authorize',
-        }
-      : {
-          status: 'approved',
-          accessToken: 'adc_agent_login',
-          cliSession: { id: 'session-new', refreshCredential: 'adc_refresh_new' },
-        },
-  );
-
-  await loginWithDeviceAuth({
-    stateDir: mkdtempForTestSync('agent-device-cloud-transport-login-'),
-    flags,
-    env: { AGENT_DEVICE_CLOUD_BASE_URL: 'http://login.example.test' },
-    io: {
-      stdinIsTTY: true,
-      stdoutIsTTY: true,
-      stderr: { write: () => true },
-      openBrowser: async () => {},
-      fetch: cloud.fetch,
-    },
-  });
-
-  assert.equal(cloud.atSend.length, 2);
-  assert.match(cloud.atSend[0]!, /http:\/\/login\.example\.test are sent in cleartext/);
-  assert.equal(cloud.atSend[1], cloud.atSend[0], 'one warning per origin');
-});
-
-test.each([
-  ['warns about', 'http://issuer.example.test', {}, /issuer\.example\.test are sent in cleartext/],
-  [
-    'honors the override for',
-    'http://allowed-issuer.example.test',
-    { AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: '1' },
-    /^$/,
-  ],
-] as const)('a refresh %s the stored plain http issuer', async (_label, issuer, env, expected) => {
-  const cloud = recordingCloud(() => ({ accessToken: 'adc_agent_fresh' }));
-
-  await resolveRemoteAuth({
-    command: 'snapshot',
-    flags,
-    stateDir: storeSession(issuer),
-    allowInteractiveLogin: false,
-    env,
-    io: { fetch: cloud.fetch },
-  });
-
-  assert.equal(cloud.atSend.length, 1);
-  assert.match(cloud.atSend[0]!, expected);
-});
-
-test('the profile request warns before it sends the access token', async () => {
-  const cloud = recordingCloud(() => ({}));
-
+test('cloud login refuses plaintext outside loopback before its first request', async () => {
   await assert.rejects(
-    resolveCloudConnectProfile({
+    loginWithDeviceAuth({
+      stateDir: mkdtempForTestSync('agent-device-cloud-transport-login-'),
       flags,
-      stateDir: mkdtempForTestSync('agent-device-cloud-transport-profile-'),
-      cwd: process.cwd(),
-      env: {
-        AGENT_DEVICE_CLOUD_BASE_URL: 'http://profile.example.test',
-        AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'adc_live_secret',
+      env: { AGENT_DEVICE_CLOUD_BASE_URL: 'http://login.example.test' },
+      io: {
+        stdinIsTTY: true,
+        stdoutIsTTY: true,
+        stderr: { write: () => true },
+        openBrowser: async () => {},
+        fetch: async () => assert.fail('unexpected cloud request'),
       },
-      fetchImpl: cloud.fetch,
     }),
-    /missing profile/,
+    { details: { reason: 'cloud_invalid_origin' } },
   );
+});
 
-  assert.equal(cloud.atSend.length, 1);
-  assert.match(cloud.atSend[0]!, /http:\/\/profile\.example\.test are sent in cleartext/);
-  assert.doesNotMatch(cloud.atSend[0]!, /adc_live_secret/);
+test.each([{}, { AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: '1' }])(
+  'cloud refresh refuses a non-loopback plaintext issuer before exchange (%j)',
+  async (env) => {
+    await assert.rejects(
+      resolveRemoteAuth({
+        command: 'snapshot',
+        flags,
+        stateDir: storeSession('http://issuer.example.test'),
+        allowInteractiveLogin: false,
+        env,
+        io: { fetch: async () => assert.fail('unexpected cloud request') },
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason, 'cloud_invalid_origin');
+        return true;
+      },
+    );
+  },
+);
+
+test('hosted access refuses a non-loopback plaintext API key origin', async () => {
+  await assert.rejects(
+    resolveHostedCloudAccess({
+      stateDir: mkdtempForTestSync('agent-device-cloud-transport-hosted-'),
+      env: {
+        AGENT_DEVICE_CLOUD_BASE_URL: 'http://hosted.example.test',
+        AGENT_DEVICE_CLOUD_API_KEY: 'adc_live_secret',
+      },
+    }),
+    { details: { reason: 'cloud_invalid_origin' } },
+  );
 });
