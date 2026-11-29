@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
@@ -6,7 +5,7 @@ import { createRequestId } from '@agent-device/host-kit/diagnostics';
 import type { SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
 import { sendToRecordedDaemon } from '../lib/recorded-daemon.ts';
 import { captureHostEnvironment } from '@agent-device/host-kit/process';
-import { REPO_ROOT } from './config.ts';
+import { SDK_ENTRY } from './config.ts';
 import type { CliResult } from './types.ts';
 
 type AgentDeviceSdk = typeof import('../../src/sdk/index.ts');
@@ -25,9 +24,7 @@ export async function captureWithForcedBackend(options: {
   backend: SnapshotPreferredBackend;
 }): Promise<{ result: CliResult; requestId: string }> {
   const requestId = createRequestId();
-  const sdk = (await import(
-    pathToFileURL(path.join(REPO_ROOT, 'dist/src/index.js')).href
-  )) as AgentDeviceSdk;
+  const sdk = (await import(pathToFileURL(SDK_ENTRY).href)) as AgentDeviceSdk;
   const client = sdk.createAgentDeviceClient(
     { session: options.session, stateDir: options.stateDir },
     { transport: forcedBackendTransport(options.backend, requestId) },

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { compareRuns, type ComparisonRow } from './compare.ts';
+import { compareRuns, renderComparison, type ComparisonRow } from './compare.ts';
 import { summaryFixture, type StepFixture } from './summary.fixtures.ts';
+import { parsePerfSummary } from './summary.ts';
+import type { MeasuredOrigin, PerfSummary } from './types.ts';
 
 const STEP = 'heavy-feed/snapshot';
 
@@ -143,4 +145,85 @@ test('refuses a baseline run from another platform', () => {
     { summary: summaryFixture(flat(1000), { platform: 'android' }), label: 'night' },
   ]);
   assert.equal(comparison.platform, 'android');
+});
+
+const installed = (version: string): MeasuredOrigin => ({
+  cli: { kind: 'installed-package', version },
+  sdk: { kind: 'checkout' },
+});
+
+const slower = () => summaryFixture(flat(1500));
+
+function compareToQuietNights(target: PerfSummary, ...extra: PerfSummary[]) {
+  return compareRuns({ summary: target, label: 'tonight' }, [
+    ...nights(flat(1000), flat(1000), flat(1000)),
+    ...extra.map((summary) => ({ summary, label: 'odd night' })),
+  ]);
+}
+
+test('judges timing across versions and commits of one origin kind', () => {
+  const comparison = compareRuns(
+    { summary: summaryFixture(flat(1500), { origin: installed('2.0.0') }), label: 'tonight' },
+    ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({
+      summary: summaryFixture(flat(1000), { origin: installed(version) }),
+      label: version,
+    })),
+  );
+  assert.equal(comparison.rows[0]?.timing, 'regression');
+  assert.deepEqual(comparison.warnings, []);
+});
+
+test('refuses a timing verdict when one baseline run measured another origin', () => {
+  const comparison = compareToQuietNights(
+    slower(),
+    summaryFixture(flat(1000), { origin: installed('1.0.0') }),
+  );
+  const [step] = comparison.rows;
+  assert.equal(step?.timing, 'incomparable-origin');
+  assert.equal(step?.deltaMs, null);
+  assert.equal(step?.threshold, null);
+  assert.equal(comparison.warnings.length, 1);
+  assert.match(
+    comparison.warnings[0]!,
+    /^No timing verdict: .*odd night: CLI installed package 1\.0\.0, SDK checkout\./,
+  );
+  assert.doesNotMatch(comparison.warnings[0]!, /night 0/);
+});
+
+test('refuses a timing verdict when only the SDK origin differs', () => {
+  const sdkInstalled: MeasuredOrigin = {
+    cli: { kind: 'checkout' },
+    sdk: { kind: 'installed-package' },
+  };
+  const comparison = compareToQuietNights(summaryFixture(flat(1500), { origin: sdkInstalled }));
+  assert.equal(comparison.rows[0]?.timing, 'incomparable-origin');
+});
+
+test('refuses runs of unknown origin even when both sides are unknown, and keeps failures', () => {
+  const origin: MeasuredOrigin = { cli: { kind: 'unknown' }, sdk: { kind: 'checkout' } };
+  const comparison = compareRuns(
+    { summary: summaryFixture(flat(1500, { failures: 1 }), { origin }), label: 'tonight' },
+    [1, 2, 3].map((n) => ({
+      summary: summaryFixture(flat(1000), { origin }),
+      label: `night ${n}`,
+    })),
+  );
+  assert.equal(comparison.rows[0]?.timing, 'incomparable-origin');
+  assert.equal(comparison.rows[0]?.failures, 'new-failures');
+});
+
+test('reads an artifact without an origin record as unknown origin', () => {
+  const recorded = JSON.parse(JSON.stringify(slower())) as PerfSummary;
+  delete recorded.metadata.origin;
+  const historical = parsePerfSummary(recorded, 'old/summary.json');
+  const comparison = compareToQuietNights(slower(), historical);
+  assert.deepEqual(comparison.baseline.at(-1)?.origin, {
+    cli: { kind: 'unknown' },
+    sdk: { kind: 'unknown' },
+  });
+  assert.equal(comparison.rows[0]?.timing, 'incomparable-origin');
+  const markdown = renderComparison(comparison);
+  assert.match(markdown, /odd night: CLI unknown origin, SDK unknown origin/);
+  assert.match(markdown, /Timing was not judged/);
+  assert.doesNotMatch(markdown, /No step moved beyond its noise threshold/);
 });

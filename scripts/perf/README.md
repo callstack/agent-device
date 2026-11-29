@@ -147,3 +147,16 @@ When failures are new or more, a faster median is `insufficient-samples`, not `i
 The samples that still pass do not show that the step got faster.
 Regressions and worse failures are workflow warnings. The job stays green.
 The thresholds are in `compare.ts`.
+
+### Executable origin
+
+`metadata.origin` in `summary.json` records the origin of the CLI and of the SDK that the run measured.
+The origin is `checkout`, `installed-package`, or `unknown`, with the version and the commit where known.
+`metadata.commit` and `metadata.agentDeviceVersion` describe the harness checkout.
+`AGENT_DEVICE_PERF_CLI` replaces the CLI. It does not replace the SDK.
+The override is `unknown` unless it is one path to the `bin` entry of an installed `agent-device` package or of a git checkout.
+A summary without `metadata.origin` is `unknown`.
+
+If an origin is `unknown`, or if the CLI or SDK origin differs between the compared runs, each step that both sides measured gets the timing verdict `incomparable-origin`.
+The comparison names those runs. It still judges failures.
+Versions and commits can differ.
