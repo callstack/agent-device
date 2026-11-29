@@ -99,18 +99,23 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_api_key_required` | The configured cloud origin needs its own API key or CLI login. |
 | `cloud_catalog_key_origin_mismatch` | The API key and selected cloud endpoint specify different origins. |
 | `connection_busy` | A connection operation is in progress for the session. |
+| `connection_kind_conflict` | A direct and a hosted connection cannot replace each other under one session name. |
 | `cloud_invalid_app_url` | The app URL is not a valid HTTPS archive reference. |
 | `app_source_unsupported` | The cloud API or offering cannot preload an app from a URL. |
 | `invalid_app_source` | The cloud refused the app URL for the selected offering. |
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
-| `cloud_session_connect_timeout` | The cloud did not finish allocating a session before the connect deadline. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
 | `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
 | `insufficient_balance` | The account balance cannot cover the cost to start the session. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
+| `connect_timeout` | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step. |
+| `connect_cancelled` | The caller interrupted connect before the hosted device was ready. |
+| `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
+| `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
+| `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
 
 ### `disconnect`
 
@@ -696,6 +701,7 @@ These reasons can come from more than one command.
 | `cloud_connection_expired` | The cloud session passed its deadline. |
 | `cloud_connect_rollback_failed` | The cloud did not confirm cleanup after attachment failed. |
 | `cloud_session_id_changed` | The cloud returned a different session ID for the same request. |
+| `connection_kind_conflict` | A direct and a hosted connection cannot replace each other under one session name. |
 | `cloud_limrun_plugin_required` | No compatible Limrun plugin is installed or available for scoped hosted attachments. |
 | `cloud_attachment_daemon_stop_unconfirmed` | The client could not confirm its attachment daemon stopped. |
 | `cloud_invalid_app_url` | The app URL is not a valid HTTPS archive reference. |
@@ -703,7 +709,6 @@ These reasons can come from more than one command.
 | `invalid_app_source` | The cloud refused the app URL for the selected offering. |
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
-| `cloud_session_connect_timeout` | The cloud did not finish allocating a session before the connect deadline. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
 | `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
 | `insufficient_balance` | The account balance cannot cover the cost to start the session. |

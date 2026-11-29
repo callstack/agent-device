@@ -22,18 +22,23 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('a proxy-front attachment allocates its lease before open and sends that lease id with open', async () => {
+test('a proxy-front attachment allocates its lease at connect and open reuses that lease id', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const front = withLeaseAllocation();
+  const connected = await runCliCapture(connectArgs, { env, sendToDaemon: front });
+  expect(connected.code, connected.stderr || connected.stdout).toBeNull();
+  expect(connected.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'settings']);
+  const [allocate] = connected.calls;
+  expect(connected.calls[1]?.meta?.leaseId).toBe(allocate?.meta?.leaseId);
 
   const opened = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
     env,
-    sendToDaemon: withLeaseAllocation(),
+    sendToDaemon: front,
   });
   expect(opened.code, opened.stderr || opened.stdout).toBeNull();
-  expect(opened.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'open']);
-  const [allocate, open] = opened.calls;
+  expect(opened.calls.map(({ command }) => command)).toEqual(['lease_heartbeat', 'open']);
+  const open = opened.calls[1];
   expect(allocate?.flags?.daemonBaseUrl).toBe(hostedDevice.attach.daemonBaseUrl);
   expect(allocate?.meta?.leaseProvider).toBe('proxy');
   expect(typeof allocate?.meta?.leaseId).toBe('string');
@@ -45,14 +50,16 @@ test('a proxy-front attachment allocates its lease before open and sends that le
   expect(opened.transportOptions[0]).toMatchObject({
     authToken: hostedDevice.attach.daemonAuthToken,
   });
-  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
+  expect(
+    (await runCliCapture(['disconnect', '--json'], { env, sendToDaemon: front })).code,
+  ).toBeNull();
 });
 
 test('a proxy-front command after open carries the lease scope the front refuses without', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
   const served = withLeaseAllocation();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon: served })).code).toBeNull();
   const opened = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
     env,
     sendToDaemon: served,
@@ -88,7 +95,7 @@ test('a refused disconnect leaves the original proxy-front lease usable', async 
   const location = locationOf(env);
   const fetchMock = stubCloudApi(proxyFrontDevice);
   const sendToDaemon = withLeaseAllocation();
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon })).code).toBeNull();
   const opened = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
     env,
     sendToDaemon,
@@ -121,8 +128,8 @@ test('a refused disconnect leaves the original proxy-front lease usable', async 
 test('disconnect after close ends cleanly: the lease close ended is not released again', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
   const served = withLeaseAllocation();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon: served })).code).toBeNull();
   expect(
     (
       await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
@@ -143,15 +150,22 @@ test('disconnect after close ends cleanly: the lease close ended is not released
   expect(disconnected.calls.map(({ command }) => command)).not.toContain('lease_release');
 });
 
-test('a proxy-front attachment refuses a command before open, and a daemon attachment does not', async () => {
+test('a proxy-front attachment serves a command before open under its connect-time lease, and a daemon attachment sends none', async () => {
   const proxyEnv = cloudEnv();
   stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env: proxyEnv })).code).toBeNull();
-  const refused = await runCliCapture(['snapshot', '--json'], { env: proxyEnv });
-  expect(refused.code).toBe(1);
-  expect(refused.calls).toEqual([]);
-  expect(JSON.parse(refused.stdout).error.message).toContain('run open first');
-  expect((await runCliCapture(['disconnect', '--json'], { env: proxyEnv })).code).toBeNull();
+  const front = withLeaseAllocation();
+  const connected = await runCliCapture(connectArgs, { env: proxyEnv, sendToDaemon: front });
+  expect(connected.code).toBeNull();
+  const served = await runCliCapture(['snapshot', '--json'], {
+    env: proxyEnv,
+    sendToDaemon: front,
+  });
+  expect(served.code, served.stderr || served.stdout).toBeNull();
+  expect(served.calls.map(({ command }) => command)).toEqual(['lease_heartbeat', 'snapshot']);
+  expect(served.calls[1]?.meta?.leaseId).toBe(connected.calls[0]?.meta?.leaseId);
+  expect(
+    (await runCliCapture(['disconnect', '--json'], { env: proxyEnv, sendToDaemon: front })).code,
+  ).toBeNull();
 
   const daemonEnv = cloudEnv();
   stubCloudApi();
@@ -168,7 +182,7 @@ test('a DELETE 404 preserves the proxy-front lease until a confirmed broker rele
   const fetchMock = stubCloudApi(proxyFrontDevice);
   const front = withLeaseAllocation();
   const sendToDaemon = vi.fn(front);
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon })).code).toBeNull();
   const opened = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
     env,
     sendToDaemon,
@@ -218,7 +232,8 @@ test.each(['succeeds', 'fails', 'times out'] as const)(
     const attachment = cloudAttachmentPath(location);
     const broker = stubCloudApi(proxyFrontDevice);
     const front = withLeaseAllocation();
-    expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+    const connected = await runCliCapture(connectArgs, { env, sendToDaemon: front });
+    expect(connected.code).toBeNull();
     const opened = await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
       env,
       sendToDaemon: front,
@@ -255,7 +270,7 @@ test.each(['succeeds', 'fails', 'times out'] as const)(
     const forgotten = await forgetting;
     expect(forgotten.code, forgotten.stdout).toBeNull();
     expect(forgotten.calls.map(({ command }) => command)).toEqual(['lease_release']);
-    expect(forgotten.calls[0]?.meta?.leaseId).toBe(opened.calls[0]?.meta?.leaseId);
+    expect(forgotten.calls[0]?.meta?.leaseId).toBe(connected.calls[0]?.meta?.leaseId);
     expect(forgotten.transportOptions[0]?.authToken).toBe(hostedDevice.attach.daemonAuthToken);
     expect(forgotten.stderr).toContain(
       'A rental may still exist on the hosted broker until its deadline.',
@@ -283,12 +298,13 @@ test('disconnect sends no lease release for a daemon attachment without the prox
 test('a failed proxy-front lease release still ends disconnect and removes the attachment', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const front = withLeaseAllocation();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon: front })).code).toBeNull();
   expect(
     (
       await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
         env,
-        sendToDaemon: withLeaseAllocation(),
+        sendToDaemon: front,
       })
     ).code,
   ).toBeNull();
@@ -308,27 +324,34 @@ test('a failed proxy-front lease release still ends disconnect and removes the a
 test('a proxy-front command ignores a lease id passed on its command line', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const front = withLeaseAllocation();
+  const connected = await runCliCapture(connectArgs, { env, sendToDaemon: front });
+  expect(connected.code).toBeNull();
+  const allocate = connected.calls.find((call) => call.command === 'lease_allocate');
   const opened = await runCliCapture(
     ['open', 'com.apple.Preferences', '--lease-id', 'caller-supplied-lease', '--json'],
-    { env, sendToDaemon: withLeaseAllocation() },
+    { env, sendToDaemon: front },
   );
   expect(opened.code, opened.stderr || opened.stdout).toBeNull();
-  const allocate = opened.calls.find((call) => call.command === 'lease_allocate');
+  const open = opened.calls.find((call) => call.command === 'open');
   expect(typeof allocate?.meta?.leaseId).toBe('string');
-  expect(allocate?.meta?.leaseId).not.toBe('caller-supplied-lease');
-  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
+  expect(open?.meta?.leaseId).toBe(allocate?.meta?.leaseId);
+  expect(open?.meta?.leaseId).not.toBe('caller-supplied-lease');
+  expect(
+    (await runCliCapture(['disconnect', '--json'], { env, sendToDaemon: front })).code,
+  ).toBeNull();
 });
 
 test('a connect replacement whose proxy-front lease release fails prints the warning', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const front = withLeaseAllocation();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon: front })).code).toBeNull();
   expect(
     (
       await runCliCapture(['open', 'com.apple.Preferences', '--json'], {
         env,
-        sendToDaemon: withLeaseAllocation(),
+        sendToDaemon: front,
       })
     ).code,
   ).toBeNull();
