@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { deferred } from './platform-runtime-device-ready-http.fixtures.ts';
 import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
 import { startDaemonRuntime } from '@agent-device/daemon';
@@ -208,8 +207,8 @@ test.each(['failed allocation', 'late success after cancellation'] as const)(
       },
     });
     const controller = new AbortController();
-    const canceled = deferred<void>();
-    const releaseSettled = deferred<void>();
+    const canceled = Promise.withResolvers<void>();
+    const releaseSettled = Promise.withResolvers<void>();
     const allocateProvider = limrun.leaseLifecycle.allocate!;
     const releaseProvider = limrun.leaseLifecycle.release!;
     vi.spyOn(limrun.leaseLifecycle, 'allocate').mockImplementation((lease, context) => {
@@ -223,10 +222,10 @@ test.each(['failed allocation', 'late success after cancellation'] as const)(
         releaseSettled.resolve();
       }
     });
-    const createEntered = deferred<void>();
-    const finishCreate = deferred<void>();
-    const deleteEntered = deferred<void>();
-    const finishDelete = deferred<void>();
+    const createEntered = Promise.withResolvers<void>();
+    const finishCreate = Promise.withResolvers<void>();
+    const deleteEntered = Promise.withResolvers<void>();
+    const finishDelete = Promise.withResolvers<void>();
     limrunIo.createIosInstance.mockReset().mockImplementationOnce(async () => {
       createEntered.resolve();
       await finishCreate.promise;
