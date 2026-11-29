@@ -98,3 +98,28 @@ test('a receipt that cannot reach the hosted broker stays unconfirmed', async ()
     'unconfirmed',
   );
 });
+
+test('a create response lost in transit is replayed under the same key', async () => {
+  vi.useFakeTimers();
+  const keys: Array<string | null> = [];
+  const fetchMock = vi.fn((_url: URL, init: RequestInit) => {
+    // Allocation progress polls while the create waits; it reports nothing here.
+    if (init.method !== 'POST') return Promise.resolve(new Response(null, { status: 404 }));
+    keys.push(new Headers(init.headers).get('Idempotency-Key'));
+    if (keys.length === 1) {
+      // The first response never arrives; only the per-request cap ends the wait.
+      return new Promise<Response>((_resolve, reject) =>
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason)),
+      );
+    }
+    return Promise.resolve(Response.json(response, { status: 201 }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const budget = testBudget();
+  const created = createCloudSession(access, request, attempt, budget);
+  await vi.advanceTimersByTimeAsync(125_000 + 2_000);
+  await expect(created).resolves.toMatchObject({ binding: { id: response.id } });
+  expect(keys).toEqual(['cloud-key', 'cloud-key']);
+  budget.dispose();
+  vi.useRealTimers();
+});

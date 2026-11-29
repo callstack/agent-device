@@ -76,6 +76,8 @@ const LIMIT_REFUSAL_MESSAGES = {
   key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
   account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
 } as const;
+// Long enough for the broker's longest provider allocation; a response lost past it is replayed.
+const CREATE_REQUEST_TIMEOUT_MS = 125_000;
 const CREATE_RETRY_INTERVAL_MS = 2_000;
 const PROGRESS_REQUEST_TIMEOUT_MS = 1_500;
 const RETRY_CREATION = Symbol('retry cloud session creation');
@@ -299,16 +301,25 @@ async function postCloudSession(
     ...(request.app ? [request.app.url, encodeURIComponent(request.app.url)] : []),
   ];
   let observeInitialRejection = attempt.observeInitialRejection;
-  // One create waits up to the remaining budget. A lost response is replayed with the same key.
+  // Each create waits up to its cap within the budget. A lost response is replayed with the same key.
   for (;;) {
     budget.assertOpen('allocation');
+    const requestCap = new AbortController();
+    const cap = Math.max(1, Math.min(CREATE_REQUEST_TIMEOUT_MS, budget.remainingMs()));
+    const timer = setTimeout(() => requestCap.abort(), cap);
     const value = await requestCreateResponse(
       url,
-      { method: 'POST', redirect: 'error', headers, body, signal: budget.signal },
+      {
+        method: 'POST',
+        redirect: 'error',
+        headers,
+        body,
+        signal: AbortSignal.any([budget.signal, requestCap.signal]),
+      },
       request.needs,
       credentials,
       observeInitialRejection,
-    );
+    ).finally(() => clearTimeout(timer));
     observeInitialRejection = undefined;
     const created = observeCreateResponse(value, access, attempt);
     if (created) return created;
