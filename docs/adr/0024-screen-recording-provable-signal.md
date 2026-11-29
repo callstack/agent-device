@@ -283,6 +283,12 @@ The existing `owned-processes.json` reaper keeps its narrow job:
 native children left behind by an incomplete start, before any manifest existed.
 It prefers `SIGINT` for `simctl` (#2457).
 
+This amendment narrows those rules for an Android recording whose owner left a stale device claim (ADR 0040).
+Recovery of that claim never exports the recording.
+It settles only a record that needs no export: a reattach that answers terminal, or one that leaves only descriptor cleanup.
+Every other record keeps the claim.
+A recording whose device has finished a later boot without its evidence settles without an export, unless its stop had begun and may have left a copy on the host.
+
 Artifact cleanup is a separate, explicit decision (rule 6).
 Session teardown and failed-start rollback dispose through the backend under the fence.
 They do this only after the manifest records that no recoverable export is lost.

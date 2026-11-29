@@ -1,6 +1,11 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
-import { androidRecordingDevice, recordingHost, recordingInput } from './fixtures.ts';
+import {
+  androidRecordingDevice,
+  recordingHost,
+  recordingInput,
+  recordingProcess,
+} from './fixtures.ts';
 import { bindAndroidScreenRecordingRuntime } from './runtime.ts';
 
 const start = async (overrides: Record<string, unknown>) =>
@@ -355,4 +360,249 @@ test('makes matching pending evidence cleanup-eligible and stops discovered exac
   });
   expect(removed).toEqual(['/data/local/tmp/agent-device-recording-777.mp4']);
   expect(signals).toEqual(['66']);
+});
+
+test.each([
+  {
+    caseName: 'a rotation interrupted its next launch',
+    chunks: (first: unknown) => [first],
+    pendingRemotePath: '/sdcard/agent-device-recording-2.mp4',
+    // The pending launch may hold frames even when the committed chunk is gone.
+    gone: (first: { remotePath: string }) => first.remotePath,
+  },
+  {
+    caseName: 'its active artifact went',
+    chunks: (first: unknown) => [
+      first,
+      {
+        index: 2,
+        remotePath: '/sdcard/agent-device-recording-2.mp4',
+        remotePid: '43',
+        remoteStartTime: '1',
+      },
+    ],
+    pendingRemotePath: undefined,
+    gone: () => '/sdcard/agent-device-recording-2.mp4',
+  },
+])(
+  'keeps a recording with committed chunks reattachable after $caseName',
+  async ({ chunks, pendingRemotePath, gone }) => {
+    let manifest = '';
+    let gonePath = '';
+    const runtime = await start({
+      writeManifest: async ({ contents }: { contents: string }) => {
+        manifest = contents;
+      },
+      readManifest: async () =>
+        manifest ? { status: 'read' as const, contents: manifest } : { status: 'missing' as const },
+      inspect: async () => 'missing' as const,
+      exists: async (remotePath: string) => remotePath !== gonePath,
+    });
+    const started = await runtime.screenRecordingStart(recordingInput());
+    const evidence = JSON.parse(manifest);
+    gonePath = gone(evidence.chunks[0]);
+    manifest = JSON.stringify({
+      ...evidence,
+      chunks: chunks(evidence.chunks[0]),
+      ...(pendingRemotePath === undefined ? {} : { pendingRemotePath }),
+    });
+
+    await expect(
+      runtime.screenRecordingReattach({ envelope: started.envelope }),
+    ).resolves.toMatchObject({ status: 'active' });
+  },
+);
+
+/**
+ * A recording whose device no longer holds its evidence, on a device answering for a later boot or
+ * for no boot at all: the serial now names a replacement emulator, or the original one is down.
+ */
+async function startThenLoseEvidence(device: {
+  manifest?: string;
+  boot: () => Promise<
+    { observed: true; bootedAtMs: number } | { observed: false; reason: 'unobserved' }
+  >;
+}) {
+  let manifest = '';
+  let replaced = false;
+  let launchedAtMs = Number.POSITIVE_INFINITY;
+  const deviceCalls: string[] = [];
+  const runtime = await start({
+    // The launch takes a moment, so an instant read before it is told apart from one after it.
+    start: async ({ remotePath }: { remotePath: string }) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      launchedAtMs = Date.now();
+      return recordingProcess('42', remotePath);
+    },
+    writeManifest: async ({ contents }: { contents: string }) => {
+      manifest = contents;
+    },
+    readManifest: async () => {
+      const contents = replaced ? device.manifest : manifest;
+      return contents ? { status: 'read' as const, contents } : { status: 'missing' as const };
+    },
+    observeBootTimeMs: device.boot,
+    stop: async ({ pid }: { pid: string }) => {
+      deviceCalls.push(`stop ${pid}`);
+      return 'stopped' as const;
+    },
+    remove: async (remotePath: string) => {
+      deviceCalls.push(`rm ${remotePath}`);
+      return true;
+    },
+    removeManifest: async (manifestPath: string) => {
+      deviceCalls.push(`rm ${manifestPath}`);
+      return true;
+    },
+  });
+  const started = await runtime.screenRecordingStart(recordingInput());
+  const recorderLiveAtMs = started.envelope.descriptor.body.recorderLiveAtMs as number;
+  expect(recorderLiveAtMs).toBeGreaterThanOrEqual(launchedAtMs);
+  replaced = true;
+  deviceCalls.length = 0;
+  return { runtime, envelope: started.envelope, recorderLiveAtMs, deviceCalls };
+}
+
+test('settles a recording whose serial now answers for a boot that began after its recorder ran', async () => {
+  let bootedAtMs = 0;
+  const lost = await startThenLoseEvidence({
+    boot: async () => ({ observed: true, bootedAtMs }),
+  });
+  bootedAtMs = lost.recorderLiveAtMs + 1;
+
+  await expect(lost.runtime.screenRecordingReattach({ envelope: lost.envelope })).resolves.toEqual({
+    status: 'missing',
+  });
+  await expect(lost.runtime.screenRecordingCleanup({ envelope: lost.envelope })).resolves.toEqual({
+    status: 'already-missing',
+  });
+  expect(lost.deviceCalls).toEqual([]);
+});
+
+test('leaves another recording the replacement boot holds alone while it settles this one', async () => {
+  let bootedAtMs = 0;
+  const foreign = JSON.stringify({
+    version: 1,
+    resourceKind: 'screen-recording',
+    fenceToken: 'someone-else',
+    fenceGeneration: 1,
+    sessionId: 'other-session',
+    deviceId: androidRecordingDevice.id,
+    startedAt: 1,
+    outputPath: '/tmp/other.mp4',
+    scope: 'device',
+    showTouches: false,
+    recordOnlySession: false,
+    chunks: [
+      {
+        index: 1,
+        remotePath: '/sdcard/agent-device-recording-9.mp4',
+        remotePid: '77',
+        remoteStartTime: '5',
+      },
+    ],
+    transportMode: 'local',
+  });
+  const lost = await startThenLoseEvidence({
+    manifest: foreign,
+    boot: async () => ({ observed: true, bootedAtMs }),
+  });
+  bootedAtMs = lost.recorderLiveAtMs + 1;
+
+  await expect(lost.runtime.screenRecordingReattach({ envelope: lost.envelope })).resolves.toEqual({
+    status: 'missing',
+  });
+  await expect(lost.runtime.screenRecordingCleanup({ envelope: lost.envelope })).resolves.toEqual({
+    status: 'already-missing',
+  });
+  expect(lost.deviceCalls).toEqual([]);
+});
+
+test('keeps a recording fenced while its device cannot place its boot after the recorder', async () => {
+  let boot: { observed: true; bootedAtMs: number } | { observed: false; reason: 'unobserved' } = {
+    observed: false,
+    reason: 'unobserved',
+  };
+  const lost = await startThenLoseEvidence({ boot: async () => boot });
+  const cases = [
+    { observed: false as const, reason: 'unobserved' as const },
+    // The boot the recorder ran on, or one no later than when it was seen running.
+    { observed: true as const, bootedAtMs: lost.recorderLiveAtMs },
+    { observed: true as const, bootedAtMs: lost.recorderLiveAtMs - 60_000 },
+  ];
+  for (const answer of cases) {
+    boot = answer;
+    await expect(
+      lost.runtime.screenRecordingReattach({ envelope: lost.envelope }),
+    ).resolves.toMatchObject({ status: 'unreattachable', reason: 'ownership-fence-lost' });
+    await expect(
+      lost.runtime.screenRecordingCleanup({ envelope: lost.envelope }),
+    ).resolves.toMatchObject({ status: 'cleanup-pending', reason: 'ownership-fence-lost' });
+  }
+  expect(lost.deviceCalls).toEqual([]);
+});
+
+test('reads no boot proof from a descriptor that never recorded when its recorder ran', async () => {
+  const lost = await startThenLoseEvidence({
+    boot: async () => ({ observed: true, bootedAtMs: Number.MAX_SAFE_INTEGER }),
+  });
+  const { recorderLiveAtMs: _recorded, ...legacyBody } = lost.envelope.descriptor.body;
+  const legacy = {
+    ...lost.envelope,
+    descriptor: { ...lost.envelope.descriptor, body: legacyBody },
+  };
+
+  await expect(lost.runtime.screenRecordingReattach({ envelope: legacy })).resolves.toMatchObject({
+    status: 'unreattachable',
+    reason: 'ownership-fence-lost',
+  });
+  await expect(lost.runtime.screenRecordingCleanup({ envelope: legacy })).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'ownership-fence-lost',
+  });
+});
+
+test('asks no boot question of a device that cannot read the recording evidence', async () => {
+  const boot = vi.fn(async () => ({
+    observed: true as const,
+    bootedAtMs: Number.MAX_SAFE_INTEGER,
+  }));
+  let unreachable = false;
+  const runtime = await start({
+    readManifest: async () =>
+      unreachable
+        ? { status: 'unavailable' as const, message: 'adb timed out' }
+        : { status: 'missing' as const },
+    observeBootTimeMs: boot,
+  });
+  const started = await runtime.screenRecordingStart(recordingInput());
+  unreachable = true;
+
+  await expect(
+    runtime.screenRecordingReattach({ envelope: started.envelope }),
+  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'owner-unavailable' });
+  await expect(runtime.screenRecordingCleanup({ envelope: started.envelope })).resolves.toEqual({
+    status: 'cleanup-pending',
+    reason: 'owner-unavailable',
+  });
+  expect(boot).not.toHaveBeenCalled();
+});
+
+test('keeps a recording whose stop began fenced after a later boot, for an export', async () => {
+  let bootedAtMs = 0;
+  const lost = await startThenLoseEvidence({
+    boot: async () => ({ observed: true, bootedAtMs }),
+  });
+  bootedAtMs = lost.recorderLiveAtMs + 1;
+  // A stop that got as far as collecting may have left the only copy on the host.
+  const stopped = {
+    ...lost.envelope,
+    metadata: { ...lost.envelope.metadata, stoppedAtMs: lost.recorderLiveAtMs + 1 },
+  };
+
+  await expect(lost.runtime.screenRecordingReattach({ envelope: stopped })).resolves.toMatchObject({
+    status: 'unreattachable',
+    reason: 'ownership-fence-lost',
+  });
+  expect(lost.deviceCalls).toEqual([]);
 });

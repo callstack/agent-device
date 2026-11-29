@@ -2,7 +2,9 @@ import { expect, test, vi } from 'vitest';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import { createDurableResourceEnvelope } from '../durable-resource-envelope.ts';
 import {
+  createTestCaptureDefinition,
   makeDurableCaptureContext,
+  makeDurableCaptureStartResult,
   testCaptureDefinition,
   testCaptureStore,
   TEST_CAPTURE_KIND,
@@ -160,3 +162,127 @@ test('a canceled recovery scope acquires no control for the records it has not r
     envelope: { lifecycle: 'open' },
   });
 });
+
+function writeOpenRecord(context: ReturnType<typeof makeDurableCaptureContext>): void {
+  testCaptureStore.write(
+    context.resourcePath,
+    createDurableResourceEnvelope({
+      resourceKind: TEST_CAPTURE_KIND,
+      sessionId: context.sessionName,
+      device: { id: 'emulator-5554', family: 'android', kind: 'emulator' },
+      owner: localRuntimeOwner('android'),
+      fence: context.fence,
+      lifecycle: 'open',
+      descriptor: { version: 1, body: { pid: 123 } },
+      metadata: { phase: 'active' },
+    }),
+  );
+}
+
+const recoveryScope = {
+  signal: new AbortController().signal,
+  diagnostics: { emit: () => {} },
+  progress: { report: () => {} },
+};
+
+test('a retained descriptor cleanup writes its outcome once, not on every retry', async () => {
+  const context = makeDurableCaptureContext();
+  writeOpenRecord(context);
+  const write = vi.fn(testCaptureStore.write);
+  const definition = createTestCaptureDefinition({ ...testCaptureStore, write });
+  const recover = async () =>
+    await recoverDurableCaptureResourcesAfterDaemonLock({
+      definition,
+      sessionsDir: context.sessionsDir,
+      resolveSessionDir: context.resolveSessionDir,
+      scope: recoveryScope,
+      acquireControl: async () => ({
+        reattach: async () =>
+          ({ status: 'unreattachable', reason: 'transport-not-reattachable' }) as const,
+        cleanup: async () => ({ status: 'cleanup-pending', reason: 'owner-unavailable' }) as const,
+        [Symbol.asyncDispose]: async () => {},
+      }),
+    });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await expect(recover()).resolves.toEqual({ scanned: 1, recovered: 0, retained: 1 });
+  }
+  expect(write).toHaveBeenCalledOnce();
+  expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
+    status: 'decoded',
+    envelope: {
+      lifecycle: 'open',
+      metadata: { phase: 'cleanup-pending', cleanupPendingReason: 'owner-unavailable' },
+    },
+  });
+});
+
+test.each([
+  {
+    caseName: 'a live capture without finishing or disposing it',
+    reattached: 'active',
+  },
+  {
+    caseName: 'one whose owner could not be reached',
+    reattached: 'unreattachable',
+  },
+] as const)('a retaining settlement keeps $caseName', async ({ reattached }) => {
+  const context = makeDurableCaptureContext();
+  writeOpenRecord(context);
+  const started = makeDurableCaptureStartResult(context);
+  const cleanup = vi.fn(async () => ({ status: 'cleaned' }) as const);
+  const write = vi.fn(testCaptureStore.write);
+
+  await expect(
+    recoverDurableCaptureResourcesAfterDaemonLock({
+      definition: createTestCaptureDefinition(
+        { ...testCaptureStore, write },
+        'preserve-retry-material',
+      ),
+      sessionsDir: context.sessionsDir,
+      resolveSessionDir: context.resolveSessionDir,
+      scope: recoveryScope,
+      reattachedSettlement: 'retain',
+      acquireControl: async () => ({
+        reattach: async () =>
+          reattached === 'active'
+            ? ({ status: 'active', handle: started.handle } as const)
+            : ({ status: 'unreattachable', reason: 'owner-unavailable' } as const),
+        cleanup,
+        [Symbol.asyncDispose]: async () => {},
+      }),
+    }),
+  ).resolves.toEqual({ scanned: 1, recovered: 0, retained: 1 });
+  expect(started.finish).not.toHaveBeenCalled();
+  expect(started.forceCleanup).not.toHaveBeenCalled();
+  expect(cleanup).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+test.each([
+  { caseName: 'found missing', reattached: { status: 'missing' } },
+  {
+    caseName: 'left only to its descriptor cleanup',
+    reattached: { status: 'unreattachable', reason: 'transport-not-reattachable' },
+  },
+] as const)(
+  'a retaining settlement still settles a capture its reattach $caseName',
+  async ({ reattached }) => {
+    const context = makeDurableCaptureContext();
+    writeOpenRecord(context);
+
+    await expect(
+      recoverDurableCaptureResourcesAfterDaemonLock({
+        definition: testCaptureDefinition,
+        sessionsDir: context.sessionsDir,
+        resolveSessionDir: context.resolveSessionDir,
+        scope: recoveryScope,
+        reattachedSettlement: 'retain',
+        acquireControl: async () => ({
+          reattach: async () => reattached,
+          cleanup: async () => ({ status: 'cleaned' }),
+          [Symbol.asyncDispose]: async () => {},
+        }),
+      }),
+    ).resolves.toEqual({ scanned: 1, recovered: 1, retained: 0 });
+  },
+);

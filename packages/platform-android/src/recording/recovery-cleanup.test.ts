@@ -273,7 +273,7 @@ test('refuses mode-mismatched recovery without using a replacement transport', a
   });
   await expect(
     composed.screenRecordingReattach({ envelope: started.envelope }),
-  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'transport-not-reattachable' });
+  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'owner-unavailable' });
   await expect(
     composed.screenRecordingCleanup({ envelope: started.envelope }),
   ).resolves.toMatchObject({ status: 'cleanup-pending', reason: 'owner-unavailable' });

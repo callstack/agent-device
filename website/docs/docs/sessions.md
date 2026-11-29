@@ -252,6 +252,16 @@ To free a device:
   uncertain, PID-reused, corrupt, and deleted-state-directory claims are refused with the reason;
   `device release` never forces them.
 - `open` replaces such a claim itself once that owner's durable resources are settled.
+- For an Android screen recording that owner left, daemon startup, `open` and `device release --stale`
+  settle only a recording that needs no export. That is one whose recorder ended with its artifact
+  gone, a launch interrupted before it committed a chunk, whose writer they stop and whose artifact
+  they delete as earlier releases did, or one whose serial answers for a completed boot that began
+  after the recorder ran and no longer holds the recording, unless a `record stop` had begun. Any
+  other recording keeps the claim and stays on the device, and so does one whose device does not
+  answer.
+- A recording started by an older agent-device version carries no boot record, so a replacement device cannot
+  settle it: delete `screen-recording.resource.json` from the owner's session directory, then run
+  `agent-device device release --stale` again.
 - If the device rebooted after a live owner's claim was taken, the reboot already ended that owner's
   app, runner, and accessibility session. `open` settles the owner's durable resources, takes the
   claim, and reports the release in `warnings`. `device release --stale` never checks for a

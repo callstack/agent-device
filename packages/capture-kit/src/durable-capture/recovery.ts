@@ -52,6 +52,11 @@ export type DurableCaptureRecoveryParams<K extends string, H extends LiveResourc
    * disposal runs after the fence is released. Each owner must bound its own cleanup.
    */
   acquisitionDeadlineMs?: number;
+  /**
+   * What recovery does with a live reattached resource: dispose of it (the default), or `retain` it
+   * untouched, settling only terminal or cleanup-only records.
+   */
+  reattachedSettlement?: 'force-cleanup' | 'retain';
   onDiagnostic?: (diagnostic: ResourceDiagnostic) => void;
 };
 
@@ -174,6 +179,10 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
     switch (authority.reattached.status) {
       case 'active': {
         const handle = authority.reattached.handle;
+        if (params.reattachedSettlement === 'retain') {
+          report(params, 'retained', resourcePath, { reason: 'export-deferred' });
+          return false;
+        }
         const cleanup = await withDurableCaptureResourceFence({
           store: params.definition.store,
           resourcePath,
@@ -202,7 +211,12 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
         });
         return true;
       case 'unreattachable': {
-        if (!allowsDurableCaptureDescriptorCleanup(authority.reattached.reason)) {
+        if (
+          !allowsDurableCaptureDescriptorCleanup(authority.reattached.reason) ||
+          (params.reattachedSettlement === 'retain' &&
+            authority.reattached.reason !==
+              DURABLE_RESOURCE_REASONS.transportNotReattachable.reason)
+        ) {
           report(params, 'retained', resourcePath, {
             reason: authority.reattached.reason,
             message: authority.reattached.message,

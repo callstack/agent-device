@@ -103,6 +103,11 @@ export function recordingHost(overrides: Record<string, unknown>): PlatformRunti
     },
     removeManifest: async (manifestPath: string) =>
       legacy.removeManifest ? await legacy.removeManifest(manifestPath) : true,
+    // A device a test does not reboot names no boot, which is what proves nothing.
+    observeBootTimeMs: async () =>
+      legacy.observeBootTimeMs
+        ? await legacy.observeBootTimeMs()
+        : { observed: false as const, reason: 'unobserved' as const },
     probeRunningWriters: async (remotePath: string) => {
       const found = await (legacy.findRunning?.(remotePath) ?? ['42', '43', '66']);
       if (!Array.isArray(found)) return found;

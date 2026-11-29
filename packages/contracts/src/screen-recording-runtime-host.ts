@@ -1,5 +1,6 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { AppError, ReasonTable } from '@agent-device/kernel/errors';
+import type { DeviceBootObservation } from './device-boot.ts';
 import type { RecordingExportQuality } from './recording-export-quality.ts';
 import type {
   HostCommandResult,
@@ -217,6 +218,12 @@ export type AndroidScreenRecordingTransport = Readonly<{
     signal?: AbortSignal,
   ): Promise<void>;
   removeManifest(manifestPath: string, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * When the current boot began, a host-clock bound never later than the real instant; `unobserved`
+   * until the boot completed and its storage is readable. Recovery reads a boot that began after a
+   * recorder was seen running as proof that recorder is gone (ADR 0040).
+   */
+  observeBootTimeMs(signal?: AbortSignal): Promise<DeviceBootObservation>;
 }>;
 
 export type AndroidScreenRecordingHost = Readonly<{

@@ -37,7 +37,7 @@ export function createDeviceClaimReconciler(params: {
         if (currentOwnership.status === 'missing') continue;
         // Recovery is intentionally sequential: resources can bind the same exact
         // device/runtime owner, so one must release its binding before the next starts.
-        const outcome = await resource.recover(params, sessionsDir, resourcePath);
+        const outcome = await resource.recover(params, sessionsDir, resourcePath, claim);
         if (outcome === 'retained') {
           return {
             status: 'retained',
@@ -143,6 +143,7 @@ type ClaimDurableResource = Readonly<{
     params: Parameters<typeof createDeviceClaimReconciler>[0],
     sessionsDir: string,
     resourcePath: string,
+    claim: DeviceClaim,
   ): Promise<DurableCaptureRecoveryOutcome>;
 }>;
 
@@ -161,12 +162,15 @@ const DEVICE_CLAIM_DURABLE_RESOURCES = {
   'screen-recording': {
     resourceKind: 'screen-recording',
     store: screenRecordingDurableResource.store,
-    recover: async (params, sessionsDir, resourcePath) =>
+    // An Android recording that still needs an export or a stop keeps the claim. Other families keep
+    // exact-owner cleanup.
+    recover: async (params, sessionsDir, resourcePath, claim) =>
       await recoverScreenRecordingResourceAfterDaemonLock({
         sessionsDir,
         resourcePath,
         gateway: params.gateway,
         scope: params.scope,
+        reattachedSettlement: claim.device.family === 'android' ? 'retain' : 'force-cleanup',
       }),
   },
   'audio-probe': {

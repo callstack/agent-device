@@ -170,6 +170,38 @@ export async function createAndroidScreenRecordingTransport(
     },
     removeManifest: async (manifestPath, signal) =>
       (await shell(['rm', '-f', manifestPath], signal)).exitCode === 0,
+    observeBootTimeMs: async (signal) => {
+      const { androidBootObservation } = await import('@agent-device/platform-android/device-boot');
+      try {
+        // Storage reads as absent until the boot completed and, on a file-based-encryption device,
+        // until its user unlocked credential storage.
+        const ready = await shell(
+          [
+            shellFragment(
+              'getprop sys.boot_completed; getprop ro.crypto.type; getprop sys.user.0.ce_available',
+            ),
+          ],
+          signal,
+        );
+        const [completed, encryption, unlocked] = ready.stdout
+          .split('\n')
+          .map((line) => line.trim());
+        if (
+          ready.exitCode !== 0 ||
+          completed !== '1' ||
+          (encryption === 'file' && unlocked !== 'true')
+        )
+          return { observed: false, reason: 'unobserved' } as const;
+        const probeStartedAtMs = Date.now();
+        return androidBootObservation(
+          probeStartedAtMs,
+          await shell(['cat', '/proc/uptime'], signal),
+        );
+      } catch {
+        // A read that timed out or lost the device names no boot, which proves nothing.
+        return { observed: false, reason: 'unobserved' } as const;
+      }
+    },
   });
 }
 

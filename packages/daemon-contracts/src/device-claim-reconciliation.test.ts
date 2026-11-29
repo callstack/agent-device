@@ -413,3 +413,102 @@ test.each(['.', '..'])(
     expect(fs.readFileSync(claimPath)).toEqual(claimEvidence);
   },
 );
+
+test.each([
+  {
+    caseName: 'on Android leaves it, untouched, to an export',
+    family: 'android',
+    result: { status: 'retained', reason: 'screen-recording-cleanup-pending' },
+    lifecycle: 'open',
+  },
+  {
+    caseName: 'on another family keeps exact-owner cleanup',
+    family: 'apple',
+    result: { status: 'reconciled' },
+    lifecycle: 'completed',
+  },
+] as const)(
+  'a dead owner recording reattached live $caseName',
+  async ({ family, result, lifecycle }) => {
+    const stateDir = mkdtempForTestSync('device-claim-recording-retain-');
+    const android = makeClaim(stateDir);
+    const claim: DeviceClaim =
+      family === 'android'
+        ? android
+        : {
+            ...android,
+            deviceKey: 'local:apple:ios:SIM-1',
+            device: { family, id: 'SIM-1', name: 'iPhone', kind: 'simulator', appleOs: 'ios' },
+          };
+    const env = { AGENT_DEVICE_CLAIMS_DIR: path.join(stateDir, 'claims') };
+    writeDeviceClaim(claim, env);
+    const outPath = path.join(stateDir, 'dead-owner.mp4');
+    const screenPath = screenRecordingDurableResource.store.resolvePath(
+      path.join(stateDir, 'sessions', claim.session),
+    );
+    screenRecordingDurableResource.store.write(
+      screenPath,
+      createDurableResourceEnvelope({
+        resourceKind: 'screen-recording',
+        sessionId: claim.session,
+        device: claim.device,
+        owner: localRuntimeOwner(family),
+        fence: { token: 'screen-fence', generation: 1 },
+        lifecycle: 'open',
+        descriptor: { version: 1, body: {} },
+        metadata: { phase: 'active' },
+      }),
+    );
+    const finish = vi.fn(async () => ({
+      status: 'completed' as const,
+      result: {
+        backend: 'adb screenrecord',
+        outPath,
+        startedAt: 1,
+        completedAt: 2,
+        scope: 'device' as const,
+        showTouches: false,
+        recordOnlySession: false,
+      },
+    }));
+    const forceCleanup = vi.fn(async () => ({ status: 'cleaned' as const }));
+    const handle = { finish, forceCleanup, [Symbol.asyncDispose]: async () => {} };
+    const gateway = {
+      bind: async ({ device }: { device: { kind: string } }) => ({
+        device,
+        owner: localRuntimeOwner(family),
+        facts: {
+          device: { family, kind: device.kind, providerMode: 'local' as const },
+          operations: {
+            screenRecordingReattach: { available: true as const },
+            screenRecordingCleanup: { available: true as const },
+          },
+        },
+        operations: {
+          screenRecordingReattach: async () => ({ status: 'active' as const, handle }),
+          screenRecordingCleanup: async () => ({ status: 'cleaned' as const }),
+        },
+        [Symbol.asyncDispose]: async () => {},
+      }),
+      shutdown: async () => {},
+    } as unknown as DeviceRuntimeGateway<PlatformRuntimeOperations>;
+    const reconcile = createOwnerScopedDeviceClaimReconciler({
+      scope,
+      beforeGateway: inspectDeviceClaimRecovery,
+      composeGateway: () => gateway,
+      trackDisposal: () => {},
+    });
+    const before = fs.readFileSync(screenPath);
+
+    await expect(settleVerifiedOrphanedClaim(claim, reconcile, env)).resolves.toEqual(result);
+    expect(finish).not.toHaveBeenCalled();
+    const cleanedUp = family !== 'android';
+    expect(forceCleanup).toHaveBeenCalledTimes(cleanedUp ? 1 : 0);
+    if (!cleanedUp) expect(fs.readFileSync(screenPath)).toEqual(before);
+    expect(fs.existsSync(resolveDeviceClaimPath(claim.deviceKey, env))).toBe(lifecycle === 'open');
+    expect(screenRecordingDurableResource.store.read(screenPath)).toMatchObject({
+      status: 'decoded',
+      envelope: { lifecycle },
+    });
+  },
+);

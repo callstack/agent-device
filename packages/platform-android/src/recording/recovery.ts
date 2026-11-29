@@ -23,6 +23,7 @@ import { nativeChunksDisposition } from './chunks.ts';
 import type { NativePathDisposition } from '@agent-device/contracts/recording-native-path';
 import { snapshot } from './live-snapshot.ts';
 import { finalizeAndroidRecording } from './finalize.ts';
+import { readStopCheckpoints } from '@agent-device/capture-kit/recording-stop-sequence';
 
 type Transport = Awaited<ReturnType<PlatformRuntimeHost['screenRecording']['android']['resolve']>>;
 type Envelope = Parameters<
@@ -31,13 +32,19 @@ type Envelope = Parameters<
 
 export type DescriptorEvidence =
   | Readonly<{ status: 'matched'; evidence: NativeManifest }>
-  | Readonly<{ status: 'transport-unavailable' | 'ownership-lost' }>;
+  | Readonly<{ status: 'transport-unavailable' | 'ownership-lost' }>
+  | Readonly<{ status: 'boot-ended'; recorderLiveAtMs: number }>;
 
+/**
+ * `boot-ended`: the device holds no matching evidence and has finished a boot that began after this
+ * recording's recorder was seen running, so that recorder is gone (ADR 0040).
+ */
 async function readDescriptorEvidence(params: {
   transport: Transport;
   device: Parameters<typeof nativeManifestMatchesEnvelope>[1];
   envelope: Envelope;
   descriptor: AndroidRecordingDescriptor;
+  signal?: AbortSignal;
 }): Promise<DescriptorEvidence> {
   const { transport, device, envelope, descriptor } = params;
   if (descriptor.transportMode !== transport.mode) return { status: 'transport-unavailable' };
@@ -45,10 +52,17 @@ async function readDescriptorEvidence(params: {
   if (nativeRead.status === 'unavailable') return { status: 'transport-unavailable' };
   const evidence =
     nativeRead.status === 'read' ? decodeNativeManifest(nativeRead.contents) : undefined;
-  return evidence &&
+  if (
+    evidence &&
     nativeManifestMatchesEnvelope(evidence, device, envelope) &&
     nativeManifestMatchesDescriptor(evidence, descriptor)
-    ? { status: 'matched', evidence }
+  )
+    return { status: 'matched', evidence };
+  const { recorderLiveAtMs } = descriptor;
+  if (recorderLiveAtMs === undefined) return { status: 'ownership-lost' };
+  const boot = await transport.observeBootTimeMs(params.signal);
+  return boot.observed && boot.bootedAtMs > recorderLiveAtMs
+    ? { status: 'boot-ended', recorderLiveAtMs }
     : { status: 'ownership-lost' };
 }
 
@@ -82,6 +96,7 @@ export async function reattachAndroidRecording(params: {
   transport: Transport;
   device: Parameters<typeof nativeManifestMatchesEnvelope>[1];
   input: Parameters<ScreenRecordingRuntimeOperations['screenRecordingReattach']>[0];
+  signal?: AbortSignal;
 }) {
   const { host, transport, device, input } = params;
   const parsed = androidScreenRecordingDescriptorCodec.decode(input.envelope.descriptor.body);
@@ -92,11 +107,15 @@ export async function reattachAndroidRecording(params: {
     device,
     envelope: input.envelope,
     descriptor: parsed.descriptor,
+    signal: params.signal,
   });
+  // A stop that began may have left a copy on the host, which only an export may settle.
+  if (recovered.status === 'boot-ended' && !stopBegan(input.envelope.metadata))
+    return { status: 'missing' as const };
   if (recovered.status !== 'matched')
     return unreattachable(
       recovered.status === 'transport-unavailable'
-        ? DURABLE_RESOURCE_REASONS.transportNotReattachable.reason
+        ? DURABLE_RESOURCE_REASONS.ownerUnavailable.reason
         : DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
     );
   return await reattachEvidence({
@@ -107,6 +126,11 @@ export async function reattachAndroidRecording(params: {
     descriptor: parsed.descriptor,
     evidence: recovered.evidence,
   });
+}
+
+function stopBegan(metadata: Envelope['metadata']): boolean {
+  const learned = readStopCheckpoints(metadata);
+  return learned.stoppedAtMs !== undefined || learned.collectedPath !== undefined;
 }
 
 export async function cleanupAndroidRecording(params: {
@@ -128,6 +152,7 @@ export async function cleanupAndroidRecording(params: {
     envelope: params.input.envelope,
     descriptor: parsed.descriptor,
   });
+  if (recovered.status === 'boot-ended') return { status: 'already-missing' };
   if (recovered.status !== 'matched')
     return recovered.status === 'transport-unavailable'
       ? { status: 'cleanup-pending', reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason }
@@ -166,7 +191,7 @@ async function reattachEvidence(params: {
       'Android recording completed evidence still names a live or unverifiable recorder.',
     );
   }
-  if (evidence.pendingRemotePath !== undefined)
+  if (evidence.pendingRemotePath !== undefined && evidence.chunks.length === 0)
     return unreattachable(
       DURABLE_RESOURCE_REASONS.transportNotReattachable.reason,
       'Android recording launch was interrupted before its process identity was committed.',
@@ -181,7 +206,13 @@ async function reattachEvidence(params: {
   // A recorder that is not running is only finished with once the device has *answered* that its
   // artifact is gone: a probe that could not run leaves the recording finishable, so the caller can
   // pull it when the device answers again instead of being told a loss nobody observed (ADR 0024).
-  if (running !== 'owned-alive' && (await transport.exists(active.remotePath)) === false)
+  // A longer recording still owes the export its other chunks.
+  if (
+    evidence.chunks.length === 1 &&
+    evidence.pendingRemotePath === undefined &&
+    running !== 'owned-alive' &&
+    (await transport.exists(active.remotePath)) === false
+  )
     return unreattachable(
       DURABLE_RESOURCE_REASONS.transportNotReattachable.reason,
       'Android recording process ended before its artifact could be recovered.',

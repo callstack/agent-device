@@ -24,6 +24,7 @@ export function recoverScreenRecordingResourceAfterDaemonLock(params: {
   gateway: DeviceRuntimeGateway<PlatformRuntimeOperations>;
   scope: PlatformRequestScope;
   acquisitionDeadlineMs?: number;
+  reattachedSettlement?: 'force-cleanup' | 'retain';
   onDiagnostic?: (diagnostic: ResourceDiagnostic) => void;
 }) {
   return screenRecordingDurableResource.recoverOne(
@@ -31,6 +32,7 @@ export function recoverScreenRecordingResourceAfterDaemonLock(params: {
       sessionsDir: params.sessionsDir,
       scope: params.scope,
       acquisitionDeadlineMs: params.acquisitionDeadlineMs,
+      reattachedSettlement: params.reattachedSettlement,
       onDiagnostic: params.onDiagnostic,
       acquireControl: async (envelope, scope) =>
         await acquireScreenRecordingRecoveryControl(params.gateway, envelope, scope),
