@@ -523,12 +523,12 @@ for (const scope of ['named', 'default']) {
 }
 
 test('connect refuses a non-loopback plaintext cloud origin before sending the API key', async () => {
-  const env = { ...cloudEnv(), AGENT_DEVICE_CLOUD_BASE_URL: 'http://cloud.example' };
+  const env = cloudEnv('http://cloud.example');
   const fetchMock = stubCloudApi();
   const refused = await runCliCapture(connectArgs, { env });
   expect(JSON.parse(refused.stdout).error).toMatchObject({
     code: 'INVALID_ARGS',
-    details: { reason: 'cloud_invalid_origin' },
+    details: { reason: 'insecure_credential_transport' },
   });
   expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -791,7 +791,7 @@ test('rolls back a malformed allocation whose ID was observed', async () => {
 });
 
 test.each([
-  ['http://unsafe.example', 'cloud_invalid_origin'],
+  ['http://unsafe.example', 'cloud_login_origin_mismatch'],
   ['https://other.example', 'cloud_login_origin_mismatch'],
 ])('disconnect refuses saved login issuer %s before any auth request', async (issuer, reason) => {
   const env = cloudEnv();
