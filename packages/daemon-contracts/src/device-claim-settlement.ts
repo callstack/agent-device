@@ -8,8 +8,9 @@ import {
   type readCurrentOwnerIdentity,
 } from '@agent-device/host-kit/process';
 import {
+  classifyDeviceClaimEntry,
   deviceClaimOwnerCannotRelease,
-  inspectDeviceClaimFile,
+  readDeviceClaimEntry,
   type DeviceClaimClassification,
   type InspectedDeviceClaim,
 } from './device-claim-inspection.ts';
@@ -113,34 +114,24 @@ export async function inspectExistingClaimSettlement(params: {
   observeDeviceBoot?: DeviceBootObservationService;
   env: EnvMap;
 }): Promise<InspectedClaimSettlement> {
-  const existing = await inspectDeviceClaimFile(
-    resolveDeviceClaimPath(params.deviceKey, params.env),
-  );
+  const existing = readDeviceClaimEntry(resolveDeviceClaimPath(params.deviceKey, params.env));
   if (!existing) return { status: 'available' };
-  if (
-    existing.claim &&
-    isAbandonedClaimOfThisDaemon(existing.claim, params.stateDir, params.owner)
-  ) {
-    return { status: 'available', superseded: existing.claim };
+  const claim = existing.claim;
+  if (!claim) return { status: 'conflict', conflict: existing };
+  if (isAbandonedClaimOfThisDaemon(claim, params.stateDir, params.owner)) {
+    return { status: 'available', superseded: claim };
   }
-  if (existing.claim && isCurrentClaimOwner(existing.claim, params, params.owner)) {
-    return { status: 'held', claim: existing.claim };
-  }
-  if (!existing.claim) return { status: 'conflict', conflict: existing };
+  if (isCurrentClaimOwner(claim, params, params.owner)) return { status: 'held', claim };
+  const conflict = (await classifyDeviceClaimEntry(existing))!;
   const settlement = await foreignClaimSettlement({
-    classification: existing.classification,
-    claim: existing.claim,
+    classification: conflict.classification,
+    claim,
     device: params.device,
     observeDeviceBoot: params.observeDeviceBoot,
   });
   return settlement.settles
-    ? {
-        status: 'reconcile',
-        claim: existing.claim,
-        conflict: existing,
-        tookOver: settlement.tookOver,
-      }
-    : { status: 'conflict', conflict: existing };
+    ? { status: 'reconcile', claim, conflict, tookOver: settlement.tookOver }
+    : { status: 'conflict', conflict };
 }
 
 /**
