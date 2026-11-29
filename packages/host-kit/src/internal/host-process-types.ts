@@ -2,7 +2,8 @@ import type { ExecOptions, ExecResult } from './exec.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
 /**
- * What the host says about a process, and what one process-table read needs. Types only:
+ * What the host says about a process, what one process-table read needs, and what a stop is told
+ * and concludes. Types only:
  * `host-process.ts` re-exports them, nothing imports this module at runtime, so it adds no
  * module to any import closure.
  */
@@ -46,3 +47,57 @@ export type ListHostProcessesOptions = {
   timeoutMs: number;
   runCommand?: HostProcessRunCommand;
 };
+
+/** The signal a stop opens with, before it escalates to SIGKILL. */
+export type GracefulStopSignal = 'SIGTERM' | 'SIGINT';
+
+/**
+ * The process to stop, and what the caller recorded about it. A stop signals only a process it can
+ * name: an `identity` that claims nothing is unverifiable, and so is one whose claims the host will
+ * not confirm.
+ */
+export type ProcessStopTarget = Readonly<{
+  pid: number;
+  identity: ProcessStopIdentity;
+}>;
+
+export type ProcessStopIdentity = Readonly<{
+  /** The start time recorded for this pid; a differing one proves the pid changed hands. */
+  startTime?: string;
+  /** Whether `command` names the process this stop is meant for. */
+  matches?: (command: string) => boolean;
+}>;
+
+/**
+ * How long each signal stage may wait for the exit. `termTimeoutMs` is the grace the opening
+ * signal gets, SIGTERM unless `gracefulSignal` names SIGINT for a process that finalizes its output
+ * on an interrupt; `killTimeoutMs` is how long SIGKILL may take to be confirmed.
+ */
+export type ProcessStopBudget = Readonly<{
+  termTimeoutMs: number;
+  killTimeoutMs: number;
+  gracefulSignal?: GracefulStopSignal;
+}>;
+
+/**
+ * What the host's facts say about the process a caller recorded. One rule answers every identity
+ * question before a signal:
+ *
+ * - `exited`: the host shows the pid as a zombie, so the recorded process already terminated.
+ * - `reassigned`: a readable start time contradicts the record, or, when no start time was
+ *   recorded, a readable command does: the pid now names a different process and the recorded one
+ *   is gone.
+ * - `ours`: every recorded claim was read and matches. One confirmed claim beside an unread one is
+ *   not enough, because the start-time and command reads can fail independently.
+ * - `unverified`: everything else. A claim the host did not answer, no claim at all, or a recorded
+ *   start time beside a command that does not match (the same lifetime may have exec'd or rewritten
+ *   its argv) is neither proof the recorded process is gone nor permission to signal.
+ */
+export type ProcessIdentityVerdict = 'ours' | 'exited' | 'reassigned' | 'unverified';
+
+export type WindowsProcessRow = Readonly<{
+  pid: number;
+  ppid?: number;
+  startTime: string | null;
+  command: string | null;
+}>;

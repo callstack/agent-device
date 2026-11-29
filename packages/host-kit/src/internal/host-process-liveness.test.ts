@@ -55,13 +55,19 @@ const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
 /** A Linux host, on any runner, whose `/proc` answers exactly these pids, with these states. */
 function linuxHostWithProc(states: Readonly<Record<number, string>>): void {
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
-  vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
-    if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
-    const pid = Number(/^\/proc\/(\d+)\/stat$/.exec(String(path))?.[1]);
+  mockProcReads((path) => {
+    if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+    const pid = Number(/^\/proc\/(\d+)\/stat$/.exec(path)?.[1]);
     const state = states[pid];
     if (state === undefined) throw new Error('ENOENT');
     return `${pid} (a) b) ${state} ${Array(18).fill('0').join(' ')} ${pid}00 0`;
   });
+}
+
+/** One fake for the identity reader's file reads, blocking and off the event loop. */
+function mockProcReads(read: (path: string) => string): void {
+  vi.spyOn(fs, 'readFileSync').mockImplementation((path) => read(String(path)));
+  vi.spyOn(fs.promises, 'readFile').mockImplementation(async (path) => read(String(path)));
 }
 
 beforeEach(() => {
@@ -304,9 +310,9 @@ for (const probe of ['single', 'sync', 'async'] as const) {
   test.skipIf(process.platform !== 'linux')(
     `Linux ${probe} identity survives a wall-clock step`,
     async () => {
-      vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
-        if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
-        if (String(path) === '/proc/4242/stat') {
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+        if (path === '/proc/4242/stat') {
           return `4242 (a) b) S ${Array(18).fill('0').join(' ')} 5371442 0`;
         }
         throw new Error('ENOENT');
@@ -338,9 +344,9 @@ for (const [psState, procState, zombie] of [
     async () => {
       // A pid reused between the ps snapshot and the /proc read must not pair one lifetime's
       // start token with the other lifetime's state.
-      vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
-        if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
-        if (String(path) === '/proc/4242/stat') {
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+        if (path === '/proc/4242/stat') {
           return `4242 (a) ${procState} ${Array(18).fill('0').join(' ')} 5371442 0`;
         }
         throw new Error('ENOENT');
@@ -372,8 +378,8 @@ test.skipIf(process.platform !== 'linux')(
       '4242 (broken) S 0',
       `4242 (broken) S ${Array(18).fill('0').join(' ')} nope`,
     ]) {
-      vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
-        if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
         if (stat === null) throw new Error('ENOENT');
         return stat;
       });
@@ -447,6 +453,46 @@ for (const probe of ['sync', 'async'] as const) {
     assert.equal(psRuns().length, 2);
   });
 }
+
+for (const probe of ['sync', 'async'] as const) {
+  test(`a Linux ${probe} snapshot reads a listed pid again after a first read that failed`, async () => {
+    linuxHostWithProc({});
+    let statReads = 0;
+    mockProcReads((path) => {
+      if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+      if (++statReads === 1) throw new Error('EIO');
+      return `303 (a) S ${Array(18).fill('0').join(' ')} 30300 0`;
+    });
+    const row = '303 Ss Mon Aug 10 20:00:00 2026\n';
+    psReturns(row);
+    psAnswersIdentity({ identity: row });
+
+    const observations =
+      probe === 'sync'
+        ? readHostProcessIdentityObservations([303])
+        : await readHostProcessIdentityObservationsAsync([303]);
+
+    assert.deepEqual(
+      [...observations],
+      [[303, { state: 'S', startTime: 'linux:test-boot:30300' }]],
+    );
+    assert.equal(statReads, 2);
+  });
+}
+
+test('Linux async identity reads never block on /proc', async () => {
+  linuxHostWithProc({ 101: 'S' });
+  psAnswersIdentity({ identity: '303 Ss Mon Aug 10 20:00:00 2026\n', command: '303 y\n' });
+  const blockingReads = () => vi.mocked(fs.readFileSync).mock.calls.length;
+
+  assert.equal((await readHostProcessIdentityObservationsAsync([101, 303])).size, 2);
+  assert.equal((await readProcessIdentities([101, 303])).get(303)?.command, 'y');
+  assert.equal(blockingReads(), 0);
+
+  // The control: the blocking snapshot reads the boot id and the stat line this way.
+  readHostProcessIdentityObservations([101]);
+  assert.equal(blockingReads(), 2);
+});
 
 /** The `-o` value of a ps call: `lstart=`-bearing reads pin locale and clock, the others must not. */
 function psFieldOf(args: readonly string[]): string {
