@@ -35,7 +35,7 @@ NSDictionary *failureResponse(NSString *requestId,
 BridgeRuntime *_Nullable sharedRuntime(NSString *_Nullable *_Nullable error);
 
 /// The process start time, as seconds and microseconds since the epoch, or nil when `pid` names no
-/// process. With the pid it names one process for its whole life, so a relaunch is a new process even
+/// live process: an exited process waiting to be reaped presents nothing. With the pid it names one process for its whole life, so a relaunch is a new process even
 /// when the kernel reuses the pid.
 NSString *_Nullable SnapshotBridgeProcessStartTime(pid_t pid);
 

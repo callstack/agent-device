@@ -52,11 +52,12 @@ one readiness allowance between binary preparation and helper startup.
 ## Target identity
 
 The guest server reads the target's kernel start time before and after it reads the tree.
-If the two reads differ, or the target exited, it refuses the read as `stale_target`.
+If the two reads differ, it refuses the read as `stale_target`.
 If the request names `expectedProcessStartTime` and the target's start time differs, it refuses the read in the same way.
+If no live process has the target pid, the reader answers the request, and the host explains a failed read with `ps`.
 A tree carries the start time as `processStartTime`.
 The host verifies the first read of a target generation with `ps`, and then sends that start time with each later read of the generation.
-Thus, a warm read runs no `ps` after the tree.
+A tree that carries the expected start time needs no `ps` after it.
 
 ## Foreground ownership
 

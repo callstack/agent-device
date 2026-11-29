@@ -135,7 +135,7 @@ export class SnapshotBridgeManager {
       const verifiedStartTime = input.target.processStartTime;
       const targetStartTime =
         expectedStartTime !== undefined
-          ? undefined
+          ? verifiedStartTime
           : (verifiedStartTime ?? (await this.readTargetStartTime(input.target, deadline)));
       let envelope: SnapshotBridgeEnvelope;
       try {
@@ -148,9 +148,14 @@ export class SnapshotBridgeManager {
         }
         throw error;
       }
-      if (targetStartTime !== undefined) {
-        await this.assertTargetStillCurrent(input.target, targetStartTime, deadline);
-        // The `ps` read ties the guest's start time to this generation for the reads after it.
+      // Only a tree that carries the expected start time is proven in the guest; any other tree
+      // gets the `ps` read, which also ties the guest's start time to this generation.
+      if (expectedStartTime === undefined || envelope.processStartTime !== expectedStartTime) {
+        await this.assertTargetStillCurrent(
+          input.target,
+          targetStartTime ?? (await this.readTargetStartTime(input.target, deadline)),
+          deadline,
+        );
         if (typeof envelope.processStartTime === 'string' && envelope.processStartTime) {
           this.targetStartTimes.set(udid, {
             generation: input.target.generation,

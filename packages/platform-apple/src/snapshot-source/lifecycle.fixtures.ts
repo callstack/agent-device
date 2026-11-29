@@ -158,8 +158,8 @@ export function createLifecycleFixture(
     responseGeneration?: string;
     responseErrorKind?: string;
     targetStartTimes?: Array<string | null>;
-    /** The start time the guest reports for the target on every tree it returns. */
-    guestStartTime?: string;
+    /** The start time the guest reports with each tree it returns, in order; none past the list. */
+    guestStartTimes?: Array<string | undefined>;
     /** Holds the bridge's directory setup open so a test can close the manager inside it. */
     pauseAtDirectorySetup?: () => Promise<void>;
     /** Holds a bridge connect open so a test can close the manager inside it. */
@@ -235,7 +235,7 @@ export function createLifecycleFixture(
         options.responsePid ?? target.pid,
         options.responseGeneration,
         options.responseErrorKind,
-        options.guestStartTime,
+        options.guestStartTimes,
       );
       sockets.push(socket);
       return socket;
@@ -317,7 +317,7 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
   private readonly responsePid: number;
   private readonly responseGeneration: string | undefined;
   private readonly responseErrorKind: string | undefined;
-  private readonly guestStartTime: string | undefined;
+  private readonly guestStartTimes: Array<string | undefined>;
   /** Every request frame this socket received, decoded. */
   readonly requests: Array<Readonly<Record<string, unknown>>> = [];
 
@@ -326,14 +326,14 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
     responsePid: number,
     responseGeneration: string | undefined,
     responseErrorKind?: string,
-    guestStartTime?: string,
+    guestStartTimes: Array<string | undefined> = [],
   ) {
     super();
     this.responseDelayMs = responseDelayMs;
     this.responsePid = responsePid;
     this.responseGeneration = responseGeneration;
     this.responseErrorKind = responseErrorKind;
-    this.guestStartTime = guestStartTime;
+    this.guestStartTimes = guestStartTimes;
   }
 
   write(frame: Buffer): boolean {
@@ -345,6 +345,7 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
       generation: string;
     };
     this.requests.push(request);
+    const guestStartTime = this.responseErrorKind ? undefined : this.guestStartTimes.shift();
     setTimeout(() => {
       if (this.destroyed) return;
       this.emit(
@@ -370,7 +371,7 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
                 generation: this.responseGeneration ?? request.generation,
                 truncated: false,
                 automationEnabled: true,
-                ...(this.guestStartTime ? { processStartTime: this.guestStartTime } : {}),
+                ...(guestStartTime ? { processStartTime: guestStartTime } : {}),
                 tree: {
                   XC_kAXXCAttributeElementType: 'Application',
                   XC_kAXXCAttributeChildren: [],

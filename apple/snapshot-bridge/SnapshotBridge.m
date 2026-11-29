@@ -99,19 +99,17 @@ static NSDictionary *staleTarget(NSDictionary *request, NSString *code, NSString
  * Answers one request and proves which process it read, so the host needs no process-table read
  * after it. The target's start time is read before and after the tree. A change between the two
  * reads, or a start time other than the `expectedProcessStartTime` the request names, refuses the
- * read as a stale target. A tree carries the start time as `processStartTime`.
+ * read as a stale target. A tree carries the start time as `processStartTime`. With no live target
+ * process the reader answers the request itself, and the host explains a failed read with its own
+ * identity read.
  */
 static NSDictionary *handleRequest(NSDictionary *request)
 {
   NSNumber *pid = request[@"pid"];
-  if (![pid isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)pid) == CFBooleanGetTypeID() ||
-      pid.doubleValue != floor(pid.doubleValue) || pid.doubleValue < 1 || pid.doubleValue > INT_MAX) {
-    return SnapshotBridgeHandleRequest(request);
-  }
-  NSString *startTime = SnapshotBridgeProcessStartTime(pid.intValue);
-  if (!startTime) {
-    return staleTarget(request, @"target-process-unavailable", @"the target process exited before its tree was read");
-  }
+  BOOL validPid = [pid isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)pid) != CFBooleanGetTypeID() &&
+      pid.doubleValue == floor(pid.doubleValue) && pid.doubleValue >= 1 && pid.doubleValue <= INT_MAX;
+  NSString *startTime = validPid ? SnapshotBridgeProcessStartTime(pid.intValue) : nil;
+  if (!startTime) return SnapshotBridgeHandleRequest(request);
   id expected = request[@"expectedProcessStartTime"];
   if ([expected isKindOfClass:NSString.class] && ![expected isEqualToString:startTime]) {
     return staleTarget(request, @"target-process-changed", @"the target pid names a new process");

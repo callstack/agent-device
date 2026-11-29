@@ -37,7 +37,7 @@ test('a target its resolver verified is read once, after the exchange', async ()
 test('a generation the guest already answered for is read with no process-table read', async () => {
   const fixture = createLifecycleFixture({
     targetStartTimes: ['original-start'],
-    guestStartTime: '1700000000.000001',
+    guestStartTimes: ['1700000000.000001', '1700000000.000001'],
   });
   const manager = new SnapshotBridgeManager(fixture.host);
   const read = async () =>
@@ -60,10 +60,35 @@ test('a generation the guest already answered for is read with no process-table 
   await manager.close();
 });
 
+test('a tree without the expected start time is verified by a process-table read', async () => {
+  const fixture = createLifecycleFixture({
+    targetStartTimes: ['original-start', 'original-start'],
+    guestStartTimes: ['1700000000.000001', undefined],
+  });
+  const manager = new SnapshotBridgeManager(fixture.host);
+  const read = async () =>
+    await manager.request({
+      target: { ...target, processStartTime: 'original-start' },
+      bridge,
+      limits,
+      maxDepth: 10,
+      deadline: deadline(),
+    });
+
+  await read();
+  await read();
+
+  assert.deepEqual(fixture.identityReads, [
+    { pid: target.pid, requestsSent: 1 },
+    { pid: target.pid, requestsSent: 2 },
+  ]);
+  await manager.close();
+});
+
 test('a new generation is verified by a process-table read again', async () => {
   const fixture = createLifecycleFixture({
     targetStartTimes: ['original-start', 'replacement-start'],
-    guestStartTime: '1700000000.000001',
+    guestStartTimes: ['1700000000.000001', '1700000000.000002'],
   });
   const manager = new SnapshotBridgeManager(fixture.host);
 
