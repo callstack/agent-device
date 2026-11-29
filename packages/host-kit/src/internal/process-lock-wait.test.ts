@@ -30,6 +30,7 @@ vi.mock('./exec.ts', async (importOriginal) => {
 });
 
 import type * as ProcessLock from './process-lock.ts';
+import { mockLinuxProcessStatAbsent } from './host-proc.fixtures.ts';
 import { writeLockOwnerFixture } from './process-lock.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
@@ -39,6 +40,8 @@ let acquireProcessLock: typeof ProcessLock.acquireProcessLock;
 // A fresh module per test starts with this process's own identity unread, as a new daemon does.
 beforeEach(async () => {
   vi.resetModules();
+  // These cases count process-tool runs, which Linux skips for a pid `/proc` answers.
+  mockLinuxProcessStatAbsent();
   ({ acquireProcessLock } = await import('./process-lock.ts'));
   tmpDir = mkdtempForTestSync('agent-device-process-lock-wait-');
   processToolRuns.sync = 0;
@@ -47,6 +50,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 

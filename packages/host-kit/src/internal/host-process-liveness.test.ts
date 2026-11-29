@@ -50,6 +50,20 @@ function psInstalledAt(installed: readonly string[]): void {
   });
 }
 
+const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
+/** A Linux host, on any runner, whose `/proc` answers exactly these pids, with these states. */
+function linuxHostWithProc(states: Readonly<Record<number, string>>): void {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
+  vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
+    if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+    const pid = Number(/^\/proc\/(\d+)\/stat$/.exec(String(path))?.[1]);
+    const state = states[pid];
+    if (state === undefined) throw new Error('ENOENT');
+    return `${pid} (a) b) ${state} ${Array(18).fill('0').join(' ')} ${pid}00 0`;
+  });
+}
+
 beforeEach(() => {
   mockLinuxProcessStatAbsent();
   mockRunCmdSync.mockReset();
@@ -58,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  Object.defineProperty(process, 'platform', HOST_PLATFORM);
 });
 
 test('isProcessZombie detects the Z state code with trailing flags', () => {
@@ -377,6 +392,61 @@ test.skipIf(process.platform !== 'linux')(
     }
   },
 );
+
+for (const probe of ['sync', 'async'] as const) {
+  const observe = async (pids: number[]) => [
+    ...(probe === 'sync'
+      ? readHostProcessIdentityObservations(pids)
+      : await readHostProcessIdentityObservationsAsync(pids)),
+  ];
+  const probeMock = probe === 'sync' ? mockRunCmdSync : mockRunCmd;
+  const psAnswers = (stdout: string, exitCode = 0) => {
+    const result = { stdout, stderr: '', exitCode };
+    probeMock.mockReturnValue(probe === 'sync' ? result : Promise.resolve(result));
+  };
+  const psRuns = () =>
+    [...mockRunCmdSync.mock.calls, ...mockRunCmd.mock.calls].map((call) => call[1]);
+  const live = [101, { state: 'S', startTime: 'linux:test-boot:10100' }];
+
+  test(`a Linux ${probe} snapshot of pids /proc answers runs no ps`, async () => {
+    linuxHostWithProc({ 101: 'S', 202: 'Z' });
+
+    assert.deepEqual(await observe([101, 202, 101]), [
+      live,
+      [202, { state: 'Z', startTime: 'linux:test-boot:20200' }],
+    ]);
+    assert.deepEqual(psRuns(), []);
+  });
+
+  test(`a Linux ${probe} snapshot asks one ps only about the pids /proc left unread`, async () => {
+    linuxHostWithProc({ 101: 'S' });
+    // 303 and 404 are listed by ps alone, 505 renders no token, and 606 is gone.
+    psAnswers(`303 Ss Mon Aug 10 20:00:00 2026
+404 Z Mon Aug 10 20:01:00 2026
+505 Ss 17 nov. 2026
+`);
+
+    assert.deepEqual(await observe([303, 101, 404, 505, 606]), [
+      live,
+      [303, { state: 'Ss', startTime: posixToken(2026, 7, 10, 20, 0, 0) }],
+      [404, { state: 'Z', startTime: posixToken(2026, 7, 10, 20, 1, 0) }],
+    ]);
+    assert.deepEqual(psRuns(), [['-p', '303,404,505,606', '-o', 'pid=,state=,lstart=']]);
+    assert.equal(probeMock.mock.calls.length, 1);
+  });
+
+  test(`a Linux ${probe} snapshot keeps /proc answers when ps answers nothing`, async () => {
+    linuxHostWithProc({ 101: 'S' });
+    psAnswers('', 1);
+    assert.deepEqual(await observe([101, 606]), [live]);
+
+    probeMock.mockImplementation(() => {
+      throw new Error('ps timed out');
+    });
+    assert.deepEqual(await observe([101, 606]), [live]);
+    assert.equal(psRuns().length, 2);
+  });
+}
 
 /** The `-o` value of a ps call: `lstart=`-bearing reads pin locale and clock, the others must not. */
 function psFieldOf(args: readonly string[]): string {

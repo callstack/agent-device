@@ -298,44 +298,45 @@ export function isProcessZombie(pid: number): boolean {
   return readProcessField(pid, 'state=')?.startsWith('Z') ?? false;
 }
 
-/** One blocking process-tool snapshot; unanswered pids are unknown, never absence. Use the async variant from waiting paths. */
+/** One blocking snapshot; unanswered pids are unknown, never absence. Use the async variant from waiting paths. */
 export function readHostProcessIdentityObservations(
   pids: Iterable<number>,
 ): ReadonlyMap<number, HostProcessIdentityObservation> {
-  const selected = uniquePositivePids(pids);
-  if (selected.length === 0) return new Map();
-  return readHostProcessIdentitySnapshot(selected, readHostProcessIdentityRowsSync(selected));
+  const { rows, unread } = readLinuxProcessIdentityRows(pids);
+  if (unread.length > 0) rows.push(...readHostProcessIdentityRowsSync(unread));
+  return identityObservations(rows);
 }
 
-/** {@link readHostProcessIdentityObservations} off the event loop: same snapshot, same fail-closed answer. */
+/** {@link readHostProcessIdentityObservations} with the process tool off the event loop. */
 export async function readHostProcessIdentityObservationsAsync(
   pids: Iterable<number>,
 ): Promise<ReadonlyMap<number, HostProcessIdentityObservation>> {
-  const selected = uniquePositivePids(pids);
-  if (selected.length === 0) return new Map();
+  const { rows, unread } = readLinuxProcessIdentityRows(pids);
+  if (unread.length === 0) return identityObservations(rows);
   // What a host says about a pid is never a toolchain command to route elsewhere, so the
-  // snapshot leaves the executor scope the way the synchronous probe already ignores it.
-  const rows = await withoutCommandExecutorOverride(() =>
-    readHostProcessIdentityRowsAsync(selected),
+  // query leaves the executor scope the way the synchronous probe already ignores it.
+  const listed = await withoutCommandExecutorOverride(() =>
+    readHostProcessIdentityRowsAsync(unread),
   );
-  return readHostProcessIdentitySnapshot(selected, rows);
+  return identityObservations([...rows, ...listed]);
 }
 
-function readHostProcessIdentitySnapshot(
-  pids: Iterable<number>,
-  rows: readonly HostProcessIdentityRow[],
-): ReadonlyMap<number, HostProcessIdentityObservation> {
-  const selected = uniquePositivePids(pids);
-  const observations = new Map<number, HostProcessIdentityObservation>();
-  if (selected.length === 0 || rows.length === 0) return observations;
-  const named = new Set(selected);
-  for (const row of rows) {
-    // A live row is never a zombie on Windows, and a zombie keeps its recorded start time, so
-    // the row the process tool answers is where both facts are.
-    if (!named.has(row.pid)) continue;
-    observations.set(row.pid, { state: row.state, startTime: row.startTime });
+/** Linux answers from `/proc`; only the pids left `unread` need the process tool. */
+function readLinuxProcessIdentityRows(pids: Iterable<number>) {
+  const rows: HostProcessIdentityRow[] = [];
+  const unread: number[] = [];
+  for (const pid of uniquePositivePids(pids)) {
+    const stat = readLinuxProcessStat(pid);
+    if (stat) rows.push({ pid, ...stat });
+    else unread.push(pid);
   }
-  return observations;
+  return { rows, unread };
+}
+
+function identityObservations(rows: readonly HostProcessIdentityRow[]) {
+  return new Map<number, HostProcessIdentityObservation>(
+    rows.map(({ pid, state, startTime }) => [pid, { state, startTime }]),
+  );
 }
 
 type HostProcessIdentityRow = Readonly<{ pid: number; state: string; startTime: string }>;
