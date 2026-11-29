@@ -14,7 +14,8 @@
     "maxResponseBytes",
     "nativeLevelsHint",
     "surfaceHostExecutables",
-    "simulatorUdid"
+    "simulatorUdid",
+    "expectedProcessStartTime"
   ],
   "responseKeys": [
     "protocolVersion",
@@ -30,7 +31,8 @@
     "error_kind",
     "error_code",
     "error",
-    "surfaceHostExecutable"
+    "surfaceHostExecutable",
+    "processStartTime"
   ],
   "attributeKeys": [
     "XC_kAXXCAttributeElementType",

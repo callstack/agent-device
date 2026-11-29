@@ -13,6 +13,7 @@
 
 #import <dlfcn.h>
 #import <signal.h>
+#import <sys/sysctl.h>
 #import <unistd.h>
 
 NSString *const kProtocolVersionKey = @"protocolVersion";
@@ -535,4 +536,17 @@ BridgeRuntime *sharedRuntime(NSString **error)
   });
   if (!runtime && error) *error = setupError ?: @"AX bridge runtime is unavailable";
   return runtime;
+}
+
+NSString *_Nullable SnapshotBridgeProcessStartTime(pid_t pid)
+{
+  struct kinfo_proc info;
+  size_t size = sizeof(info);
+  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+  if (sysctl(name, 4, &info, &size, NULL, 0) != 0 || size == 0 || info.kp_proc.p_pid != pid ||
+      info.kp_proc.p_stat == SZOMB) {
+    return nil;
+  }
+  struct timeval started = info.kp_proc.p_starttime;
+  return [NSString stringWithFormat:@"%ld.%06d", (long)started.tv_sec, (int)started.tv_usec];
 }

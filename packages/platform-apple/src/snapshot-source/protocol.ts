@@ -20,6 +20,7 @@ export const SNAPSHOT_SOURCE_WIRE_KEYS = Object.freeze([
   'nativeLevelsHint',
   'surfaceHostExecutables',
   'simulatorUdid',
+  'expectedProcessStartTime',
 ] as const);
 
 export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
@@ -37,6 +38,7 @@ export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
   'error_code',
   'error',
   'surfaceHostExecutable',
+  'processStartTime',
 ] as const);
 
 export const SNAPSHOT_SOURCE_ATTRIBUTE_KEYS = Object.freeze([
@@ -217,6 +219,8 @@ export function createSnapshotBridgeDescribeRequest(
     maxResponseBytes: number;
     nativeLevelsHint?: number;
     surfaceHosts?: SnapshotBridgeSurfaceHostCheck;
+    /** The guest refuses the read when the pid no longer names the process with this start time. */
+    expectedProcessStartTime?: string;
   }>,
 ): Readonly<Record<string, unknown>> {
   return Object.freeze({
@@ -236,6 +240,9 @@ export function createSnapshotBridgeDescribeRequest(
           surfaceHostExecutables: input.surfaceHosts.executables,
           simulatorUdid: input.surfaceHosts.simulatorUdid,
         }
+      : {}),
+    ...(input.expectedProcessStartTime !== undefined
+      ? { expectedProcessStartTime: input.expectedProcessStartTime }
       : {}),
   });
 }
@@ -320,7 +327,7 @@ export function bridgeFailureFromEnvelope(envelope: SnapshotBridgeEnvelope): nev
     throw snapshotSourceError('transport-failure', code, details);
   }
   if (kind === 'bad_request') throw snapshotSourceError('malformed-tree', code, details);
-  // Only the runner-served reader resolves its own target, so only it can see a new process.
+  // Each reader reads the target's start time around the tree, so either can see a new process.
   if (kind === 'stale_target') throw snapshotSourceError('stale-target', code, details);
   if (kind === 'response_limit_exceeded') {
     throw snapshotSourceError('transport-failure', code, details);
