@@ -27,6 +27,78 @@ afterEach(() => {
   else process.env.AGENT_DEVICE_EVENT_LOG_MAX_BYTES = originalMaxBytes;
 });
 
+test('recreates a removed event log directory on append', async () => {
+  const dir = path.join(mkdtempForTestSync('agent-device-event-log-'), 'session');
+  const eventLogPath = resolveSessionEventLogPath(dir);
+  appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, {});
+  await flushSessionEventLogWrites(eventLogPath);
+  fs.rmSync(dir, { recursive: true });
+  appendSessionEvent(eventLogPath, 'default', { kind: 'request.finished' }, {});
+  await flushSessionEventLogWrites(eventLogPath);
+  assert.equal(JSON.parse(fs.readFileSync(eventLogPath, 'utf8')).kind, 'request.finished');
+});
+
+test.each(['sidecar', 'active log'])(
+  'recreates a directory removed during the %s rename and preserves queued event order',
+  async (renameTarget) => {
+    const dir = path.join(mkdtempForTestSync('event-rotation-removed-'), 'session');
+    fs.mkdirSync(dir);
+    const eventLogPath = resolveSessionEventLogPath(dir);
+    const env = { AGENT_DEVICE_EVENT_LOG_MAX_BYTES: '256' };
+    const windowPath = `${eventLogPath}.window.json`;
+    fs.writeFileSync(
+      eventLogPath,
+      `${JSON.stringify({ version: 1, ts: 'fixed', session: 'default', kind: 'request.started', summary: 'x'.repeat(140) })}\n`,
+    );
+    const rename = fs.promises.rename.bind(fs.promises);
+    let removed = false;
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (source, destination) => {
+      const matches =
+        renameTarget === 'active log' ? source === eventLogPath : destination === windowPath;
+      if (!removed && matches) {
+        if (renameTarget === 'active log') assert.ok(fs.existsSync(windowPath));
+        fs.rmSync(dir, { recursive: true });
+        removed = true;
+      }
+      return rename(source, destination);
+    });
+    appendSessionEvent(eventLogPath, 'default', { kind: 'request.finished' }, env);
+    appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, env);
+    await flushSessionEventLogWrites(eventLogPath);
+
+    assert.ok(removed);
+    const { events } = readSessionEventLog(eventLogPath, { cursor: '0' });
+    assert.deepEqual(
+      events.map((event) => event.kind),
+      ['request.finished', 'request.started'],
+    );
+  },
+);
+
+test.each([
+  ['direct parent', '', 'EEXIST'],
+  ['ancestor', 'session', 'ENOTDIR'],
+])('reports a file at the %s as a mkdir failure', async (_location, child, errno) => {
+  const root = mkdtempForTestSync('event-parent-file-');
+  const parent = path.join(root, 'file');
+  fs.writeFileSync(parent, 'block');
+  const eventLogPath = resolveSessionEventLogPath(path.join(parent, child));
+  const logPath = path.join(root, 'diagnostics.ndjson');
+  await withDiagnosticsScope({ debug: true, logPath }, async () => {
+    appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, {});
+    await flushSessionEventLogWrites(eventLogPath);
+  });
+  const records = fs
+    .readFileSync(logPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const failure = records.find((record) => record.phase === 'session_event_log_write_failed');
+  assert.equal(failure?.data.operation, 'mkdir');
+  assert.equal(failure?.data.errno, errno);
+  assert.equal(fs.readFileSync(parent, 'utf8'), 'block');
+});
+
 test('a partial failed append refuses later appends and cursor reads without changing evidence', async () => {
   const eventLogPath = resolveSessionEventLogPath(
     mkdtempForTestSync('agent-device-event-log-partial-'),

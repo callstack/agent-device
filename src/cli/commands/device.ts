@@ -154,7 +154,7 @@ async function runDeviceRelease(flags: CliFlags, host: HostEnvironment): Promise
   if (flags.stale !== true) {
     throw new AppError(
       'INVALID_ARGS',
-      'device release only releases provably stale claims; pass --stale to confirm.',
+      'device release only releases claims with a reclaimable owner; pass --stale to confirm.',
       {
         hint: 'A live owner is released by closing its session from its own workspace, or by stopping its daemon: agent-device daemon stop --state-dir <owner state dir>.',
       },
@@ -229,7 +229,7 @@ function releaseRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
       ? `close the owning session from its workspace, or stop its daemon: agent-device daemon stop --state-dir ${shellQuoteIfNeeded(outcome.stateDir)}`
       : 'close the owning session from its workspace first.';
   }
-  return 'only provably dead owners are released; nothing was changed.';
+  return 'only reclaimable owners are released; nothing was changed.';
 }
 
 function serializeClaim(entry: InspectedDeviceClaim): Record<string, unknown> {
@@ -290,7 +290,7 @@ function renderDeviceStatus(
 function deviceStatusNoticeLines(options: DeviceStatusRenderOptions): string[] {
   if (options.staleOnly) {
     return options.releasableClaims > 0
-      ? [`Release provably dead owners with: ${options.releaseCommand}`]
+      ? [`Release reclaimable owners with: ${options.releaseCommand}`]
       : [];
   }
   if (options.hiddenStaleClaims === 0) return [];

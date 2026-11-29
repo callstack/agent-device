@@ -38,12 +38,22 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 let ownStartTime: string;
 
+function refuseProcRead(file: unknown): void {
+  if (String(file).startsWith('/proc/')) throw new Error('proc is hidden from this test');
+}
+
 beforeEach(() => {
-  // Linux answers from `/proc` first; hiding it makes every host read the process table.
-  const readFileSync = fs.readFileSync;
+  // Linux answers from `/proc` first; hiding it from blocking and async reads makes every host
+  // read the process table.
+  const { readFileSync } = fs;
+  const { readFile } = fs.promises;
   vi.spyOn(fs, 'readFileSync').mockImplementation((file, options) => {
-    if (String(file).startsWith('/proc/')) throw new Error('proc is hidden from this test');
+    refuseProcRead(file);
     return readFileSync(file, options);
+  });
+  vi.spyOn(fs.promises, 'readFile').mockImplementation(async (file, options) => {
+    refuseProcRead(file);
+    return await readFile(file, options);
   });
   const startTime = readProcessStartTime(process.pid);
   assert.ok(startTime, 'the host answers for this process');

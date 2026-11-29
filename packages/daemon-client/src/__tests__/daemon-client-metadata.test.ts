@@ -4,7 +4,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import { test, vi } from 'vitest';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
-import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { mkdtempForTestSync, withMockedPlatform } from '@agent-device/test-kit';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { inspectProcessLock } from '@agent-device/host-kit/file';
 import {
@@ -154,24 +154,27 @@ test('present invalid or unreadable metadata never admits a new daemon', async (
 test('reading the registered daemon runs no process tool', async () => {
   // Every client request reads the registration, and its lock owner is compared with the record
   // only, so a process-table read here would cost each request a blocking `ps` run for nothing.
-  const [stateDir] = scratchStateDir();
-  const paths = resolveDaemonPaths(stateDir);
-  const registration = await tryAcquireDaemonRegistration(paths);
-  if (registration.status !== 'acquired') throw new Error('registration refused');
-  registration.owner.publish({
-    httpPort: 41_234,
-    token: 'local-secret',
-    version: '0.0.0-test',
-    codeOrigin: 'installed',
+  // Linux answers an identity from `/proc`, so claim a host where each identity read runs a tool.
+  await withMockedPlatform('darwin', async () => {
+    const [stateDir] = scratchStateDir();
+    const paths = resolveDaemonPaths(stateDir);
+    const registration = await tryAcquireDaemonRegistration(paths);
+    if (registration.status !== 'acquired') throw new Error('registration refused');
+    registration.owner.publish({
+      httpPort: 41_234,
+      token: 'local-secret',
+      version: '0.0.0-test',
+      codeOrigin: 'installed',
+    });
+    try {
+      processTools.length = 0;
+      assert.equal((await readRegisteredDaemon(paths, { required: true })).token, 'local-secret');
+      assert.deepEqual(processTools, []);
+      // The control: judging the same lock owner's liveness does reach the process table here.
+      assert.equal(inspectProcessLock(paths.lockPath).state, 'held');
+      assert.notDeepEqual(processTools, []);
+    } finally {
+      await registration.owner.finish();
+    }
   });
-  try {
-    processTools.length = 0;
-    assert.equal((await readRegisteredDaemon(paths, { required: true })).token, 'local-secret');
-    assert.deepEqual(processTools, []);
-    // The control: judging the same lock owner's liveness does reach the process table here.
-    assert.equal(inspectProcessLock(paths.lockPath).state, 'held');
-    assert.notDeepEqual(processTools, []);
-  } finally {
-    await registration.owner.finish();
-  }
 });

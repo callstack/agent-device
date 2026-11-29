@@ -14,6 +14,8 @@ export type AndroidEscapeSurface = {
 export async function detectAndroidEscapeSurface(
   session: SessionState,
   observation?: AndroidObservationAdapter,
+  /** `skipAppFocusRead`: a blocking-dialog read taken after the action did not show the app focused. */
+  options: { skipAppFocusRead?: boolean } = {},
 ): Promise<AndroidEscapeSurface | null> {
   if (
     session.device.platform !== 'android' ||
@@ -31,7 +33,12 @@ export async function detectAndroidEscapeSurface(
     );
   }
 
-  if (await observation.readAppFocus(session.device, session.appBundleId)) return null;
+  if (
+    !options.skipAppFocusRead &&
+    (await observation.readAppFocus(session.device, session.appBundleId))
+  ) {
+    return null;
+  }
   const foreground = await observation.readAppState(session.device);
   const foregroundPackage = foreground.package?.trim();
   if (!foregroundPackage || foregroundPackage === session.appBundleId) return null;

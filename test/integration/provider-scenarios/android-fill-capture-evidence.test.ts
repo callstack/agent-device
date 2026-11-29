@@ -23,6 +23,7 @@ const APP = 'com.android.settings';
 const AMOUNT = `${APP}:id/amount`;
 const NOTE = `${APP}:id/note`;
 const TIP = `${APP}:id/tip`;
+const EDIT_TEXT = 'android.widget.EditText';
 const SELECTION = { platform: 'android' as const, serial: PROVIDER_SCENARIO_ANDROID.id };
 const UPPER = 100;
 const LOWER = 300;
@@ -31,7 +32,7 @@ const POINT = ['195', '130'];
 // A cold run transforms the daemon's lazily imported fill modules.
 const SCENARIO_TIMEOUT_MS = 30_000;
 // How far each post-input sample moves the clock. The 1.5 s verification deadline then admits
-// exactly two samples however busy the host is.
+// exactly two samples, whether the fill is confirmed or refused, however busy the host is.
 const SAMPLE_CLOCK_STEP_MS = 1_000;
 
 // `immediate` is the fill's own no-idle-wait acquisition: one before dispatch, the rest after it.
@@ -52,13 +53,101 @@ type Field = {
 type Device = {
   /** Document order; the hidden duplicate shares `amount`'s identity and is never on screen. */
   fields: Field[];
+  /** A passive label over `amount`, which the interactive presentation leaves out. */
+  label: boolean;
   events: string[];
   afterCapture?: (command: string) => void;
+  afterInput?: () => void;
   /** Which capture lacks cache-invalidation evidence; every other capture is fresh. */
   staleCapture?: 'pre-read';
 };
 
-type ElementTarget = 'selector' | 'ref';
+type FillTarget = 'selector' | 'point' | 'ref';
+
+const TARGETS: Array<{ target: FillTarget; resolution: string[] }> = [
+  { target: 'selector', resolution: ['capture:full'] },
+  { target: 'point', resolution: [] },
+  // A ref resolves from the frame the preceding snapshot issued.
+  { target: 'ref', resolution: [] },
+];
+
+test.each(TARGETS)(
+  'Android $target fill clears a field that moves on input, proven by the pre-read identity',
+  async ({ target, resolution }) => {
+    await withFillScenario(createDevice(), async ({ daemon, device }) => {
+      const positionals = await fillPositionals(daemon, target);
+      device.afterInput = () => swapSlots(device);
+      device.events.length = 0;
+
+      assertRpcOk(await fill(daemon, [...positionals, '']));
+
+      assert.deepEqual(device.events, [...resolution, PRE_READ, 'input', ...VERIFY]);
+      assert.deepEqual(visibleFields(device), [
+        { id: AMOUNT, text: '', top: LOWER, focused: true },
+        { id: NOTE, text: 'memo', top: UPPER, focused: false },
+      ]);
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test.each(TARGETS)(
+  'Android $target fill refuses the moved empty field when a hidden node shares its identity',
+  async ({ target, resolution }) => {
+    await withFillScenario(createDevice({ hiddenDuplicate: true }), async ({ daemon, device }) => {
+      const presented = await daemon.client().capture.snapshot({
+        interactiveOnly: true,
+        ...SELECTION,
+      });
+      assert.equal(presented.nodes.filter((node) => node.identifier === AMOUNT).length, 1);
+      const positionals = await fillPositionals(daemon, target);
+      device.afterInput = () => swapSlots(device);
+      device.events.length = 0;
+
+      const response = await fill(daemon, [...positionals, '']);
+
+      assert.equal(response.statusCode, 500, JSON.stringify(response.json));
+      const error = response.json?.error?.data;
+      assert.equal(error?.code, 'COMMAND_FAILED', JSON.stringify(response.json));
+      const details = error?.details as Record<string, unknown>;
+      assert.equal(details.failureReason, 'text_mismatch');
+      assert.equal(details.dispatched, 'unknown');
+      assert.deepEqual(device.events, [...resolution, PRE_READ, 'input', ...VERIFY]);
+      assert.deepEqual(visibleFields(device), [
+        { id: AMOUNT, text: '', top: LOWER, focused: true },
+        { id: NOTE, text: 'memo', top: UPPER, focused: false },
+      ]);
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
+
+test(
+  'Android selector fill acquires twice to resolve a node the interactive tree omits',
+  async () => {
+    await withFillScenario(createDevice({ label: true }), async ({ daemon, device }) => {
+      device.events.length = 0;
+
+      assertRpcOk(await fill(daemon, ['text="Total due"', '42']));
+
+      assert.deepEqual(device.events, [
+        'capture:full',
+        'capture:full',
+        PRE_READ,
+        'input',
+        ...VERIFY,
+      ]);
+      assert.deepEqual(
+        visibleFields(device).map(({ id, text }) => [id, text]),
+        [
+          [AMOUNT, '42'],
+          [NOTE, 'memo'],
+        ],
+      );
+    });
+  },
+  SCENARIO_TIMEOUT_MS,
+);
 
 const DUPLICATES = [{ hiddenDuplicate: false }, { hiddenDuplicate: true }];
 
@@ -94,8 +183,6 @@ test.each(MOVED_CASES)(
   },
   SCENARIO_TIMEOUT_MS,
 );
-
-const EDIT_TEXT = 'android.widget.EditText';
 
 /** Changes after resolution that leave no visible node with `amount`'s identity at the point. */
 const IDENTITY_LOST_CASES: Array<{ change: string; mutate: (device: Device) => void }> = [
@@ -193,8 +280,8 @@ test(
 
       assert.equal(data.targetIdentity, 'unverified', JSON.stringify(data));
       assert.deepEqual(visibleFields(device), [
-        { id: AMOUNT, className: EDIT_TEXT, text: '42', top: UPPER, focused: true },
-        { id: NOTE, className: EDIT_TEXT, text: 'memo', top: LOWER, focused: false },
+        { id: AMOUNT, text: '42', top: UPPER, focused: true },
+        { id: NOTE, text: 'memo', top: LOWER, focused: false },
       ]);
     });
   },
@@ -211,8 +298,8 @@ test.each(DUPLICATES)(
 
       assert.deepEqual(device.events, ['capture:full', PRE_READ, 'input', ...VERIFY]);
       assert.deepEqual(visibleFields(device), [
-        { id: AMOUNT, className: EDIT_TEXT, text: '42', top: UPPER, focused: true },
-        { id: NOTE, className: EDIT_TEXT, text: 'memo', top: LOWER, focused: false },
+        { id: AMOUNT, text: '42', top: UPPER, focused: true },
+        { id: NOTE, text: 'memo', top: LOWER, focused: false },
       ]);
     });
   },
@@ -230,8 +317,8 @@ test(
 
       assert.deepEqual(device.events, [PRE_READ, 'input', ...VERIFY]);
       assert.deepEqual(visibleFields(device), [
-        { id: AMOUNT, className: EDIT_TEXT, text: 'old', top: LOWER, focused: false },
-        { id: NOTE, className: EDIT_TEXT, text: '42', top: UPPER, focused: true },
+        { id: AMOUNT, text: 'old', top: LOWER, focused: false },
+        { id: NOTE, text: '42', top: UPPER, focused: true },
       ]);
     });
   },
@@ -246,6 +333,18 @@ async function fill(daemon: ProviderScenarioHarness, positionals: string[]) {
   } finally {
     vi.useRealTimers();
   }
+}
+
+async function fillPositionals(
+  daemon: ProviderScenarioHarness,
+  target: FillTarget,
+): Promise<string[]> {
+  if (target === 'point') return POINT;
+  if (target === 'selector') return [`id="${AMOUNT}"`];
+  const snapshot = await daemon.client().capture.snapshot({ interactiveOnly: true, ...SELECTION });
+  const amount = snapshot.nodes.find((node) => node.identifier === AMOUNT);
+  assert.ok(amount, JSON.stringify(snapshot.nodes));
+  return [`@${amount.ref}`];
 }
 
 /** Resolves `amount`, then the two visible fields trade places before the fill reads the point. */
@@ -269,7 +368,7 @@ async function elementPositionals(
   return [`@${amount.ref}`];
 }
 
-function createDevice(options: { hiddenDuplicate?: boolean } = {}): Device {
+function createDevice(options: { hiddenDuplicate?: boolean; label?: boolean } = {}): Device {
   const field = (id: string, text: string, top: number, visible = true): Field => ({
     id,
     className: EDIT_TEXT,
@@ -284,6 +383,7 @@ function createDevice(options: { hiddenDuplicate?: boolean } = {}): Device {
       field(NOTE, 'memo', LOWER),
       ...(options.hiddenDuplicate ? [field(AMOUNT, 'recycled', 480, false)] : []),
     ],
+    label: options.label === true,
     events: [],
   };
 }
@@ -295,8 +395,10 @@ function swapSlots(device: Device): void {
   }
 }
 
-function visibleFields(device: Device): Array<Omit<Field, 'visible'>> {
-  return device.fields.flatMap(({ visible, ...field }) => (visible ? [field] : []));
+function visibleFields(device: Device): Array<Pick<Field, 'id' | 'text' | 'top' | 'focused'>> {
+  return device.fields.flatMap(({ id, text, top, focused, visible }) =>
+    visible ? [{ id, text, top, focused }] : [],
+  );
 }
 
 function hierarchyXml(device: Device): string {
@@ -307,10 +409,16 @@ function hierarchyXml(device: Device): string {
     const role = `<node class="${field.composeRole}" package="${APP}" bounds="${bounds}" enabled="true" visible-to-user="${field.visible}" />`;
     return `<node ${attrs}>${role}</node>`;
   });
+  const label = device.label
+    ? [
+        `<node class="android.widget.TextView" package="${APP}" text="Total due" bounds="[40,115][200,145]" enabled="true" visible-to-user="true" />`,
+      ]
+    : [];
   return [
     '<hierarchy rotation="0">',
     `<node window-index="0" window-type="1" window-layer="1" window-active="true" window-focused="true" class="android.widget.FrameLayout" package="${APP}" bounds="[0,0][390,600]" enabled="true" visible-to-user="true">`,
     ...fields,
+    ...label,
     '</node>',
     '</hierarchy>',
   ].join('');
@@ -368,7 +476,7 @@ function ok(stdout: string) {
 const HELPER_PROTOCOL = 'android-snapshot-helper-v1';
 const SESSION_SECRET = 'ab'.repeat(32);
 
-/** The persistent helper session: the route that carries the pre-read and the fill input. */
+/** The persistent helper session: the route that carries the pre-read into fill verification. */
 function startHelperSession(device: Device, args: readonly string[]): AndroidAdbProcess {
   const socketName = args[args.indexOf('sessionSocket') + 1]!;
   const child = Object.assign(new EventEmitter(), {
@@ -462,6 +570,7 @@ function answerSessionCommand(
     !device.events.includes('input');
   const xml = hierarchyXml(device);
   device.afterCapture?.(command.name);
+  // The completeness facts the fill's identity proof requires.
   return respond(
     {
       rootPresent: 'true',
@@ -487,4 +596,5 @@ function receiveFill(
   assert.ok(hit, `no field at ${input.x},${input.y}`);
   for (const field of device.fields) field.focused = field === hit;
   hit.text = input.text;
+  device.afterInput?.();
 }

@@ -17,11 +17,13 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { ownerIdentityMatches, readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
 import {
+  classifyDeviceClaimEntries,
   classifyDeviceClaimEntry,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   inspectDeviceClaimFile,
   inspectDeviceClaimsAsync,
+  readDeviceClaimEntries,
   readDeviceClaimEntry,
   type DeviceClaimClassification,
   type DeviceClaimSelectors,
@@ -139,21 +141,18 @@ async function inspectOverlappingHostScopedClaims(
   identity: DeviceIdentity,
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
 ): Promise<InspectedClaimSettlement[]> {
-  const settlements: InspectedClaimSettlement[] = [];
-  for (const entry of await inspectDeviceClaimsAsync({}, params.env)) {
-    if (!entry.claim) {
-      settlements.push({ status: 'conflict', conflict: entry });
-      continue;
-    }
-    if (!isClaimOfHostScopedDevice(identity, entry.claim)) continue;
-    const current = await inspectDeviceClaimFile(
-      resolveDeviceClaimPath(entry.claim.deviceKey, params.env),
-    );
-    if (current) {
-      settlements.push(inspectOverlappingHostScopedClaim(current, params.stateDir, owner));
-    }
-  }
-  return settlements;
+  const overlapping = readDeviceClaimEntries({}, params.env).filter(
+    ({ fileName, claim }) =>
+      !claim ||
+      (isClaimOfHostScopedDevice(identity, claim) &&
+        isCanonicalClaimFile(fileName, claim.deviceKey, params.env)),
+  );
+  return await judgeOverlappingHostScopedClaims(overlapping, params.stateDir, owner);
+}
+
+/** An acquisition reads a decoded claim only from the file its device key names. */
+function isCanonicalClaimFile(fileName: string, deviceKey: string, env: EnvMap): boolean {
+  return path.basename(resolveDeviceClaimPath(deviceKey, env)) === fileName;
 }
 
 /** The host a host-scoped device (ADR 0035) belongs to, or `undefined` for a host itself. */
@@ -458,20 +457,19 @@ async function settleHostScopedDeviceClaims(
   params: { stateDir: string; env: EnvMap; reconcileOrphanedDeviceClaim: DeviceClaimReconciler },
 ): Promise<{ abandoned: string[]; conflict?: InspectedDeviceClaim }> {
   const abandoned: string[] = [];
-  for (const entry of await inspectDeviceClaimsAsync({}, params.env)) {
+  for (const entry of readDeviceClaimEntries({}, params.env)) {
     const scanned = entry.claim;
     if (!scanned) return { conflict: entry, abandoned: [] };
     if (!isClaimOfHostScopedDevice(identity, scanned)) continue;
     const conflict = await withDeviceClaimLock(scanned.deviceKey, params.env, async () => {
-      const current = await inspectDeviceClaimFile(
-        resolveDeviceClaimPath(scanned.deviceKey, params.env),
-      );
+      const current = readDeviceClaimEntry(resolveDeviceClaimPath(scanned.deviceKey, params.env));
       if (!current) return undefined;
-      const settlement = inspectOverlappingHostScopedClaim(
-        current,
+      const judged = await judgeOverlappingHostScopedClaims(
+        [current],
         params.stateDir,
         readCurrentOwnerIdentity(),
       );
+      const settlement = judged[0]!;
       if (settlement.status === 'available') {
         if (settlement.superseded) abandoned.push(settlement.superseded.deviceKey);
         return undefined;
@@ -482,11 +480,27 @@ async function settleHostScopedDeviceClaims(
         params.reconcileOrphanedDeviceClaim,
         params.env,
       );
-      return settled.status === 'retained' ? current : undefined;
+      return settled.status === 'retained' ? settlement.conflict : undefined;
     });
     if (conflict) return { conflict, abandoned: [] };
   }
   return { abandoned };
+}
+
+/**
+ * Decides decoded claims for a host acquisition. The record alone settles an unreadable claim and one
+ * this daemon abandoned; every other owner is judged, all from one process-table snapshot.
+ */
+async function judgeOverlappingHostScopedClaims(
+  entries: readonly InspectedDeviceClaim[],
+  stateDir: string,
+  owner: ReturnType<typeof readCurrentOwnerIdentity>,
+) {
+  const judged = await classifyDeviceClaimEntries(
+    entries,
+    (claim) => !isAbandonedClaimOfThisDaemon(claim, stateDir, owner),
+  );
+  return judged.map((entry) => inspectOverlappingHostScopedClaim(entry, stateDir, owner));
 }
 
 function inspectOverlappingHostScopedClaim(
