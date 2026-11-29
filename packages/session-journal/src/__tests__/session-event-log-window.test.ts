@@ -27,6 +27,17 @@ afterEach(() => {
   else process.env.AGENT_DEVICE_EVENT_LOG_MAX_BYTES = originalMaxBytes;
 });
 
+test('recreates a removed event log directory on append', async () => {
+  const dir = path.join(mkdtempForTestSync('agent-device-event-log-'), 'session');
+  const eventLogPath = resolveSessionEventLogPath(dir);
+  appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, {});
+  await flushSessionEventLogWrites(eventLogPath);
+  fs.rmSync(dir, { recursive: true });
+  appendSessionEvent(eventLogPath, 'default', { kind: 'request.finished' }, {});
+  await flushSessionEventLogWrites(eventLogPath);
+  assert.equal(JSON.parse(fs.readFileSync(eventLogPath, 'utf8')).kind, 'request.finished');
+});
+
 test('a partial failed append refuses later appends and cursor reads without changing evidence', async () => {
   const eventLogPath = resolveSessionEventLogPath(
     mkdtempForTestSync('agent-device-event-log-partial-'),
