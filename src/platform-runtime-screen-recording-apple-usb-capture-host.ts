@@ -87,8 +87,8 @@ const EXIT_MEANINGS: Readonly<Record<number, ExitMeaning>> = {
  *
  * A capture source carries only the device name, so the recording is kept only when no other Apple
  * device in the daemon's inventory, cabled or wireless, has that name. The inventory read takes about
- * 2 s, so it runs while the helper starts. A capture of a shared name is discarded before it is
- * returned, and the runner records instead.
+ * 2 s, so it runs while the helper starts, and only a helper that recorded waits for it. A capture of
+ * a shared name is discarded before it is returned, and the runner records instead.
  */
 export async function startAppleUsbCaptureRecording(
   host: HostEnvironment,
@@ -99,20 +99,14 @@ export async function startAppleUsbCaptureRecording(
   const nameIsUnique = deviceNameIsUnique(device);
   // The helper outcome decides what is awaited next, so a failed read must not surface as unhandled.
   nameIsUnique.catch(() => undefined);
-  let started: IosUsbCaptureStart;
-  try {
-    started = await startUsbCaptureHelper(host, device, outputPath, signal);
-  } catch (error) {
-    if (await nameIsUnique.catch(() => true)) throw error;
-    return nameShared(device);
-  }
+  // A helper that failed or could not record answers at once: only a recording needs the name check.
+  const started = await startUsbCaptureHelper(host, device, outputPath, signal);
+  if (started.status === 'unavailable') return started;
   // An inventory that cannot be read proves no name unique.
   if (await nameIsUnique.catch(() => false)) return started;
-  if (started.status === 'recording') {
-    await started.process.terminate();
-    await started.process.wait.catch(() => undefined);
-    fs.rmSync(outputPath, { force: true });
-  }
+  await started.process.terminate();
+  await started.process.wait.catch(() => undefined);
+  fs.rmSync(outputPath, { force: true });
   return nameShared(device);
 }
 

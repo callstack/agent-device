@@ -186,3 +186,34 @@ test('a capture whose name only the target has is kept', async () => {
   expect(started).toEqual({ status: 'recording', process });
   expect(process.terminate).not.toHaveBeenCalled();
 });
+
+test('a helper that cannot record answers without waiting for the inventory', async () => {
+  const cabled = iphone('00008101-000A1B2C3D4E001E');
+  const inventory = vi.fn(() => new Promise<never>(() => {}));
+  hostRecorder.startAppleHostRecorder.mockRejectedValueOnce(
+    new UsbCaptureUnavailable(
+      'ios_usb_capture_camera_access_not_authorized',
+      'macOS camera access is not authorized',
+    ),
+  );
+  const unavailable = withTestDeviceInventory(
+    { local: inventory },
+    async () =>
+      await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, cabled, '/tmp/usb-capture.mp4'),
+  );
+  await expect(unavailable).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'ios_usb_capture_camera_access_not_authorized',
+    message: 'macOS camera access is not authorized',
+  });
+
+  const failure = new Error('the capture session refused the device');
+  hostRecorder.startAppleHostRecorder.mockRejectedValueOnce(failure);
+  await expect(
+    withTestDeviceInventory(
+      { local: inventory },
+      async () =>
+        await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, cabled, '/tmp/usb-capture.mp4'),
+    ),
+  ).rejects.toBe(failure);
+});
