@@ -22,6 +22,7 @@ import {
 } from './adb-shell-protocol.ts';
 import type {
   AndroidAdbExecutor,
+  AndroidHelperSessionScope,
   AndroidSnapshotHelperCaptureOptions,
 } from './snapshot-helper-types.ts';
 import {
@@ -116,6 +117,65 @@ const sessions = (): Map<string, AndroidSnapshotHelperSession> =>
 const failedSessionsSlot = Symbol('androidSnapshotHelperFailedSessions');
 const failedSessions = (): Map<string, number> =>
   runtimeSlot(failedSessionsSlot, () => new Map<string, number>());
+
+/**
+ * Device key → the operations holding the device and the session generation that was live when the
+ * first of them began. Concurrent and nested operations share one hold.
+ */
+type AndroidSnapshotHelperOperationHold = {
+  holders: number;
+  foundGeneration: AndroidSnapshotHelperSession | undefined;
+};
+const operationHoldsSlot = Symbol('androidSnapshotHelperOperationHolds');
+const operationHolds = (): Map<string, AndroidSnapshotHelperOperationHold> =>
+  runtimeSlot(operationHoldsSlot, () => new Map<string, AndroidSnapshotHelperOperationHold>());
+
+/**
+ * Runs one backend operation as an owner of the session generation its captures start. Inside the
+ * hold, each capture is still a fresh read, but it reuses the held generation instead of releasing
+ * it. Other commands on the device piggyback on the held generation as on any live session; the
+ * operation's own input dispatch decides whether it uses it. Operations that overlap on one device, nested or concurrent, share the hold: the last
+ * holder to return or throw stops the generation the holders started. A generation that was live
+ * when the hold began belongs to another owner and keeps running.
+ */
+export async function holdAndroidSnapshotHelperSessionForOperation<T>(
+  deviceKey: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const hold = operationHolds().get(deviceKey) ?? {
+    holders: 0,
+    foundGeneration: sessions().get(deviceKey),
+  };
+  hold.holders += 1;
+  operationHolds().set(deviceKey, hold);
+  try {
+    return await operation();
+  } finally {
+    hold.holders -= 1;
+    if (hold.holders === 0 && operationHolds().get(deviceKey) === hold) {
+      operationHolds().delete(deviceKey);
+      const current = sessions().get(deviceKey);
+      if (current && current !== hold.foundGeneration) {
+        await stopAndroidSnapshotHelperSession(deviceKey);
+      }
+    }
+  }
+}
+
+/**
+ * Whether a capture stops the session when it finishes. An operation hold releases for its whole
+ * operation. A transient read keeps a session it found running and releases one it had to start.
+ * Otherwise only a command-scoped capture releases.
+ */
+export async function releasesAndroidSnapshotHelperSessionAfterCapture(
+  deviceKey: string,
+  capture: { transient: boolean; helperSessionScope?: AndroidHelperSessionScope },
+): Promise<boolean> {
+  if (operationHolds().has(deviceKey)) return false;
+  if (capture.transient)
+    return (await getLiveAndroidSnapshotHelperSession(deviceKey)) === undefined;
+  return capture.helperSessionScope !== 'daemon-session';
+}
 
 /**
  * Starts (or reuses) the session without capturing, so a helper-backed read that is not a snapshot
@@ -652,6 +712,7 @@ export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
     // retirement, or a failed start is still standing.
     sessions().clear();
     failedSessions().clear();
+    operationHolds().clear();
     resetAndroidSnapshotHelperRetirements();
     resetAndroidAdbShellProtocolProbes();
   }
