@@ -6,7 +6,13 @@ import path from 'node:path';
 import { connectCommand } from '../cli/commands/connection.ts';
 import { writeCliSession } from '../cli/auth-session.ts';
 import { runCliCapture } from './cli-capture.ts';
-import { cloudEnv, connectArgs, hostedDevice, stubCloudApi } from './cli-cloud-session.fixtures.ts';
+import {
+  cloudEnv,
+  connectArgs,
+  hostedDevice,
+  stubCloudApi,
+  stubFetchWithReceipts,
+} from './cli-cloud-session.fixtures.ts';
 import { resolveHostedCloudAccess } from '../cli/connection/cloud-access.ts';
 import { readActiveConnectionState } from '@agent-device/remote/remote-connection-state';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
@@ -143,9 +149,32 @@ function mockCloudSessionCreate(): ReturnType<typeof vi.fn> {
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),
   );
-  vi.stubGlobal('fetch', fetchMock);
+  stubFetchWithReceipts(fetchMock);
   return fetchMock;
 }
+
+// A hosted daemon that answers the readiness check: one booted device and a text-size read.
+const hostedReadyClient = {
+  devices: {
+    list: async () => [
+      {
+        platform: 'ios',
+        target: 'mobile',
+        kind: 'simulator',
+        id: 'HOSTED-SIM-1',
+        name: 'Hosted device',
+        booted: true,
+      },
+    ],
+  },
+  settings: {
+    update: async () => ({
+      setting: 'text-size',
+      category: 'large',
+      platformValue: 'UICTContentSizeCategoryL',
+    }),
+  },
+} as unknown as AgentDeviceClient;
 
 async function connectWithNoLogin(stateDir: string): Promise<void> {
   const stdoutCapture = beginStdoutCapture();
@@ -163,6 +192,7 @@ async function connectWithNoLogin(stateDir: string): Promise<void> {
         stateDir,
       },
       client: {} as AgentDeviceClient,
+      clientFor: () => hostedReadyClient,
     });
   } finally {
     stdoutCapture.restore();

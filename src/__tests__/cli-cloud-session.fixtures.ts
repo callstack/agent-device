@@ -6,8 +6,9 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonResponse } from '@agent-device/daemon-client';
-import { vi } from 'vitest';
-import type { CapturedDaemonRequest } from './cli-capture.ts';
+import { expect, vi } from 'vitest';
+import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import { hostedReadinessReply, runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 
 export const sessionName = 'cloud-qa';
 export const hostedDevice = {
@@ -34,6 +35,11 @@ export function cloudEnv(cloudBaseUrl = 'https://cloud.example') {
   };
 }
 
+/** A cloud environment, with or without its API key (a stored login replaces the key). */
+type ScopedCloudEnv = Omit<ReturnType<typeof cloudEnv>, 'AGENT_DEVICE_CLOUD_API_KEY'> & {
+  AGENT_DEVICE_CLOUD_API_KEY?: string;
+};
+
 export function stubCloudApi(
   response: typeof hostedDevice & { fallbackFrom?: string[] } = hostedDevice,
 ) {
@@ -42,13 +48,29 @@ export function stubCloudApi(
     if (init.method === 'GET') return Response.json({ id: response.id, state: 'running' });
     return new Response(null, { status: 204 });
   });
-  vi.stubGlobal('fetch', fetchMock);
+  stubFetchWithReceipts(fetchMock);
   return fetchMock;
+}
+
+/**
+ * Installs `fetchMock` as the broker, except that it accepts every readiness receipt itself, so
+ * replies a test queues on the mock reach the session calls they were meant for.
+ */
+export function stubFetchWithReceipts(
+  fetchMock: (url: URL, init: RequestInit) => Promise<Response>,
+): void {
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) =>
+    init.method === 'POST' && url.pathname.endsWith('/readiness')
+      ? new Response(null, { status: 204 })
+      : await fetchMock(url, init),
+  );
 }
 
 export const connectArgs = ['connect', 'cloud', '--platform', 'ios', '--json'];
 
-export function locationOf(env: ReturnType<typeof cloudEnv>) {
+export function locationOf(
+  env: Pick<ScopedCloudEnv, 'AGENT_DEVICE_STATE_DIR' | 'AGENT_DEVICE_SESSION'>,
+) {
   return { stateDir: env.AGENT_DEVICE_STATE_DIR, session: env.AGENT_DEVICE_SESSION };
 }
 
@@ -58,12 +80,36 @@ export function timeOutNextCreate(
   beforeReply?: () => void,
 ): void {
   const clock = vi.spyOn(Date, 'now');
+  const monotonic = vi.spyOn(performance, 'now');
   fetchMock.mockImplementationOnce(async () => {
     beforeReply?.();
-    clock.mockReturnValue(Date.now() + 240_001);
+    clock.mockReturnValue(Date.now() + 300_001);
+    monotonic.mockReturnValue(performance.now() + 300_001);
     if (response) return response;
     throw new DOMException('request timed out', 'TimeoutError');
   });
+}
+
+/**
+ * Stops a connect at its budget while the broker cannot answer the lookup of the allocation. The
+ * closing record then stays, with the original key, and the clock mocks are restored.
+ */
+export async function timeOutAllocation(
+  env: ScopedCloudEnv,
+  fetchMock: ReturnType<typeof stubCloudApi>,
+  args: readonly string[] = connectArgs,
+) {
+  timeOutNextCreate(fetchMock);
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const result = await runCliCapture([...args], { env });
+  expect(JSON.parse(result.stdout).error.details).toMatchObject({
+    reason: 'connect_timeout',
+    cleanup: 'unconfirmed',
+  });
+  vi.restoreAllMocks();
+  const closing = readCloudConnection(locationOf(env));
+  expect(closing?.phase).toBe('closing');
+  return closing!;
 }
 
 export function postKey(init: RequestInit): string | null {
@@ -126,7 +172,26 @@ export function withLeaseAllocation(
         return { ok: true, data: { endedLeases: [{ leaseId, outcome: 'released' }] } };
       }
     }
-    return inner ? await inner(req) : { ok: true, data: {} };
+    if (inner) return await inner(req);
+    // A command that selects the leased device resolves it from the front's device list.
+    if (req.command === 'devices' && req.flags?.udid === HOSTED_UDID) {
+      return {
+        ok: true,
+        data: {
+          devices: [
+            {
+              platform: 'ios',
+              target: 'mobile',
+              kind: 'simulator',
+              id: HOSTED_UDID,
+              name: device.model,
+              booted: true,
+            },
+          ],
+        },
+      };
+    }
+    return hostedReadinessReply(req) ?? { ok: true, data: {} };
   };
 }
 
