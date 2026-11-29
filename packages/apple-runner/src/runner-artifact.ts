@@ -38,6 +38,7 @@ import {
   emitRunnerXctestrunRebuildDecision,
   evaluateExistingXctestrun,
   requireRunnerPhaseRemainingMs,
+  resolveBuildRunnerCacheMetadata,
   resolveExpectedRunnerCacheMetadata,
   resolveRunnerArchBuildSettings,
   resolveRunnerBuildLocationSettings,
@@ -64,11 +65,7 @@ import {
   resolveRunnerBuildDestination,
   resolveRunnerXctestrunHints,
 } from './apple-runner-platform.ts';
-import {
-  forgetInstalledRunnerSourceFingerprint,
-  resolveRunnerCacheKey,
-  resolveRunnerKeyedDerivedPath,
-} from './runner-cache-metadata.ts';
+import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
 
@@ -508,8 +505,7 @@ export async function ensureXctestrunArtifact(
   if (external) return external;
 
   const projectRoot = findProjectRoot();
-  forgetInstalledRunnerSourceFingerprint(projectRoot);
-  const expectedCacheMetadata = resolveExpectedRunnerCacheMetadata(
+  const expectedCacheMetadata = resolveBuildRunnerCacheMetadata(
     device,
     projectRoot,
     options.budget,
@@ -814,11 +810,9 @@ async function tryReuseExistingXctestrun(
 
 // Cache probe for preflight surfaces (doctor): runs the same no-build reuse
 // evaluation as the ensure path (cache metadata + content-manifest validation),
-// so a partial, restored, or tampered cache never reports as ready. Resolving
-// the expected metadata stats the runner sources (a checkout on every call, an
-// installed package once per process) and reads tool versions
-// (~100ms, cached per process) and the manifest digests the products (tens of
-// ms) but never builds.
+// so a partial, restored, or tampered cache never reports as ready. It reads the
+// runner source fingerprint (a checkout every call, an installed package once per
+// process) and tool versions, and digests the products, but never builds.
 export async function hasCachedAppleRunnerArtifact(device: DeviceInfo): Promise<boolean> {
   try {
     const projectRoot = findProjectRoot();

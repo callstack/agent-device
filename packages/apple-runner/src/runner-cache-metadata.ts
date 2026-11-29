@@ -186,12 +186,16 @@ function readRunnerSourceFingerprint(projectRoot: string): string {
 }
 
 /**
- * Drops the remembered installed fingerprint so the next read walks the sources again. A build
- * calls it first: the fingerprint that keys and certifies a build must come from the bytes being
- * built, and later reuse checks then read that same refreshed value.
+ * The metadata a build keys and certifies, with the installed fingerprint read afresh: it must come
+ * from the bytes being built, and later reuse checks then read that same refreshed value.
  */
-export function forgetInstalledRunnerSourceFingerprint(projectRoot: string): void {
+export function resolveBuildRunnerCacheMetadata(
+  device: DeviceInfo,
+  projectRoot: string,
+  budget?: RunnerPhaseBudget,
+): RunnerXctestrunCacheMetadata {
   installedRunnerSourceFingerprints.delete(projectRoot);
+  return resolveExpectedRunnerCacheMetadata(device, projectRoot, budget);
 }
 
 export function resolveRunnerDerivedPath(
