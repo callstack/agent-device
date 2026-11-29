@@ -83,6 +83,11 @@ export class SnapshotBridgeManager {
     Readonly<{ generation: string; failure: SnapshotSourceError }>
   >();
   private readonly requestQueues = new Map<string, Promise<void>>();
+  /** Per Simulator, the guest's start time for the newest target generation a `ps` read verified. */
+  private readonly targetStartTimes = new Map<
+    string,
+    Readonly<{ generation: string; startTime: string }>
+  >();
   /**
    * Every turn and creation underway. The queue names only the newest request for a Simulator, so this
    * is how `close()` reaches a creation, and a capture already in flight behind it, from the moment
@@ -120,14 +125,21 @@ export class SnapshotBridgeManager {
     const previousSession = liveSession(this.entries.get(udid));
     const session = await this.ensureSession(udid, input, deadline, turn);
     try {
+      // The guest reads the target's start time around the tree and refuses a read whose expected
+      // start time names another process, so a generation it already answered for needs no `ps`.
+      const learned = this.targetStartTimes.get(udid);
+      const expectedStartTime =
+        learned?.generation === input.target.generation ? learned.startTime : undefined;
       // A resolved target carries the start time its resolver just read, so only the read after the
       // exchange is needed: an unchanged start time then proves the tree came from that process.
       const verifiedStartTime = input.target.processStartTime;
       const targetStartTime =
-        verifiedStartTime ?? (await this.readTargetStartTime(input.target, deadline));
+        expectedStartTime !== undefined
+          ? undefined
+          : (verifiedStartTime ?? (await this.readTargetStartTime(input.target, deadline)));
       let envelope: SnapshotBridgeEnvelope;
       try {
-        envelope = await this.exchange(session, input, deadline, turn);
+        envelope = await this.exchange(session, input, deadline, turn, expectedStartTime);
       } catch (error) {
         // A read that met a replaced or exited process fails as that, not as the bridge's refusal. A
         // close keeps its own failure; a cancelled or expired request has no deadline left to read in.
@@ -136,7 +148,16 @@ export class SnapshotBridgeManager {
         }
         throw error;
       }
-      await this.assertTargetStillCurrent(input.target, targetStartTime, deadline);
+      if (targetStartTime !== undefined) {
+        await this.assertTargetStillCurrent(input.target, targetStartTime, deadline);
+        // The `ps` read ties the guest's start time to this generation for the reads after it.
+        if (typeof envelope.processStartTime === 'string' && envelope.processStartTime) {
+          this.targetStartTimes.set(udid, {
+            generation: input.target.generation,
+            startTime: envelope.processStartTime,
+          });
+        }
+      }
       return envelope;
     } catch (error) {
       const normalized = await this.handleRequestFailure(error, session, previousSession);
@@ -203,6 +224,7 @@ export class SnapshotBridgeManager {
     this.closed = true;
     this.readiness.close();
     this.startupFailures.clear();
+    this.targetStartTimes.clear();
     const adopted = [...this.activeWork];
     this.requestQueues.clear();
     for (const work of adopted) work.interrupt.abort();
@@ -483,6 +505,7 @@ export class SnapshotBridgeManager {
     input: SnapshotBridgeRequest,
     deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
+    expectedProcessStartTime: string | undefined,
   ): Promise<SnapshotBridgeEnvelope> {
     const socket =
       session.socket && !session.socket.destroyed
@@ -510,6 +533,7 @@ export class SnapshotBridgeManager {
             },
           }
         : {}),
+      ...(expectedProcessStartTime !== undefined ? { expectedProcessStartTime } : {}),
     });
     const frame = encodeSnapshotBridgeFrame(request, input.limits);
     return await roundTripSnapshotBridge({

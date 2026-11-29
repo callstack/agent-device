@@ -17,8 +17,8 @@ UTF-8 JSON object
 ```
 
 The host owns all target identity, bounds, deadlines, and lifecycle decisions.
-A successful response carries only a bounded raw tree, the target pid,
-truncation, and protocol/source versions. A refusal carries the target pid, a
+A successful response carries only a bounded raw tree, the target pid and its
+start time, truncation, and protocol/source versions. A refusal carries the target pid, a
 typed error kind and code, and, for a running surface host, the
 `surfaceHostExecutable` it found. It does not expose an HTTP route or a public
 CLI surface.
@@ -48,6 +48,15 @@ connectable socket means the runtime is ready. Readiness does not create a
 target root or change automation settings, and it does not prove that an app's
 accessibility server can answer a capture. The host bounds startup and shares
 one readiness allowance between binary preparation and helper startup.
+
+## Target identity
+
+The guest server reads the target's kernel start time before and after it reads the tree.
+If the two reads differ, or the target exited, it refuses the read as `stale_target`.
+If the request names `expectedProcessStartTime` and the target's start time differs, it refuses the read in the same way.
+A tree carries the start time as `processStartTime`.
+The host verifies the first read of a target generation with `ps`, and then sends that start time with each later read of the generation.
+Thus, a warm read runs no `ps` after the tree.
 
 ## Foreground ownership
 

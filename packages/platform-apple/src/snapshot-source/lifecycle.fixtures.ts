@@ -158,6 +158,8 @@ export function createLifecycleFixture(
     responseGeneration?: string;
     responseErrorKind?: string;
     targetStartTimes?: Array<string | null>;
+    /** The start time the guest reports for the target on every tree it returns. */
+    guestStartTime?: string;
     /** Holds the bridge's directory setup open so a test can close the manager inside it. */
     pauseAtDirectorySetup?: () => Promise<void>;
     /** Holds a bridge connect open so a test can close the manager inside it. */
@@ -233,6 +235,7 @@ export function createLifecycleFixture(
         options.responsePid ?? target.pid,
         options.responseGeneration,
         options.responseErrorKind,
+        options.guestStartTime,
       );
       sockets.push(socket);
       return socket;
@@ -314,18 +317,23 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
   private readonly responsePid: number;
   private readonly responseGeneration: string | undefined;
   private readonly responseErrorKind: string | undefined;
+  private readonly guestStartTime: string | undefined;
+  /** Every request frame this socket received, decoded. */
+  readonly requests: Array<Readonly<Record<string, unknown>>> = [];
 
   constructor(
     responseDelayMs: number,
     responsePid: number,
     responseGeneration: string | undefined,
     responseErrorKind?: string,
+    guestStartTime?: string,
   ) {
     super();
     this.responseDelayMs = responseDelayMs;
     this.responsePid = responsePid;
     this.responseGeneration = responseGeneration;
     this.responseErrorKind = responseErrorKind;
+    this.guestStartTime = guestStartTime;
   }
 
   write(frame: Buffer): boolean {
@@ -336,6 +344,7 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
       pid: number;
       generation: string;
     };
+    this.requests.push(request);
     setTimeout(() => {
       if (this.destroyed) return;
       this.emit(
@@ -361,6 +370,7 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
                 generation: this.responseGeneration ?? request.generation,
                 truncated: false,
                 automationEnabled: true,
+                ...(this.guestStartTime ? { processStartTime: this.guestStartTime } : {}),
                 tree: {
                   XC_kAXXCAttributeElementType: 'Application',
                   XC_kAXXCAttributeChildren: [],
