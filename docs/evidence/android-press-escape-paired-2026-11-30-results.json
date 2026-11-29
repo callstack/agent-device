@@ -1,0 +1,186 @@
+{
+ "meta": {
+  "date": "2026-11-30",
+  "issue": 5034,
+  "main_sha": "0ca49d238",
+  "device": "Pixel 6 AVD rn_test, Android 16 (API 36), arm64, emulator-5554",
+  "chrome": "133.0.6943.137",
+  "cli": "node bin/agent-device.mjs (worktree build)",
+  "poller": "on-device dumpsys window mCurrentFocus, 90 samples, 60-80ms cadence, read-only"
+ },
+ "transition_leg": [
+  {
+   "rep": 0,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 296,
+   "flip_window": [
+    1249.91,
+    1250.03
+   ],
+   "flip_window_upper_bound_s": 0.12
+  },
+  {
+   "rep": 1,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 322,
+   "flip_window": [
+    1270.92,
+    1271.1
+   ],
+   "flip_window_upper_bound_s": 0.18
+  },
+  {
+   "rep": 2,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 374,
+   "flip_window": [
+    1278.74,
+    1278.98
+   ],
+   "flip_window_upper_bound_s": 0.24
+  },
+  {
+   "rep": 3,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 297,
+   "flip_window": [
+    1287.4,
+    1287.54
+   ],
+   "flip_window_upper_bound_s": 0.14
+  },
+  {
+   "rep": 4,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 320,
+   "flip_window": [
+    1295.24,
+    1295.3
+   ],
+   "flip_window_upper_bound_s": 0.06
+  },
+  {
+   "rep": 5,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 256,
+   "flip_window": [
+    1303.61,
+    1303.68
+   ],
+   "flip_window_upper_bound_s": 0.07
+  },
+  {
+   "rep": 6,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 296,
+   "flip_window": [
+    1310.79,
+    1310.9
+   ],
+   "flip_window_upper_bound_s": 0.11
+  },
+  {
+   "rep": 7,
+   "row": "Notifications",
+   "outcome": "refuse",
+   "cli_ms": 377,
+   "flip_window": [
+    1318.95,
+    1319.1
+   ],
+   "flip_window_upper_bound_s": 0.15
+  },
+  {
+   "rep": 8,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 293,
+   "flip_window": [
+    1326.17,
+    1326.3
+   ],
+   "flip_window_upper_bound_s": 0.13
+  },
+  {
+   "rep": 9,
+   "row": "Notifications",
+   "outcome": "refuse",
+   "cli_ms": 387,
+   "flip_window": [
+    1334.39,
+    1334.54
+   ],
+   "flip_window_upper_bound_s": 0.15
+  },
+  {
+   "rep": 10,
+   "row": "Notifications",
+   "outcome": "pass",
+   "cli_ms": 286,
+   "flip_window": [
+    1341.92,
+    1341.97
+   ],
+   "flip_window_upper_bound_s": 0.05
+  }
+ ],
+ "control_leg": [
+  {
+   "rep": 1,
+   "row": "Theme",
+   "outcome": "pass",
+   "cli_ms": 294,
+   "focus_stayed_chrome_all_samples": true,
+   "note": "see raw",
+   "empty_focus_samples": 1,
+   "nonchrome_samples": []
+  },
+  {
+   "rep": 2,
+   "row": "Theme",
+   "outcome": "pass",
+   "cli_ms": 291,
+   "focus_stayed_chrome_all_samples": true,
+   "note": "see raw",
+   "empty_focus_samples": 2,
+   "nonchrome_samples": []
+  },
+  {
+   "rep": 3,
+   "row": "Theme",
+   "outcome": "pass",
+   "cli_ms": 349,
+   "focus_stayed_chrome_all_samples": true,
+   "note": "see raw",
+   "empty_focus_samples": 1,
+   "nonchrome_samples": []
+  },
+  {
+   "rep": 4,
+   "row": "Theme",
+   "outcome": "pass",
+   "cli_ms": 374,
+   "focus_stayed_chrome_all_samples": true,
+   "note": "see raw",
+   "empty_focus_samples": 1,
+   "nonchrome_samples": []
+  },
+  {
+   "rep": 5,
+   "row": "Theme",
+   "outcome": "pass",
+   "cli_ms": 284,
+   "focus_stayed_chrome_all_samples": true,
+   "note": "see raw",
+   "empty_focus_samples": 2,
+   "nonchrome_samples": []
+  }
+ ]
+}
