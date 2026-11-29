@@ -608,8 +608,8 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/host-kit/archive-fixtures',
     // Test-only entry: the one inert audio-probe double the platform runtime fixtures share.
     '@agent-device/host-kit/audio-probe-fixtures',
+    '@agent-device/host-kit/code-identity',
     '@agent-device/host-kit/code-signature',
-    '@agent-device/host-kit/code-signature-cache',
     '@agent-device/host-kit/command',
     '@agent-device/host-kit/credential-admission',
     '@agent-device/host-kit/diagnostics',

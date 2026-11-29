@@ -29,7 +29,7 @@ import {
   sendRequest as sendDaemonRequest,
 } from './daemon-client-transport.ts';
 import { isRemoteDaemon, readRegisteredDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
-import type { LocalDaemonCodeIdentity } from './daemon-launch-spec.ts';
+import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type {
   ProxyUpstreamDaemon,
   ProxyUpstreamDaemonOptions,
@@ -466,7 +466,7 @@ export async function stopRecordedDaemon(
  * What this tree would launch a daemon from. The package entry loads the transport closure;
  * this helper loads the launch identity implementation on first call.
  */
-export async function resolveLocalDaemonCodeIdentity(): Promise<LocalDaemonCodeIdentity> {
+export async function resolveLocalDaemonCodeIdentity(): Promise<DaemonCodeIdentity> {
   const { resolveLocalDaemonCodeIdentity: resolve } = await import('./daemon-launch-spec.ts');
   return await resolve();
 }

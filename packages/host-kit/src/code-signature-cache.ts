@@ -5,9 +5,9 @@ import path from 'node:path';
 import { publishFileSync } from './file.ts';
 import {
   buildDaemonCodeFileLabel,
+  computeDaemonCodeSignature,
   formatDaemonCodeSignature,
   resolveDaemonCodePath,
-  walkDaemonCodeGraph,
   type DaemonCodeFileStamp,
   type DaemonCodeGraphWalk,
 } from './code-signature.ts';
@@ -67,14 +67,9 @@ export function resolveCachedDaemonCodeSignature(entryPath: string, root: string
   const validated = readValidatedWalk(cachePath, realRoot, entryLabel);
   if (validated) return formatDaemonCodeSignature(validated.files);
 
-  let walk: DaemonCodeGraphWalk;
-  try {
-    walk = walkDaemonCodeGraph(realEntryPath, realRoot);
-  } catch {
-    return 'unknown';
-  }
-  if (describesEntry(walk.files, entryLabel)) publishWalk(cachePath, walk);
-  return formatDaemonCodeSignature(walk.files);
+  return computeDaemonCodeSignature(realEntryPath, realRoot, (walk) => {
+    if (describesEntry(walk.files, entryLabel)) publishWalk(cachePath, walk);
+  });
 }
 
 /** The recorded walk when the filesystem still answers every probe the way it did. */

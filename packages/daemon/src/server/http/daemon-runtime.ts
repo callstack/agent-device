@@ -74,7 +74,7 @@ import {
   type RuntimeStateHandle,
 } from '@agent-device/host-kit/runtime-slots';
 import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   readCurrentOwnerIdentity,
@@ -86,8 +86,7 @@ import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   parseIntegerEnv,
   readVersion,
-  resolveDaemonCodeOrigin,
-  resolveDaemonCodeSignature,
+  resolveRunningDaemonCodeIdentity,
 } from './server-lifecycle.ts';
 import {
   tryAcquireDaemonRegistration,
@@ -134,7 +133,7 @@ export type DaemonRuntimeOptions = {
    */
   ownership?: DaemonRuntimeOwnership;
   /** The daemon code an embedder loaded; its process entry belongs to the host application. */
-  codeIdentity?: { origin: DaemonCodeOrigin; codeSignature?: string };
+  codeIdentity?: DaemonCodeIdentity;
   /** Receives each startup phase; the detached daemon entry passes its launch channel here. */
   startupProgress?: DaemonStartupProgress;
 };
@@ -177,10 +176,7 @@ export async function startDaemonRuntime(
 ): Promise<DaemonRuntimeController> {
   const runtimeOptions = {
     ...options,
-    codeIdentity: options.codeIdentity ?? {
-      origin: resolveDaemonCodeOrigin(),
-      codeSignature: resolveDaemonCodeSignature(),
-    },
+    codeIdentity: options.codeIdentity ?? (await resolveRunningDaemonCodeIdentity()),
   };
   const runtimeState = createRuntimeStateHandle();
   return await runtimeState.run(

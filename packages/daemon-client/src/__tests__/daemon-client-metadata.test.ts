@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { AppError } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import { test, vi } from 'vitest';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import { mkdtempForTestSync, withMockedPlatform } from '@agent-device/test-kit';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { inspectProcessLock } from '@agent-device/host-kit/file';

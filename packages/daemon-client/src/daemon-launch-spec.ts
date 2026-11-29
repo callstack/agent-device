@@ -9,7 +9,10 @@ import {
 } from '@agent-device/host-kit/version';
 import { createTtlMemo } from '@agent-device/kernel/ttl-memo';
 
-import { resolveDaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import {
+  resolveDaemonCodeIdentity,
+  type DaemonCodeIdentity,
+} from '@agent-device/host-kit/code-identity';
 import type { DaemonProbeVerdict, LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
 import type { DaemonInfo, DaemonTakeoverDecision } from './daemon-client-metadata.ts';
 
@@ -58,46 +61,16 @@ export function resolveDaemonLaunchSpec(): DaemonLaunchSpec {
 }
 
 /**
- * What this tree would launch a daemon from, and what it can prove about that code.
- *
- * An installed tree carries no fingerprint at all, on purpose. Its bytes change on
- * install and not on edit, and every install of one published version is the same
- * artifact, so the version is the whole of the identity it can offer: `size:mtime`
- * cannot be a fingerprint of it, because an installer stamps a fresh mtime on every
- * file and two installs of identical bytes would then sign differently and replace
- * each other's daemon — live session with it (#2458). A source checkout is the tree
- * whose code moves under a version that does not, so it keeps a fingerprint.
- */
-export type LocalDaemonCodeIdentity =
-  | { origin: 'installed' }
-  | { origin: 'checkout'; codeSignature: string };
-
-/**
- * This tree's answer, read afresh on every call.
- *
- * A checkout's graph goes through the stat-validated cache (`code-signature-cache.ts`), which
- * replays the identical signature from `statSync` alone. Walking it means reading every module:
- * a dist entry is a bundle of ~130 chunks (~11 MB) and costs ~12 ms per walk, and a source
- * entry's ~1,500 modules cost tens of milliseconds. That cache loads on demand, which is why this
- * is async: only the checkout arm can reach it, and a static import would put it and its
- * atomic-publish dependency in the startup closure of every client that cannot use it
- * (`eager-closure-budgets.ts`).
+ * The code identity of the daemon this client would launch (`resolveDaemonCodeIdentity`), read
+ * afresh on every call.
  *
  * Deliberately NOT memoized, unlike the launch spec above: a long-lived client (the
- * MCP server) must still notice a daemon rebuilt underneath it, and the cache is what
+ * MCP server) must still notice a daemon rebuilt underneath it, and the signature cache is what
  * makes re-answering that question per request cheap.
  */
-export async function resolveLocalDaemonCodeIdentity(): Promise<LocalDaemonCodeIdentity> {
-  const launchSpec = resolveDaemonLaunchSpec();
-  const origin = resolveDaemonCodeOrigin(launchSpec.root);
-  if (origin === 'installed') return { origin };
-  const { resolveCachedDaemonCodeSignature } =
-    await import('@agent-device/host-kit/code-signature-cache');
-  const entryPath = launchSpec.useSrc ? launchSpec.srcPath : launchSpec.distPath;
-  return {
-    origin,
-    codeSignature: resolveCachedDaemonCodeSignature(entryPath, launchSpec.root),
-  };
+export async function resolveLocalDaemonCodeIdentity(): Promise<DaemonCodeIdentity> {
+  const { root, useSrc, srcPath, distPath } = resolveDaemonLaunchSpec();
+  return await resolveDaemonCodeIdentity({ entry: useSrc ? srcPath : distPath, root });
 }
 
 /**
@@ -200,7 +173,7 @@ export async function resolveDaemonTakeover(
  * pair has to hold.
  */
 function resolveCodeIdentityMismatch(
-  local: LocalDaemonCodeIdentity,
+  local: DaemonCodeIdentity,
   info: DaemonInfo,
 ): string | undefined {
   if (local.origin === 'installed') {
@@ -211,7 +184,7 @@ function resolveCodeIdentityMismatch(
 }
 
 function describeCodeOriginMismatch(
-  local: LocalDaemonCodeIdentity,
+  local: DaemonCodeIdentity,
   info: DaemonInfo,
 ): `code origin mismatch (${string}, client ${string})` {
   return `code origin mismatch (daemon ${info.codeOrigin ?? 'unreported'}, client ${local.origin})`;
