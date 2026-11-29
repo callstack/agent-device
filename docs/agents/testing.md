@@ -9,24 +9,16 @@ If the task is delegated, follow the worker handoff in AGENTS.md.
    Then run `pnpm check:affected --run --head <commit>`.
 3. For a broad refactor or a requested full gate, run `pnpm check`.
 
-Serialized validation requires macOS or Linux.
-On Windows, use plan mode or focused checks.
 Wait for a live owner to finish.
 An unknown owner blocks; report it.
 Do not add lock wrappers. Do not remove the lock manually.
-A wait ends after two hours.
 Focused tests do not lock.
 Avoid subprocess-heavy tests beside a broad gate.
-
-The runner stops at failure and writes a receipt.
 
 For a plan, run `pnpm check:affected`.
 For reasons, add `--verbose`.
 For JSON, run `pnpm --silent check:affected --json`.
 When head is `HEAD`, planning and execution include working-tree changes.
-
-`pnpm check` runs every `localRunnable` catalog check except `vitest-related`.
-It skips each non-`localRunnable` check, naming its CI lane.
 
 Only a passed receipt with `exactCommit: true` proves validation at the named commit.
 A dirty-tree pass is local feedback.

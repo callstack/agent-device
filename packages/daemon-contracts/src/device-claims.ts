@@ -105,13 +105,12 @@ async function inspectTransientExactClaim(
   deviceKey: string,
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
 ): Promise<InspectedClaimSettlement | undefined> {
-  const existing = await inspectDeviceClaimFile(resolveDeviceClaimPath(deviceKey, params.env));
-  const local =
-    existing &&
-    inspectTransientLocalClaim(existing, { ...params, coveredBySession: params.session }, owner);
-  if (local === 'covered' && existing?.claim) return { status: 'held', claim: existing.claim };
-  if (local === 'conflict' && existing) return { status: 'conflict', conflict: existing };
-  return undefined;
+  const local = await decideTransientLocalClaim(
+    resolveDeviceClaimPath(deviceKey, params.env),
+    { ...params, coveredBySession: params.session },
+    owner,
+  );
+  return local?.status === 'covered' ? { status: 'held', claim: local.claim } : local;
 }
 
 async function inspectExactClaimSettlement(
@@ -332,11 +331,13 @@ export async function acquireTransientDeviceClaim(params: {
     transientCommand: params.command,
   };
   return await withAcquisitionLocks(lockParams, deviceKey, async () => {
-    const existing = await inspectDeviceClaimFile(resolveDeviceClaimPath(deviceKey, params.env));
-    const local =
-      existing && inspectTransientLocalClaim(existing, params, readCurrentOwnerIdentity());
-    if (local === 'covered') return { status: 'covered-by-owned-claim' };
-    if (local === 'conflict') return { status: 'conflict', conflict: existing! };
+    const local = await decideTransientLocalClaim(
+      resolveDeviceClaimPath(deviceKey, params.env),
+      params,
+      readCurrentOwnerIdentity(),
+    );
+    if (local?.status === 'covered') return { status: 'covered-by-owned-claim' };
+    if (local) return local;
     return await claimHeldDevice({
       device: params.device,
       deviceKey,
@@ -351,16 +352,25 @@ export async function acquireTransientDeviceClaim(params: {
   });
 }
 
-function inspectTransientLocalClaim(
-  existing: InspectedDeviceClaim,
+/**
+ * What a claim of this daemon means for a transient command, or `undefined` when settlement has to
+ * decide. The record alone proves coverage; only a refusal asks the host about the owner.
+ */
+async function decideTransientLocalClaim(
+  claimPath: string,
   params: {
     coveredBySession: string;
     coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
     stateDir: string;
   },
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
-): 'covered' | 'conflict' | undefined {
-  const claim = existing.claim;
+): Promise<
+  | { status: 'covered'; claim: DeviceClaim }
+  | { status: 'conflict'; conflict: InspectedDeviceClaim }
+  | undefined
+> {
+  const existing = readDeviceClaimEntry(claimPath);
+  const claim = existing?.claim;
   if (
     !claim ||
     isAbandonedDeviceClaim(claim) ||
@@ -370,10 +380,10 @@ function inspectTransientLocalClaim(
   }
   if (claim.claimOwnerKind === 'open-session') {
     return claim.session === params.coveredBySession && params.coveredClaimIsOwnedByRequest(claim)
-      ? 'covered'
+      ? { status: 'covered', claim }
       : undefined;
   }
-  return 'conflict';
+  return { status: 'conflict', conflict: (await classifyDeviceClaimEntry(existing))! };
 }
 
 /** Acquisition body shared by session and transient claims; the caller holds the claim lock. */

@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
 import { simulatorAddressFor } from '../core/simctl.ts';
+import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 import { createSnapshotSourceHost } from './host.ts';
 import { MAXIMUM_REQUEST_LEVELS } from './limits.ts';
 import {
@@ -98,7 +99,7 @@ export function createAdapterHost(buildDelayMs = 0): AdapterFixture {
           command === 'xcodebuild'
             ? 'Xcode 16.4\nBuild version 16F6'
             : command === 'sw_vers'
-              ? '15.6'
+              ? SW_VERS_OUTPUT
               : '26.2',
         stderr: '',
         exitCode: 0,
