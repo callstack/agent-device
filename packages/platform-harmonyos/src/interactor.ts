@@ -32,7 +32,11 @@ export function createHarmonyInteractor(
     throw new AppError('UNSUPPORTED_OPERATION', `${name} is not supported on HarmonyOS`);
   };
   return {
-    open: (app, options) => openHarmonyApp(hdc, device, app, { activity: options?.activity, launchArgs: options?.launchArgs }),
+    open: (app, options) =>
+      openHarmonyApp(hdc, device, app, {
+        activity: options?.activity,
+        launchArgs: options?.launchArgs,
+      }),
     openDevice: () => homeHarmony(hdc, device),
     close: (app) => closeHarmonyApp(hdc, device, app),
     tap: (x, y) => pressHarmony(hdc, device, x, y),
