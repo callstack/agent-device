@@ -14,6 +14,16 @@ import { extractArchiveSafely } from '@agent-device/host-kit/archive';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import { downloadLimrunFile } from '../limrun-download-file.ts';
 
+type RunnerProductFile = Readonly<{ path: string; size: number; sha256: string; mode: number }>;
+
+/** A private staged tree. Its app files never change; only the configuration is rewritten. */
+export type LimrunRunnerProducts = Readonly<{
+  directory: string;
+  appFiles: readonly RunnerProductFile[];
+}>;
+
+const CONFIGURATION_FILE = 'Runner.xctestrun';
+
 /** Stages the version-matched release runner, or an explicitly supplied development build. */
 export async function prepareLimrunRunnerProducts(input: {
   directory: string;
@@ -23,7 +33,7 @@ export async function prepareLimrunRunnerProducts(input: {
   bindAddress: string;
   endpoint: { port: number; token: string };
   signal: AbortSignal;
-}): Promise<string> {
+}): Promise<LimrunRunnerProducts> {
   if (isIP(input.bindAddress) !== 4 || input.bindAddress === '0.0.0.0') {
     throw limrunRunnerError('productsInvalid', 'Limrun USE_IP must be a concrete IPv4 address');
   }
@@ -79,8 +89,48 @@ export async function prepareLimrunRunnerProducts(input: {
     );
   }
   await fs.cp(appPath, path.join(products, 'Runner.app'), { recursive: true });
+  // Listed before the configuration exists, so every entry is an app file.
+  const appFiles = await listRunnerProductFiles(products, input.signal);
   await writeLimrunRunnerConfiguration(products, input.bindAddress, input.endpoint, platform);
-  return products;
+  return { directory: products, appFiles };
+}
+
+async function listRunnerProductFiles(
+  directory: string,
+  signal: AbortSignal,
+  relative = '',
+): Promise<RunnerProductFile[]> {
+  const files: RunnerProductFile[] = [];
+  for (const entry of await fs.readdir(path.join(directory, relative), { withFileTypes: true })) {
+    signal.throwIfAborted();
+    const name = path.posix.join(relative, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await listRunnerProductFiles(directory, signal, name)));
+      continue;
+    }
+    if (!entry.isFile())
+      throw limrunRunnerError(
+        'productsInvalid',
+        'Runner products must contain regular files',
+        {},
+        'INVALID_ARGS',
+      );
+    files.push(await describeRunnerProductFile(directory, name, signal));
+  }
+  return files;
+}
+
+async function describeRunnerProductFile(
+  directory: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<RunnerProductFile> {
+  const file = path.join(directory, name);
+  const stat = await fs.stat(file);
+  const sha256 = createHash('sha256')
+    .update(await fs.readFile(file, { signal }))
+    .digest('hex');
+  return { path: name, size: stat.size, mode: stat.mode & 0o777, sha256 };
 }
 
 async function downloadReleaseRunner(
@@ -175,42 +225,23 @@ ${Object.entries(RUNNER_XCTESTRUN_CAPTURE_OPTIONS)
     .map(([key, value]) => `<key>${key}</key>${string(value)}`)
     .join('')}</dict>
 </dict><key>__xctestrun_metadata__</key><dict><key>FormatVersion</key><integer>1</integer></dict></dict></plist>`;
-  await fs.writeFile(path.join(directory, 'Runner.xctestrun'), xml, { mode: 0o600 });
+  await fs.writeFile(path.join(directory, CONFIGURATION_FILE), xml, { mode: 0o600 });
 }
 
 /** The SDK syncFolder cannot accept cancellation and may load the omitted xdelta WASM even with gzip. */
 export async function uploadLimrunRunnerProducts(
-  directory: string,
+  products: LimrunRunnerProducts,
   apiUrl: string,
   token: string,
   signal: AbortSignal,
   payloadPaths?: readonly string[],
 ): Promise<void> {
-  const files: Array<{ path: string; size: number; sha256: string; mode: number }> = [];
-  const visit = async (relative: string) => {
-    for (const entry of await fs.readdir(path.join(directory, relative), { withFileTypes: true })) {
-      signal.throwIfAborted();
-      const name = path.posix.join(relative, entry.name);
-      if (entry.isDirectory()) {
-        await visit(name);
-        continue;
-      }
-      if (!entry.isFile())
-        throw limrunRunnerError(
-          'productsInvalid',
-          'Runner products must contain regular files',
-          {},
-          'INVALID_ARGS',
-        );
-      const file = path.join(directory, name);
-      const stat = await fs.stat(file);
-      const sha256 = createHash('sha256')
-        .update(await fs.readFile(file, { signal }))
-        .digest('hex');
-      files.push({ path: name, size: stat.size, mode: stat.mode & 0o777, sha256 });
-    }
-  };
-  await visit('');
+  const { directory } = products;
+  signal.throwIfAborted();
+  const files = [
+    ...products.appFiles,
+    await describeRunnerProductFile(directory, CONFIGURATION_FILE, signal),
+  ];
   const selected = payloadPaths ? files.filter((file) => payloadPaths.includes(file.path)) : files;
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();

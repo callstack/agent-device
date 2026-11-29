@@ -18,10 +18,12 @@ import {
   prepareLimrunRunnerProducts,
   uploadLimrunRunnerProducts,
   writeLimrunRunnerConfiguration,
+  type LimrunRunnerProducts,
 } from './limrun-ios-runner-products.ts';
 
 type LimrunIosRunner = Awaited<ReturnType<LimrunRuntimeDependencies['ios']['createRunner']>>;
 type Session = Parameters<LimrunRuntimeDependencies['ios']['createRunner']>[0];
+type StagedRunner = { products: LimrunRunnerProducts; bindAddress: string };
 
 /** Owns the lease’s XCTest runs; closing an attached lease never terminates its simulator. */
 export async function createLimrunIosRunner(
@@ -52,7 +54,7 @@ export async function createLimrunIosRunner(
   const commandUrl = new URL(`targetHttpPort${port}/command`, `${apiUrl}/../`).href;
   const headers = { Authorization: `Bearer ${session.token}` };
   let staging: string | undefined;
-  let products: Promise<{ directory: string; bindAddress: string }> | undefined;
+  let stagedRunner: Promise<StagedRunner> | undefined;
   let preparationController: AbortController | undefined;
   let preparationWaiters = 0;
   let prepared = false;
@@ -77,7 +79,7 @@ export async function createLimrunIosRunner(
     });
     if (bind.code !== 0)
       throw limrunRunnerError('bindAddressMissing', 'Limrun did not expose USE_IP');
-    const directory = await prepareLimrunRunnerProducts({
+    const products = await prepareLimrunRunnerProducts({
       directory: staging,
       version: readVersion(),
       platform,
@@ -88,29 +90,27 @@ export async function createLimrunIosRunner(
     });
     preparation.throwIfAborted();
     await uploadLimrunRunnerProducts(
-      directory,
+      products,
       apiUrl,
       session.token,
       AbortSignal.any([preparation, AbortSignal.timeout(300_000)]),
     );
-    return { directory, bindAddress: bind.stdout.trim() };
+    return { products, bindAddress: bind.stdout.trim() };
   };
-  const cachedProducts = async (
-    signal?: AbortSignal,
-  ): Promise<{ directory: string; bindAddress: string }> => {
+  const cachedProducts = async (signal?: AbortSignal): Promise<StagedRunner> => {
     lifetime.signal.throwIfAborted();
     signal?.throwIfAborted();
-    if (products && preparationController?.signal.aborted) {
+    if (stagedRunner && preparationController?.signal.aborted) {
       await awaitWithSignal(
-        products.catch(() => {}),
+        stagedRunner.catch(() => {}),
         signal,
       );
       return await cachedProducts(signal);
     }
     emitDiagnostic({ level: 'info', phase: 'limrun.runner.prepare', data: { cached: prepared } });
-    if (!products) {
+    if (!stagedRunner) {
       preparationController = new AbortController();
-      products = prepareProducts(preparationController.signal)
+      stagedRunner = prepareProducts(preparationController.signal)
         .then((value) => {
           prepared = true;
           return value;
@@ -118,11 +118,11 @@ export async function createLimrunIosRunner(
         .catch(async (error: unknown) => {
           if (staging) await fs.rm(staging, { recursive: true, force: true });
           staging = undefined;
-          products = undefined;
+          stagedRunner = undefined;
           throw error;
         });
     }
-    const pending = products;
+    const pending = stagedRunner;
     preparationWaiters++;
     try {
       return await awaitWithSignal(pending, signal);
@@ -150,9 +150,10 @@ export async function createLimrunIosRunner(
     let lastConflict: AppError | undefined;
     try {
       startupSignal.throwIfAborted();
-      const { directory, bindAddress } = await cachedProducts(signal);
+      const { products, bindAddress } = await cachedProducts(signal);
+      const { directory } = products;
       await writeLimrunRunnerConfiguration(directory, bindAddress, ownedEndpoint, platform);
-      await uploadLimrunRunnerProducts(directory, apiUrl, session.token, signal, [
+      await uploadLimrunRunnerProducts(products, apiUrl, session.token, signal, [
         'Runner.xctestrun',
       ]);
       emitDiagnostic({
@@ -328,7 +329,8 @@ export async function createLimrunIosRunner(
         await transport.shutdown();
       } finally {
         lifetime.abort();
-        await products?.catch(() => {});
+        await stagedRunner?.catch(() => {});
+        stagedRunner = undefined;
         if (staging) await fs.rm(staging, { recursive: true, force: true });
       }
     },
