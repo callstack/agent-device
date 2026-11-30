@@ -9,6 +9,7 @@ import {
 import type { LimrunRuntimeDependencies } from '@agent-device/provider-limrun';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { downloadLimrunFile } from '../limrun-download-file.ts';
+import { readLimrunControlJson } from './limrun-http-response.ts';
 
 type Session = Parameters<LimrunRuntimeDependencies['ios']['createRunner']>[0];
 type Files = AppleToolProvider['simulatorFiles'];
@@ -96,7 +97,9 @@ export function createLimrunSimulatorFiles(
       const list = () =>
         operation(container, async (signal) => {
           const response = await request('GET', urlFor('files/list', '', container), signal);
-          const result = (await response.json()) as { entries: Array<{ name: string }> };
+          const result = await readLimrunControlJson<{ entries: Array<{ name: string }> }>(
+            response,
+          );
           return result.entries.map((entry) => entry.name);
         });
       try {
@@ -142,7 +145,7 @@ export function createLimrunSimulatorFiles(
           signal,
           await fs.readFile(localPath, { signal }),
         );
-        return (await response.json()) as { path: string };
+        return await readLimrunControlJson<{ path: string }>(response);
       }).catch(async (error: unknown) => {
         await remove().catch(() => {});
         throw error;
