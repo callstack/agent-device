@@ -25,6 +25,7 @@ type Surface = Readonly<{
   signature: readonly string[];
   costMs: number;
   backend?: string;
+  quietComparisonKey?: string;
   orderedAcquisition?: true;
   /** Whether this read shows a launched app's first screen; absent reads count as one. */
   firstScreen?: boolean;
@@ -95,6 +96,7 @@ function hooksFor(
     readSurface: (value) => ({
       signature: value.signature,
       comparisonKey: value.backend ?? 'xctest',
+      quietComparisonKey: value.quietComparisonKey,
       orderedAcquisition: value.orderedAcquisition,
     }),
     signaturesStable: same,
@@ -193,6 +195,26 @@ test('a quiet pair on a rebased baseline settles instead of distrusting it to th
   assert.ok(clock.now() < 1_500, `settled after ${clock.now()}ms`);
 });
 
+test('a rebased quiet stream settles across distinct unknown-generation capture IDs', async () => {
+  const clock = fakeClock();
+  const captures = Array.from({ length: 10 }, (_, index) => ({
+    signature: ['moved'],
+    costMs: 0,
+    backend: `runner-capture-${index}`,
+    quietComparisonKey: 'runner-target',
+  }));
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(['before'], 'pre-gesture-capture') },
+    hooks: hooksFor(clock, captures),
+    clock,
+  });
+
+  assert.equal(timeoutWarnings().length, 0);
+  assert.equal(diagnostics('post_gesture_snapshot_baseline_rebased').length, 1);
+  assert.equal(outcome.value, captures[2]);
+});
+
 test('a quiet pair matching a same-backend baseline is still distrusted to the cap', async () => {
   const clock = fakeClock();
   const unchanged: Surface = { signature: ['before'], costMs: 0, backend: 'bridge' };
@@ -231,6 +253,31 @@ test('a live change lets a quiet return to the original surface settle', async (
   assert.equal(outcome.postGestureOutcome, undefined);
   assert.equal(clock.now(), 700);
   assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 0);
+});
+
+test.each([
+  { reading: 'a narrower supplied initial tree', firstSignature: ['button', 'text'] },
+  { reading: 'a narrower first capture after a supplied initial tree', firstSignature: ['text'] },
+])('$reading cannot establish an observed post-action change', async ({ firstSignature }) => {
+  const clock = fakeClock();
+  const before = {
+    signature: ['button', 'text'],
+    costMs: 0,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const initial = { ...before, signature: ['button'] };
+  const first = { ...before, signature: firstSignature };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
+    initial,
+    hooks: hooksFor(clock, [first, ...Array<Surface>(20).fill(before)]),
+    clock,
+  });
+
+  assert.equal(outcome.postGestureOutcome?.kind, 'no-effect');
+  assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 1);
 });
 
 test('a different capture surface invalidates a prior live change', async () => {

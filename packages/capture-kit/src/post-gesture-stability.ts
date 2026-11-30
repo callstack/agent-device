@@ -225,11 +225,39 @@ function quietPairAgrees<S extends readonly unknown[]>(
 ): boolean {
   return (
     previous !== undefined &&
-    (previous.quietComparisonKey ?? previous.comparisonKey) ===
-      (current.quietComparisonKey ?? current.comparisonKey) &&
-    previous.orderedAcquisition === current.orderedAcquisition &&
+    sameQuietCaptureStream(previous, current) &&
     signaturesStable(previous.signature, current.signature)
   );
+}
+
+function sameQuietCaptureStream<S>(
+  left: PostGestureSurfaceReading<S>,
+  right: PostGestureSurfaceReading<S>,
+): boolean {
+  return (
+    (left.quietComparisonKey ?? left.comparisonKey) ===
+      (right.quietComparisonKey ?? right.comparisonKey) &&
+    left.orderedAcquisition === right.orderedAcquisition
+  );
+}
+
+function needsPostActionBaseline<S>(
+  baseline: PostGestureBaseline<S>,
+  current: PostGestureSurfaceReading<S>,
+): boolean {
+  return baseline.provenance === 'pre-action'
+    ? baseline.comparisonKey !== current.comparisonKey
+    : !sameQuietCaptureStream(baseline, current);
+}
+
+function canRecordPostActionChange<S>(
+  polls: number,
+  hasInitial: boolean,
+  previous: PostGestureSurfaceReading<S> | undefined,
+  current: PostGestureSurfaceReading<S>,
+): boolean {
+  if (polls === 1) return !hasInitial;
+  return polls > 1 && previous !== undefined && sameQuietCaptureStream(previous, current);
 }
 
 /**
@@ -245,7 +273,7 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
   hooks: PostGestureStabilityHooks<T, S>;
   clock?: ObservationClock;
 }): Promise<PostGestureStabilityOutcome<T>> {
-  const { pending, hooks, clock } = params;
+  const { pending, hooks, clock, initial } = params;
   const now = () => clock?.now() ?? Date.now();
   const startedAt = now();
   let attempts = 0;
@@ -264,11 +292,11 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
   };
 
   const observed = await observeUntil<T, PostGestureStabilityOutcome<T>>({
-    ...(params.initial !== undefined ? { initial: params.initial } : {}),
+    ...(initial !== undefined ? { initial } : {}),
     capture: () => hooks.capture(),
     schedule: firstScreen ? FIRST_SCREEN_SCHEDULE : POST_GESTURE_STABILITY_SCHEDULE,
     ...(clock ? { clock } : {}),
-    verdict: (latest, previousValue) => {
+    verdict: (latest, previousValue, polls) => {
       attempts += 1;
       const current = surfaceOf(latest);
       const previous = previousValue === undefined ? undefined : surfaceOf(previousValue);
@@ -276,7 +304,7 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
       if (observedChangeKey !== orderedKey) observedChangeKey = undefined;
       lastPairAgreed = quietPairAgrees(previous, current, hooks.signaturesStable);
       if (!lastPairAgreed) {
-        if (previous !== undefined || params.initial === undefined) {
+        if (canRecordPostActionChange(polls, initial !== undefined, previous, current)) {
           observedChangeKey ??= observedPostActionChangeKey(
             baseline,
             current,
@@ -293,7 +321,7 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
       // so the serving surface can change mid-poll. This quiet pair says nothing about the
       // gesture: adopt it as a post-action baseline and keep going (#1569). The pair that rebases
       // cannot also settle the loop.
-      if (baseline && baseline.comparisonKey !== current.comparisonKey) {
+      if (baseline && needsPostActionBaseline(baseline, current)) {
         emitDiagnostic({
           level: 'debug',
           phase: 'post_gesture_snapshot_baseline_rebased',
@@ -309,6 +337,8 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
           provenance: 'post-action',
           signature: current.signature,
           comparisonKey: current.comparisonKey,
+          quietComparisonKey: current.quietComparisonKey,
+          orderedAcquisition: current.orderedAcquisition,
           keyboard: current.keyboard,
         };
         return { kind: 'continue' };
