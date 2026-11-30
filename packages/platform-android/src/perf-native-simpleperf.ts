@@ -2,10 +2,12 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { shellFragment, shellQuote } from '@agent-device/kernel/device-shell';
 import { resolveAndroidAdbExecutor, runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
+import { requireAndroidAdbHost, type AndroidAdbFileHost } from './adb-host.ts';
 import {
   buildAndroidNativeRemotePath,
   cleanupAndroidRemotePath,
   readFileSize,
+  removeAndroidPerfArtifact,
   stopAndroidNativePerfSession,
   writeJsonArtifact,
 } from './perf-native-artifacts.ts';
@@ -84,7 +86,7 @@ export async function writeAndroidSimpleperfReport(
 ): Promise<AndroidSimpleperfReportResult> {
   const adb = resolveAndroidAdbExecutor(device, options.adb);
   await assertAndroidNativeToolAvailable(adb, 'simpleperf', session.packageName);
-  const report = await runAndroidSimpleperfReport(adb, session);
+  const report = await runAndroidSimpleperfReport(adb, session, options.files);
   const generatedAt = new Date().toISOString();
   const entries = parseSimpleperfReportEntries(report.stdout);
   const topFunctions = entries.slice(0, SIMPLEPERF_AGENT_TOP_FUNCTION_LIMIT).map((entry) => ({
@@ -184,16 +186,36 @@ function buildBackgroundShellCommand(argv: string[], label: string): string {
 async function runAndroidSimpleperfReport(
   adb: AndroidAdbExecutor,
   session: AndroidNativePerfSession,
+  files: Pick<AndroidAdbFileHost, 'stat'> = requireAndroidAdbHost().files,
 ): Promise<{ stdout: string }> {
+  const artifact = await files.stat(session.outPath);
+  if (
+    !artifact.isFile ||
+    artifact.size === 0 ||
+    (session.sizeBytes !== undefined && artifact.size !== session.sizeBytes)
+  ) {
+    throw new AppError('COMMAND_FAILED', 'Stopped Simpleperf artifact is missing or changed');
+  }
+  const remotePath = buildAndroidNativeRemotePath(session.packageName, 'report.perf.data');
   try {
+    const staged = await adb(['push', session.outPath, remotePath], {
+      timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
+    });
+    if (staged.exitCode !== 0 || staged.signal) {
+      throw new AppError('COMMAND_FAILED', 'Failed to stage the stopped Simpleperf artifact', {
+        exitCode: staged.exitCode,
+      });
+    }
     return await runAdbShell(
       adb,
-      ['simpleperf', 'report', '-i', session.remotePath, '--stdio', '--sort', 'comm,dso,symbol'],
+      ['simpleperf', 'report', '-i', remotePath, '--stdio', '--sort', 'comm,dso,symbol'],
       {
         timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
       },
     );
   } catch (error) {
     throw annotateAndroidNativePerfError('report', 'simpleperf', session.packageName, error);
+  } finally {
+    await removeAndroidPerfArtifact(adb, remotePath);
   }
 }

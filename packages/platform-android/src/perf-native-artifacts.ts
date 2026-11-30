@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
@@ -61,13 +62,22 @@ export async function cleanupAndroidNativePerfSession(
   options: AndroidNativePerfOptions = {},
 ): Promise<void> {
   const adb = resolveAndroidAdbExecutor(device, options.adb);
-  try {
-    if (session.state === 'running') {
-      await stopAndroidBackgroundTool(adb, session);
-      await waitForAndroidNativeArtifact(adb, session).catch(() => {});
-    }
-  } finally {
-    await cleanupAndroidRemotePath(adb, session.remotePath);
+  if (session.state === 'running') await stopAndroidBackgroundTool(adb, session);
+  await removeAndroidPerfArtifact(adb, session.remotePath);
+}
+
+export async function removeAndroidPerfArtifact(
+  adb: AndroidAdbExecutor,
+  remotePath: string,
+): Promise<void> {
+  const removed = await runAdbShell(adb, ['rm', '-f', remotePath], {
+    timeoutMs: ANDROID_PERF_TIMEOUT_MS,
+  });
+  if (removed.exitCode !== 0 || removed.signal) {
+    throw new AppError('COMMAND_FAILED', 'Android profiler artifact cleanup failed', {
+      remotePath,
+      exitCode: removed.exitCode,
+    });
   }
 }
 
@@ -77,7 +87,7 @@ export function buildAndroidNativeRemotePath(
   remoteDir = ANDROID_NATIVE_REMOTE_DIR,
 ): string {
   const safePackage = packageName.replaceAll(/[^A-Za-z0-9_.-]/g, '_');
-  return `${remoteDir}/agent-device-${safePackage}-${Date.now()}-${fileName}`;
+  return `${remoteDir}/agent-device-${safePackage}-${randomUUID()}-${fileName}`;
 }
 
 export async function cleanupAndroidRemotePath(
@@ -127,24 +137,54 @@ async function stopAndroidBackgroundTool(
   session: AndroidNativePerfSession,
 ): Promise<void> {
   try {
-    await runAdbShell(adb, [shellFragment(buildStopProfilerCommand(session.profilerPid))], {
+    if (!/^[1-9]\d*$/.test(session.profilerPid)) {
+      throw new AppError('COMMAND_FAILED', 'Invalid Android profiler PID');
+    }
+    const result = await runAdbShell(adb, [shellFragment(buildStopProfilerCommand(session))], {
       timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
     });
+    if (result.exitCode !== 0 || result.signal) {
+      throw new AppError('COMMAND_FAILED', 'Could not verify or stop Android profiler', {
+        exitCode: result.exitCode,
+      });
+    }
   } catch (error) {
     throw annotateAndroidNativePerfError('stop', session.kind, session.packageName, error);
   }
 }
 
-function buildStopProfilerCommand(pid: string): string {
-  return [
-    `pid=${shellQuote(pid)}`,
-    'kill -INT "$pid" 2>/dev/null || true',
-    'for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || exit 0; sleep 0.2; done',
-    'kill -TERM "$pid" 2>/dev/null || true',
-    'for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || exit 0; sleep 0.2; done',
-    'echo "profiler process did not stop after SIGTERM" >&2',
-    'exit 1',
-  ].join('; ');
+function buildStopProfilerCommand(session: AndroidNativePerfSession): string {
+  // Android mksh reads NUL-delimited argv, preserving the exact capture path.
+  return `pid=${shellQuote(session.profilerPid)}
+tool=${shellQuote(session.kind)}
+out=${shellQuote(session.remotePath)}
+owns_output() {
+  IFS= read -r -d '' exe || return 1
+  [ "\${exe##*/}" = "$tool" ] || return 1
+  prev=''
+  while IFS= read -r -d '' arg; do
+    if [ "$prev" = '-o' ] && [ "$arg" = "$out" ]; then return 0; fi
+    prev=$arg
+  done
+  return 1
+}
+require_owner() {
+  [ -d "/proc/$pid" ] || exit 0
+  owns_output < "/proc/$pid/cmdline" || { [ ! -d "/proc/$pid" ] && exit 0; exit 1; }
+}
+wait_for_exit() {
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ -d "/proc/$pid" ] || exit 0
+    sleep 0.2
+  done
+}
+require_owner
+kill -INT "$pid" 2>/dev/null || { [ ! -d "/proc/$pid" ] && exit 0; exit 1; }
+wait_for_exit
+require_owner
+kill -TERM "$pid" 2>/dev/null || { [ ! -d "/proc/$pid" ] && exit 0; exit 1; }
+wait_for_exit
+exit 1`;
 }
 
 async function pullAndroidNativeArtifact(

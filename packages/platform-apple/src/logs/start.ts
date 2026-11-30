@@ -74,6 +74,7 @@ export async function startAppleAppLogs(
     if (device.kind === 'simulator') {
       await waitForSimulatorStreamLaunch(host, launch.written, backgroundProcess.wait, signal);
     }
+    signal?.throwIfAborted();
     const handle = createAppleProcessHandle(
       host,
       backgroundProcess,
@@ -282,7 +283,7 @@ function createAppleProcessHandle(
   );
   const cleanupSteps = new Set([
     async () => await backgroundProcess.terminate(),
-    async () => await backgroundProcess.wait.then(() => undefined),
+    async () => await backgroundProcess.wait.then(noop, noop),
     async () => await backgroundProcess[Symbol.asyncDispose](),
     async () => await output[Symbol.asyncDispose](),
   ]);

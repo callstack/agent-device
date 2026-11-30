@@ -479,8 +479,8 @@ test('cleanupAndroidNativePerfSession stops profiler and removes remote artifact
 
   await cleanupAndroidNativePerfSession(ANDROID_EMULATOR, session, { adb });
 
-  assert.ok(findCallIndex(calls, 'kill -INT') < findCallIndex(calls, 'stat -c %s'));
-  assert.ok(findCallIndex(calls, 'rm -f') > findCallIndex(calls, 'stat -c %s'));
+  assert.ok(findCallIndex(calls, 'kill -INT') >= 0);
+  assert.ok(findCallIndex(calls, 'rm -f') > findCallIndex(calls, 'kill -INT'));
   assert.equal(
     calls.some((args) => args[0] === 'pull'),
     false,
@@ -533,11 +533,23 @@ test('writeAndroidSimpleperfReport writes full artifact rows and returns bounded
     startedAt: Date.now() - 2000,
     state: 'stopped',
   };
+  await fsPromises.writeFile(session.outPath, 'collected profile');
+  const staged = new Map<string, string>();
   const adb: AndroidAdbExecutor = async (args) => {
+    if (args[0] === 'push') {
+      staged.set(args[2]!, await fsPromises.readFile(args[1]!, 'utf8'));
+      return { exitCode: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'shell' && args[1] === 'rm') {
+      staged.delete(args[3]!);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    }
     if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
       return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
     }
     if (args[0] === 'shell' && args[1] === 'simpleperf') {
+      assert.notEqual(args[4], session.remotePath);
+      assert.equal(staged.get(args[4]!), 'collected profile');
       return {
         exitCode: 0,
         stdout: '12.34%  com.example.app  /data/app/libapp.so  Java_com_example_Foo\n',
@@ -552,6 +564,7 @@ test('writeAndroidSimpleperfReport writes full artifact rows and returns bounded
     entries: Array<{ percentage: number; symbol: string }>;
   };
 
+  assert.equal(staged.size, 0);
   assert.equal(result.outPath, outPath);
   assert.equal(result.entryCount, 1);
   assert.deepEqual(result.summary.topFunctions, [

@@ -156,6 +156,18 @@ test('starts, retargets, finishes, and cleans a Simpleperf profile through one l
   expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(1);
 });
 
+test('releases the Android profiler when its durable handoff fails', async () => {
+  const capture = androidCapture({ kind: 'perfetto', type: 'trace' });
+  androidNative.startAndroidPerfettoTrace.mockResolvedValue(capture);
+  await expect(
+    startAndroidPerfCapture(device, localRuntimeOwner('android'), {
+      ...captureInput({ kind: 'perfetto', mode: 'trace' }),
+      sessionId: '',
+    }),
+  ).rejects.toThrow();
+  expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledWith(device, capture);
+});
+
 test('native perf disposal retries a failed cleanup and memoizes confirmation', async () => {
   androidNative.startAndroidPerfettoTrace.mockResolvedValue(
     androidCapture({ kind: 'perfetto', type: 'trace' }),
@@ -353,6 +365,21 @@ test('reclaims the profiler when Apple exposes no exact process identity', async
   ).rejects.toThrow('Apple xctrace exposed no exact process identity');
   expect(processHost.resolveManagedProcessIdentity).toHaveBeenCalledWith(undefined);
   expect(appleXctrace.cleanupAppleXctracePerfCapture).toHaveBeenCalledTimes(1);
+});
+
+test('releases xctrace when the ownership probe rejects before handoff', async () => {
+  const capture = appleCapture({ mode: 'cpu-profile', template: 'Time Profiler' });
+  appleXctrace.startAppleXctracePerfCapture.mockResolvedValue(capture);
+  const failure = new Error('process table unavailable');
+  processHost.resolveManagedProcessIdentity.mockRejectedValueOnce(failure);
+  await expect(
+    startApplePerfCapture(
+      appleDevice,
+      localRuntimeOwner('apple'),
+      captureInput({ kind: 'xctrace', mode: 'cpu-profile' }),
+    ),
+  ).rejects.toBe(failure);
+  expect(appleXctrace.cleanupAppleXctracePerfCapture).toHaveBeenCalledWith(capture);
 });
 
 test('maps each managed-process outcome through Apple descriptor cleanup', async () => {

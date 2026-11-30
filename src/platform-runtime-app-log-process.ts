@@ -158,15 +158,16 @@ async function startAppLogProcess(
   const background = await launch(request.command, signal);
   const child = background.child;
   const waitForWrites = forwardProcessOutput(child, request.output);
-  const marker = await publishProcessMarkerOrRollback(root, request.markerPath, background);
-  const wait = background.wait
-    .then(async (result) => {
-      await waitForWrites();
-      return result;
-    })
-    .finally(() => {
-      if (request.markerPath && marker) clearPublishedMarker(root, request.markerPath, marker);
-    });
+  const drained = background.wait.finally(waitForWrites);
+  // A launch can exit while its PID identity is still being read.
+  void drained.catch(() => {});
+  const marker = await publishProcessMarkerOrRollback(root, request.markerPath, {
+    child,
+    wait: drained,
+  });
+  const wait = drained.finally(() => {
+    if (request.markerPath && marker) clearPublishedMarker(root, request.markerPath, marker);
+  });
   const terminate = createManagedProcessTermination(child, wait);
   return { marker, wait, terminate, [Symbol.asyncDispose]: terminate };
 }
@@ -228,10 +229,10 @@ async function publishProcessMarkerOrRollback(
   markerPath: string | undefined,
   background: ManagedAppLogCommand,
 ): Promise<AppLogProcessMarker | undefined> {
-  const marker = background.child.pid
-    ? await resolveProcessMarker(background.child.pid)
-    : undefined;
   try {
+    const marker = background.child.pid
+      ? await resolveProcessMarker(background.child.pid)
+      : undefined;
     if (!marker) {
       throw new Error('Managed app-log process did not expose a complete ownership marker');
     }

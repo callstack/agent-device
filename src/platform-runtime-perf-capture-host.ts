@@ -70,19 +70,23 @@ export async function startApplePerfCapture(
     template,
     outPath: input.outPath,
   });
-  const marker = await resolveManagedProcessIdentity(capture.child.pid ?? undefined);
-  if (!marker) {
-    await apple.cleanupAppleXctracePerfCapture(capture).catch(() => {});
-    throw new AppError('COMMAND_FAILED', 'Apple xctrace exposed no exact process identity');
+  try {
+    const marker = await resolveManagedProcessIdentity(capture.child.pid ?? undefined);
+    if (!marker) {
+      throw new AppError('COMMAND_FAILED', 'Apple xctrace exposed no exact process identity');
+    }
+    return startedCaptureResult(
+      device,
+      owner,
+      input,
+      { family: 'apple', marker, capture: stripAppleCapture(capture) },
+      createAppleCaptureHandle(capture),
+      compactAppleCapture('started', capture),
+    );
+  } catch (error) {
+    await apple.cleanupAppleXctracePerfCapture(capture);
+    throw error;
   }
-  return startedCaptureResult(
-    device,
-    owner,
-    input,
-    { family: 'apple', marker, capture: stripAppleCapture(capture) },
-    createAppleCaptureHandle(capture),
-    compactAppleCapture('started', capture),
-  );
 }
 
 export async function startAndroidPerfCapture(
@@ -99,14 +103,19 @@ export async function startAndroidPerfCapture(
     if (input.kind !== 'perfetto') throw wrongNativeKind('Android', 'perfetto', input.kind);
     capture = await android.startAndroidPerfettoTrace(device, input.appId, input.outPath);
   }
-  return startedCaptureResult(
-    device,
-    owner,
-    input,
-    { family: 'android', capture },
-    createAndroidCaptureHandle(device, capture),
-    compactAndroidCapture(capture),
-  );
+  try {
+    return startedCaptureResult(
+      device,
+      owner,
+      input,
+      { family: 'android', capture },
+      createAndroidCaptureHandle(device, capture),
+      compactAndroidCapture(capture),
+    );
+  } catch (error) {
+    await android.cleanupAndroidNativePerfSession(device, capture);
+    throw error;
+  }
 }
 
 function startedCaptureResult(

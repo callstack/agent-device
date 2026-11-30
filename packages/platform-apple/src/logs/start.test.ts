@@ -37,6 +37,51 @@ test('a host log handle retries failed output disposal after its process exited'
   expect(disposeProcess).toHaveBeenCalledOnce();
 });
 
+test('a failed host log stream releases its resources on stop', async () => {
+  const stream = Promise.withResolvers<never>();
+  const fixture = hostFixture({
+    startProcess: async () => ({
+      wait: stream.promise,
+      terminate: async () => {},
+      [Symbol.asyncDispose]: async () => {},
+    }),
+  });
+  const started = await startAppleAppLogs(
+    fixture.host,
+    appleDevice({ appleOs: 'macos', kind: 'device' }),
+    startInput(),
+    localRuntimeOwner('apple'),
+  );
+  const handle = started.pendingHandle.transfer();
+  stream.reject(new Error('stream failed'));
+  await vi.waitFor(() => expect(handle.inspect().state).toBe('failed'));
+  await expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
+  expect(fixture.outputDisposed()).toBe(true);
+});
+
+test('cancellation during host log launch rolls back the acquired process and sink', async () => {
+  const controller = new AbortController();
+  const reason = new Error('launch cancelled');
+  const stream = launchingStream({ exited: true });
+  const fixture = hostFixture({
+    startProcess: async (request) => {
+      controller.abort(reason);
+      return await stream.start(request);
+    },
+  });
+  await expect(
+    startAppleAppLogs(
+      fixture.host,
+      appleDevice({ appleOs: 'macos', kind: 'device' }),
+      startInput(),
+      localRuntimeOwner('apple'),
+      controller.signal,
+    ),
+  ).rejects.toBe(reason);
+  expect(stream.disposed()).toBe(true);
+  expect(fixture.outputDisposed()).toBe(true);
+});
+
 test('simulator start resolves its app container through appleTools and keeps plutil generic', async () => {
   const appleToolRun = vi.fn(async () => ({
     stdout: '/tmp/Example.app\n',

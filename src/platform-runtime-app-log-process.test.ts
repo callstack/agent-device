@@ -186,6 +186,26 @@ describe('managed app-log process host', () => {
     await expect(running.wait).rejects.toThrow('sink failed');
   });
 
+  test('holds the marker until queued output drains after a rejected process wait', async () => {
+    const fixture = processFixture();
+    const processWait = Promise.withResolvers<never>();
+    const write = Promise.withResolvers<void>();
+    const writing = vi.fn(() => write.promise);
+    const running = await createManagedAppLogProcesses(fixture.sessionsDir, process.env, {
+      launch: () => ({ child: fixture.child, wait: processWait.promise }),
+    }).start({ ...fixture.request, output: { ...fixture.request.output, write: writing } });
+    fixture.child.stdout.write('last line');
+    await vi.waitFor(() => expect(writing).toHaveBeenCalledOnce());
+    const failure = new Error('stream disconnected');
+    const stopped = expect(running.wait).rejects.toBe(failure);
+    processWait.reject(failure);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(fs.existsSync(fixture.markerPath)).toBe(true);
+    write.resolve();
+    await stopped;
+    expect(fs.existsSync(fixture.markerPath)).toBe(false);
+  });
+
   test('terminates the owned child exactly once across terminate and async disposal', async () => {
     const fixture = processFixture();
     const running = await createManagedAppLogProcesses(fixture.sessionsDir, process.env).start(

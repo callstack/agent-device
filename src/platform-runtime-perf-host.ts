@@ -88,6 +88,12 @@ function readStoppedAndroidProfile(
   ) {
     throw new AppError('INVALID_ARGS', 'Stopped Simpleperf profile metadata is malformed.');
   }
+  if (tracePath !== profile.outPath) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'Simpleperf report requires the stopped session profile path.',
+    );
+  }
   return {
     type: 'cpu-profile',
     kind: 'simpleperf',
