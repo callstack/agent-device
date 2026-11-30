@@ -24,7 +24,7 @@ import {
 export type { AndroidHelperInstallDecision, InstalledAndroidHelperState };
 
 const ANDROID_HELPER_IDENTITY_TIMEOUT_MS = 10_000;
-export const ANDROID_HELPER_ADMISSION_REASONS = {
+const ANDROID_HELPER_ADMISSION_REASONS = {
   // The installed helper has a higher version than the bundled artifact and cannot be trusted.
   newerUntrusted: { reason: 'android_helper_newer_untrusted' },
 } as const satisfies ReasonTable<'android helper'>;
