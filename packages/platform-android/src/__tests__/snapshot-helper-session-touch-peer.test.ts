@@ -79,6 +79,28 @@ async function listenOnce(onSocket: (socket: net.Socket) => void) {
   return { port: address.port, close };
 }
 
+test('authenticated helper response stops at its byte ceiling', async () => {
+  const listener = await listenOnce((socket) => {
+    onSessionCommand(socket, () => {
+      socket.write(Buffer.alloc(16 * 1024 * 1024 + 1));
+    });
+  });
+  try {
+    await assert.rejects(
+      sendAndroidSnapshotHelperSessionCommand(
+        { port: listener.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
+        'snapshot req-oversized',
+        5_000,
+      ),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.details?.reason === 'android_snapshot_helper_session_response_too_large',
+    );
+  } finally {
+    await listener.close();
+  }
+});
+
 test.each([
   { label: 'a refused connection', closedBeforeConnect: true },
   { label: 'a socket that closes before the hello', closedBeforeConnect: false },

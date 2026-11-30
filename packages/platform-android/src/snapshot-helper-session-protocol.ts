@@ -43,6 +43,7 @@ export function allocateAndroidSnapshotHelperSessionPort(): Promise<number> {
 // A 64 KiB `fill --text-stdin` value of JSON-escaped control characters encodes to 524,368 Base64
 // bytes, and the action and request id follow; SessionPeerPolicy.java owns the full derivation.
 export const ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES = 513 * 1024;
+const ANDROID_SNAPSHOT_HELPER_SESSION_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 /**
  * What this host launched one session with: the abstract socket the helper was told to bind, named
@@ -73,6 +74,8 @@ const SNAPSHOT_HELPER_SESSION_REASONS = {
   requestTimeout: { reason: 'android_snapshot_helper_session_request_timeout' },
   // The listener could not prove the session secret, so it is not the helper this session launched.
   peerUnverified: { reason: 'android_snapshot_helper_session_peer_unverified' },
+  // The helper answer exceeded the authenticated session's response byte limit.
+  responseTooLarge: { reason: 'android_snapshot_helper_session_response_too_large' },
   // The helper process never reported readiness before the readiness budget ran out.
   readyTimeout: { reason: 'android_snapshot_helper_session_ready_timeout' },
   // The readiness record the helper sent does not prove this session's protocol, socket, or secret.
@@ -135,6 +138,7 @@ export function sendAndroidSnapshotHelperSessionCommand(
     let phase: 'nonce-sent' | 'proven' | 'refused' = 'nonce-sent';
     let hello = Buffer.alloc(0);
     const chunks: Buffer[] = [];
+    let responseBytes = 0;
     const timer = setTimeout(() => {
       cleanup();
       socket.destroy();
@@ -186,7 +190,27 @@ export function sendAndroidSnapshotHelperSessionCommand(
     socket.on('connect', () => socket.write(`${clientNonce}\n`));
     // Only the helper that printed the secret can answer the nonce; anything else is refused.
     socket.on('data', (chunk) => {
-      if (phase === 'proven') return void chunks.push(Buffer.from(chunk));
+      if (phase === 'proven') {
+        responseBytes += chunk.byteLength;
+        if (responseBytes > ANDROID_SNAPSHOT_HELPER_SESSION_MAX_RESPONSE_BYTES) {
+          phase = 'refused';
+          cleanup();
+          socket.destroy();
+          reject(
+            new AppError(
+              'COMMAND_FAILED',
+              'Android snapshot helper response exceeds the size limit',
+              {
+                reason: SNAPSHOT_HELPER_SESSION_REASONS.responseTooLarge.reason,
+                limitBytes: ANDROID_SNAPSHOT_HELPER_SESSION_MAX_RESPONSE_BYTES,
+              },
+            ),
+          );
+          return;
+        }
+        chunks.push(Buffer.from(chunk));
+        return;
+      }
       if (phase === 'refused') return;
       // Keep at most the one hello line, `<64 hex nonce> <64 hex proof>\n`. An honest helper sends
       // nothing more before the client proof, so any byte past that window, or a line of any other

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import type { AndroidAdbExecutor } from '../../adb-executor.ts';
+import fs from 'node:fs';
+import type { AndroidAdbExecutor, AndroidAdbExecutorResult } from '../../adb-executor.ts';
 import type { AndroidSnapshotHelperArtifact } from '../../snapshot-helper-types.ts';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
@@ -26,18 +27,38 @@ export const ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT: AndroidSnapshotHelperArti
   },
 };
 
+export function trustedInstalledSnapshotHelperResult(
+  args: readonly string[],
+  artifact: {
+    apkPath: string;
+    manifest: { packageName: string; versionCode: number };
+  } = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+): AndroidAdbExecutorResult | undefined {
+  const packageName = artifact.manifest.packageName;
+  if (args.includes('--show-versioncode') && args.includes(packageName)) {
+    return {
+      exitCode: 0,
+      stdout: `package:${packageName} versionCode:${artifact.manifest.versionCode}\n`,
+      stderr: '',
+    };
+  }
+  if (args.join(' ') === `shell pm path ${packageName}`) {
+    return { exitCode: 0, stdout: `package:/data/app/${packageName}/base.apk\n`, stderr: '' };
+  }
+  if (args[0] === 'pull' && args[1] === `/data/app/${packageName}/base.apk` && args[2]) {
+    fs.copyFileSync(artifact.apkPath, args[2]);
+    return { exitCode: 0, stdout: '1 file pulled\n', stderr: '' };
+  }
+  return undefined;
+}
+
 export function createAndroidSnapshotHelperExecutor(options: {
   readonly exec: AndroidAdbExecutor;
   readonly captureXml: () => string | Promise<string>;
 }): AndroidAdbExecutor {
   return async (args, execOptions) => {
-    if (isAndroidSnapshotHelperVersionProbe(args)) {
-      return {
-        exitCode: 0,
-        stdout: `package:${SNAPSHOT_HELPER_PACKAGE} versionCode:999999`,
-        stderr: '',
-      };
-    }
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (isAndroidSnapshotHelperCapture(args)) {
       return {
         exitCode: 0,
@@ -69,17 +90,12 @@ function androidSnapshotHelperOutput(xml: string): string {
   ].join('\n');
 }
 
-function isAndroidSnapshotHelperVersionProbe(args: readonly string[]): boolean {
-  return args.includes('--show-versioncode') && args.includes(SNAPSHOT_HELPER_PACKAGE);
-}
-
 export function androidSnapshotHelperScriptResponse(
   args: readonly string[],
   captureXml: () => string,
 ): string | undefined {
-  if (isAndroidSnapshotHelperVersionProbe(args)) {
-    return `package:${SNAPSHOT_HELPER_PACKAGE} versionCode:999999`;
-  }
+  const installedHelper = trustedInstalledSnapshotHelperResult(args);
+  if (installedHelper) return installedHelper.stdout;
   if (isAndroidSnapshotHelperCapture(args)) return androidSnapshotHelperOutput(captureXml());
   return undefined;
 }

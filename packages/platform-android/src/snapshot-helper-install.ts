@@ -1,5 +1,6 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
+  ANDROID_HELPER_ADMISSION_REASONS,
   inspectInstalledAndroidHelper,
   installAndroidHelperPackage,
   verifyAndroidHelperApkChecksum,
@@ -110,7 +111,9 @@ export async function ensureAndroidSnapshotHelper(options: {
     installCacheKey &&
     installPolicy !== 'always' &&
     !options.inspectInstalled &&
-    cachedVersionCode !== undefined
+    cachedVersionCode !== undefined &&
+    (await readInstalledVersionCode(adb, packageName, options.timeoutMs, options.signal)) ===
+      versionCode
   ) {
     return {
       packageName,
@@ -154,6 +157,22 @@ export async function ensureAndroidSnapshotHelper(options: {
       installed: false,
       reason,
     };
+  }
+  if (
+    installPolicy !== 'always' &&
+    installedVersionCode !== undefined &&
+    installedVersionCode > versionCode
+  ) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Installed Android helper is newer than the trusted artifact.',
+      {
+        reason: ANDROID_HELPER_ADMISSION_REASONS.newerUntrusted.reason,
+        packageName,
+        installedVersionCode,
+        versionCode,
+      },
+    );
   }
   if (installPolicy === 'current-only') {
     throw new AppError(

@@ -486,6 +486,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `managed-device-transport-mismatch` | The call aimed a managed adb transport at another device, target, or server. |
 
+### Android helper
+
+| Reason | Meaning |
+| --- | --- |
+| `android_helper_newer_untrusted` | The installed helper has a higher version than the bundled artifact and cannot be trusted. |
+
 ### Android helper install
 
 | Reason | Meaning |
@@ -509,6 +515,7 @@ These reasons can come from more than one command.
 | `android_snapshot_helper_runtime_occupied` | Another helper process still holds UiAutomation, so nothing can take the runtime. |
 | `android_snapshot_helper_session_request_timeout` | The helper accepted the session request but sent no answer before the command deadline. |
 | `android_snapshot_helper_session_peer_unverified` | The listener could not prove the session secret, so it is not the helper this session launched. |
+| `android_snapshot_helper_session_response_too_large` | The helper answer exceeded the authenticated session's response byte limit. |
 | `android_snapshot_helper_session_ready_timeout` | The helper process never reported readiness before the readiness budget ran out. |
 | `android_snapshot_helper_session_ready_malformed` | The readiness record the helper sent does not prove this session's protocol, socket, or secret. |
 | `android_snapshot_helper_session_exited_before_ready` | The helper process ended before it reported readiness. |

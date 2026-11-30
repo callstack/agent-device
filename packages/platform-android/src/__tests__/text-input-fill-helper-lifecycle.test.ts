@@ -87,7 +87,13 @@ function createFillWorld(
         if (options.shellTextError) throw options.shellTextError;
         fieldText = args[3] ?? '';
       }
-      if (args.includes('--show-versioncode')) return await persistent.exec(args, execOptions);
+      if (
+        args.includes('--show-versioncode') ||
+        args.join(' ') === 'shell pm path com.callstack.agentdevice.snapshothelper' ||
+        args[0] === 'pull'
+      ) {
+        return await persistent.exec(args, execOptions);
+      }
       if (args[0] === 'shell' && args[1] !== 'am') return { exitCode: 0, stdout: '', stderr: '' };
       return await persistent.exec(args, execOptions);
     },

@@ -199,22 +199,21 @@ test('settings locale runs app_process from the base APK whose digest it verifie
     const firstCalls = calls.length;
     helper.pulls.length = 0;
     await setAndroidSetting(device, 'locale', 'de-DE');
-    // The cached install decision skipped the package manager, yet the base APK was hashed.
-    expect(calls.slice(firstCalls).map((args) => args.join(' '))).not.toContain(VERSION_QUERY);
+    // The cached decision rechecks package presence before the base APK is hashed.
+    expect(calls.slice(firstCalls).map((args) => args.join(' '))).toContain(VERSION_QUERY);
     expect(helper.pulls).toEqual([APK]);
     expect(helper.launches).toEqual([APK, APK]);
   });
 });
 
-test('settings locale refuses a newer installed helper APK whose digest the manifest does not name', async () => {
+test('settings locale refuses a newer installed helper before running its code', async () => {
   await withHelperDevice(
     async ({ device, helper }) => {
       await expect(setAndroidSetting(device, 'locale', 'en-IN')).rejects.toMatchObject({
         code: 'COMMAND_FAILED',
         details: {
-          reason: 'locale-helper-apk-unverified',
-          dispatched: 'no',
-          apkPath: APK,
+          reason: 'android_helper_newer_untrusted',
+          installedVersionCode: VERSION_CODE + 1,
         },
       });
       expect(helper.launches).toEqual([]);
@@ -230,18 +229,22 @@ test('a locale refusal keeps the snapshot install memo and makes the next locale
         details: { reason: 'locale-helper-apk-unverified' },
       });
 
-      // The snapshot install step answers from its memo without touching the device.
+      // The snapshot install memo rechecks package presence before answering current.
       const snapshotCalls: (readonly string[])[] = [];
       const install = await ensureAndroidSnapshotHelper({
         adb: async (args) => {
           snapshotCalls.push(args);
-          return { stdout: '', stderr: 'unexpected', exitCode: 1 };
+          return {
+            stdout: `package:${PACKAGE} versionCode:${VERSION_CODE}`,
+            stderr: '',
+            exitCode: 0,
+          };
         },
         artifact,
         deviceKey: `android:${device.id}`,
       });
       expect(install).toMatchObject({ reason: 'current', installed: false });
-      expect(snapshotCalls).toEqual([]);
+      expect(snapshotCalls.map((args) => args.join(' '))).toEqual([VERSION_QUERY]);
 
       const firstCall = calls.length;
       await expect(setAndroidSetting(device, 'locale', 'en-IN')).rejects.toMatchObject({
@@ -250,7 +253,7 @@ test('a locale refusal keeps the snapshot install memo and makes the next locale
       expect(calls.slice(firstCall).map((args) => args.join(' '))).toContain(VERSION_QUERY);
       expect(helper.launches).toEqual([]);
     },
-    { versionCode: VERSION_CODE + 1, bytes: 'another-apk' },
+    { versionCode: undefined, installs: 'another-apk' },
   );
 });
 
@@ -317,7 +320,7 @@ test('settings locale refuses a helper package replaced after a cached install d
         apkPath: helper.apkPath,
       },
     });
-    expect(calls.slice(firstCall).map((args) => args.join(' '))).not.toContain(VERSION_QUERY);
+    expect(calls.slice(firstCall).map((args) => args.join(' '))).toContain(VERSION_QUERY);
     expect(helper.launches).toHaveLength(1);
 
     // The genuine helper is back; the next locale command inspects the package again.
@@ -372,8 +375,7 @@ test('settings locale refuses with dispatched no when pm path reports no base AP
       expect(helper.launches).toEqual([]);
     },
     {
-      // A newer versionCode lets the install step accept the package without reading its path.
-      versionCode: VERSION_CODE + 1,
+      versionCode: VERSION_CODE,
       override: (args) =>
         args.join(' ') === `shell pm path ${PACKAGE}`
           ? 'package:/data/app/split_config.arm64_v8a.apk\n'
@@ -400,7 +402,7 @@ test('settings locale keeps the adb classification when pm path fails on the tra
       expect(helper.launches).toEqual([]);
     },
     {
-      versionCode: VERSION_CODE + 1,
+      versionCode: VERSION_CODE,
       override: (args) =>
         args.join(' ') === `shell pm path ${PACKAGE}`
           ? { stderr: 'error: device offline', exitCode: 1 }
@@ -423,7 +425,7 @@ test('settings locale keeps the adb failure when the base APK cannot be pulled',
       expect(helper.launches).toEqual([]);
     },
     {
-      versionCode: VERSION_CODE + 1,
+      versionCode: VERSION_CODE,
       // `pm path` names a base APK that the pull cannot read.
       override: (args) =>
         args.join(' ') === `shell pm path ${PACKAGE}`
