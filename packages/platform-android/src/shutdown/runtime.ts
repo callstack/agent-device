@@ -85,30 +85,9 @@ async function waitForEmulatorDisconnect(
   let remainingMs = SHUTDOWN_TIMEOUT_MS;
   let lastProbeFailure: AppError | undefined;
   while (remainingMs > 0) {
-    signal.throwIfAborted();
-    const result = await commands.run(
-      {
-        executable: 'adb',
-        args: ['-s', serial, 'get-state'],
-        allowFailure: true,
-        timeoutMs: remainingMs,
-      },
-      signal,
-    );
-    signal.throwIfAborted();
-    if (result.exitCode !== 0) {
-      const failure = androidAdbResultError(
-        'Could not confirm Android emulator disconnected',
-        { ...result, exitCode: result.exitCode ?? -1 },
-        { serial },
-      );
-      const reason = failure.details?.adbFailure;
-      if (reason === 'device_not_found' || reason === 'no_devices') return;
-      if (reason !== undefined && failure.details?.retriable !== true) throw failure;
-      lastProbeFailure = failure;
-    } else {
-      lastProbeFailure = undefined;
-    }
+    const observation = await probeEmulatorDisconnect(commands, serial, remainingMs, signal);
+    if (observation === 'disconnected') return;
+    lastProbeFailure = observation;
     remainingMs = Math.floor(deadline - performance.now());
     if (remainingMs <= 0) break;
     await sleep(Math.min(remainingMs, DISCONNECT_POLL_MS), signal);
@@ -118,6 +97,31 @@ async function waitForEmulatorDisconnect(
   throw new AppError('COMMAND_FAILED', 'Android emulator did not disconnect after shutdown', {
     serial,
   });
+}
+
+async function probeEmulatorDisconnect(
+  commands: DeviceShutdownRuntimeDependencies['commands'],
+  serial: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<'disconnected' | AppError | undefined> {
+  signal.throwIfAborted();
+  const result = await commands.run(
+    { executable: 'adb', args: ['-s', serial, 'get-state'], allowFailure: true, timeoutMs },
+    signal,
+  );
+  signal.throwIfAborted();
+  if (result.exitCode === 0) return undefined;
+
+  const failure = androidAdbResultError(
+    'Could not confirm Android emulator disconnected',
+    { ...result, exitCode: result.exitCode ?? -1 },
+    { serial },
+  );
+  const reason = failure.details?.adbFailure;
+  if (reason === 'device_not_found' || reason === 'no_devices') return 'disconnected';
+  if (reason !== undefined && failure.details?.retriable !== true) throw failure;
+  return failure;
 }
 
 function stoppedTargetSuccess(): TargetShutdownResult {
