@@ -137,10 +137,13 @@ The request router supplies the trusted `publicNetworkOnly` fact through request
 composition. Page input and command flags must not be able to enable confinement for one call and
 then reuse the browser without it, or disable confinement on a browser that was created with it.
 
-Confinement does not add a suffix or another axis to the device ID or backend key. ADR 0037 already
-separates local `p_` browser keys from tenant-derived `t_` browser keys. Every `t_` browser is
-confined, and its durable process record also identifies its proxy listener. A local request must
-not adopt a confined remote browser, and a remote request must not adopt an unconfined browser.
+Confinement does not add a suffix or another axis to the device ID or backend key. ADR 0037 derives
+`p_`, `w_`, and `t_` keys from session and tenant isolation, independently of `publicNetworkOnly`.
+A remote request can therefore use a `p_` or `w_` key, and a local tenant-isolated request can use
+a `t_` key. Record the confinement fact on the web session lease and durable process record. Before
+an existing session is adopted, compare that fact with the request and refuse a mismatch, regardless
+of key prefix. Keep confined browser sockets in a separate namespace from local browser sockets.
+The process record also identifies the confined browser's proxy listener.
 Startup recovery must close a browser when it cannot prove that the matching proxy listener is live
 and owned by this daemon process. The remote socket namespace must remain separate after a daemon
 restart. A local session must not be able to reuse its backend key to enter that namespace.
@@ -177,8 +180,10 @@ refusal only in the final phase.
    `CONNECT`. Resolve all answers, reject the complete set when one answer is denied, and connect
    with the admitted numeric address. Add framing, header, timeout, backpressure, cancellation, and
    capacity tests at this module boundary.
-4. Give the default web provider a confinement-proxy lease keyed by the existing tenant backend
-   key. Isolate its backend socket namespace from local sessions. Start the proxy before `open`.
+4. Give the default web provider a confinement-proxy lease keyed by the existing backend key and
+   recorded confinement fact. Refuse adoption when a request's fact differs from that of the
+   existing session. Isolate its backend socket namespace from local sessions. Start the proxy
+   before `open`.
    Pass the fixed proxy, the exact `<-loopback>` subtractive bypass rule, `--disable-quic`, and the
    enforced WebRTC policy on every backend call. Remove inherited connection targets and reject
    external attachments and conflicting host settings. Verify a fresh managed browser received the
