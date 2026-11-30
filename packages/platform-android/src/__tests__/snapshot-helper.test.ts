@@ -9,7 +9,6 @@ import {
 } from '../snapshot-helper-capture.ts';
 import {
   ensureAndroidSnapshotHelper,
-  forgetAndroidSnapshotHelperInstall,
   resetAndroidSnapshotHelperInstallCache,
 } from '../snapshot-helper-install.ts';
 import { AppError } from '@agent-device/kernel/errors';

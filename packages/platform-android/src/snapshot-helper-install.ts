@@ -79,6 +79,36 @@ function forgetInstalledSnapshotHelper(cacheKey: string | undefined): void {
   }
 }
 
+async function inspectCachedSnapshotHelper(options: {
+  installCacheKey: string | undefined;
+  cachedVersionCode: number | undefined;
+  installPolicy: AndroidSnapshotHelperInstallPolicy;
+  inspectInstalled: boolean | undefined;
+  adb: AndroidAdbExecutor;
+  adbProvider: AndroidAdbProvider | AndroidAdbExecutor | undefined;
+  packageName: string;
+  versionCode: number;
+  sha256: string;
+  signal: AbortSignal | undefined;
+}): Promise<Awaited<ReturnType<typeof inspectInstalledAndroidHelper>> | undefined> {
+  if (
+    !options.installCacheKey ||
+    options.installPolicy === 'always' ||
+    options.inspectInstalled ||
+    options.cachedVersionCode === undefined
+  ) {
+    return undefined;
+  }
+  return await inspectInstalledAndroidHelper({
+    adb: options.adb,
+    adbProvider: normalizeAdbProvider(options.adbProvider, options.adb),
+    packageName: options.packageName,
+    versionCode: options.versionCode,
+    sha256: options.sha256,
+    signal: options.signal,
+  });
+}
+
 export async function ensureAndroidSnapshotHelper(options: {
   adb: AndroidAdbExecutor;
   adbProvider?: AndroidAdbProvider | AndroidAdbExecutor;
@@ -107,20 +137,18 @@ export async function ensureAndroidSnapshotHelper(options: {
   const cachedVersionCode = installCacheKey
     ? installedSnapshotHelpers.get(installCacheKey)
     : undefined;
-  const cachedInstalledState =
-    installCacheKey &&
-    installPolicy !== 'always' &&
-    !options.inspectInstalled &&
-    cachedVersionCode !== undefined
-      ? await inspectInstalledAndroidHelper({
-          adb,
-          adbProvider: normalizeAdbProvider(options.adbProvider, adb),
-          packageName,
-          versionCode,
-          sha256,
-          signal: options.signal,
-        })
-      : undefined;
+  const cachedInstalledState = await inspectCachedSnapshotHelper({
+    installCacheKey,
+    cachedVersionCode,
+    installPolicy,
+    inspectInstalled: options.inspectInstalled,
+    adb,
+    adbProvider: options.adbProvider,
+    packageName,
+    versionCode,
+    sha256,
+    signal: options.signal,
+  });
   if (cachedInstalledState?.reason === 'current') {
     return {
       packageName,

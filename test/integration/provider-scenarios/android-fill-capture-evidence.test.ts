@@ -9,7 +9,10 @@ import type {
   AndroidAdbProvider,
 } from '@agent-device/platform-android/mechanics';
 import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import {
   androidImeLifecycleAdbResult,
   createAndroidProviderShellState,
@@ -454,7 +457,11 @@ function createAdbProvider(device: Device): AndroidAdbProvider {
       if (key.startsWith('shell am instrument ')) device.events.push('capture:one-shot');
       if (key.startsWith('shell input ')) device.events.push(key);
       updateAndroidProviderImeShellState(args, ime);
-      return androidImeLifecycleAdbResult(key, args, ime) ?? ok(adbStdout(key));
+      return (
+        trustedInstalledSnapshotHelperResult(args) ??
+        androidImeLifecycleAdbResult(key, args, ime) ??
+        ok(adbStdout(key))
+      );
     },
     spawn: (args) => startHelperSession(device, args),
   };
@@ -464,9 +471,6 @@ function adbStdout(key: string): string {
   if (key === 'shell getprop sys.boot_completed') return '1\n';
   if (key.startsWith('shell dumpsys window')) {
     return `mCurrentFocus=Window{42 u0 ${APP}/.Settings}\n`;
-  }
-  if (key.includes('--show-versioncode com.callstack.agentdevice.snapshothelper')) {
-    return `package:com.callstack.agentdevice.snapshothelper versionCode:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`;
   }
   return '';
 }
