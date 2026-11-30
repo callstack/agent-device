@@ -29,10 +29,10 @@ export function createWebosRuntime(options: WebosOptions, host: WebosRuntimeHost
     return {
       id: device.endpoint,
       name: device.name,
-      launch: async (appId, { relaunch, signal }) => {
+      launch: async (appId, { relaunch, signal, retainFailedRemoval }) => {
         if (relaunch) await tv.close(appId, signal).catch(() => {});
         await tv.launch(appId, signal);
-        return await tv.inspect(appId, signal);
+        return await tv.inspect(appId, signal, undefined, retainFailedRemoval);
       },
       close: (appId, options) => tv.close(appId, options?.signal),
       listApps: (options) => tv.listApps(options?.signal),
