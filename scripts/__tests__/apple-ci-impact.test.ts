@@ -56,7 +56,9 @@ test('Apple smoke gives each platform an independent runner and cleanup', () => 
   expect(strategy).toEqual({ 'fail-fast': false, matrix: { platform: ['ios', 'macos'] } });
   expect(steps.filter((step) => step.uses?.startsWith('actions/checkout@'))).toHaveLength(1);
   expect(steps.filter((step) => step.uses === './.github/actions/setup-node-pnpm')).toHaveLength(1);
-  expect(steps.filter((step) => step.with?.gate === 'build')).toHaveLength(1);
+  expect(
+    steps.flatMap((step) => step.parallel ?? [step]).filter((step) => step.with?.gate === 'build'),
+  ).toHaveLength(1);
   const ios = steps.find((step) => step.id === 'ios')!;
   const macos = steps.find((step) => step.id === 'macos')!;
   expect(ios.uses).toBe('./.github/actions/smoke-ios-run');
@@ -421,10 +423,11 @@ test('iOS smoke uses affected-check ownership and fails open on uncertain diffs'
 test('macOS smoke uses affected-check ownership and keeps the bridge proof inputs', () => {
   const steps = appleJob().steps;
   const select = steps.find((step) => step.id === 'macos-impact')!;
-  const build = steps.find((step) => step.id === 'build')!;
+  const buildGroup = steps.find((step) => step.parallel?.some((member) => member.id === 'build'))!;
+  const build = buildGroup.parallel!.find((step) => step.id === 'build')!;
   const macos = steps.find((step) => step.id === 'macos')!;
   expect(select.run).toContain('scripts/apple-ci-impact.ts macos');
-  expect(steps.indexOf(select)).toBeLessThan(steps.indexOf(build));
+  expect(steps.indexOf(select)).toBeLessThan(steps.indexOf(buildGroup));
   expect(build.if).toContain("steps.macos-impact.outputs.run != 'false'");
   expect(macos.if).toContain("steps.macos-impact.outputs.run != 'false'");
   for (const file of [
@@ -715,13 +718,15 @@ test('a shallow PR merge still yields a known change set for all Apple selectors
   }
 });
 
-// None of these needs a booted simulator, so they overlap as one parallel group and the phase
-// pays the slowest instead of all three. The readiness barrier stays inside the phase: overlapping
-// the boot must never let a step reach a simulator that is still starting.
+// Device calls still wait for boot completion after the parallel setup group.
 test('device-free iOS setup overlaps as one group and readiness stays mandatory before XCTest', () => {
   const group = appleJob().steps.find((step) => step.parallel !== undefined)!;
   const members = group.parallel!;
+  const cleanup = appleJob().steps.find((step) => step.id === 'ios-cleanup')!;
+  expect(cleanup.if).toContain("steps.ios-simulator.outcome != 'skipped'");
+  expect(cleanup.if).not.toContain('steps.build.outcome');
   expect(members.map((step) => step.uses)).toEqual([
+    './.github/actions/run-gate',
     './.github/actions/boot-ios-test-simulator',
     './.github/actions/setup-apple-runner-build',
     './.github/actions/setup-fixture-app',
@@ -764,7 +769,13 @@ test('the iOS phase requires every hoisted setup step to have succeeded', () => 
       'fixture-source': '${{ steps.fixture-app.outputs.source }}',
     }),
   );
-  for (const member of ['host-focus-canary', 'ios-simulator', 'ios-runner-build', 'fixture-app']) {
+  for (const member of [
+    'build',
+    'host-focus-canary',
+    'ios-simulator',
+    'ios-runner-build',
+    'fixture-app',
+  ]) {
     expect(ios.if).toContain(`steps.${member}.outcome == 'success'`);
   }
 });

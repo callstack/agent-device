@@ -78,19 +78,13 @@ jobs:
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Build the shared CLI
-        id: build
-        if: steps.ios-impact.outputs.run != 'false' || steps.macos-impact.outputs.run != 'false'
-        uses: ./.github/actions/run-gate
-        with:
-          gate: build
       # The canary records the frontmost app before anything can take focus. It stays ahead of the
       # group because one of its members starts the simulator boot, which can raise the Simulator
       # app. A host that cannot hand focus to Finder is not a usable automation host, so the iOS
       # phase below requires its success: it no longer fails the phase by running inside it.
       - name: Establish host focus canary
         id: host-focus-canary
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+        if: steps.ios-impact.outputs.run != 'false'
         run: |
           set -euo pipefail
           osascript -e 'tell application "Finder" to activate'
@@ -105,7 +99,7 @@ jobs:
       # cheap decision stays sequential ahead of the group.
       - name: Set fixture producer wait policy
         id: fixture-producer
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+        if: steps.ios-impact.outputs.run != 'false'
         run: |
           set -euo pipefail
           WAIT_SECONDS=1800
@@ -115,17 +109,19 @@ jobs:
           fi
           echo "wait-seconds=$WAIT_SECONDS" >> "$GITHUB_OUTPUT"
         shell: bash
-      # None of these needs a booted simulator, and the iOS phase cannot start XCTest, preflight,
-      # or the fixture replays until all three finish. The phase ran them in sequence, so the
-      # runner paid the boot, the native build, and the fixture restore one after another while the
-      # simulator sat idle. They share no outputs and write disjoint paths (the simulator, the
-      # runner DerivedData, and .tmp/fixture-app through examples/test-app/node_modules), so they
-      # run as one parallel group and the phase pays the slowest instead of all three. The boot
-      # keeps its deferred readiness so it still overlaps the build it now starts beside.
+      # The CLI bundle writes dist/. Native verification reads workspace sources, and the
+      # fixture restore owns the test app. All can run while the simulator boots.
       - parallel:
+          - name: Build the shared CLI
+            id: build
+            if: steps.ios-impact.outputs.run != 'false' || steps.macos-impact.outputs.run != 'false'
+            uses: ./.github/actions/run-gate
+            with:
+              gate: build
+
           - name: Boot iOS test simulator
             id: ios-simulator
-            if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+            if: steps.ios-impact.outputs.run != 'false'
             uses: ./.github/actions/boot-ios-test-simulator
             with:
               runtime-version: ${{ env.IOS_RUNTIME_VERSION }}
@@ -134,7 +130,7 @@ jobs:
 
           - name: Restore and build iOS XCTest runner
             id: ios-runner-build
-            if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+            if: steps.ios-impact.outputs.run != 'false'
             uses: ./.github/actions/setup-apple-runner-build
             with:
               derived-path: ${{ env.IOS_DERIVED_PATH }}
@@ -151,7 +147,7 @@ jobs:
 
           - name: Restore fixture app
             id: fixture-app
-            if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+            if: steps.ios-impact.outputs.run != 'false'
             uses: ./.github/actions/setup-fixture-app
             with:
               install: 'false'
@@ -183,7 +179,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
       - name: Clean the iOS host
         id: ios-cleanup
-        if: ${{ always() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+        if: ${{ always() && steps.ios-simulator.outcome != 'skipped' && steps.ios-impact.outputs.run != 'false' }}
         continue-on-error: true
         env:
           AGENT_DEVICE_STATE_DIR: ${{ env.IOS_STATE_DIR }}
