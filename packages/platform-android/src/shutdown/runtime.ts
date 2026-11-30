@@ -3,6 +3,7 @@ import type { TargetShutdownResult } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { sleep } from '@agent-device/host-kit/retry';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { androidAdbResultError } from '../adb-failure.ts';
 import { awaitTestImeFlushWindow } from '../ime-state.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
@@ -85,17 +86,25 @@ async function waitForEmulatorDisconnect(
   while (remainingMs > 0) {
     signal.throwIfAborted();
     const result = await commands.run(
-      { executable: 'adb', args: ['devices'], timeoutMs: remainingMs },
+      {
+        executable: 'adb',
+        args: ['-s', serial, 'get-state'],
+        allowFailure: true,
+        timeoutMs: remainingMs,
+      },
       signal,
     );
     signal.throwIfAborted();
     if (result.exitCode !== 0) {
-      throw new AppError('COMMAND_FAILED', 'Could not confirm Android emulator disconnected', {
-        serial,
-      });
+      const failure = androidAdbResultError(
+        'Could not confirm Android emulator disconnected',
+        { ...result, exitCode: result.exitCode ?? -1 },
+        { serial },
+      );
+      const reason = failure.details?.adbFailure;
+      if (reason === 'device_not_found' || reason === 'no_devices') return;
+      if (reason !== 'device_offline') throw failure;
     }
-    if (!result.stdout.split('\n').some((line) => line.trimStart().startsWith(serial + '\t')))
-      return;
     remainingMs = Math.floor(deadline - performance.now());
     if (remainingMs <= 0) break;
     await sleep(Math.min(remainingMs, DISCONNECT_POLL_MS), signal);

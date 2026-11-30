@@ -18,7 +18,8 @@ import {
 import { bindAndroidAdbHostStub, type AndroidAdbHostStub } from '../adb-host.fixtures.ts';
 import { flushRecordSerials, seedRestoreRecord } from '../ime-device.fixtures.ts';
 
-const run = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+const disconnected = { stdout: '', stderr: 'adb: no devices/emulators found', exitCode: 1 };
+const run = vi.fn<DeviceShutdownRuntimeDependencies['commands']['run']>();
 const commands: DeviceShutdownRuntimeDependencies['commands'] = {
   which: async () => 'adb',
   run,
@@ -41,7 +42,9 @@ let host: AndroidAdbHostStub;
 
 beforeEach(() => {
   run.mockReset();
-  run.mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
+  run.mockImplementation(async ({ args }) =>
+    args.at(-1) === 'get-state' ? disconnected : success(),
+  );
   sleep.mockReset();
   resetAndroidTestImeActivationCacheForTests();
   host = bindAndroidAdbHostStub();
@@ -74,11 +77,7 @@ test('an active emulator shuts down through the owning adb command', async () =>
 
 test('waits until an emulator disappears from adb after the kill', async () => {
   const device = androidDevice();
-  const available = {
-    stdout: `List of devices attached\n${device.id}\toffline\n`,
-    stderr: '',
-    exitCode: 0,
-  };
+  const available = { stdout: '', stderr: 'adb: device offline', exitCode: 1 };
   run.mockResolvedValueOnce(success()).mockResolvedValueOnce(available);
   const runtime = createAndroidShutdownRuntime({ commands, stateDir: STATE_DIR });
 
