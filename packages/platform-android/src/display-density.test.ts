@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { parseAndroidWmDensity, recordAndroidDisplayDensity } from './display-density.ts';
+import {
+  createAndroidDensityScope,
+  parseAndroidWmDensity,
+  recordAndroidDisplayDensity,
+} from './display-density.ts';
 import { createAndroidObservationAdapter } from './observation.ts';
 
 const device: DeviceInfo = {
@@ -12,16 +16,6 @@ const device: DeviceInfo = {
   booted: true,
 };
 
-function observerAnswering(exitCode: number, stdout: string) {
-  const runAdb = vi.fn(async () => ({ exitCode, stdout, stderr: '' }));
-  const observer = createAndroidObservationAdapter({
-    runAdb,
-    readSnapshotNodes: vi.fn(async () => []),
-    openApp: vi.fn(async () => {}),
-  });
-  return { observer, runAdb };
-}
-
 test('wm density reads the override ahead of the physical density', () => {
   expect(parseAndroidWmDensity('Physical density: 420\nOverride density: 300\n')).toBe(300 / 160);
   expect(parseAndroidWmDensity('Physical density: 420\n')).toBe(2.625);
@@ -32,28 +26,38 @@ test('wm density reads the override ahead of the physical density', () => {
 test.each([
   { exitCode: 0, stdout: 'Physical density: 480\n', pixelDensity: 3 },
   { exitCode: 1, stdout: 'error: device offline', pixelDensity: undefined },
-])('every read with no new capture asks wm density again: exit $exitCode', async (row) => {
-  const { observer, runAdb } = observerAnswering(row.exitCode, row.stdout);
-  const read = { measuredSince: performance.now(), deviceRead: true };
+])('every read asks wm density again: exit $exitCode', async (row) => {
+  const runAdb = vi.fn(async () => ({ exitCode: row.exitCode, stdout: row.stdout, stderr: '' }));
+  const observer = createAndroidObservationAdapter({
+    runAdb,
+    readSnapshotNodes: vi.fn(async () => []),
+    openApp: vi.fn(async () => {}),
+  });
 
-  await expect(observer.readPixelDensity(device, read)).resolves.toBe(row.pixelDensity);
-  await expect(observer.readPixelDensity(device, read)).resolves.toBe(row.pixelDensity);
+  await expect(observer.readPixelDensity(device)).resolves.toBe(row.pixelDensity);
+  await expect(observer.readPixelDensity(device)).resolves.toBe(row.pixelDensity);
   expect(runAdb).toHaveBeenCalledTimes(2);
   expect(runAdb).toHaveBeenCalledWith(device, ['shell', 'wm', 'density'], { allowFailure: true });
 });
 
-test('a capture measured during the request answers; one from before it does not', async () => {
-  const { observer, runAdb } = observerAnswering(1, 'unused');
-  const captured = { ...device, id: 'emulator-density-window' };
-  recordAndroidDisplayDensity(captured, 2);
-  const startedAtMs = performance.now();
+test('a scope sees only the densities its own captures measured, even when scopes overlap', async () => {
+  const first = createAndroidDensityScope();
+  const second = createAndroidDensityScope();
+  let releaseFirst = () => {};
+  const firstWaits = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  recordAndroidDisplayDensity(device, 4);
 
-  await expect(
-    observer.readPixelDensity(captured, { measuredSince: startedAtMs, deviceRead: false }),
-  ).resolves.toBeUndefined();
-  recordAndroidDisplayDensity(captured, 3);
-  await expect(
-    observer.readPixelDensity(captured, { measuredSince: startedAtMs, deviceRead: true }),
-  ).resolves.toBe(3);
-  expect(runAdb).not.toHaveBeenCalled();
+  const running = first.run(async () => {
+    recordAndroidDisplayDensity(device, 2);
+    await firstWaits;
+  });
+  await second.run(async () => recordAndroidDisplayDensity(device, 3));
+  releaseFirst();
+  await running;
+
+  expect(first.measured(device)).toBe(2);
+  expect(second.measured(device)).toBe(3);
+  expect(createAndroidDensityScope().measured(device)).toBeUndefined();
 });

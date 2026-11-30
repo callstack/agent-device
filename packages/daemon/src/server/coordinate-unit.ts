@@ -1,4 +1,7 @@
-import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
+import type {
+  AndroidDensityScope,
+  AndroidObservationAdapter,
+} from '@agent-device/contracts/android-observation';
 import { commandCarriesScreenGeometry } from '@agent-device/command-registry/registry';
 import {
   validateAndNormalizeBatchSteps,
@@ -37,8 +40,8 @@ type Scale = (value: number) => number;
  * pixel amounts.
  *
  * The density is never carried from one request to the next. Each request converts with the
- * density a helper capture measured during that request, else with one `wm density` read made
- * for it. A request that sends geometry reads it before dispatch, and is refused when no density
+ * density its own helper captures measured (`openDensityScope`), else with one `wm density` read
+ * made for it. A request that sends geometry reads it before dispatch, and is refused when no density
  * answers; the rest stay in pixels, labeled `px`.
  */
 export async function runInCoordinateUnit(
@@ -65,7 +68,7 @@ export async function runInCoordinateUnit(
   if ('refusal' in frame) return frame.refusal;
   let response: DaemonResponse;
   try {
-    response = await dispatch(frame.scope);
+    response = await frame.densities.run(async () => await dispatch(frame.scope));
   } catch (error) {
     const failure = asAppError(error);
     const coordinates = await frame.coordinatesFor();
@@ -77,6 +80,8 @@ export async function runInCoordinateUnit(
 
 type Frame = Readonly<{
   scope: LockedRequestScope;
+  /** The densities the request's own captures measure; dispatch runs inside it. */
+  densities: AndroidDensityScope;
   /** The unit the response is published in; `undefined` when no device was bound. */
   coordinatesFor(): Promise<ResponseCoordinates | undefined>;
 }>;
@@ -89,12 +94,12 @@ async function openFrame(
   scope: LockedRequestScope,
   androidObservation: AndroidObservationAdapter,
 ): Promise<Frame | Readonly<{ refusal: DaemonResponse }>> {
-  const startedAtMs = performance.now();
+  const densities = await androidObservation.openDensityScope();
   const toPixels = readRequestGeometry(scope.req);
   const sessionDevice = scope.existingSession?.device;
   const convertsInbound = toPixels !== undefined && sessionDevice?.platform === 'android';
   const inboundDensity = convertsInbound
-    ? await readDensity(sessionDevice, androidObservation, startedAtMs, true)
+    ? await readDensity(sessionDevice, androidObservation)
     : undefined;
   if (convertsInbound && inboundDensity === undefined) {
     return { refusal: densityUnknownRefusal() };
@@ -112,6 +117,7 @@ async function openFrame(
   }
   let boundDevice: DeviceInfo | undefined;
   return {
+    densities,
     scope: {
       ...scope,
       req,
@@ -132,9 +138,9 @@ async function openFrame(
       // A capture this request made, kept by the session or not, measured the density its rects
       // are in. Without one, the density read for the input, else one read now.
       const pixelDensity =
-        (await readDensity(device, androidObservation, startedAtMs, false)) ??
+        densities.measured(device) ??
         inboundDensity ??
-        (await readDensity(device, androidObservation, startedAtMs, true));
+        (await readDensity(device, androidObservation));
       return pixelDensity === undefined ? { unit: 'px' } : { unit: 'dp', pixelDensity };
     },
   };
@@ -142,7 +148,8 @@ async function openFrame(
 
 /** Why a dp request is refused before dispatch. */
 const COORDINATE_UNIT_REASONS = {
-  // The device reports no display density, so the dp points the request carries cannot be converted.
+  // No density answered before dispatch (local adb could not read `wm density`, or does not reach
+  // the device), so the dp points the request carries cannot be converted.
   densityUnknown: { reason: 'coordinate_unit_density_unknown' },
 } as const satisfies ReasonTable<'coordinate units'>;
 
@@ -153,14 +160,14 @@ const COORDINATE_UNIT_REASONS = {
 function densityUnknownRefusal(): DaemonResponse {
   return errorResponse(
     'UNSUPPORTED_OPERATION',
-    'The device reports no display density, so the dp coordinates in this request cannot be converted.',
+    'No display density could be read for this request, so its dp coordinates cannot be converted.',
     {
       reason: COORDINATE_UNIT_REASONS.densityUnknown.reason,
       dispatched: 'no',
       coordinates: { unit: 'px' },
     },
     {
-      hint: 'Send this request with coordinateUnit native and physical pixels. On a local Android device, a snapshot reads the density.',
+      hint: 'Send this request with coordinateUnit native and physical pixels. The density is read for each request, and a device that local adb does not reach has none before dispatch.',
     },
   );
 }
@@ -419,21 +426,16 @@ function screenshotDensity(
 }
 
 /**
- * The density measured since `measuredSince`, else, when `deviceRead` allows it and local adb
- * reaches the device, one `wm density` read. A read that fails is not a refusal: the caller asked
- * for a unit, not for this read, so the response names the unit it is in instead.
+ * One `wm density` read, on a device local adb reaches. A read that fails is not a refusal: the
+ * caller asked for a unit, not for this read, so the response names the unit it is in instead.
  */
 async function readDensity(
   device: DeviceInfo,
   androidObservation: AndroidObservationAdapter,
-  measuredSince: number,
-  deviceRead: boolean,
 ): Promise<number | undefined> {
+  if (isActiveProviderDevice(device)) return undefined;
   try {
-    return await androidObservation.readPixelDensity(device, {
-      measuredSince,
-      deviceRead: deviceRead && !isActiveProviderDevice(device),
-    });
+    return await androidObservation.readPixelDensity(device);
   } catch (error) {
     emitDiagnostic({
       level: 'warn',

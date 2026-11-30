@@ -514,10 +514,13 @@ test.each([
   expect(sent.scrolls.map(({ options }) => options.pixels)).toEqual(pixels);
 });
 
-test('a result converts with the density its capture recorded, not the one the request read', async () => {
-  const readPixelDensity = vi.fn(async () => 2.5).mockResolvedValueOnce(2);
+test('a result converts with the density its own capture measured, not the one the request read', async () => {
   const { handler } = makeHandler(ANDROID_EMULATOR, {
-    androidObservation: { ...clearAndroidObservationFixture, readPixelDensity },
+    androidObservation: {
+      ...clearAndroidObservationFixture,
+      readPixelDensity: async () => 2,
+      openDensityScope: async () => ({ run: async (task) => await task(), measured: () => 2.5 }),
+    },
   });
 
   const response = await handler(request('press', { positionals: ['100', '200'] }));

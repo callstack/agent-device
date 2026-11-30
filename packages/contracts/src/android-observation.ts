@@ -55,6 +55,13 @@ export type AndroidObservationHost = Readonly<{
   openApp(device: DeviceInfo, appBundleId: string): Promise<void>;
 }>;
 
+/** The display densities one request's own helper captures measured. */
+export type AndroidDensityScope = Readonly<{
+  run<T>(task: () => Promise<T>): Promise<T>;
+  /** What the latest helper capture of `device` inside `run` measured; `undefined` if none did. */
+  measured(device: DeviceInfo): number | undefined;
+}>;
+
 /** Root-composed Android observations and narrowly scoped recovery actions. */
 export type AndroidObservationAdapter = Readonly<{
   readAppState(device: DeviceInfo): Promise<AppStateRuntimeResult>;
@@ -71,14 +78,12 @@ export type AndroidObservationAdapter = Readonly<{
   tap(device: DeviceInfo, x: number, y: number): Promise<AndroidObservationCommandResult>;
   openApp(device: DeviceInfo, appBundleId: string): Promise<void>;
   readScreenSize(device: DeviceInfo): Promise<Readonly<{ width: number; height: number }>>;
+  /** Physical pixels per dp from one `wm density` read; `undefined` when the read fails. */
+  readPixelDensity(device: DeviceInfo): Promise<number | undefined>;
   /**
-   * Physical pixels per dp: the density a helper capture of the device measured at or after
-   * `measuredSince` (a `performance.now()` instant), else, with `deviceRead`, one `wm density`
-   * read. Nothing is kept for a later call. `undefined` when nothing answered.
+   * One request's view of the densities its own helper captures measure: a capture inside `run`
+   * records for that scope only, so no other request, overlapping or later, ever reads it.
    */
-  readPixelDensity(
-    device: DeviceInfo,
-    options: Readonly<{ measuredSince: number; deviceRead: boolean }>,
-  ): Promise<number | undefined>;
+  openDensityScope(): Promise<AndroidDensityScope>;
   isPermissionPackage(packageName: string): Promise<boolean>;
 }>;

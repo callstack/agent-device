@@ -1,40 +1,30 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { AndroidDensityScope } from '@agent-device/contracts/android-observation';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 
 /**
- * The display density, in physical pixels per dp, that each Android helper capture measured, with
- * the monotonic instant (`performance.now()`) it measured it. A request reads only what was
- * measured since it started, so a density never carries from one request to the next: a later
- * request reads it again, whatever happened to the display or the device in between.
- *
- * Keyed by device id in a runtime slot, so two runtimes in one process never share an entry.
+ * The densities one request's own helper captures measured, by device id. A capture records into
+ * the scope it runs in, and outside a scope it records nothing, so a density never reaches another
+ * request: not an overlapping one, and not a later one, which measures again.
  */
-type DisplayDensityMeasurement = Readonly<{ pixelDensity: number | undefined; atMs: number }>;
+const requestDensities = new AsyncLocalStorage<Map<string, number | undefined>>();
 
-const displayDensitySlot = Symbol('androidDisplayDensity');
-const displayDensityByDevice = (): Map<string, DisplayDensityMeasurement> =>
-  runtimeSlot(displayDensitySlot, () => new Map<string, DisplayDensityMeasurement>());
+export function createAndroidDensityScope(): AndroidDensityScope {
+  const measured = new Map<string, number | undefined>();
+  return {
+    run: async (task) => await requestDensities.run(measured, task),
+    measured: (device) => measured.get(device.id),
+  };
+}
 
 /** Every parsed helper reply, whether or not its tree is kept; `undefined` when it reported none. */
 export function recordAndroidDisplayDensity(
   device: Pick<DeviceInfo, 'id'>,
   pixelDensity: number | undefined,
 ): void {
-  displayDensityByDevice().set(device.id, {
-    pixelDensity: isUsablePixelDensity(pixelDensity) ? pixelDensity : undefined,
-    atMs: performance.now(),
-  });
-}
-
-/** The density the latest helper capture measured, if it measured one at or after `sinceMs`. */
-export function androidDisplayDensityMeasuredSince(
-  device: Pick<DeviceInfo, 'id'>,
-  sinceMs: number,
-): number | undefined {
-  const measurement = displayDensityByDevice().get(device.id);
-  return measurement !== undefined && measurement.atMs >= sinceMs
-    ? measurement.pixelDensity
-    : undefined;
+  requestDensities
+    .getStore()
+    ?.set(device.id, isUsablePixelDensity(pixelDensity) ? pixelDensity : undefined);
 }
 
 /**

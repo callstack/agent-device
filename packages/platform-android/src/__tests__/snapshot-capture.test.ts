@@ -7,7 +7,7 @@ import {
   androidSnapshotPublicationInput,
   androidSnapshotViewportFromHelperMetadata,
 } from '../snapshot-capture.ts';
-import { createAndroidObservationAdapter } from '../observation.ts';
+import { createAndroidDensityScope } from '../display-density.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
@@ -104,52 +104,44 @@ test('snapshotAndroid publishes the display the helper measured (#3182)', async 
 
 test('each helper capture records its density, and one without a density records none', async () => {
   const captured = { ...device, id: 'emulator-density-capture' };
-  const observer = createAndroidObservationAdapter({
-    runAdb: async () => ({ exitCode: 1, stdout: '', stderr: 'unused' }),
-    readSnapshotNodes: async () => [],
-    openApp: async () => {},
-  });
-  const startedAtMs = performance.now();
-  const remembered = async () =>
-    await observer.readPixelDensity(captured, { measuredSince: startedAtMs, deviceRead: false });
+  const densities = createAndroidDensityScope();
 
-  await snapshotAndroid(captured, { helperAdb: helperAdbServing(), helperArtifact });
-  assert.equal(await remembered(), 2.625);
+  await densities.run(
+    async () => await snapshotAndroid(captured, { helperAdb: helperAdbServing(), helperArtifact }),
+  );
+  assert.equal(densities.measured(captured), 2.625);
 
-  await snapshotAndroid(captured, {
-    helperAdb: helperAdbServing({}, SCREEN_XML, { windowCount: 1, nodeCount: 1 }, [], null),
-    helperArtifact,
-  });
-  assert.equal(await remembered(), undefined);
+  await densities.run(
+    async () =>
+      await snapshotAndroid(captured, {
+        helperAdb: helperAdbServing({}, SCREEN_XML, { windowCount: 1, nodeCount: 1 }, [], null),
+        helperArtifact,
+      }),
+  );
+  assert.equal(densities.measured(captured), undefined);
 });
 
 test('a helper reply whose tree is rejected still records the density it measured', async () => {
   const rejected = { ...device, id: 'emulator-density-rejected' };
-  const observer = createAndroidObservationAdapter({
-    runAdb: async () => ({ exitCode: 1, stdout: '', stderr: 'unused' }),
-    readSnapshotNodes: async () => [],
-    openApp: async () => {},
-  });
-  await snapshotAndroid(rejected, { helperAdb: helperAdbServing(), helperArtifact });
-  const startedAtMs = performance.now();
+  const densities = createAndroidDensityScope();
 
   await expect(
-    snapshotAndroid(rejected, {
-      helperAdb: helperAdbServing(
-        {},
-        '<?xml version="1.0"?><hierarchy rotation="0"></hierarchy>',
-        { windowCount: 0, nodeCount: 0 },
-        ['INSTRUMENTATION_RESULT: rootPresent=false'],
-        '3',
-      ),
-      helperArtifact,
-      transient: { settleBy: Date.now() },
-    }),
+    densities.run(
+      async () =>
+        await snapshotAndroid(rejected, {
+          helperAdb: helperAdbServing(
+            {},
+            '<?xml version="1.0"?><hierarchy rotation="0"></hierarchy>',
+            { windowCount: 0, nodeCount: 0 },
+            ['INSTRUMENTATION_RESULT: rootPresent=false'],
+            '3',
+          ),
+          helperArtifact,
+          transient: { settleBy: Date.now() },
+        }),
+    ),
   ).rejects.toThrow();
-  assert.equal(
-    await observer.readPixelDensity(rejected, { measuredSince: startedAtMs, deviceRead: false }),
-    3,
-  );
+  assert.equal(densities.measured(rejected), 3);
 });
 
 test('the Android viewport survives the publication adapter into the daemon capture (#3182)', async () => {

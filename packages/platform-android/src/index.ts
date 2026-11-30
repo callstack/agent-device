@@ -37,6 +37,7 @@ export function createAndroidObservationAdapter(
     openApp: async (...args) => await (await load()).openApp(...args),
     readScreenSize: async (...args) => await (await load()).readScreenSize(...args),
     readPixelDensity: async (...args) => await (await load()).readPixelDensity(...args),
+    openDensityScope: async () => await (await load()).openDensityScope(),
     isPermissionPackage: async (...args) => await (await load()).isPermissionPackage(...args),
   });
 }
