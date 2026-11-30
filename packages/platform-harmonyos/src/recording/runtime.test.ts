@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { AppError } from '@agent-device/kernel/errors';
 
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -126,7 +127,7 @@ test('stop failure keeps Harmony cleanup pending', async () => {
 
   await expect(started.pendingHandle.transfer().forceCleanup()).resolves.toMatchObject({
     status: 'cleanup-pending',
-    reason: 'transport-failed',
+    reason: 'cleanup-unconfirmed',
   });
 });
 
@@ -150,7 +151,7 @@ test.each([
 
     await expect(started.pendingHandle.transfer().forceCleanup()).resolves.toMatchObject({
       status: 'cleanup-pending',
-      reason: 'transport-failed',
+      reason: 'cleanup-unconfirmed',
     });
   },
 );
@@ -171,7 +172,7 @@ test('retries a failed media lookup without toggling the stopped recorder again'
 
   await expect(handle.forceCleanup()).resolves.toMatchObject({
     status: 'cleanup-pending',
-    reason: 'transport-failed',
+    reason: 'cleanup-unconfirmed',
   });
   await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
   expect(stop).toHaveBeenCalledOnce();
@@ -200,6 +201,50 @@ test('retries zero-byte Harmony staging and retains media when finalization fail
 
   await expect(started.pendingHandle.transfer().finish()).rejects.toThrow('unplayable output');
   expect(stageMedia).toHaveBeenCalledTimes(4);
+  expect(removeMedia).not.toHaveBeenCalled();
+});
+
+test('requires two fresh size samples after a failed staging probe', async () => {
+  const stagedFileSize = vi
+    .fn(async () => 12)
+    .mockResolvedValueOnce(12)
+    .mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'HDC reported a failure'));
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ stagedFileSize }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  await expect(started.pendingHandle.transfer().finish()).resolves.toMatchObject({
+    status: 'completed',
+  });
+  expect(stagedFileSize).toHaveBeenCalledTimes(4);
+});
+
+test('removes partial staging after the final recv failure and preserves library media', async () => {
+  const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure');
+  const staging: string[] = [];
+  const removeMedia = vi.fn(async () => true);
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({
+      stageMedia: async (_device, { remotePath }) => {
+        staging.push(remotePath);
+        throw failure;
+      },
+      remove: async (_device, remotePath) => {
+        if (staging.at(-1) === remotePath) staging.pop();
+        return true;
+      },
+      removeMedia,
+    }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  await expect(started.pendingHandle.transfer().finish()).rejects.toBe(failure);
+  expect(staging).toEqual([]);
   expect(removeMedia).not.toHaveBeenCalled();
 });
 

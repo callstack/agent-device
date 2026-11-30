@@ -1,6 +1,5 @@
-import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import { AppError } from '@agent-device/kernel/errors';
-import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/command';
+import { requireExecSuccess } from '@agent-device/host-kit/command';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
@@ -35,7 +34,13 @@ export function createHarmonyScreenRecordingHost(): ScreenRecordingRuntimeHost['
     findMedia: async (device, fileName, signal) => {
       const result = await hdcShell(device, ['mediatool', 'query', fileName, '-u'], signal);
       requireExecSuccess(result, 'Failed to query HarmonyOS recording media');
-      return result.stdout.match(/file:\/\/[^\s"']+/)?.[0];
+      const uri = result.stdout.match(/file:\/\/[^\s"']+/)?.[0];
+      if (uri) return uri;
+      if (result.stdout.trim() === 'find 0 result' && !result.stderr.trim()) return undefined;
+      throw new AppError('COMMAND_FAILED', 'Unrecognized HarmonyOS recording media query result', {
+        stdout: result.stdout,
+        stderr: result.stderr,
+      });
     },
     stageMedia: async (device, input, signal) =>
       (await hdcShell(device, ['mediatool', 'recv', input.mediaUri, input.remotePath], signal))
@@ -57,21 +62,18 @@ export function createHarmonyScreenRecordingHost(): ScreenRecordingRuntimeHost['
 
 async function hdc(device: DeviceInfo, args: string[], signal?: AbortSignal) {
   const { runHarmonyHdc } = await import('@agent-device/platform-harmonyos');
-  return requireHdcTransport(await runHarmonyHdc(device, args, { allowFailure: true, signal }));
+  return await runHarmonyHdc(device, args, {
+    allowFailure: true,
+    rejectFailureReport: true,
+    signal,
+  });
 }
 
 async function hdcShell(device: DeviceInfo, words: readonly ShellWord[], signal?: AbortSignal) {
   const { runHarmonyShell } = await import('@agent-device/platform-harmonyos');
-  return requireHdcTransport(await runHarmonyShell(device, words, { allowFailure: true, signal }));
-}
-
-function requireHdcTransport(result: HostCommandResult): HostCommandResult {
-  if (/^\[Fail\]/m.test(result.stdout)) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      'HarmonyOS recording transport failed',
-      execFailureDetails(result),
-    );
-  }
-  return result;
+  return await runHarmonyShell(device, words, {
+    allowFailure: true,
+    rejectFailureReport: true,
+    signal,
+  });
 }

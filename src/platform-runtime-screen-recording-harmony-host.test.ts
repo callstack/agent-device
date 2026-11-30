@@ -43,9 +43,9 @@ test('reads the staged byte count from focused HDC stat output', async () => {
   );
 });
 
-test('distinguishes a failed media query from a successful empty lookup', async () => {
+test('distinguishes a failed media query from a successful zero-row lookup', async () => {
   hdc.mockResolvedValueOnce({ stdout: '', stderr: 'disconnected', exitCode: 1 });
-  hdc.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 });
+  hdc.mockResolvedValueOnce({ stdout: 'find 0 result', stderr: '', exitCode: 0 });
   const host = createHarmonyScreenRecordingHost();
 
   await expect(host.findMedia(device, 'capture.mp4')).rejects.toMatchObject({
@@ -61,6 +61,26 @@ test('keeps an ambiguous zero-row media query failure retryable', async () => {
   await expect(host.findMedia(device, 'capture.mp4')).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
   });
+});
+
+test.each(['', 'unexpected response'])(
+  'keeps an unrecognized query pending (%j)',
+  async (stdout) => {
+    hdc.mockResolvedValueOnce({ stdout, stderr: '', exitCode: 0 });
+    await expect(
+      createHarmonyScreenRecordingHost().findMedia(device, 'capture.mp4'),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+    });
+  },
+);
+
+test('preserves an HDC failure report when the target answers the follow-up probe', async () => {
+  hdc.mockResolvedValueOnce({ stdout: '', stderr: '[Fail]Device not connected', exitCode: 0 });
+  hdc.mockResolvedValueOnce({ stdout: 'hdc-connected\n', stderr: '', exitCode: 0 });
+  const result = createHarmonyScreenRecordingHost().remove(device, '/data/local/tmp/capture.mp4');
+  await expect(result).rejects.toMatchObject({ details: { stderr: '[Fail]Device not connected' } });
+  await expect(result).rejects.not.toMatchObject({ details: { reason: 'transport-failed' } });
 });
 
 test('a lost HDC target keeps recording cleanup pending until media can be queried', async () => {
@@ -98,16 +118,19 @@ test('a lost HDC target keeps recording cleanup pending until media can be queri
       fence: { token: 'fence', generation: 1 },
     });
     const handle = started.pendingHandle.transfer();
-    hdc.mockResolvedValueOnce(success).mockResolvedValueOnce(lost);
+    hdc.mockResolvedValueOnce(success).mockResolvedValueOnce(lost).mockResolvedValueOnce(lost);
     await expect(handle.finish()).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
 
-    hdc.mockResolvedValueOnce(empty).mockResolvedValueOnce(lost);
+    hdc
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ ...empty, stderr: '[Fail]Device not connected' })
+      .mockResolvedValueOnce(lost);
     await expect(handle.forceCleanup()).resolves.toMatchObject({
       status: 'cleanup-pending',
       reason: 'transport-failed',
     });
 
-    hdc.mockResolvedValueOnce(empty).mockResolvedValueOnce(empty);
+    hdc.mockResolvedValueOnce(empty).mockResolvedValueOnce({ ...empty, stdout: 'find 0 result' });
     await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
   } finally {
     await gateway.shutdown();

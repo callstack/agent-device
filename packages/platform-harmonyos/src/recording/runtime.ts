@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  DURABLE_RESOURCE_REASONS,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
 import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import {
@@ -147,13 +151,13 @@ async function finishHarmonyRecording(
   const mediaUri = await host.screenRecording.harmony.findMedia(device, descriptor.fileName);
   if (!mediaUri)
     throw new Error(`failed to find finalized HarmonyOS recording '${descriptor.fileName}'`);
-  const staged = await stageHarmonyMedia(host, device, descriptor, mediaUri);
-  if (!staged) {
-    throw new Error(
-      `failed to finalize HarmonyOS recording: ${descriptor.fileName} did not produce a non-empty media file`,
-    );
-  }
   try {
+    const staged = await stageHarmonyMedia(host, device, descriptor, mediaUri);
+    if (!staged) {
+      throw new Error(
+        `failed to finalize HarmonyOS recording: ${descriptor.fileName} did not produce a non-empty media file`,
+      );
+    }
     const pulled = await host.screenRecording.harmony.pull(device, {
       remotePath: descriptor.remotePath,
       outputPath: snapshot.outPath,
@@ -238,17 +242,26 @@ async function stageHarmonyMedia(
   let previousNonzeroSize: number | undefined;
   for (let attempt = 0; attempt < 40; attempt += 1) {
     await host.screenRecording.harmony.remove(device, descriptor.remotePath).catch(() => {});
-    const staged = await host.screenRecording.harmony.stageMedia(device, {
-      mediaUri,
-      remotePath: descriptor.remotePath,
-    });
-    if (staged) {
-      const size = await host.screenRecording.harmony.stagedFileSize(device, descriptor.remotePath);
-      if (size !== undefined && size > 0 && size === previousNonzeroSize) return true;
-      previousNonzeroSize = size !== undefined && size > 0 ? size : undefined;
-    } else {
-      previousNonzeroSize = undefined;
+    let size: number | undefined;
+    try {
+      const staged = await host.screenRecording.harmony.stageMedia(device, {
+        mediaUri,
+        remotePath: descriptor.remotePath,
+      });
+      if (staged) {
+        size = await host.screenRecording.harmony.stagedFileSize(device, descriptor.remotePath);
+      }
+    } catch (error) {
+      if (
+        !(error instanceof AppError) ||
+        error.code !== 'COMMAND_FAILED' ||
+        isRequestCanceledError(error) ||
+        attempt === 39
+      )
+        throw error;
     }
+    if (size !== undefined && size > 0 && size === previousNonzeroSize) return true;
+    previousNonzeroSize = size;
     if (attempt < 39) await host.clock.sleep(250);
   }
   return false;
@@ -276,7 +289,11 @@ async function cleanupLiveHarmonyDescriptor(
   if (failure !== undefined) {
     return {
       status: 'cleanup-pending',
-      reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
+      reason:
+        failure instanceof AppError &&
+        failure.details?.reason === DURABLE_RESOURCE_REASONS.transportFailed.reason
+          ? DURABLE_RESOURCE_REASONS.transportFailed.reason
+          : DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
       message: failure instanceof Error ? failure.message : 'HarmonyOS recording cleanup failed',
     };
   }
