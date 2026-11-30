@@ -603,6 +603,11 @@ function resolveProviderSession(
   providerSessionId: string | undefined,
 ): ReturnType<LeaseRegistry['resolveProviderSession']> {
   if (!providerSessionId) return undefined;
+  if (!leaseScope.runId) {
+    throw new AppError('UNAUTHORIZED', 'Provider session requires the request run', {
+      reason: LEASE_HANDLER_REASONS.providerSessionNotOwned.reason,
+    });
+  }
   const providerSession = leaseRegistry.resolveProviderSession({
     provider: leaseScope.leaseProvider,
     providerSessionId,

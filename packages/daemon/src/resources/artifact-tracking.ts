@@ -84,8 +84,8 @@ const artifactTracking = (): ArtifactTrackingState =>
       }
       for (const entry of state.uploads.values()) {
         clearTimeout(entry.timer);
-        entry.releaseReservation?.();
         removeBestEffort(entry.tempDir);
+        entry.releaseReservation?.();
       }
     },
   );
@@ -577,6 +577,6 @@ export function cleanupUploadedArtifact(uploadId: string): void {
   if (!entry) return;
   clearTimeout(entry.timer);
   pendingUploads().delete(uploadId);
-  entry.releaseReservation?.();
   fs.rmSync(entry.tempDir, { recursive: true, force: true });
+  entry.releaseReservation?.();
 }

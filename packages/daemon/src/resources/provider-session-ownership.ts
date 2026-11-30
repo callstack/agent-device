@@ -93,10 +93,12 @@ export class ProviderSessionOwnershipRegistry {
     const provider = params.provider?.trim();
     const providerSessionId = params.providerSessionId?.trim();
     const tenantId = params.tenantId?.trim();
-    if (!provider || !providerSessionId || !tenantId || !params.runId) return undefined;
+    if (!provider || !providerSessionId || !tenantId) return undefined;
     this.prune();
     const record = this.records.get(this.key(provider, providerSessionId));
-    if (!record || record.tenantId !== tenantId || record.runId !== params.runId) return undefined;
+    if (!record || record.tenantId !== tenantId || (params.runId && record.runId !== params.runId)) {
+      return undefined;
+    }
     return { ...record };
   }
 
