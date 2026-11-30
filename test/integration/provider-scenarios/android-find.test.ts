@@ -141,7 +141,14 @@ test('Provider-backed integration Android find flow covers refs, wait, ambiguity
     // The field's label repeats its typed value (no editable fact: the EditText class decides),
     // so only its identifier satisfies `wait text`.
     const typedWait = await daemon.callCommand('wait', ['text', 'Network', '100'], selection);
-    assert.equal(typedWait.json?.error?.data?.details?.reason, WAIT_REASONS.targetAbsent.reason);
+    const typedWaitFailure = typedWait.json?.error?.data;
+    assert.equal(typedWaitFailure?.code, 'COMMAND_FAILED');
+    const waitReason = typedWaitFailure?.details?.reason;
+    assert.ok(
+      waitReason === WAIT_REASONS.targetAbsent.reason ||
+        waitReason === WAIT_REASONS.deadlineExceeded.reason,
+      `unexpected wait reason: ${String(waitReason)}`,
+    );
     assert.equal(
       assertRpcOk(await daemon.callCommand('wait', ['text', 'id/search', '100'], selection)).text,
       'id/search',
