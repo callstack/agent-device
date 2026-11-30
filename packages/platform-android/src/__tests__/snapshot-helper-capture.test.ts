@@ -5,6 +5,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   captureAndroidSnapshotWithHelper,
   parseAndroidSnapshotHelperOutput,
+  resolveAndroidSnapshotHelperCaptureOptions,
 } from '../snapshot-helper-capture.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper-types.ts';
@@ -15,6 +16,20 @@ import {
 
 beforeEach(() => {
   resetAndroidSnapshotHelperRetirements();
+});
+
+test('custom helper package keeps its relative instrumentation runner fallback', () => {
+  const adb: AndroidAdbExecutor = async () => ({ exitCode: 0, stdout: '', stderr: '' });
+  const custom = resolveAndroidSnapshotHelperCaptureOptions({
+    adb,
+    packageName: 'com.example.snapshot',
+  });
+  const bundled = resolveAndroidSnapshotHelperCaptureOptions({ adb });
+  assert.equal(custom.runner, 'com.example.snapshot/.SnapshotInstrumentation');
+  assert.equal(
+    bundled.runner,
+    'com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation',
+  );
 });
 
 test('one-shot capture that resolves during cancellation retires before rejecting', async () => {

@@ -95,10 +95,10 @@ async function restoreOwnedAndroidTestIme(
 }
 
 // The device was inspected and the helper is confirmed off it (restored, already not the active
-// IME, or no rebind record). An `invalid-restore-target` must retain the record for manual recovery.
-// A `set-failed` (still stuck), `record-unreadable` (the device may be
-// on Android's fallback IME), `owned-by-live-session` (a live session will restore it on close)
-// or `not-activated-here` (nothing was inspected) keeps its pending marker for a later retry.
+// IME, or no rebind record). A `set-failed` (still stuck), `record-unreadable` (the device may be
+// on Android's fallback IME), `owned-by-live-session` (a live session will restore it on close),
+// `invalid-restore-target` (kept for manual recovery), or `not-activated-here` (nothing was
+// inspected) keeps its pending marker for a later retry.
 function isDeviceRecoveryComplete(reason: AndroidTestImeRestoreReason): boolean {
   return reason === 'ok' || reason === 'helper-not-active' || reason === 'no-record';
 }
@@ -134,11 +134,8 @@ async function restoreAndroidTestImeFor(
   if (record.kind === 'absent') {
     return { restored: false, reason: 'no-record' };
   }
-  const { previousIme } = record;
-  if (isAndroidImeHelperServiceComponent(previousIme)) {
-    return { restored: false, previousIme, reason: 'invalid-restore-target' };
-  }
   const currentIme = await readAndroidDefaultInputMethod(adb);
+  const { previousIme } = record;
   if (!isAndroidImeHelperServiceComponent(currentIme) && !record.rebindDisplaced) {
     // Helper is not active — the user switched away, or the helper was never really set. Do not
     // overwrite the current IME, and do not clear the device record (a concurrent activation could
@@ -149,6 +146,9 @@ async function restoreAndroidTestImeFor(
       data: { device: deviceLabel, currentIme, previousIme },
     });
     return { restored: false, previousIme, reason: 'helper-not-active' };
+  }
+  if (isAndroidImeHelperServiceComponent(previousIme)) {
+    return { restored: false, previousIme, reason: 'invalid-restore-target' };
   }
   // The provider's window opens when the device accepts this write, so the pending entry
   // opens before issuing it: a kill-bound waiter drains in-flight writes before consulting

@@ -118,6 +118,11 @@ async function activateAndroidTestImeAfterStartupRecovery(
     isAndroidImeHelperServiceComponent(currentIme) &&
     (record.kind === 'absent' || isAndroidImeHelperServiceComponent(record.previousIme))
   ) {
+    emitAndroidAdbDiagnostic({
+      level: 'warn',
+      phase: 'android_test_ime_restore_target_invalid',
+      data: { device: device.id, currentIme },
+    });
     return {
       outcome: 'settled',
       activated: false,

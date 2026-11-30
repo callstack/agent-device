@@ -104,7 +104,12 @@ export function createAndroidApplicationTools(): AndroidApplicationTools {
         shutdownTarget: input.shutdownTarget,
         signal: input.signal,
       });
-      if (result.reason !== 'set-failed' && result.reason !== 'record-unreadable') return;
+      if (
+        result.reason !== 'set-failed' &&
+        result.reason !== 'record-unreadable' &&
+        result.reason !== 'invalid-restore-target'
+      )
+        return;
       throw new AppError(
         'COMMAND_FAILED',
         `Android test IME could not be restored on ${device.name ?? device.id}.`,

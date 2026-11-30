@@ -129,7 +129,7 @@ test('snapshotAndroid captures the hierarchy once and publishes the clickability
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper.v2 versionCode=13004',
+        stdout: 'package:com.callstack.agentdevice.snapshothelper.v2 versionCode:13002',
         stderr: '',
       };
     }

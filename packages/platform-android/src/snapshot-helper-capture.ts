@@ -235,7 +235,9 @@ export function resolveAndroidSnapshotHelperCaptureOptions(
     packageName,
     runner: withDefault(
       options.instrumentationRunner,
-      `${packageName}/${ANDROID_SNAPSHOT_HELPER_INSTRUMENTATION_CLASS}`,
+      packageName === ANDROID_SNAPSHOT_HELPER_PACKAGE
+        ? `${packageName}/${ANDROID_SNAPSHOT_HELPER_INSTRUMENTATION_CLASS}`
+        : `${packageName}/.SnapshotInstrumentation`,
     ),
     ...(options.emitChunks !== undefined ? { emitChunks: options.emitChunks } : {}),
   };

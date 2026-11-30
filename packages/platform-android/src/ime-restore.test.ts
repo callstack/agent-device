@@ -120,6 +120,23 @@ test('restore retains an invalid helper restore target for recovery', async () =
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
 });
 
+test('a stale helper restore target clears its marker after the user keyboard is active', async () => {
+  const host = bindAndroidAdbHostStub();
+  await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
+  setAndroidTestImeActiveForTests(DEVICE, true);
+  const state = stuckDeviceState();
+  state.settings.set('default_input_method', 'com.android.inputmethod.latin/.LatinIME');
+  state.settings.set('agent_device_ime_helper_previous_ime', LEGACY_HELPER_SERVICE);
+
+  const result = await restoreWith(state);
+
+  expect(result).toMatchObject({ restored: false, reason: 'helper-not-active' });
+  expect(state.settings.get('default_input_method')).toBe(
+    'com.android.inputmethod.latin/.LatinIME',
+  );
+  expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+});
+
 test('an unreadable rebind record keeps the restore record and the marker for a retry', async () => {
   const host = bindAndroidAdbHostStub();
   await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);

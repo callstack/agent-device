@@ -10,6 +10,7 @@ import {
   resetAndroidImeHelperInstallCache,
   sendAndroidImeHelperText,
   clearAndroidImeHelperText,
+  isAndroidImeHelperPackage,
 } from '../ime-helper.ts';
 import type { AndroidAdbExecutor, AndroidAdbProvider } from '../adb-executor.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
@@ -31,6 +32,12 @@ const manifest = {
 
 beforeEach(() => {
   resetAndroidImeHelperInstallCache();
+});
+
+test('current and legacy helper packages both retain the broadcast text route', () => {
+  assert.equal(isAndroidImeHelperPackage(PACKAGE), true);
+  assert.equal(isAndroidImeHelperPackage('com.callstack.agentdevice.imehelper'), true);
+  assert.equal(isAndroidImeHelperPackage('com.example.keyboard'), false);
 });
 
 test('sendAndroidImeHelperText package-scopes the broadcast and base64-encodes UTF-8', async () => {
