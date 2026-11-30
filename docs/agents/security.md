@@ -1,16 +1,15 @@
 # Security boundaries
 
-The CLI client owns local destinations; it trusts a remote daemon only for data and validated IDs.
-Scripts and remote record stops reject daemon-chosen paths (#4518).
-Remote trace/perf uses caller paths. Unnamed captures get unique client cwd names.
-For remote trace/native perf, key start paths by endpoint, tenant, run, lease, session, and kind.
-Before each start, mark the new capture pending and keep the last confirmed destination.
-If the daemon rejects a repeated start and names the same capture ID, restore the confirmed destination.
-If a start has no clear outcome, do not use the confirmed destination for a pathless stop.
-For a pathless stop, require the daemon to match the client capture ID before it stops the capture.
-Before a remote download, require the stop response to confirm that ID and read the destination from client state.
-If the daemon does not confirm the ID, use a unique client cwd name.
-After a successful full close or stop, retire the confirmed destination.
+The client owns local paths; the daemon supplies only data and validated IDs.
+Reject daemon-chosen paths in scripts and remote record stops (#4518).
+Trace/perf uses caller paths. Unnamed captures get unique cwd names.
+Key trace/perf paths by endpoint, tenant, run, lease, session, and kind.
+On start, mark identity pending.
+Restore the path only after a same-ID rejection.
+On pathless stop, send the client capture ID.
+Use a saved path only after ID confirmation.
+On unclear outcomes or ID mismatch, use a unique cwd name.
+After close or stop, retire the path.
 The daemon admits its state directory. Nobody trusts the network or other local users.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.
 ADR 0041 owns credential transport.

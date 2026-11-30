@@ -498,7 +498,9 @@ export const DURABLE_RESOURCE_REASONS = {
 
 /** Refusals that identify the live trace or native perf capture without trusting an output path. */
 export const CAPTURE_IDENTITY_REASONS = {
+  // A capture already runs for this session; the response names its live capture ID.
   alreadyActive: { reason: 'capture-already-active' },
+  // The requested capture ID differs from the live capture ID, so the stop is refused.
   mismatch: { reason: 'capture-identity-mismatch' },
 } as const satisfies ReasonTable<'capture identity'>;
 
