@@ -1,7 +1,7 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
+import { Deadline, pollUntilSettled, type DeadlineClock } from '@agent-device/host-kit/retry';
 import { containsPoint } from '@agent-device/kernel/rect';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import {
@@ -96,7 +96,27 @@ export async function verifyAndroidFilledText(
   helper: AndroidHelperSessionOptions = {},
   beforeCapture?: AndroidFillTargetCapture | null,
 ): Promise<AndroidFillVerification> {
-  const deadline = Deadline.fromTimeoutMs(FILL_VERIFICATION_DEADLINE_MS);
+  return await verifyAndroidFilledTextWithDeadline(
+    device,
+    x,
+    y,
+    expected,
+    Deadline.fromTimeoutMs(FILL_VERIFICATION_DEADLINE_MS),
+    helper,
+    beforeCapture,
+  );
+}
+
+/** @internal Runs fill verification against the caller's poll budget. */
+export async function verifyAndroidFilledTextWithDeadline(
+  device: DeviceInfo,
+  x: number,
+  y: number,
+  expected: string,
+  deadline: DeadlineClock,
+  helper: AndroidHelperSessionOptions = {},
+  beforeCapture?: AndroidFillTargetCapture | null,
+): Promise<AndroidFillVerification> {
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
   let initialObservation: AndroidFillObservation | undefined = parseAndroidFillObservation(
     capture.xml,

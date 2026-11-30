@@ -94,6 +94,7 @@ function createFillWorld(
       ) {
         return await persistent.exec(args, execOptions);
       }
+      if (args[0] === 'install') return { exitCode: 0, stdout: 'Success\n', stderr: '' };
       if (args[0] === 'shell' && args[1] !== 'am') return { exitCode: 0, stdout: '', stderr: '' };
       return await persistent.exec(args, execOptions);
     },
