@@ -384,6 +384,10 @@
       "types": "./src/platform-runtime-unavailable.ts",
       "default": "./src/platform-runtime-unavailable.ts"
     },
+    "./provider-response-reasons": {
+      "types": "./src/provider-response-reasons.ts",
+      "default": "./src/provider-response-reasons.ts"
+    },
     "./runtime-contract": {
       "types": "./src/runtime-contract.ts",
       "default": "./src/runtime-contract.ts"

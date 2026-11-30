@@ -1,7 +1,7 @@
 import { AppError } from '@agent-device/kernel/errors';
+import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/provider-response-reasons';
 
 const MAX_LIMRUN_CONTROL_RESPONSE_BYTES = 32 * 1024 * 1024;
-const PROVIDER_RESPONSE_TOO_LARGE = 'provider_response_too_large';
 
 export async function readLimrunControlText(response: Response): Promise<string> {
   const declaredBytes = Number(response.headers.get('content-length'));
@@ -29,7 +29,7 @@ export async function readLimrunControlText(response: Response): Promise<string>
 
 function responseTooLarge(): AppError {
   return new AppError('COMMAND_FAILED', 'Limrun response exceeds the size limit.', {
-    reason: PROVIDER_RESPONSE_TOO_LARGE,
+    reason: PROVIDER_RESPONSE_REASONS.tooLarge.reason,
     limitBytes: MAX_LIMRUN_CONTROL_RESPONSE_BYTES,
   });
 }
