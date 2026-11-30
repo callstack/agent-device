@@ -8,7 +8,10 @@ import type {
   AppLogProcessCommand,
   AppLogRuntimeHost,
 } from '@agent-device/contracts/app-log-runtime';
-import { createAppLogLiveHandleFromFinish, settleAppLogCleanupSteps } from './app-log-live-handle.ts';
+import {
+  createAppLogLiveHandleFromFinish,
+  settleAppLogCleanupSteps,
+} from './app-log-live-handle.ts';
 import { monitorPidScopedProcess } from './app-log-pid-monitor.ts';
 
 export type PidScopedAppLogProcessOptions = Readonly<{

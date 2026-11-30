@@ -4,11 +4,7 @@ import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
-import {
-  createAppLogLiveHandleFromFinish,
-  createAppLogStartResult,
-  createDurableResourceEnvelope,
-} from '@agent-device/capture-kit';
+import { createAppLogStartResult, createDurableResourceEnvelope } from '@agent-device/capture-kit';
 import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
 import { createTestAppLogLiveHandle, mkdtempForTestSync } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
@@ -281,23 +277,19 @@ test('lost durable record during failed adoption installs a same-device process 
   ).toThrow(/process-local/);
 });
 
-test('app-log disposes on a failed finish because its retry is that same finish and the log file survives it', async () => {
+test('app-log disposes after a failed finish and preserves the captured log', async () => {
   const directory = mkdtempForTestSync('app-log-failed-finish-');
   const logPath = path.join(directory, 'app.log');
   fs.writeFileSync(logPath, 'launch\n');
   const context = makeContext();
   const finishError = new Error('logcat stream stop could not be confirmed');
-  let finishAttempts = 0;
-  const handle = createAppLogLiveHandleFromFinish({
+  const forceCleanup = vi.fn(async () => ({ status: 'cleaned' }) as const);
+  const handle = createTestAppLogLiveHandle({
     inspect: () => ({ backend: 'android', state: 'active', startedAt: 1 }),
     finish: async () => {
-      finishAttempts += 1;
-      if (finishAttempts === 1) throw finishError;
-      return {
-        status: 'completed',
-        result: { backend: 'android', outputPath: logPath, completedAt: 2 },
-      };
+      throw finishError;
     },
+    forceCleanup,
   });
   const envelope = createDurableResourceEnvelope({
     resourceKind: 'app-log',
@@ -322,7 +314,7 @@ test('app-log disposes on a failed finish because its retry is that same finish 
     }),
   ).rejects.toBe(finishError);
 
-  expect(finishAttempts).toBe(2);
+  expect(forceCleanup).toHaveBeenCalledOnce();
   expect(fs.readFileSync(logPath, 'utf8')).toBe('launch\n');
   expect(appLogResourceStore.read(context.resourcePath)).toMatchObject({
     status: 'decoded',

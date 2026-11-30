@@ -8,11 +8,7 @@ export {
   createAppLogStartResult,
   decodeAppLogProcessMarker,
 } from './app-log-runtime.ts';
-export {
-  createAppLogLiveHandle,
-  createAppLogLiveHandleFromFinish,
-  settleAppLogCleanupSteps,
-} from './app-log-live-handle.ts';
+export { createAppLogLiveHandle, settleAppLogCleanupSteps } from './app-log-live-handle.ts';
 export { createHostAudioProbeCaptureOperations } from './audio-probe-runtime.ts';
 export { decodeDurableDescriptor } from './durable-descriptor-codec.ts';
 export { createRetryableCleanup } from '@agent-device/contracts/durable-resource';
