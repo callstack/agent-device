@@ -115,15 +115,12 @@ test('a value the app renders late still verifies, as long as it lands before th
     textForCapture: (captureIndex) => (captureIndex <= 6 ? 'Key echo' : 'chips'),
   });
 
-  const verification = await underFakeTimers(
+  const verification = await withFillHelperProvider(
+    session.provider,
     async () =>
-      await withFillHelperProvider(
-        session.provider,
-        async () =>
-          await verifyAndroidFilledTextWithDeadline(device, 10, 10, 'chips', sampleBudget(10), {
-            helperSessionScope: 'daemon-session',
-          }),
-      ),
+      await verifyAndroidFilledTextWithDeadline(device, 10, 10, 'chips', sampleBudget(10), {
+        helperSessionScope: 'daemon-session',
+      }),
   );
 
   assert.equal(verification.ok, true);
