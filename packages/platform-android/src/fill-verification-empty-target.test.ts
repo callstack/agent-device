@@ -54,6 +54,12 @@ test('does not recover an empty target with a duplicated identity', () => {
     ).ok,
   ).toBe(false);
 });
+test('a different class sharing the resource id also prevents empty-field recovery', () => {
+  const duplicate =
+    '<node class="android.widget.TextView" resource-id="app:id/target" package="app" bounds="[350,0][450,40]"/>';
+  const nodes = field('app:id/decoy', 'D', 0, false) + field('app:id/target', '', 200, true);
+  expect(verify(nodes + duplicate).ok).toBe(false);
+});
 test('does not recover an empty target from another package', () => {
   expect(
     verify(field('app:id/decoy', 'D', 0, false) + field('app:id/target', '', 200, true, 'other'))
