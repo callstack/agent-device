@@ -32,3 +32,6 @@ A fact is a value that a request needs.
 
 Remove a deliberate safety check only with maintainer agreement.
 Example: `snapshot-target.ts` checks a cached target's PID start time.
+Snapshot helper admission pulls and hashes the installed base APK on each cached use.
+Package version, path, size, and timestamps do not prove the bytes after a same-version replacement.
+Locale execution hashes again before `app_process` because the APK can change after admission.
