@@ -18,7 +18,7 @@ Install `agent-device` on the machine where your coding agent runs terminal comm
   `DEVELOPER_DIR=""` to use the daemon host's `xcode-select` selection instead.
 - Android SDK and ADB for Android, Android TV, and Fire TV devices running Fire OS
 - HarmonyOS Command Line Tools for HarmonyOS (`hdc` available through `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`), plus the HarmonyOS platform plugin (see [HarmonyOS prerequisites](#harmonyos-prerequisites))
-- Amazon Vega Developer Tools and an SDK-matched Vega Virtual Device for Vega OS TV
+- Amazon Vega Developer Tools, and an SDK-matched Vega Virtual Device or Vega OS TV hardware in developer mode, for Vega OS TV
 - Linux desktop tools (`xdotool` or `ydotool`, a clipboard tool, a screenshot tool, and `python3` with `python3-gi`) plus the Linux platform plugin for Linux desktop targets (see [Linux prerequisites](#linux-prerequisites))
 - Swift 5.9 or newer (Xcode command-line tools) plus the macOS platform plugin for macOS desktop targets (see [macOS desktop notes](#macos-desktop-notes)). The plugin builds its local macOS helper on first use
 
@@ -95,6 +95,7 @@ agent-device plugins add @agent-device/vega
 ```
 
 - Start and stop the local emulator with `vega virtual-device start` and `vega virtual-device stop`; `agent-device` does not boot it implicitly.
+- For Vega OS TV hardware in developer mode, connect it with `vda connect <ip>:5555`. The Automation Toolkit service, which `snapshot`, `tap`, and `fill` use, starts only after `/tmp/automation-toolkit.enable` exists on the device: run `vda -s <ip>:5555 shell touch /tmp/automation-toolkit.enable`, and run it again after a reboot.
 - Appium is optional. You don't need it for device discovery, app lifecycle, or remote-button control.
 - For selecting the VVD and what Vega OS supports, see [TV targets](/docs/commands#tv-targets).
 
@@ -108,7 +109,7 @@ agent-device devices --platform android
 agent-device open <package> --platform android --target tv
 ```
 
-Some Fire TV devices ship with Vega OS instead of Fire OS. Vega OS is a different OS and is supported only in the Vega Virtual Device; see [Vega OS TV prerequisites](#vega-os-tv-prerequisites). For what a Fire TV gets on the Android TV backend, see [TV targets](/docs/commands#tv-targets).
+Some Fire TV devices ship with Vega OS instead of Fire OS. Vega OS is a different OS and is supported in the Vega Virtual Device and on hardware in developer mode; see [Vega OS TV prerequisites](#vega-os-tv-prerequisites). For what a Fire TV gets on the Android TV backend, see [TV targets](/docs/commands#tv-targets).
 
 ## Linux prerequisites
 

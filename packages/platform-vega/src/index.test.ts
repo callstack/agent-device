@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { mkdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeEach, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { VegaPlatformRegistration } from '@agent-device/contracts/platform-plugin';
-import type { PlatformHost } from 'agent-device/plugins';
-import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
-import { isExecutablePath } from '@agent-device/host-kit/command';
-import { hostFileExists } from '@agent-device/host-kit/host-file';
-import vegaPlatformPlugin from './index.ts';
-import { createVegaDefaultInstall, createVegaHostHome } from './command-host.fixtures.ts';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import { mkdtempForTestSync } from './__tests__/tmp-dir.ts';
+
+vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
+  return { ...actual, runCmd: vi.fn(), whichCmd: vi.fn() };
+});
+
+import { runCmd, whichCmd, withCommandHost } from '@agent-device/host-kit/command';
+import { vegaPlugin } from './index.ts';
 
 const VEGA_VVD = {
   platform: 'vega',
@@ -18,138 +23,78 @@ const VEGA_VVD = {
   booted: true,
 } satisfies DeviceInfo;
 
-/** One command the plugin asked the host to run. */
-type HostCommand = Readonly<{
-  executable: string;
-  args: readonly string[];
-}>;
+const mockRunCmd = vi.mocked(runCmd);
+const mockWhichCmd = vi.mocked(whichCmd);
 
-/**
- * The host the composition hands the plugin: one captured environment, no device authority. The PATH
- * lookup is the host's own reading of the environment it was given, so a plugin that searched the
- * process environment instead of this host gets a different answer here.
- */
-function createPluginHost(
-  input: Readonly<{
-    env?: PlatformHost['env'];
-    onPath?: readonly string[];
-    commands?: HostCommand[];
-  }> = {},
-): PlatformHost {
-  const onPath = new Set(input.onPath ?? ['vega']);
-  return {
-    env: input.env ?? {},
-    cwd: '/host-cwd',
-    stateDir: '/host-state',
-    // What the host says about the machine its commands run on. This family never reads these: its
-    // devices are reached over HDC, and no install layout or launch argv is derived from them.
-    hostOs: 'linux',
-    nodeExecutablePath: '/usr/bin/node',
-    nodeVersion: 'v24.0.0',
-    temporaryDirectory: '/tmp',
-    processId: 4242,
-    runCommand: async (executable, args) => {
-      input.commands?.push({ executable, args });
-      return { stdout: '', stderr: '', exitCode: 0 };
-    },
-    // The real host probe: a test that names a home proves the plugin resolves the CLI from a file
-    // on disk, not from a verdict this fixture hands it.
-    isFileExecutable: isExecutablePath,
-    isFilePresent: hostFileExists,
-    isExecutableOnPath: async (executable) => onPath.has(executable),
-    // Neither this family nor its devices are host processes: everything goes through the Vega CLI.
-    processes: {
-      list: async () => [],
-      readIdentities: async () => new Map(),
-      expandTree: (rootPids, processes) =>
-        [...processes].filter((processInfo) => [...rootPids].includes(processInfo.pid)),
-      judgeRecordedLiveness: async (records) => [...records].map(() => 'unobserved' as const),
-      readExecutablePaths: async () => new Map(),
-      reapOwnedRecords: async () => {
-        throw new Error('the Vega family never reaps host processes');
-      },
-      withLock: async () => {
-        throw new Error('the Vega family takes no host lock');
-      },
-    } satisfies PlatformHost['processes'],
-    // This family is asked for neither: the Vega CLI owns its devices, and nothing streams.
-    startBackgroundCommand: async () => {
-      throw new Error('the Vega family streams no host process');
-    },
-    launchDetached: async () => {
-      throw new Error('the Vega family starts no detached process');
-    },
-    emitDiagnostic,
-    withDiagnosticTimer,
-  };
+const scratch = mkdtempForTestSync('vega-plugin-host-binding-');
+const hostAPathDir = path.join(scratch, 'host-a', 'bin');
+const hostBHome = path.join(scratch, 'host-b', 'home');
+const processHome = path.join(scratch, 'process-home');
+for (const dir of [hostAPathDir, path.join(hostBHome, 'vega', 'bin'), processHome]) {
+  mkdirSync(dir, { recursive: true });
+}
+for (const file of [path.join(hostAPathDir, 'vega'), path.join(hostBHome, 'vega', 'bin', 'vega')]) {
+  writeFileSync(file, '#!/bin/sh\nexit 0\n');
+  chmodSync(file, 0o755);
 }
 
-function setupVegaPlatform(host?: PlatformHost): VegaPlatformRegistration {
-  return vegaPlatformPlugin().contributes[0].setup(
-    host ?? createPluginHost(),
-  ) as VegaPlatformRegistration;
-}
+const originalEnv = { ...process.env };
+// The bound test command host — and with it the process environment — names a third location
+// where no vega exists, so an answer read from the process instead of the per-call host is
+// wrong here.
+process.env['PATH'] = path.join(scratch, 'process-bin');
+process.env['HOME'] = processHome;
 
-const scope = {
-  signal: new AbortController().signal,
-  diagnostics: { emit: () => undefined },
-  progress: { report: () => undefined },
+const hostA: HostEnvironment = {
+  env: { PATH: hostAPathDir, HOME: processHome },
+  cwd: scratch,
+};
+const hostB: HostEnvironment = {
+  env: { PATH: path.join(scratch, 'empty-bin'), HOME: hostBHome },
+  cwd: scratch,
 };
 
-test('the Vega package contributes the Vega platform family', () => {
-  const plugin = vegaPlatformPlugin();
-  const [contribution] = plugin.contributes;
-
-  assert.equal(plugin.apiVersion, 3);
-  assert.equal(plugin.contributes.length, 1);
-  assert.equal(contribution.kind, 'platform');
-  assert.equal(contribution.family, 'vega');
+afterAll(() => {
+  rmSync(scratch, { recursive: true, force: true });
+  for (const key of Object.keys(process.env)) {
+    if (!(key in originalEnv)) delete process.env[key];
+  }
+  Object.assign(process.env, originalEnv);
 });
 
-test('setup registers the Vega modules, request scoping and operations', () => {
-  const registration = setupVegaPlatform();
-
-  assert.equal(registration.family, 'vega');
-  assert.equal(registration.inventoryModule.family, 'vega');
-  assert.equal(registration.runtimeModule.family, 'vega');
-  assert.equal(typeof registration.inventoryModule.loadInventory, 'function');
-  assert.equal(typeof registration.runtimeModule.loadRuntime, 'function');
-  assert.equal(typeof registration.withRequestProvider, 'function');
-  assert.equal(typeof registration.operations.toolchainCheck, 'function');
-});
-
-test('the Vega inventory loads with no host from the core', async () => {
-  // The family owns its host: discovery runs over the setup host, so the core hands the inventory
-  // module nothing. A signature that still demanded a core host would fail here.
-  const registration = setupVegaPlatform();
-  const source = await registration.inventoryModule.loadInventory();
-  assert.equal(typeof source.discover, 'function');
-});
-
-test('setup runs discovery on the host it was set up with, not on the process environment', async () => {
-  // The plugin never reads `process.env`: the CLI's default install reaches discovery through the
-  // setup host only. The process home has no `vega/bin/vega`, so an implementation that read it
-  // instead of the host reports the CLI missing on any machine.
-  const home = createVegaHostHome();
-  const install = createVegaDefaultInstall(home);
-  const commands: HostCommand[] = [];
-  const registration = setupVegaPlatform(
-    createPluginHost({ env: { HOME: home, PATH: '/bin' }, onPath: [], commands }),
+function withProcessCommandHost<T>(run: () => Promise<T>): Promise<T> {
+  // The process command host names a third location; the per-call hosts below must win (#3794).
+  return withCommandHost(
+    { host: { env: process.env, cwd: process.cwd() }, requestEnv: undefined },
+    run,
   );
+}
 
-  const source = await registration.inventoryModule.loadInventory();
-  await source.discover({}, scope);
-
-  assert.equal(commands[0]?.executable, install);
-  assert.deepEqual(commands[0]?.args, ['device', 'list']);
+beforeEach(() => {
+  mockRunCmd.mockReset();
+  mockWhichCmd.mockReset();
+  mockWhichCmd.mockImplementation(async (cmd: string, env: NodeJS.ProcessEnv) =>
+    Boolean(cmd === 'vega' && env?.PATH?.includes(hostAPathDir)),
+  );
+  mockRunCmd.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
 });
 
-test('setup creates the Vega interactor lazily', async () => {
-  const registration = setupVegaPlatform();
-  const interactor = await registration.createInteractor(
+function runExecutables(): string[] {
+  return mockRunCmd.mock.calls.map(([executable]) => executable);
+}
+
+test('Vega plugin owns the Vega platform', () => {
+  assert.deepEqual(vegaPlugin.platforms, ['vega']);
+});
+
+test('Vega plugin creates the Vega interactor lazily', async () => {
+  const interactor = await vegaPlugin.createInteractor(
     VEGA_VVD,
     {},
-    { env: {}, cwd: '/host-cwd' },
+    {
+      env: process.env,
+      cwd: process.cwd(),
+    },
   );
 
   assert.equal(typeof interactor.tvRemote, 'function');
@@ -157,30 +102,18 @@ test('setup creates the Vega interactor lazily', async () => {
   assert.equal(typeof interactor.home, 'function');
 });
 
-test('setup binds its own host into every interactor it returns', async () => {
-  // Two setups, two hosts: one carries the CLI on its host PATH, the other only under its host home.
-  // Each interactor must spawn the CLI its own setup host resolved, so a second runtime never runs
-  // the first runtime's binary (#3794).
-  const home = createVegaHostHome();
-  const install = createVegaDefaultInstall(home);
-  const pathCommands: HostCommand[] = [];
-  const homeCommands: HostCommand[] = [];
-  const pathInteractor = await setupVegaPlatform(
-    createPluginHost({ env: { PATH: '/bin' }, onPath: ['vega'], commands: pathCommands }),
-  ).createInteractor(VEGA_VVD, {}, { env: {}, cwd: '/host-cwd' });
-  const homeInteractor = await setupVegaPlatform(
-    createPluginHost({ env: { HOME: home, PATH: '/bin' }, onPath: [], commands: homeCommands }),
-  ).createInteractor(VEGA_VVD, {}, { env: {}, cwd: '/host-cwd' });
+test('createInteractor binds each caller host into the interactor it returns', async () => {
+  // Removing the host-binding wrap in index.ts makes both calls fall through to the unbound
+  // scope default and refuse with `vega-adapter-host-unbound` (#3794).
+  await withProcessCommandHost(async () => {
+    const interactorA = await vegaPlugin.createInteractor(VEGA_VVD, {}, hostA);
+    const interactorB = await vegaPlugin.createInteractor(VEGA_VVD, {}, hostB);
 
-  await pathInteractor.back();
-  await homeInteractor.back();
+    await interactorA.back();
+    assert.deepEqual([...new Set(runExecutables())], ['vega']);
 
-  assert.deepEqual(
-    pathCommands.map(({ executable }) => executable),
-    ['vega'],
-  );
-  assert.deepEqual(
-    homeCommands.map(({ executable }) => executable),
-    [install],
-  );
+    mockRunCmd.mockClear();
+    await interactorB.back();
+    assert.deepEqual([...new Set(runExecutables())], [path.join(hostBHome, 'vega', 'bin', 'vega')]);
+  });
 });

@@ -83,11 +83,12 @@ const KEYBOARD_STATUS_PLATFORM_LABEL: Record<
 
 const KEYBOARD_DISMISS_PLATFORM_LABEL: Record<
   KeyboardDismissResult['kind'],
-  'android' | 'harmonyos' | 'ios'
+  'android' | 'harmonyos' | 'ios' | 'vega'
 > = {
   'ime-probe': 'android',
   mechanism: 'ios',
   acknowledged: 'harmonyos',
+  'vega-back': 'vega',
 };
 
 const KEYBOARD_ENTER_PLATFORM_LABEL: Record<
@@ -197,6 +198,15 @@ async function executeKeyboardDismiss(
   }
   if (result.kind === 'acknowledged') {
     return { platform, action: 'dismiss', ...successText('Keyboard dismissed') };
+  }
+  if (result.kind === 'vega-back') {
+    return {
+      platform,
+      action: 'dismiss',
+      wasVisible: result.wasVisible,
+      dismissed: result.dismissed,
+      ...successText(result.dismissed ? 'Keyboard dismissed' : 'No keyboard was open'),
+    };
   }
   return {
     platform,

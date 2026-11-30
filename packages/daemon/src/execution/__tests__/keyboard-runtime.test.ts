@@ -341,6 +341,43 @@ test('iOS dismiss reports the mechanism disclosure and its own message', async (
   });
 });
 
+test.each([
+  [true, 'Keyboard dismissed'],
+  [false, 'No keyboard was open'],
+])('Vega dismiss with dismissed %s answers %s', async (dismissed, message) => {
+  const vegaDevice: DeviceInfo = {
+    id: 'keyboard-runtime-vega',
+    name: 'Vega Virtual Device',
+    platform: 'vega',
+    kind: 'emulator',
+    target: 'tv',
+    booted: true,
+  };
+  const harness = runtimeHarness(vegaDevice, 'vega', {
+    unsupported: unavailable,
+    dismiss: available,
+    enter: available,
+  });
+  harness.keyboardDismiss.mockResolvedValue({ kind: 'vega-back', wasVisible: dismissed, dismissed });
+
+  const resolved = await resolveBoundKeyboardRuntime({
+    platformServices: daemonPlatformServicesFixture(),
+    device: vegaDevice,
+    positionals: ['dismiss'],
+    inspectFacts: harness.inspectFacts,
+    bindDevice: harness.bindDevice,
+  });
+  expect(resolved.ok).toBe(true);
+  if (!resolved.ok) return;
+  expect(await resolved.execute({})).toEqual({
+    platform: 'vega',
+    action: 'dismiss',
+    wasVisible: dismissed,
+    dismissed,
+    message,
+  });
+});
+
 // #1598: the response must disclose which mechanism the runner used to resign the keyboard —
 // only the keyboard's own dismiss key is a mechanism the runner vouches for; an unrecognized wire
 // value must degrade to the bare message rather than a false claim.

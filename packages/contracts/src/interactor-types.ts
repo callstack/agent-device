@@ -279,7 +279,8 @@ export type KeyboardDismissResult =
       visible?: boolean;
       mechanism?: string;
     }>
-  | Readonly<{ kind: 'acknowledged' }>;
+  | Readonly<{ kind: 'acknowledged' }>
+  | Readonly<{ kind: 'vega-back'; wasVisible: boolean; dismissed: boolean }>;
 
 /**
  * Only the Apple runner echoes visibility around the return-key press; Android and HarmonyOS

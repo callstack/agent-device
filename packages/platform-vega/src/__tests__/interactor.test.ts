@@ -6,6 +6,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createVegaInteractor } from '../interactor.ts';
 import { pressVegaTvRemote } from '../input-actions.ts';
 import { closeVegaApp, openVegaApp, openVegaDevice } from '../app-lifecycle.ts';
+import { closeVegaKeyboard } from '../text-input.ts';
 
 vi.mock('../input-actions.ts', () => ({ pressVegaTvRemote: vi.fn() }));
 vi.mock('../app-lifecycle.ts', () => ({
@@ -13,6 +14,8 @@ vi.mock('../app-lifecycle.ts', () => ({
   openVegaApp: vi.fn(),
   openVegaDevice: vi.fn(),
 }));
+
+vi.mock('../text-input.ts', () => ({ closeVegaKeyboard: vi.fn() }));
 
 const VEGA_VVD: DeviceInfo = {
   platform: 'vega',
@@ -24,6 +27,7 @@ const VEGA_VVD: DeviceInfo = {
 };
 
 const mockPressVegaTvRemote = vi.mocked(pressVegaTvRemote);
+const mockCloseVegaKeyboard = vi.mocked(closeVegaKeyboard);
 const mockCloseVegaApp = vi.mocked(closeVegaApp);
 const mockOpenVegaApp = vi.mocked(openVegaApp);
 const mockOpenVegaDevice = vi.mocked(openVegaDevice);
@@ -39,17 +43,18 @@ beforeEach(() => {
   mockOpenVegaDevice.mockResolvedValue(undefined);
 });
 
-test('tvRemote, back, and home share the Vega remote primitive', async () => {
-  const interactor = createVegaInteractor(VEGA_VVD, {});
+test('tvRemote, back, and home share the Vega remote primitive and the request signal', async () => {
+  const { signal } = new AbortController();
+  const interactor = createVegaInteractor(VEGA_VVD, { signal });
 
   await interactor.tvRemote!('left', 250);
   await interactor.back('system');
   await interactor.home!();
 
   assert.deepEqual(mockPressVegaTvRemote.mock.calls, [
-    [VEGA_VVD, 'left', 250],
-    [VEGA_VVD, 'back'],
-    [VEGA_VVD, 'home'],
+    [VEGA_VVD, 'left', 250, signal],
+    [VEGA_VVD, 'back', undefined, signal],
+    [VEGA_VVD, 'home', undefined, signal],
   ]);
 });
 
@@ -120,14 +125,10 @@ test('open rejects unsupported Vega launch variants instead of silently dropping
 test('required unproven Vega operations share typed unsupported behavior', async () => {
   const interactor = createVegaInteractor(VEGA_VVD, {});
   const unsupportedCalls: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
-    ['tap', () => interactor.tap(10, 20)],
     ['longPress', () => interactor.longPress(10, 20, 500)],
     ['focus', () => interactor.focus(10, 20)],
-    ['type', () => interactor.type('text')],
-    ['fill', () => interactor.fill(10, 20, 'text')],
     ['scroll', () => interactor.scroll('down')],
     ['screenshot', () => interactor.screenshot('/tmp/vega.png')],
-    ['snapshot', () => interactor.snapshot()],
     ['setOrientation', () => interactor.setOrientation('portrait')],
     ['setSetting', () => interactor.setSetting('wifi', 'on')],
   ];
@@ -163,4 +164,20 @@ test('optional Vega operations stay absent so shared dispatch keeps its fallback
     assert.equal(interactor[operation], undefined, operation);
   }
   assert.equal(await interactor.gestureViewport?.(), undefined);
+});
+
+test.each([
+  ['a keyboard that was open and closed', true],
+  ['no keyboard open', false],
+])('keyboardDismiss over %s reports vega-back from the close result', async (_name, closed) => {
+  const { signal } = new AbortController();
+  mockCloseVegaKeyboard.mockResolvedValue(closed);
+  const interactor = createVegaInteractor(VEGA_VVD, { signal });
+
+  assert.deepEqual(await interactor.keyboardDismiss!(), {
+    kind: 'vega-back',
+    wasVisible: closed,
+    dismissed: closed,
+  });
+  assert.deepEqual(mockCloseVegaKeyboard.mock.calls, [[VEGA_VVD, signal]]);
 });
