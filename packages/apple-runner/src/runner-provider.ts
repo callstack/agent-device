@@ -16,6 +16,7 @@ export type AppleRunnerCommandOptions = AppleRunnerRequestOptions & {
    * cleanup must never start, adopt, or dispatch to a replacement session.
    */
   expectedRunnerSessionId?: string;
+  foregroundProbe?: true;
 };
 
 export type AppleRunnerLifecycleOptions = AppleRunnerCommandOptions & {

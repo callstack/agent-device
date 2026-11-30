@@ -10,7 +10,7 @@ Accepted
 - Before a command to a ready session, send an `uptime` preflight, except for the stated startup, readiness, exempt-command, foreground-probe, and recent-mutation cases.
 - Keep recent-mutation health only on the `RunnerSession` and only for the stated app, commands, response checks, and 5-second window.
 - Never count snapshots or other read-only responses as health signals.
-- Future optimization work should reduce the `uptime` preflights only after runner status survives command-induced XCTest teardown and can prove that the session still serves new requests.
+- The foreground probe can skip its preflight without proof from runner status. Before removing any further preflight, require status that survives command-induced XCTest teardown and proves the session still serves new requests.
 - Invalidate dead cached runner processes without graceful `shutdown`.
 - After `RUNNER_BUSY`, resend only read-only commands, under their busy-specific budget.
 - After `RUNNER_BUSY` on a mutating command, return the refusal to the caller without a resend.
@@ -69,7 +69,7 @@ The record is written only after the `runnerFatal` check.
 Thus, sparse AX-fallback snapshots and `runnerFatal` payloads never refresh it.
 Snapshots and other read-only responses never count as a health signal.
 
-This narrow skip is permitted now, because the preflight-reduction precondition in the Consequences section is met:
+The recent-mutation skip meets the preflight-reduction precondition:
 
 - Coordinate-first activation removed the command-induced teardown trigger.
 - The lifecycle status journal plus the status-before-invalidate recovery is the teardown-surviving status surface.
@@ -181,12 +181,13 @@ If the same session is still starting, send the preflight.
 If the session ID changes, send nothing to the replacement.
 Apply the same charge rules as for other queued reads.
 
-The reads run in parallel.
-In 60 cloud samples, the median preflight took 97 ms.
-About 27,000 foreground reads across local runs and 30 nightly runs had no errors or timeouts.
-A busy report from `uptime` still permits the read, and the probe has a one-second deadline.
-After a skipped preflight, use status recovery for a connection failure.
-For a timeout, propagate the error with the skip reason.
+The probe sends the reads in parallel with a one-second deadline for each read.
+Even if `uptime` reports busy, the daemon still sends `appState`.
+If the transport fails after the skip, propagate the error to the probe.
+The probe treats that host's state as unknown.
+It does not request status recovery or invalidate the session.
+
+See the [foreground probe measurements](../evidence/ios-foreground-probe-preflight.md).
 
 ## Consequences
 
@@ -214,13 +215,9 @@ The daemon no longer models a generic "recent success" cache as a runner-health 
 A proven healthy mutating response for the same app is now a real end-to-end liveness proof, from the HTTP listener through to the app target.
 That response is recorded only after the `runnerFatal` check and only for allowlisted interactions.
 Thus, a repeated series of allowlisted interactions skips the per-command `uptime` request.
-Each skip is still earned again from another healthy mutation.
-The earlier unconditional `uptime` before every ready-session command remains the default for non-allowlisted commands and after any of these:
-
-- Invalidation.
-- A stale record.
-- An app-bundle change.
-- An absent record.
+If the mutation record is absent or stale, the session changes, or the app bundle changes, the next allowlisted mutation requires a preflight.
+On a ready session, the foreground probe skips the preflight when the session ID matches.
+All other ready-session commands require a preflight unless they are readiness probes or preflight-exempt commands.
 
 XCTest may still be unable to examine deeply an app with a broken accessibility tree.
 However, one failed snapshot no longer causes the runner to keep using a suspect cached app target.
@@ -235,5 +232,3 @@ Unchanged, sparse, mismatched, or unavailable evidence remains the original fail
 iOS-family Simulator and physical iOS relaunch keep the healthy XCTest process warm without carrying an app target across process identity.
 The reset adds one local runner request instead of the cost of a runner restart.
 Before the replacement target is reacquired, the reset clears the old process's hostile-screen capture penalty.
-
-Future optimization work should reduce these `uptime` preflights only after the runner exposes status that survives command-induced XCTest teardown and can prove that the session still serves new requests.

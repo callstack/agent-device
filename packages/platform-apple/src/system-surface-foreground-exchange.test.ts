@@ -1,9 +1,5 @@
 import { expect, onTestFinished, test, vi } from 'vitest';
-import {
-  foregroundProbeRead,
-  withAppleRunnerProvider,
-  type RunnerCommand,
-} from '@agent-device/apple-runner';
+import { withAppleRunnerProvider, type RunnerCommand } from '@agent-device/apple-runner';
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
 import { IOS_SIMULATOR } from './__tests__/device-fixtures.ts';
 import { createLaunchedAppleRunnerProvider, runAppleRunnerCommand } from './core/runner-client.ts';
@@ -14,7 +10,6 @@ const secondHost = IOS_SYSTEM_SURFACE_HOSTS[1]!;
 const foregroundRead = {
   command: 'appState',
   appBundleId: firstHost.bundleId,
-  [foregroundProbeRead]: true,
 } as const;
 
 function ok(data: Record<string, unknown> = {}) {
@@ -72,6 +67,7 @@ async function runnerFixture(
     scoped(() =>
       runAppleRunnerCommand(IOS_SIMULATOR, foregroundRead, {
         expectedRunnerSessionId: session.sessionId,
+        foregroundProbe: true,
         signal,
       }),
     );
@@ -100,13 +96,14 @@ test('the warm probe finds the second host with two sends, and ordinary reads st
   expect(runner.session.commandCharges.outstandingChargeCount).toBe(0);
   runner.requests.length = 0;
   await runner.scoped(async () => {
+    const expectedRunnerSessionId = runner.session.sessionId;
+    await runAppleRunnerCommand(IOS_SIMULATOR, foregroundRead, { expectedRunnerSessionId });
     await runAppleRunnerCommand(
       IOS_SIMULATOR,
-      { command: 'appState', appBundleId: firstHost.bundleId },
-      { expectedRunnerSessionId: runner.session.sessionId },
+      { command: 'snapshot' },
+      { expectedRunnerSessionId, foregroundProbe: true },
     );
-    await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' });
-    await runAppleRunnerCommand(IOS_SIMULATOR, foregroundRead);
+    await runAppleRunnerCommand(IOS_SIMULATOR, foregroundRead, { foregroundProbe: true });
   });
   expect(runner.requests.map(({ command }) => command)).toEqual([
     'uptime',
@@ -174,22 +171,36 @@ test('a foreground read timeout preserves its skip context and outstanding charg
   expect(runner.session.commandCharges.outstandingChargeCount).toBe(1);
 });
 
-test('a lost foreground response recovers its own command from the pinned runner journal', async () => {
+test('a lost foreground response leaves the host state unknown and the read charged', async () => {
+  const runner = await runnerFixture(({ command, appBundleId }) => {
+    if (command === 'appState' && appBundleId === secondHost.bundleId) {
+      throw new TypeError('fetch failed');
+    }
+    return ok({ applicationState: 'runningBackground' });
+  });
+  await runner.warm();
+  const probe = createSystemSurfaceForegroundProbe();
+  await expect(
+    runner.scoped(() => probe(IOS_SIMULATOR, { signal: new AbortController().signal })),
+  ).resolves.toEqual({ foreground: 'unknown', sessionId: runner.session.sessionId });
+  expect(runner.requests.map(({ command }) => command)).toEqual(['appState', 'appState']);
+  expect(runner.session.commandCharges.outstandingChargeCount).toBe(1);
+});
+
+test('a refused foreground read preserves the pinned session and skips status recovery', async () => {
   const runner = await runnerFixture(({ command }) => {
-    if (command === 'appState') throw new TypeError('fetch failed');
-    if (command === 'status')
-      return ok({
-        lifecycleState: 'completed',
-        lifecycleResponseJson: JSON.stringify({
-          ok: true,
-          data: { applicationState: 'runningBackground' },
-        }),
+    if (command === 'appState') {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
       });
+    }
     return ok();
   });
   await runner.warm();
-  await expect(runner.pinnedRead()).resolves.toEqual({ applicationState: 'runningBackground' });
-  expect(runner.requests.map(({ command }) => command)).toEqual(['appState', 'status']);
-  expect(runner.requests[1]!.statusCommandId).toBe(runner.requests[0]!.commandId);
+  await expect(runner.pinnedRead()).rejects.toMatchObject({ details: { dispatched: 'no' } });
+  expect(runner.requests.map(({ command }) => command)).toEqual(['appState']);
   expect(runner.session.commandCharges.outstandingChargeCount).toBe(0);
+  await expect(
+    runner.provider.ensure({ expectedRunnerSessionId: runner.session.sessionId }),
+  ).resolves.toBe(runner.session);
 });

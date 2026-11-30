@@ -1,3 +1,5 @@
+// The wire shapes of the commands the host sends the XCTest runner. Types only, so a module that
+// reads them loads nothing; runner-contract.ts re-exports them beside the behavior that builds them.
 import type { DeviceRotation } from '@agent-device/contracts/device';
 import type { SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
 import type { ClickButton } from '@agent-device/contracts/click-button';
@@ -9,12 +11,7 @@ import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import type { ScrollReleaseBehavior } from '@agent-device/contracts/scroll-command';
 
-/** Host-only command purpose. Symbol keys stay off the runner wire. */
-export const foregroundProbeRead = Symbol('foregroundProbeRead');
-
 export type RunnerCommand = {
-  /** Set only on the foreground probe's `appState` read; the exchange ignores it on other commands. */
-  [foregroundProbeRead]?: true;
   coordinateTapTextInputEvidence?: CoordinateTapTextInputEvidence;
   command:
     | 'tap'

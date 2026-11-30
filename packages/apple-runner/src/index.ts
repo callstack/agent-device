@@ -43,7 +43,6 @@ export {
   type RunnerCommand,
   type RunnerSnapshotBridgeRequest,
 } from './runner-contract.ts';
-export { foregroundProbeRead } from './runner-command-types.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
 export { isRunnerMainThreadTimeoutError } from './runner-error-classification.ts';
 export { isRunnerNativeAuditUnavailableError } from './runner-contract.ts';

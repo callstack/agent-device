@@ -256,21 +256,19 @@ function markSkippedPreflightTransportError(
   session: RunnerExchangeSession,
   preflightDecision: RunnerReadinessPreflightDecision,
 ): unknown {
-  if (
-    preflightDecision.action !== 'skip' ||
-    (preflightDecision.reason !== 'recent_healthy_mutation' &&
-      preflightDecision.reason !== 'foreground_probe_read')
-  ) {
-    return error;
+  if (preflightDecision.reason === 'foreground_probe_read') {
+    return markRunnerPreflightError(error, {
+      runnerReadinessPreflightSkipped: true,
+      runnerReadinessPreflightSkipReason: preflightDecision.reason,
+      ...(isRunnerCommandProvablyUnwritten(error) ? { dispatched: 'no' } : {}),
+    });
   }
-  if (preflightDecision.reason === 'recent_healthy_mutation')
-    session.lastHealthyMutation = undefined;
+  if (preflightDecision.reason !== 'recent_healthy_mutation') return error;
+  session.lastHealthyMutation = undefined;
   return markRunnerPreflightError(error, {
     runnerReadinessPreflightSkipped: true,
     runnerReadinessPreflightSkipReason: preflightDecision.reason,
-    ...(preflightDecision.reason === 'recent_healthy_mutation'
-      ? { runnerReadinessPreflightSkippedAgeMs: preflightDecision.lastHealthyMutationAgeMs }
-      : {}),
+    runnerReadinessPreflightSkippedAgeMs: preflightDecision.lastHealthyMutationAgeMs,
   });
 }
 

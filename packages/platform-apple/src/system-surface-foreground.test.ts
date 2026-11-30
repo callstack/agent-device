@@ -1,6 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { foregroundProbeRead } from '@agent-device/apple-runner';
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
 
 const runner = vi.hoisted(() => ({
@@ -50,8 +49,12 @@ test('every registered host off screen is background, read only from the ready r
     runner.runAppleRunnerCommand.mock.calls.map(([, command, options]) => [command, options]),
   ).toEqual(
     [safari, passbook].map((bundleId) => [
-      { command: 'appState', appBundleId: bundleId, [foregroundProbeRead]: true },
-      expect.objectContaining({ expectedRunnerSessionId: 'runner-1', requestId: 'req-1' }),
+      { command: 'appState', appBundleId: bundleId },
+      expect.objectContaining({
+        expectedRunnerSessionId: 'runner-1',
+        foregroundProbe: true,
+        requestId: 'req-1',
+      }),
     ]),
   );
 });

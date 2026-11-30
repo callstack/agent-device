@@ -51,7 +51,6 @@ import {
   markRunnerXctestrunArtifactBadForRun,
   openRunnerStartLoopAdmission,
 } from './runner-xctestrun.ts';
-import { foregroundProbeRead } from './runner-command-types.ts';
 import { handleRunnerTransportErrorAfterCommandSend } from './runner-command-recovery.ts';
 import {
   buildRunnerRecycleBudgetExhaustedError,
@@ -390,19 +389,11 @@ async function executeRunnerCommandAttempt(
       options.logPath,
       timeoutMs,
       signal,
-      options.expectedRunnerSessionId === undefined ? undefined : command[foregroundProbeRead],
+      options.expectedRunnerSessionId === undefined ? undefined : options.foregroundProbe,
     );
   } catch (error) {
+    if (options.expectedRunnerSessionId !== undefined) throw error;
     const appErr = asAppError(error, 'COMMAND_FAILED');
-    if (options.expectedRunnerSessionId !== undefined) {
-      if (
-        !session ||
-        appErr.details?.runnerReadinessPreflightSkipReason !== 'foreground_probe_read'
-      ) {
-        throw error;
-      }
-      return await recoverRunnerSend(device, session, command, appErr, options, signal);
-    }
     const runnerNeverAnswered = session
       ? session.state === 'starting'
       : livenessAtEntry !== 'ready';
@@ -449,32 +440,20 @@ async function executeRunnerCommandAttempt(
     // Status recovery answers "did the command I lost the response to run?". A structured reply
     // (a RUNNER_BUSY refusal, for one) already answered, so it is rethrown for the caller's own
     // resend policy instead of paying a status round trip per attempt.
-    if (!session) throw error;
-    return await recoverRunnerSend(device, session, command, appErr, options, signal);
+    if (session && isRetryableRunnerError(appErr) && !isStructuredRunnerFailure(appErr)) {
+      return await handleRunnerTransportErrorAfterCommandSend({
+        device,
+        session,
+        command,
+        transportError: appErr,
+        options,
+        signal,
+        invalidationReason: 'transport_error_after_command_send',
+        invalidateSession: invalidateRunnerSession,
+      });
+    }
+    throw error;
   }
-}
-
-async function recoverRunnerSend(
-  device: DeviceInfo,
-  session: RunnerSession,
-  command: RunnerCommand,
-  transportError: AppError,
-  options: AppleRunnerCommandOptions,
-  signal: AbortSignal | undefined,
-): Promise<Record<string, unknown>> {
-  if (!isRetryableRunnerError(transportError) || isStructuredRunnerFailure(transportError)) {
-    throw transportError;
-  }
-  return await handleRunnerTransportErrorAfterCommandSend({
-    device,
-    session,
-    command,
-    transportError,
-    options,
-    signal,
-    invalidationReason: 'transport_error_after_command_send',
-    invalidateSession: invalidateRunnerSession,
-  });
 }
 
 async function restartSessionAndRunCommand(params: {
