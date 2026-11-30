@@ -4,10 +4,7 @@ import { emitAndroidAdbDiagnostic, requireAndroidAdbHost } from './adb-host.ts';
 import { resolveAndroidAdbExecutor } from './adb-provider-scope.ts';
 import { runAdbShell } from './adb-executor.ts';
 import type { AndroidAdbExecutor } from './adb-transport.ts';
-import {
-  getAndroidImeHelperDeviceKey,
-  isAndroidImeHelperServiceComponent,
-} from './ime-helper.ts';
+import { getAndroidImeHelperDeviceKey, isAndroidImeHelperServiceComponent } from './ime-helper.ts';
 import {
   clearPersistedPreviousIme,
   clearPersistedRebindDisplacement,

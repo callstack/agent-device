@@ -261,8 +261,9 @@ test('a displaced helper restore record uses the current user keyboard before sw
   expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
   expect(state.settings.has(REBIND_DISPLACED)).toBe(false);
 
-  const restoration = await withDeviceAdb(fakeImeDeviceAdb(state), async () =>
-    await restoreAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+  const restoration = await withDeviceAdb(
+    fakeImeDeviceAdb(state),
+    async () => await restoreAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
   );
 
   expect(restoration).toMatchObject({ restored: true, previousIme: currentIme, reason: 'ok' });
