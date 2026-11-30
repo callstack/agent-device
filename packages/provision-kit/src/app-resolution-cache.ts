@@ -1,5 +1,7 @@
 const APP_RESOLUTION_CACHE_TTL_MS = 30_000;
 
+const MAX_CACHED_DEVICES = 128;
+
 export type AppResolutionCacheScope = {
   platform: 'android' | 'ios' | 'macos';
   deviceId: string;
@@ -12,7 +14,10 @@ type AppResolutionCacheEntry<T> = {
 };
 
 type AppResolutionCache<T> = {
-  lookup(scope: AppResolutionCacheScope, target: string): {
+  lookup(
+    scope: AppResolutionCacheScope,
+    target: string,
+  ): {
     get(): T | undefined;
     set(value: T): T;
   };
@@ -37,12 +42,13 @@ export function createAppResolutionCache<T>(
     lookup(scope, target) {
       const deviceKey = buildDeviceKey(scope);
       const key = [scope.variant ?? '', target.trim().toLowerCase()].join('\0');
-      let entries = devices.get(deviceKey);
-      if (!entries) {
-        entries = new Map();
-        devices.set(deviceKey, entries);
+      const deviceEntries = devices.get(deviceKey) ?? new Map<string, AppResolutionCacheEntry<T>>();
+      devices.delete(deviceKey);
+      if (devices.size >= MAX_CACHED_DEVICES) {
+        const oldest = devices.keys().next();
+        if (!oldest.done) devices.delete(oldest.value);
       }
-      const deviceEntries = entries;
+      devices.set(deviceKey, deviceEntries);
       return {
         get() {
           const entry = deviceEntries.get(key);

@@ -63,3 +63,16 @@ test('a lookup that finishes after deployment cannot overwrite a fresh resolutio
   assert.equal(stale.set('com.example.old'), 'com.example.old');
   assert.equal(cache.lookup(scope, 'maps').get(), 'com.example.new');
 });
+
+test('device churn evicts idle lookups and a late result stays evicted', () => {
+  const cache = createAppResolutionCache<string>();
+  const scope = { platform: 'ios', deviceId: 'first' } as const;
+  const stale = cache.lookup(scope, 'Maps');
+
+  for (let i = 0; i < 128; i++) {
+    cache.lookup({ ...scope, deviceId: String(i) }, 'Maps');
+  }
+
+  stale.set('com.example.old');
+  assert.equal(cache.lookup(scope, 'Maps').get(), undefined);
+});
