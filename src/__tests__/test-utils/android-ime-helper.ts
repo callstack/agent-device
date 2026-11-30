@@ -21,7 +21,7 @@ export const ANDROID_IME_HELPER_FIXTURE_ARTIFACT: AndroidImeHelperArtifact = {
     sha256: IME_HELPER_FIXTURE_APK_SHA256,
     packageName: IME_HELPER_PACKAGE,
     versionCode: 13003,
-    serviceComponent: `${IME_HELPER_PACKAGE}/.TestInputMethodService`,
+    serviceComponent: `${IME_HELPER_PACKAGE}/com.callstack.agentdevice.imehelper.TestInputMethodService`,
     broadcastProtocol: 'android-ime-helper-v2',
   },
 };
