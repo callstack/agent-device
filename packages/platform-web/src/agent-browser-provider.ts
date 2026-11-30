@@ -816,6 +816,7 @@ function unwrapAgentBrowserJson(
       cmd: AGENT_BROWSER,
       args: cliArgs,
       confirmationRequired: true,
+      hint: 'Leave the browser session idle so the managed backend can close it. See `agent-device help web`.',
     });
   }
   return data;

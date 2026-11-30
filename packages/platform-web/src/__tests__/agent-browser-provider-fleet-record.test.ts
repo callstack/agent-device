@@ -3,7 +3,7 @@ import { bindTestCommandHost, installFakeManagedAgentBrowser } from '@agent-devi
 // fleet decides whether a close may clear the record, so these cases hold one session's open at an
 // explicit gate and close another session around it.
 import assert from 'node:assert/strict';
-import { beforeEach, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import {
   withCommandExecutorOverride,
   type CommandExecutorOverride,
@@ -162,7 +162,17 @@ test.each([
   await withCommandExecutorOverride(
     async () => agentBrowserJsonResult(reply),
     async () => {
-      await assert.rejects(daemon.b.close());
+      await expect(daemon.b.close()).rejects.toMatchObject(
+        reply.success
+          ? {
+              code: 'COMMAND_FAILED',
+              details: {
+                confirmationRequired: true,
+                hint: expect.stringContaining('agent-device help web'),
+              },
+            }
+          : { message: 'close refused' },
+      );
     },
   );
   daemon.setPublished([]);
