@@ -296,19 +296,22 @@ test.each(['EMFILE', 'EACCES', 'EIO'])(
         if (fd === captureFd) throw failure;
         return fstat(fd, options);
       });
+      const close = vi.spyOn(fs, 'closeSync');
       const download = () => fetch(`${base}/artifacts/${id}`, { headers: HEADERS });
       try {
         try {
           const response = await download();
           expect(response.status).toBe(500);
           expect(await response.text()).not.toContain(capturePath);
+          if (code === 'EIO') {
+            expect(captureFd).toBeTypeOf('number');
+            expect(close).toHaveBeenCalledWith(captureFd);
+          }
         } finally {
           mockOpen.mockRestore();
           mockFstat.mockRestore();
+          close.mockRestore();
         }
-        const fd = captureFd;
-        if (fd !== undefined)
-          expect(() => fstat(fd)).toThrow(expect.objectContaining({ code: 'EBADF' }));
         expect(fs.readFileSync(capturePath, 'utf8')).toBe('producer-video');
         const retried = await download();
         expect(retried.status).toBe(200);
