@@ -137,6 +137,7 @@ export default defineConfig({
           // unit suite without waking every ad-hoc *.test.ts under scripts/.
           include: [
             'src/**/*.test.ts',
+            'website/src/components/site/dither-host.test.ts',
             'packages/*/src/**/*.test.ts',
             // The maestro conformance projection is test-tree code beside its harness; its own
             // test stays in the fast lane rather than the node:test conformance script.
