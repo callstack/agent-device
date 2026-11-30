@@ -6,6 +6,8 @@ name: Release
 # dry-run (PR), nightly (main-owned schedule or dispatch), or stable (a vX.Y.Z tag on
 # main). The tag ruleset, which only admins can bypass, is the stable release's
 # approval: a tag publishes without another review.
+# Nightly and stable publishing are paused until the Android helper has an isolated signer and
+# stable external key. The build preflight fails before checkout, npm publish, or asset upload.
 on:
   pull_request:
     paths:
@@ -88,7 +90,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - name: Refuse production release until helper signing is isolated
+      - name: Pause nightly and stable release until helper signing is isolated
         if: needs.plan.outputs.mode != 'dry-run'
         run: |
           echo 'Published Android helpers require an isolated signer and a stable external key. Release is blocked until that path is configured.' >&2

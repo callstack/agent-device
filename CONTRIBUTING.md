@@ -101,6 +101,11 @@ described below. A local `npm publish` from the repository root refuses to run.
 The core and every public workspace package release together at one version. Private packages
 stay unpublished. The workflow supports these release modes:
 
+Nightly and stable publishing are currently paused until Android helper signing uses an isolated
+signer with a stable external key. The Release build stops before npm publish or asset upload.
+Pull-request dry runs still build with a disposable key. A tag or GitHub Release created by an
+admin may already exist, but this paused workflow does not publish packages or attach helper assets.
+
 - **Nightly** (`npm install -g agent-device@nightly`): once a day, at 01:23 UTC, the workflow
   checks `main`. It publishes `X.Y.Z-nightly.<YYYYMMDD>.<run>` under the `nightly` dist-tag when
   `main`'s HEAD has changed since the last nightly and its CI passed, waiting up to 20 minutes for

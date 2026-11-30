@@ -97,6 +97,15 @@ for BUILD_TOOL in aapt2 d8 zipalign apksigner; do
   fi
 done
 
+if [ -z "$KEYSTORE" ] || [ ! -f "$KEYSTORE" ]; then
+  echo "AGENT_DEVICE_ANDROID_KEYSTORE must name an existing Android helper signing keystore" >&2
+  exit 1
+fi
+if [ -z "$KEY_ALIAS" ] || [ -z "${AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${AGENT_DEVICE_ANDROID_KEY_PASSWORD:-}" ]; then
+  echo "Android helper signing requires AGENT_DEVICE_ANDROID_KEY_ALIAS, AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD, and AGENT_DEVICE_ANDROID_KEY_PASSWORD" >&2
+  exit 1
+fi
+
 # A prerelease shares its base release's code, so a nightly or -dev helper replaces an older
 # release; an equal code reinstalls by checksum.
 VERSION_CODE="$(
@@ -173,15 +182,6 @@ fi
 zip -q -j "$UNSIGNED_APK" "$DEX_DIR/classes.dex"
 
 "$BUILD_TOOLS_DIR/zipalign" -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
-
-if [ -z "$KEYSTORE" ] || [ ! -f "$KEYSTORE" ]; then
-  echo "AGENT_DEVICE_ANDROID_KEYSTORE must name an existing Android helper signing keystore" >&2
-  exit 1
-fi
-if [ -z "$KEY_ALIAS" ] || [ -z "${AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${AGENT_DEVICE_ANDROID_KEY_PASSWORD:-}" ]; then
-  echo "Android helper signing requires AGENT_DEVICE_ANDROID_KEY_ALIAS, AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD, and AGENT_DEVICE_ANDROID_KEY_PASSWORD" >&2
-  exit 1
-fi
 
 "$BUILD_TOOLS_DIR/apksigner" sign \
   --ks "$KEYSTORE" \

@@ -54,12 +54,11 @@ See [issue #4179](https://github.com/callstack/agent-device/issues/4179).
 
 ```sh
 VERSION="$(node -p 'require("./package.json").version')"
-AGENT_DEVICE_ANDROID_HELPER=snapshot \
-AGENT_DEVICE_ANDROID_KEYSTORE=/secure/path/android-helper.jks \
-AGENT_DEVICE_ANDROID_KEY_ALIAS=android-helper \
-AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD=... \
-AGENT_DEVICE_ANDROID_KEY_PASSWORD=... \
-sh ./scripts/build-android-helper.sh "$VERSION" .tmp/android-snapshot-helper
+# Export AGENT_DEVICE_ANDROID_KEYSTORE, AGENT_DEVICE_ANDROID_KEY_ALIAS,
+# AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD, and AGENT_DEVICE_ANDROID_KEY_PASSWORD
+# from your secret store before running this in a trusted signing shell.
+AGENT_DEVICE_ANDROID_HELPER=snapshot sh ./scripts/build-android-helper.sh \
+  "$VERSION" .tmp/android-snapshot-helper
 ```
 
 The build uses Android SDK command-line tools directly. It expects `ANDROID_HOME` or
@@ -67,6 +66,7 @@ The build uses Android SDK command-line tools directly. It expects `ANDROID_HOME
 build-tools version named by `AGENT_DEVICE_ANDROID_BUILD_TOOLS` (or the script's last positional).
 CI must name that version; a local build without it uses the newest version under `build-tools`
 and says so on stderr.
+For a local test build, use a disposable caller-owned key; never use the release signing key.
 `pnpm prepack` builds the npm-bundled helper into `android/snapshot-helper/dist`; npm users get
 that APK in the package and the first helper-backed `snapshot` installs it automatically when
 missing or outdated.
