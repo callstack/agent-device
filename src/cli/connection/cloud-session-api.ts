@@ -325,18 +325,26 @@ async function postCloudSession(
       observeInitialRejection,
     ).finally(() => clearTimeout(timer));
     observeInitialRejection = undefined;
-    if (value !== RETRY_CREATION && value.kind === 'rate_limited') {
-      if (!rateLimited) writeConnectProgress('waiting on rate limit', budget);
-      rateLimited = true;
-      await waitOutRateLimit(value.retryAfterMs, budget);
-      continue;
-    }
-    rateLimited = false;
     const created = observeCreateResponse(value, access, attempt);
     if (created) return created;
-    const wait = Math.min(CREATE_RETRY_INTERVAL_MS, budget.remainingMs());
-    if (wait > 0) await sleep(wait, budget.signal).catch(() => undefined);
+    rateLimited = await waitBeforeReplay(value, budget, rateLimited);
   }
+}
+
+/** Waits before the next create. Returns whether the last answer was a rate limit. */
+async function waitBeforeReplay(
+  value: CreateAnswer,
+  budget: ConnectBudget,
+  wasRateLimited: boolean,
+): Promise<boolean> {
+  if (value !== RETRY_CREATION && value.kind === 'rate_limited') {
+    if (!wasRateLimited) writeConnectProgress('waiting on rate limit', budget);
+    await waitOutRateLimit(value.retryAfterMs, budget);
+    return true;
+  }
+  const wait = Math.min(CREATE_RETRY_INTERVAL_MS, budget.remainingMs());
+  if (wait > 0) await sleep(wait, budget.signal).catch(() => undefined);
+  return false;
 }
 
 /** Waits before the next create, or fails when the budget ends during the rate limit. */
@@ -361,11 +369,11 @@ function readRetryAfterMs(value: string | null): number {
 }
 
 function observeCreateResponse(
-  value: CreateResponse | typeof RETRY_CREATION,
+  value: CreateAnswer,
   access: CloudAccess,
   attempt: CloudCreateAttempt,
 ): CreatedResponse | undefined {
-  if (value === RETRY_CREATION) return undefined;
+  if (value === RETRY_CREATION || value.kind === 'rate_limited') return undefined;
   const created = value.kind === 'created' ? value : undefined;
   assertSafeAllocationId(value.id, access, created?.body);
   attempt.observeId(value.id);
