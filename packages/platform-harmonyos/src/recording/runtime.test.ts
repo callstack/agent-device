@@ -226,36 +226,38 @@ test('requires two fresh size samples after a failed staging probe', async () =>
 test.each([
   { outcome: 'repeated HDC failures', details: undefined, attempts: 40 },
   { outcome: 'an HDC timeout', details: { timeoutMs: 15_000 }, attempts: 1 },
-])('removes partial staging after $outcome and preserves library media', async ({
-  details,
-  attempts,
-}) => {
-  const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure', details);
-  const staging: string[] = [];
-  const stageMedia = vi.fn(async (_device: DeviceInfo, { remotePath }: { remotePath: string }) => {
-    staging.push(remotePath);
-    throw failure;
-  });
-  const removeMedia = vi.fn(async () => true);
-  const operations = createHarmonyScreenRecordingOperations({
-    host: harmonyHost({
-      stageMedia,
-      remove: async (_device, remotePath) => {
-        if (staging.at(-1) === remotePath) staging.pop();
-        return true;
+])(
+  'removes partial staging after $outcome and preserves library media',
+  async ({ details, attempts }) => {
+    const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure', details);
+    const staging: string[] = [];
+    const stageMedia = vi.fn(
+      async (_device: DeviceInfo, { remotePath }: { remotePath: string }) => {
+        staging.push(remotePath);
+        throw failure;
       },
-      removeMedia,
-    }),
-    device,
-    owner: localRuntimeOwner('harmonyos'),
-    signal: new AbortController().signal,
-  });
-  const started = await operations.screenRecordingStart(input());
-  await expect(started.pendingHandle.transfer().finish()).rejects.toBe(failure);
-  expect(stageMedia).toHaveBeenCalledTimes(attempts);
-  expect(staging).toEqual([]);
-  expect(removeMedia).not.toHaveBeenCalled();
-});
+    );
+    const removeMedia = vi.fn(async () => true);
+    const operations = createHarmonyScreenRecordingOperations({
+      host: harmonyHost({
+        stageMedia,
+        remove: async (_device, remotePath) => {
+          if (staging.at(-1) === remotePath) staging.pop();
+          return true;
+        },
+        removeMedia,
+      }),
+      device,
+      owner: localRuntimeOwner('harmonyos'),
+      signal: new AbortController().signal,
+    });
+    const started = await operations.screenRecordingStart(input());
+    await expect(started.pendingHandle.transfer().finish()).rejects.toBe(failure);
+    expect(stageMedia).toHaveBeenCalledTimes(attempts);
+    expect(staging).toEqual([]);
+    expect(removeMedia).not.toHaveBeenCalled();
+  },
+);
 
 test('stops staging when the initial staging removal times out', async () => {
   const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure', { timeoutMs: 15_000 });
