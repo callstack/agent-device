@@ -86,7 +86,7 @@ function savedFiles(directory: string): string[] {
     .map((entry) => path.join(entry.parentPath, entry.name));
 }
 
-test('connect cloud --vendor adc without the plugin books nothing and names the install command', async () => {
+test('connect cloud --vendor adc without the plugin books nothing and names the tarball install', async () => {
   const env = adcEnv('missing');
   const cloud = stubCloudApi();
 
@@ -98,7 +98,7 @@ test('connect cloud --vendor adc without the plugin books nothing and names the 
     reason: 'cloud_adc_plugin_required',
     package: '@agent-device/adc',
   });
-  expect(error.hint).toMatch(/^Run agent-device plugins add @agent-device\/adc\S* and retry\.$/);
+  expect(error.hint).toMatch(/pnpm --filter @agent-device\/adc pack.*agent-device plugins add <tarball>, and retry\.$/);
   expect(cloud).not.toHaveBeenCalled();
   expect(readCloudConnection(locationOf(env))).toBeNull();
 });

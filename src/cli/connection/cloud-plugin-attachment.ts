@@ -4,11 +4,9 @@ import {
   HOSTED_ATTACHMENT_PLUGINS,
   type HostedAttachmentProvider,
 } from '@agent-device/contracts/provider-plugin-catalog';
-import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { readVersion } from '@agent-device/host-kit/version';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import { cloudConnectionDir, type ConnectionLocation } from './cloud-connection-record.ts';
@@ -31,8 +29,9 @@ const PLUGIN_REQUIREMENTS = {
   },
   adc: {
     reason: CLOUD_PLUGIN_REASONS.adcRequired.reason,
+    // @agent-device/adc is not on npm yet, so the hint names the tarball install from the docs.
     hint: () =>
-      `Run ${pluginInstallCommand(HOSTED_ATTACHMENT_PLUGINS.adc, readVersion())} and retry.`,
+      'Install the ADC plugin: in an agent-device 0.22 checkout run pnpm --filter @agent-device/adc pack, then agent-device plugins add <tarball>, and retry.',
   },
 } as const satisfies Record<HostedAttachmentProvider, { reason: string; hint: () => string }>;
 
