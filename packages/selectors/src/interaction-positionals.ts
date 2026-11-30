@@ -1,4 +1,5 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isRefToken } from '@agent-device/kernel/snapshot';
 
 export function stripAtPrefix(ref: string | undefined): string | undefined {
   return ref?.startsWith('@') ? ref.slice(1) : ref;
@@ -31,6 +32,7 @@ const BARE_SNAPSHOT_REF_PATTERN = /^e\d+$/;
 
 export function readInteractionTargetFromPositionals(
   positionals: string[],
+  { allowBareText = false }: { allowBareText?: boolean } = {},
 ): PositionalInteractionTarget {
   if (positionals[0]?.startsWith('@')) {
     const label = optionalTrimmedText(positionals.slice(1));
@@ -52,7 +54,26 @@ export function readInteractionTargetFromPositionals(
     }
     return { selector: selectorArgs.selectorExpression };
   }
+  const value = positionals[0]?.trim();
+  if (allowBareText && positionals.length === 1 && value && isBareTextTarget(value)) {
+    return { selector: `text=${quoteSelectorValue(value)}` };
+  }
   return readPointTarget(positionals);
+}
+
+function isBareTextTarget(value: string): boolean {
+  // A selector the parser rejected or a ref-shaped member is a mistyped target, never text.
+  if (value.includes('=') || value.includes('||') || detectUnknownSelectorKeyToken(value)) {
+    return false;
+  }
+  if (value.split(',').some(isRefShapedMember)) return false;
+  const parts = value.split(/\s+/);
+  return parts.length !== 2 || !parts.every((part) => Number.isFinite(Number(part)));
+}
+
+function isRefShapedMember(member: string): boolean {
+  const trimmed = member.trim();
+  return trimmed.startsWith('@') || isRefToken(trimmed);
 }
 
 /**
