@@ -2,13 +2,9 @@ import { expect, test } from 'vitest';
 import { readLimrunControlJson } from './limrun-http-response.ts';
 
 test('stops an oversized Limrun control response before accepting its body', async () => {
-  const response = new Response(
-    new ReadableStream({
-      start(controller) {
-        controller.enqueue(new Uint8Array(32 * 1024 * 1024 + 1));
-      },
-    }),
-  );
+  const response = new Response('{}', {
+    headers: { 'content-length': String(32 * 1024 * 1024 + 1) },
+  });
 
   await expect(readLimrunControlJson(response)).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
