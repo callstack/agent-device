@@ -27,27 +27,7 @@ export function parseCloudAttachment(
   const entry = asCloudRecord(value);
   const kind = transport ?? entry?.kind;
   if (kind === 'agent-device-daemon') return parseDaemonAttachment(entry);
-  if (kind === 'adc' && entry?.kind === 'adc') {
-    const { apiUrl, platform, target, token, adbWebSocketUrl } = entry;
-    if (platform !== 'android' || (target !== 'tv' && target !== 'mobile')) return;
-    if (apiUrl !== 'https://api.agentdevicecloud.xyz' || typeof adbWebSocketUrl !== 'string')
-      return;
-    const url = URL.parse(adbWebSocketUrl);
-    if (
-      !url ||
-      url.origin !== 'wss://api.agentdevicecloud.xyz' ||
-      url.href !== url.origin + url.pathname
-    )
-      return;
-    if (
-      !/^\/v2\/leases\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/adb$/i.test(
-        url.pathname,
-      )
-    )
-      return;
-    if (typeof token !== 'string' || !/^adc_lease\.adb\.[\w-]+$/.test(token)) return;
-    return { kind, platform, target, apiUrl, token, adbWebSocketUrl };
-  }
+  if (kind === 'adc') return parseAdcAttachment(entry);
   if (kind !== 'limrun' || !entry) return;
   const { apiUrl, platform, adbWebSocketUrl } = entry;
   const token = readScopedToken(entry, true);
@@ -59,6 +39,25 @@ export function parseCloudAttachment(
     matchesAdbAudience(apiUrl, adbWebSocketUrl)
   )
     return { kind, apiUrl, token, platform, adbWebSocketUrl };
+}
+
+const adcLeaseSocket =
+  /^wss:\/\/api\.agentdevicecloud\.xyz\/v2\/leases\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/adb$/;
+
+function parseAdcAttachment(
+  entry: Record<string, unknown> | undefined,
+): Extract<CloudAttachment, { kind: 'adc' }> | undefined {
+  if (entry?.kind !== 'adc') return;
+  const { apiUrl, adbWebSocketUrl, platform, target, token } = entry;
+  if (platform !== 'android' || (target !== 'mobile' && target !== 'tv')) return;
+  if (
+    apiUrl !== 'https://api.agentdevicecloud.xyz' ||
+    typeof adbWebSocketUrl !== 'string' ||
+    !adcLeaseSocket.test(adbWebSocketUrl)
+  )
+    return;
+  if (typeof token !== 'string' || !/^adc_lease\.adb\.[\w-]+$/.test(token)) return;
+  return { kind: 'adc', apiUrl, adbWebSocketUrl, platform, target, token };
 }
 
 function matchesAdbAudience(apiUrl: string, adbWebSocketUrl: string): boolean {
