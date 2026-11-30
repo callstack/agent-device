@@ -366,7 +366,7 @@ async function waitOutRateLimit(
     throw new AppError(
       'COMMAND_FAILED',
       `The cloud service is rate limiting session starts. Try again in ${delayMs / 1_000n} s.`,
-      { status: 429, reason: CLOUD_SESSION_API_REASONS.rateLimited.reason },
+      { status: 429, reason: CLOUD_SESSION_API_REASONS.rateLimited.reason, stage: 'allocation' },
     );
   }
   if (announce) writeConnectProgress('waiting on rate limit', budget);

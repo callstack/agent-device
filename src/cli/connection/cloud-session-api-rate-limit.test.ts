@@ -96,7 +96,7 @@ test('reports one progress line for consecutive rate limits', async () => {
 const refusal = (tryAgain: string) => ({
   code: 'COMMAND_FAILED',
   message: `The cloud service is rate limiting session starts. Try again in ${tryAgain} s.`,
-  details: { status: 429, reason: 'rate_limited' },
+  details: { status: 429, reason: 'rate_limited', stage: 'allocation' },
 });
 
 test.each([
