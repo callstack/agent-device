@@ -60,3 +60,22 @@ test('a /rpc COMMAND_FAILED without the expiry reason stays a 500', async (t) =>
     await closeLoopbackServer(server);
   }
 });
+
+test('upload capacity failures answer 503 with a typed reason', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const { port, server } = await startRpcServer(TOKEN, async () => ({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      message: 'Too many active resumable uploads',
+      details: { reason: 'UPLOAD_CAPACITY_EXCEEDED', retriable: true },
+    },
+  }));
+  try {
+    const answer = await postRpcCommand(port, TOKEN, 'req-upload-capacity');
+    assert.equal(answer.status, 503);
+    assert.equal(answer.body.error?.data?.details?.reason, 'UPLOAD_CAPACITY_EXCEEDED');
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});

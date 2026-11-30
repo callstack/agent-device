@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import {
   buildDaemonHealthPayload,
@@ -281,13 +282,18 @@ async function authenticateCaller(
       ? { uploadHeaders: buildDaemonHttpAuthHeaders(options.clientToken) }
       : null;
   }
-  const result = await options.authenticate(
-    forwardedRequest(request, request.url, {
-      method: request.method,
-      headers: request.headers,
-      signal: request.signal,
-      ...(rpcBody !== undefined ? { body: rpcBody } : {}),
-    }),
+  const result = await awaitWithSignal(
+    Promise.resolve(
+      options.authenticate(
+        forwardedRequest(request, request.url, {
+          method: request.method,
+          headers: request.headers,
+          signal: request.signal,
+          ...(rpcBody !== undefined ? { body: rpcBody } : {}),
+        }),
+      ),
+    ),
+    request.signal,
   );
   if (!result) return null;
   const tenantId = normalizeTenantId(
@@ -949,13 +955,14 @@ function rpcRefusalResponse(code: number, message: string): Response {
 function rpcErrorResponse(rpcId: unknown, error: unknown): Response {
   const normalized = normalizeError(error);
   const invalidArgs = normalized.code === 'INVALID_ARGS';
+  const capacityExceeded = normalized.details?.reason === 'PROXY_RPC_BODY_CAPACITY_EXCEEDED';
   return Response.json(
     {
       jsonrpc: '2.0',
       id: rpcId,
       error: { code: invalidArgs ? -32602 : -32000, message: normalized.message, data: normalized },
     },
-    { status: invalidArgs ? 400 : 500 },
+    { status: invalidArgs ? 400 : capacityExceeded ? 503 : 500 },
   );
 }
 

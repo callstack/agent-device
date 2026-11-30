@@ -69,6 +69,42 @@ function rpcRequest(body: unknown, init: RequestInit = {}): Request {
   });
 }
 
+test('a disconnected RPC stops waiting for authentication and releases its body slot', async () => {
+  let authenticating = 0;
+  const proxy = createDaemonProxy({
+    upstreamBaseUrl: 'http://daemon.internal:4310',
+    upstreamToken: 'daemon-secret',
+    upstreamFetch: async () => Response.json({ ok: true }),
+    authenticate: () => {
+      authenticating += 1;
+      return authenticating <= 32 ? new Promise<never>(() => {}) : { tenantId: 'tenant-a' };
+    },
+  });
+  const controllers = Array.from({ length: 32 }, () => new AbortController());
+  const pending = controllers.map((controller) =>
+    proxy.handle(
+      rpcRequest(
+        { jsonrpc: '2.0', id: 1, method: 'agent-device.command' },
+        { signal: controller.signal },
+      ),
+    ),
+  );
+  await vi.waitFor(() => expect(authenticating).toBe(32));
+  const full = await proxy.handle(
+    rpcRequest({ jsonrpc: '2.0', id: 33, method: 'agent-device.command' }),
+  );
+  expect(full.status).toBe(503);
+
+  controllers[0]!.abort();
+  await pending[0];
+  const admitted = await proxy.handle(
+    rpcRequest({ jsonrpc: '2.0', id: 34, method: 'agent-device.command' }),
+  );
+  expect(admitted.status).toBe(200);
+  for (const controller of controllers.slice(1)) controller.abort();
+  await Promise.all(pending);
+});
+
 test.each([
   {
     route: 'rpc',

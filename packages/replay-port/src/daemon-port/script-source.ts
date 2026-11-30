@@ -1,6 +1,7 @@
 import { AppError } from '@agent-device/kernel/errors';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 export const REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
+const REPLAY_SCRIPT_SOURCE_PATH_MAX_BYTES = 64 * 1024;
 
 /** Admit client-supplied replay sources before any engine reads or splits their text. */
 export function assertReplayScriptSourcesWithinLimit(
@@ -39,7 +40,16 @@ function validateReplaySource(source: unknown, size: { text: number; paths: numb
         totalBytes: size.text,
       });
     }
-    if (size.paths > 64 * 1024) invalidReplaySources();
+    if (size.paths > REPLAY_SCRIPT_SOURCE_PATH_MAX_BYTES) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'Replay script source paths exceed the request byte limit.',
+        {
+          limitBytes: REPLAY_SCRIPT_SOURCE_PATH_MAX_BYTES,
+          totalBytes: size.paths,
+        },
+      );
+    }
   }
 }
 
