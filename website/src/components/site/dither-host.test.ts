@@ -1,5 +1,4 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { host } from './dither-host';
 import { animate } from './dither';
 
 vi.mock('./dither', () => ({
@@ -11,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('a canvas mounted after a worker load error draws on the page', async () => {
+function setup() {
   const worker = new EventTarget();
   vi.stubGlobal(
     'Worker',
@@ -31,6 +30,13 @@ test('a canvas mounted after a worker load error draws on the page', async () =>
   vi.spyOn(console, 'error').mockImplementation(() => {});
 
   const canvas = () => ({ dataset: {}, transferControlToOffscreen: vi.fn(() => ({})) });
+  return { canvas, worker };
+}
+
+test('a canvas mounted after a worker load error draws on the page', async () => {
+  vi.resetModules();
+  const { host } = await import('./dither-host');
+  const { canvas, worker } = setup();
   const first = canvas();
   await host(first as unknown as HTMLCanvasElement);
   expect(first.transferControlToOffscreen).toHaveBeenCalledOnce();
@@ -40,4 +46,17 @@ test('a canvas mounted after a worker load error draws on the page', async () =>
   await host(later as unknown as HTMLCanvasElement);
   expect(later.transferControlToOffscreen).not.toHaveBeenCalled();
   expect(animate).toHaveBeenCalledWith(later, expect.anything());
+});
+
+test('a canvas mounted after a running worker reports an error still uses the worker', async () => {
+  vi.resetModules();
+  const { host } = await import('./dither-host');
+  const { canvas, worker } = setup();
+  await host(canvas() as unknown as HTMLCanvasElement);
+  worker.dispatchEvent(new MessageEvent('message', { data: 'ready' }));
+  worker.dispatchEvent(new Event('error'));
+
+  const later = canvas();
+  await host(later as unknown as HTMLCanvasElement);
+  expect(later.transferControlToOffscreen).toHaveBeenCalledOnce();
 });

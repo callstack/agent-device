@@ -16,10 +16,23 @@ function startWorker(): Worker | undefined {
     return undefined;
   }
   // Transferred canvases belong to the worker. Later canvases can still draw on the page.
-  worker.addEventListener('error', (event) => {
-    worker = null;
-    console.error('dither: the worker failed.', event.message);
-  });
+  const startup = new AbortController();
+  worker.addEventListener(
+    'message',
+    (event) => {
+      if (event.data === 'ready') startup.abort();
+    },
+    { signal: startup.signal },
+  );
+  worker.addEventListener(
+    'error',
+    (event) => {
+      startup.abort();
+      worker = null;
+      console.error('dither: the worker failed.', event.message);
+    },
+    { signal: startup.signal },
+  );
   return worker;
 }
 
