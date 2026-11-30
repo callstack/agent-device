@@ -31,7 +31,7 @@ import {
   hostPathInstallSourceRefusedResponse,
 } from './install-source-admission.ts';
 import type { createRpcBodyBudget } from './rpc-body-budget.ts';
-import { beginRpcPreauth } from './rpc-preauth-deadline.ts';
+import type { beginRpcPreauth } from './rpc-preauth-deadline.ts';
 
 /**
  * Carries one request to the upstream daemon and resolves with its response. Without `upstreamFetch`
@@ -210,6 +210,7 @@ async function handleProxyRequest(
   let preauth!: ReturnType<typeof beginRpcPreauth>;
   let ingress: { body: string; release: () => void };
   try {
+    const { beginRpcPreauth } = await import('./rpc-preauth-deadline.ts');
     preauth = beginRpcPreauth(request);
     ingress = await (
       await options.getRpcBodyBudget()
