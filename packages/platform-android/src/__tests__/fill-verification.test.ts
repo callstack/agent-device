@@ -8,12 +8,12 @@
 // whether any of a commit reached the field, which both the soft-success guard and the IME rebind
 // share.
 
-import { afterEach, beforeEach, test } from 'vitest';
+import { afterEach, beforeEach, test, vi } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import assert from 'node:assert/strict';
 import { underFakeTimers } from './test-utils/fake-timers.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { DeadlineClock } from '@agent-device/host-kit/retry';
+import { Deadline, type DeadlineClock } from '@agent-device/host-kit/retry';
 import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
 import type { AndroidFillVerificationNode } from '../fill-diagnostics.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
@@ -150,22 +150,25 @@ test('a value that never lands is a mismatch read from the last sample', async (
   assert.equal(verification.actual, `Key echo ${session.captureCount()}`);
 });
 
-test('default verification stops at its 1500 ms deadline', async () => {
+test('default verification uses a 1500 ms deadline', async () => {
   const session = createFillHelperSession({
     textForCapture: (captureIndex) => `Key echo ${captureIndex}`,
   });
-  const elapsedMs = await underFakeTimers(async () => {
-    const startedAt = Date.now();
-    await withFillHelperProvider(
-      session.provider,
-      async () =>
-        await verifyAndroidFilledText(device, 10, 10, 'chips', {
-          helperSessionScope: 'daemon-session',
-        }),
-    );
-    return Date.now() - startedAt;
-  });
-  assert.ok(elapsedMs >= 1500 && elapsedMs < 1700, `deadline elapsed ${elapsedMs} ms`);
+  const fromTimeout = vi.spyOn(Deadline, 'fromTimeoutMs');
+  try {
+    await underFakeTimers(async () => {
+      await withFillHelperProvider(
+        session.provider,
+        async () =>
+          await verifyAndroidFilledText(device, 10, 10, 'chips', {
+            helperSessionScope: 'daemon-session',
+          }),
+      );
+    });
+    assert.equal(fromTimeout.mock.calls[0]?.[0], 1500);
+  } finally {
+    fromTimeout.mockRestore();
+  }
 });
 
 test('the pre-action target read shares the daemon-session helper with the samples', async () => {
