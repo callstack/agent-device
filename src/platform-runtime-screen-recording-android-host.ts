@@ -182,6 +182,43 @@ export async function createAndroidScreenRecordingTransport(
     },
     removeManifest: async (manifestPath, signal) =>
       (await shell(['rm', '-f', manifestPath], signal)).exitCode === 0,
+    observeBootTimeMs: async (signal) => {
+      const { androidBootObservation } = await import('@agent-device/platform-android/device-boot');
+      try {
+        // Storage reads as absent until the boot completed, until a file-based-encryption device's
+        // user unlocked credential storage, and until emulated storage is mounted. One shell runs on
+        // one boot, so its readiness, boot id and uptime all describe the same boot.
+        const probeStartedAtMs = Date.now();
+        const read = await shell(
+          [
+            shellFragment(
+              'getprop sys.boot_completed; getprop ro.crypto.type; getprop sys.user.0.ce_available; ' +
+                'cat /proc/sys/kernel/random/boot_id; cat /proc/uptime; ' +
+                "grep -c ' /storage/emulated ' /proc/mounts",
+            ),
+          ],
+          signal,
+        );
+        const [completed, encryption, unlocked, bootId = '', uptime = '', mounts = ''] = read.stdout
+          .split('\n')
+          .map((line) => line.trim());
+        if (
+          read.exitCode !== 0 ||
+          completed !== '1' ||
+          (encryption === 'file' && unlocked !== 'true') ||
+          !/^[\da-f-]{8,}$/i.test(bootId) ||
+          !(Number(mounts) > 0)
+        )
+          return { observed: false, reason: 'unobserved' } as const;
+        const boot = androidBootObservation(probeStartedAtMs, { exitCode: 0, stdout: uptime });
+        return boot.observed
+          ? { ...boot, bootId }
+          : ({ observed: false, reason: 'unobserved' } as const);
+      } catch {
+        // A read that timed out or lost the device names no boot, which proves nothing.
+        return { observed: false, reason: 'unobserved' } as const;
+      }
+    },
   });
 }
 

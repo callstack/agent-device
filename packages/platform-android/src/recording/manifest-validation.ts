@@ -58,7 +58,10 @@ function descriptorRecordingIsValid(value: Record<string, unknown>): boolean {
 }
 
 function descriptorOptionsAreValid(value: Record<string, unknown>): boolean {
-  return isTransportMode(value.transportMode);
+  return (
+    isTransportMode(value.transportMode) &&
+    (value.recorderLiveAtMs === undefined || Number.isFinite(value.recorderLiveAtMs))
+  );
 }
 
 function manifestIdentityIsValid(candidate: Partial<NativeManifest>): boolean {

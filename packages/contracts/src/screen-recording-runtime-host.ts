@@ -217,7 +217,18 @@ export type AndroidScreenRecordingTransport = Readonly<{
     signal?: AbortSignal,
   ): Promise<void>;
   removeManifest(manifestPath: string, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * When the current boot began, a host-clock bound never later than the real instant, and the
+   * kernel's id for that boot, read together in one shell of that boot; `unobserved` until the boot
+   * completed and its storage is readable. Recovery reads a boot that began after a recorder was seen
+   * running as proof that recorder is gone (ADR 0040).
+   */
+  observeBootTimeMs(signal?: AbortSignal): Promise<AndroidBootObservation>;
 }>;
+
+export type AndroidBootObservation =
+  | Readonly<{ observed: true; bootedAtMs: number; bootId: string }>
+  | Readonly<{ observed: false; reason: 'unobserved' }>;
 
 export type AndroidScreenRecordingHost = Readonly<{
   resolve(device: DeviceInfo): Promise<AndroidScreenRecordingTransport>;
