@@ -7,7 +7,7 @@ import { parse } from 'yaml';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 const repo = path.resolve(import.meta.dirname, '../..');
-const workflows = ['release-ios-runner.yml', 'release-android-snapshot-helper.yml'];
+const metadataWorkflows = ['release-ios-runner.yml'];
 const test = vitestTest.skipIf(process.platform === 'win32');
 
 type Step = {
@@ -184,7 +184,7 @@ function metadataStep(workflow: string): Step {
   return step;
 }
 
-for (const workflow of workflows) {
+for (const workflow of metadataWorkflows) {
   for (const [label, makeTag, valid] of [
     ['stable', () => 'v1.2.3', true],
     ['development', () => 'v1.2.3-dev', true],
@@ -252,6 +252,22 @@ for (const workflow of workflows) {
     });
   }
 }
+
+test('Android helper release refuses before source checkout or metadata execution', () => {
+  const steps = workflowSteps('release-android-snapshot-helper.yml');
+  assert.deepEqual(
+    steps.map((step) => step.name),
+    ['Refuse source checkout with the production signing key'],
+  );
+  const f = fixture();
+  const result = spawnSync('/bin/bash', ['-e', '-c', steps[0]!.run!], {
+    cwd: f.root,
+    env: f.env,
+    encoding: 'utf8',
+  });
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.existsSync(f.env.FIXTURE_BUILD_MARKER), false);
+});
 
 test('package scripts reject invalid input before build or output', () => {
   const f = fixture();

@@ -44,7 +44,6 @@ const device: DeviceInfo = {
   booted: true,
 };
 
-const HELPER_PACKAGE = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName;
 // The component as `am` names it in its refusal: fully qualified, not the `/.Class` short form.
 const HELPER_RUNNER = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.instrumentationRunner;
 
