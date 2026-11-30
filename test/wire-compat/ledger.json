@@ -160,7 +160,7 @@
     "packages/remote/src/daemon-artifacts.ts#downloadRemoteArtifact": "sha256:3f3b6c01601c54ab2c76c8cb0946de623da4d24ba32254c75ae8a3993f66adcf",
     "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon": "sha256:0f6a714c5f60ce4e8548d811b516d8b6241eca9f7e5414733732da395b8a00e7",
     "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:6d9aba219e6fafbdbcef76d30ed99fbb4f61dcc525242a0a76c3dc1bdacd24e2",
-    "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:847b619e378503cfa8a42884534e2947b9f4d2503cf0bdfbd3db101c274c069e",
+    "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:0495174ab15a8c5a7c159eb957d3fc463a856b151c47a77cf0d567eb9843ee21",
     "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath": "sha256:e8b1cb5243194e1d4fc7e376979ca5aae3aaf55cfdd33102e1410b2033fb3a4f",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDaemonErrorPayload": "sha256:8fbcbcdf4bae7b66a08e465a72593794f36364759f18f1a814cd39dfdb76f309",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDiagnosticsEndpoint": "sha256:c1d5fe2fe90c425502cf8b7c87d6606374d6af65b4e9faf942a416f683930bdc",
@@ -539,8 +539,8 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath",
-      "digest": "sha256:847b619e378503cfa8a42884534e2947b9f4d2503cf0bdfbd3db101c274c069e",
-      "rationale": "Client-side trace and perf completion no longer trusts an artifact.localPath echoed by the daemon. Without a caller path, the client chooses a new random-suffixed destination under its fallback directory. Daemons send the same artifact fields with the same framing, and older peers can ignore this client's destination choice."
+      "digest": "sha256:0495174ab15a8c5a7c159eb957d3fc463a856b151c47a77cf0d567eb9843ee21",
+      "rationale": "Client-side materialization now chooses a unique filename for every unnamed remote artifact, including recordings, and still honors an explicit caller path. It ignores daemon-provided localPath as a destination and uses the daemon filename only as a sanitized stem. The daemon sends the same fields and framing, and an older peer can ignore this client's local destination choice."
     },
     {
       "declaration": "packages/daemon/src/server/http/http-server.ts#MAX_HTTP_RPC_BODY_BYTES",

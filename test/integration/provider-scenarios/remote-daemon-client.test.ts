@@ -549,11 +549,12 @@ async function assertRecordingArtifactRoundTrip(
   assert.equal(fs.existsSync(paths.recordingPath), false);
 
   // #4518: a remote stop never writes to the daemon's localPath echo. It lands in the client cwd
-  // under the daemon's file name and reports that fallback.
+  // under a unique client filename and reports that fallback.
   const stop = await client.recording.record({ action: 'stop' });
   assert.equal(stop.recording, 'stopped');
-  const landed = path.join(paths.cwd, 'remote-recording.mp4');
-  assert.equal(stop.outPath, landed);
+  const landed = stop.outPath;
+  assert.equal(path.dirname(landed), paths.cwd);
+  assert.match(path.basename(landed), /^remote-recording-[0-9a-f-]{36}\.mp4$/);
   assert.deepEqual(fs.readFileSync(landed), RECORDING_BYTES);
   assert.equal(fs.existsSync(paths.recordingPath), false);
   assert.deepEqual(
