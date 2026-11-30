@@ -30,3 +30,14 @@ test('extracts only patterns that are exact literals', () => {
   expect(literalFromMaestroRegex(String.raw`item \d{2}`)).toBeUndefined();
   expect(literalFromMaestroRegex('item [ready')).toBe('item [ready');
 });
+
+test('long device labels do not invalidate a bounded selector', () => {
+  expect(matchesMaestroRegex('a'.repeat(8193), 'item')).toBe(false);
+  expect(matchesMaestroRegex('item', 'item')).toBe(true);
+});
+
+test('escaped brackets and braces match literal node text', () => {
+  expect(matchesMaestroRegex('a(b', String.raw`a\(b`)).toBe(true);
+  expect(matchesMaestroRegex('price {2}', String.raw`price \{2\}`)).toBe(true);
+  expect(() => matchesMaestroRegex('price 22', String.raw`price {2}`)).toThrow();
+});

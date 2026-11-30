@@ -12,10 +12,9 @@ const UNSUPPORTED_PATTERN_SYNTAX = new Set(['(', ')', '{', '}', '|', '[', ']']);
 const VARIABLE_QUANTIFIERS = new Set(['*', '+', '?']);
 
 export function matchesMaestroRegex(value: string, pattern: string): boolean {
-  if (pattern.length > MAX_PATTERN_LENGTH || value.length > MAX_VALUE_LENGTH) {
-    unsafeMaestroRegex();
-  }
+  if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
   assertBoundedMaestroPattern(pattern);
+  if (value.length > MAX_VALUE_LENGTH) return false;
   try {
     return new RegExp(`^(?:${pattern})$`, 'ims').test(value);
   } catch {
@@ -26,9 +25,19 @@ export function matchesMaestroRegex(value: string, pattern: string): boolean {
 // No groups, alternatives, classes, or counted repeats means one variable quantifier can only
 // repeat one atom. The matcher has linear work for this deliberately narrow subset.
 function assertBoundedMaestroPattern(pattern: string): void {
-  if ([...pattern].some((character) => UNSUPPORTED_PATTERN_SYNTAX.has(character)))
-    unsafeMaestroRegex();
-  if (/\\[1-9]/.test(pattern)) unsafeMaestroRegex();
+  let escaped = false;
+  for (const character of pattern) {
+    if (escaped) {
+      if (/[1-9]/.test(character)) unsafeMaestroRegex();
+      escaped = false;
+      continue;
+    }
+    if (character === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (UNSUPPORTED_PATTERN_SYNTAX.has(character)) unsafeMaestroRegex();
+  }
   if (countVariableQuantifiers(pattern) > 1) unsafeMaestroRegex();
 }
 
