@@ -16,11 +16,19 @@ export function writeConnectProgress(
   writeStderrBestEffort(`connect cloud: ${stage}${elapsed}\n`);
 }
 
+export type CloudConnectProgress = {
+  /** Drops the pending line and read while no allocation exists. */
+  pause(): void;
+  /** Restarts a paused poll. A running poll keeps its schedule. */
+  resume(): void;
+  stop(): void;
+};
+
 export function startCloudConnectProgress(
   budget: ConnectBudget,
   readProgress: (signal: AbortSignal) => Promise<CloudAllocationProgress | undefined>,
-): () => void {
-  const controller = new AbortController();
+): CloudConnectProgress {
+  let controller = new AbortController();
   let timer = schedule();
 
   function schedule() {
@@ -31,8 +39,9 @@ export function startCloudConnectProgress(
   }
 
   async function tick() {
-    const progress = await readProgress(controller.signal).catch(() => undefined);
-    if (controller.signal.aborted) return;
+    const { signal } = controller;
+    const progress = await readProgress(signal).catch(() => undefined);
+    if (signal.aborted) return;
     if (progress?.kind === 'settled') {
       controller.abort();
       return;
@@ -43,8 +52,18 @@ export function startCloudConnectProgress(
     timer = schedule();
   }
 
-  return () => {
+  function pause() {
     clearTimeout(timer);
     controller.abort();
+  }
+
+  return {
+    pause,
+    resume() {
+      if (!controller.signal.aborted) return;
+      controller = new AbortController();
+      timer = schedule();
+    },
+    stop: pause,
   };
 }
