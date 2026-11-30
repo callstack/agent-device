@@ -64,3 +64,17 @@ function assertConfirmedCleanup(outcome: CleanupOutcome, cause?: unknown): void 
     cause,
   );
 }
+
+/** Runs cleanup in order and retains failed steps for retry. */
+export async function settleAppLogCleanupSteps(steps: Set<() => Promise<void>>): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+      steps.delete(step);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  return failures;
+}

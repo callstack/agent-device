@@ -17,6 +17,7 @@ import {
   assertAppLogSessionArtifacts,
   createAppLogLiveHandle,
   createAppLogStartResult,
+  settleAppLogCleanupSteps,
 } from '@agent-device/capture-kit';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
 import { APPLE_XCTEST_LOGS_HINT, backendForAppleDevice } from './backend.ts';
@@ -296,7 +297,7 @@ function createAppleProcessHandle(
   ]);
   let cleanup: Promise<CleanupOutcome> | undefined;
   const forceCleanup = () =>
-    (cleanup ??= cleanupInOrder(cleanupSteps).then((failures): CleanupOutcome => {
+    (cleanup ??= settleAppLogCleanupSteps(cleanupSteps).then((failures): CleanupOutcome => {
       if (failures.length === 0) return { status: 'cleaned' };
       cleanup = undefined;
       state = 'failed';
@@ -327,17 +328,4 @@ function createAppleProcessHandle(
       };
     },
   });
-}
-
-async function cleanupInOrder(steps: Set<() => Promise<void>>): Promise<unknown[]> {
-  const failures: unknown[] = [];
-  for (const step of steps) {
-    try {
-      await step();
-      steps.delete(step);
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  return failures;
 }

@@ -66,7 +66,7 @@ export async function cleanupAndroidNativePerfSession(
   await removeAndroidPerfArtifact(adb, session.remotePath);
 }
 
-export async function removeAndroidPerfArtifact(
+async function removeAndroidPerfArtifact(
   adb: AndroidAdbExecutor,
   remotePath: string,
 ): Promise<void> {
