@@ -7,15 +7,15 @@ test('app resolution cache returns values until the expiry boundary', () => {
   const cache = createAppResolutionCache<string>({ ttlMs: 50, nowMs: () => nowMs });
   const scope = { platform: 'android', deviceId: 'device-a' } as const;
 
-  assert.equal(cache.set(scope, 'Maps', 'com.example.maps'), 'com.example.maps');
-  assert.equal(cache.get(scope, 'maps'), 'com.example.maps');
+  assert.equal(cache.lookup(scope, 'Maps').set('com.example.maps'), 'com.example.maps');
+  assert.equal(cache.lookup(scope, 'maps').get(), 'com.example.maps');
 
   nowMs = 1_049;
-  assert.equal(cache.get(scope, 'Maps'), 'com.example.maps');
+  assert.equal(cache.lookup(scope, 'Maps').get(), 'com.example.maps');
 
   nowMs = 1_050;
-  assert.equal(cache.get(scope, 'Maps'), undefined);
-  assert.equal(cache.get(scope, 'Maps'), undefined);
+  assert.equal(cache.lookup(scope, 'Maps').get(), undefined);
+  assert.equal(cache.lookup(scope, 'Maps').get(), undefined);
 });
 
 test('app resolution cache clear removes all variants for one device', () => {
@@ -25,31 +25,41 @@ test('app resolution cache clear removes all variants for one device', () => {
   const otherDevice = { platform: 'android', deviceId: 'device-b', variant: 'mobile' } as const;
   const otherPlatform = { platform: 'ios', deviceId: 'device-a', variant: 'simulator' } as const;
 
-  cache.set(mobile, 'Maps', 'com.example.mobile.maps');
-  cache.set(tv, 'Maps', 'com.example.tv.maps');
-  cache.set(otherDevice, 'Maps', 'com.example.other.maps');
-  cache.set(otherPlatform, 'Maps', 'com.example.ios.maps');
+  cache.lookup(mobile, 'Maps').set('com.example.mobile.maps');
+  cache.lookup(tv, 'Maps').set('com.example.tv.maps');
+  cache.lookup(otherDevice, 'Maps').set('com.example.other.maps');
+  cache.lookup(otherPlatform, 'Maps').set('com.example.ios.maps');
 
   cache.clear(mobile);
 
-  assert.equal(cache.get(mobile, 'Maps'), undefined);
-  assert.equal(cache.get(tv, 'Maps'), undefined);
-  assert.equal(cache.get(otherDevice, 'Maps'), 'com.example.other.maps');
-  assert.equal(cache.get(otherPlatform, 'Maps'), 'com.example.ios.maps');
+  assert.equal(cache.lookup(mobile, 'Maps').get(), undefined);
+  assert.equal(cache.lookup(tv, 'Maps').get(), undefined);
+  assert.equal(cache.lookup(otherDevice, 'Maps').get(), 'com.example.other.maps');
+  assert.equal(cache.lookup(otherPlatform, 'Maps').get(), 'com.example.ios.maps');
 });
 
 test('app resolution cache invalidates before and after an operation', async () => {
   const cache = createAppResolutionCache<string>({ nowMs: () => 0 });
   const scope = { platform: 'ios', deviceId: 'device-a', variant: 'simulator' } as const;
 
-  cache.set(scope, 'Maps', 'com.example.before');
+  cache.lookup(scope, 'Maps').set('com.example.before');
 
   const result = await cache.invalidateWhile(scope, async () => {
-    assert.equal(cache.get(scope, 'Maps'), undefined);
-    cache.set(scope, 'Maps', 'com.example.during');
+    assert.equal(cache.lookup(scope, 'Maps').get(), undefined);
+    cache.lookup(scope, 'Maps').set('com.example.during');
     return 'installed';
   });
 
   assert.equal(result, 'installed');
-  assert.equal(cache.get(scope, 'Maps'), undefined);
+  assert.equal(cache.lookup(scope, 'Maps').get(), undefined);
+});
+
+test('a lookup that finishes after deployment cannot overwrite a fresh resolution', async () => {
+  const cache = createAppResolutionCache<string>();
+  const scope = { platform: 'ios', deviceId: 'device-a' } as const;
+  const stale = await cache.invalidateWhile(scope, async () => cache.lookup(scope, 'Maps'));
+
+  cache.lookup(scope, 'Maps').set('com.example.new');
+  assert.equal(stale.set('com.example.old'), 'com.example.old');
+  assert.equal(cache.lookup(scope, 'maps').get(), 'com.example.new');
 });

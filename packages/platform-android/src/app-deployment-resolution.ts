@@ -60,9 +60,8 @@ export async function resolveAndroidApp(
   if (alias) return alias;
 
   const cacheScope = androidAppResolutionScope(device);
-  const cached = options.installedOnly
-    ? undefined
-    : androidAppResolutionCache.get(cacheScope, trimmed);
+  const lookup = androidAppResolutionCache.lookup(cacheScope, trimmed);
+  const cached = options.installedOnly ? undefined : lookup.get();
   if (cached) return cached;
 
   const userArgs = options.userId === undefined ? [] : ['--user', String(options.userId)];
@@ -73,9 +72,7 @@ export async function resolveAndroidApp(
     .filter(Boolean);
   // The cache is device-wide, so only a device-default listing may answer a later lookup.
   const remember = (resolution: AndroidAppResolution): AndroidAppResolution =>
-    options.userId === undefined
-      ? androidAppResolutionCache.set(cacheScope, trimmed, resolution)
-      : resolution;
+    options.userId === undefined ? lookup.set(resolution) : resolution;
   if (packageShaped) {
     if (!packages.includes(trimmed)) throw androidAppNotInstalledError(app);
     return remember({ type: 'package', value: trimmed });

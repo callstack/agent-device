@@ -12,8 +12,10 @@ type AppResolutionCacheEntry<T> = {
 };
 
 type AppResolutionCache<T> = {
-  get(scope: AppResolutionCacheScope, target: string): T | undefined;
-  set(scope: AppResolutionCacheScope, target: string, value: T): T;
+  lookup(scope: AppResolutionCacheScope, target: string): {
+    get(): T | undefined;
+    set(value: T): T;
+  };
   clear(scope: AppResolutionCacheScope): void;
   invalidateWhile<Result>(
     scope: AppResolutionCacheScope,
@@ -26,33 +28,36 @@ export function createAppResolutionCache<T>(
 ): AppResolutionCache<T> {
   const ttlMs = options.ttlMs ?? APP_RESOLUTION_CACHE_TTL_MS;
   const nowMs = options.nowMs ?? Date.now;
-  const entries = new Map<string, AppResolutionCacheEntry<T>>();
+  const devices = new Map<string, Map<string, AppResolutionCacheEntry<T>>>();
   const clearScope = (scope: AppResolutionCacheScope): void => {
-    const prefix = buildAppResolutionCacheScopePrefix(scope);
-    for (const key of entries.keys()) {
-      if (key.startsWith(prefix)) {
-        entries.delete(key);
-      }
-    }
+    devices.delete(buildDeviceKey(scope));
   };
 
   return {
-    get(scope, target) {
-      const key = buildAppResolutionCacheKey(scope, target);
-      const entry = entries.get(key);
-      if (!entry) return undefined;
-      if (entry.expiresAtMs <= nowMs()) {
-        entries.delete(key);
-        return undefined;
+    lookup(scope, target) {
+      const deviceKey = buildDeviceKey(scope);
+      const key = [scope.variant ?? '', target.trim().toLowerCase()].join('\0');
+      let entries = devices.get(deviceKey);
+      if (!entries) {
+        entries = new Map();
+        devices.set(deviceKey, entries);
       }
-      return entry.value;
-    },
-    set(scope, target, value) {
-      entries.set(buildAppResolutionCacheKey(scope, target), {
-        value,
-        expiresAtMs: nowMs() + ttlMs,
-      });
-      return value;
+      const deviceEntries = entries;
+      return {
+        get() {
+          const entry = deviceEntries.get(key);
+          if (!entry) return undefined;
+          if (entry.expiresAtMs <= nowMs()) {
+            deviceEntries.delete(key);
+            return undefined;
+          }
+          return entry.value;
+        },
+        set(value) {
+          deviceEntries.set(key, { value, expiresAtMs: nowMs() + ttlMs });
+          return value;
+        },
+      };
     },
     clear(scope) {
       clearScope(scope);
@@ -69,12 +74,6 @@ export function createAppResolutionCache<T>(
   };
 }
 
-function buildAppResolutionCacheKey(scope: AppResolutionCacheScope, target: string): string {
-  return [scope.platform, scope.deviceId, scope.variant ?? '', target.trim().toLowerCase()].join(
-    '\0',
-  );
-}
-
-function buildAppResolutionCacheScopePrefix(scope: AppResolutionCacheScope): string {
-  return [scope.platform, scope.deviceId, ''].join('\0');
+function buildDeviceKey(scope: AppResolutionCacheScope): string {
+  return [scope.platform, scope.deviceId].join('\0');
 }

@@ -45,7 +45,8 @@ export async function resolveMacOsApp(app: string): Promise<string> {
     return trimmed;
   }
 
-  const cached = macOsAppResolutionCache.get(MACOS_APP_RESOLUTION_CACHE_SCOPE, trimmed);
+  const lookup = macOsAppResolutionCache.lookup(MACOS_APP_RESOLUTION_CACHE_SCOPE, trimmed);
+  const cached = lookup.get();
   if (cached) return cached;
 
   // An installed app matches by name, or by a bundle id spelled in another case: LaunchServices
@@ -57,7 +58,7 @@ export async function resolveMacOsApp(app: string): Promise<string> {
   );
   const match = matches[0];
   if (match !== undefined && matches.length === 1) {
-    return macOsAppResolutionCache.set(MACOS_APP_RESOLUTION_CACHE_SCOPE, trimmed, match.bundleId);
+    return lookup.set(match.bundleId);
   }
   if (matches.length > 1) {
     throw new AppError('INVALID_ARGS', `Multiple apps matched "${app}"`, { matches });
