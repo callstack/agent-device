@@ -15,14 +15,15 @@ import type { RevylRuntimeRegistration } from './runtime.ts';
  */
 export async function setupRevylPlugin(
   host: ProviderPluginHost,
+  artifactOrigins?: readonly string[],
 ): Promise<RevylRuntimeRegistration> {
   const { requireRevylCredentials } = await import('./credentials.ts');
   const { createRevylRuntime } = await import('./runtime.ts');
-  const credentials = requireRevylCredentials(host.env, 'Revyl plugin setup');
+  const credentials = requireRevylCredentials(host.env, 'Revyl plugin setup', artifactOrigins);
   return createRevylRuntime({
     apiKey: credentials.apiKey,
     ...(credentials.apiUrl === undefined ? {} : { backendUrl: credentials.apiUrl }),
-    artifactOrigins: credentials.artifactOrigins ?? [],
+    artifactOrigins: credentials.artifactOrigins,
     clientVersion: host.clientVersion,
   });
 }

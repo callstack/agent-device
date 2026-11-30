@@ -15,7 +15,7 @@ export type RevylCredentials = Readonly<{
   /** Overrides the Revyl backend origin; unset uses the public backend. */
   apiUrl: string | undefined;
   /** Exact storage origins that may receive session build bytes. */
-  artifactOrigins?: readonly string[];
+  artifactOrigins: readonly string[];
 }>;
 
 /**
@@ -25,13 +25,15 @@ export type RevylCredentials = Readonly<{
 export function requireRevylCredentials(
   env: Readonly<Record<string, string | undefined>>,
   command: string,
+  artifactOrigins?: readonly string[],
 ): RevylCredentials {
   const apiKey = env[REVYL_API_KEY_VARIABLE]?.trim();
   if (apiKey) {
     return {
       apiKey,
       apiUrl: env[REVYL_API_URL_VARIABLE]?.trim() || undefined,
-      artifactOrigins: splitArtifactOrigins(env[REVYL_ARTIFACT_ORIGINS_VARIABLE]),
+      artifactOrigins:
+        artifactOrigins ?? splitArtifactOrigins(env[REVYL_ARTIFACT_ORIGINS_VARIABLE]),
     };
   }
   throw new AppError('INVALID_ARGS', `${command} requires a Revyl API key.`, {

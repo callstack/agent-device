@@ -56,6 +56,8 @@ build bytes. Obtain the current origins from your Revyl administrator or the egr
 deployment. Use origins such as `https://storage.example.com`, without a path, query, credentials, or
 the rest of a presigned URL. If the value is absent or Revyl returns another origin, `install` stops
 before it uploads the build. Restart the daemon after changing the value.
+Set this policy on the daemon host. A separate CLI shell needs the API key but does not need to
+repeat the daemon's storage-origin policy to allocate a session.
 
 `install-from-source` takes a build from a URL or a CI artifact instead. agent-device downloads it,
 reads the app's identifier from it, and installs it the same way:
@@ -146,8 +148,8 @@ report a refused command as a success:
 ## Run it in CI
 
 The plugin reads `REVYL_API_KEY`, `REVYL_ARTIFACT_ORIGINS`, and the optional `REVYL_API_URL`.
-`REVYL_ARTIFACT_ORIGINS` is policy, not a secret. Name the session once for the job, so that every
-step reaches the same connection:
+`REVYL_ARTIFACT_ORIGINS` is daemon policy, not a credential. Name the session once for the job, so
+that every step reaches the same connection:
 
 ```yaml
 env:

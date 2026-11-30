@@ -28,11 +28,14 @@ export type RevylConnection = ReturnType<typeof createRevylConnection>;
  * before a device is rented. The verify call authenticates without starting anything, so a mistyped
  * key costs one request rather than a session.
  */
-export function createRevylConnection(host: ProviderPluginHost) {
+export function createRevylConnection(
+  host: ProviderPluginHost,
+  artifactOrigins?: readonly string[],
+) {
   return {
     resolve: ({ flags }: { flags: CliFlags; cwd: string }) => {
       rejectRefusedProviderProfileFields(flags, REVYL_PROFILE_FIELDS);
-      requireRevylCredentials(host.env, `connect ${REVYL_PROVIDER}`);
+      requireRevylCredentials(host.env, `connect ${REVYL_PROVIDER}`, artifactOrigins);
       const platform = requireConnectPlatform(flags);
       const app = optionalAppUrl(flags.providerApp, host);
       // Stored through the same canonicalizer allocation reads with, so the profile and the
@@ -58,7 +61,7 @@ export function createRevylConnection(host: ProviderPluginHost) {
       const osVersion = revylTextFlag(flags.providerOsVersion);
       const appUrl = revylTextFlag(flags.providerApp);
       return await verifyRevylProfile(
-        requireRevylCredentials(host.env, `connect ${REVYL_PROVIDER}`),
+        requireRevylCredentials(host.env, `connect ${REVYL_PROVIDER}`, artifactOrigins),
         host.clientVersion,
         requireResolvedProfilePlatform(flags.platform, REVYL_SERVICE),
         {
@@ -87,7 +90,7 @@ export async function verifyRevylProfile(
   const client = createRevylClient({
     apiKey: credentials.apiKey,
     ...(credentials.apiUrl === undefined ? {} : { backendUrl: credentials.apiUrl }),
-    artifactOrigins: credentials.artifactOrigins ?? [],
+    artifactOrigins: credentials.artifactOrigins,
     clientVersion,
   });
   await client.verifyCredentials();

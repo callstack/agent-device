@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'vitest';
 import type { ProviderPluginHost } from 'agent-device/plugins';
 import type { CliFlags } from '@agent-device/contracts/command';
@@ -44,30 +45,67 @@ async function verifyWith(
   return await connection.verify({ flags: PROFILE_FLAGS, host: host(env) } as never);
 }
 
-test('the plugin declares only the variables it still reads from the environment', () => {
-  assert.deepEqual(revyl().credentials?.variables, [
+test('the credential declaration excludes daemon-owned storage policy', () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  ) as {
+    agentDevicePlugin: { credentialVariables: string[] };
+  };
+  assert.deepEqual(manifest.agentDevicePlugin.credentialVariables, [
     'REVYL_API_KEY',
     'REVYL_API_URL',
-    'REVYL_ARTIFACT_ORIGINS',
   ]);
+  assert.deepEqual(revyl().credentials?.variables, ['REVYL_API_KEY', 'REVYL_API_URL']);
   // A variable an option carries is no longer one the daemon compares against the shell, so a
   // host-provided key is not reported as a rotated credential.
-  assert.deepEqual(revyl({ apiKey: 'k' }).credentials?.variables, [
-    'REVYL_API_URL',
-    'REVYL_ARTIFACT_ORIGINS',
-  ]);
+  assert.deepEqual(revyl({ apiKey: 'k' }).credentials?.variables, ['REVYL_API_URL']);
   assert.deepEqual(revyl({ apiUrl: 'https://backend.test' }).credentials?.variables, [
     'REVYL_API_KEY',
-    'REVYL_ARTIFACT_ORIGINS',
   ]);
-  assert.deepEqual(revyl({ apiKey: 'k', apiUrl: 'https://backend.test' }).credentials?.variables, [
-    'REVYL_ARTIFACT_ORIGINS',
-  ]);
+  assert.deepEqual(
+    revyl({ apiKey: 'k', apiUrl: 'https://backend.test' }).credentials?.variables,
+    [],
+  );
   assert.deepEqual(
     revyl({ apiKey: 'k', apiUrl: 'https://backend.test', artifactOrigins: [] }).credentials
       ?.variables,
     [],
   );
+});
+
+test('one artifactOrigins option entry cannot admit two storage origins', async () => {
+  const fixture = await backend();
+  const option = {
+    apiKey: 'option-key',
+    apiUrl: fixture.backendUrl,
+    artifactOrigins: ['https://storage.example,https://other.example'],
+  };
+  await assert.rejects(
+    async () => await verifyWith(option, {}),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'invalid_provider_url',
+  );
+  await assert.rejects(
+    async () => await revyl(option).setup(host({})),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'invalid_provider_url',
+  );
+  assert.deepEqual(fixture.paths(), []);
+  const valid = await revyl({
+    ...option,
+    artifactOrigins: ['https://storage.example', 'https://other.example'],
+  }).setup(host({}));
+  await valid.runtime.shutdown();
+});
+
+test('a key-only caller can verify while daemon storage policy stays daemon-owned', async () => {
+  const fixture = await backend();
+  await verifyWith({ apiUrl: fixture.backendUrl }, { REVYL_API_KEY: 'same-key' });
+  const setup = await revyl({ apiUrl: fixture.backendUrl }).setup(
+    host({ REVYL_API_KEY: 'same-key', REVYL_ARTIFACT_ORIGINS: 'https://storage.example' }),
+  );
+  assert.equal(setup.runtime.provider, 'revyl');
+  await setup.runtime.shutdown();
 });
 
 test('the plugin declares what a Revyl lease is and is not', () => {

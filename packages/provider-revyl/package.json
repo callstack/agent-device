@@ -48,8 +48,7 @@
     },
     "credentialVariables": [
       "REVYL_API_KEY",
-      "REVYL_API_URL",
-      "REVYL_ARTIFACT_ORIGINS"
+      "REVYL_API_URL"
     ]
   },
   "publishConfig": {
