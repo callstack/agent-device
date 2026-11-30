@@ -71,6 +71,7 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
 const spawnDaemon = vi.mocked(runCmdDetachedMonitored);
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   mockProbeAnswers.length = 0;
   spawnDaemon.mockReset();
   await finishRegisteredDaemonFixtures();
@@ -160,21 +161,31 @@ async function rejection(pending: Promise<unknown>): Promise<AppError> {
   return thrown;
 }
 
-test('a connect the host refused names the sandbox and leaves the daemon running', async (t) => {
-  await withRegisteredStandIn(t, async ({ stateDir, pid }) => {
-    mockProbeAnswers.push(denied(DENIED_ERRNO, 'socket'));
+test.for([
+  { label: 'generic', sandbox: undefined, hint: /A sandbox around this command/ },
+  {
+    label: 'Codex',
+    sandbox: 'seatbelt',
+    hint: /prefix_rule\(pattern=\["agent-device"\], decision="allow"\)/,
+  },
+])(
+  'a denied connect reports the $label hint and leaves the daemon running',
+  async ({ sandbox, hint }, t) => {
+    vi.stubEnv('CODEX_SANDBOX', sandbox);
+    await withRegisteredStandIn(t, async ({ stateDir, pid }) => {
+      mockProbeAnswers.push(denied(DENIED_ERRNO, 'socket'));
 
-    const failure = await rejection(sendDevices(stateDir));
+      const failure = await rejection(sendDevices(stateDir));
 
-    assert.equal(failure.details?.reason, 'daemon-connect-denied');
-    assert.equal(failure.details?.errno, DENIED_ERRNO);
-    assert.equal((failure.details?.daemon as { pid?: number } | undefined)?.pid, pid);
-    assert.match(String(failure.details?.hint), /A sandbox around this command/);
-    assert.match(String(failure.details?.hint), /host access/);
-    assert.equal(spawnDaemon.mock.calls.length, 0, 'a refusal is not a dead daemon to replace');
-    assert.equal(isProcessAlive(pid), true, 'the daemon outside the sandbox is not signaled');
-  });
-});
+      assert.equal(failure.details?.reason, 'daemon-connect-denied');
+      assert.equal(failure.details?.errno, DENIED_ERRNO);
+      assert.equal((failure.details?.daemon as { pid?: number } | undefined)?.pid, pid);
+      assert.match(String(failure.details?.hint), hint);
+      assert.equal(spawnDaemon.mock.calls.length, 0, 'a refusal is not a dead daemon to replace');
+      assert.equal(isProcessAlive(pid), true, 'the daemon outside the sandbox is not signaled');
+    });
+  },
+);
 
 // Both endpoint families and both refused errnos have to reach the caller with the details they were
 // refused with: a regression that dropped `transport` or rewrote `errno` would otherwise pass here.

@@ -255,6 +255,7 @@ test('a checked request timeout keeps the endpoint out of its diagnostic', async
   const timeout = async (checkedRpc: boolean) => {
     emitted.length = 0;
     await handleRequestTimeout({
+      env: {},
       info: {
         token: 't',
         pid: 0,

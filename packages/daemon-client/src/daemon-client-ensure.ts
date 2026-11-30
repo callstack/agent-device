@@ -105,6 +105,7 @@ async function ensureOnce(
       throw daemonConnectDeniedError({
         info,
         denial: decision.denial,
+        env: settings.host.env,
         stateDir: settings.paths.baseDir,
       });
     case 'refuseNewer':
@@ -194,6 +195,7 @@ async function awaitDrainedDaemon(
     throw daemonConnectDeniedError({
       info,
       denial: liveness.denial,
+      env: settings.host.env,
       stateDir: settings.paths.baseDir,
     });
   }
@@ -236,6 +238,7 @@ async function quiesceOrRetireUnresponsive(
       throw daemonConnectDeniedError({
         info,
         denial: liveness.denial,
+        env: settings.host.env,
         stateDir: settings.paths.baseDir,
       });
     }

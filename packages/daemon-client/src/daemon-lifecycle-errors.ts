@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import type { ProcessLockReading } from '@agent-device/host-kit/file';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
@@ -270,15 +271,22 @@ export function daemonBusyError(
   });
 }
 
-/**
- * The answer to a loopback endpoint the host refused, whether the daemon's listen or a client's
- * connect. One owner for both: a sandboxed agent reads it to ask for host access instead of giving up.
- */
-export const DAEMON_LOOPBACK_DENIED_HINT =
+const DAEMON_LOOPBACK_DENIED_HINT =
   'The host denied agent-device a loopback port on 127.0.0.1 (connect or listen EPERM or EACCES). ' +
   'A sandbox around this command likely blocks local ports and simulator access. Run agent-device ' +
   "outside the sandbox: allow the agent-device command in the agent's sandbox rules, or rerun it " +
   'with host access (escalated permissions).';
+
+const CODEX_LOOPBACK_DENIED_HINT =
+  "Codex's sandbox blocks the local daemon and simulator. " +
+  'Run each agent-device call as its own shell command. Avoid `cd … &&` or `;` chaining. ' +
+  'Add `prefix_rule(pattern=["agent-device"], decision="allow")` ' +
+  'to ~/.codex/rules/agent-device.rules and restart Codex, or rerun once with escalated permissions. ' +
+  'https://agent-device.dev/docs/agent-setup';
+
+export function resolveDaemonLoopbackDeniedHint(env: Readonly<EnvMap>): string {
+  return env.CODEX_SANDBOX ? CODEX_LOOPBACK_DENIED_HINT : DAEMON_LOOPBACK_DENIED_HINT;
+}
 
 /**
  * The refusal when the host denied this client's connect to the registered daemon. The daemon keeps
@@ -287,9 +295,10 @@ export const DAEMON_LOOPBACK_DENIED_HINT =
 export function daemonConnectDeniedError(params: {
   info: DaemonInfo;
   denial: LoopbackConnectDenial;
+  env: Readonly<EnvMap>;
   stateDir: string;
 }): AppError {
-  const { info, denial, stateDir } = params;
+  const { info, denial, env, stateDir } = params;
   return new AppError(
     'COMMAND_FAILED',
     `The host denied this client a connect to the daemon's loopback endpoint on 127.0.0.1:${denial.port}.`,
@@ -300,7 +309,7 @@ export function daemonConnectDeniedError(params: {
       transport: denial.transport,
       port: denial.port,
       errno: denial.errno,
-      hint: DAEMON_LOOPBACK_DENIED_HINT,
+      hint: resolveDaemonLoopbackDeniedHint(env),
     },
   );
 }
