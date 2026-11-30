@@ -370,7 +370,7 @@ export function readAndroidTextAtPointInHierarchy(
   if (
     !pointTarget ||
     (target?.bundleId && pointTarget.packageName !== target.bundleId) ||
-    (target?.type && pointTarget.className !== target.type)
+    (target?.type && !androidRawClassMatchesPublishedType(pointTarget.className, target.type))
   )
     return null;
   return pointTarget.text;

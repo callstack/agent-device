@@ -39,3 +39,13 @@ test('a moved Compose container reads by its published button role', () => {
     readAndroidTextAtPointInHierarchy(xml, 10, 10, { ...target, type: 'android.widget.EditText' }),
   ).toBeNull();
 });
+
+test('the point read accepts a Compose container published with the target role', () => {
+  const xml = `<hierarchy>
+    <node package="com.example" class="android.view.View" clickable="true" text="Submit" bounds="[0,0][200,100]">
+      <node class="android.widget.Button" bounds="[0,0][200,100]"/>
+    </node>
+  </hierarchy>`;
+  const target = { identifier: 'missing', bundleId: 'com.example', type: 'android.widget.Button' };
+  expect(readAndroidTextAtPointInHierarchy(xml, 10, 10, target)).toBe('Submit');
+});
