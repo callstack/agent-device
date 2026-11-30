@@ -35,7 +35,7 @@ import {
   runManagedAgentBrowser,
   type AgentBrowserBatchRefusal,
 } from './agent-browser-tool.ts';
-import { agentBrowserFleetOf, type AgentBrowserFleet } from './agent-browser-fleet.ts';
+import { agentBrowserFleetOf } from './agent-browser-fleet.ts';
 import { cleanupManagedAgentBrowserOrphansForProviderStartup } from './agent-browser-lifecycle.ts';
 import {
   managedWebBrowserProcessRecordIsLive,
@@ -676,14 +676,18 @@ async function finalizeAgentBrowserProcessRecord(params: {
   const fleet = agentBrowserFleetOf(store);
   const currentSession = fleetSessionOf(params.options);
   await fleet.updateRecord(async () => {
-    settleFleetMembership(fleet, currentSession, params);
+    const command = params.cliArgs[0];
+    const succeeded = params.commandCompleted && params.semanticSuccess && params.exitCode === 0;
+    const closeConfirmed = command === 'close' && succeeded;
+    if (command === 'open') fleet.openSettled(currentSession, succeeded);
+    else if (closeConfirmed) fleet.closed(currentSession);
     if (!params.status.installed) return;
     try {
       const otherSessions = uniqueStrings([
         ...(params.options.openWebSessionNames?.() ?? []).filter((name) => name !== currentSession),
         ...fleet.sessions(),
       ]);
-      if (canClearAgentBrowserRecord(params, otherSessions.length)) {
+      if (closeConfirmed && otherSessions.length === 0) {
         store.clear({ kind: 'daemon' });
         return;
       }
@@ -703,19 +707,6 @@ async function finalizeAgentBrowserProcessRecord(params: {
 /** The fleet names a provider without a session `''`, which no published session name equals. */
 function fleetSessionOf(options: AgentBrowserProviderOptions): string {
   return options.session ?? '';
-}
-
-function settleFleetMembership(
-  fleet: AgentBrowserFleet,
-  session: string,
-  params: Pick<
-    Parameters<typeof finalizeAgentBrowserProcessRecord>[0],
-    'cliArgs' | 'commandCompleted' | 'exitCode' | 'semanticSuccess'
-  >,
-): void {
-  const succeeded = params.commandCompleted && params.semanticSuccess && params.exitCode === 0;
-  if (params.cliArgs[0] === 'open') fleet.openSettled(session, succeeded);
-  else if (params.cliArgs[0] === 'close' && succeeded) fleet.closed(session);
 }
 
 /**
@@ -761,22 +752,6 @@ async function shouldRefreshAgentBrowserProcessRecord(
   const command = params.cliArgs[0];
   if (command !== undefined && AGENT_BROWSER_FLEET_LIFECYCLE_COMMANDS.has(command)) return true;
   return !(await managedWebBrowserProcessRecordIsLive(store));
-}
-
-function canClearAgentBrowserRecord(
-  params: Pick<
-    Parameters<typeof finalizeAgentBrowserProcessRecord>[0],
-    'cliArgs' | 'commandCompleted' | 'exitCode' | 'semanticSuccess'
-  >,
-  otherOpenSessionCount: number,
-): boolean {
-  return (
-    params.commandCompleted &&
-    params.semanticSuccess &&
-    params.cliArgs[0] === 'close' &&
-    params.exitCode === 0 &&
-    otherOpenSessionCount === 0
-  );
 }
 
 async function cleanupProviderStartupOrphans(
