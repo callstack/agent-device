@@ -22,8 +22,8 @@ artifact as untrusted data, validates its paths and expected APKs, signs both he
 checksums and manifests, and uploads the final npm tarballs. Scope the key and passwords to that
 stage, pin its code to the workflow commit, and verify the certificate fingerprint. The GitHub
 snapshot asset must come from those same signed package bytes. Configure
-`ANDROID_HELPER_KEYSTORE_BASE64`, `ANDROID_HELPER_KEY_ALIAS`,
-`ANDROID_HELPER_KEYSTORE_PASSWORD`, and `ANDROID_HELPER_KEY_PASSWORD` only for that stage.
+`AGENT_DEVICE_ANDROID_KEYSTORE`, `AGENT_DEVICE_ANDROID_KEY_ALIAS`,
+`AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD`, and `AGENT_DEVICE_ANDROID_KEY_PASSWORD` only for that stage.
 
 The first rotated release installs beside the legacy packages. The host addresses only
 `com.callstack.agentdevice.snapshothelper.v2` and `com.callstack.agentdevice.imehelper.v2`.
