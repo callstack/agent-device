@@ -10,6 +10,21 @@ public final class AccessibilityTreeXmlTest {
         " window-bounds=\"[-2147483648,-1][0,2147483647]\"");
     assertLongClickable(true, " long-clickable=\"true\"");
     assertLongClickable(false, " long-clickable=\"false\"");
+    assertAppAttributeBoundsEscapedOutput();
+  }
+
+  private static void assertAppAttributeBoundsEscapedOutput() {
+    StringBuilder value = new StringBuilder();
+    for (int index = 0; index < 64 * 1024; index += 1) value.append('&');
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
+    AccessibilityTreeXml.appendAppAttribute(xml, "text", value, stats);
+    if (xml.length() > 64 * 1024 + " text=\"\"".length()) {
+      throw new AssertionError("Escaped app attribute exceeded its serialized limit");
+    }
+    if (!stats.truncated || !xml.toString().endsWith("\"")) {
+      throw new AssertionError("Escaped app attribute must report truncation and stay well formed");
+    }
   }
 
   private static void assertLongClickable(boolean longClickable, String expected) {

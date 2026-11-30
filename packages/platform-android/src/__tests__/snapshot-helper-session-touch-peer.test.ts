@@ -82,7 +82,7 @@ async function listenOnce(onSocket: (socket: net.Socket) => void) {
 test('authenticated helper response stops at its byte ceiling', async () => {
   const listener = await listenOnce((socket) => {
     onSessionCommand(socket, () => {
-      socket.write(Buffer.alloc(16 * 1024 * 1024 + 1));
+      socket.write(Buffer.alloc(32 * 1024 * 1024 + 1));
     });
   });
   try {
