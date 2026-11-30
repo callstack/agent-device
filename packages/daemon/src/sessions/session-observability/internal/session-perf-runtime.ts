@@ -1,6 +1,5 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { CAPTURE_IDENTITY_REASONS } from '@agent-device/kernel/errors';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import path from 'node:path';
 import { type PerfCaptureAdmissionLedger } from '@agent-device/capture-kit/perf-capture-admission-ledger';
@@ -27,7 +26,7 @@ import {
   PERF_AGGREGATE_REMOVED_ERROR_MESSAGE,
 } from '@agent-device/contracts/observability';
 import { publicPlatformString } from '@agent-device/kernel/device';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, CAPTURE_IDENTITY_REASONS, normalizeError } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import type {
   BindDeviceRuntime,

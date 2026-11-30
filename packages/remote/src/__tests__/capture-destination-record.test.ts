@@ -351,7 +351,11 @@ test.each(['returned', 'thrown'] as const)(
     }
     const root = path.join(stateDir, 'remote-connections', 'capture-destinations');
     const [scope] = fs.readdirSync(root);
+    expect(scope).toBeDefined();
+    if (!scope) throw new Error('Missing capture session record directory');
     const [recordName] = fs.readdirSync(path.join(root, scope));
+    expect(recordName).toBeDefined();
+    if (!recordName) throw new Error('Missing capture record');
     const record = JSON.parse(fs.readFileSync(path.join(root, scope, recordName), 'utf8'));
     expect(record.pending).toEqual([]);
     expect(record.uncertain).toBe(true);

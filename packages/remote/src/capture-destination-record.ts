@@ -202,7 +202,7 @@ export async function sendRemoteCapture(
         path.isAbsolute(destination)
           ? { generation, destination, order }
           : undefined;
-    } else if (refusedActive && order >= (active?.order ?? 0)) {
+    } else if (response?.ok === false && refusedActive && order >= (active?.order ?? 0)) {
       active = response.error.details?.clientCaptureId === active?.generation ? active : undefined;
     }
     settleRecord(file, {
