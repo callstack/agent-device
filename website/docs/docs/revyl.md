@@ -23,9 +23,16 @@ next device command loads the plugin.
 
 ## Set credentials and connect
 
+On the daemon host, set the storage-origin policy. If the daemon is running, stop it so the next
+command starts it with the new value:
+
+```bash
+export REVYL_ARTIFACT_ORIGINS=https://your-revyl-storage.example
+agent-device daemon stop
+```
+
 ```bash
 export REVYL_API_KEY=...
-export REVYL_ARTIFACT_ORIGINS=https://your-revyl-storage.example
 export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect revyl --platform ios
 ```
@@ -56,7 +63,7 @@ build bytes. Obtain the current origins from your Revyl administrator or the egr
 deployment. Use origins such as `https://storage.example.com`, without a path, query, credentials, or
 the rest of a presigned URL. If the value is absent or Revyl returns another origin, `install` stops
 before it uploads the build. Restart the daemon after changing the value.
-Set this policy on the daemon host. A separate CLI shell needs the API key but does not need to
+A separate CLI shell needs the API key but does not need to
 repeat the daemon's storage-origin policy to allocate a session.
 
 `install-from-source` takes a build from a URL or a CI artifact instead. agent-device downloads it,

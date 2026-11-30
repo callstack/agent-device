@@ -8,7 +8,10 @@ export type RevylPluginOptions = {
   apiKey?: string;
   /** Used instead of `REVYL_API_URL` when set; the public backend is used when neither is set. */
   apiUrl?: string;
-  /** Exact HTTPS origins that may receive session build uploads. */
+  /**
+   * Replaces `REVYL_ARTIFACT_ORIGINS` when set; an empty array admits no origin. Accepts exact HTTPS
+   * origins, or loopback HTTP matching the configured Revyl API URL.
+   */
   artifactOrigins?: readonly string[];
 };
 

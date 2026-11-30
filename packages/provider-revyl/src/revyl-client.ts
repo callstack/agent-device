@@ -405,7 +405,7 @@ export function resolveRevylArtifactOrigins(
     try {
       url = new URL(value);
     } catch {
-      throw invalidArtifactOrigin(value);
+      throw invalidArtifactOrigin();
     }
     const loopback = isLoopbackHostname(url.hostname) && url.origin === new URL(backendUrl).origin;
     const ipLiteral = isIP(url.hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
@@ -415,20 +415,19 @@ export function resolveRevylArtifactOrigins(
       url.password ||
       (!loopback && (url.protocol !== 'https:' || ipLiteral))
     ) {
-      throw invalidArtifactOrigin(value);
+      throw invalidArtifactOrigin();
     }
     origins.add(url.origin);
   }
   return origins;
 }
 
-function invalidArtifactOrigin(value: string): AppError {
+function invalidArtifactOrigin(): AppError {
   return new AppError(
     'INVALID_ARGS',
-    'REVYL_ARTIFACT_ORIGINS must contain exact HTTPS origins without paths or credentials; loopback HTTP must match REVYL_API_URL.',
+    'Revyl artifact origins (REVYL_ARTIFACT_ORIGINS or the artifactOrigins option) must be exact HTTPS origins without paths or credentials; loopback HTTP must match the configured Revyl API URL.',
     {
       reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
-      value,
     },
   );
 }

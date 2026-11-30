@@ -106,6 +106,31 @@ test('rejects an artifact-origin policy that is not a list of exact origins', ()
   }
 });
 
+test('invalid artifact-origin errors never expose policy entries', () => {
+  for (const value of [
+    'https://user:secret@storage.example',
+    'https://storage.example/?token=secret',
+    'invalid-secret-url',
+  ]) {
+    assert.throws(
+      () =>
+        createRevylClient({
+          apiKey: 'test-key',
+          artifactOrigins: [value],
+          clientVersion: '0.0.0-test',
+        }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.details?.reason === 'invalid_provider_url' &&
+        error.details?.value === undefined &&
+        !JSON.stringify(error).includes(value) &&
+        error.message.includes('REVYL_ARTIFACT_ORIGINS') &&
+        error.message.includes('artifactOrigins'),
+      value,
+    );
+  }
+});
+
 test('keeps plain HTTP only on loopback', () => {
   assert.equal(resolveRevylBackendUrl('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
   assert.equal(resolveRevylBackendUrl('http://localhost:8787'), 'http://localhost:8787');

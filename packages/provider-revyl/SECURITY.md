@@ -14,6 +14,6 @@ configured set. The worker receives the download URL only after the same check.
 | Returned HTTPS URL has an exact configured origin | Accept |
 | Returned loopback HTTP URL exactly matches the configured origin and `REVYL_API_URL` | Accept for a local backend |
 | No artifact origin is configured | Refuse before the PUT |
-| Returned URL has another scheme, origin, credentials, or literal IP host | Refuse before the PUT |
-| Configured value has a path, query, fragment, credentials, cleartext non-loopback scheme, or literal IP host | Refuse when the client is built |
+| Returned URL has another scheme, origin, credentials, or non-loopback literal IP host | Refuse before the PUT |
+| Configured value has a path, query, fragment, credentials, cleartext non-loopback scheme, or non-loopback literal IP host | Refuse when the client is built |
 | Upload response redirects | Refuse the redirect |
