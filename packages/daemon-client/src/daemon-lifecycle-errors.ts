@@ -278,6 +278,7 @@ const DAEMON_LOOPBACK_DENIED_HINT =
   "outside the sandbox: allow the agent-device command in the agent's sandbox rules, or rerun it " +
   'with host access (escalated permissions).';
 
+/** Returns the denied connect or listen hint, with Codex guidance when `CODEX_SANDBOX` is nonempty. */
 export function resolveDaemonLoopbackDeniedHint(env: Readonly<EnvMap>): string {
   if (!env.CODEX_SANDBOX) return DAEMON_LOOPBACK_DENIED_HINT;
 
