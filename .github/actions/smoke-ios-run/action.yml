@@ -82,6 +82,9 @@ runs:
         '
         node bin/agent-device.mjs prepare ios-runner --platform ios --udid "${{ inputs.simulator-udid }}" --timeout "$AGENT_DEVICE_IOS_PREPARE_TIMEOUT_MS" --json
       shell: bash
+    - name: Verify simulator app log capture and stop
+      shell: bash
+      run: bash scripts/smoke/ios-simulator-logs.sh "${{ inputs.simulator-udid }}"
     - name: Run iOS Settings replay smoke test
       run: |
         node bin/agent-device.mjs test test/integration/replays/ios/simulator/01-settings.ad --udid "${{ inputs.simulator-udid }}" --retries 2 --debug --artifacts-dir test/artifacts/replays-ios-simulator-smoke --report-junit test/artifacts/replays-ios-simulator-smoke.junit.xml
