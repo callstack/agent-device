@@ -92,6 +92,7 @@ import {
   createAndroidSnapshotCapture,
   type AndroidSnapshotCapture,
 } from './snapshot-capture.ts';
+import { recordAndroidDisplayDensity } from './display-density.ts';
 
 const HELPER_INSTALL_TIMEOUT_MS = 30_000;
 /**
@@ -318,12 +319,14 @@ export async function captureAndroidUiHierarchy(
       ),
   );
   if (helper.artifact) {
-    return await captureAndroidUiHierarchyWithHelper(
+    const capture = await captureAndroidUiHierarchyWithHelper(
       device,
       options,
       adbProvider.exec,
       helper.artifact,
     );
+    recordAndroidDisplayDensity(device, capture.metadata.pixelDensity);
+    return capture;
   }
 
   emitDiagnostic({

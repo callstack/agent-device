@@ -17,12 +17,6 @@ export type DeviceInfo = {
   // platform tooling exposes them; never part of device identity or selection.
   model?: string;
   osVersion?: string;
-  /**
-   * Physical pixels per density-independent pixel of an Android display, when the device's
-   * provider reported it at session creation. A `coordinateUnit: 'dp'` request converts with it
-   * when no snapshot has measured the display yet. Public device projections strip it.
-   */
-  pixelDensity?: number;
   booted?: boolean;
   simulatorSetPath?: string;
   // Internal physical-iOS execution backend selected during discovery.

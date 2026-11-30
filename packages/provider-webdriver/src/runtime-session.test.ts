@@ -133,36 +133,6 @@ test('cloud artifact lookup does not accept a provider session id without its le
   }
 });
 
-test.each([
-  { capabilities: { 'appium:pixelRatio': 2.75 }, pixelDensity: 2.75 },
-  { capabilities: { deviceScreenDensity: 420 }, pixelDensity: 2.625 },
-  { capabilities: {}, pixelDensity: undefined },
-])(
-  'an Android session reports the display density its create-session capabilities name: $capabilities',
-  async ({ capabilities, pixelDensity }) => {
-    globalThis.fetch = async (input, init) => {
-      const request = new Request(input as RequestInfo, init);
-      return request.method === 'POST' && new URL(request.url).pathname.endsWith('/session')
-        ? jsonResponse({ value: { sessionId: 'session-1', capabilities } })
-        : jsonResponse({ value: null });
-    };
-    const runtime = makeRuntime();
-    const lease = makeLease();
-
-    try {
-      await runtime.leaseLifecycle.allocate!(lease);
-      const devices = await runtime.deviceInventoryProvider({
-        leaseProvider: lease.leaseProvider,
-        leaseId: lease.leaseId,
-      });
-
-      assert.equal(devices?.[0]?.pixelDensity, pixelDensity);
-    } finally {
-      await runtime.shutdown();
-    }
-  },
-);
-
 function makeRuntime(overrides: Partial<CloudWebDriverRuntimeOptions> = {}) {
   return createCloudWebDriverRuntime({
     clientVersion: 'test',

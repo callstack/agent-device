@@ -51,14 +51,11 @@ const sent = {
 };
 let screenshotExtra: Record<string, number> = {};
 let failure: AppError | undefined;
-/** The density the helper reports with each capture; `undefined` is an older helper. */
-let measuredDensity: number | undefined;
 
 beforeEach(() => {
   for (const list of Object.values(sent)) list.length = 0;
   screenshotExtra = {};
   failure = undefined;
-  measuredDensity = undefined;
 });
 
 /** One field at a fixed pixel rect, which every snapshot and selector reads. */
@@ -66,9 +63,6 @@ const capture = async (): Promise<SnapshotResult> => ({
   backend: 'android',
   producer: 'android-uiautomator',
   nodes: [{ ref: 'e1', index: 0, role: 'textbox', label: 'Name', rect: RECT, hittable: true }],
-  ...(measuredDensity === undefined
-    ? {}
-    : { androidSnapshot: { backend: 'android-helper', pixelDensity: measuredDensity } }),
 });
 
 const record =
@@ -440,20 +434,68 @@ test('an unknown coordinate unit is refused before dispatch', async () => {
   expect(sent.taps).toEqual([]);
 });
 
-test('a snapshot measures the density that later dp points convert with, with no device read', async () => {
-  measuredDensity = 2;
-  const { handler, androidObservation } = makeHandler();
+test.each([
+  {
+    name: 'press jitterPx',
+    req: request(
+      'press',
+      { positionals: ['100', '200'], flags: { noRecord: true, jitterPx: 2.5 } },
+      'native',
+    ),
+    field: 'jitterPx',
+  },
+  {
+    name: 'scroll pixels',
+    req: request(
+      'scroll',
+      { positionals: ['down'], flags: { noRecord: true, pixels: 12.5 } },
+      'native',
+    ),
+    field: 'pixels',
+  },
+  {
+    name: 'fling distance',
+    req: request(
+      'gesture',
+      { input: { kind: 'fling', direction: 'up', origin: { x: 100, y: 600 }, distance: 12.5 } },
+      'native',
+    ),
+    field: 'distance',
+  },
+  {
+    name: 'press jitterPx on iOS, where dp is the native unit',
+    req: request('press', {
+      positionals: ['100', '200'],
+      flags: { noRecord: true, jitterPx: 2.5 },
+    }),
+    device: IOS_SIMULATOR,
+    field: 'jitterPx',
+  },
+])('a native fractional $name is refused before dispatch', async ({ req, field, device }) => {
+  const { handler } = makeHandler(device);
 
-  const snapshot = await handler(request('snapshot'));
-  const press = await handler(request('press', { positionals: ['100', '200'] }));
+  const response = await handler(req);
 
-  expect(snapshot).toMatchObject({
-    ok: true,
-    data: { nodes: [{ rect: { x: 50, y: 250 } }], coordinates: { unit: 'dp', pixelDensity: 2 } },
+  expect(response).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS', details: { field, dispatched: 'no' } },
   });
+  expect([...sent.taps, ...sent.scrolls, ...sent.gestures]).toEqual([]);
+});
+
+test('a result converts with the density its capture recorded, not the one the request read', async () => {
+  const readPixelDensity = vi.fn(async () => 2.5).mockResolvedValueOnce(2);
+  const { handler } = makeHandler(ANDROID_EMULATOR, {
+    androidObservation: { ...clearAndroidObservationFixture, readPixelDensity },
+  });
+
+  const response = await handler(request('press', { positionals: ['100', '200'] }));
+
   expect(points(sent.taps)).toEqual([{ x: 200, y: 400 }]);
-  expect(press).toMatchObject({ ok: true, data: { coordinates: { pixelDensity: 2 } } });
-  expect(androidObservation.readPixelDensity).not.toHaveBeenCalled();
+  expect(response).toMatchObject({
+    ok: true,
+    data: { x: 80, y: 160, coordinates: { unit: 'dp', pixelDensity: 2.5 } },
+  });
 });
 
 test('an Android screenshot size stays fractional, a scaled one gets none, and a reported one stays', async () => {
@@ -476,14 +518,7 @@ test('an Android screenshot size stays fractional, a scaled one gets none, and a
 
 test.each([
   {
-    name: 'reported by its provider converts a dp press with it',
-    device: { pixelDensity: 2.75 },
-    taps: [{ x: 275, y: 550 }],
-    press: { ok: true, data: { x: 100, y: 200 } },
-    snapshot: { ok: true, data: { coordinates: { unit: 'dp', pixelDensity: 2.75 } } },
-  },
-  {
-    name: 'unknown refuses a dp press and answers a snapshot in labeled pixels',
+    name: 'unmeasured refuses a dp press and answers a snapshot in labeled pixels',
     device: {},
     taps: [],
     press: {

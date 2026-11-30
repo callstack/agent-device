@@ -129,17 +129,17 @@ await client.capture.snapshot({ coordinateUnit: 'native' }); // the native unit 
 With `coordinateUnit: 'dp'`:
 
 - Node rects, `viewport`, the keyboard `frame`, the points that press, find, swipe, gesture, and scroll report, audit finding rects, screenshot overlay `rect`s, and the geometry in error `details` are in dp. Values keep their fraction. An overlay's `overlayRect` and `center` stay in image pixels. An Android screenshot also reports `pixelDensity`, `logicalWidth`, and `logicalHeight`, except a `--scale`d capture, whose image is not at the display's pixels.
-- The points, gesture deltas, fling `distance`, scroll `pixels`, and press `jitterPx` you send are dp, rounded to whole pixels, in a batch step too. The `jitterPx` limit of 100 pixels applies after the conversion, so the dp limit is 100 divided by the density. A `.ad` script recorded in dp mode keeps physical pixels, and a replay or Maestro flow never inherits the unit.
+- The points, gesture deltas, fling `distance`, scroll `pixels`, and press `jitterPx` you send are dp, rounded to whole pixels, in a batch step too. They may carry a fraction. In the native unit, a fling `distance`, scroll `pixels`, or `jitterPx` must be a whole number, and a fraction is refused with `INVALID_ARGS` before anything reaches the device. The `jitterPx` limit of 100 pixels applies after the conversion, so the dp limit is 100 divided by the density. A `.ad` script recorded in dp mode keeps physical pixels, and a replay or Maestro flow never inherits the unit.
 - A command that carries screen geometry names its unit in `coordinates` once the request reached a device, and an error in `details.coordinates`: `{ unit: 'dp', pixelDensity }`; `{ unit: 'px' }`, physical pixels on an Android device with no density source, and the native pixels of the web, Linux, HarmonyOS, and Vega, where nothing is converted or refused; or `{ unit: 'pt' }` on Apple targets. Other commands, and requests refused before a device was chosen, carry no label. Text in `message` and `warning` fields stays in the native unit.
 - On a device that reports no display density, a dp request that sends points, deltas, distances, or pixel amounts is refused with `coordinate_unit_density_unknown` before anything reaches the device. A read or a request with no geometry of its own still answers, in pixels labeled `px`.
 
-The density comes from the first source that has one:
+The density is the one the device last measured:
 
-1. The latest snapshot of the session. Every snapshot measures the density again, so dp that you read from a snapshot converts back with the same density. After a `fold`, or after a `wm density` change made outside agent-device, take a snapshot.
-2. The capabilities of the Appium session on BrowserStack, TestMu AI, or AWS Device Farm (`pixelRatio`, else `deviceScreenDensity`).
-3. One `adb shell wm density` read on a local device, before the first snapshot. The read is not kept.
+- Every snapshot helper capture measures it, including the captures behind `find`, a cropped screenshot, and `--settle`, whether or not the session keeps the tree. A capture from an older helper that reports no density clears it.
+- Before the first capture, one `adb shell wm density` read on a local device supplies it. A change made outside agent-device, such as `adb shell wm density`, is seen at the next capture.
+- A `fold`, before and after it runs, and a boot or shutdown of the device clear it, so the next request measures again.
 
-A Revyl device, a Limrun device before its first snapshot, and a hub that reports neither capability have no density. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
+A device that local adb does not reach, such as a Limrun, WebDriver, or Revyl device, has a density only after a snapshot helper capture on it measures one. Until then, a dp request that sends geometry is refused. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
 
 ## Daemon lifecycle
 
