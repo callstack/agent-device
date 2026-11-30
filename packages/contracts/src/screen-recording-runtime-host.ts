@@ -263,7 +263,7 @@ export type AndroidScreenRecordingHost = Readonly<{
 }>;
 
 export type HarmonyScreenRecordingHost = Readonly<{
-  start(device: DeviceInfo, fileName: string, signal?: AbortSignal): Promise<HostCommandResult>;
+  start(device: DeviceInfo, fileName: string): Promise<HostCommandResult>;
   stop(device: DeviceInfo, signal?: AbortSignal): Promise<HostCommandResult>;
   findMedia(
     device: DeviceInfo,

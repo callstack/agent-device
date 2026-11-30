@@ -1,15 +1,14 @@
+import path from 'node:path';
 import { expect, test, vi } from 'vitest';
+import { createLiveTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
+import { createPlatformRuntimeGateway } from './platform-runtime.ts';
 import { createHarmonyScreenRecordingHost } from './platform-runtime-screen-recording-harmony-host.ts';
 
 const hdc = vi.hoisted(() => vi.fn());
-vi.mock('@agent-device/platform-harmonyos', async () => {
-  const { deviceShellArgv } = await import('@agent-device/kernel/device-shell');
-  return {
-    runHarmonyHdc: hdc,
-    runHarmonyShell: (device: unknown, words: readonly string[], options: unknown) =>
-      hdc(device, deviceShellArgv('adb', 'shell', words), options),
-  };
-});
+vi.mock(import('@agent-device/host-kit/command'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  runCmd: hdc,
+}));
 
 const device = {
   platform: 'harmonyos' as const,
@@ -25,10 +24,11 @@ test('reports artifact removal only after a confirmed HDC success', async () => 
   const host = createHarmonyScreenRecordingHost();
 
   await expect(host.remove(device, '/data/local/tmp/capture.mp4')).resolves.toBe(false);
-  expect(hdc).toHaveBeenCalledWith(device, ['shell', 'rm', '-f', '/data/local/tmp/capture.mp4'], {
-    allowFailure: true,
-    signal: undefined,
-  });
+  expect(hdc).toHaveBeenCalledWith(
+    'hdc',
+    ['-t', device.id, 'shell', 'rm', '-f', '/data/local/tmp/capture.mp4'],
+    expect.objectContaining({ allowFailure: true }),
+  );
 });
 
 test('reads the staged byte count from focused HDC stat output', async () => {
@@ -37,9 +37,9 @@ test('reads the staged byte count from focused HDC stat output', async () => {
 
   await expect(host.stagedFileSize(device, '/data/local/tmp/capture.mp4')).resolves.toBe(12_345);
   expect(hdc).toHaveBeenCalledWith(
-    device,
-    ['shell', 'stat', '-c', '%s', '/data/local/tmp/capture.mp4'],
-    { allowFailure: true, signal: undefined },
+    'hdc',
+    ['-t', device.id, 'shell', 'stat', '-c', '%s', '/data/local/tmp/capture.mp4'],
+    expect.objectContaining({ allowFailure: true }),
   );
 });
 
@@ -61,4 +61,55 @@ test('keeps an ambiguous zero-row media query failure retryable', async () => {
   await expect(host.findMedia(device, 'capture.mp4')).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
   });
+});
+
+test('a lost HDC target keeps recording cleanup pending until media can be queried', async () => {
+  const root = mkdtempForTestSync('harmony-recording-disconnect-');
+  const gateway = createPlatformRuntimeGateway({
+    host: createLiveTestHostEnvironment(),
+    stateDir: root,
+    sessionsDir: root,
+    resolveSessionArtifacts: () => ({
+      outputPath: path.join(root, 'app.log'),
+      pidPath: path.join(root, 'app-log.pid'),
+    }),
+  });
+  const success = { exitCode: 0, stdout: 'start ability successfully', stderr: '' };
+  const empty = { exitCode: 0, stdout: '', stderr: '' };
+  const lost = { ...empty, stdout: '[Fail]Not match target founded, check connect-key please' };
+  try {
+    const binding = await gateway.bind({
+      device,
+      intent: { kind: 'ordinary' },
+      scope: {
+        signal: new AbortController().signal,
+        diagnostics: { emit: () => {} },
+        progress: { report: () => {} },
+      },
+    });
+    hdc.mockResolvedValueOnce(success);
+    const started = await binding.operations.screenRecordingStart!({
+      sessionId: 'one',
+      outputPath: path.join(root, 'capture.mp4'),
+      scope: 'device',
+      showTouches: false,
+      hideTouchesRequested: false,
+      recordOnlySession: false,
+      fence: { token: 'fence', generation: 1 },
+    });
+    const handle = started.pendingHandle.transfer();
+    hdc.mockResolvedValueOnce(success).mockResolvedValueOnce(lost);
+    await expect(handle.finish()).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+
+    hdc.mockResolvedValueOnce(empty).mockResolvedValueOnce(lost);
+    await expect(handle.forceCleanup()).resolves.toMatchObject({
+      status: 'cleanup-pending',
+      reason: 'transport-failed',
+    });
+
+    hdc.mockResolvedValueOnce(empty).mockResolvedValueOnce(empty);
+    await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
+  } finally {
+    await gateway.shutdown();
+  }
 });

@@ -106,7 +106,7 @@ function createLazyHarmonyHost(): ScreenRecordingRuntimeHost['harmony'] {
     return createHarmonyScreenRecordingHost();
   };
   return Object.freeze({
-    start: async (device, fileName, signal) => await (await load()).start(device, fileName, signal),
+    start: async (device, fileName) => await (await load()).start(device, fileName),
     stop: async (device, signal) => await (await load()).stop(device, signal),
     findMedia: async (device, fileName, signal) =>
       await (await load()).findMedia(device, fileName, signal),
