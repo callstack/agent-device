@@ -71,6 +71,11 @@ Tips:
 
 ## Selector syntax
 
+With `press`, `click`, and `longpress`, pass visible text as one argument. For example,
+`agent-device press "Sign in"` matches the same elements as `agent-device press 'text="Sign in"'`.
+If more than one actionable element matches, the command refuses before dispatch. Use a current
+`@ref` or a more specific selector to choose the target.
+
 A selector expression is one or more terms separated by spaces, and an element must match every
 term. A term is `key=value`, or a boolean key alone, which means `key=true`: `role=switch checked`
 is `role=switch checked=true`. `agent-device help selectors` prints this syntax.

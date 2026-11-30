@@ -512,8 +512,7 @@ const clickCommandFacet = defineCommandFacet({
   text: {
     summary: 'Click or tap a UI target',
     searchHint: 'press button link web mouse',
-    cliDetail:
-      "A comma-separated ref sequence follows the press form: click @e13,@e14 clicks each key in order as one command, with press's plan contract. See press for the plan semantics and recovery fields. Script recording refuses the sequence form: record one click per key.",
+    cliDetail: `Use one argument for visible text, for example click "Sign in". A comma-separated ref sequence follows the press form: click @e13,@e14 clicks each key in order as one command, with press's plan contract. See press for the plan semantics and recovery fields. Script recording refuses the sequence form: record one click per key.`,
   },
   metadata: metadata('click'),
   run: (client, input) => client.interactions.click(toClickOptions(input)),
@@ -529,7 +528,7 @@ const pressCommandFacet = defineCommandFacet({
     summary: 'Short-press a UI target',
     searchHint: 'click touch button',
     cliDetail:
-      'The hold duration is positional on longpress, not press --hold-ms. A comma-separated ref plan (press @e13,@e14,@e15,@e16; 2 to 16 refs, repeats allowed) resolves and admits every key against the current frame, then dispatches the admitted points: key 1 expires the frame, later keys dispatch where the snapshot showed them; a later refusal carries details.dispatchedSteps, details.refPlanKey, and details.refPlanPending, and sequence.points holds the dispatched points. --interval-ms sleeps between keys; --count, --hold-ms, --jitter-px, and --double-tap apply to every key; the response ref is the first key. Recording refuses the plan.',
+      'Use one argument for visible text, for example press "Sign in". The hold duration is positional on longpress, not press --hold-ms. A comma-separated ref plan (press @e13,@e14,@e15,@e16; 2 to 16 refs, repeats allowed) resolves and admits every key against the current frame, then dispatches the admitted points: key 1 expires the frame, later keys dispatch where the snapshot showed them; a later refusal carries details.dispatchedSteps, details.refPlanKey, and details.refPlanPending, and sequence.points holds the dispatched points. --interval-ms sleeps between keys; --count, --hold-ms, --jitter-px, and --double-tap apply to every key; the response ref is the first key. Recording refuses the plan.',
   },
   metadata: metadata('press'),
   run: (client, input) => client.interactions.press(toPressOptions(input)),
@@ -560,7 +559,8 @@ const longPressCommandFacet = defineCommandFacet({
   text: {
     summary: 'Hold a UI target to open a context menu',
     searchHint: 'long press',
-    cliDetail: 'Duration is positional, for example longpress @e12 800 or longpress 300 500 800.',
+    cliDetail:
+      'Use one argument for visible text, for example longpress "Sign in" 800. Duration is positional, for example longpress @e12 800 or longpress 300 500 800.',
   },
   metadata: metadata('longpress'),
   run: (client, input) => client.interactions.longPress(toLongPressOptions(input)),

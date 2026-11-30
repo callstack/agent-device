@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
+import { parseSelectorChain } from './internal/parse.ts';
 import {
   readFillTargetFromPositionals,
   readInteractionTargetFromPositionals,
@@ -74,6 +75,39 @@ test('readInteractionTargetFromPositionals still resolves @refs and valid select
   assert.deepEqual(readInteractionTargetFromPositionals(['text="Sign in"']), {
     selector: 'text="Sign in"',
   });
+});
+
+test('tap targets turn one bare argument into a literal text selector', () => {
+  assert.deepEqual(readInteractionTargetFromPositionals(['Products'], { allowBareText: true }), {
+    selector: 'text="Products"',
+  });
+  const value = 'Pick "A" || \\ folder';
+  const target = readInteractionTargetFromPositionals([value], { allowBareText: true });
+  assert.ok('selector' in target);
+  const parsed = parseSelectorChain(target.selector);
+  assert.equal(parsed.selectors.length, 1);
+  assert.deepEqual(parsed.selectors[0]?.terms, [{ key: 'text', value }]);
+});
+
+test('tap targets keep the refusals for malformed targets and extra arguments', () => {
+  for (const [positionals, message] of [
+    [['e5'], 'Snapshot refs need the @ prefix'],
+    [['button=Products'], 'Unknown selector key "button"'],
+    [['visible=maybe'], 'Selector values with spaces need quotes'],
+    [['text=Sign', 'in'], 'unexpected extra arguments'],
+    [['Sign', 'in'], 'is not a @ref, selector, or "x y" point'],
+    [['10 20'], 'is not a @ref, selector, or "x y" point'],
+    [[' '], 'Missing target'],
+  ] as const) {
+    assertInvalidArgs(
+      () => readInteractionTargetFromPositionals([...positionals], { allowBareText: true }),
+      message,
+    );
+  }
+  assertInvalidArgs(
+    () => readInteractionTargetFromPositionals(['Products']),
+    'To match by visible text',
+  );
 });
 
 test('readFillTargetFromPositionals points an unknown key at role=/label= without quoting positionals', () => {

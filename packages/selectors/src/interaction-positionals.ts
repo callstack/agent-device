@@ -31,6 +31,7 @@ const BARE_SNAPSHOT_REF_PATTERN = /^e\d+$/;
 
 export function readInteractionTargetFromPositionals(
   positionals: string[],
+  { allowBareText = false }: { allowBareText?: boolean } = {},
 ): PositionalInteractionTarget {
   if (positionals[0]?.startsWith('@')) {
     const label = optionalTrimmedText(positionals.slice(1));
@@ -52,7 +53,19 @@ export function readInteractionTargetFromPositionals(
     }
     return { selector: selectorArgs.selectorExpression };
   }
+  const [value] = positionals;
+  if (allowBareText && positionals.length === 1 && value && isBareTextTarget(value)) {
+    return { selector: `text=${quoteSelectorValue(value)}` };
+  }
   return readPointTarget(positionals);
+}
+
+function isBareTextTarget(value: string): boolean {
+  if (!value.trim() || isSelectorToken(value) || detectUnknownSelectorKeyToken(value)) {
+    return false;
+  }
+  const parts = value.trim().split(/\s+/);
+  return parts.length !== 2 || !parts.every((part) => Number.isFinite(Number(part)));
 }
 
 /**
