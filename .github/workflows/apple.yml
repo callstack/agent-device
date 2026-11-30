@@ -189,23 +189,43 @@ jobs:
           AGENT_DEVICE_STATE_DIR: ${{ env.IOS_STATE_DIR }}
         shell: bash
         run: bash scripts/teardown-ios-smoke.sh
-      - name: macOS smoke tests
-        id: macos
-        uses: ./.github/actions/smoke-macos
-        continue-on-error: true
-        timeout-minutes: 80
+      - name: Restore and build macOS XCTest runner
+        id: macos-runner-build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
+        uses: ./.github/actions/setup-apple-runner-build
+        with:
+          derived-path: ${{ env.MACOS_DERIVED_PATH }}
+          cache-key-prefix: macos-runner-prebuilt
+          gate: swift-runner-macos
+          xcuitest-platform: macos
+          xcuitest-destination: platform=macOS,arch=arm64
         env:
           AGENT_DEVICE_STATE_DIR: ${{ env.MACOS_STATE_DIR }}
-          AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.MACOS_DERIVED_PATH }}
           AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
-          RESULT_BUNDLE_PATH: ${{ github.workspace }}/.tmp/xctest-host/RunnerTests.xcresult
-          RESULT_SUMMARY_PATH: ${{ github.workspace }}/.tmp/xctest-host/test-results-summary.json
-          XCTEST_LANE: host
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
+      # The differential writes SwiftPM products under apple/snapshot-presentation.
+      # Start it after setup has finished hashing that tree for the runner cache.
+      - parallel:
+          - name: Check Apple runner sources
+            id: macos-sources
+            if: ${{ !cancelled() && steps.macos-runner-build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
+            uses: ./.github/actions/check-macos-runner-sources
+          - name: macOS smoke tests
+            id: macos
+            uses: ./.github/actions/smoke-macos
+            continue-on-error: true
+            timeout-minutes: 80
+            env:
+              AGENT_DEVICE_STATE_DIR: ${{ env.MACOS_STATE_DIR }}
+              AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.MACOS_DERIVED_PATH }}
+              AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
+              RESULT_BUNDLE_PATH: ${{ github.workspace }}/.tmp/xctest-host/RunnerTests.xcresult
+              RESULT_SUMMARY_PATH: ${{ github.workspace }}/.tmp/xctest-host/test-results-summary.json
+              XCTEST_LANE: host
+            if: ${{ !cancelled() && steps.macos-runner-build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
       - name: Diagnose the Apple host after a phase failure
         # The canary, boot, runner build, and fixture restore can now fail outside the phase, where
         # the phase's own outcome reads as skipped rather than failed.
-        if: ${{ always() && (steps.ios.outcome == 'failure' || steps.macos.outcome == 'failure' || steps.ios-cleanup.outcome == 'failure' || steps.host-focus-canary.outcome == 'failure' || steps.ios-simulator.outcome == 'failure' || steps.ios-runner-build.outcome == 'failure' || steps.fixture-app.outcome == 'failure') }}
+        if: ${{ always() && (steps.ios.outcome == 'failure' || steps.macos.outcome == 'failure' || steps.macos-runner-build.outcome == 'failure' || steps.macos-sources.outcome == 'failure' || steps.ios-cleanup.outcome == 'failure' || steps.host-focus-canary.outcome == 'failure' || steps.ios-simulator.outcome == 'failure' || steps.ios-runner-build.outcome == 'failure' || steps.fixture-app.outcome == 'failure') }}
         continue-on-error: true
         shell: bash
         run: |
@@ -228,6 +248,7 @@ jobs:
           IOS_OUTCOME: ${{ steps.ios.outcome }}
           MACOS_SELECTED: ${{ steps.macos-impact.outputs.run }}
           MACOS_OUTCOME: ${{ steps.macos.outcome }}
+          MACOS_SOURCES_OUTCOME: ${{ steps.macos-sources.outcome }}
           IOS_CLEANUP_OUTCOME: ${{ steps.ios-cleanup.outcome }}
           MACOS_CLEANUP_OUTCOME: ${{ steps.macos-cleanup.outcome }}
           IOS_SETUP_OUTCOMES: 'canary=${{ steps.host-focus-canary.outcome }} boot=${{ steps.ios-simulator.outcome }} runner=${{ steps.ios-runner-build.outcome }} fixture=${{ steps.fixture-app.outcome }}'
@@ -246,9 +267,12 @@ jobs:
             test "$IOS_CLEANUP_OUTCOME" = success
           fi
           if [ "$MACOS_SELECTED" = false ]; then
-            test "$MACOS_OUTCOME" = skipped
+            # Skipped parallel members can publish an empty outcome.
+            test "${MACOS_SOURCES_OUTCOME:-skipped}" = skipped
+            test "${MACOS_OUTCOME:-skipped}" = skipped
             test "$MACOS_CLEANUP_OUTCOME" = skipped
           else
+            test "$MACOS_SOURCES_OUTCOME" = success
             test "$MACOS_OUTCOME" = success
             test "$MACOS_CLEANUP_OUTCOME" = success
           fi

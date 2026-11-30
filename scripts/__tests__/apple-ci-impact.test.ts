@@ -11,6 +11,7 @@ import {
   selectIosXctests,
   selectMacosSmoke,
 } from '../apple-ci-impact.ts';
+import { runnableSteps } from '../gate/workflows.ts';
 import { selectChecks } from '../check-affected/model.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
@@ -52,7 +53,8 @@ function appleJob() {
 }
 
 test('Apple smoke gives each platform an independent runner and cleanup', () => {
-  const { steps, strategy } = appleJob();
+  const { strategy } = appleJob();
+  const steps = runnableSteps(appleJob().steps);
   expect(strategy).toEqual({ 'fail-fast': false, matrix: { platform: ['ios', 'macos'] } });
   expect(steps.filter((step) => step.uses?.startsWith('actions/checkout@'))).toHaveLength(1);
   expect(steps.filter((step) => step.uses === './.github/actions/setup-node-pnpm')).toHaveLength(1);
@@ -79,6 +81,24 @@ test('Apple smoke gives each platform an independent runner and cleanup', () => 
       phase === ios ? 'bash scripts/teardown-ios-smoke.sh' : 'pnpm clean:daemon',
     );
   }
+});
+
+test('the macOS runner build finishes before the source checks and host smoke start together', () => {
+  const steps = appleJob().steps;
+  const buildIndex = steps.findIndex((step) => step.with?.gate === 'swift-runner-macos');
+  const groupIndex = steps.findIndex((step) =>
+    step.parallel?.some((member) => member.id === 'macos'),
+  );
+  expect(buildIndex).toBeGreaterThanOrEqual(0);
+  expect(groupIndex).toBeGreaterThan(buildIndex);
+  const members = steps[groupIndex]!.parallel!;
+  const sources = members.find(
+    (step) => step.uses === './.github/actions/check-macos-runner-sources',
+  )!;
+  const host = members.find((step) => step.id === 'macos')!;
+  expect(host.if).toContain("steps.macos-runner-build.outcome == 'success'");
+  expect(sources.if).toBe(host.if);
+  expect(sources['continue-on-error']).not.toBe(true);
 });
 
 test('the tvOS/visionOS/watchOS runner build job compiles only on runner-owning PRs', () => {
@@ -269,7 +289,7 @@ test('the workflow resolves the optional physical device variable before enterin
 });
 
 test('Apple uploads shared diagnostics once and retains both platform logs after cleanup', () => {
-  const { steps } = appleJob();
+  const steps = runnableSteps(appleJob().steps);
   const uploads = steps.filter(
     (step) => step.uses === './.github/actions/upload-agent-device-artifacts',
   );
@@ -330,6 +350,8 @@ test.each([
   ['unselected iOS unexpectedly ran', { IOS_SELECTED: 'false' }, 1],
   ['selected iOS fails', { IOS_SELECTED: 'true', IOS_OUTCOME: 'failure' }, 1],
   ['iOS fails', { IOS_OUTCOME: 'failure' }, 1],
+  ['macOS source checks fail', { MACOS_SOURCES_OUTCOME: 'failure' }, 1],
+  ['selected macOS source checks skipped', { MACOS_SOURCES_OUTCOME: 'skipped' }, 1],
   ['macOS fails', { MACOS_OUTCOME: 'failure' }, 1],
   ['iOS silently skipped', { IOS_OUTCOME: 'skipped' }, 1],
   ['macOS silently skipped', { MACOS_OUTCOME: 'skipped' }, 1],
@@ -337,9 +359,26 @@ test.each([
   ['macOS cleanup fails', { MACOS_CLEANUP_OUTCOME: 'failure' }, 1],
   [
     'macOS not selected',
-    { MACOS_SELECTED: 'false', MACOS_OUTCOME: 'skipped', MACOS_CLEANUP_OUTCOME: 'skipped' },
+    {
+      MACOS_SELECTED: 'false',
+      MACOS_SOURCES_OUTCOME: 'skipped',
+      MACOS_OUTCOME: 'skipped',
+      MACOS_CLEANUP_OUTCOME: 'skipped',
+    },
     0,
   ],
+  [
+    'unselected macOS parallel members have no reported outcome',
+    {
+      MACOS_SELECTED: 'false',
+      MACOS_SOURCES_OUTCOME: '',
+      MACOS_OUTCOME: '',
+      MACOS_CLEANUP_OUTCOME: 'skipped',
+    },
+    0,
+  ],
+  ['selected macOS source checks have no outcome', { MACOS_SOURCES_OUTCOME: '' }, 1],
+  ['selected macOS host smoke has no outcome', { MACOS_OUTCOME: '' }, 1],
   ['unselected macOS unexpectedly ran', { MACOS_SELECTED: 'false' }, 1],
   [
     'no phase selected',
@@ -347,6 +386,7 @@ test.each([
       IOS_SELECTED: 'false',
       IOS_OUTCOME: 'skipped',
       MACOS_SELECTED: 'false',
+      MACOS_SOURCES_OUTCOME: 'skipped',
       MACOS_OUTCOME: 'skipped',
       IOS_CLEANUP_OUTCOME: 'skipped',
       MACOS_CLEANUP_OUTCOME: 'skipped',
@@ -366,6 +406,7 @@ test.each([
     IOS_OUTCOME: '${{ steps.ios.outcome }}',
     MACOS_SELECTED: '${{ steps.macos-impact.outputs.run }}',
     MACOS_OUTCOME: '${{ steps.macos.outcome }}',
+    MACOS_SOURCES_OUTCOME: '${{ steps.macos-sources.outcome }}',
     IOS_CLEANUP_OUTCOME: '${{ steps.ios-cleanup.outcome }}',
     MACOS_CLEANUP_OUTCOME: '${{ steps.macos-cleanup.outcome }}',
     // A hoisted step that fails leaves the phase skipped, so the summary names them.
@@ -379,6 +420,7 @@ test.each([
       IOS_OUTCOME: 'success',
       MACOS_SELECTED: 'true',
       MACOS_OUTCOME: 'success',
+      MACOS_SOURCES_OUTCOME: 'success',
       IOS_CLEANUP_OUTCOME: 'success',
       MACOS_CLEANUP_OUTCOME: 'success',
       IOS_SETUP_OUTCOMES: 'canary=success boot=success runner=success fixture=success',
@@ -419,7 +461,7 @@ test('iOS smoke uses affected-check ownership and fails open on uncertain diffs'
 });
 
 test('macOS smoke uses affected-check ownership and keeps the bridge proof inputs', () => {
-  const steps = appleJob().steps;
+  const steps = runnableSteps(appleJob().steps);
   const select = steps.find((step) => step.id === 'macos-impact')!;
   const build = steps.find((step) => step.id === 'build')!;
   const macos = steps.find((step) => step.id === 'macos')!;
@@ -778,6 +820,8 @@ test('a failed iOS setup step still captures the host diagnostic', () => {
   for (const member of [
     'ios',
     'macos',
+    'macos-runner-build',
+    'macos-sources',
     'ios-cleanup',
     'host-focus-canary',
     'ios-simulator',
