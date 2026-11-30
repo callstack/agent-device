@@ -58,8 +58,7 @@ export type BaselineSurfaceEvidence = 'changed' | 'unchanged' | 'ambiguous';
 /**
  * One surface reading that can stand as a comparison baseline. Signature and key travel together:
  * captures from different surfaces are not views of one screen (#1569, #2438). `comparisonKey` is
- * undefined for legacy observations that carry no key. A quiet pair with two absent keys does not
- * rebase: absent keys never prove a surface change, and never prove sameness either.
+ * undefined for legacy observations. Two legacy readings with absent keys can compare signatures.
  */
 export type PostGestureSurfaceReading<S> = Readonly<{
   signature: S;
@@ -200,14 +199,29 @@ export function decidePostGestureStabilityVerdict<S extends readonly unknown[]>(
     : { verdict: 'accept-stale', preActionBaseline: baseline };
 }
 
+function observedPostActionChangeKey<S extends readonly unknown[]>(
+  baseline: PostGestureBaseline<S> | undefined,
+  current: PostGestureSurfaceReading<S>,
+  orderedKey: string | undefined,
+  classifyBaselineEvidence: PostGestureStabilityHooks<unknown, S>['classifyBaselineEvidence'],
+): string | undefined {
+  if (
+    orderedKey === undefined ||
+    baseline?.provenance !== 'pre-action' ||
+    baseline.signature.length === 0 ||
+    baseline.comparisonKey !== orderedKey
+  ) {
+    return undefined;
+  }
+  return classifyBaselineEvidence(baseline, current) === 'changed' ? orderedKey : undefined;
+}
+
 /**
  * The quiet-window stability verdict over the shared observation engine: keep
  * polling until two consecutive captures agree and the decision accepts the
  * agreement, or the (possibly distrust-extended) budget expires. An observed
  * change to an ordered surface survives a return to the baseline on that same
- * surface. Session
- * state never enters here — the caller owns the pending record's lifecycle
- * and clears it when this returns.
+ * surface. The caller owns the pending record's lifecycle and clears it when this returns.
  */
 export async function runPostGestureStabilityLoop<T, S extends readonly unknown[]>(params: {
   pending: PostGestureStabilityPending<S>;
@@ -241,22 +255,22 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
     verdict: (latest, previousValue) => {
       attempts += 1;
       const current = surfaceOf(latest);
+      const previous = previousValue === undefined ? undefined : surfaceOf(previousValue);
       const orderedKey = current.orderedAcquisition ? current.comparisonKey : undefined;
       if (observedChangeKey !== orderedKey) observedChangeKey = undefined;
       lastPairAgreed =
-        previousValue !== undefined &&
-        hooks.signaturesStable(surfaceOf(previousValue).signature, current.signature);
+        previous !== undefined &&
+        previous.comparisonKey === current.comparisonKey &&
+        previous.orderedAcquisition === current.orderedAcquisition &&
+        hooks.signaturesStable(previous.signature, current.signature);
       if (!lastPairAgreed) {
-        if (
-          observedChangeKey === undefined &&
-          orderedKey !== undefined &&
-          (previousValue !== undefined || params.initial === undefined) &&
-          baseline?.provenance === 'pre-action' &&
-          baseline.signature.length > 0 &&
-          baseline.comparisonKey === orderedKey &&
-          hooks.classifyBaselineEvidence(baseline, current) === 'changed'
-        ) {
-          observedChangeKey = orderedKey;
+        if (previous !== undefined || params.initial === undefined) {
+          observedChangeKey ??= observedPostActionChangeKey(
+            baseline,
+            current,
+            orderedKey,
+            hooks.classifyBaselineEvidence,
+          );
         }
         return { kind: 'continue' };
       }

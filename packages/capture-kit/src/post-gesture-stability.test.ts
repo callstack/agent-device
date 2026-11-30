@@ -254,6 +254,29 @@ test('a different capture surface invalidates a prior live change', async () => 
   assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 1);
 });
 
+test('equal reads across a capture key switch need another read to settle', async () => {
+  const clock = fakeClock();
+  const moved = {
+    signature: ['moved'],
+    costMs: 0,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const moving = { ...moved, signature: ['moving'] };
+  const otherSurface = { ...moved, backend: 'other-presentation' };
+  const confirmed = { ...moved };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(['before'], moved.backend) },
+    hooks: hooksFor(clock, [moving, otherSurface, moved, confirmed]),
+    clock,
+  });
+
+  assert.equal(clock.now(), 600);
+  assert.equal(outcome.value, confirmed);
+  assert.equal(outcome.postGestureOutcome, undefined);
+});
+
 test('an effect that lands after a rebase keeps the loop polling until the moved surface is quiet', async () => {
   const clock = fakeClock();
   const rebasedRead: Surface = { signature: ['before'], costMs: 0, backend: 'bridge' };
