@@ -103,7 +103,6 @@ export async function flushSessionEventLogWrites(eventLogPath?: string): Promise
 export async function removeSessionEventLog(eventLogPath: string): Promise<void> {
   await flushSessionEventLogWrites(eventLogPath);
   const directory = path.dirname(eventLogPath);
-  ensuredEventLogDirs.delete(directory);
   fs.rmSync(directory, { recursive: true, force: true });
 }
 
