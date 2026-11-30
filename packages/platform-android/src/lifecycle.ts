@@ -54,12 +54,7 @@ export function bindAndroidApplicationLifecycle(
       await host.androidApplications.resolveOpenTarget(device, input),
     prepareApplicationOpen: async (input) => {
       if (!input.hasExistingSession && device.booted === true) {
-        await confirmAndroidDeviceOnline(
-          host,
-          device.id,
-          input.execution.startupDeadlineAtMs,
-          signal,
-        );
+        await confirmAndroidDeviceOnline(host, device, input.execution.startupDeadlineAtMs, signal);
         return;
       }
       await ensureAndroidReady(
