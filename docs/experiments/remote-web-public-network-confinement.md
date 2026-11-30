@@ -65,21 +65,35 @@ proxy, remote web remains refused until that transport is disabled or confined. 
 WebTransport, direct sockets exposed by an extension, and a browser feature added after the pinned
 backend version.
 
-## Current backend seam
+## Backend launch and session isolation
 
-The pinned `agent-browser` 0.39.0 has enough launch configuration to attach the boundary, but it
-does not implement the boundary itself.
+The implementation stack updates the managed backend from `agent-browser` 0.39.0 to 0.42.0 in
+#5273. The proxy flags expose a launch seam, but they do not enforce confinement by themselves.
 
 - `--proxy` and `AGENT_BROWSER_PROXY` become Chromium `--proxy-server`.
 - `--proxy-bypass` and `AGENT_BROWSER_PROXY_BYPASS` become Chromium `--proxy-bypass-list`.
-- Proxy server, proxy bypass, credentials, raw arguments, and WebRTC restriction participate in the
-  backend launch hash. A changed value closes and relaunches the browser instead of reusing it.
+- A changed proxy launch setting can relaunch a managed browser. The setting is ignored when the
+  session attaches through CDP, auto-connect, or a provider.
 - Raw launch arguments can disable QUIC. The backend's domain-filter path already removes a caller
   WebRTC policy argument before it appends `disable_non_proxied_udp`.
 
-This seam is insufficient on its own. `@agent-device/platform-web` currently receives no trusted
-`publicNetworkOnly` fact when it creates the request-scoped provider. It also has no daemon-owned
-proxy server, no proxy lifecycle record, and no host-boundary bypass test.
+The managed backend inherits `AGENT_BROWSER_*` connection settings from the daemon host. It also
+uses the same socket directory for local and remote web sessions. This layout does not establish
+that an existing browser was started under the remote confinement policy. An inherited connection
+target can also select an external browser where the proxy setting has no effect. The
+[0.42.0 session documentation](https://raw.githubusercontent.com/vercel-labs/agent-browser/v0.42.0/skill-data/core/references/session-management.md)
+describes both the ignored proxy setting on external connections and retained settings across
+commands and daemon restarts. A successful CLI command does not prove that its browser used the
+proxy.
+
+Route remote sessions through a daemon-owned socket namespace separate from local sessions. Preserve
+the ADR 0037 backend key and socket path limits. Remove inherited connection targets, profiles,
+extensions, restore and state inputs, raw startup arguments, and conflicting proxy settings before
+launch. Reject a remote command if the backend can still attach through CDP, auto-connect, or a
+provider. Start a fresh managed Chromium browser under the confined policy, and verify that the
+backend applied the proxy setting before accepting the session. Apply the same policy to every
+later command that can launch or relaunch a browser. Keep the proxy alive through the browser's
+life and close the browser if the matching proxy cannot be recovered.
 
 ## Coverage table
 
@@ -96,6 +110,8 @@ proxy server, no proxy lifecycle record, and no host-boundary bypass test.
 | `file`, `ftp`, `gopher`, custom handlers, and extension protocols | Refused before navigation or disabled at browser launch; no claim relies only on the current CLI URL parser |
 | `data`, `blob`, `about`, and `view-source` | Local rendering may run, but any external connection that it initiates still uses the proxy |
 | Browser proxy settings | Conflicting environment and caller arguments are replaced. The bypass list is exactly `<-loopback>`, not empty. Page content cannot change the fixed browser proxy |
+| Prior local session or inherited connection target | Remote socket namespace is separate. CDP, auto-connect, and provider attachments are rejected before navigation |
+| Relaunch after a later command or daemon restart | The same confinement policy and live proxy are required before any browser process starts |
 
 ## Trust-boundary case table
 
@@ -112,6 +128,7 @@ proxy server, no proxy lifecycle record, and no host-boundary bypass test.
 | Fixed proxy with an empty bypass list | Chromium's implicit rules | Chromium may connect directly to localhost, link-local, or unspecified literals | Browser defaults can change with Chromium | Browser socket bypasses the proxy | Refuse the launch configuration |
 | Fixed proxy with bypass list `<-loopback>` | Remote page or remote caller | Proxy resolves and connects as above | Browser defaults can change with Chromium | Proxy socket only | Accept after the host-boundary bypass test passes |
 | Proxy unavailable or loses its listener capability | Daemon lifecycle | Nothing | Browser may retry | Nowhere | Fail closed; no direct fallback |
+| Existing or externally attached browser ignores proxy settings | Backend session state or inherited host environment | No confined destination is proven | A later command can reuse or relaunch the browser | The external browser can connect directly | Refuse; do not adopt that browser |
 
 ## Lifecycle and ownership
 
@@ -125,7 +142,8 @@ separates local `p_` browser keys from tenant-derived `t_` browser keys. Every `
 confined, and its durable process record also identifies its proxy listener. A local request must
 not adopt a confined remote browser, and a remote request must not adopt an unconfined browser.
 Startup recovery must close a browser when it cannot prove that the matching proxy listener is live
-and owned by this daemon process.
+and owned by this daemon process. The remote socket namespace must remain separate after a daemon
+restart. A local session must not be able to reuse its backend key to enter that namespace.
 
 `close` remains available when proxy startup, proxy recovery, or confinement admission fails.
 
@@ -160,10 +178,12 @@ refusal only in the final phase.
    with the admitted numeric address. Add framing, header, timeout, backpressure, cancellation, and
    capacity tests at this module boundary.
 4. Give the default web provider a confinement-proxy lease keyed by the existing tenant backend
-   key. Start it before `open`. Pass the fixed proxy, the exact `<-loopback>` subtractive bypass
-   rule, `--disable-quic`, and the enforced WebRTC policy on every backend call.
-   Reject conflicting host environment settings instead of merging them. Record proxy ownership
-   beside the managed browser process record. Close both resources together.
+   key. Isolate its backend socket namespace from local sessions. Start the proxy before `open`.
+   Pass the fixed proxy, the exact `<-loopback>` subtractive bypass rule, `--disable-quic`, and the
+   enforced WebRTC policy on every backend call. Remove inherited connection targets and reject
+   external attachments and conflicting host settings. Verify a fresh managed browser received the
+   proxy policy before navigation. Record proxy ownership beside the managed browser process record.
+   Close both resources together.
 5. Add real Chromium integration evidence for every row in the coverage table. Observe attempted
    egress outside the proxy process. Include public negative controls and proxy-death fail-closed
    behavior on macOS, Linux, and Windows.
