@@ -59,6 +59,7 @@ export async function withManagedAgentBrowserProvider(
     session?: string;
     openWebSessionNames?: () => readonly string[];
     ownedProcessRecords?: OwnedProcessRecordStore;
+    publicNetworkOnly?: true;
   },
   testFn: (provider: WebProvider) => void | Promise<void>,
 ): Promise<void> {

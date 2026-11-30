@@ -159,6 +159,7 @@ async function providersForContext(
     stateDir: defaultWebProvider.stateDir,
     openWebSessionNames: defaultWebProvider.openWebSessionNames,
     ownedProcessRecords: defaultWebProvider.ownedProcessRecords,
+    ...(context.publicNetworkOnly === true ? { publicNetworkOnly: true } : {}),
   });
   return {
     ...providers,

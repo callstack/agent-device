@@ -56,6 +56,26 @@ test('agent-browser provider keys its browser on its backend key as given', asyn
   });
 });
 
+test('a confined remote provider refuses browser commands before spawning the backend', async () => {
+  await withManagedAgentBrowserProvider(
+    { session: 't_remote-session', publicNetworkOnly: true },
+    async (provider) => {
+      const calls: AgentBrowserCall[] = [];
+      await withCommandExecutorOverride(recordingExecutor(calls), async () => {
+        await assert.rejects(provider.open('https://example.test'), (error: unknown) =>
+          error instanceof AppError &&
+          error.code === 'UNSUPPORTED_OPERATION' &&
+          error.details?.reason === 'remote_web_public_network_unenforced',
+        );
+        await provider.close();
+      });
+      assert.deepEqual(calls.map((call) => call.args), [
+        ['close', '--json', '--session', 't_remote-session'],
+      ]);
+    },
+  );
+});
+
 test('agent-browser provider maps supported operations to session-scoped JSON commands', async () => {
   await withManagedAgentBrowserProvider({ session: 'web-session' }, async (provider) => {
     const calls: AgentBrowserCall[] = [];
