@@ -16,6 +16,9 @@ jq -n --arg sha "$(git rev-parse HEAD)" --arg serial "$serial" \
   --arg api "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" \
   --arg app "$app" '{ $sha, $serial, $model, $api, $app }' | tee "$out/target.json"
 
+adb -s "$serial" root
+adb -s "$serial" wait-for-device
+test "$(adb -s "$serial" shell id -u | tr -d '\r')" = 0
 adb -s "$serial" install -r "$apk"
 cli open "$app"
 trap 'cli close' EXIT
