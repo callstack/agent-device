@@ -51,10 +51,14 @@ The proxy must apply these rules:
     WebSocket upgrade shape.
 13. Emit typed refusal details without returning resolved private addresses to the remote caller.
 
-The browser launch must use the fixed proxy as its only network route. It must remove Chromium's
-implicit loopback bypass, disable QUIC, and disable non-proxied WebRTC UDP. The launch owner must
-replace conflicting caller-supplied proxy, bypass, QUIC, and WebRTC arguments. Appending another
-argument without proving Chromium's duplicate-argument precedence is not sufficient.
+The browser launch must use the fixed proxy as its only network route. It must set
+`--proxy-bypass-list="<-loopback>"`; an empty bypass list retains Chromium's implicit direct rules
+for localhost, link-local, and unspecified addresses. Chromium documents `<-loopback>` as the
+subtractive rule for those implicit bypasses in
+[Proxy support in Chrome](https://chromium.googlesource.com/chromium/src/+/master/net/docs/proxy.md#proxy-config-url-patterns_subtract-implicit-rules).
+The launch must also disable QUIC and non-proxied WebRTC UDP. The launch owner must replace
+conflicting caller-supplied proxy, bypass, QUIC, and WebRTC arguments. Appending another argument
+without proving Chromium's duplicate-argument precedence is not sufficient.
 
 If Chromium or `agent-browser` can create another external transport that does not use the fixed
 proxy, remote web remains refused until that transport is disabled or confined. Examples include
@@ -91,7 +95,7 @@ proxy server, no proxy lifecycle record, and no host-boundary bypass test.
 | WebRTC | Non-proxied UDP disabled. A test must prove that the pinned Chromium build does not reach a private peer through another candidate type |
 | `file`, `ftp`, `gopher`, custom handlers, and extension protocols | Refused before navigation or disabled at browser launch; no claim relies only on the current CLI URL parser |
 | `data`, `blob`, `about`, and `view-source` | Local rendering may run, but any external connection that it initiates still uses the proxy |
-| Browser proxy settings | Conflicting environment and caller arguments are replaced. Page content cannot change the fixed browser proxy |
+| Browser proxy settings | Conflicting environment and caller arguments are replaced. The bypass list is exactly `<-loopback>`, not empty. Page content cannot change the fixed browser proxy |
 
 ## Trust-boundary case table
 
@@ -105,6 +109,8 @@ proxy server, no proxy lifecycle record, and no host-boundary bypass test.
 | Daemon host's public interface address | Remote page or remote caller | Nothing | Interface addresses can change | Nowhere | Refuse |
 | Public HTTP redirect to private | Remote server | Nothing by hostname | Redirect target is attacker-controlled | Nowhere for the redirected destination | Refuse redirected connection |
 | Public TLS tunnel | Remote page or remote caller | Nothing by hostname; proxy connects to an admitted numeric peer | Bytes inside TLS are opaque | Proxy socket to the admitted public address | Accept |
+| Fixed proxy with an empty bypass list | Chromium's implicit rules | Chromium may connect directly to localhost, link-local, or unspecified literals | Browser defaults can change with Chromium | Browser socket bypasses the proxy | Refuse the launch configuration |
+| Fixed proxy with bypass list `<-loopback>` | Remote page or remote caller | Proxy resolves and connects as above | Browser defaults can change with Chromium | Proxy socket only | Accept after the host-boundary bypass test passes |
 | Proxy unavailable or loses its listener capability | Daemon lifecycle | Nothing | Browser may retry | Nowhere | Fail closed; no direct fallback |
 
 ## Lifecycle and ownership
@@ -154,8 +160,8 @@ refusal only in the final phase.
    with the admitted numeric address. Add framing, header, timeout, backpressure, cancellation, and
    capacity tests at this module boundary.
 4. Give the default web provider a confinement-proxy lease keyed by the existing tenant backend
-   key. Start it before `open`. Pass the fixed proxy, an empty bypass list that removes Chromium's
-   implicit loopback bypass, `--disable-quic`, and the enforced WebRTC policy on every backend call.
+   key. Start it before `open`. Pass the fixed proxy, the exact `<-loopback>` subtractive bypass
+   rule, `--disable-quic`, and the enforced WebRTC policy on every backend call.
    Reject conflicting host environment settings instead of merging them. Record proxy ownership
    beside the managed browser process record. Close both resources together.
 5. Add real Chromium integration evidence for every row in the coverage table. Observe attempted
