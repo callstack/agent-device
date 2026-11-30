@@ -155,11 +155,10 @@ function shouldPassThroughLocalToolFlag(
 function isFlagAcceptedForRequest(
   key: FlagKey,
   command: string | null,
-  helpRequest: boolean,
+  helpFlag: boolean,
 ): boolean {
-  return (
-    (helpRequest && HELP_REQUEST_FLAG_KEYS.has(key)) || isFlagSupportedForCommand(key, command)
-  );
+  if (HELP_REQUEST_FLAG_KEYS.has(key) && (helpFlag || command === 'help')) return true;
+  return isFlagSupportedForCommand(key, command);
 }
 
 function shouldPreservePostCommandArgs(command: string | null): boolean {
@@ -197,9 +196,8 @@ export function finalizeParsedArgs(
     throw new AppError('INVALID_ARGS', formatUnknownCommandMessage(parsed.command));
   }
 
-  const helpRequest = parsed.command === 'help' || flags.help;
   const disallowed = parsed.providedFlags.filter(
-    (entry) => !isFlagAcceptedForRequest(entry.key, parsed.command, helpRequest),
+    (entry) => !isFlagAcceptedForRequest(entry.key, parsed.command, flags.help),
   );
   if (disallowed.length > 0) {
     const unsupported = disallowed.map((entry) => entry.token);
