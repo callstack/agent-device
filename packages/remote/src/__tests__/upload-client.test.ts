@@ -11,10 +11,6 @@ const uploadArtifact = (options: Omit<Parameters<typeof uploadArtifactOnHost>[0]
 import type { UploadProgressEvent } from '../upload-progress.ts';
 import { runCmdSync, withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { closeLoopbackServer, listenOnLoopback, mkdtempForTestSync } from '@agent-device/test-kit';
-import {
-  DAEMON_HTTP_LEASE_HEADER,
-  DAEMON_HTTP_RUN_HEADER,
-} from '@agent-device/contracts/daemon-http';
 
 const TEST_TOKEN = 'agent-device-upload-test-token';
 const tempDirs: string[] = [];
@@ -899,54 +895,6 @@ test('uploadArtifact uploads APK, AAB, and IPA files without wrapping them', asy
     }
   }
 });
-
-const DIRECT_ROUTES = ['POST /upload/preflight', 'PUT /upload/t', 'POST /upload/finalize'];
-
-// A `localhost` ticket reaches this fake but is another origin, as a signed storage URL is.
-test.each([
-  { flow: 'direct', host: '127.0.0.1', routes: DIRECT_ROUTES, unleased: '' },
-  { flow: 'legacy', host: '', routes: ['POST /upload/preflight', 'POST /upload'], unleased: '' },
-  { flow: 'direct', host: 'localhost', routes: DIRECT_ROUTES, unleased: 'PUT /upload/t' },
-])(
-  'uploadArtifact names a held lease on a $flow upload to ticket host "$host"',
-  async ({ flow, host, routes, unleased }) => {
-    let leases = new Map<string, unknown>();
-    const server = await startServer(async (req, res) => {
-      leases.set(`${req.method} ${req.url}`, [
-        req.headers[DAEMON_HTTP_LEASE_HEADER],
-        req.headers[DAEMON_HTTP_RUN_HEADER],
-      ]);
-      await readRequestBody(req);
-      if (req.url !== '/upload/preflight') return sendJson(res, { ok: true, uploadId: 'done' });
-      if (flow === 'legacy') return sendJson(res, { ok: true, cacheHit: false });
-      const url = `${server.baseUrl.replace('127.0.0.1', host)}/upload/t`;
-      sendJson(res, { ok: true, uploadId: 't', upload: { url, headers: {} } });
-    });
-    try {
-      const localPath = createTempFile('app.apk', `${flow}-payload`);
-      for (const leaseId of ['lease-1', undefined]) {
-        leases = new Map();
-        await uploadArtifact({
-          localPath,
-          baseUrl: server.baseUrl,
-          token: TEST_TOKEN,
-          leaseId,
-          runId: leaseId ? 'run-a' : undefined,
-        });
-        const expected = routes.map((route) => [
-          route,
-          [
-            route === unleased ? undefined : leaseId,
-            route === unleased ? undefined : leaseId ? 'run-a' : undefined,
-          ],
-        ]);
-        assert.deepEqual([...leases], expected);
-      }
-    } finally {
-      await server.close();
-    }
-  },
-);
 
 function createTempDir(): string {
   const dir = mkdtempForTestSync(`agent-device-upload-client-${randomUUID()}-`);

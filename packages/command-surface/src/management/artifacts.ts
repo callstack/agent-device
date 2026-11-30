@@ -8,7 +8,7 @@ import { defineFieldCommandMetadata } from '../field-command-contract.ts';
 
 const artifactsCommandMetadata = defineFieldCommandMetadata(
   'artifacts',
-  'List daemon or cloud provider artifacts for an active or completed session. For leased artifacts, pass the producing --lease-id and --run-id.',
+  'List daemon or cloud provider artifacts for an active or completed session.',
   {
     provider: stringField(
       'Cloud provider name, for example browserstack, aws-device-farm, or testmu.',

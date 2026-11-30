@@ -2765,10 +2765,10 @@ agent-device artifacts [provider-session-id] [--provider <name>] [--lease-id <id
 
 | Option | What it does |
 | --- | --- |
+| `--run-id <id>` | Run identifier used for tenant lease admission checks |
+| `--lease-id <id>` | Lease identifier bound to tenant/run admission scope |
 | `--provider <name>` | Cloud provider name for provider-scoped commands |
 | `--provider-session <id>` | Cloud provider session id or ARN |
-| `--lease-id <id>` | Lease that produced the artifacts |
-| `--run-id <id>` | Run that owns the lease or provider session |
 
 Exact behavior: `agent-device help artifacts`.
 
