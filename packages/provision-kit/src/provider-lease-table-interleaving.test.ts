@@ -184,11 +184,21 @@ async function run(seed: number): Promise<void> {
   assert.deepEqual(stillRented(), [], `seed ${seed}: devices left rented after the final drain`);
 }
 
-test('seeded interleavings keep every lease-table invariant', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-  try {
-    for (let seed = 0; seed < 400; seed += 1) await run(seed);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+const SEED_COUNT = 400;
+const SEEDS_PER_CASE = 50;
+const seedRanges = Array.from({ length: SEED_COUNT / SEEDS_PER_CASE }, (_, index) => ({
+  first: index * SEEDS_PER_CASE,
+  last: (index + 1) * SEEDS_PER_CASE - 1,
+}));
+
+test.each(seedRanges)(
+  'seeded interleavings $first–$last keep every lease-table invariant',
+  async ({ first, last }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      for (let seed = first; seed <= last; seed += 1) await run(seed);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
