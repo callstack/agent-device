@@ -1,5 +1,5 @@
 import { AppError } from '@agent-device/kernel/errors';
-import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/provider-response-reasons';
+import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/remote';
 
 const MAX_LIMRUN_CONTROL_RESPONSE_BYTES = 32 * 1024 * 1024;
 

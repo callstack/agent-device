@@ -10,9 +10,9 @@ import type {
 } from '@agent-device/contracts/device';
 import {
   PROVIDER_DEVICE_ORIENTATIONS,
+  PROVIDER_RESPONSE_REASONS,
   type ProviderDeviceOrientation,
 } from '@agent-device/contracts/remote';
-import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/provider-response-reasons';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
 
