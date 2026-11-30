@@ -382,5 +382,6 @@ test('help accepts device selection flags and rejects unrelated flags', async ()
   }
   const invalid = await runCliCapture(['help', 'gestures', '--timeout', '5']);
   assert.equal(invalid.code, 1);
+  assert.equal(invalid.calls.length, 0);
   assert.match(invalid.stderr, /not supported for command help/);
 });
