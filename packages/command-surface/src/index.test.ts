@@ -51,6 +51,12 @@ test('remote batch test step checks source count before reading files', async ()
       ),
     ).rejects.toMatchObject({
       code: 'INVALID_ARGS',
+      message: expect.stringContaining('Batch step 1 test input is invalid:'),
+      details: {
+        limitCount: 256,
+        totalCount: 257,
+        hint: expect.stringContaining('Split the suite'),
+      },
       cause: expect.objectContaining({
         details: expect.objectContaining({ limitCount: 256, totalCount: 257 }),
       }),

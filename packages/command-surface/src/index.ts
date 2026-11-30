@@ -77,7 +77,7 @@ async function prepareBatchDaemonCommandRequest(
     throw new AppError(
       'INVALID_ARGS',
       `Batch step ${stepNumber} ${command} input is invalid: ${message}`,
-      undefined,
+      error instanceof AppError ? error.details : undefined,
       error,
     );
   }
