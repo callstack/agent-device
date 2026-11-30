@@ -88,6 +88,12 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
+      - name: Refuse production release until helper signing is isolated
+        if: needs.plan.outputs.mode != 'dry-run'
+        run: |
+          echo 'Published Android helpers require an isolated signer and a stable external key. Release is blocked until that path is configured.' >&2
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -112,6 +118,8 @@ jobs:
       # Exports AGENT_DEVICE_ANDROID_BUILD_TOOLS, which the helper build requires on CI.
       - name: Setup Android SDK
         uses: ./.github/actions/setup-android-sdk
+        with:
+          ephemeral-helper-signing: 'true'
 
       - name: Stamp release version
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
@@ -251,11 +259,6 @@ jobs:
     uses: ./.github/workflows/release-android-snapshot-helper.yml
     with:
       release_tag: v${{ needs.plan.outputs.version }}
-    secrets:
-      android_helper_keystore_base64: ${{ secrets.ANDROID_HELPER_KEYSTORE_BASE64 }}
-      android_helper_key_alias: ${{ secrets.ANDROID_HELPER_KEY_ALIAS }}
-      android_helper_keystore_password: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
-      android_helper_key_password: ${{ secrets.ANDROID_HELPER_KEY_PASSWORD }}
 
   publish-github-release:
     name: Publish GitHub release

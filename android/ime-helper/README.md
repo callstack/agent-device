@@ -31,7 +31,7 @@ the [snapshot helper's Build section](../snapshot-helper/README.md#build) for th
 
 ```sh
 PACKAGE="com.callstack.agentdevice.imehelper.v2"
-SERVICE="$PACKAGE/.TestInputMethodService"
+SERVICE="$PACKAGE/com.callstack.agentdevice.imehelper.TestInputMethodService"
 VERSION="$(node -p 'require("./package.json").version')"
 
 adb install -r ".tmp/android-ime-helper/agent-device-android-ime-helper-$VERSION.apk"

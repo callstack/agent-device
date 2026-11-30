@@ -8,17 +8,22 @@ unavailable, it falls back to the active-window root.
 
 The helper is intentionally provider-neutral. Local `adb`, cloud ADB tunnels, and remote device
 providers can all install and run the same APK as long as they can execute ADB-style operations.
-The snapshot and IME helpers use rotated package identities. The release workflow reads the signing
-keystore and credentials from GitHub Actions secrets. The repository does not contain a private key.
+The snapshot and IME helpers use rotated package identities. The release workflow is blocked until
+an isolated signing stage can use a stable externally managed key. The repository does not contain a private key.
 Android treats the rotated packages as new applications, so a compromised legacy package cannot
 satisfy the current helper manifest or receive package-scoped host commands.
 
 ## Signing rotation
 
-Configure `ANDROID_HELPER_KEYSTORE_BASE64`, `ANDROID_HELPER_KEY_ALIAS`,
-`ANDROID_HELPER_KEYSTORE_PASSWORD`, and `ANDROID_HELPER_KEY_PASSWORD` as GitHub Actions secrets
-before you enable the rotated release workflow. Generate and protect the release key outside this
-repository. Do not use the removed legacy key.
+Generate and protect the release key outside this repository. Do not use the removed legacy key.
+The release workflow must keep signing credentials away from the job that checks out and runs the
+planned source commit. Before enabling releases, add a trusted signing stage that treats the build
+artifact as untrusted data, validates its paths and expected APKs, signs both helpers, updates their
+checksums and manifests, and uploads the final npm tarballs. Scope the key and passwords to that
+stage, pin its code to the workflow commit, and verify the certificate fingerprint. The GitHub
+snapshot asset must come from those same signed package bytes. Configure
+`ANDROID_HELPER_KEYSTORE_BASE64`, `ANDROID_HELPER_KEY_ALIAS`,
+`ANDROID_HELPER_KEYSTORE_PASSWORD`, and `ANDROID_HELPER_KEY_PASSWORD` only for that stage.
 
 The first rotated release installs beside the legacy packages. The host addresses only
 `com.callstack.agentdevice.snapshothelper.v2` and `com.callstack.agentdevice.imehelper.v2`.

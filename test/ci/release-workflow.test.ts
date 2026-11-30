@@ -59,6 +59,26 @@ test('the publisher authenticates through OIDC alone', () => {
   expect(setupNode?.with).not.toHaveProperty('registry-url');
 });
 
+test('the build uses a disposable key only for dry runs until isolated release signing exists', () => {
+  const steps = workflow.jobs.build?.steps ?? [];
+  const refusal = steps.find((step) => step.name === 'Refuse production release until helper signing is isolated');
+  const checkout = steps.find((step) => step.name === 'Checkout');
+  expect(refusal?.if).toBe("needs.plan.outputs.mode != 'dry-run'");
+  expect(steps.indexOf(refusal!)).toBeLessThan(steps.indexOf(checkout!));
+  const sdk = steps.find((step) => step.uses === './.github/actions/setup-android-sdk');
+  expect(sdk?.with?.['ephemeral-helper-signing']).toBe('true');
+
+  const assetWorkflow = parse(
+    fs.readFileSync(path.join(repoRoot, '.github/workflows/release-android-snapshot-helper.yml'), 'utf8'),
+  ) as { permissions: unknown; jobs: Record<string, Job> };
+  expect(assetWorkflow.permissions).toEqual({});
+  const assetJob = assetWorkflow.jobs['publish-android-snapshot-helper'];
+  expect(assetJob?.steps?.map((step) => step.name)).toEqual([
+    'Refuse source checkout with the production signing key',
+  ]);
+  expect(secretsOf(assetJob ?? {})).toEqual([]);
+});
+
 test('the release build uses a GitHub-hosted runner and restores no dependency cache', () => {
   expect(workflow.jobs.build?.['runs-on']).toBe('macos-26');
   expect(workflow.jobs.build?.['cache-mode']).toBe('none');

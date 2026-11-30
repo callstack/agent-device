@@ -1,119 +1,28 @@
 name: Release Android Snapshot Helper
 
 on:
-  # release.yml calls this after publishing a stable release; dispatch reruns it for one tag.
   workflow_call:
     inputs:
       release_tag:
         description: GitHub Release tag to upload assets to, for example v0.13.3.
         required: true
         type: string
-    secrets:
-      android_helper_keystore_base64:
-        required: true
-      android_helper_key_alias:
-        required: true
-      android_helper_keystore_password:
-        required: true
-      android_helper_key_password:
-        required: true
   workflow_dispatch:
     inputs:
       release_tag:
         description: GitHub Release tag to upload assets to, for example v0.13.3.
         required: true
         type: string
-      checkout_ref:
-        description: Optional branch, tag, or commit SHA to build. Defaults to the selected workflow ref.
-        required: false
-        type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   publish-android-snapshot-helper:
-    name: Publish Android Snapshot Helper
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 30
+    name: Block Android Snapshot Helper release until signing is isolated
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Checkout
-        uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
-        with:
-          ref: ${{ inputs.checkout_ref || github.ref }}
-
-      - name: Checkout release validator
-        uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .release-validator
-          sparse-checkout: scripts/release-version.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
-        with:
-          node-version: '24.13'
-
-      - name: Resolve release metadata
-        id: meta
-        env:
-          TAG_NAME: ${{ inputs.release_tag }}
+      - name: Refuse source checkout with the production signing key
         run: |
-          set -euo pipefail
-          node .release-validator/scripts/release-version.mjs asset-tag "$TAG_NAME"
-          VERSION="${TAG_NAME#v}"
-          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-        shell: bash
-
-      # Exports AGENT_DEVICE_ANDROID_BUILD_TOOLS, which the helper build requires on CI.
-      - name: Setup Android SDK
-        uses: ./.github/actions/setup-android-sdk
-
-      - name: Check Java toolchain
-        run: |
-          javac --version
-          java --version
-
-      - name: Package Android snapshot helper
-        id: package
-        env:
-          RELEASE_ASSET_DIR: ${{ github.workspace }}/.tmp/release-assets
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          AGENT_DEVICE_ANDROID_HELPER: snapshot
-          AGENT_DEVICE_ANDROID_KEYSTORE: ${{ runner.temp }}/android-helper-release.jks
-          AGENT_DEVICE_ANDROID_KEY_ALIAS: ${{ secrets.android_helper_key_alias || secrets.ANDROID_HELPER_KEY_ALIAS }}
-          AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.android_helper_keystore_password || secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
-          AGENT_DEVICE_ANDROID_KEY_PASSWORD: ${{ secrets.android_helper_key_password || secrets.ANDROID_HELPER_KEY_PASSWORD }}
-          ANDROID_HELPER_KEYSTORE_BASE64: ${{ secrets.android_helper_keystore_base64 || secrets.ANDROID_HELPER_KEYSTORE_BASE64 }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$ANDROID_HELPER_KEYSTORE_BASE64" | base64 --decode > "$AGENT_DEVICE_ANDROID_KEYSTORE"
-          chmod 600 "$AGENT_DEVICE_ANDROID_KEYSTORE"
-          mkdir -p "${RELEASE_ASSET_DIR}"
-          sh ./scripts/package-android-helper.sh \
-            "$RELEASE_VERSION" \
-            "$RELEASE_TAG" \
-            "${RELEASE_ASSET_DIR}"
-          rm -f "$AGENT_DEVICE_ANDROID_KEYSTORE"
-        shell: bash
-
-      - name: Upload helper assets to GitHub Release
-        env:
-          APK_PATH: ${{ steps.package.outputs.apk_path }}
-          CHECKSUM_PATH: ${{ steps.package.outputs.checksum_path }}
-          MANIFEST_PATH: ${{ steps.package.outputs.manifest_path }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-        run: |
-          set -euo pipefail
-          gh release upload "$RELEASE_TAG" \
-            "$APK_PATH" \
-            "$CHECKSUM_PATH" \
-            "$MANIFEST_PATH" \
-            --clobber
-        shell: bash
+          echo 'Published Android helpers require an isolated signer and a stable external key. This workflow cannot sign source checkout scripts.' >&2
+          exit 1

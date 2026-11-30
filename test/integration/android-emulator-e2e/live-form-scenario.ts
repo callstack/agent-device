@@ -16,7 +16,8 @@ import { waitForImeWindow } from './live-ime-window.ts';
 
 const C = PUBLIC_COMMANDS;
 export const ANDROID_TEST_IME_PACKAGE = 'com.callstack.agentdevice.imehelper.v2';
-const ANDROID_TEST_IME_SERVICE = `${ANDROID_TEST_IME_PACKAGE}/.TestInputMethodService`;
+const ANDROID_TEST_IME_SERVICE =
+  `${ANDROID_TEST_IME_PACKAGE}/com.callstack.agentdevice.imehelper.TestInputMethodService`;
 const KEYBOARD_VISIBILITY_TIMEOUT_MS = 10_000;
 const KEYBOARD_VISIBILITY_POLL_MS = 250;
 
