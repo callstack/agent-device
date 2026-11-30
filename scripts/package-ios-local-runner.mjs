@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { portableXctestrunEdits, requireSafeRelativePath } from './ios-local-runner-xctestrun.mjs';
+import { portableXctestrun, requireSafeRelativePath } from './ios-local-runner-xctestrun.mjs';
 import { isReleaseVersion } from './release-version.mjs';
 import { computeRunnerSourceFingerprint } from '../packages/apple-runner/src/runner-source.ts';
 
@@ -55,22 +55,16 @@ function resolveReleaseSourceFingerprint(builtSourceFingerprint) {
   return computeRunnerSourceFingerprint(process.cwd(), 'packaged');
 }
 
-function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
-  const derived = path.resolve(derivedPath);
+function readCertifiedBuild(derived, sourceXctestrun) {
   const products = path.join(derived, 'Build', 'Products');
   const realProducts = path.join(fs.realpathSync(derived), 'Build', 'Products');
-  const sourceXctestrun = path.resolve(xctestrunPath);
   const xctestrun = requireSafeRelativePath(path.basename(sourceXctestrun));
   // The build script writes this after checking the build log and certifying the on-disk products.
-  const {
-    artifacts,
-    xcodeVersion,
-    xcodeBuildVersion,
-    sdkName,
-    sdkVersion,
-    sdkBuildVersion,
-    runnerSourceFingerprint: builtSourceFingerprint,
-  } = JSON.parse(fs.readFileSync(path.join(derived, '.agent-device-runner-cache.json'), 'utf8'));
+  const build = JSON.parse(
+    fs.readFileSync(path.join(derived, '.agent-device-runner-cache.json'), 'utf8'),
+  );
+  const { artifacts, xcodeVersion, xcodeBuildVersion, sdkName, sdkVersion, sdkBuildVersion } =
+    build;
   if (
     sdkName !== 'iphonesimulator' ||
     ![xcodeVersion, xcodeBuildVersion, sdkVersion, sdkBuildVersion].every(
@@ -86,11 +80,12 @@ function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
   ) {
     throw new Error('Local runner requires a certified iOS simulator build');
   }
-  const xctestrunEdits = portableXctestrunEdits(plist(sourceXctestrun));
-  const runnerSourceFingerprint = resolveReleaseSourceFingerprint(builtSourceFingerprint);
+  return { build, products, realProducts, xctestrun };
+}
 
+function resolveAppPaths(productPaths, products) {
   const appPaths = new Set();
-  for (const product of artifacts.productPaths) {
+  for (const product of productPaths) {
     const relative = requireSafeRelativePath(path.relative(products, product));
     const parts = relative.split('/');
     const appIndex = parts.findIndex((part) => part.endsWith('.app'));
@@ -98,65 +93,79 @@ function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
     appPaths.add(parts.slice(0, appIndex + 1).join('/'));
   }
   if (!appPaths.size) throw new Error('No iOS simulator app products');
+  return appPaths;
+}
+
+function stageProducts(stage, { products, realProducts, appPaths, productPaths }) {
+  for (const app of appPaths) {
+    const source = path.join(products, app);
+    if (fs.realpathSync(source) !== path.join(realProducts, app)) {
+      throw new Error(`Symlink in runner product path: ${app}`);
+    }
+    const destination = path.join(stage, app);
+    fs.cpSync(source, destination, { recursive: true, filter: includeProductEntry });
+    requireArm64Bundle(destination);
+  }
+  for (const product of productPaths) {
+    const staged = path.join(stage, path.relative(products, product));
+    fs.accessSync(staged);
+    if (staged.endsWith('.xctest')) requireArm64Bundle(staged);
+  }
+}
+
+function writeRelease({ version, outputDir, stage, xctestrun, appPaths, manifestFields }) {
+  const stem = `agent-device-ios-local-runner-${version}`;
+  const archivePath = path.resolve(outputDir, `${stem}.tar.gz`);
+  const manifestPath = path.resolve(outputDir, `${stem}.manifest.json`);
+  fs.mkdirSync(outputDir, { recursive: true });
+  execFileSync('tar', ['-czf', archivePath, '-C', stage, xctestrun, ...appPaths], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+    stdio: 'inherit',
+  });
+  const manifest = { version, sha256: sha256(archivePath), ...manifestFields, xctestrun };
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  if (process.env.GITHUB_OUTPUT) {
+    fs.appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      `archive_path=${archivePath}\nmanifest_path=${manifestPath}\n`,
+    );
+  }
+}
+
+function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
+  const sourceXctestrun = path.resolve(xctestrunPath);
+  const { build, products, realProducts, xctestrun } = readCertifiedBuild(
+    path.resolve(derivedPath),
+    sourceXctestrun,
+  );
+  const portable = portableXctestrun(plist(sourceXctestrun));
+  const runnerSourceFingerprint = resolveReleaseSourceFingerprint(build.runnerSourceFingerprint);
+  const { productPaths } = build.artifacts;
+  const appPaths = resolveAppPaths(productPaths, products);
 
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-ios-local-runner-'));
   try {
-    const stagedXctestrun = path.join(stage, xctestrun);
-    execFileSync('plutil', ['-convert', 'xml1', '-o', stagedXctestrun, sourceXctestrun]);
-    fs.writeFileSync(
-      stagedXctestrun,
-      fs.readFileSync(stagedXctestrun, 'utf8').replaceAll('/private__TESTROOT__/', '__TESTROOT__/'),
-    );
-    for (const { keyPath, value } of xctestrunEdits) {
-      execFileSync(
-        'plutil',
-        value === undefined
-          ? ['-remove', keyPath, stagedXctestrun]
-          : ['-replace', keyPath, '-string', value, stagedXctestrun],
-      );
-    }
-    for (const app of appPaths) {
-      const source = path.join(products, app);
-      if (fs.realpathSync(source) !== path.join(realProducts, app)) {
-        throw new Error(`Symlink in runner product path: ${app}`);
-      }
-      const destination = path.join(stage, app);
-      fs.cpSync(source, destination, { recursive: true, filter: includeProductEntry });
-      requireArm64Bundle(destination);
-    }
-    for (const product of artifacts.productPaths) {
-      const staged = path.join(stage, path.relative(products, product));
-      fs.accessSync(staged);
-      if (staged.endsWith('.xctest')) requireArm64Bundle(staged);
-    }
-
-    const stem = `agent-device-ios-local-runner-${version}`;
-    const archivePath = path.resolve(outputDir, `${stem}.tar.gz`);
-    const manifestPath = path.resolve(outputDir, `${stem}.manifest.json`);
-    fs.mkdirSync(outputDir, { recursive: true });
-    execFileSync('tar', ['-czf', archivePath, '-C', stage, xctestrun, ...appPaths], {
-      env: { ...process.env, COPYFILE_DISABLE: '1' },
-      stdio: 'inherit',
+    // The archive ships exactly the plist that portableXctestrun validated.
+    execFileSync('plutil', ['-convert', 'xml1', '-o', path.join(stage, xctestrun), '-'], {
+      input: JSON.stringify(portable),
     });
-    const manifest = {
+    stageProducts(stage, { products, realProducts, appPaths, productPaths });
+    writeRelease({
       version,
-      sha256: sha256(archivePath),
-      xcodeVersion,
-      xcodeBuildVersion,
-      sdkName,
-      architecture: 'arm64',
-      sdkVersion,
-      sdkBuildVersion,
-      runnerSourceFingerprint,
+      outputDir,
+      stage,
       xctestrun,
-    };
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-    if (process.env.GITHUB_OUTPUT) {
-      fs.appendFileSync(
-        process.env.GITHUB_OUTPUT,
-        `archive_path=${archivePath}\nmanifest_path=${manifestPath}\n`,
-      );
-    }
+      appPaths,
+      manifestFields: {
+        xcodeVersion: build.xcodeVersion,
+        xcodeBuildVersion: build.xcodeBuildVersion,
+        sdkName: build.sdkName,
+        architecture: 'arm64',
+        sdkVersion: build.sdkVersion,
+        sdkBuildVersion: build.sdkBuildVersion,
+        runnerSourceFingerprint,
+      },
+    });
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

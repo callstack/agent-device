@@ -25,42 +25,49 @@ const environmentKeys = [
 ];
 
 // Xcode inserts the Main Thread Checker from the build host's mounted simulator runtime.
-const mainThreadChecker = /^\/.*\/usr\/lib\/libMainThreadChecker\.dylib$/;
+const mainThreadChecker =
+  /^\/.*\.simruntime\/Contents\/Resources\/RuntimeRoot\/usr\/lib\/libMainThreadChecker\.dylib$/;
 
 /**
- * Returns the plutil edits that make an xctestrun launchable on another host: Xcode's
- * coverage metadata names the build host's source directory, and the Main Thread Checker
- * path names its simulator runtime mount. Throws if the edited plist still names a
- * host-absolute or unsafe path.
+ * Returns the xctestrun to ship in the local runner archive. Xcode's coverage metadata names
+ * the build host's source directory, the Main Thread Checker path names its simulator runtime
+ * mount, and a TESTROOT on the canonical macOS path carries a `/private` prefix. Throws if the
+ * returned plist still names a host-absolute or unsafe path.
  */
-export function portableXctestrunEdits(xctestrun) {
-  const portable = structuredClone(xctestrun);
-  const edits = [];
-  if ('CodeCoverageBuildableInfos' in portable) {
-    delete portable.CodeCoverageBuildableInfos;
-    edits.push({ keyPath: 'CodeCoverageBuildableInfos' });
+export function portableXctestrun(xctestrun) {
+  const portable = normalizeTestRoot(xctestrun);
+  for (const info of portable.CodeCoverageBuildableInfos ?? []) {
+    delete info.SourceFilesCommonPathPrefix;
   }
-  for (const [c, configuration] of (portable.TestConfigurations ?? []).entries()) {
-    for (const [t, target] of (configuration.TestTargets ?? []).entries()) {
-      for (const environmentKey of environmentKeys) {
-        const environment = target[environmentKey];
-        const libraries = environment?.DYLD_INSERT_LIBRARIES;
-        if (typeof libraries !== 'string') continue;
-        const kept = libraries.split(':').filter((item) => !mainThreadChecker.test(item));
-        if (kept.join(':') === libraries) continue;
-        const keyPath = `TestConfigurations.${c}.TestTargets.${t}.${environmentKey}.DYLD_INSERT_LIBRARIES`;
-        if (kept.length) {
-          environment.DYLD_INSERT_LIBRARIES = kept.join(':');
-          edits.push({ keyPath, value: environment.DYLD_INSERT_LIBRARIES });
-        } else {
-          delete environment.DYLD_INSERT_LIBRARIES;
-          edits.push({ keyPath });
-        }
-      }
-    }
+  for (const configuration of portable.TestConfigurations ?? []) {
+    for (const target of configuration.TestTargets ?? []) dropMainThreadChecker(target);
   }
   validateXctestrunPaths(portable);
-  return edits;
+  return portable;
+}
+
+function normalizeTestRoot(value) {
+  if (Array.isArray(value)) return value.map(normalizeTestRoot);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, normalizeTestRoot(item)]),
+    );
+  }
+  return typeof value === 'string'
+    ? value.replaceAll('/private__TESTROOT__/', '__TESTROOT__/')
+    : value;
+}
+
+function dropMainThreadChecker(target) {
+  for (const environmentKey of environmentKeys) {
+    const environment = target[environmentKey];
+    if (typeof environment?.DYLD_INSERT_LIBRARIES !== 'string') continue;
+    const kept = environment.DYLD_INSERT_LIBRARIES.split(':').filter(
+      (item) => !mainThreadChecker.test(item),
+    );
+    if (kept.length) environment.DYLD_INSERT_LIBRARIES = kept.join(':');
+    else delete environment.DYLD_INSERT_LIBRARIES;
+  }
 }
 
 function validateXctestrunPaths(value, key) {
@@ -81,15 +88,13 @@ function validateXctestrunPathValue(value, key) {
     return;
   }
   for (const item of value.split(':')) {
-    // Xcode emits a /private prefix for a TESTROOT on the canonical macOS path.
-    const portable = item.replace(/^\/private(?=__TESTROOT__\/)/, '');
     if (
-      portable.startsWith('/') &&
-      !(key === 'DYLD_INSERT_LIBRARIES' && portable === '/usr/lib/libRPAC.dylib')
+      item.startsWith('/') &&
+      !(key === 'DYLD_INSERT_LIBRARIES' && item === '/usr/lib/libRPAC.dylib')
     ) {
       throw new Error(`Absolute path in xctestrun: ${key}`);
     }
-    const reference = /^__[A-Z_]+__\/(.*)$/.exec(portable);
+    const reference = /^__[A-Z_]+__\/(.*)$/.exec(item);
     if (reference) requireSafeRelativePath(reference[1]);
   }
 }
