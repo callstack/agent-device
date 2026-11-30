@@ -50,7 +50,7 @@ export async function postCloudAuthJson<T>(options: {
     const response = await fetchImpl(url, { ...init, redirect: 'manual', signal });
     if (!REDIRECT_STATUSES.has(response.status)) {
       return await readCloudJsonResponse<T>(response, {
-        invalidJsonMessage: `Cloud auth endpoint returned invalid JSON (${response.status}).`,
+        origin: requestUrl.origin,
         rejectedMessage: 'Cloud auth endpoint rejected the request.',
         classifyRejectedBody: options.classifyRejectedBody,
       });
