@@ -31,16 +31,51 @@ type Envelope = Parameters<
 
 export type DescriptorEvidence =
   | Readonly<{ status: 'matched'; evidence: NativeManifest }>
-  | Readonly<{ status: 'transport-unavailable' | 'ownership-lost' }>;
+  | Readonly<{ status: 'transport-unavailable' | 'ownership-lost' }>
+  | Readonly<{ status: 'boot-ended'; recorderLiveAtMs: number }>;
 
-async function readDescriptorEvidence(params: {
+type DescriptorEvidenceParams = {
   transport: Transport;
   device: Parameters<typeof nativeManifestMatchesEnvelope>[1];
   envelope: Envelope;
   descriptor: AndroidRecordingDescriptor;
-}): Promise<DescriptorEvidence> {
-  const { transport, device, envelope, descriptor } = params;
+  signal?: AbortSignal;
+};
+
+/**
+ * `boot-ended`: the device holds no matching evidence and has finished a boot that began after this
+ * recording's recorder was seen running, so that recorder is gone (ADR 0040). A marker read before
+ * storage was readable reads as absent, so absence counts only from a read made between two probes
+ * that name the same completed, unlocked boot.
+ */
+async function readDescriptorEvidence(
+  params: DescriptorEvidenceParams,
+): Promise<DescriptorEvidence> {
+  const { transport, descriptor } = params;
   if (descriptor.transportMode !== transport.mode) return { status: 'transport-unavailable' };
+  const first = await readMatchingEvidence(params);
+  const { recorderLiveAtMs } = descriptor;
+  if (first.status !== 'unmatched') return first;
+  if (recorderLiveAtMs === undefined) return { status: 'ownership-lost' };
+  const before = await transport.observeBootTimeMs(params.signal);
+  if (!before.observed || before.bootedAtMs <= recorderLiveAtMs)
+    return { status: 'ownership-lost' };
+  const second = await readMatchingEvidence(params);
+  if (second.status !== 'unmatched') return second;
+  const after = await transport.observeBootTimeMs(params.signal);
+  return after.observed && after.bootId === before.bootId
+    ? { status: 'boot-ended', recorderLiveAtMs }
+    : { status: 'ownership-lost' };
+}
+
+async function readMatchingEvidence(
+  params: DescriptorEvidenceParams,
+): Promise<
+  | Readonly<{ status: 'matched'; evidence: NativeManifest }>
+  | Readonly<{ status: 'transport-unavailable' }>
+  | Readonly<{ status: 'unmatched' }>
+> {
+  const { transport, device, envelope, descriptor } = params;
   const nativeRead = await transport.readManifest(descriptor.manifestPath);
   if (nativeRead.status === 'unavailable') return { status: 'transport-unavailable' };
   const evidence =
@@ -49,7 +84,7 @@ async function readDescriptorEvidence(params: {
     nativeManifestMatchesEnvelope(evidence, device, envelope) &&
     nativeManifestMatchesDescriptor(evidence, descriptor)
     ? { status: 'matched', evidence }
-    : { status: 'ownership-lost' };
+    : { status: 'unmatched' };
 }
 
 export async function readLiveEvidence(params: {
@@ -82,6 +117,7 @@ export async function reattachAndroidRecording(params: {
   transport: Transport;
   device: Parameters<typeof nativeManifestMatchesEnvelope>[1];
   input: Parameters<ScreenRecordingRuntimeOperations['screenRecordingReattach']>[0];
+  signal?: AbortSignal;
 }) {
   const { host, transport, device, input } = params;
   const parsed = androidScreenRecordingDescriptorCodec.decode(input.envelope.descriptor.body);
@@ -92,7 +128,9 @@ export async function reattachAndroidRecording(params: {
     device,
     envelope: input.envelope,
     descriptor: parsed.descriptor,
+    signal: params.signal,
   });
+  if (recovered.status === 'boot-ended') return { status: 'missing' as const };
   if (recovered.status !== 'matched')
     return unreattachable(
       recovered.status === 'transport-unavailable'
@@ -128,6 +166,7 @@ export async function cleanupAndroidRecording(params: {
     envelope: params.input.envelope,
     descriptor: parsed.descriptor,
   });
+  if (recovered.status === 'boot-ended') return { status: 'already-missing' };
   if (recovered.status !== 'matched')
     return recovered.status === 'transport-unavailable'
       ? { status: 'cleanup-pending', reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason }

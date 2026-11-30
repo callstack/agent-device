@@ -283,6 +283,9 @@ The existing `owned-processes.json` reaper keeps its narrow job:
 native children left behind by an incomplete start, before any manifest existed.
 It prefers `SIGINT` for `simctl` (#2457).
 
+A record that names when its recorder was first seen running (`recorderLiveAtMs`) settles as already missing once its device no longer holds its evidence and has completed a boot that began after that instant, with credential storage unlocked and emulated storage mounted (ADR 0040).
+The evidence read must fall between two probes of that same boot, so a marker kept across a reboot is never read as absent before it is readable.
+
 Artifact cleanup is a separate, explicit decision (rule 6).
 Session teardown and failed-start rollback dispose through the backend under the fence.
 They do this only after the manifest records that no recoverable export is lost.
