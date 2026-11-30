@@ -312,6 +312,9 @@
       "optional": true
     }
   },
+  "dependencies": {
+    "@eslint-community/regexpp": "4.12.2"
+  },
   "devDependencies": {
     "@agent-device/ad-replay": "workspace:*",
     "@agent-device/ad-script": "workspace:*",
@@ -354,7 +357,6 @@
     "@agent-device/xml": "workspace:*",
     "@arethetypeswrong/cli": "^0.18.5",
     "@chenglou/freerange": "^0.0.4",
-    "@eslint-community/regexpp": "4.12.2",
     "@limrun/api": "^0.69.1",
     "@nkzw/eslint-plugin": "^2.0.0",
     "@nkzw/oxlint-config": "^1.3.0",
