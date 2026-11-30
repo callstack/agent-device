@@ -29,12 +29,12 @@ A failed command can look like a fast success. Before you record its time, check
 
 ## Ownership and cleanup
 
-Use one session per purpose. To isolate daemon state, create a directory with `mktemp -d` and pass it to `--state-dir`.
-Close every session you opened, even after failure. Reuse its session, platform, UDID, and state directory.
+Use one session per purpose. Isolate daemon state with `mktemp -d` and `--state-dir`.
+After success or failure, close using the original session, platform, UDID, and state directory.
 Use plain `close` for a local device your `open` booted.
 If policy denies `device-shutdown`, read the warning.
 Keep prebooted devices running unless the user requests shutdown.
-For a failed cold open (#4764): on a dedicated stopped AVD, cancel a cold `open` while it boots, and fail one after the boot completes. Check the emulator pid is gone afterwards and the error carries `details.failedOpenEmulatorCleanup`.
+On a dedicated stopped AVD, cancel one cold `open` during boot and fail another after boot (#4764). For each, verify emulator exit and `details.failedOpenEmulatorCleanup`.
 
 For `DEVICE_IN_USE` or stuck cleanup, follow [claim release](../../website/docs/docs/sessions.md#release-a-device-another-session-or-workspace-holds).
 Do not search for PIDs. Do not steal the claim.
