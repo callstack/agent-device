@@ -368,7 +368,7 @@ test('slow hosted allocation prints only safe deadlines and stops polling after 
     expect(url.origin).toBe('https://cloud.example');
     expect(url.pathname).toBe('/v1/sessions');
     expect([...url.searchParams]).toEqual([['idempotencyKey', requestKey]]);
-    expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
   }
 
   pendingPoll.resolve(Response.json({ state: 'running', deadlineAt: deadline }));
