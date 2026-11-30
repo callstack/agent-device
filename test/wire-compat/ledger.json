@@ -161,7 +161,7 @@
     "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon": "sha256:0f6a714c5f60ce4e8548d811b516d8b6241eca9f7e5414733732da395b8a00e7",
     "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:6d9aba219e6fafbdbcef76d30ed99fbb4f61dcc525242a0a76c3dc1bdacd24e2",
     "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:0495174ab15a8c5a7c159eb957d3fc463a856b151c47a77cf0d567eb9843ee21",
-    "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath": "sha256:e8b1cb5243194e1d4fc7e376979ca5aae3aaf55cfdd33102e1410b2033fb3a4f",
+    "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath": "sha256:c0fdd490bb6e596adbbc2b9db35230eac5373c313fc5a230ac09ec70320694bb",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDaemonErrorPayload": "sha256:8fbcbcdf4bae7b66a08e465a72593794f36364759f18f1a814cd39dfdb76f309",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDiagnosticsEndpoint": "sha256:c1d5fe2fe90c425502cf8b7c87d6606374d6af65b4e9faf942a416f683930bdc",
     "packages/remote/src/remote-request-diagnostics.ts#buildRemoteRequestDiagnosticsUrl": "sha256:30a1a9bf0df24d3564a616699916a3bb4360c2b4d21c4ad0562fb0c1e738d0a9",
@@ -243,7 +243,7 @@
     "packages/daemon-contracts/src/daemon-resolution.ts#DaemonCapability": "sha256:2a5acf280a72e3d54c5ad7b52aece3ced37a30e4e721ef106a98e3bbd18ddbc3",
     "packages/daemon-contracts/src/daemon-resolution.ts#readDaemonCapabilities": "sha256:e410d36be74d307f7e5d8ddae63af5aae77f8eef77951ce9eeb7724f2fefae88",
     "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:ba600575e06995bc903c107477b23f7853e920751452a50a9734fab6677326bf",
-    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:dd8726c99d2e5a4c63ad5f66392732d0116496af50251d7d03007d605b29012d",
+    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:d8fcb526605e7a255198fb530fc6b22fcda0788ab30f0f83462559ba81a9ad0b",
     "packages/remote/src/daemon-artifacts.ts#DroppedArtifact": "sha256:c340f0a9a4b99d0664f8c32ac78b3a054c95e7f171cf3531331f7cdc143e0cfb",
     "packages/remote/src/session-script-destination.ts#SessionScriptDelivery": "sha256:741fafbb8e2b43e2e967b2f4206f1d60017a636f63e3cde68b6258fd4efefa18",
     "packages/remote/src/script-version-publisher.ts#publishScriptVersion": "sha256:b37b9391d20f535ca9c0858f92ed37943297c7acbf1fb10f8cad5cd5b53423eb",
@@ -281,6 +281,16 @@
       "declaration": "packages/remote/src/daemon-artifacts.ts#downloadRemoteArtifact",
       "digest": "sha256:3f3b6c01601c54ab2c76c8cb0946de623da4d24ba32254c75ae8a3993f66adcf",
       "rationale": "#2246 selects a file or directory destination once. Directory downloads stage and safely extract beside the destination, propagate timeout cancellation through both operations, and atomically rename the complete top-level entry; returning that local path is client-only state. The GET /artifacts/:id request and response framing, and every existing file artifact call site's behavior, are unchanged. #4511 passes every download parameter, including the new client-local maxBytes, through to the downloader instead of copying each field. The GET /artifacts/:id request and response framing are unchanged."
+    },
+    {
+      "declaration": "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact",
+      "digest": "sha256:d8fcb526605e7a255198fb530fc6b22fcda0788ab30f0f83462559ba81a9ad0b",
+      "rationale": "Client-only artifact handling under ADR 0006: only a test response's artifactsDir field with test-artifacts type selects local directory extraction. Other artifacts use the existing GET /artifacts/:id request and file download. No request field, route, authentication rule, response framing, or daemon output changes. An older daemon's artifact record still parses; a new client only narrows its local extraction decision."
+    },
+    {
+      "declaration": "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath",
+      "digest": "sha256:c0fdd490bb6e596adbbc2b9db35230eac5373c313fc5a230ac09ec70320694bb",
+      "rationale": "Client-only artifact destination selection under ADR 0006: a Windows file name containing a colon is refused before a local write, so a daemon cannot select an alternate data stream. The existing GET /artifacts/:id request, artifact record parsing, and response framing are unchanged. An unsafe artifact is dropped locally with a warning while the command result keeps its outcome."
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-rpc.ts#buildHttpRpcPayload",
