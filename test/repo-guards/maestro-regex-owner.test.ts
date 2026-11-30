@@ -36,6 +36,22 @@ function regexBypassViolations(source: string, filePath: string): string[] {
     arguments?: Node[];
     [key: string]: unknown;
   };
+  function calledName(callee: Node | undefined): unknown {
+    if (callee?.type === 'Identifier') return callee.name;
+    if (callee?.type === 'MemberExpression') return callee.property?.name ?? callee.property?.value;
+    return undefined;
+  }
+  function isRegexBypass(node: Node): boolean {
+    if (node.type !== 'NewExpression' && node.type !== 'CallExpression') return false;
+    const name = calledName(node.callee);
+    if (name === 'RegExp') return true;
+    return (
+      node.type === 'CallExpression' &&
+      node.callee?.type === 'MemberExpression' &&
+      (name === 'match' || name === 'matchAll' || name === 'search') &&
+      node.arguments?.[0]?.regex === undefined
+    );
+  }
   function visit(value: unknown): void {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) {
@@ -43,23 +59,9 @@ function regexBypassViolations(source: string, filePath: string): string[] {
       return;
     }
     const node = value as Node;
-    if (node.type === 'NewExpression' || node.type === 'CallExpression') {
-      const callee = node.callee;
-      const name =
-        callee?.type === 'Identifier'
-          ? callee.name
-          : callee?.type === 'MemberExpression'
-            ? (callee.property?.name ?? callee.property?.value)
-            : undefined;
-      const implicitRegex =
-        node.type === 'CallExpression' &&
-        callee?.type === 'MemberExpression' &&
-        (name === 'match' || name === 'matchAll' || name === 'search') &&
-        node.arguments?.[0]?.regex === undefined;
-      if (name === 'RegExp' || implicitRegex) {
-        const line = source.slice(0, node.start).split('\n').length;
-        violations.push(`${path.relative(SOURCE_ROOT, filePath)}:${line}`);
-      }
+    if (isRegexBypass(node)) {
+      const line = source.slice(0, node.start).split('\n').length;
+      violations.push(`${path.relative(SOURCE_ROOT, filePath)}:${line}`);
     }
     for (const child of Object.values(node)) visit(child);
   }
