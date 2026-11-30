@@ -26,7 +26,7 @@ export type AgentBrowserFleet = Readonly<{
   /** Every launched browser exited without a close: drop them. Launching ones stay. */
   evictLaunched(): void;
   /** The sessions whose browser is launching or up, whether or not the daemon published them. */
-  sessions(): readonly string[];
+  sessions(startingSession?: string): readonly string[];
 }>;
 
 const fleets = new WeakMap<OwnedProcessRecordStore, AgentBrowserFleet>();
@@ -60,6 +60,12 @@ function createAgentBrowserFleet(): AgentBrowserFleet {
     evictLaunched() {
       launched.clear();
     },
-    sessions: () => [...new Set([...opening.keys(), ...launched])],
+    sessions(startingSession) {
+      const sessions = new Set(launched);
+      for (const [name, count] of opening) {
+        if (name !== startingSession || count > 1) sessions.add(name);
+      }
+      return [...sessions];
+    },
   });
 }

@@ -83,7 +83,7 @@ export async function cleanupManagedAgentBrowserOrphans(
     if (fleet.sessions().length > 0 && (await managedWebBrowserProcessRecordIsDead(store))) {
       fleet.evictLaunched();
     }
-    const fleetSessions = fleet.sessions().filter((name) => name !== options.startingSession);
+    const fleetSessions = fleet.sessions(options.startingSession);
     if (fleetSessions.length > 0) {
       return skippedCleanupResult('open-web-session', { openWebSessionNames: fleetSessions });
     }

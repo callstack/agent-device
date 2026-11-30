@@ -680,9 +680,9 @@ async function finalizeAgentBrowserProcessRecord(params: {
     if (!params.status.installed) return;
     try {
       const otherSessions = uniqueStrings([
-        ...(params.options.openWebSessionNames?.() ?? []),
+        ...(params.options.openWebSessionNames?.() ?? []).filter((name) => name !== currentSession),
         ...fleet.sessions(),
-      ]).filter((name) => name !== currentSession);
+      ]);
       if (canClearAgentBrowserRecord(params, otherSessions.length)) {
         store.clear({ kind: 'daemon' });
         return;
@@ -715,7 +715,7 @@ function settleFleetMembership(
 ): void {
   const succeeded = params.commandCompleted && params.semanticSuccess && params.exitCode === 0;
   if (params.cliArgs[0] === 'open') fleet.openSettled(session, succeeded);
-  else if (params.cliArgs[0] === 'close' && params.commandCompleted) fleet.closed(session);
+  else if (params.cliArgs[0] === 'close' && succeeded) fleet.closed(session);
 }
 
 /**
