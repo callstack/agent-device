@@ -1,0 +1,191 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
+import { createCloudSession } from './cloud-session-api.ts';
+
+const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
+const request = {
+  platform: 'android',
+  vendor: 'provider-a',
+  accepts: ['agent-device-daemon'],
+  maxMinutes: 15,
+} as const;
+const attempt = { key: 'cloud-key', observeId: () => undefined };
+const response = {
+  id: '00000000-0000-4000-8000-000000000001',
+  platform: 'android',
+  vendor: 'provider-a',
+  transport: 'agent-device-daemon',
+  deadlineAt: '2026-11-19T15:00:00Z',
+  attach: {
+    kind: 'agent-device-daemon',
+    daemonBaseUrl: 'https://instance.example',
+    daemonAuthToken: 'instance-token',
+  },
+} as const;
+
+let stderr: string[] = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+  stderr = [];
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+    stderr.push(String(chunk));
+    return true;
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const rateLimited = (retryAfter?: string) =>
+  Response.json(
+    { error: 'rate_limited' },
+    { status: 429, headers: retryAfter === undefined ? {} : { 'Retry-After': retryAfter } },
+  );
+
+// Progress reads are GETs; only creates take a scripted answer.
+function stubCreates(answer: (create: number) => Response) {
+  const keys: Array<string | null> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: URL, init: RequestInit) => {
+      if (init.method !== 'POST') return new Response(null, { status: 404 });
+      keys.push(new Headers(init.headers).get('Idempotency-Key'));
+      return answer(keys.length);
+    }),
+  );
+  return keys;
+}
+
+test.each([
+  ['a Retry-After in seconds', '30', 30_000],
+  ['a Retry-After shorter than the interval', '1', 2_000],
+  ['no Retry-After', undefined, 2_000],
+  ['an HTTP date', 'Mon, 30 Nov 2026 12:00:00 GMT', 2_000],
+  ['a fractional value', '30.5', 2_000],
+  ['a negative value', '-30', 2_000],
+])('replays a rate limited create after %s', async (_case, retryAfter, waitMs) => {
+  const keys = stubCreates((create) =>
+    create === 1 ? rateLimited(retryAfter) : Response.json(response, { status: 201 }),
+  );
+  const budget = startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
+  const created = createCloudSession(access, request, attempt, budget);
+  await vi.advanceTimersByTimeAsync(waitMs - 1);
+  expect(keys).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(created).resolves.toMatchObject({ binding: { id: response.id } });
+  expect(keys).toEqual(['cloud-key', 'cloud-key']);
+  expect(stderr).toEqual(['connect cloud: waiting on rate limit, 0s elapsed\n']);
+  budget.dispose();
+});
+
+test('reports one progress line for consecutive rate limits', async () => {
+  const keys = stubCreates((create) =>
+    create < 4 ? rateLimited() : Response.json(response, { status: 201 }),
+  );
+  const budget = startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
+  const created = createCloudSession(access, request, attempt, budget);
+  await vi.advanceTimersByTimeAsync(6_000);
+  await created;
+  expect(keys).toHaveLength(4);
+  expect(stderr).toEqual(['connect cloud: waiting on rate limit, 0s elapsed\n']);
+  budget.dispose();
+});
+
+const refusal = (tryAgain: string) => ({
+  code: 'COMMAND_FAILED',
+  message: `The cloud service is rate limiting session starts. Try again in ${tryAgain} s.`,
+  details: { status: 429, reason: 'rate_limited', stage: 'allocation' },
+});
+
+test.each([
+  { retryAfter: '600', totalMs: 10_000, tryAgain: '600' },
+  { retryAfter: '10', totalMs: 10_000, tryAgain: '10' },
+  { retryAfter: undefined, totalMs: 1_500, tryAgain: '2' },
+  { retryAfter: '2147483647', totalMs: HOSTED_CONNECT_BUDGET_MS, tryAgain: '2147483647' },
+  {
+    retryAfter: '123456789012345678901234567890',
+    totalMs: HOSTED_CONNECT_BUDGET_MS,
+    tryAgain: '123456789012345678901234567890',
+  },
+])(
+  'fails at once when the rate limit outlasts the budget (%j)',
+  async ({ retryAfter, totalMs, tryAgain }) => {
+    const keys = stubCreates(() => rateLimited(retryAfter));
+    const budget = startConnectBudget({ totalMs });
+    // No timer advances before the rejection.
+    await expect(createCloudSession(access, request, attempt, budget)).rejects.toMatchObject(
+      refusal(tryAgain),
+    );
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(keys).toHaveLength(1);
+    expect(stderr).toEqual([]);
+    budget.dispose();
+  },
+);
+
+test('fails as rate limited when repeated waits use up the budget', async () => {
+  const keys = stubCreates(() => rateLimited());
+  const budget = startConnectBudget({ totalMs: 5_000 });
+  const refused = expect(
+    createCloudSession(access, request, attempt, budget),
+  ).rejects.toMatchObject(refusal('2'));
+  await vi.advanceTimersByTimeAsync(4_000);
+  await refused;
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(keys).toHaveLength(3);
+  budget.dispose();
+});
+
+test('polls allocation progress again once a replayed create is in flight', async () => {
+  let creates = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: URL, init: RequestInit) => {
+      if (init.method !== 'POST') return new Response(null, { status: 404 });
+      creates += 1;
+      if (creates === 1) return rateLimited('30');
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      return Response.json(response, { status: 201 });
+    }),
+  );
+  const budget = startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
+  const created = createCloudSession(access, request, attempt, budget);
+  await vi.advanceTimersByTimeAsync(36_000);
+  await created;
+  expect(stderr).toEqual([
+    'connect cloud: waiting on rate limit, 0s elapsed\n',
+    'connect cloud: allocating, 35s elapsed\n',
+  ]);
+  budget.dispose();
+});
+
+test('an interrupt during a rate limit wait reports connect_cancelled', async () => {
+  const keys = stubCreates(() => rateLimited('60'));
+  const interrupt = new AbortController();
+  const budget = startConnectBudget({
+    totalMs: HOSTED_CONNECT_BUDGET_MS,
+    cancel: interrupt.signal,
+  });
+  const refused = expect(
+    createCloudSession(access, request, attempt, budget),
+  ).rejects.toMatchObject({ details: { reason: 'connect_cancelled', stage: 'allocation' } });
+  await vi.advanceTimersByTimeAsync(1_000);
+  interrupt.abort();
+  await refused;
+  expect(keys).toHaveLength(1);
+});
+
+test('keeps a 429 without a body final', async () => {
+  const keys = stubCreates(
+    () => new Response(null, { status: 429, headers: { 'Retry-After': '1' } }),
+  );
+  const budget = startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
+  await expect(createCloudSession(access, request, attempt, budget)).rejects.toMatchObject({
+    message: 'Cloud session API could not create a session.',
+    details: { status: 429 },
+  });
+  expect(keys).toHaveLength(1);
+  budget.dispose();
+});
