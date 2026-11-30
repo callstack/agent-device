@@ -41,17 +41,48 @@ for (const [subnet, prefix] of [
   deniedIpv4.addSubnet(subnet, prefix, 'ipv4');
 }
 
-const globalIpv6 = new BlockList();
-globalIpv6.addSubnet('2000::', 3, 'ipv6');
-const deniedIpv6 = new BlockList();
+// IANA IPv6 Global Unicast Address Space (2025-10-10): unlisted 2000::/3 ranges are reserved.
+const allocatedIpv6 = new BlockList();
 for (const [subnet, prefix] of [
-  ['2001::', 23],
-  ['2001:db8::', 32],
-  ['2002::', 16],
-  ['3fff::', 20],
+  ['2001:200::', 23],
+  ['2001:400::', 23],
+  ['2001:600::', 23],
+  ['2001:800::', 22],
+  ['2001:c00::', 23],
+  ['2001:e00::', 23],
+  ['2001:1200::', 23],
+  ['2001:1400::', 22],
+  ['2001:1800::', 23],
+  ['2001:1a00::', 23],
+  ['2001:1c00::', 22],
+  ['2001:2000::', 19],
+  ['2001:4000::', 23],
+  ['2001:4200::', 23],
+  ['2001:4400::', 23],
+  ['2001:4600::', 23],
+  ['2001:4800::', 23],
+  ['2001:4a00::', 23],
+  ['2001:4c00::', 23],
+  ['2001:5000::', 20],
+  ['2001:8000::', 19],
+  ['2001:a000::', 20],
+  ['2001:b000::', 20],
+  ['2003::', 18],
+  ['2400::', 12],
+  ['2410::', 12],
+  ['2600::', 12],
+  ['2610::', 23],
+  ['2620::', 23],
+  ['2630::', 12],
+  ['2800::', 12],
+  ['2a00::', 12],
+  ['2a10::', 12],
+  ['2c00::', 12],
 ] as const) {
-  deniedIpv6.addSubnet(subnet, prefix, 'ipv6');
+  allocatedIpv6.addSubnet(subnet, prefix, 'ipv6');
 }
+const deniedIpv6 = new BlockList();
+deniedIpv6.addSubnet('2001:db8::', 32, 'ipv6');
 
 // Classifies one connection's complete DNS answer set. The proxy must call it again for each new connection.
 export function admitPublicDestinationAddress(
@@ -147,6 +178,6 @@ function parseAddress(address: string): ResolvedAddress | undefined {
 function isGlobalAddress(candidate: ResolvedAddress): boolean {
   if (candidate.family === 4) return !deniedIpv4.check(candidate.address, 'ipv4');
   return (
-    globalIpv6.check(candidate.address, 'ipv6') && !deniedIpv6.check(candidate.address, 'ipv6')
+    allocatedIpv6.check(candidate.address, 'ipv6') && !deniedIpv6.check(candidate.address, 'ipv6')
   );
 }

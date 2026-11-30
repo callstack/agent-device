@@ -21,6 +21,12 @@ test('admits public numeric IPv4 and IPv6 destinations after canonicalization', 
     address: '2001:4860:4860::8888',
     family: 6,
   });
+  assert.deepEqual(literal('2606:4700:4700::1111'), {
+    ok: true,
+    hostname: '2606:4700:4700::1111',
+    address: '2606:4700:4700::1111',
+    family: 6,
+  });
   assert.deepEqual(literal('::ffff:8.8.8.8'), {
     ok: true,
     hostname: '::ffff:808:808',
@@ -57,6 +63,9 @@ test('refuses reserved and host-local numeric destinations, including IPv4 URL v
     '2001::1',
     '2001:db8::1',
     '2002::1',
+    '2d00::1',
+    '3000::1',
+    '3ffe::1',
     '3fff::1',
     'fc00::1',
     'fe80::1',
