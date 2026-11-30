@@ -2,7 +2,7 @@
 title: ADC
 ---
 
-ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
+ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server. `settings text-size` reads the device font scale; ADC sessions do not write settings.
 
 From a checkout containing the ADC plugin on `0.22`, you can build and install the plugin before its npm release.
 
