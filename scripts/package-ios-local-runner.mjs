@@ -139,7 +139,11 @@ function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
     sourceXctestrun,
   );
   const portableXml = portableXctestrunXml(
-    execFileSync('plutil', ['-convert', 'xml1', '-o', '-', sourceXctestrun], { encoding: 'utf8' }),
+    // A coverage-enabled build lists every source file, so the XML can outgrow the default buffer.
+    execFileSync('plutil', ['-convert', 'xml1', '-o', '-', sourceXctestrun], {
+      encoding: 'utf8',
+      maxBuffer: Infinity,
+    }),
   );
   const runnerSourceFingerprint = resolveReleaseSourceFingerprint(build.runnerSourceFingerprint);
   const { productPaths } = build.artifacts;
