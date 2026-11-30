@@ -146,7 +146,11 @@ test('agent-browser provider maps supported operations to session-scoped JSON co
     // Typed text reaches the backend only on stdin, never in its process-table-visible argv.
     assert.deepEqual(
       calls.filter((call) => call.args[0] === 'batch').map((call) => JSON.parse(call.stdin ?? '')),
-      [[['keyboard', 'type', 'Ada']], [['fill', '@e2', '--', 'Grace']], [['keyboard', 'type', 'hello']]],
+      [
+        [['keyboard', 'type', 'Ada']],
+        [['fill', '@e2', '--', 'Grace']],
+        [['keyboard', 'type', 'hello']],
+      ],
     );
   });
 });
