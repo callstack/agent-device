@@ -99,10 +99,10 @@ export function requireCloudApiAnswer(response: Response, origin: string): Respo
   throw unexpectedCloudApiAnswer(origin, status);
 }
 
-// A 5xx page is not one: a gateway answers with it while the API is unavailable.
+// A 5xx or 429 page is not one: a gateway answers with it while the API is unavailable or rate limits.
 function isWebPage(response: Response): boolean {
   const type = response.headers.get('content-type') ?? '';
-  return response.status < 500 && /^\s*text\/html\b/i.test(type);
+  return response.status < 500 && response.status !== 429 && /^\s*text\/html\b/i.test(type);
 }
 
 export function isUnexpectedCloudApiAnswer(error: unknown): boolean {
