@@ -44,6 +44,7 @@ test('long device labels keep literal matches but cannot silently pass regex abs
   expect(() => matchesMaestroRegex(`Details: ${'x'.repeat(8300)} End`, 'Details: x+ End')).toThrow(
     expect.objectContaining({
       code: 'INVALID_ARGS',
+      message: 'Maestro selector node value exceeds 8192 characters.',
       details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
     }),
   );

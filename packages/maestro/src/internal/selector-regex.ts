@@ -19,7 +19,12 @@ export function matchesMaestroRegex(value: string, pattern: string): boolean {
   const matcher = matcherForPattern(pattern);
   if ('literal' in matcher)
     return value.toLocaleLowerCase() === matcher.literal.toLocaleLowerCase();
-  if (value.length > MAX_VALUE_LENGTH) unsafeMaestroRegex();
+  if (value.length > MAX_VALUE_LENGTH) {
+    throw new AppError('INVALID_ARGS', 'Maestro selector node value exceeds 8192 characters.', {
+      reason: MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason,
+      retriable: false,
+    });
+  }
   return matcher.regex.test(value);
 }
 
