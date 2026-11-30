@@ -79,11 +79,12 @@ export function buildFillFailureDetails(
     };
   }
 
-  const sensitive = isSensitiveFillVerification(verification);
+  const clipped = verification.reason === 'text_clipped';
+  const sensitive = clipped || isSensitiveFillVerification(verification);
   const common = {
     failureReason: verification.reason ?? 'text_mismatch',
-    targetInput: toFillDiagnosticNode(verification.targetInput),
-    actualInput: toFillDiagnosticNode(verification.actualInput),
+    targetInput: toFillDiagnosticNode(verification.targetInput, clipped),
+    actualInput: toFillDiagnosticNode(verification.actualInput, clipped),
   };
   if (sensitive) {
     return {
@@ -114,9 +115,10 @@ function isMaskedFillText(text: string | null | undefined): boolean {
 
 function toFillDiagnosticNode(
   node: AndroidFillVerificationNode | null,
+  forceRedact = false,
 ): FillDiagnosticDetailsNode | null {
   if (!node) return null;
-  const textRedacted = isSensitiveFillDiagnosticNode(node);
+  const textRedacted = forceRedact || isSensitiveFillDiagnosticNode(node);
   return {
     ...node,
     text: textRedacted ? null : node.text,

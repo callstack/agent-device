@@ -13,6 +13,7 @@ import './test-utils/android-host-test-setup.ts';
 import assert from 'node:assert/strict';
 import { underFakeTimers } from './test-utils/fake-timers.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { DeadlineClock } from '@agent-device/host-kit/retry';
 import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
 import type { AndroidFillVerificationNode } from '../fill-diagnostics.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
@@ -37,17 +38,13 @@ const device: DeviceInfo = {
   booted: true,
 };
 
-function sampleBudget(samples: number): {
-  remainingMs(): number;
-  elapsedMs(): number;
-  isExpired(): boolean;
-} {
-  let remaining = samples;
-  const remainingMs = () => (remaining-- > 0 ? 150 : 0);
+function sampleBudget(samples: number): DeadlineClock {
+  const startedAt = Date.now();
+  const budgetMs = samples * 150;
   return {
-    remainingMs,
-    elapsedMs: () => (samples - Math.max(remaining, 0)) * 150,
-    isExpired: () => remaining <= 0,
+    remainingMs: () => Math.max(0, budgetMs - (Date.now() - startedAt)),
+    elapsedMs: () => Date.now() - startedAt,
+    isExpired: () => Date.now() - startedAt >= budgetMs,
   };
 }
 
@@ -151,7 +148,24 @@ test('a value that never lands is a mismatch read from the last sample', async (
   assert.equal(verification.ok, false);
   assert.equal(verification.reason, 'text_mismatch');
   assert.equal(verification.actual, `Key echo ${session.captureCount()}`);
-  assert.equal(session.captureCount(), 11, 'initial sample plus the ten-sample poll budget');
+});
+
+test('default verification stops at its 1500 ms deadline', async () => {
+  const session = createFillHelperSession({
+    textForCapture: (captureIndex) => `Key echo ${captureIndex}`,
+  });
+  const elapsedMs = await underFakeTimers(async () => {
+    const startedAt = Date.now();
+    await withFillHelperProvider(
+      session.provider,
+      async () =>
+        await verifyAndroidFilledText(device, 10, 10, 'chips', {
+          helperSessionScope: 'daemon-session',
+        }),
+    );
+    return Date.now() - startedAt;
+  });
+  assert.ok(elapsedMs >= 1500 && elapsedMs < 1700, `deadline elapsed ${elapsedMs} ms`);
 });
 
 test('the pre-action target read shares the daemon-session helper with the samples', async () => {

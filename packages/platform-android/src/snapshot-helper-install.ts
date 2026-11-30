@@ -1,8 +1,8 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
-  ANDROID_HELPER_ADMISSION_REASONS,
   inspectInstalledAndroidHelper,
   installAndroidHelperPackage,
+  newerUntrustedAndroidHelperError,
   verifyAndroidHelperApkChecksum,
 } from './helper-package-install.ts';
 import {
@@ -195,22 +195,6 @@ export async function ensureAndroidSnapshotHelper(options: {
       reason,
     };
   }
-  if (
-    installPolicy !== 'always' &&
-    installedVersionCode !== undefined &&
-    installedVersionCode > versionCode
-  ) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Installed Android helper is newer than the trusted artifact.',
-      {
-        reason: ANDROID_HELPER_ADMISSION_REASONS.newerUntrusted.reason,
-        packageName,
-        installedVersionCode,
-        versionCode,
-      },
-    );
-  }
   if (installPolicy === 'current-only') {
     throw new AppError(
       'COMMAND_FAILED',
@@ -222,6 +206,13 @@ export async function ensureAndroidSnapshotHelper(options: {
         installedVersionCode,
       },
     );
+  }
+  if (
+    installPolicy !== 'always' &&
+    installedVersionCode !== undefined &&
+    installedVersionCode > versionCode
+  ) {
+    throw newerUntrustedAndroidHelperError(packageName, installedVersionCode, versionCode);
   }
 
   let result: Awaited<ReturnType<AndroidAdbExecutor>>;

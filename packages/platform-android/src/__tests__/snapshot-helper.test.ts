@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { beforeEach, test, vi } from 'vitest';
+import { beforeEach, test } from 'vitest';
 import {
   captureAndroidSnapshotWithHelper,
   parseAndroidSnapshotHelperOutput,
@@ -20,8 +20,6 @@ import type {
 } from '../snapshot-helper-types.ts';
 import type { AndroidAdbProvider } from '../adb-executor.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
-import * as sessionLifecycle from '../snapshot-helper-session-lifecycle.ts';
-import type { AndroidSnapshotHelperSession } from '../snapshot-helper-session-lifecycle.ts';
 import { mkdtempForTest } from './test-utils/android-host-test-setup.ts';
 
 const manifest: AndroidSnapshotHelperManifest = {
@@ -401,7 +399,7 @@ test('installing a same-version different-sha helper evicts the stale install me
   assert.deepEqual(installs, [apkPathB, apkPathA]);
 });
 
-test('ensureAndroidSnapshotHelper revalidates a cached digest while a session stays live', async () => {
+test('ensureAndroidSnapshotHelper revalidates a cached installed digest', async () => {
   const tmpDir = await mkdtempForTest('snapshot-helper-install-cache-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
@@ -443,15 +441,6 @@ test('ensureAndroidSnapshotHelper revalidates a cached digest while a session st
     artifact,
     deviceKey: 'android:emulator-5554',
   });
-  const liveSession = vi
-    .spyOn(sessionLifecycle, 'getLiveAndroidSnapshotHelperSession')
-    .mockResolvedValue({
-      helper: {
-        packageName: localManifest.packageName,
-        helperVersionCode: localManifest.versionCode,
-        sha256: localManifest.sha256,
-      },
-    } as AndroidSnapshotHelperSession);
   const callsBeforeMemoHit = calls.length;
   const cached = await ensureAndroidSnapshotHelper({
     adb,
@@ -472,7 +461,6 @@ test('ensureAndroidSnapshotHelper revalidates a cached digest while a session st
     artifact,
     deviceKey: 'android:emulator-5554',
   });
-  liveSession.mockRestore();
   assert.equal(replaced.reason, 'mismatched');
   assert.equal(replaced.installed, true);
   assert.equal(calls.filter((args) => args[0] === 'install').length, 2);
