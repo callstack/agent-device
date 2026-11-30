@@ -17,7 +17,6 @@ import { deviceShape, type DeviceInfo } from '@agent-device/kernel/device';
 import { ANDROID_EMULATOR, UNKNOWN_KIND_DEVICE } from '../runtime.fixtures.ts';
 import { androidFoldableFacts, createAndroidFoldableOperations } from './runtime.ts';
 import { setAndroidFoldPose } from './pose.ts';
-import { createAndroidObservationAdapter } from '../observation.ts';
 
 const mockPose = vi.mocked(setAndroidFoldPose);
 
@@ -100,22 +99,4 @@ test('an aborted scope never reaches the emulator console', async () => {
   controller.abort();
   await expect(operations.setFoldPose?.({ pose: 'open' })).rejects.toThrow();
   expect(mockPose).not.toHaveBeenCalled();
-});
-
-test('a fold forgets the density, so the next dp request reads it again', async () => {
-  const device = { ...ANDROID_EMULATOR, id: 'emulator-fold-density' };
-  const observer = createAndroidObservationAdapter({
-    runAdb: vi.fn(async () => ({ exitCode: 0, stdout: 'Physical density: 420\n', stderr: '' })),
-    readSnapshotNodes: vi.fn(async () => []),
-    openApp: vi.fn(async () => {}),
-  });
-  await observer.readPixelDensity(device);
-  mockPose.mockResolvedValueOnce({ pose: 'open', hingeAngleDegrees: 180 });
-
-  await createAndroidFoldableOperations({
-    device,
-    signal: new AbortController().signal,
-  }).setFoldPose?.({ pose: 'open' });
-
-  await expect(observer.readPixelDensity(device, { deviceRead: false })).resolves.toBeUndefined();
 });

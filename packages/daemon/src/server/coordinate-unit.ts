@@ -15,25 +15,25 @@ import {
   readInteractionTargetFromPositionals,
 } from '@agent-device/selectors/interaction-positionals';
 import type { DaemonRequest } from '../core/daemon-request.ts';
+import type { SessionState } from '../core/session-state.ts';
 import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
 import type { LockedRequestScope } from './request-execution-scope.ts';
 
 type Scale = (value: number) => number;
 
 /**
- * Applies `meta.coordinateUnit: 'dp'` to one admitted request of a command that carries screen
- * geometry (`carriesScreenGeometry` in the registry). The router runs it per request, a batch step
- * included, inside the request's lock, so each request converts once and in order. The points,
- * deltas, distances, `--pixels`, and `--jitter-px` it sent become whole Android pixels before
- * dispatch, so handlers and the `.ad` recording see pixels. The response's geometry comes back in
- * fractional dp under a `coordinates` label, and an error's details the same way. The density is
- * the one the device's last snapshot reported, else its provider's, else one `wm density` read; a
- * device no local adb reaches skips the read. Without a density a request that sends geometry is
- * refused, and the rest stay in pixels; a non-Android device stays native. The label names the unit.
+ * The one boundary where `meta.coordinateUnit: 'dp'` applies, to an admitted request of a command
+ * that carries screen geometry (`carriesScreenGeometry` in the registry). The router runs it per
+ * request, a batch step included, inside the request's lock, so each request converts once and in
+ * order. The points, deltas, distances, `--pixels`, and `--jitter-px` it sent become whole Android
+ * pixels before dispatch, so handlers and the `.ad` recording see pixels. The response's geometry
+ * comes back in fractional dp under a `coordinates` label, and an error's details the same way.
+ * Without a density a request that sends geometry is refused, and the rest stay in pixels; a
+ * non-Android device stays native. The label names the unit.
  */
 export async function runInCoordinateUnit(
   scope: LockedRequestScope,
-  androidObservation: AndroidObservationAdapter,
+  sources: DensitySources,
   dispatch: (scope: LockedRequestScope) => Promise<DaemonResponse>,
 ): Promise<DaemonResponse> {
   const unit = scope.req.meta?.coordinateUnit;
@@ -47,7 +47,7 @@ export async function runInCoordinateUnit(
   if (unit !== 'dp' || !commandCarriesScreenGeometry(scope.req.command)) {
     return await dispatch(scope);
   }
-  const frame = await openFrame(scope, androidObservation);
+  const frame = await openFrame(scope, sources);
   if ('refusal' in frame) return frame.refusal;
   let response: DaemonResponse;
   try {
@@ -61,10 +61,19 @@ export async function runInCoordinateUnit(
   return await labeledResponse(response, frame);
 }
 
+/** Where a dp request finds the density of an Android display; see {@link resolvePixelDensity}. */
+export type DensitySources = Readonly<{
+  androidObservation: Pick<AndroidObservationAdapter, 'readPixelDensity'>;
+  /** The named session as it stands now, so a capture this request made is already in it. */
+  readSession(name: string): SessionState | undefined;
+}>;
+
 type Frame = Readonly<{
   scope: LockedRequestScope;
-  /** The unit the response is published in; `undefined` when no device was bound. */
-  coordinatesFor(): Promise<ResponseCoordinates | undefined>;
+  /**
+   * The unit the response is published in, given its data; `undefined` when no device was bound.
+   */
+  coordinatesFor(data?: Record<string, unknown>): Promise<ResponseCoordinates | undefined>;
 }>;
 
 /**
@@ -73,13 +82,13 @@ type Frame = Readonly<{
  */
 async function openFrame(
   scope: LockedRequestScope,
-  androidObservation: AndroidObservationAdapter,
+  sources: DensitySources,
 ): Promise<Frame | Readonly<{ refusal: DaemonResponse }>> {
   const toPixels = readRequestGeometry(scope.req);
-  const sessionDevice = scope.existingSession?.device;
-  const convertsInbound = toPixels !== undefined && sessionDevice?.platform === 'android';
+  const session = scope.existingSession;
+  const convertsInbound = toPixels !== undefined && session?.device.platform === 'android';
   const inboundDensity = convertsInbound
-    ? await readDensity(sessionDevice, androidObservation)
+    ? await resolvePixelDensity(session.device, session, sources)
     : undefined;
   if (convertsInbound && inboundDensity === undefined) {
     return { refusal: densityUnknownRefusal() };
@@ -101,16 +110,61 @@ async function openFrame(
         return await scope.bindExactDevice(device, owner, fence, use, requestScope);
       },
     },
-    coordinatesFor: async () => {
-      const device = boundDevice ?? sessionDevice;
+    coordinatesFor: async (data) => {
+      const device = boundDevice ?? session?.device;
       if (device === undefined) return undefined;
       if (device.platform === 'apple') return { unit: 'pt' };
       if (device.platform !== 'android') return { unit: 'px' };
-      // A capture this request made already replaced the remembered density with its own.
-      const pixelDensity = inboundDensity ?? (await readDensity(device, androidObservation));
+      // Input and output share one density; a request with no input geometry takes the newest.
+      const pixelDensity =
+        inboundDensity ??
+        usableDensity(readAndroidSnapshotDensity(data)) ??
+        (await resolvePixelDensity(device, sources.readSession(scope.sessionName), sources));
       return pixelDensity === undefined ? { unit: 'px' } : { unit: 'dp', pixelDensity };
     },
   };
+}
+
+/**
+ * The density state machine, with no cache of its own. The first source that answers wins:
+ * 1. measured: the session's latest capture (`rectUnitsPerDp`). Every capture replaces it, one from
+ *    an older helper that reports no density clears it, and a session opens without one, so a
+ *    boot, a shutdown, or a new device never inherits it. dp read from a snapshot converts back
+ *    with the density that snapshot measured. After a `fold`, the next snapshot measures again.
+ * 2. provider: the density the device's provider reported when the session started.
+ * 3. device: one `wm density` read, on a device local adb reaches. It is not kept, since the
+ *    next capture measures the density.
+ * A failed read answers nothing: the caller asked for a unit, not for this read.
+ */
+async function resolvePixelDensity(
+  device: DeviceInfo,
+  session: SessionState | undefined,
+  sources: DensitySources,
+): Promise<number | undefined> {
+  const known =
+    usableDensity(session?.device.id === device.id ? session.snapshot?.rectUnitsPerDp : undefined) ??
+    usableDensity(device.pixelDensity);
+  if (known !== undefined || isActiveProviderDevice(device)) return known;
+  try {
+    return usableDensity(await sources.androidObservation.readPixelDensity(device));
+  } catch (error) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_pixel_density_read_failed',
+      data: { error: error instanceof Error ? error.message : String(error) },
+    });
+    return undefined;
+  }
+}
+
+/** The density a capture in this response measured: a snapshot taken without a session. */
+function readAndroidSnapshotDensity(data: Record<string, unknown> | undefined): unknown {
+  const androidSnapshot = data?.androidSnapshot;
+  return isRecord(androidSnapshot) ? androidSnapshot.pixelDensity : undefined;
+}
+
+function usableDensity(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /** Why a dp request is refused before dispatch. */
@@ -139,7 +193,7 @@ function densityUnknownRefusal(): DaemonResponse {
 }
 
 async function labeledResponse(response: DaemonResponse, frame: Frame): Promise<DaemonResponse> {
-  const coordinates = await frame.coordinatesFor();
+  const coordinates = await frame.coordinatesFor(response.ok ? response.data : undefined);
   if (coordinates === undefined) return response;
   if (!response.ok) {
     return {
@@ -314,28 +368,6 @@ function screenshotDensity(
     logicalHeight: data.height / pixelDensity,
     pixelDensity,
   };
-}
-
-/**
- * A density read that fails is not a refusal: the caller asked for a unit, not for this read, so
- * the response names the unit it is in instead.
- */
-async function readDensity(
-  device: DeviceInfo,
-  androidObservation: AndroidObservationAdapter,
-): Promise<number | undefined> {
-  try {
-    return await androidObservation.readPixelDensity(device, {
-      deviceRead: !isActiveProviderDevice(device),
-    });
-  } catch (error) {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'android_pixel_density_read_failed',
-      data: { error: error instanceof Error ? error.message : String(error) },
-    });
-    return undefined;
-  }
 }
 
 /** Replaces only the fields a converter produced a value for; every other field stays as sent. */

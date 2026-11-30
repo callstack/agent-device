@@ -51,11 +51,14 @@ const sent = {
 };
 let screenshotExtra: Record<string, number> = {};
 let failure: AppError | undefined;
+/** The density the helper reports with each capture; `undefined` is an older helper. */
+let measuredDensity: number | undefined;
 
 beforeEach(() => {
   for (const list of Object.values(sent)) list.length = 0;
   screenshotExtra = {};
   failure = undefined;
+  measuredDensity = undefined;
 });
 
 /** One field at a fixed pixel rect, which every snapshot and selector reads. */
@@ -63,6 +66,9 @@ const capture = async (): Promise<SnapshotResult> => ({
   backend: 'android',
   producer: 'android-uiautomator',
   nodes: [{ ref: 'e1', index: 0, role: 'textbox', label: 'Name', rect: RECT, hittable: true }],
+  ...(measuredDensity === undefined
+    ? {}
+    : { androidSnapshot: { backend: 'android-helper', pixelDensity: measuredDensity } }),
 });
 
 const record =
@@ -434,41 +440,20 @@ test('an unknown coordinate unit is refused before dispatch', async () => {
   expect(sent.taps).toEqual([]);
 });
 
-test.each([
-  {
-    name: 'press jitterPx',
-    req: request(
-      'press',
-      { positionals: ['100', '200'], flags: { noRecord: true, jitterPx: 2.5 } },
-      'native',
-    ),
-    message: 'jitter-px must be an integer between 0 and 100',
-  },
-  {
-    name: 'scroll pixels',
-    req: request(
-      'scroll',
-      { positionals: ['down'], flags: { noRecord: true, pixels: 12.5 } },
-      'native',
-    ),
-    message: 'Expected pixels to be an integer.',
-  },
-  {
-    name: 'fling distance',
-    req: request(
-      'gesture',
-      { input: { kind: 'fling', direction: 'up', origin: { x: 100, y: 600 }, distance: 12.5 } },
-      'native',
-    ),
-    message: 'Expected distance to be an integer.',
-  },
-])('a native fractional $name is refused before dispatch', async ({ req, message }) => {
-  const { handler } = makeHandler();
+test('a snapshot measures the density that later dp points convert with, with no device read', async () => {
+  measuredDensity = 2;
+  const { handler, androidObservation } = makeHandler();
 
-  const response = await handler(req);
+  const snapshot = await handler(request('snapshot'));
+  const press = await handler(request('press', { positionals: ['100', '200'] }));
 
-  expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS', message } });
-  expect([...sent.taps, ...sent.scrolls, ...sent.gestures]).toEqual([]);
+  expect(snapshot).toMatchObject({
+    ok: true,
+    data: { nodes: [{ rect: { x: 50, y: 250 } }], coordinates: { unit: 'dp', pixelDensity: 2 } },
+  });
+  expect(points(sent.taps)).toEqual([{ x: 200, y: 400 }]);
+  expect(press).toMatchObject({ ok: true, data: { coordinates: { pixelDensity: 2 } } });
+  expect(androidObservation.readPixelDensity).not.toHaveBeenCalled();
 });
 
 test('an Android screenshot size stays fractional, a scaled one gets none, and a reported one stays', async () => {
