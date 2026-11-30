@@ -75,6 +75,10 @@ test('empty replay source names are refused before suite discovery', () => {
   ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
 });
 
+test('an empty source list reaches suite discovery for the no-tests-matched result', () => {
+  expect(() => assertReplayScriptSourcesWithinLimit({ replayScriptSources: [] })).not.toThrow();
+});
+
 test('empty replay source text cannot evade bundle or file counts', () => {
   const source = { entry: 'flow.ad', files: { 'flow.ad': '' } };
   expect(() =>

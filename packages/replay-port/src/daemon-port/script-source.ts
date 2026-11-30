@@ -12,7 +12,7 @@ export function assertReplayScriptSourcesWithinLimit(
   if (!flags) return;
   const sources = replaySourcesFromFlags(flags);
   if (!sources) return;
-  if (sources.length === 0) invalidReplaySources();
+  if (sources.length === 0) return;
   if (sources.length > REPLAY_SCRIPT_SOURCE_MAX_BUNDLES) {
     throw new AppError('INVALID_ARGS', 'Replay request carries too many source bundles.', {
       limitCount: REPLAY_SCRIPT_SOURCE_MAX_BUNDLES,
