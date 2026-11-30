@@ -30,10 +30,7 @@ import {
   normalizeRequiredLeaseId,
 } from '../../resources/lease-registry-scope.ts';
 import type { SessionStore } from '../../core/session-store.ts';
-import {
-  isProxyLeaseScope,
-  resolveLeaseScope,
-} from '../../core/lease-context.ts';
+import { isProxyLeaseScope, resolveLeaseScope } from '../../core/lease-context.ts';
 import {
   isProviderInstanceEndedError,
   leaseDeviceKey,
@@ -89,8 +86,6 @@ type LeaseHandlerArgs = {
 export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<DaemonResponse | null> {
   const {
     req,
-    sessionName,
-    sessionStore,
     leaseRegistry,
     providerRuntimeIds,
     failedPlugins,
@@ -568,12 +563,15 @@ async function listCloudArtifactsForRequest(
   }
   if (leaseScope.leaseId && !providerSessionId) {
     const activeLease = leaseRegistry.getLease({ ...leaseScope, leaseId: leaseScope.leaseId });
-    if (!activeLease && !leaseRegistry.resolveRetainedProviderLease({
-      leaseId: leaseScope.leaseId,
-      provider: leaseScope.leaseProvider,
-      tenantId: leaseScope.tenantId,
-      runId: leaseScope.runId,
-    })) {
+    if (
+      !activeLease &&
+      !leaseRegistry.resolveRetainedProviderLease({
+        leaseId: leaseScope.leaseId,
+        provider: leaseScope.leaseProvider,
+        tenantId: leaseScope.tenantId,
+        runId: leaseScope.runId,
+      })
+    ) {
       throw new AppError('UNAUTHORIZED', 'Lease is not owned by the request scope');
     }
   }

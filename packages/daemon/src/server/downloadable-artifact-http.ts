@@ -12,7 +12,11 @@ import {
 import { failStreamedHttpResponse, sendRestJsonError } from './http-errors.ts';
 import { decodeUriSegment } from './http-request-target.ts';
 import { responseDisconnectSignal } from './http/response-disconnect-signal.ts';
-import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
+import {
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_RUN_HEADER,
+} from '@agent-device/contracts/daemon-http';
+import type { LeaseRegistry } from '../resources/lease-registry.ts';
 
 const ARTIFACT_DOWNLOAD_REASONS = {
   // The artifact stream ended at a different size than the daemon recorded; `details` gives both
@@ -37,14 +41,16 @@ export function tryHandleDownloadableArtifactHttpRoute(params: {
   retainArtifacts?: boolean;
   /** The runtime host's environment, handed to the directory-archive spawn. */
   hostEnv: NodeJS.ProcessEnv;
+  leaseRegistry?: LeaseRegistry;
 }): boolean {
-  const { req, res, authorize, retainArtifacts, hostEnv } = params;
+  const { req, res, authorize, retainArtifacts, hostEnv, leaseRegistry } = params;
   const route = resolveDownloadableArtifactHttpRoute(req);
   if (route === null) return false;
 
   void handleDownloadableArtifactHttpRoute(route, req, res, authorize, {
     retainArtifacts,
     hostEnv,
+    leaseRegistry,
   });
   return true;
 }
@@ -54,7 +60,7 @@ async function handleDownloadableArtifactHttpRoute(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   authorize: DownloadableArtifactHttpAuthorizer,
-  options: { retainArtifacts?: boolean; hostEnv: NodeJS.ProcessEnv },
+  options: { retainArtifacts?: boolean; hostEnv: NodeJS.ProcessEnv; leaseRegistry?: LeaseRegistry },
 ): Promise<void> {
   switch (route.kind) {
     case 'inventory':
@@ -83,7 +89,7 @@ async function handleArtifactDownload(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   authorize: DownloadableArtifactHttpAuthorizer,
-  options: { retainArtifacts?: boolean; hostEnv: NodeJS.ProcessEnv },
+  options: { retainArtifacts?: boolean; hostEnv: NodeJS.ProcessEnv; leaseRegistry?: LeaseRegistry },
 ): Promise<void> {
   if (!artifactId) {
     res.statusCode = 400;
@@ -102,13 +108,14 @@ async function handleArtifactDownload(
       },
     });
     if (!auth) return;
+    const leaseId = admitArtifactLease(req, auth.tenantId, options.leaseRegistry);
 
     const artifact = await openDownloadableArtifact(
       artifactId,
       auth.tenantId,
       options.hostEnv,
       signal,
-      readLeaseId(req),
+      leaseId,
     );
     const { stream } = artifact;
     const closed = finished(stream, { cleanup: true }).catch(() => {});
@@ -164,7 +171,7 @@ async function handleArtifactInventory(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   authorize: DownloadableArtifactHttpAuthorizer,
-  options: { hostEnv: NodeJS.ProcessEnv },
+  options: { hostEnv: NodeJS.ProcessEnv; leaseRegistry?: LeaseRegistry },
 ): Promise<void> {
   try {
     const auth = await authorize({
@@ -176,12 +183,13 @@ async function handleArtifactInventory(
       },
     });
     if (!auth) return;
+    const leaseId = admitArtifactLease(req, auth.tenantId, options.leaseRegistry);
 
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
     res.end(
       JSON.stringify({
-        artifacts: await listDownloadableArtifacts(auth.tenantId, options.hostEnv, readLeaseId(req)),
+        artifacts: await listDownloadableArtifacts(auth.tenantId, options.hostEnv, leaseId),
       }),
     );
   } catch (error) {
@@ -189,9 +197,27 @@ async function handleArtifactInventory(
   }
 }
 
-function readLeaseId(req: http.IncomingMessage): string | undefined {
+function admitArtifactLease(
+  req: http.IncomingMessage,
+  tenantId: string | undefined,
+  leaseRegistry: LeaseRegistry | undefined,
+): string | undefined {
   const value = req.headers[DAEMON_HTTP_LEASE_HEADER];
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  if (value === undefined) return undefined;
+  const runId = req.headers[DAEMON_HTTP_RUN_HEADER];
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    typeof runId !== 'string' ||
+    !runId.trim() ||
+    !tenantId ||
+    !leaseRegistry
+  ) {
+    throw new AppError('UNAUTHORIZED', 'Artifact lease requires an admitted tenant and run');
+  }
+  const leaseId = value.trim();
+  leaseRegistry.assertArtifactLeaseReadAdmission({ leaseId, tenantId, runId: runId.trim() });
+  return leaseId;
 }
 
 function readArtifactId(pathname: string): string {

@@ -13,6 +13,8 @@ import { receiveUpload } from './upload.ts';
 import { sendRestJsonError } from './http-errors.ts';
 import { beginUploadTransferIngress, type UploadTransferIngress } from './upload-ingress.ts';
 import { readNodeHttpRequestBody } from '@agent-device/host-kit/transport';
+import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
+import type { LeaseRegistry } from '../resources/lease-registry.ts';
 
 const DIRECT_UPLOAD_PATH_PREFIX = '/upload/direct/';
 
@@ -53,12 +55,13 @@ export function tryHandleUploadHttpRoute(params: {
   authorize: AuxiliaryHttpAuthorizer;
   token: string;
   origin: string;
+  leaseRegistry?: LeaseRegistry;
 }): boolean {
-  const { req, res, authorize, token, origin } = params;
+  const { req, res, authorize, token, origin, leaseRegistry } = params;
   const route = resolveUploadHttpRoute(req);
   if (route === null) return false;
 
-  void handleUploadHttpRoute(route, req, res, authorize, token, origin);
+  void handleUploadHttpRoute(route, req, res, authorize, token, origin, leaseRegistry);
   return true;
 }
 
@@ -69,19 +72,20 @@ async function handleUploadHttpRoute(
   authorize: AuxiliaryHttpAuthorizer,
   token: string,
   origin: string,
+  leaseRegistry?: LeaseRegistry,
 ): Promise<void> {
   switch (route.kind) {
     case 'preflight':
-      await handleUploadPreflight(req, res, authorize, token, origin);
+      await handleUploadPreflight(req, res, authorize, token, origin, leaseRegistry);
       return;
     case 'direct':
-      await handleResumableUpload(route.uploadId, req, res, authorize);
+      await handleResumableUpload(route.uploadId, req, res, authorize, leaseRegistry);
       return;
     case 'finalize':
-      await handleUploadFinalize(req, res, authorize);
+      await handleUploadFinalize(req, res, authorize, leaseRegistry);
       return;
     case 'upload':
-      await handleUpload(req, res, authorize);
+      await handleUpload(req, res, authorize, leaseRegistry);
       return;
   }
 }
@@ -109,19 +113,44 @@ async function runUploadRoute(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   authorize: AuxiliaryHttpAuthorizer,
+  leaseRegistry: LeaseRegistry | undefined,
   positionals: string[],
-  handle: (auth: { tenantId?: string }, ingress: UploadTransferIngress) => Promise<void>,
+  handle: (
+    auth: { tenantId?: string; leaseId?: string },
+    ingress: UploadTransferIngress,
+  ) => Promise<void>,
 ): Promise<void> {
   const ingress = beginUploadTransferIngress({ req, res });
   try {
     const auth = await authorizeUpload(authorize, req, res, ingress, positionals);
     if (!auth) return;
-    await handle(auth, ingress);
+    await handle(
+      { ...auth, leaseId: admitUploadLease(req, auth.tenantId, leaseRegistry) },
+      ingress,
+    );
   } catch (error) {
     answerUploadFailure(res, error, ingress.commit);
   } finally {
     ingress.dispose();
   }
+}
+
+function admitUploadLease(
+  req: http.IncomingMessage,
+  tenantId: string | undefined,
+  leaseRegistry: LeaseRegistry | undefined,
+): string | undefined {
+  const header = req.headers[DAEMON_HTTP_LEASE_HEADER];
+  if (header === undefined) return undefined;
+  if (typeof header !== 'string' || !header.trim() || !tenantId || !leaseRegistry) {
+    throw new AppError(
+      'UNAUTHORIZED',
+      'Upload lease requires an admitted tenant and lease registry',
+    );
+  }
+  const leaseId = header.trim();
+  leaseRegistry.assertLeaseReadAdmission({ leaseId, tenantId });
+  return leaseId;
 }
 
 /** The upload command and positionals the auth hook sees, under the ingress signal. */
@@ -145,8 +174,9 @@ async function handleUpload(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   authorize: AuxiliaryHttpAuthorizer,
+  leaseRegistry?: LeaseRegistry,
 ): Promise<void> {
-  await runUploadRoute(req, res, authorize, [], async (auth, ingress) => {
+  await runUploadRoute(req, res, authorize, leaseRegistry, [], async (auth, ingress) => {
     sendUploadedArtifactResponse(
       res,
       await receiveUpload(req, {
@@ -156,6 +186,7 @@ async function handleUpload(
       }),
       auth.tenantId,
       ingress.commit,
+      auth.leaseId,
     );
   });
 }
@@ -166,8 +197,9 @@ async function handleUploadPreflight(
   authorize: AuxiliaryHttpAuthorizer,
   token: string,
   origin: string,
+  leaseRegistry?: LeaseRegistry,
 ): Promise<void> {
-  await runUploadRoute(req, res, authorize, ['preflight'], async (auth, ingress) => {
+  await runUploadRoute(req, res, authorize, leaseRegistry, ['preflight'], async (auth, ingress) => {
     const body = await readRestJsonBody(req, 64 * 1024, ingress.onAcceptedBodyBytes);
     // The JSON body is fully received: inactivity stops here and the remaining work
     // observes only the aggregate (#4441).
@@ -182,6 +214,7 @@ async function handleUploadPreflight(
         tokenHeaders: buildUploadTicketAuthHeaders(token),
         ...preflight,
         tenantId: auth.tenantId,
+        leaseId: auth.leaseId,
       },
       (upload) => ingress.commit(() => sendJson(res, { ok: true, ...upload })),
     );
@@ -193,39 +226,49 @@ async function handleResumableUpload(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   authorize: AuxiliaryHttpAuthorizer,
+  leaseRegistry?: LeaseRegistry,
 ): Promise<void> {
-  await runUploadRoute(req, res, authorize, ['direct', uploadId], async (auth, ingress) => {
-    const result = await receiveResumableUploadChunk({
-      uploadId,
-      req,
-      tenantId: auth.tenantId,
-      signal: ingress.signal,
-      commit: ingress.commit,
-      onAcceptedBytes: (bytes) => ingress.onAcceptedBodyBytes(bytes),
-      onBodyComplete: () => ingress.bodyComplete(),
-    });
-    ingress.commit(() => {
-      if (result.complete) {
-        res.statusCode = 200;
-        res.end('ok');
-        return;
-      }
-      res.statusCode = 308;
-      if (result.offset > 0) {
-        res.setHeader('range', `bytes=0-${result.offset - 1}`);
-      }
-      res.setHeader('x-upload-offset', String(result.offset));
-      res.end();
-    });
-  });
+  await runUploadRoute(
+    req,
+    res,
+    authorize,
+    leaseRegistry,
+    ['direct', uploadId],
+    async (auth, ingress) => {
+      const result = await receiveResumableUploadChunk({
+        uploadId,
+        req,
+        tenantId: auth.tenantId,
+        leaseId: auth.leaseId,
+        signal: ingress.signal,
+        commit: ingress.commit,
+        onAcceptedBytes: (bytes) => ingress.onAcceptedBodyBytes(bytes),
+        onBodyComplete: () => ingress.bodyComplete(),
+      });
+      ingress.commit(() => {
+        if (result.complete) {
+          res.statusCode = 200;
+          res.end('ok');
+          return;
+        }
+        res.statusCode = 308;
+        if (result.offset > 0) {
+          res.setHeader('range', `bytes=0-${result.offset - 1}`);
+        }
+        res.setHeader('x-upload-offset', String(result.offset));
+        res.end();
+      });
+    },
+  );
 }
 
 async function handleUploadFinalize(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   authorize: AuxiliaryHttpAuthorizer,
+  leaseRegistry?: LeaseRegistry,
 ): Promise<void> {
-  await runUploadRoute(req, res, authorize, ['finalize'], async (auth, ingress) => {
+  await runUploadRoute(req, res, authorize, leaseRegistry, ['finalize'], async (auth, ingress) => {
     const body = await readRestJsonBody(req, 64 * 1024, ingress.onAcceptedBodyBytes);
     // The JSON body is fully received: inactivity stops here, so the post-body hash,
     // extraction and registration observe only the aggregate (#4441).
@@ -235,12 +278,18 @@ async function handleUploadFinalize(
       res,
       // The request's ingress signal is threaded through the serialized admission into
       // the post-body hash, the owned extraction stream and artifact materialization.
-      await finalizeResumableUpload(finalize.uploadId, auth.tenantId, {
-        signal: ingress.signal,
-        commit: ingress.commit,
-      }),
+      await finalizeResumableUpload(
+        finalize.uploadId,
+        auth.tenantId,
+        {
+          signal: ingress.signal,
+          commit: ingress.commit,
+        },
+        auth.leaseId,
+      ),
       auth.tenantId,
       ingress.commit,
+      auth.leaseId,
     );
   });
 }
@@ -261,6 +310,7 @@ function sendUploadedArtifactResponse(
   result: { artifactPath: string; tempDir: string },
   tenantId: string | undefined,
   commit: <T>(work: () => T) => T,
+  leaseId?: string,
 ): void {
   let registered = false;
   try {
@@ -269,6 +319,7 @@ function sendUploadedArtifactResponse(
         artifactPath: result.artifactPath,
         tempDir: result.tempDir,
         tenantId,
+        leaseId,
       });
       registered = true;
       sendJson(res, { ok: true, uploadId });

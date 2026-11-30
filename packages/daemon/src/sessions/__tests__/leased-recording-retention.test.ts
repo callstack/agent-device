@@ -12,13 +12,18 @@ import {
 import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
 import { screenRecordingResourceStore } from '@agent-device/capture-kit/screen-recording-resource-store';
 import { resolveScreenRecordingStopRecovery } from '@agent-device/capture-kit/screen-recording-stop-recovery';
-import { buildRemoteTempArtifactPath, DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
+import {
+  buildRemoteTempArtifactPath,
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_RUN_HEADER,
+} from '@agent-device/contracts/daemon-http';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import type {
   ScreenRecordingCompletion,
   ScreenRecordingLiveHandle,
 } from '@agent-device/contracts/screen-recording-runtime';
 import { deriveRecordingTelemetryPath } from '@agent-device/capture-kit/recording-telemetry';
+import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { makeIosSession } from '../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { platformResourceCleanupFixture } from '../../__tests__/support/platform-resource-cleanup-fixture.ts';
@@ -51,7 +56,7 @@ vi.mock('../../resources/artifact-tracking.ts', async (importOriginal) => {
 });
 
 const TENANT = 'tenant-a';
-const LEASE_ID = 'lease-1';
+const LEASE_ID = 'abcdef0123456789abcdef0123456789';
 const ADDRESS = `${TENANT}:checkout-flow`;
 const createdPaths: string[] = [];
 
@@ -91,7 +96,7 @@ function publishRecordingSession(
     appBundleId: 'com.example.app',
     ...(options.leased === false
       ? {}
-      : { lease: { leaseId: 'lease-1', tenantId: TENANT, runId: 'run-1' } }),
+      : { lease: { leaseId: LEASE_ID, tenantId: TENANT, runId: 'run-1' } }),
   });
   const completion: ScreenRecordingCompletion = {
     backend: 'simctl recordVideo',
@@ -185,18 +190,38 @@ test('a retained recording is deleted once its tenant downloads it', async (t) =
   publishRecordingSession(sessionStore, recordingExport);
   await teardown(sessionStore);
   const [video] = await listDownloadableArtifacts(TENANT, process.env, LEASE_ID);
+  const leaseRegistry = new LeaseRegistry();
+  const lease = leaseRegistry.allocateLease({
+    leaseId: LEASE_ID,
+    tenantId: TENANT,
+    runId: 'run-1',
+  });
+  leaseRegistry.releaseLease({ leaseId: lease.leaseId, tenantId: TENANT, runId: 'run-1' });
   const server = http.createServer((req, res) => {
     tryHandleDownloadableArtifactHttpRoute({
       req,
       res,
       authorize: async () => ({ tenantId: TENANT }),
       hostEnv: process.env,
+      leaseRegistry,
     });
   });
   const port = await listenOnLoopback(server);
   try {
+    for (const runId of [undefined, 'run-2']) {
+      for (const route of ['/artifacts', `/artifacts/${video!.id}`]) {
+        const denied = await fetch(`http://127.0.0.1:${port}${route}`, {
+          headers: {
+            [DAEMON_HTTP_LEASE_HEADER]: LEASE_ID,
+            ...(runId ? { [DAEMON_HTTP_RUN_HEADER]: runId } : {}),
+          },
+        });
+        expect(denied.status).not.toBe(200);
+        expect(fs.existsSync(recordingExport.outPath)).toBe(true);
+      }
+    }
     const response = await fetch(`http://127.0.0.1:${port}/artifacts/${video!.id}`, {
-      headers: { [DAEMON_HTTP_LEASE_HEADER]: LEASE_ID },
+      headers: { [DAEMON_HTTP_LEASE_HEADER]: LEASE_ID, [DAEMON_HTTP_RUN_HEADER]: 'run-1' },
     });
 
     expect(await response.text()).toBe('video');
@@ -315,7 +340,7 @@ test.each([undefined, '/client/downloads/checkout.mp4'])(
     const harness = makeRecordRuntimeHarness('leased-remote-session-recording-', {
       sessionName: ADDRESS,
     });
-    harness.session.lease = { leaseId: 'lease-1', tenantId: TENANT, runId: 'run-1' };
+    harness.session.lease = { leaseId: LEASE_ID, tenantId: TENANT, runId: 'run-1' };
     const start = harness.runtime.start.getMockImplementation()!;
     harness.runtime.start.mockImplementation(async (input) => {
       fs.writeFileSync(input.outputPath, 'session-owned-video');

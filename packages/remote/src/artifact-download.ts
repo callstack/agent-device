@@ -12,6 +12,7 @@ import type { DaemonRequestMeta } from '@agent-device/kernel/contracts';
 import {
   buildDaemonHttpAuthHeaders,
   buildDaemonHttpLeaseHeaders,
+  buildDaemonHttpRunHeaders,
   buildDaemonHttpTenantHeaders,
 } from '@agent-device/contracts/daemon-http';
 
@@ -201,6 +202,7 @@ async function requestRemoteArtifact<T>(
           ...buildDaemonHttpAuthHeaders(params.token),
           ...buildDaemonHttpTenantHeaders(params.requestScope?.tenantId),
           ...buildDaemonHttpLeaseHeaders(params.requestScope?.leaseId),
+          ...buildDaemonHttpRunHeaders(params.requestScope?.runId),
         },
       },
       (res) => {

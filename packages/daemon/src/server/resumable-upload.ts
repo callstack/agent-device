@@ -71,6 +71,7 @@ export type BeginResumableUploadOptions = {
   platform?: string;
   contentType?: string;
   tenantId?: string;
+  leaseId?: string;
 };
 
 type ResumableUploadEntry = {
@@ -84,6 +85,7 @@ type ResumableUploadEntry = {
   artifactType: 'file' | 'app-bundle';
   platform?: string;
   tenantId?: string;
+  leaseId?: string;
   timer?: ReturnType<typeof setTimeout>;
   generation: number;
   tail: Promise<void>;
@@ -178,13 +180,14 @@ export async function receiveResumableUploadChunk(params: {
   uploadId: string;
   req: IncomingMessage;
   tenantId?: string;
+  leaseId?: string;
   signal?: AbortSignal;
   /** The request owner's commit gate; the chunk offset commits through it. */
   commit?: <T>(work: () => T) => T;
   onAcceptedBytes?: (bytes: number) => void;
   onBodyComplete?: () => void;
 }): Promise<{ complete: boolean; offset: number }> {
-  const entry = requireResumableUpload(params.uploadId, params.tenantId);
+  const entry = requireResumableUpload(params.uploadId, params.tenantId, params.leaseId);
   // The ticket's own expiry reaches the receive through this controller, never by
   // destroying the request: the request owner ends the exchange in response order.
   const ticketExpiry = new AbortController();
@@ -234,8 +237,9 @@ export async function finalizeResumableUpload(
   uploadId: string,
   tenantId?: string,
   ingress?: FinalizeUploadIngressLink,
+  leaseId?: string,
 ): Promise<{ artifactPath: string; tempDir: string }> {
-  const entry = requireResumableUpload(uploadId, tenantId);
+  const entry = requireResumableUpload(uploadId, tenantId, leaseId);
   const signal = ingress?.signal;
   // The owner's typed expiry, including a recorded deadline whose timer has not run yet.
   const ensureActive = () => {
@@ -309,6 +313,7 @@ function createResumableUploadEntry(
     artifactType: options.artifactType,
     platform: options.platform,
     tenantId: options.tenantId,
+    leaseId: options.leaseId,
     generation: 0,
     tail: Promise.resolve(),
     closed: false,
@@ -373,7 +378,7 @@ async function runExclusive<T>(
         throwIfIngressAborted(signal);
       },
     );
-    if (entry.closed) requireResumableUpload(entry.id, entry.tenantId);
+    if (entry.closed) requireResumableUpload(entry.id, entry.tenantId, entry.leaseId);
     // The close check above runs first, so a close/cancel race keeps the close side's
     // typed expiry error, and the entry's ownership is untouched either way (#4441).
     throwIfIngressAborted(signal);
@@ -454,13 +459,18 @@ function closeEntry(entry: ResumableUploadEntry): void {
 function requireResumableUpload(
   uploadId: string,
   tenantId: string | undefined,
+  leaseId?: string,
 ): ResumableUploadEntry {
-  return requireTenantOwnedEntry(
+  const entry = requireTenantOwnedEntry(
     RESUMABLE_UPLOADS_BY_ID(),
     uploadId,
     tenantId,
     RESUMABLE_UPLOAD_RESOURCE,
   );
+  if (entry.leaseId !== leaseId) {
+    throw new AppError('UNAUTHORIZED', 'Upload belongs to a different lease');
+  }
+  return entry;
 }
 
 function validateResumableUploadOptions(options: BeginResumableUploadOptions): void {
@@ -480,6 +490,7 @@ function validateResumableUploadOptions(options: BeginResumableUploadOptions): v
 function buildResumableUploadKey(options: BeginResumableUploadOptions): string {
   return [
     options.tenantId ?? '',
+    options.leaseId ?? '',
     options.uploadAttemptId,
     options.sha256.toLowerCase(),
     String(options.sizeBytes),

@@ -132,9 +132,11 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     return { ok: true, data };
   } catch (error) {
     if (retained) {
-      await cleanupRetainedMaterializedPaths(retained.materializationId, req.meta?.tenantId, req.meta?.leaseId).catch(
-        () => {},
-      );
+      await cleanupRetainedMaterializedPaths(
+        retained.materializationId,
+        req.meta?.tenantId,
+        req.meta?.leaseId,
+      ).catch(() => {});
     }
     return { ok: false, error: normalizeError(error) };
   } finally {
@@ -152,7 +154,11 @@ export async function handleReleaseMaterializedPathsCommand(params: {
     if (!materializationId) {
       throw new AppError('INVALID_ARGS', 'release_materialized_paths requires a materializationId');
     }
-    await cleanupRetainedMaterializedPaths(materializationId, req.meta?.tenantId, req.meta?.leaseId);
+    await cleanupRetainedMaterializedPaths(
+      materializationId,
+      req.meta?.tenantId,
+      req.meta?.leaseId,
+    );
     return { ok: true, data: { released: true, materializationId } };
   } catch (error) {
     return { ok: false, error: normalizeError(error) };

@@ -96,7 +96,11 @@ export class ProviderSessionOwnershipRegistry {
     if (!provider || !providerSessionId || !tenantId) return undefined;
     this.prune();
     const record = this.records.get(this.key(provider, providerSessionId));
-    if (!record || record.tenantId !== tenantId || (params.runId && record.runId !== params.runId)) {
+    if (
+      !record ||
+      record.tenantId !== tenantId ||
+      (params.runId && record.runId !== params.runId)
+    ) {
       return undefined;
     }
     return { ...record };
@@ -126,7 +130,8 @@ export class ProviderSessionOwnershipRegistry {
       }
     }
     for (const [key, record] of this.leases) {
-      if (record.retainedUntil !== undefined && record.retainedUntil <= now) this.leases.delete(key);
+      if (record.retainedUntil !== undefined && record.retainedUntil <= now)
+        this.leases.delete(key);
     }
   }
 

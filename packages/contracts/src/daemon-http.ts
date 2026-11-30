@@ -13,6 +13,7 @@ export const DAEMON_HTTP_TENANT_HEADER = 'x-agent-device-tenant';
 // as RPC calls name it in their body. Neither the daemon nor the proxy reads it; it lets a gateway
 // in front of many daemons route those requests to the one holding the lease.
 export const DAEMON_HTTP_LEASE_HEADER = 'x-agent-device-lease-id';
+export const DAEMON_HTTP_RUN_HEADER = 'x-agent-device-run-id';
 export const DAEMON_HTTP_NETWORK_ACCESS_HEADER = 'x-agent-device-network-access';
 export const DAEMON_HTTP_PUBLIC_NETWORK_ACCESS = 'public-only';
 
@@ -118,6 +119,12 @@ export function buildDaemonHttpLeaseHeaders(leaseId: string | undefined): Record
   const normalizedLeaseId = leaseId?.trim();
   if (!normalizedLeaseId) return {};
   return { [DAEMON_HTTP_LEASE_HEADER]: normalizedLeaseId };
+}
+
+export function buildDaemonHttpRunHeaders(runId: string | undefined): Record<string, string> {
+  const normalizedRunId = runId?.trim();
+  if (!normalizedRunId) return {};
+  return { [DAEMON_HTTP_RUN_HEADER]: normalizedRunId };
 }
 
 // See docs/adr/0006-daemon-rpc-protocol-version.md before changing this value.

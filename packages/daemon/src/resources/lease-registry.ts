@@ -53,6 +53,14 @@ const LEASE_REGISTRY_REASONS = {
 type OwnedHumanControlHold = { hold: HumanControlHold; ownerLeaseId?: string };
 
 export class LeaseRegistry {
+  private readonly artifactLeaseOwners = new Map<
+    string,
+    {
+      tenantId: string;
+      runId: string;
+      retainedUntil?: number;
+    }
+  >();
   private readonly holdsByDevice = new Map<string, Map<string, OwnedHumanControlHold>>();
   private readonly mutations = new DeviceMutationDrain();
   private readonly inFlightWork = new LeaseInFlightWorkRegistry();
@@ -187,6 +195,10 @@ export class LeaseRegistry {
   private issueLease(lease: DeviceLease): void {
     this.issuedLeaseIds.add(lease.leaseId);
     this.leases.set(lease.leaseId, lease);
+    this.artifactLeaseOwners.set(lease.leaseId, {
+      tenantId: lease.tenantId,
+      runId: lease.runId,
+    });
     this.providerSessionOwnership.recordLease(lease);
     this.bindLease(lease);
     this.reportProviderLeases(lease);
@@ -330,6 +342,23 @@ export class LeaseRegistry {
     const lease = this.getActiveLease(normalizeRequiredLeaseId(request.leaseId));
     assertLeaseOwnerScope(lease, request);
     assertLeaseScopeMatch(lease, request);
+  }
+
+  /** Retained artifacts can be read by their original owner after lease release. */
+  assertArtifactLeaseReadAdmission(request: HeartbeatLeaseRequest): void {
+    const leaseId = normalizeRequiredLeaseId(request.leaseId);
+    this.cleanupExpiredLeases();
+    const owner = this.artifactLeaseOwners.get(leaseId);
+    if (
+      !owner ||
+      !request.tenantId ||
+      !request.runId ||
+      owner.tenantId !== request.tenantId ||
+      owner.runId !== request.runId ||
+      (owner.retainedUntil !== undefined && owner.retainedUntil <= this.now())
+    ) {
+      throw new AppError('UNAUTHORIZED', 'Lease is not owned by the artifact request');
+    }
   }
 
   /** Whether this daemon ever allocated `tenantId` a `macos-app` lease, released or not. */
@@ -722,6 +751,13 @@ export class LeaseRegistry {
   }
 
   private unbindLease(lease: DeviceLease, releasedAt = this.now()): void {
+    const artifactOwner = this.artifactLeaseOwners.get(lease.leaseId);
+    if (artifactOwner) {
+      this.artifactLeaseOwners.set(lease.leaseId, {
+        ...artifactOwner,
+        retainedUntil: releasedAt + 15 * 60_000,
+      });
+    }
     this.hostTtlMsByLeaseId.delete(lease.leaseId);
     this.runBindings.delete(leaseRunBindingKey(lease));
     const deviceBindingKey = leaseDeviceBindingKey(lease);

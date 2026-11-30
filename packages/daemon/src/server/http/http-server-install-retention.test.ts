@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
@@ -11,6 +12,7 @@ import {
 } from '@agent-device/test-kit';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
 import { SessionStore } from '../../core/session-store.ts';
+import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   cleanupUploadedArtifact,
   prepareUploadedArtifact,
@@ -109,6 +111,82 @@ test('HTTP install rejection leaves an uploaded artifact available', async (t) =
     assert.equal(fs.readFileSync(artifactPath, 'utf8'), 'uploaded-apk');
   } finally {
     cleanupUploadedArtifact(uploadId);
+    await closeLoopbackServer(server);
+  }
+});
+
+test('HTTP leased resumable upload remains readable by install dispatch', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'leased resumable upload')) return;
+  const host = createLiveTestHostEnvironment();
+  const env = { ...host.env };
+  delete env.AGENT_DEVICE_HTTP_AUTH_HOOK;
+  const leaseRegistry = new LeaseRegistry();
+  const lease = leaseRegistry.allocateLease({ tenantId: 'tenant-a', runId: 'run-a' });
+  let uploadedId: string | undefined;
+  const server = await createDaemonHttpServer({
+    token: 'test-token',
+    ...host,
+    env,
+    leaseRegistry,
+    handleRequest: async (req) => {
+      assert.equal(req.command, 'install');
+      const artifactPath = prepareUploadedArtifact(
+        uploadedId!,
+        req.meta?.tenantId,
+        req.meta?.leaseId,
+      );
+      assert.equal(fs.readFileSync(artifactPath, 'utf8'), 'leased-apk');
+      return { ok: true, data: { installed: true } };
+    },
+  });
+  try {
+    const port = await listenOnLoopback(server);
+    const base = `http://127.0.0.1:${port}`;
+    const headers = {
+      authorization: 'Bearer test-token',
+      'x-agent-device-tenant': 'tenant-a',
+      'x-agent-device-lease-id': lease.leaseId,
+    };
+    const preflight = await fetch(`${base}/upload/preflight`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        uploadAttemptId: randomUUID(),
+        sha256: createHash('sha256').update('leased-apk').digest('hex'),
+        fileName: 'app.apk',
+        sizeBytes: Buffer.byteLength('leased-apk'),
+        artifactType: 'file',
+      }),
+    });
+    assert.equal(preflight.status, 200);
+    const ticket = (await preflight.json()) as { uploadId: string; upload: { url: string } };
+    const chunk = await fetch(ticket.upload.url, {
+      method: 'PUT',
+      headers,
+      body: 'leased-apk',
+    });
+    assert.equal(chunk.status, 200);
+    const finalize = await fetch(`${base}/upload/finalize`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ uploadId: ticket.uploadId }),
+    });
+    assert.equal(finalize.status, 200);
+    uploadedId = ((await finalize.json()) as { uploadId: string }).uploadId;
+    const install = await callRpc(port, 'agent_device.command', {
+      command: 'install',
+      positionals: ['app.apk'],
+      meta: {
+        tenantId: 'tenant-a',
+        runId: 'run-a',
+        leaseId: lease.leaseId,
+        uploadedArtifactId: uploadedId,
+      },
+    });
+    assert.equal(install.status, 200);
+    assert.equal(((await install.json()) as { result?: { ok: boolean } }).result?.ok, true);
+  } finally {
+    if (uploadedId) cleanupUploadedArtifact(uploadedId);
     await closeLoopbackServer(server);
   }
 });

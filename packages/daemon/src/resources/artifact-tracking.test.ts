@@ -590,16 +590,20 @@ test('uploads stay bound to their producing lease and release capacity on cleanu
   fs.writeFileSync(artifactPath, 'payload');
   const releaseReservation = vi.fn();
   const runtime = createRuntimeStateHandle();
-  const id = runtime.run(() => trackUploadedArtifact({
-    artifactPath,
-    tempDir: root,
-    tenantId: 'tenant-a',
-    leaseId: 'lease-a',
-    releaseReservation,
-  }));
+  const id = runtime.run(() =>
+    trackUploadedArtifact({
+      artifactPath,
+      tempDir: root,
+      tenantId: 'tenant-a',
+      leaseId: 'lease-a',
+      releaseReservation,
+    }),
+  );
 
   for (const leaseId of [undefined, 'lease-b']) {
-    expect(() => runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', leaseId))).toThrow(/different lease/);
+    expect(() => runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', leaseId))).toThrow(
+      /different lease/,
+    );
   }
   expect(releaseReservation).not.toHaveBeenCalled();
   expect(runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', 'lease-a'))).toBe(artifactPath);
@@ -613,17 +617,29 @@ test('a retained downloadable artifact requires its producing lease', async () =
   const artifactPath = path.join(root, 'recording.mp4');
   fs.writeFileSync(artifactPath, 'video');
   const runtime = createRuntimeStateHandle();
-  const id = runtime.run(() => trackDownloadableArtifact({
-    artifactPath,
-    tenantId: 'tenant-a',
-    leaseId: 'lease-a',
-    artifactType: 'screen-recording',
-  }));
+  const id = runtime.run(() =>
+    trackDownloadableArtifact({
+      artifactPath,
+      tenantId: 'tenant-a',
+      leaseId: 'lease-a',
+      artifactType: 'screen-recording',
+    }),
+  );
   try {
-    expect(await runtime.run(() => listDownloadableArtifacts('tenant-a', process.env, 'lease-b'))).toEqual([]);
-    expect(await runtime.run(() => listDownloadableArtifacts('tenant-a', process.env, 'lease-a'))).toHaveLength(1);
-    await expect(runtime.run(() => openDownloadableArtifact(id, 'tenant-a', process.env, undefined, 'lease-b'))).rejects.toThrow(/different lease/);
-    const opened = await runtime.run(() => openDownloadableArtifact(id, 'tenant-a', process.env, undefined, 'lease-a'));
+    expect(
+      await runtime.run(() => listDownloadableArtifacts('tenant-a', process.env, 'lease-b')),
+    ).toEqual([]);
+    expect(
+      await runtime.run(() => listDownloadableArtifacts('tenant-a', process.env, 'lease-a')),
+    ).toHaveLength(1);
+    await expect(
+      runtime.run(() =>
+        openDownloadableArtifact(id, 'tenant-a', process.env, undefined, 'lease-b'),
+      ),
+    ).rejects.toThrow(/different lease/);
+    const opened = await runtime.run(() =>
+      openDownloadableArtifact(id, 'tenant-a', process.env, undefined, 'lease-a'),
+    );
     expect(await buffer(opened.stream)).toEqual(Buffer.from('video'));
     opened.release();
   } finally {
