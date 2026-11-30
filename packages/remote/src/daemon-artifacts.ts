@@ -604,11 +604,13 @@ async function downloadOneArtifact(
     artifactId: artifact.artifactId,
     destinationPath: destination.path,
     requestScope: req.meta,
-    // #2246: `test-artifacts` is the one directory-shaped artifact type today — known from the
-    // response, before any bytes arrive, so cleanup-on-error can be decided up front instead of
-    // racing the response headers (a directory destination must never be `rm`'d wholesale; see
-    // `downloadRemoteArtifact`).
-    isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
+    // #2246: Only a test request's artifactsDir may select directory extraction. Decide before
+    // bytes arrive so cleanup-on-error cannot remove a directory destination wholesale.
+    isDirectory:
+      recording === undefined &&
+      req.command === 'test' &&
+      artifact.field === 'artifactsDir' &&
+      artifact.artifactType === 'test-artifacts',
     stagedFile: recording !== undefined,
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);
@@ -785,7 +787,7 @@ function resolveOrdinaryArtifactFallbackPath(
     responseName && responseName !== '.' && responseName !== '..'
       ? responseName
       : `${pathRules.basename(artifact.field)}-${Date.now()}`;
-  if (pathRules === path.win32 && /^[a-z]:/i.test(fileName)) return undefined;
+  if (pathRules === path.win32 && fileName.includes(':')) return undefined;
   return pathRules.resolve(cwd, fileName);
 }
 

@@ -81,6 +81,7 @@ type MaterializationCase = {
   localPath: string;
   field?: string;
   fileName?: string;
+  artifactType?: string;
   expected?: string;
   generatedName?: RegExp;
   protectedPath?: string;
@@ -134,6 +135,14 @@ test.for<MaterializationCase>([
     localPath: 'outside/long',
     fileName: `a.${'b'.repeat(230)}`,
     generatedName: /^a\.b+-[0-9a-f-]{36}$/,
+  },
+  {
+    name: 'a snapshot response cannot select directory extraction',
+    command: 'snapshot',
+    localPath: 'outside/archive.tar',
+    fileName: 'archive.tar',
+    artifactType: 'test-artifacts',
+    generatedName: /^archive-[0-9a-f-]{36}\.tar$/,
   },
   {
     name: 'an omitted file name generates a destination in cwd',
@@ -205,7 +214,7 @@ test.for<MaterializationCase>([
             {
               artifactId: 'a1',
               field,
-              artifactType: 'screenshot',
+              artifactType: c.artifactType ?? 'screenshot',
               path: '/daemon/x',
               localPath: inRoot(c.localPath),
               ...(c.fileName === undefined ? {} : { fileName: c.fileName }),
@@ -251,6 +260,18 @@ test.for<InvalidNameCase>([
   {
     name: 'a Windows drive prefix on the generated basename',
     field: 'subdir/c:path',
+    fileName: '',
+    platform: 'win32',
+  },
+  {
+    name: 'a Windows alternate data stream in the response basename',
+    field: 'path',
+    fileName: 'report.txt:trace.log',
+    platform: 'win32',
+  },
+  {
+    name: 'a Windows alternate data stream in the generated basename',
+    field: 'report.txt:trace.log',
     fileName: '',
     platform: 'win32',
   },
