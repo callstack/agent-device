@@ -99,6 +99,10 @@ destination on your machine. A recording is different: it downloads to the path 
 `record start` path does not carry over; the working-directory fallback keeps only its file name. Direct RPC callers receive artifact IDs and download each result with
 `GET /artifacts/<id>` using the same authentication.
 
+For trace and performance stop or report, a destination on the current request wins. Without one,
+the client downloads to a unique file in its working directory using the artifact name as a stem. A path echoed by the
+daemon from an earlier start request does not select a client destination.
+
 By default, artifacts leave the inventory after download or after 15 minutes.
 `AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. Downloads already in progress
 can finish before their files are removed, including overlapping downloads of a directory archive.

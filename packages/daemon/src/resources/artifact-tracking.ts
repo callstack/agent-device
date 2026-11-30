@@ -436,7 +436,7 @@ function archiveFilename(fileName: string): string {
 }
 
 function canReadArtifact(entry: ArtifactEntry, tenantId: string | undefined): boolean {
-  return !entry.cleanupRequested && (!entry.tenantId || entry.tenantId === tenantId);
+  return !entry.cleanupRequested && entry.tenantId === tenantId;
 }
 
 function safeArtifactFilename(fileName: string | undefined, fallback: string): string {

@@ -4,12 +4,32 @@ import { validateAndNormalizeBatchSteps } from '@agent-device/command-registry/b
 import { DEFAULT_BATCH_MAX_STEPS } from '@agent-device/contracts/command';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import { remoteScriptOpen } from '../core/session-script-publication-capability.ts';
+import { assertReplayScriptSourcesWithinLimit } from '@agent-device/replay-port/script-source';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 
 const REMOTE_HOST_INPUT_REASONS = {
   // A remote request supplied a host path or other host input (`details.field`), which a remote
   // daemon refuses.
   denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
+  // The managed browser cannot confine a remote tenant's requests to public destinations.
+  webNetworkUnenforced: { reason: 'remote_web_public_network_unenforced' },
 } as const satisfies ReasonTable<'remote daemon'>;
+
+/** Remote browser traffic cannot be restricted at connection time by the managed web backend. */
+export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+  if (
+    !request.internal?.publicNetworkOnly ||
+    device.platform !== 'web' ||
+    request.command === 'close'
+  ) {
+    return;
+  }
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'Remote web sessions are unavailable because the managed browser cannot enforce public-network access.',
+    { reason: REMOTE_HOST_INPUT_REASONS.webNetworkUnenforced.reason, retriable: false },
+  );
+}
 
 const HOST_PATH_FIELDS = [
   'sessionSaveScript',
@@ -28,31 +48,45 @@ const HOST_PATH_FIELDS = [
 /** Remote callers choose client destinations; only the daemon chooses host output paths. */
 export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest {
   if (!request.internal?.publicNetworkOnly) return request;
-  const { cwd: _cwd, ...meta } = request.meta ?? {};
-  const command = request.command;
+  if (request.command === 'replay' || request.command === 'test') {
+    assertReplayScriptSourcesWithinLimit(request.flags as Record<string, unknown> | undefined);
+  }
   const fields = [request.flags, request.input, request.runtime];
   assertRemoteHostToolingInputs(request, fields);
+  return restrictRemoteOutputInputs(request, fields);
+}
+
+function restrictRemoteOutputInputs(
+  request: DaemonRequest,
+  fields: Array<object | undefined>,
+): DaemonRequest {
+  const { cwd: _cwd, ...meta } = request.meta ?? {};
   const { out: _out, artifactsDir: _artifactsDir, ...flags } = request.flags ?? {};
   const { artifactsDir: _inputArtifactsDir, ...input } = request.input ?? {};
-  if (command === 'batch') return restrictRemoteBatchSteps({ ...request, flags, meta });
-  if (command === 'test') {
+  if (request.command === 'batch') return restrictRemoteBatchSteps({ ...request, flags, meta });
+  if (request.command === 'test') {
     return { ...request, flags, ...(request.input ? { input } : {}), meta };
   }
-  if (!['screenshot', 'record', 'perf', 'trace'].includes(command)) {
-    if (fields.some((record) => record && Object.hasOwn(record, 'out'))) {
-      throw remoteHostInputDenied('out');
-    }
-    if (fields.some((record) => record && Object.hasOwn(record, 'artifactsDir'))) {
-      throw remoteHostInputDenied('artifactsDir');
-    }
-    return { ...request, meta };
-  }
+  if (!['screenshot', 'record', 'perf', 'trace'].includes(request.command))
+    return restrictRemoteOrdinaryOutput(request, fields, meta);
   return restrictRemoteCaptureOutput({
     ...request,
     flags,
     ...(request.input ? { input } : {}),
     meta,
   });
+}
+
+function restrictRemoteOrdinaryOutput(
+  request: DaemonRequest,
+  fields: Array<object | undefined>,
+  meta: DaemonRequest['meta'],
+): DaemonRequest {
+  if (fields.some((record) => record && Object.hasOwn(record, 'out')))
+    throw remoteHostInputDenied('out');
+  if (fields.some((record) => record && Object.hasOwn(record, 'artifactsDir')))
+    throw remoteHostInputDenied('artifactsDir');
+  return { ...request, meta };
 }
 
 function assertRemoteHostToolingInputs(

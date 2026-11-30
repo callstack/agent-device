@@ -1,4 +1,7 @@
-import { restrictRemoteHostInputs } from './remote-host-input-policy.ts';
+import {
+  assertRemoteWebDeviceAdmitted,
+  restrictRemoteHostInputs,
+} from './remote-host-input-policy.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
@@ -612,8 +615,12 @@ function createRequestDeviceAccess(params: {
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
       admitDevice:
-        params.admitDevicePin || daemonPolicy || claimPolicy === 'require-owner'
+        params.admitDevicePin ||
+        daemonPolicy ||
+        claimPolicy === 'require-owner' ||
+        params.req.internal?.publicNetworkOnly
           ? (device) => {
+              assertRemoteWebDeviceAdmitted(params.req, device);
               params.admitDevicePin?.(device);
               if (daemonPolicy) {
                 assertDaemonPolicyAdmitsDevice(daemonPolicy, device);

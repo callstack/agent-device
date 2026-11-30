@@ -210,6 +210,42 @@ test('an oversized rpc body resolves with a 400 instead of rejecting', async () 
   expect(upstream.requests).toHaveLength(0);
 });
 
+test('concurrent unread RPC bodies have a bounded proxy budget that releases after refusal', async () => {
+  const upstream = recordingUpstream(() => Response.json({ ok: true }));
+  const proxy = proxyWith(upstream.fetch);
+  const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const pending = Array.from({ length: 32 }, () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        bodies.push(controller);
+      },
+    });
+    return proxy.handle(
+      new Request(`${PROXY_ORIGIN}/agent-device/rpc`, {
+        method: 'POST',
+        body,
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' }),
+    );
+  });
+
+  const refused = await proxy.handle(
+    rpcRequest({ jsonrpc: '2.0', id: 33, method: 'agent-device.command' }),
+  );
+  expect(refused.status).toBe(500);
+  expect(await refused.json()).toMatchObject({
+    error: { data: { details: { reason: 'PROXY_RPC_BODY_CAPACITY_EXCEEDED' } } },
+  });
+  expect(upstream.requests).toHaveLength(0);
+
+  for (const body of bodies) body.close();
+  await Promise.all(pending);
+  const admitted = await proxy.handle(
+    rpcRequest({ jsonrpc: '2.0', id: 34, method: 'agent-device.command' }),
+  );
+  expect(admitted.status).toBe(200);
+});
+
 test('an rpc whose upstream exchange fails answers a JSON-RPC error that keeps code and message', async () => {
   const proxy = proxyWith(async () => {
     throw new AppError('COMMAND_FAILED', 'Daemon is unreachable', { reason: 'upstream_down' });

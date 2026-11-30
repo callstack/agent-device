@@ -2,6 +2,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
@@ -11,6 +12,7 @@ import {
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { postRpcCommand, startRpcServer } from './http-server-rpc.fixtures.ts';
+import { getRequestSignal } from '@agent-device/host-kit/request';
 
 const DAEMON_TOKEN = 'admission-daemon-secret';
 const HOOK_CALLS_ENV = 'AGENT_DEVICE_TEST_HOOK_CALLS';
@@ -92,6 +94,61 @@ test('the rpc admission registers the tracking id before consulting the auth hoo
     restoreEnv('AGENT_DEVICE_HTTP_AUTH_HOOK', previousHook);
     restoreEnv(HOOK_CALLS_ENV, previousCalls);
     release();
+    await closeLoopbackServer(server);
+  }
+});
+
+test('a disconnected rpc caller cancels a nonresolving auth hook and releases request state', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const state = globalThis as typeof globalThis & {
+    __rpcAuthHookReady?: () => void;
+    __rpcAuthHookSignal?: AbortSignal;
+  };
+  const previousHook = process.env.AGENT_DEVICE_HTTP_AUTH_HOOK;
+  let signalReady!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    signalReady = resolve;
+  });
+  state.__rpcAuthHookReady = signalReady;
+  const { port, server } = await startWithAuthHook(
+    'export default ({ signal }) => { globalThis.__rpcAuthHookSignal = signal; globalThis.__rpcAuthHookReady(); return new Promise(() => {}); };',
+    async () => ({ ok: true, data: {} }),
+  );
+  try {
+    const request = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/rpc',
+      headers: { authorization: `Bearer ${DAEMON_TOKEN}`, 'content-type': 'application/json' },
+    });
+    request.on('error', () => {});
+    request.end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'agent_device.command',
+        params: {
+          command: 'devices',
+          session: 'default',
+          meta: { requestId: 'stalled-auth-hook' },
+        },
+      }),
+    );
+    await ready;
+    const signal = state.__rpcAuthHookSignal;
+    assert.ok(signal);
+    request.destroy();
+    if (!signal.aborted)
+      await new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true }),
+      );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(getRequestSignal('stalled-auth-hook'), undefined);
+  } finally {
+    delete state.__rpcAuthHookReady;
+    delete state.__rpcAuthHookSignal;
+    restoreEnv('AGENT_DEVICE_HTTP_AUTH_HOOK', previousHook);
     await closeLoopbackServer(server);
   }
 });

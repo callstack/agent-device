@@ -10,6 +10,7 @@ import {
   trackUploadedArtifact,
 } from '../../resources/artifact-tracking.ts';
 import { resolveInstallSource } from '../../sessions/install-source-resolution.ts';
+import { REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES } from '@agent-device/replay-port/script-source';
 import {
   closeLoopbackServer,
   listenOnLoopback,
@@ -270,7 +271,11 @@ test('remote HTTP accepts an uploaded path artifact without resolving the client
   const root = mkdtempForTestSync('agent-device-http-uploaded-path-');
   const artifactPath = path.join(root, 'uploaded.apk');
   fs.writeFileSync(artifactPath, 'uploaded');
-  const uploadedArtifactId = trackUploadedArtifact({ artifactPath, tempDir: root });
+  const uploadedArtifactId = trackUploadedArtifact({
+    artifactPath,
+    tempDir: root,
+    tenantId: 'tenant-test',
+  });
   const hookPath = writeAllowingAuthHook(root);
   const received: DaemonRequest[] = [];
   const server = await createDaemonHttpServer({
@@ -306,6 +311,35 @@ test('remote HTTP accepts an uploaded path artifact without resolving the client
     await closeLoopbackServer(server);
     cleanupUploadedArtifact(uploadedArtifactId);
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('remote replay rejects an oversized raw source before dispatch', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const root = mkdtempForTestSync('agent-device-http-replay-source-limit-');
+  const hookPath = writeAllowingAuthHook(root);
+  let handlerCalls = 0;
+  const server = await createDaemonHttpServer({
+    env: remoteHttpEnvironment(hookPath),
+    handleRequest: async (): Promise<DaemonResponse> => {
+      handlerCalls += 1;
+      return { ok: true, data: {} };
+    },
+    cwd: process.cwd(),
+  });
+  try {
+    const port = await listenOnLoopback(server);
+    const source = 'x'.repeat(REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES + 1);
+    const response = await postCommandRpc(port, {
+      command: 'replay',
+      positionals: ['flow.ad'],
+      flags: { replayScriptSource: { entry: 'flow.ad', files: { 'flow.ad': source } } },
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.error?.data?.code, 'INVALID_ARGS');
+    assert.equal(handlerCalls, 0);
+  } finally {
+    await closeLoopbackServer(server);
   }
 });
 
