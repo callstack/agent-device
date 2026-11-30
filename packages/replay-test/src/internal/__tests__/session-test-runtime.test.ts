@@ -294,3 +294,72 @@ test('runReplayTestAttempt cleans up without a finalizer and adds no finalizatio
   expect(result.warnings).toEqual([]);
   expect(cleanupSession).toHaveBeenCalledWith('default:test:no-finalizer');
 });
+
+test('a trace setup failure leaves no attempt cancellation binding', async () => {
+  const artifactsDir = path.join(makeArtifactsDir('trace-setup'), 'file');
+  fs.writeFileSync(artifactsDir, '');
+  const runReplay = vi.fn(async () => PASSED);
+  await expect(
+    runReplayTestAttempt({
+      filePath: 'pass.ad',
+      sessionName: 'trace-setup',
+      requestId: 'trace-setup',
+      artifactsDir,
+      runReplay,
+      cleanupSession: async () => {},
+      ...trackCancellation(),
+    }),
+  ).rejects.toThrow();
+  expect(runReplay).not.toHaveBeenCalled();
+  expect(cancellations).toEqual([]);
+});
+
+test('a lost timing trace preserves the replay result and runs finalization and cleanup', async () => {
+  const artifactsDir = makeArtifactsDir('trace-lost');
+  const events: string[] = [];
+  const diagnostic = vi.fn();
+  const result = await runReplayTestAttempt({
+    filePath: 'pass.ad',
+    sessionName: 'trace-lost',
+    requestId: 'trace-lost',
+    artifactsDir,
+    runReplay: async () => {
+      const tracePath = path.join(artifactsDir, 'replay-timing.ndjson');
+      fs.unlinkSync(tracePath);
+      fs.mkdirSync(tracePath);
+      return PASSED;
+    },
+    finalizeAttempt: async () => {
+      events.push('finalize');
+      return undefined;
+    },
+    cleanupSession: async () => {
+      events.push('cleanup');
+    },
+    ...trackCancellation(),
+    emitDiagnostic: diagnostic,
+  });
+  expect(result.status).toBe('passed');
+  expect(events).toEqual(['finalize', 'cleanup']);
+  expect(diagnostic).toHaveBeenCalledTimes(1);
+  expect(diagnostic).toHaveBeenCalledWith(
+    expect.objectContaining({ phase: 'test_timing_trace_failed' }),
+  );
+});
+
+test('a synchronous replay failure releases cancellation and cleans up the attempt', async () => {
+  const cleanupSession = vi.fn(async () => {});
+  const result = await runReplayTestAttempt({
+    filePath: 'fail.ad',
+    sessionName: 'sync-failure',
+    requestId: 'sync-failure',
+    runReplay: () => {
+      throw new Error('replay failed to start');
+    },
+    cleanupSession,
+    ...trackCancellation(),
+  });
+  expect(result).toMatchObject({ status: 'failed', error: { message: 'replay failed to start' } });
+  expect(cancellations[0]?.released).toBe(1);
+  expect(cleanupSession).toHaveBeenCalledWith('sync-failure');
+});
