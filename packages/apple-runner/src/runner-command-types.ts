@@ -12,10 +12,9 @@ import type { ScrollReleaseBehavior } from '@agent-device/contracts/scroll-comma
 /** Host-only command purpose. Symbol keys stay off the runner wire. */
 export const foregroundProbeRead = Symbol('foregroundProbeRead');
 
-export type RunnerCommand = RunnerCommandFields &
-  ({ [foregroundProbeRead]?: never } | { command: 'appState'; [foregroundProbeRead]: true });
-
-type RunnerCommandFields = {
+export type RunnerCommand = {
+  /** Set only on the foreground probe's `appState` read; the exchange ignores it on other commands. */
+  [foregroundProbeRead]?: true;
   coordinateTapTextInputEvidence?: CoordinateTapTextInputEvidence;
   command:
     | 'tap'

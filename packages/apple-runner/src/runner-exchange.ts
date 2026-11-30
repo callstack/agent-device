@@ -565,7 +565,7 @@ function resolveRunnerReadinessPreflightDecision(
   command: RunnerCommand,
   foregroundProbe: true | undefined,
 ): RunnerReadinessPreflightDecision {
-  if (foregroundProbe) {
+  if (foregroundProbe && command.command === 'appState') {
     return session.state === 'ready'
       ? { action: 'skip', reason: 'foreground_probe_read' }
       : { action: 'run', reason: 'startup' };
