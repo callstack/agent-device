@@ -20,7 +20,11 @@ export type AndroidFillVerificationNode = {
   placeholder: string | null;
 };
 
-export type FillFailureReason = 'ime_capture' | 'masked_unverified' | 'text_clipped' | 'text_mismatch';
+export type FillFailureReason =
+  | 'ime_capture'
+  | 'masked_unverified'
+  | 'text_clipped'
+  | 'text_mismatch';
 
 export type AndroidFillVerification = {
   ok: boolean;
