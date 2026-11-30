@@ -492,22 +492,21 @@ test('Linux async identity reads never block on /proc', async () => {
   assert.equal(blockingReads(), 2);
 });
 
-/** The `-o` value of a ps call: `lstart=`-bearing reads pin locale and clock, the others must not. */
+/** The `-o` value of a ps call. */
 function psFieldOf(args: readonly string[]): string {
   return args.find((arg) => arg.endsWith('=')) ?? '';
 }
 
-test('only lstart-bearing ps reads pin LC_ALL=C and TZ=UTC; command and state reads keep the caller env', async () => {
-  // BSD/macOS ps escapes non-ASCII argv bytes under LC_ALL=C, so a pinned command read would
-  // disagree byte-for-byte with the unpinned listHostProcesses scan and break managed-process
-  // ownership for non-ASCII paths. The rule: every read whose output carries lstart pins the C
-  // locale and the UTC clock (so the output never depends on the zone the ps child inherited),
-  // and no command-text read is pinned.
-  const utf8Command = '/Users/mich/é/ü/agent-device/dist/src/internal/daemon.js';
+test('every host ps read pins LC_ALL=C.UTF-8 and TZ=UTC, so a C-locale daemon reads the UTF-8 command another daemon recorded', async () => {
+  // BSD/macOS ps renders non-ASCII argv bytes as escapes in the C locale and as text in a UTF-8
+  // locale, and a daemon inherits its client's locale. A record written under one locale must
+  // match the next daemon's read, or recovery leaves the recorded process running.
+  const utf8Command = '/cache/bin/ios-usb-capture --device-name Michał’s iPhone';
   const escapeLikeCLocalePs = (text: string) =>
     text.replaceAll(/[^\u0020-\u007E]/g, (ch) => `M-C${ch}`);
+  // The caller's own locale is C, as for a daemon a client without LANG started.
   const commandFor = (options?: { envOverrides?: NodeJS.ProcessEnv }) =>
-    options?.envOverrides?.LC_ALL === 'C' ? escapeLikeCLocalePs(utf8Command) : utf8Command;
+    options?.envOverrides?.LC_ALL === 'C.UTF-8' ? utf8Command : escapeLikeCLocalePs(utf8Command);
   mockRunCmdSync.mockImplementation(
     (_cmd: string, args: readonly string[], options?: { envOverrides?: NodeJS.ProcessEnv }) => {
       const field = psFieldOf(args);
@@ -527,6 +526,8 @@ test('only lstart-bearing ps reads pin LC_ALL=C and TZ=UTC; command and state re
       options?: { envOverrides?: NodeJS.ProcessEnv },
     ) => {
       const field = psFieldOf(args);
+      if (field === 'pid=,ppid=,command=')
+        return { stdout: `4242 1 ${commandFor(options)}\n`, stderr: '', exitCode: 0 };
       if (field.includes('command='))
         return { stdout: `4242 ${commandFor(options)}\n`, stderr: '', exitCode: 0 };
       return { stdout: '4242 Ss   Mon Aug 10 20:00:00 2026\n', stderr: '', exitCode: 0 };
@@ -535,43 +536,25 @@ test('only lstart-bearing ps reads pin LC_ALL=C and TZ=UTC; command and state re
 
   readHostProcessIdentityObservations([4242]);
   await readHostProcessIdentityObservationsAsync([4242]);
-  await readProcessIdentityFacts(4242);
+  assert.equal((await readProcessIdentityFacts(4242)).command, utf8Command);
   assert.equal(readProcessStartTime(4242), posixToken(2026, 7, 10, 20, 0, 0));
-  assert.equal(
-    readProcessCommand(4242),
-    utf8Command,
-    'command text must read as UTF-8, not as C-locale escapes',
-  );
+  assert.equal(readProcessCommand(4242), utf8Command);
   isProcessZombie(4242);
-  await listHostProcesses({ timeoutMs: 1_000 });
+  assert.deepEqual(await listHostProcesses({ timeoutMs: 1_000 }), [
+    { pid: 4242, ppid: 1, command: utf8Command },
+  ]);
 
   const calls = [...mockRunCmdSync.mock.calls, ...mockRunCmd.mock.calls];
   assert.ok(calls.length > 0);
-  let sawCommandRead = false;
   for (const call of calls) {
     const field = psFieldOf(call[1] ?? []);
-    if (field.includes('lstart=')) {
-      assert.deepEqual(
-        call[2]?.envOverrides,
-        { LC_ALL: 'C', TZ: 'UTC' },
-        `lstart-bearing read (${field}) must pin LC_ALL=C and TZ=UTC over the inherited env`,
-      );
-      assert.equal(call[2]?.env, undefined, 'the pin must be an override, not a whole env');
-    } else {
-      sawCommandRead ||= field.includes('command=');
-      assert.equal(
-        call[2]?.env,
-        undefined,
-        `non-lstart read (${field}) must carry no env, so command text keeps one encoding`,
-      );
-      assert.equal(
-        call[2]?.envOverrides,
-        undefined,
-        `non-lstart read (${field}) must carry no locale pin, so command text keeps one encoding`,
-      );
-    }
+    assert.deepEqual(
+      call[2]?.envOverrides,
+      { LC_ALL: 'C.UTF-8', TZ: 'UTC' },
+      `ps read (${field}) must pin LC_ALL=C.UTF-8 and TZ=UTC over the inherited env`,
+    );
+    assert.equal(call[2]?.env, undefined, 'the pin must be an override, not a whole env');
   }
-  assert.ok(sawCommandRead, 'the pid=,command= batch read must have run');
 });
 
 test.runIf(process.platform !== 'win32')(
