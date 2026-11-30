@@ -717,6 +717,8 @@ First-slice loop:
   agent-device record stop --platform web
   agent-device close --platform web
 
+If the backend requires confirmation, close reports a cleanup failure and the browser stays open. Leave the browser session idle so the managed backend can close it after its idle timeout (5 minutes by default).
+
 Supported in agent-device web sessions:
   open <url>, snapshot -i, get text/attrs, is visible/hidden/exists/absent/focused/text, find text/selector, click/press @ref or selector, hover @ref or selector, fill/type @ref or selector, wait text/selector/absent, network dump, audio probe, screenshot, record start/stop with WebM output, close, and replay scripts made from those commands.
   hover moves the pointer without pressing so hover-gated UI (row toolbars, menus) appears; use --settle to read what it revealed, then act on the fresh refs. hover @ref hovers the browser element handle directly; pair --settle with a selector or coordinates (web refs carry no geometry, as with click @ref --settle). Web only: touch platforms have no hover state, so hover-gated flows there need a different entry point.

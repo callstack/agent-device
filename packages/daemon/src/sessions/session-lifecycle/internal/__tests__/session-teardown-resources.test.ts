@@ -331,14 +331,17 @@ test('daemon session teardown closes the browser its session device names, and n
   expect(params.openSessionNames()).toEqual(['p_default', 'p_web-sibling']);
 });
 
-test('daemon session teardown surfaces a web close failure through the cleanup-failure channel', async () => {
+test('daemon session teardown preserves web close guidance in the cleanup failure', async () => {
   const sessionName = 'web-close-failure-teardown-session';
   const sessionStore = makeSessionStore();
   const session = makeSession(sessionName, WEB_DESKTOP_DEVICE);
   sessionStore.publish(sessionName, session);
   const platformCleanup = platformResourceCleanupFixture({
     closeManagedBrowser: async () => {
-      throw new AppError('COMMAND_FAILED', 'no active browser session');
+      throw new AppError('COMMAND_FAILED', 'agent-browser requires confirmation to close', {
+        confirmationRequired: true,
+        hint: 'See agent-device help web.',
+      });
     },
   });
 
@@ -354,6 +357,7 @@ test('daemon session teardown surfaces a web close failure through the cleanup-f
     details: expect.objectContaining({
       reason: 'session_cleanup_incomplete',
       failedSteps: ['web_browser'],
+      hint: expect.stringMatching(/session was retired.*See agent-device help web\./),
     }),
   });
 });

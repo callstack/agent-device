@@ -14,14 +14,30 @@ import type {
 } from './instance-access.ts';
 import type { LimrunRuntimeDependencies } from './runtime-dependencies.ts';
 
-export async function reconnectLimrunAppLogReader(options: {
+type ReconnectOptions = {
   limrun?: Limrun;
   instances?: LimrunInstanceAccess;
   descriptor: LimrunAppLogDescriptor;
   dependencies: LimrunRuntimeDependencies;
   signal?: AbortSignal;
-}): Promise<LimrunAppLogReconnectOutcome> {
+};
+
+export async function reconnectLimrunAppLogReader(
+  options: ReconnectOptions,
+): Promise<LimrunAppLogReconnectOutcome> {
   options.signal?.throwIfAborted();
+  const outcome = await acquireReader(options);
+  if (options.signal?.aborted) {
+    try {
+      if (outcome.status === 'opened') await outcome.reader[Symbol.asyncDispose]();
+    } finally {
+      options.signal.throwIfAborted();
+    }
+  }
+  return outcome;
+}
+
+async function acquireReader(options: ReconnectOptions): Promise<LimrunAppLogReconnectOutcome> {
   if (options.descriptor.ownership === 'attached') {
     return await reconnectAttached(
       options.instances ?? {},
@@ -95,7 +111,13 @@ async function openIosReader(
     token: access.token,
     logLevel: 'warn',
   });
-  const logs = dependencies.ios.createAppLogReader({ ...access, client });
+  let logs: ReturnType<typeof dependencies.ios.createAppLogReader>;
+  try {
+    logs = dependencies.ios.createAppLogReader({ ...access, client });
+  } catch (error) {
+    client.disconnect();
+    throw error;
+  }
   const reader: LimrunAppLogReader = {
     platform: 'ios',
     leaseId: descriptor.leaseId,
