@@ -38,12 +38,12 @@ export async function downloadLimrunFile(options: LimrunFileDownload): Promise<v
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   try {
-    const url = requireLimrunDownloadUrl(options);
+    const { url, carriesAuthorization } = requireLimrunDownloadUrl(options);
     await fs.promises.mkdir(path.dirname(options.destinationPath), { recursive: true });
     const response = await fetch(url, {
       method: 'GET',
       headers: options.headers,
-      redirect: 'error',
+      redirect: carriesAuthorization || options.expectedOrigin !== undefined ? 'error' : 'follow',
       signal,
     });
     if (!response.ok) throw await httpFailure(response, options);
@@ -87,7 +87,10 @@ export async function downloadLimrunFile(options: LimrunFileDownload): Promise<v
   }
 }
 
-function requireLimrunDownloadUrl(options: LimrunFileDownload): URL {
+function requireLimrunDownloadUrl(options: LimrunFileDownload): {
+  url: URL;
+  carriesAuthorization: boolean;
+} {
   let url: URL;
   try {
     url = new URL(options.url);
@@ -112,7 +115,7 @@ function requireLimrunDownloadUrl(options: LimrunFileDownload): URL {
       origin: url.origin,
     });
   }
-  return url;
+  return { url, carriesAuthorization };
 }
 
 async function httpFailure(response: Response, options: LimrunFileDownload): Promise<AppError> {
