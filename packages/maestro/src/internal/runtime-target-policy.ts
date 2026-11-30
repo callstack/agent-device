@@ -6,7 +6,7 @@ export type MaestroFlatSelector = MaestroLeafSelector & {
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
 import { matchesMaestroRegex } from './selector-regex.ts';
-import { extractNodeText, normalizeText } from './shared.ts';
+import { extractNodeText } from './shared.ts';
 import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
 export type MaestroRuntimePlatform = 'ios' | 'android';
@@ -56,11 +56,7 @@ export function filterVisibleMaestroMatches(params: {
 }
 
 function matchesMaestroSelectorValue(value: string | undefined, query: string): boolean {
-  const text = value ?? '';
-  const normalizedText = normalizeText(text);
-  const normalizedQuery = normalizeText(query);
-  if (normalizedText === normalizedQuery) return true;
-  return matchesMaestroRegex(text, query);
+  return matchesMaestroRegex(value ?? '', query);
 }
 
 function matchesMaestroVisibleText(node: SnapshotNode, query: string): boolean {

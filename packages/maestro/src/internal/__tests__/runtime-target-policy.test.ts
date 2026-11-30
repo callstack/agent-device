@@ -82,3 +82,12 @@ test('the node-only matcher rejects full selectors at the type boundary', () => 
   });
   expect(node.label).toBe('Save');
 });
+
+test('typed selectors validate even when node text equals the unsafe pattern', () => {
+  const node = makeSnapshot([{ index: 1, label: 'a*a*' }]).nodes[0]!;
+  expect(() => matchesMaestroTypedSelector(node, { text: 'a*a*' })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
+});

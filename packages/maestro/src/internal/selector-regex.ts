@@ -1,4 +1,5 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { normalizeText } from './shared.ts';
 
 const MAESTRO_SELECTOR_REGEX_REASONS = {
   // The selector pattern uses constructs that the bounded matcher cannot safely execute.
@@ -15,6 +16,7 @@ export function matchesMaestroRegex(value: string, pattern: string): boolean {
   if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
   assertBoundedMaestroPattern(pattern);
   if (value.length > MAX_VALUE_LENGTH) return false;
+  if (normalizeText(value) === normalizeText(pattern)) return true;
   try {
     return new RegExp(`^(?:${pattern})$`, 'ims').test(value);
   } catch {
