@@ -117,6 +117,58 @@ function settleRecord(file: string, record: RecordState): void {
   else writeRecord(file, record);
 }
 
+function isActiveCaptureRefusal(response: DaemonResponse | undefined): boolean {
+  return (
+    response?.ok === false &&
+    response.error.details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason
+  );
+}
+
+function confirmedStartDestination(
+  response: Extract<DaemonResponse, { ok: true }>,
+  generation: string,
+  destination: string | undefined,
+  order: number,
+): Active | undefined {
+  return response.data?.clientCaptureId === generation &&
+    typeof destination === 'string' &&
+    path.isAbsolute(destination)
+    ? { generation, destination, order }
+    : undefined;
+}
+
+function activeAfterStart(
+  current: RecordState,
+  response: DaemonResponse | undefined,
+  generation: string,
+  destination: string | undefined,
+  order: number,
+): Active | undefined {
+  const active = current.active;
+  if (order < (active?.order ?? 0)) return active;
+  if (response?.ok === true)
+    return confirmedStartDestination(response, generation, destination, order);
+  if (response?.ok === false && isActiveCaptureRefusal(response))
+    return response.error.details?.clientCaptureId === active?.generation ? active : undefined;
+  return active;
+}
+
+function recordAfterStart(
+  current: RecordState,
+  response: DaemonResponse | undefined,
+  generation: string,
+  destination: string | undefined,
+  order: number,
+): RecordState {
+  const active = activeAfterStart(current, response, generation, destination, order);
+  return {
+    ...(active ? { active } : {}),
+    pending: current.pending.filter((candidate) => candidate.generation !== generation),
+    uncertain: current.uncertain || (response?.ok !== true && !isActiveCaptureRefusal(response)),
+    nextOrder: current.nextOrder,
+  };
+}
+
 async function withRecordLock<T>(file: string, task: () => Promise<T>): Promise<T> {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const { pid, startTime } = readCurrentOwnerIdentity();
@@ -189,28 +241,7 @@ export async function sendRemoteCapture(
   await withRecordLock(file, async () => {
     const current = readRecord(file);
     if (!current?.pending.some((pending) => pending.generation === generation)) return;
-    const pending = current.pending.filter((candidate) => candidate.generation !== generation);
-    const refusedActive =
-      response?.ok === false &&
-      response.error.details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason;
-    const uncertain = current.uncertain || (!response?.ok && !refusedActive);
-    let active = current.active;
-    if (response?.ok && order >= (active?.order ?? 0)) {
-      active =
-        response.data?.clientCaptureId === generation &&
-        typeof destination === 'string' &&
-        path.isAbsolute(destination)
-          ? { generation, destination, order }
-          : undefined;
-    } else if (response?.ok === false && refusedActive && order >= (active?.order ?? 0)) {
-      active = response.error.details?.clientCaptureId === active?.generation ? active : undefined;
-    }
-    settleRecord(file, {
-      ...(active ? { active } : {}),
-      pending,
-      uncertain,
-      nextOrder: current.nextOrder,
-    });
+    settleRecord(file, recordAfterStart(current, response, generation, destination, order));
   });
   if (threw) throw failure;
   if (!response) throw new TypeError('Capture start settled without a response');
@@ -258,8 +289,7 @@ export async function confirmedCaptureStopRequest(
   };
 }
 
-/** A successful full close ends all captures attached to this session address. */
-export async function retireClosedSessionCaptures(
+async function retireClosedSessionCaptures(
   baseUrl: string,
   req: DaemonWireRequest,
   stateDir: string,
