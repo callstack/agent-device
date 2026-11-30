@@ -38,7 +38,9 @@ export function requireTenantOwnedEntry<T extends TenantOwnedEntry>(
   if (entry.tenantId !== tenantId) {
     throw new AppError(
       'UNAUTHORIZED',
-      `${kind.label} ${kind.plural ? 'belong' : 'belongs'} to a different tenant`,
+      entry.tenantId
+        ? `${kind.label} ${kind.plural ? 'belong' : 'belongs'} to a different tenant`
+        : `${kind.label} ${kind.plural ? 'are' : 'is'} not owned by a tenant`,
     );
   }
   return entry;

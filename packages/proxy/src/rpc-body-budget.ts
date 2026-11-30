@@ -1,9 +1,14 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 
 const MAX_IN_FLIGHT_RPC_BODIES = 32;
 const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
 const RPC_INGRESS_REASONS = {
-  // Too many proxy RPC bodies or aggregate bytes are in flight before authentication.
+  // Too many proxy RPC requests or aggregate body bytes are in flight.
   capacityExceeded: { reason: 'PROXY_RPC_BODY_CAPACITY_EXCEEDED' },
 } as const satisfies ReasonTable<'proxy RPC ingress'>;
 
@@ -22,7 +27,10 @@ export function createRpcBodyBudget(): {
   let totalBytes = 0;
   return {
     async read(request, maxBodyBytes) {
-      if (active >= MAX_IN_FLIGHT_RPC_BODIES) throw capacityError();
+      if (active >= MAX_IN_FLIGHT_RPC_BODIES) {
+        void request.body?.cancel().catch(() => {});
+        throw capacityError();
+      }
       active += 1;
       let ownedBytes = 0;
       let released = false;
@@ -37,7 +45,10 @@ export function createRpcBodyBudget(): {
         const reader = request.body.getReader();
         const chunks: Uint8Array[] = [];
         for (;;) {
-          const { done, value } = await reader.read();
+          const { done, value } = await awaitWithSignal(reader.read(), request.signal, () => {
+            void reader.cancel().catch(() => {});
+            return createRequestCanceledError(undefined, request.signal.reason);
+          });
           if (done) break;
           if (ownedBytes + value.byteLength > maxBodyBytes) {
             await reader.cancel();

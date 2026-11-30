@@ -229,10 +229,21 @@ test('concurrent unread RPC bodies have a bounded proxy budget that releases aft
     );
   });
 
+  let refusedBodyCanceled = false;
+  const refusedBody = new ReadableStream<Uint8Array>({
+    cancel() {
+      refusedBodyCanceled = true;
+    },
+  });
   const refused = await proxy.handle(
-    rpcRequest({ jsonrpc: '2.0', id: 33, method: 'agent-device.command' }),
+    new Request(`${PROXY_ORIGIN}/agent-device/rpc`, {
+      method: 'POST',
+      body: refusedBody,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' }),
   );
-  expect(refused.status).toBe(500);
+  expect(refused.status).toBe(503);
+  await vi.waitFor(() => expect(refusedBodyCanceled).toBe(true));
   expect(await refused.json()).toMatchObject({
     error: { data: { details: { reason: 'PROXY_RPC_BODY_CAPACITY_EXCEEDED' } } },
   });
@@ -244,6 +255,35 @@ test('concurrent unread RPC bodies have a bounded proxy budget that releases aft
     rpcRequest({ jsonrpc: '2.0', id: 34, method: 'agent-device.command' }),
   );
   expect(admitted.status).toBe(200);
+});
+
+test('aborting an unread RPC body releases its proxy budget slot', async () => {
+  const upstream = recordingUpstream(() => Response.json({ ok: true }));
+  const proxy = proxyWith(upstream.fetch);
+  const controllers = Array.from({ length: 32 }, () => new AbortController());
+  const pending = controllers.map((controller) =>
+    proxy.handle(
+      new Request(`${PROXY_ORIGIN}/agent-device/rpc`, {
+        method: 'POST',
+        signal: controller.signal,
+        body: new ReadableStream<Uint8Array>({}),
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' }),
+    ),
+  );
+  const full = await proxy.handle(
+    rpcRequest({ jsonrpc: '2.0', id: 33, method: 'agent-device.command' }),
+  );
+  expect(full.status).toBe(503);
+
+  controllers[0]!.abort();
+  await pending[0];
+  const admitted = await proxy.handle(
+    rpcRequest({ jsonrpc: '2.0', id: 34, method: 'agent-device.command' }),
+  );
+  expect(admitted.status).toBe(200);
+  for (const controller of controllers.slice(1)) controller.abort();
+  await Promise.all(pending);
 });
 
 test('an rpc whose upstream exchange fails answers a JSON-RPC error that keeps code and message', async () => {

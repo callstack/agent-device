@@ -35,5 +35,31 @@ test('a remote test request cannot hide oversized sources across bundles', () =>
     assertReplayScriptSourcesWithinLimit({
       replayScriptSources: [source, { entry: 'extra.ad', files: { 'extra.ad': 'x' } }, source],
     }),
-  ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({
+        limitBytes: REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+        totalBytes: REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES + 1,
+      }),
+    }),
+  );
+});
+
+test('an oversized replay source path reports the path byte limit', () => {
+  const entry = 'flow.ad';
+  const longPath = 'x'.repeat(64 * 1024);
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({
+      replayScriptSource: { entry, files: { [entry]: 'x', [longPath]: 'x' } },
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({
+        limitBytes: 64 * 1024,
+        totalBytes: 64 * 1024 + 2 * entry.length,
+      }),
+    }),
+  );
 });

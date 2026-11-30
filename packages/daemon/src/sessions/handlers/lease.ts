@@ -567,7 +567,7 @@ async function listCloudArtifactsForRequest(
       'artifacts requires an active cloud lease or --provider-session <id>.',
     );
   }
-  if (leaseScope.tenantId && leaseScope.leaseId && !providerSessionId) {
+  if (leaseScope.leaseId && !providerSessionId) {
     leaseRegistry.assertLeaseReadAdmission({ ...leaseScope, leaseId: leaseScope.leaseId });
   }
   const providerSession = resolveProviderSession(leaseRegistry, leaseScope, providerSessionId);

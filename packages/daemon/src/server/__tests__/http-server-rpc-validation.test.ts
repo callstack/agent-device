@@ -337,6 +337,10 @@ test('remote replay rejects an oversized raw source before dispatch', async (t) 
     });
     assert.equal(response.status, 400);
     assert.equal(response.body.error?.data?.code, 'INVALID_ARGS');
+    assert.deepEqual(response.body.error?.data?.details, {
+      limitBytes: REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+      totalBytes: REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES + 1,
+    });
     assert.equal(handlerCalls, 0);
   } finally {
     await closeLoopbackServer(server);
