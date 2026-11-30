@@ -103,6 +103,7 @@ test('one artifactOrigins option entry cannot admit two storage origins', async 
     ...option,
     artifactOrigins: ['https://storage.example', 'https://other.example'],
   }).setup(host({}));
+  if (!('runtime' in valid)) throw new Error('Revyl sets up a runtime');
   await valid.runtime.shutdown();
 });
 
@@ -112,6 +113,7 @@ test('a key-only caller can verify while daemon storage policy stays daemon-owne
   const setup = await revyl({ apiUrl: fixture.backendUrl }).setup(
     host({ REVYL_API_KEY: 'same-key', REVYL_ARTIFACT_ORIGINS: 'https://storage.example' }),
   );
+  if (!('runtime' in setup)) throw new Error('Revyl sets up a runtime');
   assert.equal(setup.runtime.provider, 'revyl');
   await setup.runtime.shutdown();
 });

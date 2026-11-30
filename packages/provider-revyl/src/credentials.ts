@@ -8,15 +8,17 @@ const REVYL_CREDENTIAL_REASONS = {
 
 export const REVYL_API_KEY_VARIABLE = 'REVYL_API_KEY';
 export const REVYL_API_URL_VARIABLE = 'REVYL_API_URL';
-export const REVYL_ARTIFACT_ORIGINS_VARIABLE = 'REVYL_ARTIFACT_ORIGINS';
+const REVYL_ARTIFACT_ORIGINS_VARIABLE = 'REVYL_ARTIFACT_ORIGINS';
 
 export type RevylCredentials = Readonly<{
   apiKey: string;
   /** Overrides the Revyl backend origin; unset uses the public backend. */
   apiUrl: string | undefined;
   /** Exact storage origins that may receive session build bytes. */
-  artifactOrigins: readonly string[];
+  artifactOrigins?: readonly string[];
 }>;
+
+type ResolvedRevylCredentials = RevylCredentials & Readonly<{ artifactOrigins: readonly string[] }>;
 
 /**
  * Reads the Revyl credentials from a host environment. `command` names the entry point in the
@@ -26,7 +28,7 @@ export function requireRevylCredentials(
   env: Readonly<Record<string, string | undefined>>,
   command: string,
   artifactOrigins?: readonly string[],
-): RevylCredentials {
+): ResolvedRevylCredentials {
   const apiKey = env[REVYL_API_KEY_VARIABLE]?.trim();
   if (apiKey) {
     return {
