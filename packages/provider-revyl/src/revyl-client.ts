@@ -373,9 +373,13 @@ function requireRevylArtifactUrl(value: string, backendUrl: string): string {
       reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
     });
   }
-  const loopback = isLoopbackHostname(url.hostname) && url.origin === new URL(backendUrl).origin;
+  const sameBackend = url.origin === new URL(backendUrl).origin;
   const ipLiteral = isIP(url.hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
-  if (url.username || url.password || (!loopback && (url.protocol !== 'https:' || ipLiteral))) {
+  if (
+    url.username ||
+    url.password ||
+    (!sameBackend && (url.protocol !== 'https:' || ipLiteral || isLoopbackHostname(url.hostname)))
+  ) {
     throw new AppError('COMMAND_FAILED', 'Revyl artifact URL is not admitted.', {
       reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
       origin: url.origin,

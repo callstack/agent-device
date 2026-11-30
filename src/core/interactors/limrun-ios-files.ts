@@ -8,7 +8,7 @@ import {
 } from '@agent-device/platform-apple/tool-provider';
 import type { LimrunRuntimeDependencies } from '@agent-device/provider-limrun';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
-import { downloadLimrunFile } from '../limrun-download-file.ts';
+import { downloadLimrunFile, requireLimrunApiUrl } from '../limrun-download-file.ts';
 import { readLimrunControlJson } from './limrun-http-response.ts';
 
 type Session = Parameters<LimrunRuntimeDependencies['ios']['createRunner']>[0];
@@ -20,6 +20,7 @@ export function createLimrunSimulatorFiles(
   lifetime: AbortSignal,
   requestSignal?: AbortSignal,
 ): { simulatorFiles: Files; readInfoPlist: AppleToolProvider['simulatorApps']['readInfoPlist'] } {
+  const apiUrl = requireLimrunApiUrl(session.apiUrl);
   const signalFor = (signal?: AbortSignal) =>
     AbortSignal.any(
       [lifetime, requestSignal, signal].filter((value): value is AbortSignal => Boolean(value)),
@@ -54,7 +55,7 @@ export function createLimrunSimulatorFiles(
     }
   };
   const urlFor = (route: string, name: string, container?: Container) => {
-    const url = new URL(`${session.apiUrl.replace(/\/$/, '')}/${route}`);
+    const url = new URL(`${apiUrl.href.replace(/\/$/, '')}/${route}`);
     url.searchParams.set(route === 'files/list' ? 'path' : 'name', name);
     if (container) {
       url.searchParams.set('bundleId', container.bundleId);
@@ -86,7 +87,7 @@ export function createLimrunSimulatorFiles(
     copyToHost: async (input) => {
       await downloadLimrunFile({
         url: urlFor('files', input.sourcePath, input).href,
-        expectedOrigin: new URL(session.apiUrl).origin,
+        expectedOrigin: apiUrl.origin,
         headers: { Authorization: `Bearer ${session.token}` },
         destinationPath: input.destinationPath,
         timeoutMs: input.timeoutMs,

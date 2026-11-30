@@ -278,7 +278,14 @@ export class WebDriverTransport {
         text: await readProviderTextBody(response),
       };
     } catch (error) {
-      if (error instanceof AppError) throw error;
+      if (error instanceof AppError) {
+        throw new AppError(
+          error.code,
+          error.message,
+          { ...error.details, ...dispatchDisclosure('unknown') },
+          error,
+        );
+      }
       throw classifyWebDriverFetchFailure(error, failure, 'response');
     }
   }
