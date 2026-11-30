@@ -1,3 +1,4 @@
+import { foregroundProbeRead } from '@agent-device/apple-runner';
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
 import type { SystemSurfaceForegroundProbe } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -71,7 +72,7 @@ async function readHostState(
     // The expected session id refuses a replacement runner, so the read cannot start or restart one.
     const result = await runAppleRunnerCommand(
       device,
-      { command: 'appState', appBundleId: bundleId },
+      { command: 'appState', appBundleId: bundleId, [foregroundProbeRead]: true },
       {
         signal: AbortSignal.any([input.signal, AbortSignal.timeout(HOST_STATE_READ_TIMEOUT_MS)]),
         expectedRunnerSessionId: runnerSessionId,

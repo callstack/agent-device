@@ -458,6 +458,9 @@ function lostResponseReadinessContext(
   readinessPreflight: RunnerReadinessPreflightRecoveryDetails,
 ): string {
   if (readinessPreflight.readinessPreflightSkipped !== true) return '';
+  if (readinessPreflight.readinessPreflightSkipReason === 'foreground_probe_read') {
+    return 'The foreground probe skipped the uptime preflight on its ready runner session. ';
+  }
   return 'This hot command skipped the uptime preflight because the runner had just completed a healthy interaction; status recovery confirmed the runner still observed it. ';
 }
 

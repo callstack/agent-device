@@ -69,7 +69,11 @@ type RunnerReadinessPreflightDecision =
     }
   | {
       action: 'skip';
-      reason: 'read_only_startup_command' | 'readiness_probe_command' | 'preflight_exempt_command';
+      reason:
+        | 'read_only_startup_command'
+        | 'readiness_probe_command'
+        | 'preflight_exempt_command'
+        | 'foreground_probe_read';
     }
   | {
       action: 'skip';
@@ -93,6 +97,7 @@ export async function executeRunnerExchange(
   timeoutMs: number,
   invalidateFatalSession: (reason: string) => Promise<void>,
   signal?: AbortSignal,
+  foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
   try {
     return await exchangeWithRunner(
@@ -103,6 +108,7 @@ export async function executeRunnerExchange(
       timeoutMs,
       invalidateFatalSession,
       signal,
+      foregroundProbe,
     );
   } catch (error) {
     // Whether it came from the preflight, the send, or the reply, a session-fatal failure stops the
@@ -124,6 +130,7 @@ async function exchangeWithRunner(
   timeoutMs: number,
   invalidateFatalSession: (reason: string) => Promise<void>,
   signal?: AbortSignal,
+  foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
   // Drawn before anything is sent, including the preflight: whatever the runner writes from here on
   // is this command's attempt, and whatever is already in the log belongs to an earlier one (#2683).
@@ -131,7 +138,11 @@ async function exchangeWithRunner(
   const runnerCommand = withRunnerCommandId(command);
   const readOnlyCommand = isReadOnlyRunnerCommand(runnerCommand);
   const deadline = Deadline.fromTimeoutMs(timeoutMs);
-  const preflightDecision = resolveRunnerReadinessPreflightDecision(session, runnerCommand);
+  const preflightDecision = resolveRunnerReadinessPreflightDecision(
+    session,
+    runnerCommand,
+    foregroundProbe,
+  );
   if (preflightDecision.action === 'run') {
     await runRunnerReadinessPreflight({
       device,
@@ -157,13 +168,9 @@ async function exchangeWithRunner(
       timeoutMs,
       signal,
       readOnlyCommand,
+      waitForConnection: readOnlyCommand && preflightDecision.reason !== 'foreground_probe_read',
     });
   } catch (error) {
-    // A transport failure right after a skipped preflight means the recency
-    // bet was wrong; clear it so a flaky transport cannot loop on stale skips,
-    // and mark the error with the skip context for status recovery. The marker
-    // key is disjoint from runnerReadinessPreflightFailed, so this never routes
-    // into the restart-and-replay path.
     throw markSkippedPreflightTransportError(error, session, preflightDecision);
   }
   try {
@@ -251,15 +258,19 @@ function markSkippedPreflightTransportError(
 ): unknown {
   if (
     preflightDecision.action !== 'skip' ||
-    preflightDecision.reason !== 'recent_healthy_mutation'
+    (preflightDecision.reason !== 'recent_healthy_mutation' &&
+      preflightDecision.reason !== 'foreground_probe_read')
   ) {
     return error;
   }
-  session.lastHealthyMutation = undefined;
+  if (preflightDecision.reason === 'recent_healthy_mutation')
+    session.lastHealthyMutation = undefined;
   return markRunnerPreflightError(error, {
     runnerReadinessPreflightSkipped: true,
     runnerReadinessPreflightSkipReason: preflightDecision.reason,
-    runnerReadinessPreflightSkippedAgeMs: preflightDecision.lastHealthyMutationAgeMs,
+    ...(preflightDecision.reason === 'recent_healthy_mutation'
+      ? { runnerReadinessPreflightSkippedAgeMs: preflightDecision.lastHealthyMutationAgeMs }
+      : {}),
   });
 }
 
@@ -272,6 +283,7 @@ async function sendRunnerCommandAfterPreflight(params: {
   timeoutMs: number;
   signal: AbortSignal | undefined;
   readOnlyCommand: boolean;
+  waitForConnection: boolean;
 }): Promise<Response> {
   const { device, session, runnerCommand, logPath, deadline, timeoutMs, signal, readOnlyCommand } =
     params;
@@ -302,7 +314,7 @@ async function sendRunnerCommandAfterPreflight(params: {
     return await withDiagnosticTimer(
       'ios_runner_command_send',
       async () => {
-        if (readOnlyCommand) {
+        if (params.waitForConnection) {
           return await waitForRunner(
             device,
             session.endpoint,
@@ -551,7 +563,13 @@ function resolveRunnerFatalReason(data: Record<string, unknown>): string | undef
 function resolveRunnerReadinessPreflightDecision(
   session: RunnerExchangeSession,
   command: RunnerCommand,
+  foregroundProbe: true | undefined,
 ): RunnerReadinessPreflightDecision {
+  if (foregroundProbe) {
+    return session.state === 'ready'
+      ? { action: 'skip', reason: 'foreground_probe_read' }
+      : { action: 'run', reason: 'startup' };
+  }
   const readOnlyCommand = isReadOnlyRunnerCommand(command);
   // Until a runner has answered, the `uptime` probe is what proves it requires the token, so no
   // mutation reaches it first; the exemption below applies only to a runner that already answered.

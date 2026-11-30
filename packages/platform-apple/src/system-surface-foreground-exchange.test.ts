@@ -1,0 +1,195 @@
+import { expect, onTestFinished, test, vi } from 'vitest';
+import {
+  foregroundProbeRead,
+  withAppleRunnerProvider,
+  type RunnerCommand,
+} from '@agent-device/apple-runner';
+import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
+import { IOS_SIMULATOR } from './__tests__/device-fixtures.ts';
+import { createLaunchedAppleRunnerProvider, runAppleRunnerCommand } from './core/runner-client.ts';
+import { createSystemSurfaceForegroundProbe } from './system-surface-foreground.ts';
+
+const firstHost = IOS_SYSTEM_SURFACE_HOSTS[0]!;
+const secondHost = IOS_SYSTEM_SURFACE_HOSTS[1]!;
+const foregroundRead = {
+  command: 'appState',
+  appBundleId: firstHost.bundleId,
+  [foregroundProbeRead]: true,
+} as const;
+
+function ok(data: Record<string, unknown> = {}) {
+  return Response.json(
+    { ok: true, data },
+    { headers: { 'x-agent-device-runner-auth': 'required' } },
+  );
+}
+
+async function runnerFixture(
+  answer: (command: RunnerCommand, signal: AbortSignal) => Response | Promise<Response> = () =>
+    ok(),
+) {
+  const requests: RunnerCommand[] = [];
+  let exitRunner: (() => void) | undefined;
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const command = JSON.parse(String(init.body)) as RunnerCommand;
+    requests.push(command);
+    if (command.command === 'shutdown') exitRunner?.();
+    return await answer(command, init.signal!);
+  });
+  const provider = await createLaunchedAppleRunnerProvider(
+    IOS_SIMULATOR,
+    {
+      endpoint: { port: 8100, http: { url: 'https://runner.invalid/command' } },
+      async launch() {
+        const { promise: exited, resolve: finish } = Promise.withResolvers<void>();
+        exitRunner = finish;
+        return {
+          exited,
+          output: (async function* () {
+            yield '';
+          })(),
+          terminate: async () => finish(),
+        };
+      },
+    },
+    {},
+  );
+  onTestFinished(async () => {
+    try {
+      await provider.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  const session = await provider.ensure({});
+  const scoped = <T>(run: () => Promise<T>) =>
+    withAppleRunnerProvider(provider, { deviceId: IOS_SIMULATOR.id }, run);
+  const warm = async () => {
+    await scoped(() => runAppleRunnerCommand(IOS_SIMULATOR, { command: 'uptime' }));
+    requests.length = 0;
+  };
+  const pinnedRead = (signal?: AbortSignal) =>
+    scoped(() =>
+      runAppleRunnerCommand(IOS_SIMULATOR, foregroundRead, {
+        expectedRunnerSessionId: session.sessionId,
+        signal,
+      }),
+    );
+  return { session, provider, scoped, requests, warm, pinnedRead };
+}
+
+test('the warm probe finds the second host with two sends, and ordinary reads still preflight', async () => {
+  const runner = await runnerFixture((command) =>
+    ok({
+      applicationState:
+        command.appBundleId === secondHost.bundleId ? 'runningForeground' : 'runningBackground',
+    }),
+  );
+  await runner.warm();
+  const probe = createSystemSurfaceForegroundProbe();
+  await expect(
+    runner.scoped(() => probe(IOS_SIMULATOR, { signal: new AbortController().signal })),
+  ).resolves.toEqual({
+    foreground: { kind: 'foreground', host: secondHost },
+    sessionId: runner.session.sessionId,
+  });
+  expect(runner.requests.map(({ command, appBundleId }) => [command, appBundleId])).toEqual([
+    ['appState', firstHost.bundleId],
+    ['appState', secondHost.bundleId],
+  ]);
+  expect(runner.session.commandCharges.outstandingChargeCount).toBe(0);
+  runner.requests.length = 0;
+  await runner.scoped(async () => {
+    await runAppleRunnerCommand(
+      IOS_SIMULATOR,
+      { command: 'appState', appBundleId: firstHost.bundleId },
+      { expectedRunnerSessionId: runner.session.sessionId },
+    );
+    await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' });
+    await runAppleRunnerCommand(IOS_SIMULATOR, foregroundRead);
+  });
+  expect(runner.requests.map(({ command }) => command)).toEqual([
+    'uptime',
+    'appState',
+    'uptime',
+    'snapshot',
+    'uptime',
+    'appState',
+  ]);
+});
+
+test('the pinned foreground read preflights a starting session', async () => {
+  const runner = await runnerFixture();
+  expect(runner.session.state).toBe('starting');
+  await runner.pinnedRead();
+  expect(runner.requests.map(({ command }) => command)).toEqual(['uptime', 'appState']);
+});
+
+test('a replacement runner receives nothing from the old probe', async () => {
+  const runner = await runnerFixture();
+  await runner.warm();
+  const probe = createSystemSurfaceForegroundProbe(async () => {
+    await runner.provider.stop();
+    const replacement = await runner.provider.ensure({});
+    expect(replacement.sessionId).not.toBe(runner.session.sessionId);
+    await runner.warm();
+    return { sessionId: runner.session.sessionId };
+  });
+  await expect(
+    runner.scoped(() => probe(IOS_SIMULATOR, { signal: new AbortController().signal })),
+  ).resolves.toEqual({
+    foreground: 'unknown',
+    sessionId: runner.session.sessionId,
+  });
+  expect(runner.requests).toEqual([]);
+});
+
+test('a foreground read timeout preserves its skip context and outstanding charges', async () => {
+  const { promise: sent, resolve: started } = Promise.withResolvers<void>();
+  const runner = await runnerFixture((command, signal) => {
+    if (command.command !== 'appState') return ok();
+    started();
+    return new Promise<Response>((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  });
+  await runner.warm();
+  runner.session.commandCharges.charge('outstanding');
+  const deadline = new AbortController();
+  const read = runner.pinnedRead(deadline.signal);
+  await sent;
+  expect(runner.session.commandCharges.outstandingChargeCount).toBe(2);
+  deadline.abort(new DOMException('Foreground read timed out', 'TimeoutError'));
+  await expect(read).rejects.toMatchObject({
+    details: {
+      runnerReadinessPreflightSkipped: true,
+      runnerReadinessPreflightSkipReason: 'foreground_probe_read',
+    },
+  });
+  expect(runner.requests.map(({ command }) => command)).toEqual(['appState']);
+  expect(runner.session.commandCharges.settleTerminalEvidence('outstanding')).toBe(false);
+  expect(runner.session.commandCharges.settleTerminalEvidence(runner.requests[0]!.commandId)).toBe(
+    true,
+  );
+  expect(runner.session.commandCharges.outstandingChargeCount).toBe(1);
+});
+
+test('a lost foreground response recovers its own command from the pinned runner journal', async () => {
+  const runner = await runnerFixture(({ command }) => {
+    if (command === 'appState') throw new TypeError('fetch failed');
+    if (command === 'status')
+      return ok({
+        lifecycleState: 'completed',
+        lifecycleResponseJson: JSON.stringify({
+          ok: true,
+          data: { applicationState: 'runningBackground' },
+        }),
+      });
+    return ok();
+  });
+  await runner.warm();
+  await expect(runner.pinnedRead()).resolves.toEqual({ applicationState: 'runningBackground' });
+  expect(runner.requests.map(({ command }) => command)).toEqual(['appState', 'status']);
+  expect(runner.requests[1]!.statusCommandId).toBe(runner.requests[0]!.commandId);
+  expect(runner.session.commandCharges.outstandingChargeCount).toBe(0);
+});

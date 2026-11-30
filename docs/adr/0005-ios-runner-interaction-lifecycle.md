@@ -7,7 +7,7 @@ Accepted
 ## Rules at a glance
 
 - For iOS/macOS selector taps on an element with a frame, use coordinate-first resolved element activation. tvOS remains focus/remote-driven.
-- Before a command to a ready session, send an `uptime` preflight, except for the stated startup, readiness, exempt-command, and recent-mutation cases.
+- Before a command to a ready session, send an `uptime` preflight, except for the stated startup, readiness, exempt-command, foreground-probe, and recent-mutation cases.
 - Keep recent-mutation health only on the `RunnerSession` and only for the stated app, commands, response checks, and 5-second window.
 - Never count snapshots or other read-only responses as health signals.
 - Future optimization work should reduce the `uptime` preflights only after runner status survives command-induced XCTest teardown and can prove that the session still serves new requests.
@@ -45,7 +45,8 @@ If the element has a frame, activation taps the resolved center point instead of
 tvOS remains focus/remote-driven because tvOS does not support normal coordinate input.
 
 Before command send, ready runner sessions receive a short `uptime` preflight.
-Read-only startup commands still skip that preflight because, for a newly launched runner, the first successful command is the readiness proof.
+Except for the foreground probe, read-only startup commands skip that preflight.
+For a newly launched runner, the first successful command proves readiness.
 Readiness probe commands skip preflight to avoid recursion.
 A ready session also skips the preflight for the preflight-exempt commands `activate`, `terminate`, and `targetReset` (`readinessPreflightExempt` in `RUNNER_COMMAND_TRAITS`).
 
@@ -74,7 +75,7 @@ This narrow skip is permitted now, because the preflight-reduction precondition 
 - The lifecycle status journal plus the status-before-invalidate recovery is the teardown-surviving status surface.
   That surface resolves any ambiguous post-send failure before invalidation.
 
-After a skip, a transport failure clears the recency record and is marked with the skip context.
+After a recent-mutation skip, a transport failure clears the recency record and is marked with the skip context.
 Connection-shaped failures (refused, reset, hung up) run status recovery instead of a blind replay.
 Timeout-shaped failures propagate with the skip context.
 This is the same classification that preflighted sends use.
@@ -171,6 +172,21 @@ The snapshot surface intentionally has two AX-failure shapes.
 Interactive fast snapshots return a truncated success payload with `runnerFatal`.
 Thus, agents can still see that AX state is unavailable and recover with a plain screenshot plus coordinate navigation.
 Raw or strict snapshot paths continue to return an error, because those callers requested a faithful tree, not a lossy recovery payload.
+
+## Foreground probe
+
+For each system-surface host, the foreground probe sends a queued `appState` read.
+If the runner session is ready and its ID matches the expected ID, skip the `uptime` preflight for this read.
+If the same session is still starting, send the preflight.
+If the session ID changes, send nothing to the replacement.
+Apply the same charge rules as for other queued reads.
+
+The reads run in parallel.
+In 60 cloud samples, the median preflight took 97 ms.
+About 27,000 foreground reads across local runs and 30 nightly runs had no errors or timeouts.
+A busy report from `uptime` still permits the read, and the probe has a one-second deadline.
+After a skipped preflight, use status recovery for a connection failure.
+For a timeout, propagate the error with the skip reason.
 
 ## Consequences
 
