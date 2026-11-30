@@ -61,6 +61,22 @@ proxy, remote web remains refused until that transport is disabled or confined. 
 WebTransport, direct sockets exposed by an extension, and a browser feature added after the pinned
 backend version.
 
+## Current backend seam
+
+The pinned `agent-browser` 0.39.0 has enough launch configuration to attach the boundary, but it
+does not implement the boundary itself.
+
+- `--proxy` and `AGENT_BROWSER_PROXY` become Chromium `--proxy-server`.
+- `--proxy-bypass` and `AGENT_BROWSER_PROXY_BYPASS` become Chromium `--proxy-bypass-list`.
+- Proxy server, proxy bypass, credentials, raw arguments, and WebRTC restriction participate in the
+  backend launch hash. A changed value closes and relaunches the browser instead of reusing it.
+- Raw launch arguments can disable QUIC. The backend's domain-filter path already removes a caller
+  WebRTC policy argument before it appends `disable_non_proxied_udp`.
+
+This seam is insufficient on its own. `@agent-device/platform-web` currently receives no trusted
+`publicNetworkOnly` fact when it creates the request-scoped provider. It also has no daemon-owned
+proxy server, no proxy lifecycle record, and no host-boundary bypass test.
+
 ## Coverage table
 
 | Traffic source | Required enforcement |
@@ -121,6 +137,39 @@ controls and prove that normal remote web commands still work.
 
 Repeat this evidence when the pinned `agent-browser` or Chromium version changes. Keep remote web
 fail-closed when the evidence lane is absent or fails.
+
+## Phased implementation
+
+Each phase can merge while `assertRemoteWebDeviceAdmitted` still refuses remote web. Remove that
+refusal only in the final phase.
+
+1. Add `publicNetworkOnly?: true` to `PlatformProviderRequestContext`. Populate it only from
+   `DaemonRequest.internal.publicNetworkOnly`. Forward it to default web provider construction.
+   Add routing tests that prove nested batch and replay requests cannot clear the fact.
+2. Add a private `@agent-device/platform-web` public-destination classifier. Cover every IPv4 and
+   IPv6 range, IPv4-mapped IPv6, mixed DNS answers, and current host-interface addresses. Do not
+   export it as a general URL validator.
+3. Add the bounded loopback forward proxy. Use Node's HTTP parser for absolute-form HTTP and
+   `CONNECT`. Resolve all answers, reject the complete set when one answer is denied, and connect
+   with the admitted numeric address. Add framing, header, timeout, backpressure, cancellation, and
+   capacity tests at this module boundary.
+4. Give the default web provider a confinement-proxy lease keyed by the existing tenant backend
+   key. Start it before `open`. Pass the fixed proxy, an empty bypass list that removes Chromium's
+   implicit loopback bypass, `--disable-quic`, and the enforced WebRTC policy on every backend call.
+   Reject conflicting host environment settings instead of merging them. Record proxy ownership
+   beside the managed browser process record. Close both resources together.
+5. Add real Chromium integration evidence for every row in the coverage table. Observe attempted
+   egress outside the proxy process. Include public negative controls and proxy-death fail-closed
+   behavior on macOS, Linux, and Windows.
+6. Replace `remote_web_public_network_unenforced` admission with a check for a live, matching
+   confinement lease. Keep `close` independent of that check. Update help and security docs in the
+   same change.
+
+The dependency change is optional. The current backend flags can launch a confined browser. A
+smaller and safer integration would add an upstream `--public-network-proxy <url>` mode that rejects
+profiles, providers, restore/state, extensions, startup URLs in raw arguments, proxy bypasses, QUIC,
+and unsafe WebRTC settings as one atomic launch policy. Without that API, agent-device must pin and
+re-audit those launch-option conflicts at each backend upgrade.
 
 ## Rejected partial fixes
 
