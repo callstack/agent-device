@@ -14,6 +14,11 @@ test('matches Maestro regex as case-insensitive full patterns', () => {
   expect(matchesMaestroRegex('Item 8', String.raw`Item \8`)).toBe(true);
   expect(matchesMaestroRegex('aaab', '(a+)b')).toBe(true);
   expect(matchesMaestroRegex('aaabbb', '(a+)b+')).toBe(true);
+  expect(matchesMaestroRegex('AB12', '[A-Z]+[0-9]+')).toBe(true);
+  expect(matchesMaestroRegex('aa12', String.raw`a+\d+`)).toBe(true);
+  expect(matchesMaestroRegex('ab12', String.raw`[a-z]+\d+`)).toBe(true);
+  expect(matchesMaestroRegex('12kg', String.raw`\d+(kg|lb)`)).toBe(true);
+  expect(matchesMaestroRegex('Status\nReady\nDetails', 'Ready')).toBe(true);
 });
 
 test.each([
@@ -21,6 +26,11 @@ test.each([
   '(a|aa)+',
   'a*a*',
   'a*b*a*',
+  '.*a.*b',
+  '.*x.*y.*z',
+  '.*a.*a.*a.*b',
+  '(a*)(a*)b',
+  '(?:aa)+a+b',
   'a+(?:|a)a+b',
   'a+(?=a)a+b',
   'a+(?:a*)b',
@@ -46,6 +56,17 @@ test('refuses a nullable separator before matching a maximum-length node value',
   );
 });
 
+test('refuses overlapping wildcard and grouped repetitions before a long node value runs', () => {
+  const value = `${'a\n'.repeat(4096)}X`;
+  for (const pattern of ['.*a.*b', '.*a.*a.*a.*b', '(a*)(a*)b']) {
+    expect(() => matchesMaestroRegex(value, pattern)).toThrow(
+      expect.objectContaining({
+        details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+      }),
+    );
+  }
+});
+
 test('extracts only patterns that are exact literals', () => {
   expect(literalFromMaestroRegex('checkout-submit')).toBe('checkout-submit');
   expect(literalFromMaestroRegex(String.raw`price\.usd`)).toBe('price.usd');
@@ -55,10 +76,14 @@ test('extracts only patterns that are exact literals', () => {
   expect(literalFromMaestroRegex(`${'a'.repeat(8193)}*`)).toBeUndefined();
 });
 
-test('long device labels keep literal matches and cannot drive the regex matcher', () => {
+test('long device labels retain literal and bounded regex matches', () => {
   expect(matchesMaestroRegex('a'.repeat(8193), 'item')).toBe(false);
   expect(matchesMaestroRegex('a'.repeat(8193), 'a'.repeat(8193))).toBe(true);
-  expect(matchesMaestroRegex(`Details: ${'x'.repeat(8300)} End`, 'Details: x+ End')).toBe(false);
+  expect(matchesMaestroRegex(`Status\n${'A'.repeat(8193)}\nDetails`, 'a'.repeat(8193))).toBe(true);
+  expect(matchesMaestroRegex(`Status\n${'A'.repeat(8192)}X\nDetails`, 'a'.repeat(8193))).toBe(
+    false,
+  );
+  expect(matchesMaestroRegex(`Details: ${'x'.repeat(8300)} End`, 'Details: x+ End')).toBe(true);
   expect(matchesMaestroRegex('item', 'item')).toBe(true);
 });
 
@@ -80,7 +105,7 @@ test('literal matches preserve text before safe regex-shaped patterns use regex 
   expect(matchesMaestroRegex('Terms | Privacy', 'Terms | Privacy')).toBe(true);
   expect(matchesMaestroRegex('(a|b)', '(a|b)')).toBe(true);
   expect(matchesMaestroRegex('Terms ', 'Terms | Privacy')).toBe(true);
-  expect(matchesMaestroRegex('a'.repeat(8193), 'a+')).toBe(false);
+  expect(matchesMaestroRegex('a'.repeat(8193), 'a+')).toBe(true);
   expect(matchesMaestroRegex('a'.repeat(8193), 'a'.repeat(8193))).toBe(true);
   expect(matchesMaestroRegex('a'.repeat(256), 'a'.repeat(257))).toBe(false);
   expect(() => matchesMaestroRegex('a'.repeat(8193), `${'a'.repeat(8193)}*`)).toThrow(
