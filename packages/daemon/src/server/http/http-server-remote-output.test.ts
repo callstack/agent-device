@@ -73,11 +73,13 @@ async function withHttp(
     base: string,
   ) => Promise<void>,
   env = localEnv(),
+  leaseRegistry?: LeaseRegistry,
 ): Promise<void> {
   const server = await createDaemonHttpServer({
     token: 'test-token',
     handleRequest,
     env,
+    leaseRegistry,
     cwd: process.cwd(),
   });
   try {
@@ -287,7 +289,12 @@ test.each(['marker', 'auth-hook', 'batch'] as const)(
         const artifact = data?.artifacts?.[0];
         expect(artifact?.artifactId).toBeTypeOf('string');
         const download = await fetch(`${base}/artifacts/${artifact?.artifactId}`, {
-          headers: { authorization: 'Bearer test-token' },
+          headers: {
+            authorization: 'Bearer test-token',
+            ...(lease
+              ? { 'x-agent-device-lease-id': lease.leaseId, 'x-agent-device-run-id': 'run-a' }
+              : {}),
+          },
         });
         expect(download.status).toBe(200);
         const bytes = Buffer.from(await download.arrayBuffer());
@@ -295,6 +302,7 @@ test.each(['marker', 'auth-hook', 'batch'] as const)(
         expect(runtime.captureScreenshot).toHaveBeenCalledTimes(1);
       },
       env,
+      leaseRegistry,
     );
   },
 );
@@ -925,7 +933,12 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
           path.join(sessionStore.resolveSessionDir('tenant-b:capture'), 'test-artifacts'),
         );
         const download = await fetch(`${baseUrl}/artifacts/${second.artifactId}`, {
-          headers: { authorization: 'Bearer test-token', 'x-tenant': 'tenant-b' },
+          headers: {
+            authorization: 'Bearer test-token',
+            'x-tenant': 'tenant-b',
+            'x-agent-device-lease-id': leases.get('tenant-b')!.leaseId,
+            'x-agent-device-run-id': 'tenant-b',
+          },
         });
         expect(download.status).toBe(200);
         const archive = gunzipSync(Buffer.from(await download.arrayBuffer()));
@@ -937,12 +950,22 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         const third = await runSuite('tenant-a');
         expect(registrations[2]!.path).not.toBe(firstPath);
         const forbidden = await fetch(`${baseUrl}/artifacts/${first.artifactId}`, {
-          headers: { authorization: 'Bearer test-token', 'x-tenant': 'tenant-b' },
+          headers: {
+            authorization: 'Bearer test-token',
+            'x-tenant': 'tenant-b',
+            'x-agent-device-lease-id': leases.get('tenant-a')!.leaseId,
+            'x-agent-device-run-id': 'tenant-a',
+          },
         });
         expect(forbidden.status).toBe(401);
         for (const artifact of [first, third]) {
           const own = await fetch(`${baseUrl}/artifacts/${artifact.artifactId}`, {
-            headers: { authorization: 'Bearer test-token', 'x-tenant': 'tenant-a' },
+            headers: {
+              authorization: 'Bearer test-token',
+              'x-tenant': 'tenant-a',
+              'x-agent-device-lease-id': leases.get('tenant-a')!.leaseId,
+              'x-agent-device-run-id': 'tenant-a',
+            },
           });
           expect(own.status).toBe(200);
           await own.arrayBuffer();
@@ -953,6 +976,7 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         });
       },
       env,
+      leaseRegistry,
     );
   } finally {
     cwd.mockRestore();

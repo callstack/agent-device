@@ -12,6 +12,8 @@ import {
   DAEMON_HTTP_NETWORK_ACCESS_HEADER,
   DAEMON_HTTP_PUBLIC_NETWORK_ACCESS,
   DAEMON_HTTP_TENANT_HEADER,
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_RUN_HEADER,
   buildDaemonHttpAuthHeaders,
   buildDaemonHttpUrl,
   isTenantOwnedSessionName,
@@ -144,6 +146,8 @@ const FORWARDED_REQUEST_HEADERS = [
   'x-artifact-hash',
   'x-artifact-hash-algorithm',
   DAEMON_HTTP_TENANT_HEADER,
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_RUN_HEADER,
 ];
 const FORWARDED_RESPONSE_HEADERS = [
   'content-type',

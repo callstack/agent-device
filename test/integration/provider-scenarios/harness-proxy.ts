@@ -24,6 +24,8 @@ export type ProviderScenarioForwardedRequest = {
   responseBody: string;
   authorization: string | undefined;
   tenantId: string | undefined;
+  leaseId: string | undefined;
+  runId: string | undefined;
   statusCode: number;
   upstreamErrorCode?: string;
 };
@@ -245,6 +247,8 @@ function recordForwardedRequest(
     responseBody: '',
     authorization: request.headers.authorization,
     tenantId: Array.isArray(tenantHeader) ? tenantHeader.join(', ') : tenantHeader,
+    leaseId: request.headers['x-agent-device-lease-id'] as string | undefined,
+    runId: request.headers['x-agent-device-run-id'] as string | undefined,
     statusCode: 0,
   };
   forwarded.push(entry);

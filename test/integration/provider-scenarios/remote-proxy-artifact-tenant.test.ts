@@ -181,6 +181,8 @@ test('Provider-backed integration proxy materializes tenant-owned test artifacts
               [`Bearer ${daemon.token}`, TENANT, 200],
             ],
           );
+          assert.equal(downloads[1]?.leaseId, leaseId);
+          assert.equal(downloads[1]?.runId, 'artifact-run');
         } finally {
           await proxy.close();
         }

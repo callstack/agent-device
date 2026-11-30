@@ -606,6 +606,7 @@ function trackProxyLeaseArtifact(): { artifactId: string; tempDir: string } {
       artifactType: 'screenshot',
       fileName: 'proxy-shot.png',
       tenantId: 'tenant-a',
+      leaseId: 'lease-a',
     }),
   };
 }

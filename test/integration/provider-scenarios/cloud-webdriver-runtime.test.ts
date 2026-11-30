@@ -46,7 +46,14 @@ test('packaged Cloud WebDriver facade drives provider devices through daemon com
         meta: leaseMeta(lease.leaseId),
       });
 
-      const inferredArtifacts = await daemon.callCommand('artifacts');
+      const inferredArtifacts = await daemon.callCommand(
+        'artifacts',
+        [],
+        leaseFlags(lease.leaseId),
+        {
+          meta: leaseMeta(lease.leaseId),
+        },
+      );
       const inferredData = assertRpcOk<{
         provider?: string;
         status?: string;
@@ -57,7 +64,14 @@ test('packaged Cloud WebDriver facade drives provider devices through daemon com
       assert.equal(inferredData.providerSessionId, 'wd-1');
 
       server.artifactFailuresRemaining = 1;
-      const unavailableArtifacts = await daemon.callCommand('artifacts');
+      const unavailableArtifacts = await daemon.callCommand(
+        'artifacts',
+        [],
+        leaseFlags(lease.leaseId),
+        {
+          meta: leaseMeta(lease.leaseId),
+        },
+      );
       const unavailableData = assertRpcOk<{
         provider?: string;
         status?: string;
