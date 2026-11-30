@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import { createDurableResourceEnvelope } from '../durable-resource-envelope.ts';
 import {
+  createTestCaptureDefinition,
   makeDurableCaptureContext,
   testCaptureDefinition,
   testCaptureStore,
@@ -158,5 +159,58 @@ test('a canceled recovery scope acquires no control for the records it has not r
   expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
     status: 'decoded',
     envelope: { lifecycle: 'open' },
+  });
+});
+
+function writeOpenRecord(context: ReturnType<typeof makeDurableCaptureContext>): void {
+  testCaptureStore.write(
+    context.resourcePath,
+    createDurableResourceEnvelope({
+      resourceKind: TEST_CAPTURE_KIND,
+      sessionId: context.sessionName,
+      device: { id: 'emulator-5554', family: 'android', kind: 'emulator' },
+      owner: localRuntimeOwner('android'),
+      fence: context.fence,
+      lifecycle: 'open',
+      descriptor: { version: 1, body: { pid: 123 } },
+      metadata: { phase: 'active' },
+    }),
+  );
+}
+
+const recoveryScope = {
+  signal: new AbortController().signal,
+  diagnostics: { emit: () => {} },
+  progress: { report: () => {} },
+};
+
+test('a retained descriptor cleanup writes its outcome once, not on every retry', async () => {
+  const context = makeDurableCaptureContext();
+  writeOpenRecord(context);
+  const write = vi.fn(testCaptureStore.write);
+  const definition = createTestCaptureDefinition({ ...testCaptureStore, write });
+  const recover = async () =>
+    await recoverDurableCaptureResourcesAfterDaemonLock({
+      definition,
+      sessionsDir: context.sessionsDir,
+      resolveSessionDir: context.resolveSessionDir,
+      scope: recoveryScope,
+      acquireControl: async () => ({
+        reattach: async () =>
+          ({ status: 'unreattachable', reason: 'transport-not-reattachable' }) as const,
+        cleanup: async () => ({ status: 'cleanup-pending', reason: 'owner-unavailable' }) as const,
+        [Symbol.asyncDispose]: async () => {},
+      }),
+    });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await expect(recover()).resolves.toEqual({ scanned: 1, recovered: 0, retained: 1 });
+  }
+  expect(write).toHaveBeenCalledOnce();
+  expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
+    status: 'decoded',
+    envelope: {
+      lifecycle: 'open',
+      metadata: { phase: 'cleanup-pending', cleanupPendingReason: 'owner-unavailable' },
+    },
   });
 });
