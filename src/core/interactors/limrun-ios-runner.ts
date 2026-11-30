@@ -21,6 +21,7 @@ import {
   writeLimrunRunnerConfiguration,
   type LimrunRunnerProducts,
 } from './limrun-ios-runner-products.ts';
+import { readLimrunControlText } from './limrun-http-response.ts';
 
 type LimrunIosRunner = Awaited<ReturnType<LimrunRuntimeDependencies['ios']['createRunner']>>;
 type Session = Parameters<LimrunRuntimeDependencies['ios']['createRunner']>[0];
@@ -187,7 +188,10 @@ export async function createLimrunIosRunner(
               `Limrun XCTest launch failed (${result.status})`,
               {
                 status: result.status,
-                response: await awaitWithSignal(result.text(), launchSignal).catch(() => undefined),
+                response: await awaitWithSignal(
+                  readLimrunControlText(result),
+                  launchSignal,
+                ).catch(() => undefined),
               },
             );
             if (result.status === 409) lastConflict = failure;
