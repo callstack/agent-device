@@ -219,9 +219,10 @@ class LimitedXmlParser {
     const state: DeclarationScanState = { quote: null, bracketDepth: 0 };
     this.index += 2;
     while (this.index < this.xml.length) {
-      if (!state.quote && this.startsWith('<!--')) {
+      const inSubset = state.bracketDepth > 0 && !state.quote;
+      if (inSubset && this.startsWith('<!--')) {
         this.skipComment();
-      } else if (!state.quote && this.startsWith('<?')) {
+      } else if (inSubset && this.startsWith('<?')) {
         this.skipProcessingInstruction();
       } else if (updateDeclarationScan(state, this.xml[this.index++])) {
         return;

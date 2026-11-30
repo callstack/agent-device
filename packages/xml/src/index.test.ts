@@ -66,7 +66,15 @@ test('declaration delimiters inside comments and processing instructions stay li
   for (const markup of ["<!-- it's ignored ]> -->", "<?note it's ignored ]> ?>"]) {
     const xml = `<!DOCTYPE root [${markup} <!ENTITY value "<!--">]><root/>`;
     const roots = parseXmlDocumentSync(xml);
-    assert.deepEqual(roots.map((node) => node.name), ['root']);
+    assert.equal(roots.length, 1);
+    assert.equal(roots[0]?.name, 'root');
+  }
+});
+
+test('declarations outside an internal subset end at the first unquoted closing bracket', () => {
+  for (const markup of ['<!-- -->', '<?note?>']) {
+    const roots = parseXmlDocumentSync(`<!DOCTYPE root SYSTEM "a"${markup}<root/>`);
+    assert.equal(roots[0]?.name, 'root');
   }
 });
 
