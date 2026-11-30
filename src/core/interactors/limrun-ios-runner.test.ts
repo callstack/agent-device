@@ -240,13 +240,12 @@ test.each([
   const conflict = new Promise<void>((resolve) => {
     conflictRead = resolve;
   });
-  const originalText = Response.prototype.text;
+  const getBody = Object.getOwnPropertyDescriptor(Response.prototype, 'body')!.get!;
   const responseBody = vi
-    .spyOn(Response.prototype, 'text')
-    .mockImplementation(async function (this: Response) {
-      const body = await originalText.call(this);
+    .spyOn(Response.prototype, 'body', 'get')
+    .mockImplementation(function (this: Response) {
       if (this.status === 409) conflictRead();
-      return body;
+      return getBody.call(this);
     });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   try {
