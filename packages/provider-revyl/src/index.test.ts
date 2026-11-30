@@ -80,6 +80,14 @@ test('one artifactOrigins option entry cannot admit two storage origins', async 
     apiUrl: fixture.backendUrl,
     artifactOrigins: ['https://storage.example,https://other.example'],
   };
+  const connection = revyl(option).connection;
+  if (!connection?.resolve) throw new Error('Revyl declares a resolve callback');
+  await assert.rejects(
+    async () =>
+      await connection.resolve({ flags: PROFILE_FLAGS, cwd: '/tmp', host: host({}) } as never),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'invalid_provider_url',
+  );
   await assert.rejects(
     async () => await verifyWith(option, {}),
     (error: unknown) =>

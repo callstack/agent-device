@@ -8,7 +8,12 @@ import type { ProviderConnectionVerification } from '@agent-device/contracts/rem
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { REVYL_PROVIDER, REVYL_SERVICE, type RevylPlatform } from './device.ts';
 import { requireRevylCredentials, type RevylCredentials } from './credentials.ts';
-import { createRevylClient } from './revyl-client.ts';
+import {
+  createRevylClient,
+  resolveRevylArtifactOrigins,
+  resolveRevylBackendUrl,
+  REVYL_DEFAULT_BACKEND_URL,
+} from './revyl-client.ts';
 import { REVYL_PROFILE_FIELDS } from './profile-fields.ts';
 import { revylTextFlag } from './session-allocation.ts';
 
@@ -35,7 +40,15 @@ export function createRevylConnection(
   return {
     resolve: ({ flags }: { flags: CliFlags; cwd: string }) => {
       rejectRefusedProviderProfileFields(flags, REVYL_PROFILE_FIELDS);
-      requireRevylCredentials(host.env, `connect ${REVYL_PROVIDER}`, artifactOrigins);
+      const credentials = requireRevylCredentials(
+        host.env,
+        `connect ${REVYL_PROVIDER}`,
+        artifactOrigins,
+      );
+      resolveRevylArtifactOrigins(
+        credentials.artifactOrigins,
+        resolveRevylBackendUrl(credentials.apiUrl ?? REVYL_DEFAULT_BACKEND_URL),
+      );
       const platform = requireConnectPlatform(flags);
       const app = optionalAppUrl(flags.providerApp, host);
       // Stored through the same canonicalizer allocation reads with, so the profile and the

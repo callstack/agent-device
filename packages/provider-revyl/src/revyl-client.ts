@@ -395,7 +395,7 @@ function requireRevylArtifactUrl(
   return url.href;
 }
 
-function resolveRevylArtifactOrigins(
+export function resolveRevylArtifactOrigins(
   values: readonly string[],
   backendUrl: string,
 ): ReadonlySet<string> {
