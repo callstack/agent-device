@@ -53,3 +53,12 @@ test('distinguishes a failed media query from a successful empty lookup', async 
   });
   await expect(host.findMedia(device, 'capture.mp4')).resolves.toBeUndefined();
 });
+
+test('keeps an ambiguous zero-row media query failure retryable', async () => {
+  hdc.mockResolvedValueOnce({ stdout: 'find 0 result\n', stderr: '', exitCode: 255 });
+  const host = createHarmonyScreenRecordingHost();
+
+  await expect(host.findMedia(device, 'capture.mp4')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+  });
+});
