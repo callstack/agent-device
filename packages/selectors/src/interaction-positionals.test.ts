@@ -89,6 +89,15 @@ test('tap targets turn one bare argument into a literal text selector', () => {
   assert.deepEqual(parsed.selectors[0]?.terms, [{ key: 'text', value }]);
 });
 
+test('tap targets use a bare key as text when the key requires a value', () => {
+  assert.deepEqual(readInteractionTargetFromPositionals(['text'], { allowBareText: true }), {
+    selector: 'text="text"',
+  });
+  assert.deepEqual(readInteractionTargetFromPositionals(['Hidden'], { allowBareText: true }), {
+    selector: 'Hidden',
+  });
+});
+
 test('tap targets keep the refusals for malformed targets and extra arguments', () => {
   for (const [positionals, message] of [
     [['e5'], 'Snapshot refs need the @ prefix'],

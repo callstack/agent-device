@@ -61,10 +61,16 @@ export function readInteractionTargetFromPositionals(
 }
 
 function isBareTextTarget(value: string): boolean {
-  if (!value.trim() || isSelectorToken(value) || detectUnknownSelectorKeyToken(value)) {
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed === '||' ||
+    (trimmed.includes('=') && isSelectorToken(value)) ||
+    detectUnknownSelectorKeyToken(value)
+  ) {
     return false;
   }
-  const parts = value.trim().split(/\s+/);
+  const parts = trimmed.split(/\s+/);
   return parts.length !== 2 || !parts.every((part) => Number.isFinite(Number(part)));
 }
 

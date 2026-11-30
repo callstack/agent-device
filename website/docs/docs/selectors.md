@@ -73,6 +73,8 @@ Tips:
 
 With `press`, `click`, and `longpress`, pass visible text as one argument. For example,
 `agent-device press "Sign in"` matches the same elements as `agent-device press 'text="Sign in"'`.
+Boolean keys such as `Hidden` and valid `key=value` terms keep their selector meaning. To match
+the words literally, use `text="..."`, for example `agent-device press 'text="Hidden"'`.
 If more than one actionable element matches, the command refuses before dispatch. Use a current
 `@ref` or a more specific selector to choose the target.
 
