@@ -116,7 +116,7 @@ function evaluateControl(node: SnapshotNode, facts: AuditFacts): EvaluatedContro
   const role = auditRole(node, facts);
   if (role === undefined || node.ref === undefined) return undefined;
   const ownership = controlOwnership(node, facts);
-  if (!isActionable(node, ownership)) return undefined;
+  if (!isEligibleControl(node, ownership, facts.platform)) return undefined;
   return { role, ownership, name: accessibleName(node, role, facts) };
 }
 
@@ -349,9 +349,13 @@ function controlOwnership(node: SnapshotNode, scan: AuditFacts): ControlOwnershi
   return parent && isNativeIosSnapshotBarNode(parent, scan.producer) ? 'platform-sized' : 'app';
 }
 
-function isActionable(node: SnapshotNode, ownership: ControlOwnership): boolean {
+function isEligibleControl(
+  node: SnapshotNode,
+  ownership: ControlOwnership,
+  platform: AuditContext['platform'],
+): boolean {
   return (
-    isPositiveFiniteRect(node.rect) &&
+    (platform === 'web' || isPositiveFiniteRect(node.rect)) &&
     ownership !== 'system' &&
     node.enabled !== false &&
     node.visibleToUser !== false &&
