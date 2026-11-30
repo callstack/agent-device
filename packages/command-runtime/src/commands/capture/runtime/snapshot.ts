@@ -22,7 +22,10 @@ import type {
   SnapshotVisibility,
 } from '@agent-device/kernel/snapshot';
 import type { PostGestureOutcome, SnapshotState } from '@agent-device/contracts/snapshot-model';
-import type { BackendSnapshotResult } from '@agent-device/contracts/backend';
+import type {
+  BackendSnapshotOptions,
+  BackendSnapshotResult,
+} from '@agent-device/contracts/backend';
 import type {
   AgentDeviceRuntime,
   CommandSessionRecord,
@@ -197,7 +200,11 @@ export const auditSnapshotCommand: RuntimeCommand<
 > = async (runtime, options): Promise<AuditSnapshotCommandResult> => {
   const { auditSnapshotState, matchNativeAuditFindings } =
     await import('@agent-device/capture-kit/snapshot-audit');
-  const capture = await captureRuntimeSnapshot(runtime, options);
+  const capture = await captureRuntimeSnapshot(
+    runtime,
+    options,
+    runtime.backend.platform === 'web' ? { includeRects: true } : undefined,
+  );
   const audit = await auditSnapshotState(capture.snapshot, {
     platform: runtime.backend.platform,
     producer: capture.snapshot.producer,
@@ -226,6 +233,7 @@ export const auditSnapshotCommand: RuntimeCommand<
 async function captureRuntimeSnapshot(
   runtime: AgentDeviceRuntime,
   options: SnapshotCommandOptions,
+  captureOptions?: Pick<BackendSnapshotOptions, 'includeRects'>,
 ): Promise<SnapshotCapture> {
   if (!runtime.backend.captureSnapshot) {
     throw new AppError('UNSUPPORTED_OPERATION', 'snapshot is not supported by this backend');
@@ -248,6 +256,7 @@ async function captureRuntimeSnapshot(
       scope: options.scope,
       raw: options.raw,
       customActions: options.customActions,
+      ...captureOptions,
       ...(options.observeOnly === undefined ? {} : { observeOnly: options.observeOnly }),
     },
   );

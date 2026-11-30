@@ -76,7 +76,7 @@ type ResolvedSnapshotCaptureRuntime =
       session: SessionState | undefined;
       device: SessionState['device'];
       snapshotScope: string | undefined;
-      captureSnapshot: () => Promise<SnapshotResult>;
+      captureSnapshot: (options?: { includeRects?: boolean }) => Promise<SnapshotResult>;
       accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
       keyboardEnterServed?: true;
       keyboardDismissServed?: true;
@@ -240,15 +240,17 @@ export async function resolveBoundSnapshotCaptureRuntime(
     ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
     ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
     ...(bound.keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
-    captureSnapshot: async () =>
-      await bound.capture(
+    captureSnapshot: async (options) => {
+      const input =
+        options === undefined
+          ? captureInput
+          : { ...captureInput, options: { ...captureInput.options, ...options } };
+      return await bound.capture(
         canUseShortAndroidSnapshotIdleWait(session)
-          ? {
-              ...captureInput,
-              options: { ...captureInput.options, captureBasis: 'unchanged-since-observation' },
-            }
-          : captureInput,
-      ),
+          ? { ...input, options: { ...input.options, captureBasis: 'unchanged-since-observation' } }
+          : input,
+      );
+    },
   });
 }
 
