@@ -183,6 +183,7 @@ Apply the same charge rules as for other queued reads.
 
 The probe sends the reads in parallel with a one-second deadline for each read.
 Even if `uptime` reports busy, the daemon still sends `appState`.
+The read also does not wait for the runner connection, so the deadline stays one second.
 If the transport fails after the skip, propagate the error to the probe.
 The probe treats that host's state as unknown.
 It does not request status recovery or invalidate the session.
