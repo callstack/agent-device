@@ -61,19 +61,21 @@ export async function runManagedAgentBrowser(
   args: readonly string[],
   options: ManagedAgentBrowserRunOptions,
 ): Promise<ExecResult> {
-  if (options.publicNetworkOnly && args[0] !== 'close') {
-    throw new AppError(
-      'UNSUPPORTED_OPERATION',
-      'Remote web browser network access is unavailable.',
-      {
-        reason: AGENT_BROWSER_REFUSAL_REASONS.remoteNetworkUnenforced.reason,
-        retriable: false,
-      },
-    );
-  }
+  assertManagedAgentBrowserNetworkPolicy(args, options.publicNetworkOnly);
   const status = getManagedAgentBrowserStatus({ host: options.host, stateDir: options.stateDir });
   if (!status.installed) throw missingManagedToolError(status);
   return await spawnManagedAgentBrowser(status, args, options);
+}
+
+export function assertManagedAgentBrowserNetworkPolicy(
+  args: readonly string[],
+  publicNetworkOnly: true | undefined,
+): void {
+  if (!publicNetworkOnly || args[0] === 'close') return;
+  throw new AppError('UNSUPPORTED_OPERATION', 'Remote web browser network access is unavailable.', {
+    reason: AGENT_BROWSER_REFUSAL_REASONS.remoteNetworkUnenforced.reason,
+    retriable: false,
+  });
 }
 
 export async function setupManagedAgentBrowser(options: {

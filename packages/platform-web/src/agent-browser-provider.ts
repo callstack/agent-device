@@ -30,6 +30,7 @@ import {
 import type { WebProvider, WebSnapshotOptions, WebSnapshotResult } from './provider.ts';
 import {
   AGENT_BROWSER_REFUSAL_REASONS,
+  assertManagedAgentBrowserNetworkPolicy,
   getManagedAgentBrowserStatus,
   mapManagedAgentBrowserError,
   runManagedAgentBrowser,
@@ -73,8 +74,10 @@ type AgentBrowserRunOptions = {
 };
 
 export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptions): WebProvider {
-  const runJson = async (args: string[], run?: AgentBrowserRunOptions): Promise<unknown> =>
-    await runAgentBrowserJson(args, { session: options.session, options, ...run });
+  const runJson = async (args: string[], run?: AgentBrowserRunOptions): Promise<unknown> => {
+    assertManagedAgentBrowserNetworkPolicy(args, options.publicNetworkOnly);
+    return await runAgentBrowserJson(args, { session: options.session, options, ...run });
+  };
 
   return {
     async open(target) {

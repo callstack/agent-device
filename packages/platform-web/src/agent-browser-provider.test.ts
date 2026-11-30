@@ -56,9 +56,9 @@ test('agent-browser provider keys its browser on its backend key as given', asyn
   });
 });
 
-test('a confined remote provider refuses browser commands before spawning the backend', async () => {
+test('a confined remote provider refuses before browser cleanup or backend spawn', async () => {
   await withManagedAgentBrowserProvider(
-    { session: 't_remote-session', publicNetworkOnly: true },
+    { session: 't_remote-session', publicNetworkOnly: true, openWebSessionNames: () => [] },
     async (provider) => {
       const calls: AgentBrowserCall[] = [];
       await withCommandExecutorOverride(recordingExecutor(calls), async () => {
@@ -69,6 +69,7 @@ test('a confined remote provider refuses browser commands before spawning the ba
             error.code === 'UNSUPPORTED_OPERATION' &&
             error.details?.reason === 'remote_web_browser_unconfined',
         );
+        assert.equal(mockProviderStartupCleanup.mock.calls.length, 0);
         await provider.close();
       });
       assert.deepEqual(
