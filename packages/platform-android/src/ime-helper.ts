@@ -30,6 +30,15 @@ const ANDROID_IME_HELPER_PROTOCOL = 'android-ime-helper-v2';
 // Stable service-component id, matched literally by the manifest parser. Exported so the restore
 // lifecycle can compare the device's active IME without reading the packaged artifact from disk.
 export const ANDROID_IME_HELPER_SERVICE_COMPONENT = ANDROID_IME_HELPER_SERVICE;
+const ANDROID_IME_HELPER_SERVICE_COMPONENTS = new Set([
+  ANDROID_IME_HELPER_SERVICE_COMPONENT,
+  'com.callstack.agentdevice.imehelper/.TestInputMethodService',
+  'com.callstack.agentdevice.imehelper/com.callstack.agentdevice.imehelper.TestInputMethodService',
+]);
+
+export function isAndroidImeHelperServiceComponent(component: string): boolean {
+  return ANDROID_IME_HELPER_SERVICE_COMPONENTS.has(component);
+}
 const ANDROID_IME_HELPER_INSTALL_TIMEOUT_MS = 30_000;
 const ANDROID_IME_HELPER_BROADCAST_TIMEOUT_MS = 10_000;
 const ANDROID_IME_HELPER_REGISTRATION_TIMEOUT_MS = 5_000;

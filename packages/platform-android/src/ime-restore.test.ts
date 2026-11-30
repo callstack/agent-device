@@ -37,6 +37,7 @@ const DEVICE: DeviceInfo = {
 };
 const HELPER_SERVICE =
   'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
+const LEGACY_HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
 const STATE_DIR = '/state';
 
 function stuckDeviceState(): FakeImeDeviceState {
@@ -82,6 +83,41 @@ test.each([false, true])('close restores the previous IME with displaced=%s', as
   expect(state.settings.has('agent_device_ime_helper_previous_ime')).toBe(false);
   expect(state.settings.has('agent_device_ime_helper_rebind_displaced')).toBe(false);
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+});
+
+test('startup restores the user keyboard when the retired helper is active', async () => {
+  const host = bindAndroidAdbHostStub();
+  await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
+  const state = stuckDeviceState();
+  state.settings.set('default_input_method', LEGACY_HELPER_SERVICE);
+
+  await withAndroidAdbProvider(
+    { exec: fakeImeDeviceAdb(state) },
+    { serial: DEVICE.id },
+    async () =>
+      await restoreOrphanedAndroidTestImeOnDaemonStartup({
+        stateDir: STATE_DIR,
+        listSerials: async () => [DEVICE.id],
+      }),
+  );
+
+  expect(state.settings.get('default_input_method')).toBe('com.samsung/.Keyboard');
+  expect(state.settings.has('agent_device_ime_helper_previous_ime')).toBe(false);
+  expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+});
+
+test('restore retains an invalid helper restore target for recovery', async () => {
+  const host = bindAndroidAdbHostStub();
+  await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
+  setAndroidTestImeActiveForTests(DEVICE, true);
+  const state = stuckDeviceState();
+  state.settings.set('agent_device_ime_helper_previous_ime', LEGACY_HELPER_SERVICE);
+
+  const result = await restoreWith(state);
+
+  expect(result).toMatchObject({ restored: false, reason: 'invalid-restore-target' });
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+  expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
 });
 
 test('an unreadable rebind record keeps the restore record and the marker for a retry', async () => {

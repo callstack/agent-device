@@ -5,8 +5,8 @@ import { resolveAndroidAdbExecutor } from './adb-provider-scope.ts';
 import { runAdbShell } from './adb-executor.ts';
 import type { AndroidAdbExecutor } from './adb-transport.ts';
 import {
-  ANDROID_IME_HELPER_SERVICE_COMPONENT,
   getAndroidImeHelperDeviceKey,
+  isAndroidImeHelperServiceComponent,
 } from './ime-helper.ts';
 import {
   clearPersistedPreviousIme,
@@ -30,6 +30,7 @@ export type AndroidTestImeRestoreReason =
   | 'not-activated-here'
   | 'no-record'
   | 'record-unreadable'
+  | 'invalid-restore-target'
   | 'helper-not-active'
   | 'owned-by-live-session'
   | 'set-failed'
@@ -97,7 +98,8 @@ async function restoreOwnedAndroidTestIme(
 }
 
 // The device was inspected and the helper is confirmed off it (restored, already not the active
-// IME, or no rebind record). A `set-failed` (still stuck), `record-unreadable` (the device may be
+// IME, or no rebind record). An `invalid-restore-target` must retain the record for manual recovery.
+// A `set-failed` (still stuck), `record-unreadable` (the device may be
 // on Android's fallback IME), `owned-by-live-session` (a live session will restore it on close)
 // or `not-activated-here` (nothing was inspected) keeps its pending marker for a later retry.
 function isDeviceRecoveryComplete(reason: AndroidTestImeRestoreReason): boolean {
@@ -136,8 +138,11 @@ async function restoreAndroidTestImeFor(
     return { restored: false, reason: 'no-record' };
   }
   const { previousIme } = record;
+  if (isAndroidImeHelperServiceComponent(previousIme)) {
+    return { restored: false, previousIme, reason: 'invalid-restore-target' };
+  }
   const currentIme = await readAndroidDefaultInputMethod(adb);
-  if (currentIme !== ANDROID_IME_HELPER_SERVICE_COMPONENT && !record.rebindDisplaced) {
+  if (!isAndroidImeHelperServiceComponent(currentIme) && !record.rebindDisplaced) {
     // Helper is not active — the user switched away, or the helper was never really set. Do not
     // overwrite the current IME, and do not clear the device record (a concurrent activation could
     // have just written it).

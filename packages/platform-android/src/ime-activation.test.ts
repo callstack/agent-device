@@ -23,6 +23,7 @@ const DEVICE: DeviceInfo = {
 };
 const HELPER_SERVICE =
   'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
+const LEGACY_HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
 const STATE_DIR = '/state';
 
 const ARTIFACT: AndroidImeHelperArtifact = {
@@ -76,6 +77,35 @@ test('activation records the restore target and marker, then switches and claims
   expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
   expect(isAndroidTestImeActive(DEVICE)).toBe(true);
+});
+
+test('activation retains the user keyboard when the retired helper is active', async () => {
+  activationHost();
+  const state: FakeImeDeviceState = {
+    settings: new Map([
+      ['default_input_method', LEGACY_HELPER_SERVICE],
+      ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
+    ]),
+  };
+
+  const result = await activateWith(state);
+
+  expect(result).toMatchObject({ activated: true, previousIme: 'com.samsung/.Keyboard' });
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+});
+
+test('activation leaves a retired helper active when no user keyboard is recorded', async () => {
+  activationHost();
+  const state: FakeImeDeviceState = {
+    settings: new Map([['default_input_method', LEGACY_HELPER_SERVICE]]),
+  };
+
+  const result = await activateWith(state);
+
+  expect(result).toMatchObject({ activated: false, persistFailed: true });
+  expect(state.settings.has('agent_device_ime_helper_previous_ime')).toBe(false);
+  expect(state.settings.get('default_input_method')).toBe(LEGACY_HELPER_SERVICE);
 });
 
 test('a switch that never takes effect rolls back records and claims nothing', async () => {

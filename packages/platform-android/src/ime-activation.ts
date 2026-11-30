@@ -7,6 +7,7 @@ import { runAdbShell } from './adb-executor.ts';
 import {
   ensureAndroidImeHelper,
   getAndroidImeHelperDeviceKey,
+  isAndroidImeHelperServiceComponent,
   selectAndroidImeHelperArtifact,
 } from './ime-helper.ts';
 import {
@@ -104,6 +105,19 @@ async function activateAndroidTestImeAfterStartupRecovery(
       phase: 'android_test_ime_record_unreadable',
       data: { device: device.id },
     });
+    return {
+      outcome: 'settled',
+      activated: false,
+      alreadyActive: false,
+      persistFailed: true,
+      helperServiceComponent: manifest.serviceComponent,
+      helperPackageName: manifest.packageName,
+    };
+  }
+  if (
+    isAndroidImeHelperServiceComponent(currentIme) &&
+    (record.kind === 'absent' || isAndroidImeHelperServiceComponent(record.previousIme))
+  ) {
     return {
       outcome: 'settled',
       activated: false,
@@ -246,7 +260,10 @@ function activationRestoreTarget(
 ): { previousIme: string; priorPersistedIme: string | undefined } {
   if (record.kind === 'absent') return { previousIme: currentIme, priorPersistedIme: undefined };
   return {
-    previousIme: record.rebindDisplaced ? record.previousIme : currentIme,
+    previousIme:
+      record.rebindDisplaced || isAndroidImeHelperServiceComponent(currentIme)
+        ? record.previousIme
+        : currentIme,
     priorPersistedIme: record.previousIme,
   };
 }
