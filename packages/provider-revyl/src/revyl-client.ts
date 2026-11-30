@@ -426,7 +426,7 @@ function resolveRevylArtifactOrigins(
 function invalidArtifactOrigin(value: string): AppError {
   return new AppError(
     'INVALID_ARGS',
-    'REVYL_ARTIFACT_ORIGINS must contain exact HTTPS origins without paths or credentials.',
+    'REVYL_ARTIFACT_ORIGINS must contain exact HTTPS origins without paths or credentials; loopback HTTP must match REVYL_API_URL.',
     {
       reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
       value,
