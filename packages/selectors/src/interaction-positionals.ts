@@ -53,7 +53,7 @@ export function readInteractionTargetFromPositionals(
     }
     return { selector: selectorArgs.selectorExpression };
   }
-  const [value] = positionals;
+  const value = positionals[0]?.trim();
   if (allowBareText && positionals.length === 1 && value && isBareTextTarget(value)) {
     return { selector: `text=${quoteSelectorValue(value)}` };
   }
@@ -61,16 +61,14 @@ export function readInteractionTargetFromPositionals(
 }
 
 function isBareTextTarget(value: string): boolean {
-  const trimmed = value.trim();
   if (
-    !trimmed ||
-    trimmed === '||' ||
-    (trimmed.includes('=') && isSelectorToken(value)) ||
+    value === '||' ||
+    (value.includes('=') && isSelectorToken(value)) ||
     detectUnknownSelectorKeyToken(value)
   ) {
     return false;
   }
-  const parts = trimmed.split(/\s+/);
+  const parts = value.split(/\s+/);
   return parts.length !== 2 || !parts.every((part) => Number.isFinite(Number(part)));
 }
 

@@ -89,6 +89,12 @@ test('tap targets turn one bare argument into a literal text selector', () => {
   assert.deepEqual(parsed.selectors[0]?.terms, [{ key: 'text', value }]);
 });
 
+test('tap targets trim surrounding whitespace from bare text', () => {
+  assert.deepEqual(readInteractionTargetFromPositionals([' Sign in '], { allowBareText: true }), {
+    selector: 'text="Sign in"',
+  });
+});
+
 test('tap targets use a bare key as text when the key requires a value', () => {
   assert.deepEqual(readInteractionTargetFromPositionals(['text'], { allowBareText: true }), {
     selector: 'text="text"',
