@@ -35,7 +35,10 @@ The proxy must apply these rules:
    link-local, private, carrier-grade NAT, documentation, benchmarking, multicast, reserved, or
    otherwise non-unicast. Also reject every address assigned to a current daemon-host network
    interface, including a publicly routed address. Apply IPv4 classification and local-interface
-   comparison to IPv4-mapped IPv6 addresses.
+   comparison to IPv4-mapped IPv6 addresses. Reject IPv4-embedded IPv6 answers, including DNS64
+   synthesis under a network-specific Pref64, unless the proxy can prove the embedded IPv4
+   destination is public and the translated peer is not on a local interface. If the prefix cannot
+   be identified and checked, refuse the answer set.
 7. Connect to one admitted numeric address from that resolution result. Do not resolve the hostname
    again in the connection API. Preserve the original hostname only for the HTTP `Host` field and
    TLS server name that pass through the tunnel.
@@ -104,6 +107,7 @@ life and close the browser if the matching proxy cannot be recovered.
 | HTML subresource, worker, service worker, `fetch`, and XHR | The browser has no direct route, so every external connection returns through the proxy |
 | WebSocket | `ws` uses an absolute-form proxy request and `wss` uses `CONNECT`; both use the same admission |
 | DNS rebinding | The proxy connects only to an address from its own current result and never asks the socket layer to resolve again |
+| DNS64/NAT64 answer | The proxy identifies the synthesis prefix and classifies the embedded IPv4 destination before connecting, or refuses the answer set |
 | HTTP keep-alive and HTTP/2 inside `CONNECT` | The admitted numeric peer stays fixed for the life of that connection |
 | QUIC and WebTransport over HTTP/3 | Disabled unless the confinement owner later provides a UDP enforcement path |
 | WebRTC | Non-proxied UDP disabled. A test must prove that the pinned Chromium build does not reach a private peer through another candidate type |
@@ -159,7 +163,7 @@ subresources, workers, service workers, WebSockets, DNS rebinding, loopback bypa
 and conflicting browser arguments.
 
 The browser evidence must observe attempted connections at a host network boundary. A proxy log
-alone cannot prove that Chromium had no bypass. Run the same public destinations as negative
+alone cannot prove that Chromium had no bypass. Run the same public destinations as positive
 controls and prove that normal remote web commands still work.
 
 Repeat this evidence when the pinned `agent-browser` or Chromium version changes. Keep remote web
@@ -174,8 +178,8 @@ refusal only in the final phase.
    `DaemonRequest.internal.publicNetworkOnly`. Forward it to default web provider construction.
    Add routing tests that prove nested batch and replay requests cannot clear the fact.
 2. Add a private `@agent-device/platform-web` public-destination classifier. Cover every IPv4 and
-   IPv6 range, IPv4-mapped IPv6, mixed DNS answers, and current host-interface addresses. Do not
-   export it as a general URL validator.
+   IPv6 range, IPv4-mapped IPv6, DNS64/NAT64 synthesis, mixed DNS answers, and current host-interface
+   addresses. Do not export it as a general URL validator.
 3. Add the bounded loopback forward proxy. Use Node's HTTP parser for absolute-form HTTP and
    `CONNECT`. Resolve all answers, reject the complete set when one answer is denied, and connect
    with the admitted numeric address. Add framing, header, timeout, backpressure, cancellation, and
@@ -190,7 +194,7 @@ refusal only in the final phase.
    proxy policy before navigation. Record proxy ownership beside the managed browser process record.
    Close both resources together.
 5. Add real Chromium integration evidence for every row in the coverage table. Observe attempted
-   egress outside the proxy process. Include public negative controls and proxy-death fail-closed
+   egress outside the proxy process. Include public positive controls and proxy-death fail-closed
    behavior on macOS, Linux, and Windows.
 6. Replace `remote_web_public_network_unenforced` admission with a check for a live, matching
    confinement lease. Keep `close` independent of that check. Update help and security docs in the
