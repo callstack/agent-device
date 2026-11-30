@@ -32,10 +32,25 @@ function makeSession(recording: Partial<ScreenRecordingLiveSnapshot> = {}) {
   return session;
 }
 
-test('scroll records a semantic scroll gesture for visualization telemetry', () => {
+test('scroll until an already visible selector records no gesture', () => {
   const session = makeSession();
   const result = augmentScrollVisualizationResult(session, 'scroll', ['down'], {
     direction: 'down',
+    until: 'text="Done"',
+    passes: 0,
+  });
+
+  recordTouchVisualizationEvent(session, 'scroll', ['down'], result, {}, 1_500, 1_920);
+
+  assert.deepEqual(session.screenRecording?.handle.inspect().gestureEvents, []);
+});
+
+test('scroll until a selector records one scroll gesture after a pass', () => {
+  const session = makeSession();
+  const result = augmentScrollVisualizationResult(session, 'scroll', ['down'], {
+    direction: 'down',
+    until: 'text="Done"',
+    passes: 1,
   });
 
   recordTouchVisualizationEvent(session, 'scroll', ['down'], result, {}, 1_500, 1_920);
