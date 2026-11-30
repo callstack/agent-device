@@ -107,7 +107,9 @@ function regexBypassViolations(source: string, filePath: string): string[] {
       return true;
     }
     if (name === 'construct' && node.callee.object?.name === 'Reflect') {
-      return binding(scope, 'Reflect') === undefined && isRegexReference(node.arguments?.[0], scope);
+      return (
+        binding(scope, 'Reflect') === undefined && isRegexReference(node.arguments?.[0], scope)
+      );
     }
     return (
       (name === 'match' || name === 'matchAll' || name === 'search') &&
