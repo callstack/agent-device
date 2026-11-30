@@ -6,6 +6,7 @@
   "type": "module",
   "description": "Private Maestro compatibility engine for agent-device.",
   "dependencies": {
+    "@eslint-community/regexpp": "4.12.2",
     "@agent-device/ad-script": "workspace:*",
     "@agent-device/capture-kit": "workspace:*",
     "@agent-device/contracts": "workspace:*",

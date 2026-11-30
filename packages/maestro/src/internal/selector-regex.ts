@@ -1,4 +1,5 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { RegExpParser, visitRegExpAST, type AST } from '@eslint-community/regexpp';
 import { normalizeText } from './shared.ts';
 
 const MAESTRO_SELECTOR_REGEX_REASONS = {
@@ -9,55 +10,103 @@ const MAESTRO_SELECTOR_REGEX_REASONS = {
 const REGEX_SYNTAX = new Set(String.raw`^$\.*+?()[]{}|`);
 const MAX_PATTERN_LENGTH = 256;
 const MAX_VALUE_LENGTH = 8192;
-const UNSUPPORTED_PATTERN_SYNTAX = new Set(['(', ')', '{', '}', '|', '[', ']']);
-const VARIABLE_QUANTIFIERS = new Set(['*', '+', '?']);
+const MAX_CACHED_PATTERNS = 128;
+const parser = new RegExpParser();
+const matcherCache = new Map<string, { literal: string } | { regex: RegExp }>();
 
 export function matchesMaestroRegex(value: string, pattern: string): boolean {
-  if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
-  assertBoundedMaestroPattern(pattern);
-  if (value.length > MAX_VALUE_LENGTH) return false;
   if (normalizeText(value) === normalizeText(pattern)) return true;
-  try {
-    return new RegExp(`^(?:${pattern})$`, 'ims').test(value);
-  } catch {
-    return value.toLocaleLowerCase() === pattern.toLocaleLowerCase();
-  }
+  const matcher = matcherForPattern(pattern);
+  if ('literal' in matcher)
+    return value.toLocaleLowerCase() === matcher.literal.toLocaleLowerCase();
+  if (value.length > MAX_VALUE_LENGTH) unsafeMaestroRegex();
+  return matcher.regex.test(value);
 }
 
-// No groups, alternatives, classes, or counted repeats means one variable quantifier can only
-// repeat one atom. The matcher has linear work for this deliberately narrow subset.
+function matcherForPattern(pattern: string): { literal: string } | { regex: RegExp } {
+  if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
+  const cached = matcherCache.get(pattern);
+  if (cached) return cached;
+  const literal = literalFromMaestroRegex(pattern);
+  let matcher: { literal: string } | { regex: RegExp };
+  if (literal !== undefined) {
+    matcher = { literal };
+  } else {
+    assertBoundedMaestroPattern(pattern);
+    try {
+      matcher = { regex: new RegExp(`^(?:${pattern})$`, 'ims') };
+    } catch {
+      unsafeMaestroRegex();
+    }
+  }
+  if (matcherCache.size >= MAX_CACHED_PATTERNS) {
+    matcherCache.delete(matcherCache.keys().next().value!);
+  }
+  matcherCache.set(pattern, matcher);
+  return matcher;
+}
+
 function assertBoundedMaestroPattern(pattern: string): void {
-  let escaped = false;
-  for (const character of pattern) {
-    if (escaped) {
-      if (/[1-9]/.test(character)) unsafeMaestroRegex();
-      escaped = false;
-      continue;
-    }
-    if (character === '\\') {
-      escaped = true;
-      continue;
-    }
-    if (UNSUPPORTED_PATTERN_SYNTAX.has(character)) unsafeMaestroRegex();
+  let parsed: AST.Pattern;
+  try {
+    parsed = parser.parsePattern(pattern);
+  } catch {
+    unsafeMaestroRegex();
   }
-  if (countVariableQuantifiers(pattern) > 1) unsafeMaestroRegex();
+  let ambiguousGroups = 0;
+  const countAlternatives = (count: number): void => {
+    if (count > 1 && ++ambiguousGroups > 4) unsafeMaestroRegex();
+  };
+  visitRegExpAST(parsed, {
+    onBackreferenceEnter: unsafeMaestroRegex,
+    onGroupEnter(node) {
+      countAlternatives(node.alternatives.length);
+    },
+    onCapturingGroupEnter(node) {
+      countAlternatives(node.alternatives.length);
+    },
+    onQuantifierEnter(node) {
+      if (node.element.type !== 'Group' && node.element.type !== 'CapturingGroup') return;
+      if (node.element.alternatives.length > 1) unsafeMaestroRegex();
+      visitRegExpAST(node.element, { onQuantifierEnter: unsafeMaestroRegex });
+    },
+    onAlternativeEnter(node) {
+      for (let index = 0; index < node.elements.length; index += 1) {
+        const first = node.elements[index];
+        if (first?.type !== 'Quantifier' || first.max === first.min) continue;
+        for (let next = index + 1; next < node.elements.length; next += 1) {
+          const element = node.elements[next];
+          if (element?.type === 'Assertion') continue;
+          if (element?.type === 'Quantifier') {
+            if (
+              element.max > element.min &&
+              !quantifiedAtomsAreDisjoint(first.element, element.element)
+            ) {
+              unsafeMaestroRegex();
+            }
+            if (element.min === 0) continue;
+          }
+          break;
+        }
+      }
+    },
+  });
 }
 
-function countVariableQuantifiers(pattern: string): number {
-  let escaped = false;
-  let count = 0;
-  for (const character of pattern) {
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (character === '\\') {
-      escaped = true;
-      continue;
-    }
-    if (VARIABLE_QUANTIFIERS.has(character)) count += 1;
+function quantifiedAtomsAreDisjoint(
+  left: AST.QuantifiableElement,
+  right: AST.QuantifiableElement,
+): boolean {
+  if (left.type === 'Character' && right.type === 'Character') {
+    return (
+      String.fromCodePoint(left.value).toLocaleLowerCase() !==
+      String.fromCodePoint(right.value).toLocaleLowerCase()
+    );
   }
-  return count;
+  return (
+    (left.raw === String.raw`\d` && right.raw === String.raw`\s`) ||
+    (left.raw === String.raw`\s` && right.raw === String.raw`\d`)
+  );
 }
 
 function unsafeMaestroRegex(): never {
