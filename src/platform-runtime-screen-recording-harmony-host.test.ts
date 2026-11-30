@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
+import { normalizeError } from '@agent-device/kernel/errors';
 import { createLiveTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { createPlatformRuntimeGateway } from './platform-runtime.ts';
 import { createHarmonyScreenRecordingHost } from './platform-runtime-screen-recording-harmony-host.ts';
@@ -79,7 +80,10 @@ test('preserves an HDC failure report when the target answers the follow-up prob
   hdc.mockResolvedValueOnce({ stdout: '', stderr: '[Fail]Device not connected', exitCode: 0 });
   hdc.mockResolvedValueOnce({ stdout: 'hdc-connected\n', stderr: '', exitCode: 0 });
   const result = createHarmonyScreenRecordingHost().remove(device, '/data/local/tmp/capture.mp4');
-  await expect(result).rejects.toMatchObject({ details: { stderr: '[Fail]Device not connected' } });
+  await expect(result.catch(normalizeError)).resolves.toMatchObject({
+    message: 'HDC reported a failure: [Fail]Device not connected',
+    details: { exitCode: 0, stderr: '[Fail]Device not connected' },
+  });
   await expect(result).rejects.not.toMatchObject({ details: { reason: 'transport-failed' } });
 });
 

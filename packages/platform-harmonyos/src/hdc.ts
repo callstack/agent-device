@@ -7,6 +7,7 @@ import {
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import {
+  execFailureDetails,
   isExecutablePath,
   runCmd,
   type ExecOptions,
@@ -43,12 +44,14 @@ export async function runHarmonyHdc(
   ) {
     const probe = await runTarget(deviceShellArgv('hdc', 'shell', ['echo', 'hdc-connected']));
     const connected = probe.exitCode === 0 && probe.stdout.trim() === 'hdc-connected';
-    throw new AppError('COMMAND_FAILED', 'HDC reported a failure', {
-      stdout: result.stdout,
-      stderr: result.stderr,
-      exitCode: result.exitCode,
-      ...(connected ? {} : { reason: DURABLE_RESOURCE_REASONS.transportFailed.reason }),
-    });
+    throw new AppError(
+      'COMMAND_FAILED',
+      'HDC reported a failure',
+      execFailureDetails(
+        result,
+        connected ? undefined : { reason: DURABLE_RESOURCE_REASONS.transportFailed.reason },
+      ),
+    );
   }
   return result;
 }
