@@ -305,6 +305,9 @@ function androidDeviceAvailabilityAdbResult(
   if (key === 'shell getprop sys.boot_completed') {
     return { stdout: '1\n', stderr: '', exitCode: 0 };
   }
+  if (key === 'get-state') {
+    return { stdout: '', stderr: 'adb: no devices/emulators found', exitCode: 1 };
+  }
   if (key === 'emu kill') {
     return { stdout: '', stderr: '', exitCode: 0 };
   }

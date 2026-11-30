@@ -158,6 +158,9 @@ session address that holds it; `close --session <address>` releases it. Each wai
 full wait: if another waiter gets the device first, the rest keep waiting for what is left of their own
 budget, so several agents can queue on one device.
 
+If a running Android device selected for a new session disappears or stays offline before `open` can use it,
+`open` returns `DEVICE_NOT_FOUND`. Check `adb devices` before retrying.
+
 `--wait` waits only for another session. A device claimed by another workspace's
 daemon is never waited for; `open` fails at once and names the recovery command.
 Device-mutating commands like `install` and `reinstall` don't wait either: while a
