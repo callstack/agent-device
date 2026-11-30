@@ -100,8 +100,8 @@ destination on your machine. A recording is different: it downloads to the path 
 `GET /artifacts/<id>` using the same authentication.
 
 For trace and performance stop or report, a destination on the current request wins. Without one,
-the client uses a path the daemon echoes from an earlier start request when present. If neither
-path is present, it downloads to the working directory using the artifact file name.
+the client chooses a unique file in its working directory from the artifact file name. A path
+echoed by the daemon from an earlier request cannot select the client destination.
 
 By default, artifacts leave the inventory after download or after 15 minutes.
 `AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. Downloads already in progress

@@ -149,6 +149,15 @@ test.for<MaterializationCase>([
     generatedName: /^cpu-[0-9a-f-]{36}\.trace$/,
     protectedPath: 'cwd/cpu.trace',
   },
+  {
+    name: 'a trace stop ignores a daemon-selected client path',
+    command: 'trace',
+    positionals: ['stop'],
+    localPath: 'cwd/private.log',
+    fileName: 'trace.log',
+    generatedName: /^trace-[0-9a-f-]{36}\.log$/,
+    protectedPath: 'cwd/private.log',
+  },
   ...(process.platform === 'win32' ? [] : posixNameCases),
 ])('remote artifact materialization: $name', async (c, t) => {
   if (await skipWhenLoopbackUnavailable(t, 'remote artifact download')) return;
