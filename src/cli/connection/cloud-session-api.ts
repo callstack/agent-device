@@ -26,6 +26,7 @@ import {
   isUnexpectedCloudApiAnswer,
   readCloudJsonResponse,
   requireCloudApiAnswer,
+  unexpectedCloudApiAnswer,
 } from '../cloud-response.ts';
 const CLOUD_SESSION_API_REASONS = {
   // The app URL is not a valid HTTPS archive reference.
@@ -163,7 +164,7 @@ export type CloudSessionRequest = ReturnType<typeof readCloudSessionRequest>;
 type CloudCreateAttempt = {
   key: string;
   observeId: (id: string) => void;
-  observeInitialRejection?: (rejection: unknown) => void;
+  observeInitialRejection?: () => void;
 };
 
 export async function createCloudSession(
@@ -405,10 +406,10 @@ function assertSafeAllocationId(
 }
 
 function isInitialCreateRejection(error: unknown): boolean {
-  if (!(error instanceof AppError)) return false;
+  // An answer that is not the cloud API's can replace a successful one, so it rejects nothing.
+  if (!(error instanceof AppError) || isUnexpectedCloudApiAnswer(error)) return false;
   const status = error.details?.status;
   return (
-    isUnexpectedCloudApiAnswer(error) ||
     status === 404 ||
     status === 405 ||
     (status !== 409 && status !== 429 && isDefinitiveCloudCreateRejection(error))
@@ -426,7 +427,7 @@ async function requestCreateResponse(
   init: RequestInit,
   needs: string[] | undefined,
   credentials: readonly string[],
-  observeInitialRejection: CloudCreateAttempt['observeInitialRejection'],
+  observeInitialRejection: (() => void) | undefined,
 ): Promise<CreateAnswer> {
   try {
     const response = requireCloudApiAnswer(await fetch(url, init), url.origin);
@@ -436,7 +437,7 @@ async function requestCreateResponse(
     if (containsCloudCredential([error.message, error.details], credentials)) {
       throw invalidSession();
     }
-    if (observeInitialRejection && isInitialCreateRejection(error)) observeInitialRejection(error);
+    if (observeInitialRejection && isInitialCreateRejection(error)) observeInitialRejection();
     throw error;
   }
 }
@@ -773,7 +774,6 @@ export async function deleteCloudSession(access: CloudAccess, id: string): Promi
   assertSafeAllocationId(id, access);
   const url = new URL(`${SESSIONS_PATH}/${id}`, access.cloudBaseUrl);
   const response = await fetchCloudRelease(url, access, 'DELETE');
-  if (response.ok) return;
   if (response.status === 404) {
     await response.body?.cancel().catch(() => undefined);
     throw new AppError('COMMAND_FAILED', 'The hosted broker could not find the session.', {
@@ -784,6 +784,7 @@ export async function deleteCloudSession(access: CloudAccess, id: string): Promi
   }
   const rejectedMessage = 'Cloud session API could not end the session.';
   try {
+    if (response.ok) return await confirmCloudRelease(response, url, id);
     if (response.status === 409 && (await cloudSessionIsTerminal(url, access, id))) return;
     await readCloudJsonResponse(response, { origin: url.origin, rejectedMessage });
   } catch (error) {
@@ -805,15 +806,32 @@ function fetchCloudRelease(url: URL, access: CloudAccess, method: 'DELETE' | 'GE
   });
 }
 
+/** A 202 or 204 without a body confirms a release. Any other success must name the ended session. */
+async function confirmCloudRelease(response: Response, url: URL, id: string): Promise<void> {
+  const { status } = response;
+  const text = await response.text();
+  if (!text && (status === 202 || status === 204)) return;
+  if (!isEndedSession(parseJson(text), id)) throw unexpectedCloudApiAnswer(url.origin, status);
+}
+
 async function cloudSessionIsTerminal(url: URL, access: CloudAccess, id: string): Promise<boolean> {
   const response = await fetchCloudRelease(url, access, 'GET');
-  const body = asCloudRecord(
-    await response.json().catch((error: unknown) => {
-      if (!(error instanceof SyntaxError)) throw error;
-      return undefined;
-    }),
-  );
-  return response.ok && body?.id === id && (body.state === 'failed' || body.state === 'settled');
+  const body = parseJson(await response.text());
+  return response.ok && isEndedSession(body, id);
+}
+
+/** The value of a JSON text, or `undefined` for a text that is not JSON. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function isEndedSession(value: unknown, id: string): boolean {
+  const body = asCloudRecord(value);
+  return body?.id === id && (body.state === 'failed' || body.state === 'settled');
 }
 
 function parseCloudSession(

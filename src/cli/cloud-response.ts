@@ -1,9 +1,9 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const CLOUD_RESPONSE_REASONS = {
-  // The cloud API origin answered with a redirect, a web page, or a successful response that is not
-  // JSON, so it did not answer as the cloud API. The CLI does not retry the request. Set
-  // AGENT_DEVICE_CLOUD_BASE_URL to the cloud API origin.
+  // The cloud API origin answered with a redirect, a web page, a successful response that is not
+  // JSON, or a release reply that does not confirm the session ended. The CLI does not retry the
+  // request. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin.
   unexpectedAnswer: {
     reason: 'cloud_api_unexpected_answer',
     commands: ['auth', 'connect', 'disconnect'],
@@ -100,7 +100,7 @@ export function isUnexpectedCloudApiAnswer(error: unknown): boolean {
   );
 }
 
-function unexpectedCloudApiAnswer(origin: string, status: number): AppError {
+export function unexpectedCloudApiAnswer(origin: string, status: number): AppError {
   return new AppError(
     'COMMAND_FAILED',
     `${origin} did not answer as the cloud API (HTTP ${status}).`,
