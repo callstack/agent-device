@@ -199,9 +199,10 @@ test('settings locale runs app_process from the base APK whose digest it verifie
     const firstCalls = calls.length;
     helper.pulls.length = 0;
     await setAndroidSetting(device, 'locale', 'de-DE');
-    // The cached decision rechecks package presence before the base APK is hashed.
+    // The cached decision rechecks package presence and digest before the locale owner hashes the
+    // base APK it is about to execute.
     expect(calls.slice(firstCalls).map((args) => args.join(' '))).toContain(VERSION_QUERY);
-    expect(helper.pulls).toEqual([APK]);
+    expect(helper.pulls).toEqual([APK, APK]);
     expect(helper.launches).toEqual([APK, APK]);
   });
 });
