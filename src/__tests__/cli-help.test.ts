@@ -368,10 +368,17 @@ test('unknown command without flags reports unknown command', async () => {
 });
 
 test('help accepts device selection flags and rejects unrelated flags', async () => {
-  for (const args of [['help'], ['help', 'gestures'], ['appstate', '--help']]) {
+  for (const args of [
+    ['help'],
+    ['help', 'gestures'],
+    ['--help'],
+    ['appstate', '--help'],
+    ['web', '--help'],
+  ]) {
     const baseline = await runCliCapture(args);
     for (const flags of [
       ['--platform', 'ios', '--udid', 'X'],
+      ['--platform', 'web'],
       ['--device', 'phone', '--serial', 'X', '--session', 's', '--target', 'mobile'],
     ]) {
       const result = await runCliCapture([...args, ...flags]);

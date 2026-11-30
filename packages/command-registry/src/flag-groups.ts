@@ -151,6 +151,8 @@ export const GLOBAL_FLAG_KEYS: ReadonlySet<FlagKey> = new Set([
   'responseLevel',
 ]);
 
-export const SPECIAL_COMMAND_SUPPORTED_FLAG_KEYS: Readonly<Record<'help', readonly FlagKey[]>> = {
-  help: [...DEVICE_SELECTION_FLAG_KEYS, 'target'],
-} as const;
+/** Device selection flags that any help request accepts and ignores. */
+export const HELP_REQUEST_FLAG_KEYS: ReadonlySet<FlagKey> = new Set<FlagKey>([
+  ...DEVICE_SELECTION_FLAG_KEYS,
+  'target',
+]);

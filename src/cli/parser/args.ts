@@ -11,6 +11,7 @@ import {
   getFlagDefinition,
   getFlagDefinitions,
 } from '@agent-device/command-registry/flag-registry';
+import { HELP_REQUEST_FLAG_KEYS } from '@agent-device/command-registry/flag-groups';
 import type { FlagDefinition, FlagKey } from '@agent-device/command-registry/flag-types';
 import { applyCommandDefaults } from '@agent-device/command-registry/registry';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
@@ -151,6 +152,16 @@ function shouldPassThroughLocalToolFlag(
   return !isFlagSupportedForCommand(definition.key, command);
 }
 
+function isFlagAcceptedForRequest(
+  key: FlagKey,
+  command: string | null,
+  helpRequest: boolean,
+): boolean {
+  return (
+    (helpRequest && HELP_REQUEST_FLAG_KEYS.has(key)) || isFlagSupportedForCommand(key, command)
+  );
+}
+
 function shouldPreservePostCommandArgs(command: string | null): boolean {
   return command === 'cdp';
 }
@@ -186,8 +197,9 @@ export function finalizeParsedArgs(
     throw new AppError('INVALID_ARGS', formatUnknownCommandMessage(parsed.command));
   }
 
+  const helpRequest = parsed.command === 'help' || flags.help;
   const disallowed = parsed.providedFlags.filter(
-    (entry) => !isFlagSupportedForCommand(entry.key, parsed.command),
+    (entry) => !isFlagAcceptedForRequest(entry.key, parsed.command, helpRequest),
   );
   if (disallowed.length > 0) {
     const unsupported = disallowed.map((entry) => entry.token);
