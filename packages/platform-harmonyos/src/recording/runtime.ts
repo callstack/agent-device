@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   AppError,
@@ -241,7 +242,9 @@ async function stageHarmonyMedia(
 ): Promise<boolean> {
   let previousNonzeroSize: number | undefined;
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    await host.screenRecording.harmony.remove(device, descriptor.remotePath).catch(() => {});
+    await host.screenRecording.harmony.remove(device, descriptor.remotePath).catch((error) => {
+      if (isCommandTimeoutError(error)) throw error;
+    });
     let size: number | undefined;
     try {
       const staged = await host.screenRecording.harmony.stageMedia(device, {
@@ -253,6 +256,7 @@ async function stageHarmonyMedia(
       }
     } catch (error) {
       if (
+        isCommandTimeoutError(error) ||
         !(error instanceof AppError) ||
         error.code !== 'COMMAND_FAILED' ||
         isRequestCanceledError(error) ||

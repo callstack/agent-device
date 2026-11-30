@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 
 import path from 'node:path';
@@ -222,16 +223,23 @@ test('requires two fresh size samples after a failed staging probe', async () =>
   expect(stagedFileSize).toHaveBeenCalledTimes(4);
 });
 
-test('removes partial staging after the final recv failure and preserves library media', async () => {
-  const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure');
+test.each([
+  { outcome: 'repeated HDC failures', details: undefined, attempts: 40 },
+  { outcome: 'an HDC timeout', details: { timeoutMs: 15_000 }, attempts: 1 },
+])('removes partial staging after $outcome and preserves library media', async ({
+  details,
+  attempts,
+}) => {
+  const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure', details);
   const staging: string[] = [];
+  const stageMedia = vi.fn(async (_device: DeviceInfo, { remotePath }: { remotePath: string }) => {
+    staging.push(remotePath);
+    throw failure;
+  });
   const removeMedia = vi.fn(async () => true);
   const operations = createHarmonyScreenRecordingOperations({
     host: harmonyHost({
-      stageMedia: async (_device, { remotePath }) => {
-        staging.push(remotePath);
-        throw failure;
-      },
+      stageMedia,
       remove: async (_device, remotePath) => {
         if (staging.at(-1) === remotePath) staging.pop();
         return true;
@@ -244,8 +252,25 @@ test('removes partial staging after the final recv failure and preserves library
   });
   const started = await operations.screenRecordingStart(input());
   await expect(started.pendingHandle.transfer().finish()).rejects.toBe(failure);
+  expect(stageMedia).toHaveBeenCalledTimes(attempts);
   expect(staging).toEqual([]);
   expect(removeMedia).not.toHaveBeenCalled();
+});
+
+test('stops staging when the initial staging removal times out', async () => {
+  const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure', { timeoutMs: 15_000 });
+  const remove = vi.fn(async () => true).mockRejectedValueOnce(failure);
+  const stageMedia = vi.fn(async () => true);
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ remove, stageMedia }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  await expect(started.pendingHandle.transfer().finish()).rejects.toBe(failure);
+  expect(stageMedia).not.toHaveBeenCalled();
+  expect(remove).toHaveBeenCalledTimes(2);
 });
 
 test('reports unconfirmed completed-artifact cleanup without clobbering finalizer warnings', async () => {
