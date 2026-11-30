@@ -129,6 +129,13 @@ test.for<MaterializationCase>([
     generatedName: /^a+-[0-9a-f-]{36}\.mp4$/,
   },
   {
+    name: 'a long extension stays in the truncated response name',
+    command: 'snapshot',
+    localPath: 'outside/long',
+    fileName: `a.${'b'.repeat(230)}`,
+    generatedName: /^a\.b+-[0-9a-f-]{36}$/,
+  },
+  {
     name: 'an omitted file name generates a destination in cwd',
     command: 'snapshot',
     localPath: 'outside/shot.png',

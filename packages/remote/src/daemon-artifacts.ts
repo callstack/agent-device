@@ -757,12 +757,14 @@ function resolveMaterializedArtifactPath(
 
 function uniqueClientArtifactPath(candidate: string): string {
   const rawExtension = path.extname(candidate);
-  const extension = Buffer.byteLength(rawExtension) <= 64 ? rawExtension : '';
+  const keepExtension = Buffer.byteLength(rawExtension) <= 64;
+  const extension = keepExtension ? rawExtension : '';
   const suffix = `-${crypto.randomUUID()}${extension}`;
   const stemBudget = 255 - Buffer.byteLength(suffix);
   let stem = '';
   let stemBytes = 0;
-  for (const character of path.basename(candidate, rawExtension)) {
+  const rawStem = keepExtension ? path.basename(candidate, rawExtension) : path.basename(candidate);
+  for (const character of rawStem) {
     const nextBytes = Buffer.byteLength(character);
     if (stemBytes + nextBytes > stemBudget) break;
     stem += character;
