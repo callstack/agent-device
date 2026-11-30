@@ -45,15 +45,28 @@ async function verifyWith(
 }
 
 test('the plugin declares only the variables it still reads from the environment', () => {
-  assert.deepEqual(revyl().credentials?.variables, ['REVYL_API_KEY', 'REVYL_API_URL']);
+  assert.deepEqual(revyl().credentials?.variables, [
+    'REVYL_API_KEY',
+    'REVYL_API_URL',
+    'REVYL_ARTIFACT_ORIGINS',
+  ]);
   // A variable an option carries is no longer one the daemon compares against the shell, so a
   // host-provided key is not reported as a rotated credential.
-  assert.deepEqual(revyl({ apiKey: 'k' }).credentials?.variables, ['REVYL_API_URL']);
+  assert.deepEqual(revyl({ apiKey: 'k' }).credentials?.variables, [
+    'REVYL_API_URL',
+    'REVYL_ARTIFACT_ORIGINS',
+  ]);
   assert.deepEqual(revyl({ apiUrl: 'https://backend.test' }).credentials?.variables, [
     'REVYL_API_KEY',
+    'REVYL_ARTIFACT_ORIGINS',
   ]);
   assert.deepEqual(
     revyl({ apiKey: 'k', apiUrl: 'https://backend.test' }).credentials?.variables,
+    ['REVYL_ARTIFACT_ORIGINS'],
+  );
+  assert.deepEqual(
+    revyl({ apiKey: 'k', apiUrl: 'https://backend.test', artifactOrigins: [] }).credentials
+      ?.variables,
     [],
   );
 });

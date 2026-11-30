@@ -1,6 +1,10 @@
 import type { AgentDevicePlugin, ProviderPluginHost } from 'agent-device/plugins';
 import { REVYL_PROVIDER } from './device.ts';
-import { REVYL_API_KEY_VARIABLE, REVYL_API_URL_VARIABLE } from './credentials.ts';
+import {
+  REVYL_API_KEY_VARIABLE,
+  REVYL_API_URL_VARIABLE,
+  REVYL_ARTIFACT_ORIGINS_VARIABLE,
+} from './credentials.ts';
 import { setupRevylPlugin } from './plugin-setup.ts';
 
 export type RevylPluginOptions = {
@@ -8,6 +12,8 @@ export type RevylPluginOptions = {
   apiKey?: string;
   /** Used instead of `REVYL_API_URL` when set; the public backend is used when neither is set. */
   apiUrl?: string;
+  /** Exact HTTPS origins that may receive session build uploads. */
+  artifactOrigins?: readonly string[];
 };
 
 /**
@@ -25,6 +31,9 @@ function revyl(options: RevylPluginOptions = {}): AgentDevicePlugin {
   const overridden: Record<string, string> = {};
   if (options.apiKey !== undefined) overridden[REVYL_API_KEY_VARIABLE] = options.apiKey;
   if (options.apiUrl !== undefined) overridden[REVYL_API_URL_VARIABLE] = options.apiUrl;
+  if (options.artifactOrigins !== undefined) {
+    overridden[REVYL_ARTIFACT_ORIGINS_VARIABLE] = options.artifactOrigins.join(',');
+  }
   const withCredentials = (host: ProviderPluginHost): ProviderPluginHost =>
     Object.keys(overridden).length === 0 ? host : { ...host, env: { ...host.env, ...overridden } };
   // Only a variable this plugin still reads from the environment is declared: one the options carry
@@ -32,6 +41,7 @@ function revyl(options: RevylPluginOptions = {}): AgentDevicePlugin {
   const environmentVariables = [
     ...(options.apiKey === undefined ? [REVYL_API_KEY_VARIABLE] : []),
     ...(options.apiUrl === undefined ? [REVYL_API_URL_VARIABLE] : []),
+    ...(options.artifactOrigins === undefined ? [REVYL_ARTIFACT_ORIGINS_VARIABLE] : []),
   ];
   return {
     apiVersion: 2,

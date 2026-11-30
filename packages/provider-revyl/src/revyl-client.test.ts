@@ -60,6 +60,52 @@ test('rejects unsafe provider-supplied artifact URLs before an app upload', asyn
   }
 });
 
+test('rejects provider-supplied artifact origins unless the operator admitted them', async () => {
+  const response = () =>
+    jsonResponse({
+      upload_url: 'https://storage.example/upload',
+      download_url: 'https://storage.example/download',
+    });
+  const unconfigured = clientResponding(response, [], []);
+  await assert.rejects(
+    unconfigured.createSessionArtifactUpload('session-1', 10, 'application/octet-stream'),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'invalid_provider_url' &&
+      error.details?.origin === 'https://storage.example',
+  );
+
+  const configured = clientResponding(response, [], ['https://storage.example']);
+  assert.deepEqual(
+    await configured.createSessionArtifactUpload('session-1', 10, 'application/octet-stream'),
+    {
+      upload_url: 'https://storage.example/upload',
+      download_url: 'https://storage.example/download',
+    },
+  );
+});
+
+test('rejects an artifact-origin policy that is not a list of exact origins', () => {
+  for (const value of [
+    'http://storage.example',
+    'https://storage.example/path',
+    'https://key@storage.example',
+    'https://127.0.0.1',
+  ]) {
+    assert.throws(
+      () =>
+        createRevylClient({
+          apiKey: 'test-key',
+          artifactOrigins: [value],
+          clientVersion: '0.0.0-test',
+        }),
+      (error: unknown) =>
+        error instanceof AppError && error.details?.reason === 'invalid_provider_url',
+      value,
+    );
+  }
+});
+
 test('keeps plain HTTP only on loopback', () => {
   assert.equal(resolveRevylBackendUrl('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
   assert.equal(resolveRevylBackendUrl('http://localhost:8787'), 'http://localhost:8787');
@@ -461,11 +507,13 @@ test('a read that never reached Revyl is replayed, and a canceled one is not', a
 function clientResponding(
   reply: (call: number) => Response | Promise<Response>,
   calls: Request[] = [],
+  artifactOrigins: readonly string[] = ['https://storage.example'],
 ): RevylClient {
   let index = 0;
   return createRevylClient({
     apiKey: 'test-key',
     backendUrl: 'http://127.0.0.1:9',
+    artifactOrigins,
     clientVersion: '0.0.0-test',
     fetch: stubFetch((request) => {
       calls.push(request);

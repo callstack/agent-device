@@ -68,7 +68,9 @@ export type RevylFixtureBackend = Readonly<{
   /** The decoded body of the last request whose path ends with `action`. */
   bodyFor(action: string): Record<string, unknown>;
   createRuntime(
-    options?: Partial<Readonly<{ deviceModel: string; osVersion: string }>>,
+    options?: Partial<
+      Readonly<{ deviceModel: string; osVersion: string; artifactOrigins: readonly string[] }>
+    >,
   ): RevylRuntime;
   close(): Promise<void>;
 }>;
@@ -279,6 +281,7 @@ export async function startRevylFixtureBackend(
       createRevylRuntime({
         apiKey: 'test-key',
         backendUrl,
+        artifactOrigins: runtimeOptions?.artifactOrigins ?? [backendUrl, 'https://storage.test'],
         clientVersion: '0.0.0-test',
         ...(runtimeOptions?.deviceModel === undefined
           ? {}

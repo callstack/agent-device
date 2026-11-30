@@ -25,6 +25,7 @@ next device command loads the plugin.
 
 ```bash
 export REVYL_API_KEY=...
+export REVYL_ARTIFACT_ORIGINS=https://your-revyl-storage.example
 export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect revyl --platform ios
 ```
@@ -49,6 +50,12 @@ agent-device install com.example.app ./build/Example.app
 `install` uploads the build to the session's storage, and Revyl installs it from there. For iOS, pass
 a simulator `.app` directory, or a `.zip`, `.tar.gz`, or `.tgz` of one. A device `.ipa` does not run on
 a simulator. For Android, pass the `.apk`.
+
+`REVYL_ARTIFACT_ORIGINS` is a comma-separated list of exact HTTPS origins that may receive those
+build bytes. Obtain the current origins from your Revyl administrator or the egress policy for your
+deployment. Use origins such as `https://storage.example.com`, without a path, query, credentials, or
+the rest of a presigned URL. If the value is absent or Revyl returns another origin, `install` stops
+before it uploads the build. Restart the daemon after changing the value.
 
 `install-from-source` takes a build from a URL or a CI artifact instead. agent-device downloads it,
 reads the app's identifier from it, and installs it the same way:
@@ -138,7 +145,9 @@ report a refused command as a success:
 
 ## Run it in CI
 
-The plugin reads only `REVYL_API_KEY` and the optional `REVYL_API_URL`, so one secret is enough. Name the session once for the job, so that every step reaches the same connection:
+The plugin reads `REVYL_API_KEY`, `REVYL_ARTIFACT_ORIGINS`, and the optional `REVYL_API_URL`.
+`REVYL_ARTIFACT_ORIGINS` is policy, not a secret. Name the session once for the job, so that every
+step reaches the same connection:
 
 ```yaml
 env:
@@ -174,7 +183,13 @@ import revyl from '@agent-device/revyl';
 
 const host = await startAgentDevice({
   stateDir: './.my-app/agent-device-state',
-  plugins: [revyl({ apiKey: 'your-api-key', apiUrl: 'https://backend.example.com' })],
+  plugins: [
+    revyl({
+      apiKey: 'your-api-key',
+      apiUrl: 'https://backend.example.com',
+      artifactOrigins: ['https://storage.example.com'],
+    }),
+  ],
 });
 
 const scope = {
@@ -207,9 +222,9 @@ try {
 }
 ```
 
-`apiUrl` is optional and only needed for a staging or private Revyl backend. Leaving both out makes
-the plugin read `REVYL_API_KEY` from the environment, which is also the only path a CLI or MCP session
-takes when the daemon loads the plugin from the plugin store.
+`apiUrl` is optional and only needed for a staging or private Revyl backend. Leaving the options out
+makes the plugin read `REVYL_API_KEY` and `REVYL_ARTIFACT_ORIGINS` from the environment. A CLI or MCP
+session uses that path when the daemon loads the plugin from the plugin store.
 
 ## Troubleshoot
 

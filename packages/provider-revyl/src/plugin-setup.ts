@@ -22,6 +22,7 @@ export async function setupRevylPlugin(
   return createRevylRuntime({
     apiKey: credentials.apiKey,
     ...(credentials.apiUrl === undefined ? {} : { backendUrl: credentials.apiUrl }),
+    artifactOrigins: credentials.artifactOrigins ?? [],
     clientVersion: host.clientVersion,
   });
 }

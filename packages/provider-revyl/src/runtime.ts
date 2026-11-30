@@ -61,6 +61,8 @@ export type RevylRuntimeOptions = Readonly<{
   apiKey: string;
   /** Overrides the Revyl backend origin; unset uses the public backend. */
   backendUrl?: string;
+  /** Exact storage origins that may receive session build bytes. */
+  artifactOrigins?: readonly string[];
   /** Sent in `User-Agent` so Revyl can attribute a session to the CLI that started it. */
   clientVersion: string;
   /**
@@ -140,6 +142,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
     const client = createRevylClient({
       apiKey: options.apiKey,
       ...(options.backendUrl === undefined ? {} : { backendUrl: options.backendUrl }),
+      artifactOrigins: options.artifactOrigins ?? [],
       clientVersion: options.clientVersion,
     });
     this.leases = createProviderLeaseTable(createRevylLeaseDriver(client));

@@ -8,6 +8,7 @@ customers; a partner integration gets one through Revyl's partner program.
 npm install -g agent-device
 agent-device plugins add @agent-device/revyl
 export REVYL_API_KEY=your-api-key
+export REVYL_ARTIFACT_ORIGINS=https://your-revyl-storage.example
 export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect revyl --platform ios
 agent-device install com.example.app ./build/MyApp.app
@@ -25,12 +26,18 @@ After you add or update the plugin, close your sessions and run `agent-device da
 ## Use it from JavaScript
 
 The package default-exports a plugin factory. Pass credentials as options, or leave them out to read
-`REVYL_API_KEY` and the optional `REVYL_API_URL` from the environment:
+`REVYL_API_KEY`, the optional `REVYL_API_URL`, and `REVYL_ARTIFACT_ORIGINS` from the environment.
+The artifact value is a comma-separated list of exact HTTPS origins approved by your Revyl
+deployment. It is required before `install` uploads a local build. Obtain the origins from your
+Revyl administrator or egress policy. Do not copy a full presigned URL into it.
 
 ```js
 import revyl from '@agent-device/revyl';
 
-const plugin = revyl({ apiKey: 'your-api-key' });
+const plugin = revyl({
+  apiKey: 'your-api-key',
+  artifactOrigins: ['https://your-revyl-storage.example'],
+});
 ```
 
 Pass that object to a host you start yourself, and drive the device with its client:
@@ -41,7 +48,12 @@ import revyl from '@agent-device/revyl';
 
 const host = await startAgentDevice({
   stateDir: './.my-app/agent-device-state',
-  plugins: [revyl({ apiKey: 'your-api-key' })],
+  plugins: [
+    revyl({
+      apiKey: 'your-api-key',
+      artifactOrigins: ['https://your-revyl-storage.example'],
+    }),
+  ],
 });
 // host.client drives the device; await host.close() when you are done.
 ```

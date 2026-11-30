@@ -48,6 +48,7 @@ const DEVICE_PROXY_GET_ACTIONS = new Set([
 export type RevylClientOptions = Readonly<{
   apiKey: string;
   backendUrl?: string;
+  artifactOrigins?: readonly string[];
   clientVersion: string;
   fetch?: typeof fetch;
 }>;
@@ -177,6 +178,7 @@ export type RevylClient = Readonly<{
 
 export function createRevylClient(options: RevylClientOptions): RevylClient {
   const backendUrl = resolveRevylBackendUrl(options.backendUrl ?? REVYL_DEFAULT_BACKEND_URL);
+  const artifactOrigins = resolveRevylArtifactOrigins(options.artifactOrigins ?? [], backendUrl);
   const fetchImpl = options.fetch ?? fetch;
   const baseHeaders = {
     Authorization: `Bearer ${options.apiKey}`,
@@ -301,12 +303,12 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
         ...(signal === undefined ? {} : { signal }),
       });
       return {
-        upload_url: requireRevylArtifactUrl(upload.upload_url, backendUrl),
-        download_url: requireRevylArtifactUrl(upload.download_url, backendUrl),
+        upload_url: requireRevylArtifactUrl(upload.upload_url, backendUrl, artifactOrigins),
+        download_url: requireRevylArtifactUrl(upload.download_url, backendUrl, artifactOrigins),
       };
     },
     async uploadSessionArtifact(uploadUrl, file, contentType, signal) {
-      const admittedUrl = requireRevylArtifactUrl(uploadUrl, backendUrl);
+      const admittedUrl = requireRevylArtifactUrl(uploadUrl, backendUrl, artifactOrigins);
       // Node streams a request body only in half-duplex mode, which the DOM `RequestInit` type omits.
       const init: RequestInit & { duplex: 'half' } = {
         method: 'PUT',
@@ -364,7 +366,11 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
   });
 }
 
-function requireRevylArtifactUrl(value: string, backendUrl: string): string {
+function requireRevylArtifactUrl(
+  value: string,
+  backendUrl: string,
+  artifactOrigins: ReadonlySet<string>,
+): string {
   let url: URL;
   try {
     url = new URL(value);
@@ -375,13 +381,57 @@ function requireRevylArtifactUrl(value: string, backendUrl: string): string {
   }
   const loopback = isLoopbackHostname(url.hostname) && url.origin === new URL(backendUrl).origin;
   const ipLiteral = isIP(url.hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
-  if (url.username || url.password || (!loopback && (url.protocol !== 'https:' || ipLiteral))) {
+  if (
+    url.username ||
+    url.password ||
+    (!loopback && (url.protocol !== 'https:' || ipLiteral)) ||
+    !artifactOrigins.has(url.origin)
+  ) {
     throw new AppError('COMMAND_FAILED', 'Revyl artifact URL is not admitted.', {
       reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
       origin: url.origin,
     });
   }
   return url.href;
+}
+
+function resolveRevylArtifactOrigins(
+  values: readonly string[],
+  backendUrl: string,
+): ReadonlySet<string> {
+  const origins = new Set<string>();
+  for (const value of values) {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw invalidArtifactOrigin(value);
+    }
+    const loopback =
+      isLoopbackHostname(url.hostname) && url.origin === new URL(backendUrl).origin;
+    const ipLiteral = isIP(url.hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
+    if (
+      url.origin !== url.href.replace(/\/$/, '') ||
+      url.username ||
+      url.password ||
+      (!loopback && (url.protocol !== 'https:' || ipLiteral))
+    ) {
+      throw invalidArtifactOrigin(value);
+    }
+    origins.add(url.origin);
+  }
+  return origins;
+}
+
+function invalidArtifactOrigin(value: string): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    'REVYL_ARTIFACT_ORIGINS must contain exact HTTPS origins without paths or credentials.',
+    {
+      reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
+      value,
+    },
+  );
 }
 
 async function sendOnce(

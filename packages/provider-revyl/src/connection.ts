@@ -87,6 +87,7 @@ export async function verifyRevylProfile(
   const client = createRevylClient({
     apiKey: credentials.apiKey,
     ...(credentials.apiUrl === undefined ? {} : { backendUrl: credentials.apiUrl }),
+    artifactOrigins: credentials.artifactOrigins ?? [],
     clientVersion,
   });
   await client.verifyCredentials();
