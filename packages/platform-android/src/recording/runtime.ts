@@ -50,7 +50,7 @@ export async function bindAndroidScreenRecordingRuntime(params: {
     screenRecordingStart: async (input) =>
       await startAndroidRecording({ host, transport, device, owner, input, signal }),
     screenRecordingReattach: async (input) =>
-      await reattachAndroidRecording({ host, transport, device, input }),
+      await reattachAndroidRecording({ host, transport, device, input, signal }),
     screenRecordingCleanup: async (input) =>
       await cleanupAndroidRecording({ transport, device, input }),
   } satisfies ScreenRecordingRuntimeOperations);
@@ -75,6 +75,8 @@ async function startAndroidRecording(params: {
     signal,
     prepareOutput: async () => await host.screenRecording.outputs.prepare(input.outputPath),
   });
+  // The initial transaction returns only after it saw the recorder running and committed it.
+  const recorderLiveAtMs = Date.now();
   const manifestPath = initial.manifestPath;
   let chunks: NativeChunk[] = [initial.chunk];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -306,6 +308,7 @@ async function startAndroidRecording(params: {
         manifestPath,
         ...recordingRequestFields(input),
         transportMode: transport.mode,
+        recorderLiveAtMs,
       }),
     }),
   });
