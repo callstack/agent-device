@@ -63,6 +63,8 @@ const LEASE_HANDLER_REASONS = {
   providerCredentialsChanged: { reason: 'provider-credentials-changed' },
   // The provider session belongs to another tenant.
   providerSessionNotOwned: { reason: 'PROVIDER_SESSION_NOT_OWNED' },
+  providerSessionRunRequired: { reason: 'PROVIDER_SESSION_RUN_REQUIRED' },
+  artifactLeaseNotOwned: { reason: 'ARTIFACT_LEASE_NOT_OWNED' },
   // Only the host administrator releases a `macos-app` lease.
   macOsAppHostOwned: { reason: 'MACOS_APP_LEASE_HOST_OWNED' },
   // Only the host administrator allocates a `macos-app` lease.
@@ -577,7 +579,9 @@ async function listCloudArtifactsForRequest(
         runId: leaseScope.runId,
       })
     ) {
-      throw new AppError('UNAUTHORIZED', 'Lease is not owned by the request scope');
+      throw new AppError('UNAUTHORIZED', 'Lease is not owned by the request scope', {
+        reason: LEASE_HANDLER_REASONS.artifactLeaseNotOwned.reason,
+      });
     }
   }
   const providerSession = resolveProviderSession(leaseRegistry, leaseScope, providerSessionId);
@@ -607,8 +611,8 @@ function resolveProviderSession(
 ): ReturnType<LeaseRegistry['resolveProviderSession']> {
   if (!providerSessionId) return undefined;
   if (!leaseScope.runId) {
-    throw new AppError('UNAUTHORIZED', 'Provider session requires the request run', {
-      reason: LEASE_HANDLER_REASONS.providerSessionNotOwned.reason,
+    throw new AppError('INVALID_ARGS', 'Provider session requires the request run', {
+      reason: LEASE_HANDLER_REASONS.providerSessionRunRequired.reason,
       hint: 'Pass --run-id for the run that owns this provider session.',
     });
   }

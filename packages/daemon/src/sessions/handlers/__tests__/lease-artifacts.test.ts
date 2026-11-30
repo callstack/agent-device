@@ -64,6 +64,22 @@ test('artifacts refuses foreign and unknown provider session ids before cloud di
   assert.deepEqual(world.providerCalls, []);
 });
 
+test('provider session lookup reports a missing run as invalid scope', async () => {
+  const world = createWorld();
+  await allocateLease(world, 'tenant-a', 'run-a');
+
+  await assert.rejects(
+    () => listArtifacts(world, { tenantId: 'tenant-a', providerSessionId: 'session-tenant-a' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'INVALID_ARGS');
+      assert.equal(error.details?.reason, 'PROVIDER_SESSION_RUN_REQUIRED');
+      return true;
+    },
+  );
+  assert.deepEqual(world.providerCalls, []);
+});
+
 test('artifacts admits an owned lease ID and refuses a foreign lease ID before cloud dispatch', async () => {
   const world = createWorld();
   const lease = await allocateLease(world, 'tenant-a', 'run-a');
@@ -124,6 +140,7 @@ test('artifacts admits a closed lease for its owner until retention expires', as
       (error: unknown) => {
         assert.ok(error instanceof AppError);
         assert.equal(error.code, 'UNAUTHORIZED');
+        assert.equal(error.details?.reason, 'ARTIFACT_LEASE_NOT_OWNED');
         return true;
       },
     );
