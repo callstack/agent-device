@@ -1,5 +1,55 @@
 import { AppError } from '@agent-device/kernel/errors';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
+export const REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Admit client-supplied replay sources before any engine reads or splits their text. */
+export function assertReplayScriptSourcesWithinLimit(
+  flags: Record<string, unknown> | undefined,
+): void {
+  if (!flags) return;
+  const sources = replaySourcesFromFlags(flags);
+  if (!sources) return;
+  const size = { text: 0, paths: 0 };
+  for (const source of sources) validateReplaySource(source, size);
+}
+
+function replaySourcesFromFlags(flags: Record<string, unknown>): unknown[] | undefined {
+  const single = flags.replayScriptSource;
+  const multiple = flags.replayScriptSources;
+  if (single === undefined && multiple === undefined) return undefined;
+  if (single !== undefined && multiple !== undefined) invalidReplaySources();
+  const sources = multiple === undefined ? [single] : multiple;
+  if (!Array.isArray(sources)) invalidReplaySources();
+  return sources;
+}
+
+function validateReplaySource(source: unknown, size: { text: number; paths: number }): void {
+  if (!isRecord(source) || typeof source.entry !== 'string' || !isRecord(source.files)) {
+    invalidReplaySources();
+  }
+  if (typeof source.files[source.entry] !== 'string') invalidReplaySources();
+  size.paths += Buffer.byteLength(source.entry, 'utf8');
+  for (const [filePath, text] of Object.entries(source.files)) {
+    if (typeof text !== 'string') invalidReplaySources();
+    size.paths += Buffer.byteLength(filePath, 'utf8');
+    size.text += Buffer.byteLength(text, 'utf8');
+    if (size.text > REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES) {
+      throw new AppError('INVALID_ARGS', 'Replay script sources exceed the request byte limit.', {
+        limitBytes: REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+        totalBytes: size.text,
+      });
+    }
+    if (size.paths > 64 * 1024) invalidReplaySources();
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function invalidReplaySources(): never {
+  throw new AppError('INVALID_ARGS', 'Replay script sources must contain an entry and text files.');
+}
 
 export const REPLAY_SCRIPT_SOURCE_REQUIRED_MESSAGE =
   'This replay request carries no script sources. Replay scripts are read by the client and sent with the request; upgrade the agent-device client that issued it to a version that sends script sources.';

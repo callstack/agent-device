@@ -37,6 +37,27 @@ test('artifacts refuses foreign and unknown provider session ids before cloud di
   assert.deepEqual(world.providerCalls, []);
 });
 
+test('artifacts admits an owned lease ID and refuses a foreign lease ID before cloud dispatch', async () => {
+  const world = createWorld();
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+
+  await assert.rejects(
+    () => listArtifacts(world, { tenantId: 'tenant-b', runId: 'run-b', leaseId: lease.leaseId }),
+    (error: unknown) => error instanceof AppError && error.code === 'UNAUTHORIZED',
+  );
+  assert.deepEqual(world.providerCalls, []);
+
+  const owned = await listArtifacts(world, {
+    tenantId: 'tenant-a',
+    runId: 'run-a',
+    leaseId: lease.leaseId,
+  });
+  assert.equal(owned.ok, true);
+  assert.deepEqual(world.providerCalls, [
+    { provider: CLOUD_PROVIDER, leaseId: lease.leaseId, providerSessionId: undefined },
+  ]);
+});
+
 test('artifacts lists an owned active and recently released provider session', async () => {
   const world = createWorld();
   const lease = await allocateLease(world, 'tenant-a', 'run-a');
@@ -289,7 +310,8 @@ async function listArtifacts(
   scope: {
     tenantId: string;
     runId: string;
-    providerSessionId: string;
+    providerSessionId?: string;
+    leaseId?: string;
     leaseProvider?: string;
   },
 ): Promise<DaemonResponse> {
@@ -300,9 +322,10 @@ async function listArtifacts(
       {
         tenantId: scope.tenantId,
         runId: scope.runId,
+        leaseId: scope.leaseId,
         leaseProvider: scope.leaseProvider ?? CLOUD_PROVIDER,
       },
-      { providerSessionId: scope.providerSessionId },
+      scope.providerSessionId ? { providerSessionId: scope.providerSessionId } : {},
     ),
     sessionName: 'artifact-test',
     sessionStore: world.sessionStore,

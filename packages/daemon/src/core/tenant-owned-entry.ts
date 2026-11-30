@@ -35,7 +35,7 @@ export function requireTenantOwnedEntry<T extends TenantOwnedEntry>(
   if (!entry) {
     throw expiredTenantOwnedEntryError(kind, id);
   }
-  if (entry.tenantId && entry.tenantId !== tenantId) {
+  if (entry.tenantId !== tenantId) {
     throw new AppError(
       'UNAUTHORIZED',
       `${kind.label} ${kind.plural ? 'belong' : 'belongs'} to a different tenant`,

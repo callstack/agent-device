@@ -11,8 +11,12 @@ import { AsyncResource } from 'node:async_hooks';
 import http from 'node:http';
 import { TLSSocket } from 'node:tls';
 import { randomUUID } from 'node:crypto';
-import type { DiagnosticsRecordRef, NormalizedError } from '@agent-device/kernel/errors';
-import { normalizeError } from '@agent-device/kernel/errors';
+import type {
+  DiagnosticsRecordRef,
+  NormalizedError,
+  ReasonTable,
+} from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { LEASE_BACKENDS } from '@agent-device/kernel/contracts';
 import { isRecord } from '@agent-device/kernel/record';
 import type { DaemonInvokeFn, DaemonRequest } from '../../core/daemon-request.ts';
@@ -92,6 +96,13 @@ import {
 } from './http-checked-rpc.ts';
 
 const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
+const MAX_IN_FLIGHT_RPC_BODIES = 32;
+const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
+const RPC_INGRESS_REASONS = {
+  // Too many RPC bodies or aggregate bytes are in flight before request authentication.
+  capacityExceeded: { reason: 'RPC_BODY_CAPACITY_EXCEEDED' },
+} as const satisfies ReasonTable<'RPC ingress'>;
+type RpcBodyBudget = { active: number; bytes: number };
 /** What this daemon serves over HTTP beyond the base RPC contract, as `/health` advertises it. */
 const DAEMON_HTTP_CAPABILITIES = [
   'script-artifacts',
@@ -145,6 +156,7 @@ export async function createDaemonHttpServer(options: {
     resolveRequestDiagnosticsPath,
     onUnownedRequestFailure,
   } = options;
+  const rpcBodyBudget: RpcBodyBudget = { active: 0, bytes: 0 };
   const onRequest = AsyncResource.bind((req: http.IncomingMessage, res: http.ServerResponse) => {
     const ingressUrl = nodeHttpRequestUrl(req.url, req.rawHeaders, req.socket instanceof TLSSocket);
     if (!ingressUrl) {
@@ -247,7 +259,7 @@ export async function createDaemonHttpServer(options: {
       return;
     }
 
-    readRpcRequestBody(req, res, (body) => {
+    readRpcRequestBody(req, res, rpcBodyBudget, (body, release) => {
       // The flow owns this request's lifetime, so this call site must neither hold lifetime state
       // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
       // answer is load-bearing: the daemon exits on an `unhandledRejection`, so a rejection dropped
@@ -261,9 +273,11 @@ export async function createDaemonHttpServer(options: {
         instanceId,
         handleRequest,
         checked,
-      }).catch((error: unknown) => {
-        sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
-      });
+      })
+        .catch((error: unknown) => {
+          sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
+        })
+        .finally(release);
     });
   });
   // Socket ingress ceilings from one owner (ingress-budget.ts). They bound socket ingress
@@ -291,29 +305,63 @@ export async function createDaemonHttpServer(options: {
 function readRpcRequestBody(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  onBody: (body: string) => void,
+  budget: RpcBodyBudget,
+  onBody: (body: string, release: () => void) => void,
 ): void {
+  if (budget.active >= MAX_IN_FLIGHT_RPC_BODIES) {
+    const failure = normalizeError(
+      new AppError('COMMAND_FAILED', 'RPC ingress capacity exceeded', {
+        reason: RPC_INGRESS_REASONS.capacityExceeded.reason,
+        retriable: true,
+      }),
+    );
+    sendRpcRefusal(res, rpcRefusal(null, -32000, failure.message, 503, failure));
+    req.resume();
+    return;
+  }
+  budget.active += 1;
   let body = '';
   let bodyBytes = 0;
+  let released = false;
+  let bodyComplete = false;
+  const onAborted = () => {
+    if (!bodyComplete) release();
+  };
+  const release = () => {
+    if (released) return;
+    released = true;
+    req.off('aborted', onAborted);
+    budget.active -= 1;
+    budget.bytes -= bodyBytes;
+  };
   req.setEncoding('utf8');
   req.on('data', (chunk: string) => {
-    body += chunk;
-    bodyBytes += Buffer.byteLength(chunk, 'utf8');
-    if (bodyBytes > MAX_HTTP_RPC_BODY_BYTES) {
+    const bytes = Buffer.byteLength(chunk, 'utf8');
+    if (
+      bodyBytes + bytes > MAX_HTTP_RPC_BODY_BYTES ||
+      budget.bytes + bytes > MAX_IN_FLIGHT_RPC_BODY_BYTES
+    ) {
       req.destroy(new Error('request too large'));
+      return;
     }
+    bodyBytes += bytes;
+    budget.bytes += bytes;
+    body += chunk;
   });
 
   req.on('error', () => {
+    if (!bodyComplete) release();
     if (!res.headersSent) {
       sendRpcRefusal(res, rpcParseErrorRefusal());
     }
   });
+  req.once('aborted', onAborted);
 
   req.on(
     'end',
     AsyncResource.bind(() => {
-      onBody(body);
+      bodyComplete = true;
+      onBody(body, release);
     }),
   );
 }
@@ -496,6 +544,7 @@ function sendRpcRefusal(res: http.ServerResponse, refusal: RpcRefusal): void {
  * before `admit`, so a call that was never admitted still cleans up from one place.
  */
 type RpcRequestLifetime = {
+  signal: AbortSignal;
   /**
    * Stamps the daemon's request tracking id into `meta` and registers the request's AbortSignal
    * under it. An id already in flight throws `duplicate_request_id` from here, so the caller
@@ -529,7 +578,7 @@ function beginRpcRequestLifetime(params: {
   let abortRegistration: ReturnType<typeof registerRequestAbort>;
   let handlerCompleted = false;
   let canceledInFlight = false;
-  let disconnectSignal: AbortSignal | undefined;
+  const disconnectSignal = responseDisconnectSignal(req, res);
   let onClientGone: (() => void) | undefined;
 
   const markCanceledIfResponseIncomplete = () => {
@@ -546,6 +595,7 @@ function beginRpcRequestLifetime(params: {
   };
 
   return {
+    signal: disconnectSignal,
     admit(daemonRequest) {
       requestId = resolveRequestTrackingId(daemonRequest.meta?.requestId, rpcId);
       abortRegistration = registerRequestAbort(requestId, undefined, {
@@ -559,7 +609,6 @@ function beginRpcRequestLifetime(params: {
     },
     watchForClientDisconnect() {
       onClientGone = AsyncResource.bind(markCanceledIfResponseIncomplete);
-      disconnectSignal = responseDisconnectSignal(req, res);
       disconnectSignal.addEventListener('abort', onClientGone, { once: true });
       if (disconnectSignal.aborted) {
         markCanceledIfResponseIncomplete();
@@ -569,7 +618,7 @@ function beginRpcRequestLifetime(params: {
       handlerCompleted = true;
     },
     release() {
-      if (onClientGone) disconnectSignal?.removeEventListener('abort', onClientGone);
+      if (onClientGone) disconnectSignal.removeEventListener('abort', onClientGone);
       clearRequestAbortRegistration(abortRegistration);
     },
   };
@@ -638,6 +687,7 @@ async function admitRpcRequest(params: {
     headers: req.headers,
     rpcRequest,
     daemonRequest,
+    signal: lifetime.signal,
   });
   if (!authResult.ok) {
     return {

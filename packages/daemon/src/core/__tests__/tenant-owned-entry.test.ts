@@ -28,7 +28,6 @@ test('requireTenantOwnedEntry returns entries readable by the tenant', () => {
     ['owned', { tenantId: 'tenant-a' }],
   ]);
   assert.equal(requireTenantOwnedEntry(map, 'shared', undefined, RESOURCE), map.get('shared'));
-  assert.equal(requireTenantOwnedEntry(map, 'shared', 'tenant-b', RESOURCE), map.get('shared'));
   assert.equal(requireTenantOwnedEntry(map, 'owned', 'tenant-a', RESOURCE), map.get('owned'));
 });
 
@@ -43,12 +42,19 @@ test('missing entries surface as expired resources with a recovery hint', () => 
 });
 
 test('tenant mismatch stays UNAUTHORIZED and honors plural labels', () => {
-  const map = new Map([['owned', { tenantId: 'tenant-a' }]]);
+  const map = new Map([
+    ['owned', { tenantId: 'tenant-a' }],
+    ['shared', {}],
+  ]);
   const singular = captureAppError(() =>
     requireTenantOwnedEntry(map, 'owned', 'tenant-b', RESOURCE),
   );
   assert.equal(singular.code, 'UNAUTHORIZED');
   assert.equal(singular.message, 'Artifact belongs to a different tenant');
+  assert.equal(
+    captureAppError(() => requireTenantOwnedEntry(map, 'shared', 'tenant-b', RESOURCE)).code,
+    'UNAUTHORIZED',
+  );
 
   const plural = captureAppError(() =>
     requireTenantOwnedEntry(map, 'owned', undefined, {

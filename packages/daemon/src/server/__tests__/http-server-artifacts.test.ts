@@ -69,13 +69,13 @@ test('downloadable artifact inventory is filtered by tenant', async () => {
       (await listDownloadableArtifacts('tenant-a', process.env)).map(
         (artifact) => artifact.filename,
       ),
-      ['public.txt', 'tenant-a.txt'],
+      ['tenant-a.txt'],
     );
     assert.deepEqual(
       (await listDownloadableArtifacts('tenant-b', process.env)).map(
         (artifact) => artifact.filename,
       ),
-      ['public.txt', 'tenant-b.txt'],
+      ['tenant-b.txt'],
     );
   } finally {
     for (const artifactId of artifactIds) {
