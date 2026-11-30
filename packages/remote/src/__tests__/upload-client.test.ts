@@ -11,7 +11,10 @@ const uploadArtifact = (options: Omit<Parameters<typeof uploadArtifactOnHost>[0]
 import type { UploadProgressEvent } from '../upload-progress.ts';
 import { runCmdSync, withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { closeLoopbackServer, listenOnLoopback, mkdtempForTestSync } from '@agent-device/test-kit';
-import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
+import {
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_RUN_HEADER,
+} from '@agent-device/contracts/daemon-http';
 
 const TEST_TOKEN = 'agent-device-upload-test-token';
 const tempDirs: string[] = [];
@@ -909,7 +912,10 @@ test.each([
   async ({ flow, host, routes, unleased }) => {
     let leases = new Map<string, unknown>();
     const server = await startServer(async (req, res) => {
-      leases.set(`${req.method} ${req.url}`, req.headers[DAEMON_HTTP_LEASE_HEADER]);
+      leases.set(`${req.method} ${req.url}`, [
+        req.headers[DAEMON_HTTP_LEASE_HEADER],
+        req.headers[DAEMON_HTTP_RUN_HEADER],
+      ]);
       await readRequestBody(req);
       if (req.url !== '/upload/preflight') return sendJson(res, { ok: true, uploadId: 'done' });
       if (flow === 'legacy') return sendJson(res, { ok: true, cacheHit: false });
@@ -925,8 +931,15 @@ test.each([
           baseUrl: server.baseUrl,
           token: TEST_TOKEN,
           leaseId,
+          runId: leaseId ? 'run-a' : undefined,
         });
-        const expected = routes.map((route) => [route, route === unleased ? undefined : leaseId]);
+        const expected = routes.map((route) => [
+          route,
+          [
+            route === unleased ? undefined : leaseId,
+            route === unleased ? undefined : leaseId ? 'run-a' : undefined,
+          ],
+        ]);
         assert.deepEqual([...leases], expected);
       }
     } finally {

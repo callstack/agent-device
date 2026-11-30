@@ -7,11 +7,38 @@ import type { DeviceLease } from '@agent-device/contracts/device';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { clearRequestCanceled, markRequestCanceled } from '@agent-device/host-kit/request';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
+import { makeAndroidSession } from '../../../__tests__/support/session-factories.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { handleLeaseCommands } from '../lease.ts';
 import { LeaseRegistry } from '../../../resources/lease-registry.ts';
 
 const CLOUD_PROVIDER = 'fake-cloud';
+
+test('session name alone gives a typed error for leased artifact inventory', async () => {
+  const world = createWorld();
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+  world.sessionStore.publish(
+    'artifact-test',
+    makeAndroidSession('artifact-test', {
+      lease: {
+        leaseId: lease.leaseId,
+        tenantId: lease.tenantId,
+        runId: lease.runId,
+        leaseBackend: lease.backend,
+        leaseProvider: lease.leaseProvider,
+      },
+    }),
+  );
+
+  await assert.rejects(
+    () => listArtifacts(world, { tenantId: 'tenant-a', runId: 'run-a' }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message.includes('--lease-id'),
+  );
+  assert.deepEqual(world.providerCalls, []);
+});
 
 test('artifacts refuses foreign and unknown provider session ids before cloud dispatch', async () => {
   const world = createWorld();

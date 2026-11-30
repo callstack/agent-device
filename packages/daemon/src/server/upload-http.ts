@@ -13,7 +13,10 @@ import { receiveUpload } from './upload.ts';
 import { sendRestJsonError } from './http-errors.ts';
 import { beginUploadTransferIngress, type UploadTransferIngress } from './upload-ingress.ts';
 import { readNodeHttpRequestBody } from '@agent-device/host-kit/transport';
-import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
+import {
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_RUN_HEADER,
+} from '@agent-device/contracts/daemon-http';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
 
 const DIRECT_UPLOAD_PATH_PREFIX = '/upload/direct/';
@@ -142,14 +145,22 @@ function admitUploadLease(
 ): string | undefined {
   const header = req.headers[DAEMON_HTTP_LEASE_HEADER];
   if (header === undefined) return undefined;
-  if (typeof header !== 'string' || !header.trim() || !tenantId || !leaseRegistry) {
+  const runId = req.headers[DAEMON_HTTP_RUN_HEADER];
+  if (
+    typeof header !== 'string' ||
+    !header.trim() ||
+    typeof runId !== 'string' ||
+    !runId.trim() ||
+    !tenantId ||
+    !leaseRegistry
+  ) {
     throw new AppError(
       'UNAUTHORIZED',
-      'Upload lease requires an admitted tenant and lease registry',
+      'Upload lease requires an admitted tenant, run and lease registry',
     );
   }
   const leaseId = header.trim();
-  leaseRegistry.assertLeaseReadAdmission({ leaseId, tenantId });
+  leaseRegistry.assertLeaseReadAdmission({ leaseId, tenantId, runId: runId.trim() });
   return leaseId;
 }
 

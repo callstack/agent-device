@@ -4,6 +4,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   buildDaemonHttpAuthHeaders,
   buildDaemonHttpLeaseHeaders,
+  buildDaemonHttpRunHeaders,
 } from '@agent-device/contracts/daemon-http';
 import { prepareUploadArtifact, type PreparedUploadArtifact } from './upload-client-artifact.ts';
 import {
@@ -31,6 +32,7 @@ type UploadArtifactOptions = {
   env: Readonly<EnvMap>;
   /** The lease this upload is for; every request to the daemon names it in a header. */
   leaseId?: string;
+  runId?: string;
   onProgress?: UploadProgressSink;
   /**
    * Ends the upload when the thing it is uploading for stops being worth finishing — today, a beat
@@ -90,6 +92,7 @@ async function uploadArtifactWithinBudget(
       normalizedBase,
       token: options.token,
       leaseId: options.leaseId,
+      runId: options.runId,
       artifact: prepared,
       uploadAttemptId,
       env: options.env,
@@ -104,6 +107,7 @@ async function uploadArtifactWithinBudget(
         normalizedBase,
         token: options.token,
         leaseId: options.leaseId,
+        runId: options.runId,
         artifact: prepared,
         preflight,
         uploadAttemptId,
@@ -122,6 +126,7 @@ async function uploadArtifactWithinBudget(
         normalizedBase,
         token: options.token,
         leaseId: options.leaseId,
+        runId: options.runId,
         artifact: prepared,
         onProgress: options.onProgress,
         signal: options.signal,
@@ -132,6 +137,7 @@ async function uploadArtifactWithinBudget(
       normalizedBase,
       token: options.token,
       leaseId: options.leaseId,
+      runId: options.runId,
       artifact: prepared,
       onProgress: options.onProgress,
       signal: options.signal,
@@ -145,6 +151,7 @@ async function tryDirectUploadWithResume(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
   artifact: PreparedUploadArtifact;
   preflight: Extract<UploadPreflightResult, { kind: 'direct-upload' }>;
   uploadAttemptId: string;
@@ -160,6 +167,7 @@ async function tryDirectUploadWithResume(options: {
       normalizedBase: options.normalizedBase,
       token: options.token,
       leaseId: options.leaseId,
+      runId: options.runId,
       uploadId: preflight.uploadId,
       signal: options.signal,
     });
@@ -190,6 +198,7 @@ async function retryDirectUpload(
     normalizedBase: string;
     token: string;
     leaseId?: string;
+    runId?: string;
     artifact: PreparedUploadArtifact;
     uploadAttemptId: string;
     env: HostEnvironment['env'];
@@ -204,6 +213,7 @@ async function retryDirectUpload(
     normalizedBase: options.normalizedBase,
     token: options.token,
     leaseId: options.leaseId,
+    runId: options.runId,
     artifact: options.artifact,
     uploadAttemptId: options.uploadAttemptId,
     env: options.env,
@@ -233,6 +243,7 @@ async function uploadLegacyArtifact(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
   artifact: PreparedUploadArtifact;
   onProgress?: UploadProgressSink;
   signal: AbortSignal;
@@ -248,7 +259,12 @@ async function uploadLegacyArtifact(options: {
     'x-artifact-hash-algorithm': ARTIFACT_HASH_ALGORITHM,
     'transfer-encoding': 'chunked',
   };
-  Object.assign(headers, buildDaemonHttpAuthHeaders(token), buildDaemonHttpLeaseHeaders(leaseId));
+  Object.assign(
+    headers,
+    buildDaemonHttpAuthHeaders(token),
+    buildDaemonHttpLeaseHeaders(leaseId),
+    buildDaemonHttpRunHeaders(options.runId),
+  );
 
   const response = await streamFileToHttpRequest({
     url: uploadUrl,
@@ -281,6 +297,7 @@ async function requestUploadPreflight(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
   artifact: PreparedUploadArtifact;
   uploadAttemptId: string;
   env: HostEnvironment['env'];
@@ -294,6 +311,7 @@ async function requestUploadPreflight(options: {
     headers,
     buildDaemonHttpAuthHeaders(options.token),
     buildDaemonHttpLeaseHeaders(options.leaseId),
+    buildDaemonHttpRunHeaders(options.runId),
   );
 
   const result = await requestUploadControl(
@@ -402,6 +420,7 @@ async function uploadDirectArtifact(
   options: {
     normalizedBase: string;
     leaseId?: string;
+    runId?: string;
     artifact: PreparedUploadArtifact;
     onProgress?: UploadProgressSink;
     signal: AbortSignal;
@@ -417,7 +436,11 @@ async function uploadDirectArtifact(
     // too; a ticket elsewhere (a signed storage URL) gets only the headers the daemon handed out.
     headers:
       url.origin === new URL(options.normalizedBase).origin
-        ? { ...ticket.headers, ...buildDaemonHttpLeaseHeaders(options.leaseId) }
+        ? {
+            ...ticket.headers,
+            ...buildDaemonHttpLeaseHeaders(options.leaseId),
+            ...buildDaemonHttpRunHeaders(options.runId),
+          }
         : ticket.headers,
     payloadPath: artifact.payloadPath,
     errorMessage: 'Failed to upload artifact with direct upload ticket',
@@ -442,6 +465,7 @@ async function finalizeDirectUpload(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
   uploadId: string;
   signal?: AbortSignal;
 }): Promise<string> {
@@ -453,6 +477,7 @@ async function finalizeDirectUpload(options: {
     headers,
     buildDaemonHttpAuthHeaders(options.token),
     buildDaemonHttpLeaseHeaders(options.leaseId),
+    buildDaemonHttpRunHeaders(options.runId),
   );
 
   const result = await requestUploadControl(
