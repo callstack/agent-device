@@ -18,6 +18,7 @@ export function matchesMaestroRegex(value: string, pattern: string): boolean {
   const matcher = matcherForPattern(pattern);
   if ('literal' in matcher) return normalizeText(value) === normalizeText(matcher.literal);
   if (value.length > MAX_VALUE_LENGTH) return false;
+  if (normalizeText(value) === normalizeText(pattern)) return true;
   return matcher.regex.test(value);
 }
 
