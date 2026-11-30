@@ -456,11 +456,6 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 
 These reasons can come from more than one command.
 
-### RPC ingress
-
-| Reason | Meaning |
-| --- | --- |
-
 ### Swift helper cache
 
 | Reason | Meaning |
