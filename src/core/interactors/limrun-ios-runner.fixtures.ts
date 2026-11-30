@@ -57,6 +57,7 @@ export async function fixture(
     appleOs?: 'ios' | 'watchos';
     launchStatus?: number;
     holdLaunchErrorBody?: boolean;
+    onLaunchErrorHeaders?: () => void;
     syncStatus?: number;
     holdSync?: boolean;
     holdReadiness?: boolean;
@@ -189,6 +190,7 @@ export async function fixture(
     if (options.launchStatus) {
       response.writeHead(options.launchStatus);
       response.flushHeaders();
+      options.onLaunchErrorHeaders?.();
       if (!options.holdLaunchErrorBody) response.end('test run unavailable');
       return;
     }

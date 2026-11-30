@@ -136,26 +136,21 @@ test('an admitted XCTest stream survives its launch deadline', async () => {
 
 test('a stalled rejection body respects the launch deadline and does not claim the occupied slot', async () => {
   const timeout = new AbortController();
-  let markReadStarted!: () => void;
-  const readStarted = new Promise<void>((resolve) => {
-    markReadStarted = resolve;
+  let markHeadersSent!: () => void;
+  const headersSent = new Promise<void>((resolve) => {
+    markHeadersSent = resolve;
   });
-  let launchRequested = () => false;
-  const read = ReadableStreamDefaultReader.prototype.read;
-  const responseBody = vi
-    .spyOn(ReadableStreamDefaultReader.prototype, 'read')
-    .mockImplementation(function (this: ReadableStreamDefaultReader<unknown>) {
-      if (launchRequested()) markReadStarted();
-      return read.call(this);
-    });
   const realTimeout = AbortSignal.timeout.bind(AbortSignal);
   const timer = vi
     .spyOn(AbortSignal, 'timeout')
     .mockImplementation((ms) => (ms === 90_000 ? timeout.signal : realTimeout(ms)));
   try {
-    const options = { launchStatus: 409, holdLaunchErrorBody: true };
+    const options = {
+      launchStatus: 409,
+      holdLaunchErrorBody: true,
+      onLaunchErrorHeaders: markHeadersSent,
+    };
     const f = await fixture(options);
-    launchRequested = () => f.requests.some((request) => request.endsWith('/xctest/run'));
     const prepare = () =>
       f.runner.applicationTools.prewarmRunnerSession(
         f.device,
@@ -165,7 +160,7 @@ test('a stalled rejection body respects the launch deadline and does not claim t
         { healthCheck: false },
       );
     const failed = expect(prepare()).rejects.toMatchObject({ details: { status: 409 } });
-    await readStarted;
+    await headersSent;
     timeout.abort(new DOMException('Admission expired', 'TimeoutError'));
     await failed;
     timer.mockRestore();
@@ -174,7 +169,6 @@ test('a stalled rejection body respects the launch deadline and does not claim t
     expect(f.requests.filter((p) => p.endsWith('/xctest/run'))).toHaveLength(2);
   } finally {
     timer.mockRestore();
-    responseBody.mockRestore();
   }
 });
 

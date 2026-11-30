@@ -40,6 +40,7 @@ test('streams the served file to disk with the bearer token the caller supplied'
 
   await downloadLimrunFile({
     url,
+    expectedOrigin: new URL(url).origin,
     headers: { Authorization: 'Bearer instance-token' },
     destinationPath,
     timeoutMs: 5_000,
