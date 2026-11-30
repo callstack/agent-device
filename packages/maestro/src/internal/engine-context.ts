@@ -140,8 +140,7 @@ function resolveValue(
 }
 
 function assertNoUnsupportedInterpolation(value: string): void {
-  const interpolation = /\$\{[^{}]*\}/g;
-  for (const match of value.matchAll(interpolation)) {
+  for (const match of value.matchAll(/\$\{[^{}]*\}/g)) {
     if (isMaestroPlatformExpression(match[0])) continue;
     throw new AppError(
       'INVALID_ARGS',
