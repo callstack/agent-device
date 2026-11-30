@@ -166,19 +166,19 @@ export async function holdAndroidSnapshotHelperSessionForOperation<T>(
   }
 }
 
-/**
- * Whether a capture stops the session when it finishes. An operation hold releases for its whole
- * operation. A transient read keeps a session it found running and releases one it had to start.
- * Otherwise only a command-scoped capture releases.
- */
-export async function releasesAndroidSnapshotHelperSessionAfterCapture(
+/** A capture can start a helper without taking over an existing generation. */
+export async function resolveAndroidSnapshotHelperCaptureOwnership(
   deviceKey: string,
   capture: { transient: boolean; helperSessionScope?: AndroidHelperSessionScope },
-): Promise<boolean> {
-  if (operationHolds().has(deviceKey)) return false;
-  if (capture.transient)
-    return (await getLiveAndroidSnapshotHelperSession(deviceKey)) === undefined;
-  return capture.helperSessionScope !== 'daemon-session';
+): Promise<{ ownsHelperSession: boolean; releaseHelperSession: boolean }> {
+  const daemonOwnsHelper = capture.helperSessionScope === 'daemon-session' && !capture.transient;
+  if (daemonOwnsHelper) return { ownsHelperSession: true, releaseHelperSession: false };
+
+  const ownsHelperSession = (await getLiveAndroidSnapshotHelperSession(deviceKey)) === undefined;
+  return {
+    ownsHelperSession,
+    releaseHelperSession: ownsHelperSession && !operationHolds().has(deviceKey),
+  };
 }
 
 /**
