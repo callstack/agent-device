@@ -13,6 +13,11 @@ import type { DurableCaptureSessionBinding } from '../durable-capture/index.ts';
 import { createDurableCaptureResource } from './durable-capture-resource.ts';
 import type { DurableCaptureFinishIntent } from './durable-capture-resource.ts';
 import type { PerfCaptureAdmissionLedger } from './perf-capture-admission-ledger.ts';
+import type { AppError } from '@agent-device/kernel/errors';
+import {
+  decodeEncodedDescriptor,
+  createOpenResourceEnvelope,
+} from '../durable-resource-envelope.ts';
 import { perfCaptureResourceStore } from './perf-capture-resource-store.ts';
 
 export const perfCaptureDurableResource = createDurableCaptureResource<
@@ -49,6 +54,42 @@ export function adoptStartedPerfCapture(params: {
   throwIfCanceled(): void;
 }): Promise<void> {
   return perfCaptureDurableResource.adoptStarted(params);
+}
+
+export function retainFailedPerfCaptureStart(
+  params: Pick<
+    Parameters<typeof adoptStartedPerfCapture>[0],
+    'admissionLedger' | 'binding' | 'device' | 'owner' | 'fence'
+  > & { resourcePath: string; failure: AppError },
+): void {
+  const { binding, device, owner, fence, failure, resourcePath, admissionLedger } = params;
+  const descriptor = decodeEncodedDescriptor(failure.details?.descriptor);
+  if (binding.canPersist() && descriptor) {
+    try {
+      const prior = perfCaptureResourceStore.read(resourcePath);
+      if (
+        prior.status === 'missing' ||
+        (prior.status === 'decoded' &&
+          prior.envelope.lifecycle === 'completed' &&
+          prior.envelope.fence.generation < fence.generation)
+      ) {
+        const envelope = createOpenResourceEnvelope('perf-capture', {
+          device,
+          owner,
+          input: { sessionId: binding.address, fence },
+          descriptor,
+        });
+        perfCaptureResourceStore.write(resourcePath, {
+          ...envelope,
+          metadata: { phase: 'cleanup-pending', cleanupStatus: 'cleanup-pending' },
+        });
+        return;
+      }
+    } catch {
+      // A failed publication still requires the process-local admission block.
+    }
+  }
+  admissionLedger.blockUndurableCleanup(device, failure.message);
 }
 
 export function finishLivePerfCapture(params: {

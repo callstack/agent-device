@@ -161,10 +161,7 @@ async function startAppLogProcess(
   const drained = background.wait.finally(waitForWrites);
   // A launch can exit while its PID identity is still being read.
   void drained.catch(() => {});
-  const marker = await publishProcessMarkerOrRollback(root, request.markerPath, {
-    child,
-    wait: drained,
-  });
+  const marker = await publishProcessMarkerOrRollback(root, request.markerPath, background);
   const wait = drained.finally(() => {
     if (request.markerPath && marker) clearPublishedMarker(root, request.markerPath, marker);
   });

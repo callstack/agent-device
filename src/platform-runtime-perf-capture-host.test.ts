@@ -382,6 +382,28 @@ test('releases xctrace when the ownership probe rejects before handoff', async (
   expect(appleXctrace.cleanupAppleXctracePerfCapture).toHaveBeenCalledWith(capture);
 });
 
+test('retains the handoff failure and reports unconfirmed xctrace rollback', async () => {
+  const capture = appleCapture({ mode: 'trace', template: 'Animation Hitches' });
+  appleXctrace.startAppleXctracePerfCapture.mockResolvedValue(capture);
+  const primary = new Error('marker unavailable');
+  processHost.resolveManagedProcessIdentity.mockRejectedValueOnce(primary);
+  appleXctrace.cleanupAppleXctracePerfCapture.mockRejectedValueOnce(new Error('stop unavailable'));
+  await expect(
+    startApplePerfCapture(
+      appleDevice,
+      localRuntimeOwner('apple'),
+      captureInput({ kind: 'xctrace', mode: 'trace' }),
+    ),
+  ).rejects.toMatchObject({
+    message: primary.message,
+    cause: primary,
+    details: {
+      reason: 'cleanup-unconfirmed',
+      cleanup: { status: 'cleanup-pending', message: 'stop unavailable' },
+    },
+  });
+});
+
 test('maps each managed-process outcome through Apple descriptor cleanup', async () => {
   const envelope = appleEnvelope();
   const cases: Array<

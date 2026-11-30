@@ -16,6 +16,8 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
+import { perfCaptureDurableResource } from '@agent-device/capture-kit/perf-capture-session-resource';
 import { deviceIdentity } from '@agent-device/kernel/device';
 import { makeAndroidSession } from '../../../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../../../__tests__/support/store-factory.ts';
@@ -263,6 +265,45 @@ test('perf native capture is adopted durably and stop uses the live handle witho
     sessionStore.get('android')?.actions.map(({ command }) => command),
     ['perf', 'perf'],
   );
+});
+
+test('failed native handoff persists unconfirmed cleanup with the current session fence', async () => {
+  const sessionStore = makeStore();
+  const descriptor = { version: 0, body: { pid: 100, outPath: '/tmp/app.trace' } };
+  const runtime = createPerfRuntime({
+    perfNativeCaptureStart: async () => {
+      throw new AppError('COMMAND_FAILED', 'marker unavailable', {
+        reason: 'cleanup-unconfirmed',
+        descriptor,
+      });
+    },
+  });
+  const response = await handleSessionObservabilityCommands({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    sessionName: 'android',
+    sessionStore,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+    perfCaptureAdmissionLedger: createPerfCaptureAdmissionLedger(),
+    throwIfCanceled: () => {},
+    req: {
+      token: 't',
+      session: 'android',
+      command: 'perf',
+      positionals: ['trace', 'start', 'xctrace'],
+    },
+  });
+  assert.equal(response?.ok, false);
+  if (response && !response.ok) assert.equal(response.error.message, 'marker unavailable');
+  const store = perfCaptureDurableResource.store;
+  const record = store.read(store.resolvePath(sessionStore.resolveSessionDir('android')));
+  assert.equal(record.status, 'decoded');
+  if (record.status === 'decoded') {
+    assert.deepEqual(record.envelope.descriptor, descriptor);
+    assert.equal(record.envelope.metadata?.phase, 'cleanup-pending');
+    assert.equal(record.envelope.lifecycle, 'open');
+  }
 });
 
 test.each(['shutdown', 'retire'] as const)(

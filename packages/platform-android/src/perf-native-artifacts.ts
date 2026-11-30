@@ -159,32 +159,37 @@ function buildStopProfilerCommand(session: AndroidNativePerfSession): string {
 tool=${shellQuote(session.kind)}
 out=${shellQuote(session.remotePath)}
 owns_output() {
-  IFS= read -r -d '' exe || return 1
+  IFS= read -r exe || return 1
   [ "\${exe##*/}" = "$tool" ] || return 1
   prev=''
-  while IFS= read -r -d '' arg; do
+  while IFS= read -r arg; do
     if [ "$prev" = '-o' ] && [ "$arg" = "$out" ]; then return 0; fi
     prev=$arg
   done
   return 1
 }
+exited() {
+  [ -d "/proc/$pid" ] || return 0
+  stat=$(cat "/proc/$pid/stat" 2>/dev/null) || { [ ! -d "/proc/$pid" ]; return; }
+  case "\${stat##*) }" in "Z "*) return 0 ;; *) return 1 ;; esac
+}
 require_owner() {
-  [ -d "/proc/$pid" ] || exit 0
-  owns_output < "/proc/$pid/cmdline" || { [ ! -d "/proc/$pid" ] && exit 0; exit 1; }
+  exited && exit 0
+  tr '\\n\\000' '\\001\\n' < "/proc/$pid/cmdline" | owns_output || { exited && exit 0; exit 1; }
 }
 wait_for_exit() {
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    [ -d "/proc/$pid" ] || exit 0
+    exited && exit 0
     sleep 0.2
   done
 }
 require_owner
-kill -INT "$pid" 2>/dev/null || { [ ! -d "/proc/$pid" ] && exit 0; exit 1; }
+kill -INT "$pid" 2>/dev/null || { exited && exit 0; exit 1; }
 wait_for_exit
 require_owner
-kill -TERM "$pid" 2>/dev/null || { [ ! -d "/proc/$pid" ] && exit 0; exit 1; }
+kill -TERM "$pid" 2>/dev/null || { exited && exit 0; exit 1; }
 wait_for_exit
-exit 1`;
+exited`;
 }
 
 async function pullAndroidNativeArtifact(

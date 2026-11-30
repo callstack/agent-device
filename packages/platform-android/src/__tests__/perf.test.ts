@@ -533,16 +533,16 @@ test('writeAndroidSimpleperfReport writes full artifact rows and returns bounded
     startedAt: Date.now() - 2000,
     state: 'stopped',
   };
-  await fsPromises.writeFile(session.outPath, 'collected profile');
   const staged = new Map<string, string>();
+  const cleanupAttempts: string[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
     if (args[0] === 'push') {
       staged.set(args[2]!, await fsPromises.readFile(args[1]!, 'utf8'));
       return { exitCode: 0, stdout: '', stderr: '' };
     }
     if (args[0] === 'shell' && args[1] === 'rm') {
-      staged.delete(args[3]!);
-      return { exitCode: 0, stdout: '', stderr: '' };
+      cleanupAttempts.push(args[3]!);
+      throw new Error('staging cleanup unavailable');
     }
     if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
       return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
@@ -559,12 +559,18 @@ test('writeAndroidSimpleperfReport writes full artifact rows and returns bounded
     throw new Error(`Unexpected adb call: ${args.join(' ')}`);
   };
 
+  await assert.rejects(writeAndroidSimpleperfReport(ANDROID_EMULATOR, session, outPath, { adb }), {
+    code: 'COMMAND_FAILED',
+    message: 'Stopped Simpleperf artifact is missing or changed',
+  });
+  await fsPromises.writeFile(session.outPath, 'collected profile');
   const result = await writeAndroidSimpleperfReport(ANDROID_EMULATOR, session, outPath, { adb });
   const report = JSON.parse(await fsPromises.readFile(outPath, 'utf8')) as {
     entries: Array<{ percentage: number; symbol: string }>;
   };
 
-  assert.equal(staged.size, 0);
+  assert.equal(staged.size, 1);
+  assert.deepEqual(cleanupAttempts, [...staged.keys()]);
   assert.equal(result.outPath, outPath);
   assert.equal(result.entryCount, 1);
   assert.deepEqual(result.summary.topFunctions, [

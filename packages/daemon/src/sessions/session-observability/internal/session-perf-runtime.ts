@@ -7,6 +7,7 @@ import {
   adoptStartedPerfCapture,
   finishLivePerfCapture,
   perfCaptureDurableResource,
+  retainFailedPerfCaptureStart,
 } from '@agent-device/capture-kit/perf-capture-session-resource';
 import {
   parsePerfRuntimeRequest,
@@ -26,7 +27,7 @@ import {
   PERF_AGGREGATE_REMOVED_ERROR_MESSAGE,
 } from '@agent-device/contracts/observability';
 import { publicPlatformString } from '@agent-device/kernel/device';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS, normalizeError } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import type {
   BindDeviceRuntime,
@@ -232,8 +233,9 @@ async function startPerfCapture(
   const resourcePath = perfCaptureDurableResource.store.resolvePath(
     params.sessionStore.resolveSessionDir(params.sessionName),
   );
+  const admissionLedger = requirePerfCaptureAdmissionLedger(params);
   const fence = perfCaptureDurableResource.createNextFence({
-    admissionLedger: requirePerfCaptureAdmissionLedger(params),
+    admissionLedger,
     resourcePath,
     device: session.device,
   });
@@ -243,18 +245,36 @@ async function startPerfCapture(
     params.req.meta?.clientArtifactPaths?.outPath,
   );
   binding.assertAdoptable();
-  const started = await runtime.operations.perfNativeCaptureStart({
-    sessionId: params.sessionName,
-    appId: session.appBundleId,
-    mode: request.area === 'cpu' ? 'cpu-profile' : 'trace',
-    kind: request.kind,
-    template: request.template,
-    outPath,
-    fence,
-  });
+  const started = await runtime.operations
+    .perfNativeCaptureStart({
+      sessionId: params.sessionName,
+      appId: session.appBundleId,
+      mode: request.area === 'cpu' ? 'cpu-profile' : 'trace',
+      kind: request.kind,
+      template: request.template,
+      outPath,
+      fence,
+    })
+    .catch((error: unknown) => {
+      if (
+        error instanceof AppError &&
+        error.details?.reason === DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason
+      ) {
+        retainFailedPerfCaptureStart({
+          admissionLedger,
+          binding,
+          device: session.device,
+          owner: runtime.owner,
+          fence,
+          resourcePath,
+          failure: error,
+        });
+      }
+      throw error;
+    });
   const tenantId = session.lease?.tenantId ?? params.req.meta?.tenantId;
   await adoptStartedPerfCapture({
-    admissionLedger: requirePerfCaptureAdmissionLedger(params),
+    admissionLedger,
     binding,
     device: session.device,
     owner: runtime.owner,

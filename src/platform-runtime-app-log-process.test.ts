@@ -109,9 +109,18 @@ describe('managed app-log process host', () => {
   test('rolls back start when process identity is incomplete', async () => {
     processIdentity.startTime = null;
     const fixture = processFixture({ settled: true });
-    await expect(
-      createManagedAppLogProcesses(fixture.sessionsDir, process.env).start(fixture.request),
-    ).rejects.toThrow('complete ownership marker');
+    const write = Promise.withResolvers<void>();
+    const started = createManagedAppLogProcesses(fixture.sessionsDir, process.env).start({
+      ...fixture.request,
+      output: { ...fixture.request.output, write: () => write.promise },
+    });
+    await Promise.resolve();
+    fixture.child.stdout.write('queued');
+    try {
+      await expect(started).rejects.toThrow('complete ownership marker');
+    } finally {
+      write.resolve();
+    }
     expect(fixture.child.kill).toHaveBeenCalledWith('SIGKILL');
     expect(fs.existsSync(fixture.markerPath)).toBe(false);
   });

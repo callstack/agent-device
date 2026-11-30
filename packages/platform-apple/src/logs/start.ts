@@ -9,13 +9,13 @@ import type {
   AppLogStartInput,
   AppLogStartResult,
 } from '@agent-device/contracts/app-log-runtime';
-import type { FinishOutcome } from '@agent-device/contracts/durable-resource';
+import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import type { LogBackend } from '@agent-device/contracts/observability';
 import { AsyncCleanupStack } from '@agent-device/contracts/async-lifecycle';
 import {
   assertAppLogSessionArtifacts,
-  createAppLogLiveHandleFromFinish,
+  createAppLogLiveHandle,
   createAppLogStartResult,
 } from '@agent-device/capture-kit';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
@@ -78,7 +78,7 @@ export async function startAppleAppLogs(
     const handle = createAppleProcessHandle(
       host,
       backgroundProcess,
-      output,
+      launch,
       backend,
       input.outputPath,
     );
@@ -210,16 +210,23 @@ async function resolveSimulatorExecutable(
 function observeFirstWrite(output: AppLogOutputSink): {
   sink: AppLogOutputSink;
   written: Promise<void>;
+  writeFailed(): boolean;
 } {
   const { promise: written, resolve: markWritten } = Promise.withResolvers<void>();
+  let failed = false;
   const sink: AppLogOutputSink = {
     write: async (chunk) => {
       markWritten();
-      await output.write(chunk);
+      try {
+        await output.write(chunk);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     },
     [Symbol.asyncDispose]: async () => await output[Symbol.asyncDispose](),
   };
-  return { sink, written };
+  return { sink, written, writeFailed: () => failed };
 }
 
 // simctl forwards a stop signal only after the in-simulator process has launched. An earlier
@@ -267,7 +274,7 @@ function noop(): void {}
 function createAppleProcessHandle(
   host: AppLogRuntimeHost,
   backgroundProcess: AppLogBackgroundProcess,
-  output: AppLogOutputSink,
+  output: ReturnType<typeof observeFirstWrite>,
   backend: LogBackend,
   outputPath: string,
 ) {
@@ -285,32 +292,40 @@ function createAppleProcessHandle(
     async () => await backgroundProcess.terminate(),
     async () => await backgroundProcess.wait.then(noop, noop),
     async () => await backgroundProcess[Symbol.asyncDispose](),
-    async () => await output[Symbol.asyncDispose](),
+    async () => await output.sink[Symbol.asyncDispose](),
   ]);
-  let finishPromise:
-    | Promise<FinishOutcome<{ backend: LogBackend; outputPath: string; completedAt: number }>>
-    | undefined;
-  const finish = async () =>
-    (finishPromise ??= (async () => {
-      const failures = await cleanupInOrder(cleanupSteps);
-      if (failures.length > 0) {
-        finishPromise = undefined;
+  let cleanup: Promise<CleanupOutcome> | undefined;
+  const forceCleanup = () =>
+    (cleanup ??= cleanupInOrder(cleanupSteps).then((failures): CleanupOutcome => {
+      if (failures.length === 0) return { status: 'cleaned' };
+      cleanup = undefined;
+      state = 'failed';
+      return {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
+        message: 'Apple app-log cleanup did not settle every owned resource',
+      };
+    }));
+  return createAppLogLiveHandle({
+    inspect: () => ({ backend, state, startedAt }),
+    forceCleanup,
+    finish: async () => {
+      const outcome = await forceCleanup();
+      if (outcome.status === 'cleanup-pending') return outcome;
+      if (output.writeFailed()) {
         state = 'failed';
         return {
           status: 'cleanup-pending',
           reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
-          message: 'Apple app-log cleanup did not settle every owned resource',
-        } as const;
+          message: 'The Apple app-log output could not be written',
+        };
       }
       state = 'ended';
       return {
         status: 'completed',
         result: { backend, outputPath, completedAt: host.clock.now() },
-      } as const;
-    })());
-  return createAppLogLiveHandleFromFinish({
-    inspect: () => ({ backend, state, startedAt }),
-    finish,
+      };
+    },
   });
 }
 

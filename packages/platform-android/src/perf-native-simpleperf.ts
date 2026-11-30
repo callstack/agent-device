@@ -7,7 +7,6 @@ import {
   buildAndroidNativeRemotePath,
   cleanupAndroidRemotePath,
   readFileSize,
-  removeAndroidPerfArtifact,
   stopAndroidNativePerfSession,
   writeJsonArtifact,
 } from './perf-native-artifacts.ts';
@@ -188,9 +187,9 @@ async function runAndroidSimpleperfReport(
   session: AndroidNativePerfSession,
   files: Pick<AndroidAdbFileHost, 'stat'> = requireAndroidAdbHost().files,
 ): Promise<{ stdout: string }> {
-  const artifact = await files.stat(session.outPath);
+  const artifact = await files.stat(session.outPath).catch(() => undefined);
   if (
-    !artifact.isFile ||
+    !artifact?.isFile ||
     artifact.size === 0 ||
     (session.sizeBytes !== undefined && artifact.size !== session.sizeBytes)
   ) {
@@ -216,6 +215,6 @@ async function runAndroidSimpleperfReport(
   } catch (error) {
     throw annotateAndroidNativePerfError('report', 'simpleperf', session.packageName, error);
   } finally {
-    await removeAndroidPerfArtifact(adb, remotePath);
+    await cleanupAndroidRemotePath(adb, remotePath);
   }
 }

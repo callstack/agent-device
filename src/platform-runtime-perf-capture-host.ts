@@ -70,8 +70,9 @@ export async function startApplePerfCapture(
     template,
     outPath: input.outPath,
   });
+  let marker: ManagedProcessIdentity | undefined;
   try {
-    const marker = await resolveManagedProcessIdentity(capture.child.pid ?? undefined);
+    marker = await resolveManagedProcessIdentity(capture.child.pid ?? undefined);
     if (!marker) {
       throw new AppError('COMMAND_FAILED', 'Apple xctrace exposed no exact process identity');
     }
@@ -84,8 +85,19 @@ export async function startApplePerfCapture(
       compactAppleCapture('started', capture),
     );
   } catch (error) {
-    await apple.cleanupAppleXctracePerfCapture(capture);
-    throw error;
+    return await rollbackPerfStart(
+      error,
+      () => apple.cleanupAppleXctracePerfCapture(capture),
+      marker
+        ? {
+            version: perfCaptureDescriptorCodec.version,
+            body: { family: 'apple', marker, capture: stripAppleCapture(capture) },
+          }
+        : {
+            version: 0,
+            body: { family: 'apple', pid: capture.child.pid ?? null, outPath: capture.outPath },
+          },
+    );
   }
 }
 
@@ -113,9 +125,35 @@ export async function startAndroidPerfCapture(
       compactAndroidCapture(capture),
     );
   } catch (error) {
-    await android.cleanupAndroidNativePerfSession(device, capture);
-    throw error;
+    return await rollbackPerfStart(
+      error,
+      () => android.cleanupAndroidNativePerfSession(device, capture),
+      { version: perfCaptureDescriptorCodec.version, body: { family: 'android', capture } },
+    );
   }
+}
+
+async function rollbackPerfStart(
+  failure: unknown,
+  cleanup: () => Promise<unknown>,
+  descriptor: PerfNativeCaptureStartResult['envelope']['descriptor'],
+): Promise<never> {
+  try {
+    await cleanup();
+  } catch (error) {
+    throw new AppError(
+      failure instanceof AppError ? failure.code : 'COMMAND_FAILED',
+      failure instanceof Error ? failure.message : String(failure),
+      {
+        ...(failure instanceof AppError ? failure.details : {}),
+        reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+        cleanup: cleanupPending(error),
+        descriptor,
+      },
+      failure,
+    );
+  }
+  throw failure;
 }
 
 function startedCaptureResult(

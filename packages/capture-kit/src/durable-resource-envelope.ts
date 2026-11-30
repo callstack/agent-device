@@ -165,7 +165,7 @@ function decodeFence(value: unknown): ResourceOwnershipFence | null {
   return Object.freeze({ token: value.token, generation: value.generation });
 }
 
-function decodeEncodedDescriptor(value: unknown): EncodedDurableDescriptor | null {
+export function decodeEncodedDescriptor(value: unknown): EncodedDurableDescriptor | null {
   if (
     !isObject(value) ||
     !isNonNegativeInteger(value.version) ||

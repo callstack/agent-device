@@ -59,6 +59,40 @@ test('a failed host log stream releases its resources on stop', async () => {
   expect(fixture.outputDisposed()).toBe(true);
 });
 
+test('a failed log write prevents capture completion after the process is released', async () => {
+  const failure = new Error('sink unavailable');
+  const fixture = hostFixture({
+    startProcess: async ({ output }) => ({
+      wait: output.write('line').then(() => ({ stdout: '', stderr: '', exitCode: 0 })),
+      terminate: async () => {},
+      [Symbol.asyncDispose]: async () => {},
+    }),
+  });
+  const openAppend = fixture.host.outputs.openAppend;
+  const host = {
+    ...fixture.host,
+    outputs: {
+      ...fixture.host.outputs,
+      openAppend: async (pathname: string) => ({
+        ...(await openAppend(pathname)),
+        write: async () => {
+          throw failure;
+        },
+      }),
+    },
+  };
+  const started = await startAppleAppLogs(
+    host,
+    appleDevice({ appleOs: 'macos', kind: 'device' }),
+    startInput(),
+    localRuntimeOwner('apple'),
+  );
+  const handle = started.pendingHandle.transfer();
+  await expect(handle.finish()).resolves.toMatchObject({ status: 'cleanup-pending' });
+  await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
+  expect(fixture.outputDisposed()).toBe(true);
+});
+
 test('cancellation during host log launch rolls back the acquired process and sink', async () => {
   const controller = new AbortController();
   const reason = new Error('launch cancelled');
