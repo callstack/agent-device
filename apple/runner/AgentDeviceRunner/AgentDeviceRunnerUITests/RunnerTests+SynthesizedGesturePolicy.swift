@@ -90,6 +90,21 @@ struct SynthesizedCoordinateContext {
   }
 }
 
+/// One command's keyboard probe. A command that avoids the keyboard in more than one decision reads
+/// it once and gives each decision this answer, since nothing the runner does between those
+/// decisions moves the keyboard.
+enum SynthesizedKeyboardProbe {
+  /// Accessibility health skipped the probe (`allowsKeyboardProbe`).
+  case skipped
+  /// The visible keyboard's frame, or nil when none is visible.
+  case read(CGRect?)
+
+  var keyboardFrame: CGRect? {
+    guard case .read(let frame) = self else { return nil }
+    return frame
+  }
+}
+
 func shouldProbeCoordinateTapTextInput(
   xCTestChannelPenalized: Bool,
   evidence: CoordinateTapTextInputEvidence?,
@@ -147,6 +162,10 @@ extension RunnerTests {
       return nil
     }
     return try synthesizedCoordinateContext(app: app)
+  }
+
+  func keyboardProbe(app: XCUIApplication, context: SynthesizedCoordinateContext) -> SynthesizedKeyboardProbe {
+    context.allowsKeyboardProbe ? .read(visibleKeyboardFrame(app: app)) : .skipped
   }
 
   @MainActor

@@ -204,11 +204,12 @@ extension RunnerTests {
     x: Double,
     y: Double,
     x2: Double,
-    y2: Double
+    y2: Double,
+    keyboardFrame: CGRect?
   ) throws -> DragPoints {
     let original = DragPoints(x: x, y: y, x2: x2, y2: y2)
 #if os(iOS)
-    guard let keyboardFrame = visibleKeyboardFrame(app: app) else {
+    guard let keyboardFrame else {
       return original
     }
     let minX = min(x, x2)
@@ -371,7 +372,8 @@ extension RunnerTests {
     y: Double,
     x2: Double,
     y2: Double,
-    context: SynthesizedCoordinateContext? = nil
+    context: SynthesizedCoordinateContext? = nil,
+    keyboard: SynthesizedKeyboardProbe? = nil
   ) throws -> SynthesizedDragPlan? {
 #if os(iOS)
     let context = try context ?? synthesizedCoordinateContext(app: app)
@@ -380,9 +382,15 @@ extension RunnerTests {
     else {
       return nil
     }
-    let points = context.allowsKeyboardProbe
-      ? try keyboardAvoidingDragPoints(app: app, x: x, y: y, x2: x2, y2: y2)
-      : DragPoints(x: x, y: y, x2: x2, y2: y2)
+    let keyboard = keyboard ?? keyboardProbe(app: app, context: context)
+    let points = try keyboardAvoidingDragPoints(
+      app: app,
+      x: x,
+      y: y,
+      x2: x2,
+      y2: y2,
+      keyboardFrame: keyboard.keyboardFrame
+    )
     return SynthesizedDragPlan(
       points: points,
       context: context

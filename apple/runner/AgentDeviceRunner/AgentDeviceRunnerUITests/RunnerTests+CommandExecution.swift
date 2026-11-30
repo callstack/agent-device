@@ -307,7 +307,8 @@ extension RunnerTests {
           error: ErrorPayload(message: "scroll could not resolve a usable interaction frame")
         )
       }
-      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext)
+      let keyboard = keyboardProbe(app: activeApp, context: scrollContext)
+      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext, keyboard: keyboard)
       let defaults = runnerDragCommandDefaults(command)
       switch viewport.gestureDispatch(
         direction: direction,
@@ -347,6 +348,7 @@ extension RunnerTests {
             durationMs: defaults.durationMs,
             message: "scrolled",
             context: scrollContext,
+            keyboard: keyboard,
             releaseBehavior: command.scrollReleaseBehavior
           )
         )

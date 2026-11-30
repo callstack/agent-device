@@ -37,6 +37,7 @@ extension RunnerTests {
     durationMs: Double,
     message: String,
     context: SynthesizedCoordinateContext,
+    keyboard: SynthesizedKeyboardProbe,
     releaseBehavior: ScrollReleaseBehavior?
   ) throws -> Response {
 #if os(iOS)
@@ -48,7 +49,7 @@ extension RunnerTests {
       y2: y2,
       durationMs: durationMs,
       message: message,
-      synthesizedContext: context,
+      known: (context: context, keyboard: keyboard),
       synthesized: (profile: scrollDragProfile(releaseBehavior: releaseBehavior), policyKind: .scroll)
     )
 #else
@@ -66,6 +67,8 @@ extension RunnerTests {
 
   /// Shared coordinate drag execution. Callers that pass `synthesized` take the iOS synthesized
   /// lane with that profile and fallback policy; the rest perform an XCTest coordinate drag.
+  /// `known` is the context and keyboard probe the caller already read; without it the
+  /// synthesized lane reads both.
   @MainActor
   func executeDragGesture(
     activeApp: XCUIApplication,
@@ -75,7 +78,7 @@ extension RunnerTests {
     y2: Double,
     durationMs: Double?,
     message: String,
-    synthesizedContext: SynthesizedCoordinateContext? = nil,
+    known: (context: SynthesizedCoordinateContext, keyboard: SynthesizedKeyboardProbe)? = nil,
     synthesized: (profile: SynthesizedDragProfile, policyKind: SynthesizedGesturePolicyKind)? = nil
   ) throws -> Response {
     let durationMs = durationMs ?? runnerDefaultDragDurationMs
@@ -94,7 +97,7 @@ extension RunnerTests {
       y2: y2,
       durationMs: durationMs,
       message: message,
-      context: synthesizedContext,
+      known: known,
       policyKind: synthesized.policyKind,
       profile: synthesized.profile
     ) {
@@ -125,7 +128,14 @@ extension RunnerTests {
     message: String,
     fallback: GestureFallback? = nil
   ) throws -> Response {
-    let dragPoints = try keyboardAvoidingDragPoints(app: activeApp, x: x, y: y, x2: x2, y2: y2)
+    let dragPoints = try keyboardAvoidingDragPoints(
+      app: activeApp,
+      x: x,
+      y: y,
+      x2: x2,
+      y2: y2,
+      keyboardFrame: visibleKeyboardFrame(app: activeApp)
+    )
     let dragFrame = try resolvedDragVisualizationFrame(
       app: activeApp,
       x: dragPoints.x,
@@ -158,19 +168,20 @@ extension RunnerTests {
     y2: Double,
     durationMs: Double,
     message: String,
-    context: SynthesizedCoordinateContext?,
+    known: (context: SynthesizedCoordinateContext, keyboard: SynthesizedKeyboardProbe)?,
     policyKind: SynthesizedGesturePolicyKind,
     profile: SynthesizedDragProfile
   ) throws -> Response? {
 #if os(iOS)
-    let context = try context ?? synthesizedCoordinateContext(app: activeApp)
+    let context = try known?.context ?? synthesizedCoordinateContext(app: activeApp)
     guard let plan = try axFreeSynthesizedDragPlan(
       app: activeApp,
       x: x,
       y: y,
       x2: x2,
       y2: y2,
-      context: context
+      context: context,
+      keyboard: known?.keyboard
     )
     else {
       logSynthesizedGesturePolicyDecision(kind: policyKind, context: context, fallbackAttempted: false)

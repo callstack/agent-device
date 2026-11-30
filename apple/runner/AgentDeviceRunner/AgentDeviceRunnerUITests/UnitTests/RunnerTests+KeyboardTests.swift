@@ -364,6 +364,84 @@ extension RunnerTests {
     }
   }
 
+  /// A scroll over the keyboard reads it once: the viewport clip and the drag's own avoidance take
+  /// that one answer.
+  @MainActor
+  func testScrollOverTheKeyboardReadsItOnce() throws {
+    try withDoneReturnField { _ in
+      let command = try runnerCommandFixture(#"{"command":"scroll","commandId":"scroll-over-keyboard","direction":"down"}"#)
+      let (response, reads) = try countingKeyboardQueries { try execute(command: command) }
+      XCTAssertTrue(response.ok, String(describing: response.error))
+      XCTAssertEqual(response.data?.keyboardAvoided, true)
+      XCTAssertEqual(reads, 1)
+    }
+  }
+
+  /// A drag avoids the keyboard its caller read without reading it again, and reads it itself when
+  /// the caller read none.
+  @MainActor
+  func testSynthesizedDragReadsTheKeyboardOnlyWhenItsCallerDidNot() throws {
+    try withDoneReturnField { _ in
+      let context = try XCTUnwrap(try synthesizedCoordinateContext(app: app))
+      let keyboard = try XCTUnwrap(visibleKeyboardFrame(app: app))
+      let x = Double(context.geometry.windowOnScreen.rect.midX)
+      let intoTheKeys = (y: Double(keyboard.midY) - 100, y2: Double(keyboard.midY))
+      let (given, givenReads) = try countingKeyboardQueries {
+        try axFreeSynthesizedDragPlan(
+          app: app, x: x, y: intoTheKeys.y, x2: x, y2: intoTheKeys.y2, context: context, keyboard: .read(keyboard)
+        )
+      }
+      let (own, ownReads) = try countingKeyboardQueries {
+        try axFreeSynthesizedDragPlan(app: app, x: x, y: intoTheKeys.y, x2: x, y2: intoTheKeys.y2, context: context)
+      }
+      XCTAssertEqual(givenReads, 0)
+      XCTAssertEqual(ownReads, 1)
+      let givenEnd = try XCTUnwrap(given?.points.y2)
+      XCTAssertLessThan(givenEnd, Double(keyboard.minY))
+      XCTAssertEqual(own?.points.y2, givenEnd)
+    }
+  }
+
+  /// Unavailable accessibility skips the keyboard probe without a query, so a drag keeps its points;
+  /// any other health reads it.
+  @MainActor
+  func testKeyboardProbeIsSkippedOnlyWhenAccessibilityIsUnavailable() throws {
+    try withDoneReturnField { _ in
+      let context = try XCTUnwrap(try synthesizedCoordinateContext(app: app))
+      let unavailable = SynthesizedCoordinateContext(
+        geometry: context.geometry, windowSource: context.windowSource, accessibilityHealth: .unavailable
+      )
+      let (skipped, skippedReads) = try countingKeyboardQueries { keyboardProbe(app: app, context: unavailable) }
+      guard case .skipped = skipped else { return XCTFail("unavailable accessibility must skip the probe: \(skipped)") }
+      XCTAssertEqual(skippedReads, 0)
+      let keyboard = try XCTUnwrap(visibleKeyboardFrame(app: app))
+      let x = Double(context.geometry.windowOnScreen.rect.midX)
+      let (plan, planReads) = try countingKeyboardQueries {
+        try axFreeSynthesizedDragPlan(
+          app: app, x: x, y: Double(keyboard.midY) - 100, x2: x, y2: Double(keyboard.midY), context: unavailable
+        )
+      }
+      XCTAssertEqual(planReads, 0)
+      XCTAssertEqual(plan?.points.y2, Double(keyboard.midY), "a skipped probe leaves the drag over the keys")
+      for health: RunnerAccessibilityHealth in [.unknown, .healthy] {
+        let probing = SynthesizedCoordinateContext(
+          geometry: context.geometry, windowSource: context.windowSource, accessibilityHealth: health
+        )
+        guard case .read(let frame?) = keyboardProbe(app: app, context: probing) else {
+          return XCTFail("\(health.rawValue) accessibility must read the visible keyboard")
+        }
+        XCTAssertEqual(frame, visibleKeyboardFrame(app: app))
+      }
+    }
+  }
+
+  @MainActor
+  private func countingKeyboardQueries<T>(_ body: () throws -> T) throws -> (result: T, queries: Int) {
+    let application: AnyClass = try XCTUnwrap(object_getClass(app))
+    let (result, calls) = try countingCalls(of: NSSelectorFromString("keyboards"), on: application, body)
+    return (result, calls)
+  }
+
   @MainActor
   private func withDoneReturnField(variant: String? = nil, _ body: (XCUIElement) throws -> Void) throws {
     app.launchArguments = ["--agent-device-keyboard-done-return"] + (variant.map { [$0] } ?? [])

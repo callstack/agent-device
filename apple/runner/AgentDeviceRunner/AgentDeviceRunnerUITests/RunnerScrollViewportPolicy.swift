@@ -17,8 +17,8 @@ import AgentDeviceSnapshotPresentation
 // representable in both languages: `CGRect` standardizes a negative extent into a positive height
 // at a moved origin, so a negative `height` is tested on the TS side alone.
 //
-// The `extension RunnerTests` below is the one impure caller: it reads the runner's own live keyboard
-// frame, because a frame threaded from the daemon would predate the keyboard.
+// The `extension RunnerTests` below is the one impure caller: it takes the keyboard frame the scroll
+// command read live in the runner, because a frame threaded from the daemon would predate the keyboard.
 
 /** What an on-screen keyboard leaves of a scroll viewport. */
 enum RunnerScrollKeyboardClip: Equatable {
@@ -180,16 +180,17 @@ extension RunnerTests {
   /// command and this path only ever reduces the space it swipes in.
   func resolvedScrollViewport(
     app: XCUIApplication,
-    context: SynthesizedCoordinateContext
+    context: SynthesizedCoordinateContext,
+    keyboard: SynthesizedKeyboardProbe
   ) throws -> RunnerScrollViewport {
 #if os(iOS)
-    // Every scroll reports its decision, including the two ways it avoids reading the keyboard at
-    // all: unavailable accessibility health, and a probe that finds no keyboard.
-    guard context.allowsKeyboardProbe else {
+    // Every scroll reports its decision, including a probe that unavailable accessibility health
+    // skipped and a probe that found no keyboard.
+    guard case .read(let keyboardFrame) = keyboard else {
       logScrollViewport(decision: "probeSkipped", keyboardMinY: nil, swipeHeight: context.geometry.windowOnScreen.rect.height, context: context)
       return ScrollViewportPolicy.frames(referenceFrame: context.geometry.windowOnScreen.rect, clip: .unobstructed)
     }
-    guard let keyboardFrame = visibleKeyboardFrame(app: app) else {
+    guard let keyboardFrame else {
       logScrollViewport(decision: "noKeyboard", keyboardMinY: nil, swipeHeight: context.geometry.windowOnScreen.rect.height, context: context)
       return ScrollViewportPolicy.frames(referenceFrame: context.geometry.windowOnScreen.rect, clip: .unobstructed)
     }

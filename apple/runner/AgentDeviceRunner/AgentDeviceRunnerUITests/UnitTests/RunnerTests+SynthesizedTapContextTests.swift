@@ -12,22 +12,29 @@ extension RunnerTests {
 
   /// Runs `body` while counting every XCTest element query that lists its matches.
   func countingElementQueries<T>(_ body: () throws -> T) throws -> (result: T, queries: Int) {
-    let selector = #selector(getter: XCUIElementQuery.allElementsBoundByIndex)
-    let query = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
-    let originalQuery = method_getImplementation(query)
-    var queries = 0
-    let countedQuery = imp_implementationWithBlock({ (target: AnyObject) -> NSArray in
-      queries += 1
-      typealias Query = @convention(c) (AnyObject, Selector) -> NSArray
-      return unsafeBitCast(originalQuery, to: Query.self)(target, selector)
-    } as @convention(block) (AnyObject) -> NSArray)
-    method_setImplementation(query, countedQuery)
+    let (result, calls) = try countingCalls(
+      of: #selector(getter: XCUIElementQuery.allElementsBoundByIndex), on: XCUIElementQuery.self, body
+    )
+    return (result, calls)
+  }
+
+  /// Runs `body` while counting the calls of `getter`, an object-returning getter of `owner`.
+  func countingCalls<T>(of getter: Selector, on owner: AnyClass, _ body: () throws -> T) throws -> (result: T, calls: Int) {
+    let method = try XCTUnwrap(class_getInstanceMethod(owner, getter))
+    let originalGetter = method_getImplementation(method)
+    var calls = 0
+    let countedGetter = imp_implementationWithBlock({ (target: AnyObject) -> AnyObject in
+      calls += 1
+      typealias Getter = @convention(c) (AnyObject, Selector) -> AnyObject
+      return unsafeBitCast(originalGetter, to: Getter.self)(target, getter)
+    } as @convention(block) (AnyObject) -> AnyObject)
+    method_setImplementation(method, countedGetter)
     defer {
-      method_setImplementation(query, originalQuery)
-      imp_removeBlock(countedQuery)
+      method_setImplementation(method, originalGetter)
+      imp_removeBlock(countedGetter)
     }
     let result = try body()
-    return (result, queries)
+    return (result, calls)
   }
 
   /// An iPhone coordinate tap books the screen, in the app's orientation, as its window without
