@@ -190,7 +190,11 @@ export function createAgentDeviceClient(
     command: DaemonCommandName,
     options: InternalRequestOptions = {},
   ): Promise<T> => {
-    const request = await prepareDaemonCommandRequest(command, options, host);
+    const request = await prepareDaemonCommandRequest(command, options, host, {
+      remoteSourceLimits: !daemonBaseUrlIsLocal(
+        options.daemonBaseUrl ?? config.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL,
+      ),
+    });
     return (await execute(
       request.command,
       request.positionals,

@@ -159,6 +159,26 @@ describe('replay command interface', () => {
     }
   });
 
+  test('remote suite count fails before loading bundles while local suite still runs', async () => {
+    const root = mkdtempForTestSync('agent-device-replay-count-');
+    for (let index = 0; index < 257; index += 1) {
+      fs.writeFileSync(path.join(root, `${index}.ad`), '');
+    }
+    const host = { env: {}, cwd: root };
+    await expect(
+      testDaemonWriter({ paths: ['.'] }, host, { remoteSourceLimits: true }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      details: {
+        limitCount: 256,
+        totalCount: 257,
+        hint: expect.stringContaining('Split the suite'),
+      },
+    });
+    const local = await testDaemonWriter({ paths: ['.'] }, host);
+    expect(local.options.replayScriptSources).toHaveLength(257);
+  });
+
   test('validates -e keys with the grammar of the resolved replay format', async () => {
     fs.writeFileSync(path.join(SCRIPT_ROOT, 'flow.yaml'), 'appId: demo.app\n---\n- back\n');
     const host = { env: {}, cwd: SCRIPT_ROOT };

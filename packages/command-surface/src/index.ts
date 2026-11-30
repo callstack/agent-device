@@ -86,6 +86,7 @@ export async function prepareDaemonCommandRequest(
   command: DaemonCommandName,
   input: CommandInput,
   host: HostEnvironment,
+  context?: { remoteSourceLimits?: boolean },
 ): Promise<DaemonCommandRequest> {
   const writer = daemonWriters[command];
   if (!writer) {
@@ -93,7 +94,7 @@ export async function prepareDaemonCommandRequest(
   }
   refuseRetiredCommonInput(input as Record<string, unknown>);
   const metadata = findCommandMetadata(command);
-  return await prepareRequestWithMetadataFlags(writer, metadata, input, host);
+  return await prepareRequestWithMetadataFlags(writer, metadata, input, host, context);
 }
 
 async function prepareRequestWithMetadataFlags(
@@ -101,8 +102,9 @@ async function prepareRequestWithMetadataFlags(
   metadata: ReturnType<typeof findCommandMetadata>,
   input: CommandInput,
   host: HostEnvironment,
+  context?: { remoteSourceLimits?: boolean },
 ): Promise<DaemonCommandRequest> {
-  const request = await writer(input, host);
+  const request = await writer(input, host, context);
   return {
     ...request,
     ...(metadata ? { metadataFlags: readMetadataCommandFlags(metadata, request.options) } : {}),

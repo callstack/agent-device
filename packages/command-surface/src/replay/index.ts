@@ -33,7 +33,11 @@ import {
   resolveReplayFormat,
   type ReplayFormat,
 } from '@agent-device/ad-script';
-import { loadReplayScriptSourceBundle } from '@agent-device/replay-port/script-source-bundle';
+import {
+  assertReplaySourceBundleCount,
+  assertReplaySourceFileCount,
+  loadReplayScriptSourceBundle,
+} from '@agent-device/replay-port/script-source-bundle';
 import { discoverReplaySourcePaths } from '@agent-device/replay-port/source-discovery';
 
 const REPLAY_COMMAND_NAME = 'replay';
@@ -275,11 +279,32 @@ export const replayDaemonWriter: AsyncDaemonWriter = async (input, host) => {
   });
 };
 
-export const testDaemonWriter: AsyncDaemonWriter = async (input, host) => {
+export const testDaemonWriter: AsyncDaemonWriter = async (input, host, context) => {
   const inputs = input.paths ?? [];
   const replayBackend = readReplayBackend(input);
   const cwd = readReplayClientCwd(input, host.cwd);
   const replayShellEnv = collectReplayClientShellEnv(host.env);
+  const paths = discoverReplaySourcePaths({ inputs, cwd, replayBackend });
+  if (context?.remoteSourceLimits) assertReplaySourceBundleCount(paths.length);
+  const sources = await Promise.all(
+    paths.map(async (inputPath) =>
+      await loadReplayScriptSourceBundle({
+        inputPath,
+        cwd,
+        replayBackend,
+        env: readReplayScriptSourceEnv(
+          input,
+          replayShellEnv,
+          resolveReplayFormat(inputPath, replayBackend),
+        ),
+      }),
+    ),
+  );
+  if (context?.remoteSourceLimits) {
+    assertReplaySourceFileCount(
+      sources.reduce((count, source) => count + Object.keys(source.files).length, 0),
+    );
+  }
   return request(TEST_COMMAND_NAME, inputs, {
     ...stripReplayTestPresentationInput(input),
     replayUpdate: input.update,
@@ -289,21 +314,7 @@ export const testDaemonWriter: AsyncDaemonWriter = async (input, host) => {
     // #1802: `test` inputs are paths, directories, and globs on the CALLER's
     // filesystem. Expanding them here keeps discovery order identical for a
     // local and a remote daemon and ships each discovered source's text.
-    replayScriptSources: await Promise.all(
-      discoverReplaySourcePaths({ inputs, cwd, replayBackend }).map(
-        async (inputPath) =>
-          await loadReplayScriptSourceBundle({
-            inputPath,
-            cwd,
-            replayBackend,
-            env: readReplayScriptSourceEnv(
-              input,
-              replayShellEnv,
-              resolveReplayFormat(inputPath, replayBackend),
-            ),
-          }),
-      ),
-    ),
+    replayScriptSources: sources,
   });
 };
 
@@ -330,7 +341,7 @@ export const testCommandFacet = defineCommandFacet({
     summary: 'Run replay test suites',
     searchHint: 'tests ad',
     cliDetail:
-      "Relative globs are expanded on the caller from its working directory, whose name is treated literally. Quote glob inputs to defer expansion to test. Copied diagnostic artifacts receive numbered filenames when needed to preserve other artifacts, replay sources, timing traces, and attempt manifests. JUnit reports (--reporter junit:<path>) replace characters forbidden by XML 1.0 with U+FFFD and preserve legal Unicode and whitespace. JSON and other reporters retain the original suite values. Custom reporter getExitCode hooks must return an integer from 0 to 255 or undefined; the highest valid code wins and cannot lower a failing suite's exit code. A nested test stops after a bounded resource refusal even with --retries; other failures keep their configured retries.",
+      "Relative globs are expanded on the caller from its working directory, whose name is treated literally. Quote glob inputs to defer expansion to test. A public-network remote daemon accepts at most 2 MiB of source text, 256 source bundles, and 2,048 files per request; split a larger suite into smaller invocations. These count limits do not apply to a local daemon. Copied diagnostic artifacts receive numbered filenames when needed to preserve other artifacts, replay sources, timing traces, and attempt manifests. JUnit reports (--reporter junit:<path>) replace characters forbidden by XML 1.0 with U+FFFD and preserve legal Unicode and whitespace. JSON and other reporters retain the original suite values. Custom reporter getExitCode hooks must return an integer from 0 to 255 or undefined; the highest valid code wins and cannot lower a failing suite's exit code. A nested test stops after a bounded resource refusal even with --retries; other failures keep their configured retries.",
   },
   metadata: testCommandMetadata,
   run: (client, input) => client.replay.test(withCommandRuntimeHints(input)),

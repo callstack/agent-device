@@ -1,14 +1,22 @@
 import { expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES } from '../../script-source-bundle.ts';
+import {
+  REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES,
+  REPLAY_SCRIPT_SOURCE_MAX_BUNDLES as CLIENT_SOURCE_MAX_BUNDLES,
+  REPLAY_SCRIPT_SOURCE_MAX_FILES as CLIENT_SOURCE_MAX_FILES,
+} from '../../script-source-bundle.ts';
 import {
   assertReplayScriptSourcesWithinLimit,
   readReplayScriptSourceFile,
   REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+  REPLAY_SCRIPT_SOURCE_MAX_BUNDLES,
+  REPLAY_SCRIPT_SOURCE_MAX_FILES,
 } from '../script-source.ts';
 
-test('client and daemon enforce the same replay source byte ceiling', () => {
+test('client and daemon enforce the same replay source ceilings', () => {
   expect(REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES).toBe(CLIENT_SOURCE_MAX_BYTES);
+  expect(REPLAY_SCRIPT_SOURCE_MAX_BUNDLES).toBe(CLIENT_SOURCE_MAX_BUNDLES);
+  expect(REPLAY_SCRIPT_SOURCE_MAX_FILES).toBe(CLIENT_SOURCE_MAX_FILES);
 });
 
 test('reading a file the bundle does not carry names the file and the entry', () => {
@@ -89,7 +97,11 @@ test('empty replay source text cannot evade bundle or file counts', () => {
   ).toThrow(
     expect.objectContaining({
       code: 'INVALID_ARGS',
-      details: expect.objectContaining({ limitCount: 256, totalCount: 257 }),
+      details: expect.objectContaining({
+        limitCount: 256,
+        totalCount: 257,
+        hint: expect.stringContaining('Split the suite'),
+      }),
     }),
   );
   const files = Object.fromEntries(
@@ -100,7 +112,11 @@ test('empty replay source text cannot evade bundle or file counts', () => {
   ).toThrow(
     expect.objectContaining({
       code: 'INVALID_ARGS',
-      details: expect.objectContaining({ limitCount: 2_048, totalCount: 2_049 }),
+      details: expect.objectContaining({
+        limitCount: 2_048,
+        totalCount: 2_049,
+        hint: expect.stringContaining('Split the suite'),
+      }),
     }),
   );
 });

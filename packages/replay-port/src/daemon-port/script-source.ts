@@ -2,8 +2,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 export const REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
 const REPLAY_SCRIPT_SOURCE_PATH_MAX_BYTES = 64 * 1024;
-const REPLAY_SCRIPT_SOURCE_MAX_BUNDLES = 256;
-const REPLAY_SCRIPT_SOURCE_MAX_FILES = 2_048;
+export const REPLAY_SCRIPT_SOURCE_MAX_BUNDLES = 256;
+export const REPLAY_SCRIPT_SOURCE_MAX_FILES = 2_048;
 
 /** Admit client-supplied replay sources before any engine reads or splits their text. */
 export function assertReplayScriptSourcesWithinLimit(
@@ -17,6 +17,7 @@ export function assertReplayScriptSourcesWithinLimit(
     throw new AppError('INVALID_ARGS', 'Replay request carries too many source bundles.', {
       limitCount: REPLAY_SCRIPT_SOURCE_MAX_BUNDLES,
       totalCount: sources.length,
+      hint: 'Split the suite or shard it into smaller invocations.',
     });
   }
   const size = { text: 0, paths: 0, files: 0 };
@@ -54,6 +55,7 @@ function validateReplaySource(
       throw new AppError('INVALID_ARGS', 'Replay request carries too many source files.', {
         limitCount: REPLAY_SCRIPT_SOURCE_MAX_FILES,
         totalCount: size.files,
+        hint: 'Split the suite or shard it into smaller invocations.',
       });
     }
     size.paths += Buffer.byteLength(filePath, 'utf8');
