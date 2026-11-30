@@ -60,8 +60,10 @@ import {
   repairMacOsRunnerProductsIfNeeded,
   isExpectedRunnerRepairFailure,
 } from './runner-macos-products.ts';
-import { resolveExistingXctestrunProductPaths } from './runner-xctestrun-products.ts';
-import { findXctestrun } from './runner-xctestrun-discovery.ts';
+import {
+  findXctestrun,
+  resolveExistingXctestrunProductPaths,
+} from './runner-xctestrun-products.ts';
 import { applyXctestRunnerAppIcon } from './runner-icon.ts';
 import { resolveRunnerBuildDestination } from './apple-runner-platform.ts';
 import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
