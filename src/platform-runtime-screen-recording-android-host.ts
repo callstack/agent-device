@@ -105,9 +105,21 @@ export async function createAndroidScreenRecordingTransport(
       return Number.isSafeInteger(size) && size >= 0 ? size : 'uncertain';
     },
     probeRunningWriters: async (remotePath, signal) => {
-      const result = await shell(['ps', '-A', '-o', 'pid='], signal);
+      // `NAME` is the basename of a process's argv[0], the same word the identity probe requires to
+      // be `screenrecord`, so a row naming anything else cannot be a writer and is not read. A device
+      // runs hundreds of processes, and reading each one's identity in parallel times adb out.
+      const result = await shell(['ps', '-A', '-o', 'pid=,name='], signal);
       if (result.exitCode !== 0) return { writers: [], conclusive: false };
-      const pids = result.stdout.split(/\s+/).filter((pid) => /^\d+$/.test(pid));
+      const rows = result.stdout.split('\n').flatMap((line) => {
+        const [pid, name] = line.trim().split(/\s+/, 2);
+        return pid && /^\d+$/.test(pid) ? [{ pid, name }] : [];
+      });
+      // A device always runs processes, so a table with no row is a `ps` that ignored `-o`, such as
+      // the toolbox one before API 26, not proof that nothing writes the path.
+      if (rows.length === 0) return { writers: [], conclusive: false };
+      const pids = rows
+        .filter(({ name }) => name === undefined || name === 'screenrecord')
+        .map(({ pid }) => pid);
       const inspected = await Promise.all(
         pids.map(
           async (pid) =>
