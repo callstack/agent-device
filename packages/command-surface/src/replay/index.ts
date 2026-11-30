@@ -287,17 +287,18 @@ export const testDaemonWriter: AsyncDaemonWriter = async (input, host, context) 
   const paths = discoverReplaySourcePaths({ inputs, cwd, replayBackend });
   if (context?.remoteSourceLimits) assertReplaySourceBundleCount(paths.length);
   const sources = await Promise.all(
-    paths.map(async (inputPath) =>
-      await loadReplayScriptSourceBundle({
-        inputPath,
-        cwd,
-        replayBackend,
-        env: readReplayScriptSourceEnv(
-          input,
-          replayShellEnv,
-          resolveReplayFormat(inputPath, replayBackend),
-        ),
-      }),
+    paths.map(
+      async (inputPath) =>
+        await loadReplayScriptSourceBundle({
+          inputPath,
+          cwd,
+          replayBackend,
+          env: readReplayScriptSourceEnv(
+            input,
+            replayShellEnv,
+            resolveReplayFormat(inputPath, replayBackend),
+          ),
+        }),
     ),
   );
   if (context?.remoteSourceLimits) {
