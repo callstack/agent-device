@@ -37,7 +37,7 @@ function matchesLiteral(value: string, matcher: LiteralMatcher): boolean {
     return matchesLongLiteralLine(value, matcher.literal);
   }
   matcher.lineRegex ??= new RegExp(
-    `^(?:${matcher.literal.replaceAll(/[\\^$.*+?()[\]{}|]/g, '\\$&')})$`,
+    `^(?:${matcher.literal.replaceAll(/[\\^$.*+?()[\]{}|]/g, String.raw`\$&`)})$`,
     'im',
   );
   return matcher.lineRegex.test(value);
@@ -247,7 +247,7 @@ function quantifiedAtomsAreDisjoint(
 function isAsciiOnly(element: AST.QuantifiableElement): boolean {
   if (element.type === 'Character') return element.value < 128;
   if (element.type === 'CharacterSet') {
-    return !element.negate && (element.kind === 'digit' || element.kind === 'word');
+    return (element.kind === 'digit' || element.kind === 'word') && !element.negate;
   }
   if (element.type !== 'CharacterClass' || element.negate) return false;
   return element.elements.every((part) => {
