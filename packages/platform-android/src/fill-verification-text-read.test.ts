@@ -25,3 +25,17 @@ test('a unique identity can still read a field that moved away from the recorded
   const xml = `<hierarchy>${row(identity.identifier, 'moved live', '[0,100][200,200]')}</hierarchy>`;
   expect(readAndroidTextAtPointInHierarchy(xml, 10, 10, identity)).toBe('moved live');
 });
+
+test('a moved Compose container reads by its published button role', () => {
+  const xml = `<hierarchy>
+    <node package="com.example" class="android.widget.Button" text="other button" bounds="[0,0][200,100]"/>
+    <node package="com.example" resource-id="submit" class="android.view.View" clickable="true" text="Submit" bounds="[0,100][200,200]">
+      <node class="android.widget.Button" bounds="[0,100][200,200]"/>
+    </node>
+  </hierarchy>`;
+  const target = { identifier: 'submit', bundleId: 'com.example', type: 'android.widget.Button' };
+  expect(readAndroidTextAtPointInHierarchy(xml, 10, 10, target)).toBe('Submit');
+  expect(
+    readAndroidTextAtPointInHierarchy(xml, 10, 10, { ...target, type: 'android.widget.EditText' }),
+  ).toBeNull();
+});

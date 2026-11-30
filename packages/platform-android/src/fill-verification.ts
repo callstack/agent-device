@@ -166,6 +166,17 @@ async function readAndroidFillTargetAtPoint(
   };
 }
 
+export function androidNodeMatchesFillTarget(
+  node: AndroidUiNodeMetadata,
+  target: ElementTextTarget,
+): boolean {
+  return (
+    node.resourceId === target.identifier &&
+    (!target.bundleId || node.packageName === target.bundleId) &&
+    (!target.type || androidRawClassMatchesPublishedType(node.className, target.type))
+  );
+}
+
 /**
  * Whether a visible node with the resolved identity (resource id, package, class) still covers the
  * point. The class compares as the snapshot published it, so a Compose role fold matches its raw
@@ -179,11 +190,7 @@ function checkResolvedAndroidFillTarget(
   y: number,
 ): AndroidResolvedFillTargetCheck {
   const matches = nodes.flatMap((node) =>
-    node.rect &&
-    node.visibleToUser !== false &&
-    node.resourceId === target.identifier &&
-    (!target.bundleId || node.packageName === target.bundleId) &&
-    (!target.type || androidRawClassMatchesPublishedType(node.className, target.type))
+    node.rect && node.visibleToUser !== false && androidNodeMatchesFillTarget(node, target)
       ? [node.rect]
       : [],
   );
@@ -348,12 +355,7 @@ export function readAndroidTextAtPointInHierarchy(
 ): string | null {
   const observation = parseAndroidFillObservation(xml);
   if (target?.identifier) {
-    const matches = observation.nodes.filter(
-      (node) =>
-        node.resourceId === target.identifier &&
-        (!target.bundleId || node.packageName === target.bundleId) &&
-        (!target.type || node.className === target.type),
-    );
+    const matches = observation.nodes.filter((node) => androidNodeMatchesFillTarget(node, target));
     const candidates = matches.flatMap((node) => {
       const candidate = androidFillCandidateFromNode(node, {});
       return candidate ? [candidate] : [];
@@ -432,13 +434,10 @@ function uniqueAndroidFillTarget(
   nodes: readonly AndroidUiNodeMetadata[],
   target: AndroidFillVerificationNode | null,
 ): boolean {
-  return (
-    !!target?.resourceId &&
-    !!target.packageName &&
-    nodes.filter(
-      (node) => node.resourceId === target.resourceId && node.packageName === target.packageName,
-    ).length === 1
-  );
+  if (!target?.resourceId || !target.packageName) return false;
+  // Empty-field recovery requires the resource id to be unique across all classes in the package.
+  const identity = { identifier: target.resourceId, bundleId: target.packageName };
+  return nodes.filter((node) => androidNodeMatchesFillTarget(node, identity)).length === 1;
 }
 
 function inspectAndroidTextAtPoint(
