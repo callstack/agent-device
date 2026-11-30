@@ -48,7 +48,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cli_session_issuer_unverified` | The stored CLI session does not record the cloud that issued its credential, as a session saved by an older CLI does not, so the credential is not sent. Run agent-device auth login. |
 | `cloud_auth_redirect_refused` | A cloud auth request got a redirect it does not follow: to another origin, past the third hop, or to a missing Location or one with a username or password. Nothing was sent to the target. |
 | `cloud_invalid_origin` | The cloud API origin is not an HTTP(S) URL or includes user information. |
-| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
+| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. A 5xx answer is not one of these. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
 
 ### `back`
 
@@ -96,7 +96,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cli_session_issuer_unverified` | The stored CLI session does not record the cloud that issued its credential, as a session saved by an older CLI does not, so the credential is not sent. Run agent-device auth login. |
 | `cloud_auth_redirect_refused` | A cloud auth request got a redirect it does not follow: to another origin, past the third hop, or to a missing Location or one with a username or password. Nothing was sent to the target. |
 | `cloud_invalid_origin` | The cloud API origin is not an HTTP(S) URL or includes user information. |
-| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
+| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. A 5xx answer is not one of these. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
 | `cloud_origin_mismatch` | A hosted connection already records the API origin that owns its lease. |
 | `cloud_api_key_required` | The configured cloud origin needs its own API key or CLI login. |
 | `cloud_catalog_key_origin_mismatch` | The API key and selected cloud endpoint specify different origins. |
@@ -124,7 +124,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
+| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. A 5xx answer is not one of these. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
 | `connection_busy` | A connection operation is in progress for the session. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 
@@ -682,7 +682,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
+| `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. A 5xx answer is not one of these. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
 | `cloud_attachment_unavailable` | The saved session attachment is missing, invalid, or for a different transport. |
 | `cloud_credential_store_unsafe` | A cloud credential directory or file is unsafe to reuse. |
 | `cloud_connection_record_malformed` | The saved cloud connection record does not have a valid format. |

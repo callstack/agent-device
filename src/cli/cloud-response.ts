@@ -3,7 +3,8 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 const CLOUD_RESPONSE_REASONS = {
   // The cloud API origin answered with a redirect, a web page, a successful response that is not
   // JSON, or a release reply that does not confirm the session ended. The CLI does not retry the
-  // request. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin.
+  // request. A 5xx answer is not one of these. Check that AGENT_DEVICE_CLOUD_BASE_URL names the
+  // cloud API origin.
   unexpectedAnswer: {
     reason: 'cloud_api_unexpected_answer',
     commands: ['auth', 'connect', 'disconnect'],
@@ -31,23 +32,30 @@ export async function readCloudJsonResponse<T>(
     } catch {
       // Only a body that cannot be read can hold a marker, so a body that is not JSON is read as one
       // that carries none, and the status below still refuses the request.
-      if (response.ok) throw unexpectedCloudApiAnswer(options.origin, status);
+      if (response.ok || isWebPage(response)) {
+        throw unexpectedCloudApiAnswer(options.origin, status);
+      }
     }
   }
   if (!response.ok) {
     // A marker the caller recognizes is its answer to this request, so it is read before the status
     // is rejected generically. The failure it raises is the caller's own: no body text is copied.
-    const classified = options.classifyRejectedBody?.(parsed);
-    if (classified) throw classified;
-    const code = status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
-    throw new AppError(code, options.rejectedMessage, {
-      status,
-      ...(status === 429 || status >= 500
-        ? { retriable: true, hint: 'Retry the request later. Do not sign in again.' }
-        : {}),
-    });
+    throw (
+      options.classifyRejectedBody?.(parsed) ??
+      rejectedCloudRequest(status, options.rejectedMessage)
+    );
   }
   return parsed as T;
+}
+
+function rejectedCloudRequest(status: number, message: string): AppError {
+  const code = status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
+  return new AppError(code, message, {
+    status,
+    ...(status === 429 || status >= 500
+      ? { retriable: true, hint: 'Retry the request later. Do not sign in again.' }
+      : {}),
+  });
 }
 
 export function asCloudRecord(value: unknown): Record<string, unknown> | undefined {
@@ -81,16 +89,20 @@ export async function fetchCloudApi(url: URL, init: RequestInit): Promise<Respon
 
 /**
  * Refuses a redirect or a web page, which the cloud API never answers with. The caller sends the
- * request with `redirect: 'manual'`, so no credential follows a redirect. A 5xx page passes: a
- * gateway answers with one while the API is unavailable, and the caller treats it as such.
+ * request with `redirect: 'manual'`, so no credential follows a redirect.
  */
 export function requireCloudApiAnswer(response: Response, origin: string): Response {
   const { status } = response;
   const redirected = status >= 300 && status < 400;
-  const page = status < 500 && /^\s*text\/html\b/i.test(response.headers.get('content-type') ?? '');
-  if (!redirected && !page) return response;
+  if (!redirected && !isWebPage(response)) return response;
   void response.body?.cancel().catch(() => undefined);
   throw unexpectedCloudApiAnswer(origin, status);
+}
+
+// A 5xx page is not one: a gateway answers with it while the API is unavailable.
+function isWebPage(response: Response): boolean {
+  const type = response.headers.get('content-type') ?? '';
+  return response.status < 500 && /^\s*text\/html\b/i.test(type);
 }
 
 export function isUnexpectedCloudApiAnswer(error: unknown): boolean {

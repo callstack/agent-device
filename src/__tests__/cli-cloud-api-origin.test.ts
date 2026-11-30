@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import { postCloudAuthJson } from '../cli/cloud-auth-request.ts';
 import { listCloudVendors } from '../cli/connection/cloud-catalog.ts';
 import {
   createCloudSession,
@@ -182,6 +183,17 @@ test('a gateway error page is retried until the origin redirects', async () => {
 
   await refused;
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test.each([401, 404])('sign-in reports a %i web page as not the cloud API', async (status) => {
+  await expect(
+    postCloudAuthJson({
+      baseUrl: access.cloudBaseUrl,
+      pathName: '/api/control-plane/device-auth/start',
+      body: {},
+      fetchImpl: async () => page(status),
+    }),
+  ).rejects.toMatchObject({ details: { reason, origin: access.cloudBaseUrl, status } });
 });
 
 test('the vendor catalog reports an origin that serves a web page', async () => {
