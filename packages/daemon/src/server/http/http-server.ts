@@ -11,8 +11,12 @@ import { AsyncResource } from 'node:async_hooks';
 import http from 'node:http';
 import { TLSSocket } from 'node:tls';
 import { randomUUID } from 'node:crypto';
-import type { DiagnosticsRecordRef, NormalizedError } from '@agent-device/kernel/errors';
-import { normalizeError } from '@agent-device/kernel/errors';
+import type {
+  DiagnosticsRecordRef,
+  NormalizedError,
+  ReasonTable,
+} from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { LEASE_BACKENDS } from '@agent-device/kernel/contracts';
 import { isRecord } from '@agent-device/kernel/record';
 import type { DaemonInvokeFn, DaemonRequest } from '../../core/daemon-request.ts';
@@ -93,6 +97,10 @@ import {
 
 const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
+const DAEMON_RPC_INGRESS_REASONS = {
+  // The RPC body did not complete before its preauthorization deadline, so nothing was dispatched.
+  preauthDeadlineExceeded: { reason: 'RPC_PREAUTH_DEADLINE_EXCEEDED' },
+} as const satisfies ReasonTable<'daemon RPC ingress'>;
 type RpcBodyBudget = { bytes: number };
 /** What this daemon serves over HTTP beyond the base RPC contract, as `/health` advertises it. */
 const DAEMON_HTTP_CAPABILITIES = [
@@ -316,7 +324,13 @@ function readRpcRequestBody(
     release();
     if (!res.headersSent && !res.writableEnded) {
       res.once('finish', () => req.destroy());
-      sendRpcRefusal(res, rpcRefusal(null, -32000, 'RPC ingress deadline exceeded', 408));
+      const error = normalizeError(
+        new AppError('COMMAND_FAILED', 'RPC ingress deadline exceeded', {
+          reason: DAEMON_RPC_INGRESS_REASONS.preauthDeadlineExceeded.reason,
+          dispatched: 'no',
+        }),
+      );
+      sendRpcRefusal(res, rpcRefusal(null, -32000, error.message, 408, error));
     } else {
       req.destroy();
     }

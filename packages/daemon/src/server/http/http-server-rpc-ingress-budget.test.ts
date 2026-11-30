@@ -1,8 +1,54 @@
 import http from 'node:http';
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { postRpcCommand, startRpcServer } from '../__tests__/http-server-rpc.fixtures.ts';
+
+test('preauthorization body deadline answers with a typed reason before dispatch', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  let dispatched = 0;
+  const { port, server } = await startRpcServer('budget-token', async () => {
+    dispatched += 1;
+    return { ok: true, data: {} };
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const reached = new Promise<void>((resolve) => server.once('request', () => resolve()));
+  let request!: http.ClientRequest;
+  const response = new Promise<{ status: number; body: string }>((resolve, reject) => {
+    request = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/rpc',
+      headers: { 'content-type': 'application/json' },
+    });
+    request.on('response', (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () =>
+        resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }),
+      );
+    });
+    request.on('error', reject);
+    request.flushHeaders();
+  });
+  try {
+    await reached;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const answered = await response;
+    const body = JSON.parse(answered.body) as {
+      error?: { data?: { details?: { reason?: string; dispatched?: string } } };
+    };
+    assert.equal(answered.status, 408);
+    assert.equal(body.error?.data?.details?.reason, 'RPC_PREAUTH_DEADLINE_EXCEEDED');
+    assert.equal(body.error?.data?.details?.dispatched, 'no');
+    assert.equal(dispatched, 0);
+  } finally {
+    vi.useRealTimers();
+    request.destroy();
+    await closeLoopbackServer(server);
+  }
+});
 
 test('unfinished unauthenticated RPC bodies do not block authenticated dispatch', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;

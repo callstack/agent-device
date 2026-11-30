@@ -599,6 +599,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `coordinate_unit_density_unknown` | No density is known before dispatch: the device answered no density read and no `coordinateDensity` came with the request, so its dp geometry cannot be converted. Nothing was dispatched. |
 
+### Daemon RPC ingress
+
+| Reason | Meaning |
+| --- | --- |
+| `RPC_PREAUTH_DEADLINE_EXCEEDED` | The RPC body did not complete before its preauthorization deadline, so nothing was dispatched. |
+
 ### Daemon lifecycle
 
 | Reason | Meaning |
