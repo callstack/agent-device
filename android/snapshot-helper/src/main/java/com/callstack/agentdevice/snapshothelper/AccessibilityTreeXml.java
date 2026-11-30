@@ -184,7 +184,15 @@ final class AccessibilityTreeXml {
     xml.append(prefix);
     int consumed = appendEscaped(xml, value, escapedBudget);
     xml.append('"');
-    if (consumed < value.length()) stats.truncated = true;
+    if (consumed < value.length()) {
+      String clippedMarker = " " + name + "-clipped=\"true\"";
+      if (escapedBudget < MAX_APP_ATTRIBUTE_CHARS
+          || xml.length() + clippedMarker.length() > MAX_XML_CHARS) {
+        stats.truncated = true;
+      } else {
+        xml.append(clippedMarker);
+      }
+    }
   }
 
   private static void appendNonNegativeAttribute(StringBuilder xml, String name, int value) {

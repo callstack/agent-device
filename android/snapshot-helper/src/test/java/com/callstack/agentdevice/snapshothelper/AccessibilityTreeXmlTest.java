@@ -19,11 +19,11 @@ public final class AccessibilityTreeXmlTest {
     StringBuilder xml = new StringBuilder();
     AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
     AccessibilityTreeXml.appendAppAttribute(xml, "text", value, stats);
-    if (xml.length() > 64 * 1024 + " text=\"\"".length()) {
+    if (xml.length() > 64 * 1024 + " text=\"\" text-clipped=\"true\"".length()) {
       throw new AssertionError("Escaped app attribute exceeded its serialized limit");
     }
-    if (!stats.truncated || !xml.toString().endsWith("\"")) {
-      throw new AssertionError("Escaped app attribute must report truncation and stay well formed");
+    if (stats.truncated || !xml.toString().endsWith(" text-clipped=\"true\"")) {
+      throw new AssertionError("Clipped value must stay distinct from missing nodes and stay well formed");
     }
   }
 
