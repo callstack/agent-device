@@ -2,7 +2,7 @@
 
 The CLI client trusts its caller to choose local destinations.
 The client trusts a remote daemon for data and validated identifiers.
-Scripts and remote record stop reject daemon paths (#4518). Trace and perf take them.
+Remote downloads use client paths. Unnamed trace and perf files are unique in the client cwd.
 The daemon admits its state directory. Nobody trusts the network or other local users.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.
 ADR 0041 owns credential transport.

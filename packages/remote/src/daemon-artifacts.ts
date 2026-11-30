@@ -722,29 +722,12 @@ function withoutScriptFieldOwner(
   return kept;
 }
 
-/**
- * Whether this request finishes a trace or perf capture whose destination the daemon echoes
- * from an earlier request. The finishing actions mirror `request-finalization.ts`.
- */
-function finishesEarlierClientCapture(req: DaemonWireRequest): boolean {
-  const [first, second, third] = (req.positionals ?? []).map((value) => value.toLowerCase());
-  switch (req.command) {
-    case 'trace':
-      return first === 'stop';
-    case 'perf':
-      return third === 'stop' || third === 'report' || (first === 'trace' && second === 'stop');
-    default:
-      return false;
-  }
-}
-
 function isRecordStop(req: DaemonWireRequest): boolean {
   return req.command === 'record' && req.positionals?.[0]?.toLowerCase() === 'stop';
 }
 
 /**
  * A path from this request wins. A record stop without one can use only a plain name in cwd.
- * Trace and perf stop or report can still use an echoed destination from an earlier request.
  * A NUL in a response file name cannot provide a fallback destination.
  */
 function resolveMaterializedArtifactPath(
@@ -763,11 +746,17 @@ function resolveMaterializedArtifactPath(
     const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
     return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
   }
-  if (hasNonEmptyString(artifact.localPath) && finishesEarlierClientCapture(req)) {
-    return { path: artifact.localPath, fallback: false };
-  }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
-  return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
+  if (!fallbackPath) return undefined;
+  if (req.command === 'trace' || req.command === 'perf') {
+    const extension = path.extname(fallbackPath);
+    const stem = path.basename(fallbackPath, extension);
+    return {
+      path: path.join(path.dirname(fallbackPath), `${stem}-${crypto.randomUUID()}${extension}`),
+      fallback: false,
+    };
+  }
+  return { path: fallbackPath, fallback: false };
 }
 
 function resolveOrdinaryArtifactFallbackPath(

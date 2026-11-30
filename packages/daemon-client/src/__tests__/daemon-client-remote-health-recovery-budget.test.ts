@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, test, vi } from 'vitest';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { sendToDaemon } from '../index.ts';
 
@@ -71,7 +71,12 @@ function remoteSessionList() {
   };
 }
 
+beforeEach(() => {
+  vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
+});
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

@@ -1,46 +1,35 @@
-// A remote daemon token over plain http off loopback is warned about from the settings the client
-// reads, before the first request leaves.
-
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { afterEach, test, vi } from 'vitest';
-import { beginStderrCapture, createTestHostEnvironment } from '@agent-device/test-kit';
+import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { assertRemoteServesCheckedRpc } from '../index.ts';
+
+function isTransportRefusal(error: unknown): boolean {
+  const value = error as { code?: string; details?: { reason?: string } };
+  return (
+    value?.code === 'INVALID_ARGS' && value.details?.reason === 'insecure_credential_transport'
+  );
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The stderr written by the time the first request to `daemonBaseUrl` opens; nothing is sent. */
-async function stderrAtFirstSend(
-  daemonBaseUrl: string,
-  env: Record<string, string> = {},
-): Promise<string> {
-  const stderr = beginStderrCapture();
-  let atSend: string | undefined;
-  vi.spyOn(http, 'request').mockImplementation(() => {
-    atSend ??= stderr.read();
-    throw new Error('stop at the socket');
-  });
-  try {
-    await assert.rejects(
-      assertRemoteServesCheckedRpc(
-        { daemonBaseUrl, daemonAuthToken: 'remote-secret' },
-        createTestHostEnvironment({ env }),
-      ),
-    );
-  } finally {
-    stderr.restore();
-  }
-  assert.ok(atSend !== undefined, 'the client never reached the socket');
-  return atSend;
-}
+test('a plain http daemon off loopback is refused before the token leaves', async () => {
+  const request = vi.spyOn(http, 'request');
 
-test('a plain http daemon off loopback is warned about before the token leaves', async () => {
-  const warning = await stderrAtFirstSend('http://warned.example.test:7777/agent-device');
+  await assert.rejects(
+    assertRemoteServesCheckedRpc(
+      {
+        daemonBaseUrl: 'http://fleet.example.test:7777/agent-device',
+        daemonAuthToken: 'remote-secret',
+      },
+      createTestHostEnvironment({ env: {} }),
+    ),
+    isTransportRefusal,
+  );
 
-  assert.match(warning, /http:\/\/warned\.example\.test:7777 are sent in cleartext/);
-  assert.doesNotMatch(warning, /remote-secret|agent-device\/health/);
+  assert.equal(request.mock.calls.length, 0);
 });
 
 test.each([
@@ -50,6 +39,16 @@ test.each([
     'http://overridden.example.test:7777',
     { AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: '1' },
   ],
-] as const)('%s is not warned about', async (_label, daemonBaseUrl, env) => {
-  assert.equal(await stderrAtFirstSend(daemonBaseUrl, env), '');
+] as const)('%s reaches the transport', async (_label, daemonBaseUrl, env) => {
+  const request = vi.spyOn(http, 'request').mockImplementation(() => {
+    throw new Error('stop at the socket');
+  });
+
+  await assert.rejects(
+    assertRemoteServesCheckedRpc(
+      { daemonBaseUrl, daemonAuthToken: 'remote-secret' },
+      createTestHostEnvironment({ env }),
+    ),
+  );
+  assert.ok(request.mock.calls.length > 0);
 });

@@ -27,7 +27,7 @@ function proxyFor(upstreamBaseUrl: string, upstreamFetch?: DaemonProxyOptions['u
   });
 }
 
-test('construction warns about a plain http upstream off loopback, ahead of any send', async () => {
+test('plain http upstream off loopback is refused ahead of any send', async () => {
   const atSend: string[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
     atSend.push(stderr);
@@ -35,12 +35,9 @@ test('construction warns about a plain http upstream off loopback, ahead of any 
   });
 
   const proxy = proxyFor('http://upstream.example.test:4310');
-  await vi.waitFor(() => expect(stderr).toContain('http://upstream.example.test:4310'));
+  const response = await proxy.handle(health());
+  expect(response.status).toBe(400);
   expect(atSend).toEqual([]);
-
-  await proxy.handle(health());
-  expect(atSend).toEqual([stderr]);
-  expect(stderr).toContain('Use https, a loopback upstream, or your own upstreamFetch.');
   expect(stderr).not.toMatch(/daemon-secret|AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT/);
 });
 

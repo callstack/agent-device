@@ -1,9 +1,8 @@
-// Cloud login, refresh and profile requests warn before a credential goes over plain http to a host
-// that is not loopback. The stored issuer is judged too, and the override covers it.
+// Cloud login, refresh and profile requests refuse cleartext before sending a credential.
 
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'vitest';
-import { beginStderrCapture, mkdtempForTestSync, type StreamCapture } from '@agent-device/test-kit';
+import { test } from 'vitest';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { loginWithDeviceAuth, resolveRemoteAuth, writeCliSession } from '../auth-session.ts';
 import { CLI_SESSION_FORMAT_VERSION } from '../cli-session-format.ts';
 import { resolveCloudConnectProfile } from '../connection/cloud-profile.ts';
@@ -15,17 +14,18 @@ const flags = {
   daemonBaseUrl: 'https://bridge.agent-device.dev',
 };
 
-let stderr: StreamCapture | undefined;
-afterEach(() => {
-  stderr?.restore();
-});
+function isTransportRefusal(error: unknown): boolean {
+  const value = error as { code?: string; details?: { reason?: string } };
+  return (
+    value?.code === 'INVALID_ARGS' && value.details?.reason === 'insecure_credential_transport'
+  );
+}
 
-/** A cloud that records the stderr written by the time each request reaches it. */
+/** A cloud that records requests that reach the transport. */
 function recordingCloud(answer: (url: string) => unknown) {
-  stderr = beginStderrCapture();
   const atSend: string[] = [];
   const fetch = async (url: URL | RequestInfo): Promise<Response> => {
-    atSend.push(stderr!.read());
+    atSend.push(String(url));
     return Response.json(answer(String(url)));
   };
   return { atSend, fetch };
@@ -46,7 +46,7 @@ function storeSession(cloudBaseUrl: string): string {
   return stateDir;
 }
 
-test('login warns before the first request to a plain http cloud', async () => {
+test('login refuses a plain http cloud before its first request', async () => {
   const cloud = recordingCloud((url) =>
     url.endsWith('/start')
       ? {
@@ -61,36 +61,37 @@ test('login warns before the first request to a plain http cloud', async () => {
         },
   );
 
-  await loginWithDeviceAuth({
-    stateDir: mkdtempForTestSync('agent-device-cloud-transport-login-'),
-    flags,
-    env: { AGENT_DEVICE_CLOUD_BASE_URL: 'http://login.example.test' },
-    io: {
-      stdinIsTTY: true,
-      stdoutIsTTY: true,
-      stderr: { write: () => true },
-      openBrowser: async () => {},
-      fetch: cloud.fetch,
-    },
-  });
+  await assert.rejects(
+    loginWithDeviceAuth({
+      stateDir: mkdtempForTestSync('agent-device-cloud-transport-login-'),
+      flags,
+      env: { AGENT_DEVICE_CLOUD_BASE_URL: 'http://login.example.test' },
+      io: {
+        stdinIsTTY: true,
+        stdoutIsTTY: true,
+        stderr: { write: () => true },
+        openBrowser: async () => {},
+        fetch: cloud.fetch,
+      },
+    }),
+    isTransportRefusal,
+  );
 
-  assert.equal(cloud.atSend.length, 2);
-  assert.match(cloud.atSend[0]!, /http:\/\/login\.example\.test are sent in cleartext/);
-  assert.equal(cloud.atSend[1], cloud.atSend[0], 'one warning per origin');
+  assert.equal(cloud.atSend.length, 0);
 });
 
 test.each([
-  ['warns about', 'http://issuer.example.test', {}, /issuer\.example\.test are sent in cleartext/],
+  ['refuses', 'http://issuer.example.test', {}, false],
   [
-    'honors the override for',
+    'admits with the override',
     'http://allowed-issuer.example.test',
     { AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: '1' },
-    /^$/,
+    true,
   ],
-] as const)('a refresh %s the stored plain http issuer', async (_label, issuer, env, expected) => {
+] as const)('a refresh %s the stored plain http issuer', async (_label, issuer, env, admitted) => {
   const cloud = recordingCloud(() => ({ accessToken: 'adc_agent_fresh' }));
 
-  await resolveRemoteAuth({
+  const request = resolveRemoteAuth({
     command: 'snapshot',
     flags,
     stateDir: storeSession(issuer),
@@ -99,11 +100,12 @@ test.each([
     io: { fetch: cloud.fetch },
   });
 
-  assert.equal(cloud.atSend.length, 1);
-  assert.match(cloud.atSend[0]!, expected);
+  if (admitted) await request;
+  else await assert.rejects(request, isTransportRefusal);
+  assert.equal(cloud.atSend.length, admitted ? 1 : 0);
 });
 
-test('the profile request warns before it sends the access token', async () => {
+test('the profile request refuses before it sends the access token', async () => {
   const cloud = recordingCloud(() => ({}));
 
   await assert.rejects(
@@ -117,10 +119,8 @@ test('the profile request warns before it sends the access token', async () => {
       },
       fetchImpl: cloud.fetch,
     }),
-    /missing profile/,
+    isTransportRefusal,
   );
 
-  assert.equal(cloud.atSend.length, 1);
-  assert.match(cloud.atSend[0]!, /http:\/\/profile\.example\.test are sent in cleartext/);
-  assert.doesNotMatch(cloud.atSend[0]!, /adc_live_secret/);
+  assert.equal(cloud.atSend.length, 0);
 });

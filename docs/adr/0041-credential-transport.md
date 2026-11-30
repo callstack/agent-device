@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-28). Enforcement has not shipped yet; it is tracked in #5182.
+Accepted (2026-11-28). Enforcement is implemented by `admitCredentialDestination`.
 ADR 0006 continues to govern checked RPC.
 
 ## Rules at a glance

@@ -509,6 +509,7 @@ test('sendToDaemon reuses reachable local HTTP daemon metadata with token params
 });
 
 test('sendToDaemon uses explicit remote daemon base URL and auth token', async () => {
+  vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
   let authHeader = '';
   let tokenHeader = '';
   let rpcRequest: Record<string, unknown> | null = null;
@@ -606,6 +607,7 @@ test('sendToDaemon uses explicit remote daemon base URL and auth token', async (
     assert.equal((rpcRequest as any)?.params?.token, 'remote-secret');
     assert.equal((rpcRequest as any)?.params?.flags?.daemonAuthToken, undefined);
   } finally {
+    vi.unstubAllEnvs();
     (http as unknown as { request: typeof http.request }).request = originalHttpRequest;
     if (previousBaseUrl === undefined) delete process.env.AGENT_DEVICE_DAEMON_BASE_URL;
     else process.env.AGENT_DEVICE_DAEMON_BASE_URL = previousBaseUrl;
@@ -708,6 +710,7 @@ test.each([
 );
 
 test('sendToDaemon sends lease helpers as top-level JSON-RPC methods over HTTP', async () => {
+  vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
   const rpcRequests: Record<string, unknown>[] = [];
   const originalHttpRequest = http.request;
   (http as unknown as { request: typeof http.request }).request = ((
@@ -844,6 +847,7 @@ test('sendToDaemon sends lease helpers as top-level JSON-RPC methods over HTTP',
       leaseId: 'lease-new',
     });
   } finally {
+    vi.unstubAllEnvs();
     (http as unknown as { request: typeof http.request }).request = originalHttpRequest;
     if (previousBaseUrl === undefined) delete process.env.AGENT_DEVICE_DAEMON_BASE_URL;
     else process.env.AGENT_DEVICE_DAEMON_BASE_URL = previousBaseUrl;

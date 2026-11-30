@@ -83,6 +83,7 @@ type MaterializationCase = {
   fileName?: string;
   expected?: string;
   generatedName?: RegExp;
+  protectedPath?: string;
 };
 
 const posixNameCases: MaterializationCase[] = [
@@ -140,18 +141,23 @@ test.for<MaterializationCase>([
     expected: 'cwd/clip.mp4',
   },
   {
-    name: 'a perf cpu profile stop accepts the echo of its start destination',
+    name: 'a perf cpu profile stop ignores the daemon echo of its start destination',
     command: 'perf',
     positionals: ['cpu', 'profile', 'stop'],
     localPath: 'client/cpu.trace',
     fileName: 'cpu.trace',
-    expected: 'client/cpu.trace',
+    generatedName: /^cpu-[0-9a-f-]{36}\.trace$/,
+    protectedPath: 'cwd/cpu.trace',
   },
   ...(process.platform === 'win32' ? [] : posixNameCases),
 ])('remote artifact materialization: $name', async (c, t) => {
   if (await skipWhenLoopbackUnavailable(t, 'remote artifact download')) return;
   const root = mkdtempForTestSync('agent-device-remote-artifact-path-');
   const inRoot = (relative: string) => path.join(root, relative);
+  if (c.protectedPath) {
+    fs.mkdirSync(path.dirname(inRoot(c.protectedPath)), { recursive: true });
+    fs.writeFileSync(inRoot(c.protectedPath), 'protected');
+  }
   const field = c.field ?? 'path';
   const server = http.createServer((_req, res) => res.end('artifact-bytes'));
   try {
@@ -193,6 +199,7 @@ test.for<MaterializationCase>([
       expect(path.basename(String(saved))).toMatch(c.generatedName ?? /^path-\d+$/);
     }
     expect(fs.readFileSync(String(saved), 'utf8')).toBe('artifact-bytes');
+    if (c.protectedPath) expect(fs.readFileSync(inRoot(c.protectedPath), 'utf8')).toBe('protected');
     expect(fs.existsSync(inRoot('outside'))).toBe(false);
   } finally {
     await closeLoopbackServer(server);

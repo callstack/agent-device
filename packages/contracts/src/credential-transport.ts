@@ -5,8 +5,7 @@ import { isLoopbackHostname } from './loopback-host.ts';
 const CREDENTIAL_TRANSPORT_REASONS = {
   // A first-party credential would go to a configured URL that is neither https nor plain http to a
   // loopback host, and the CLI or SDK environment does not set
-  // AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 (@agent-device/proxy has no override). agent-device
-  // 0.21.x warns on stderr instead of failing with it; 0.22 refuses with it before sending anything.
+  // AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 (@agent-device/proxy has no override).
   insecureTransport: { reason: 'insecure_credential_transport' },
 } as const satisfies ReasonTable<'remote connection'>;
 

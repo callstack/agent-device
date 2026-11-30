@@ -143,7 +143,7 @@ By default, `/rpc`, `/health` and request diagnostics use global `fetch`.
 
 The default transport sends `upstreamToken` to `upstreamBaseUrl`, so use https, a loopback
 upstream (`localhost`, `127.0.0.0/8`, or `::1`), or your own `upstreamFetch`. For any other URL,
-0.21.x `createDaemonProxy` warns on stderr, and 0.22 refuses to send the token, with reason
+`createDaemonProxy` refuses to send the token, with reason
 `insecure_credential_transport`. With `upstreamFetch`, the URL is not checked: your transport owns
 the route.
 

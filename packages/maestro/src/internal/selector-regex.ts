@@ -1,11 +1,59 @@
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+
+const MAESTRO_SELECTOR_REGEX_REASONS = {
+  // The selector pattern uses constructs that the bounded matcher cannot safely execute.
+  unsafe: { reason: 'maestro_selector_regex_unsafe' },
+} as const satisfies ReasonTable<'maestro selector regex'>;
+
 const REGEX_SYNTAX = new Set(String.raw`^$\.*+?()[]{}|`);
+const MAX_PATTERN_LENGTH = 256;
+const MAX_VALUE_LENGTH = 8192;
+const UNSUPPORTED_PATTERN_SYNTAX = new Set(['(', ')', '{', '}', '|', '[', ']']);
+const VARIABLE_QUANTIFIERS = new Set(['*', '+', '?']);
 
 export function matchesMaestroRegex(value: string, pattern: string): boolean {
+  if (pattern.length > MAX_PATTERN_LENGTH || value.length > MAX_VALUE_LENGTH) {
+    unsafeMaestroRegex();
+  }
+  assertBoundedMaestroPattern(pattern);
   try {
     return new RegExp(`^(?:${pattern})$`, 'ims').test(value);
   } catch {
     return value.toLocaleLowerCase() === pattern.toLocaleLowerCase();
   }
+}
+
+// No groups, alternatives, classes, or counted repeats means one variable quantifier can only
+// repeat one atom. The matcher has linear work for this deliberately narrow subset.
+function assertBoundedMaestroPattern(pattern: string): void {
+  if ([...pattern].some((character) => UNSUPPORTED_PATTERN_SYNTAX.has(character)))
+    unsafeMaestroRegex();
+  if (/\\[1-9]/.test(pattern)) unsafeMaestroRegex();
+  if (countVariableQuantifiers(pattern) > 1) unsafeMaestroRegex();
+}
+
+function countVariableQuantifiers(pattern: string): number {
+  let escaped = false;
+  let count = 0;
+  for (const character of pattern) {
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (VARIABLE_QUANTIFIERS.has(character)) count += 1;
+  }
+  return count;
+}
+
+function unsafeMaestroRegex(): never {
+  throw new AppError('INVALID_ARGS', 'Maestro selector regular expression is too complex.', {
+    reason: MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason,
+    retriable: false,
+  });
 }
 
 export function literalFromMaestroRegex(pattern: string): string | undefined {

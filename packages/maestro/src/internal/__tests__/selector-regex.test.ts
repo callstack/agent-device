@@ -2,9 +2,26 @@ import { expect, test } from 'vitest';
 import { literalFromMaestroRegex, matchesMaestroRegex } from '../selector-regex.ts';
 
 test('matches Maestro regex as case-insensitive full patterns', () => {
-  expect(matchesMaestroRegex('Item 22\nready', String.raw`item \d{2}.+ready`)).toBe(true);
+  expect(matchesMaestroRegex('Item 22\nready', String.raw`item \d\d.+ready`)).toBe(true);
+  expect(() => matchesMaestroRegex('Item 22\nready', String.raw`item \d{2}.+ready`)).toThrow();
   expect(matchesMaestroRegex('Item 22 ready later', 'Item 22 ready')).toBe(false);
-  expect(matchesMaestroRegex('Item [ready', 'item [ready')).toBe(true);
+  expect(matchesMaestroRegex('Item \\', 'item \\')).toBe(true);
+});
+
+test.each([
+  '(a+)+',
+  '(a|aa)+',
+  'a*a*',
+  '(a+){2}',
+  String.raw`(a+)\1`,
+  '(a|aa)(a|aa)(a|aa)(a|aa)(a|aa)(a|aa)',
+])('refuses a backtracking Maestro selector pattern %s', (pattern) => {
+  expect(() => matchesMaestroRegex(`${'a'.repeat(4096)}X`, pattern)).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
 });
 
 test('extracts only patterns that are exact literals', () => {
