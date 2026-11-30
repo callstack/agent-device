@@ -35,7 +35,9 @@ export function resolveConfigDefaults(options: {
     mergeDefinedFlags(defaults.flags, parsed.flags);
     if (parsed.devicePin) defaults.devicePin = parsed.devicePin;
   }
-  mergeDefinedFlags(defaults.flags, readEnvFlagDefaults(options.env, options.command));
+  if (options.command !== 'help' && !options.cliFlags.help) {
+    mergeDefinedFlags(defaults.flags, readEnvFlagDefaults(options.env, options.command));
+  }
   if (defaults.devicePin) mergeDefinedFlags(defaults.flags, defaults.devicePin.selector);
   return defaults;
 }
