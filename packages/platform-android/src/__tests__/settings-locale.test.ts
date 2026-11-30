@@ -223,7 +223,7 @@ test('settings locale refuses a newer installed helper before running its code',
   );
 });
 
-test('a locale refusal keeps the snapshot install memo and makes the next locale call inspect the install', async () => {
+test('a locale refusal keeps the snapshot install memo and makes the next helper use repair it', async () => {
   await withHelperDevice(
     async ({ calls, device, helper, artifact }) => {
       await expect(setAndroidSetting(device, 'locale', 'en-IN')).rejects.toMatchObject({
@@ -244,8 +244,8 @@ test('a locale refusal keeps the snapshot install memo and makes the next locale
         artifact,
         deviceKey: `android:${device.id}`,
       });
-      expect(install).toMatchObject({ reason: 'current', installed: false });
-      expect(snapshotCalls.map((args) => args.join(' '))).toEqual([VERSION_QUERY]);
+      expect(install).toMatchObject({ reason: 'unverifiable', installed: true });
+      expect(snapshotCalls.map((args) => args.join(' '))).toContain(VERSION_QUERY);
 
       const firstCall = calls.length;
       await expect(setAndroidSetting(device, 'locale', 'en-IN')).rejects.toMatchObject({
@@ -258,7 +258,7 @@ test('a locale refusal keeps the snapshot install memo and makes the next locale
   );
 });
 
-test('a locale call that saw no refusal keeps a refusal recorded while it prepared the helper', async () => {
+test('a concurrent locale call repairs a replaced helper while another call prepares it', async () => {
   let pmPathFails = false;
   await withHelperDevice(
     async ({ calls, device, helper }) => {
@@ -280,9 +280,9 @@ test('a locale call that saw no refusal keeps a refusal recorded while it prepar
       const callA = setAndroidSetting(device, 'locale', 'de-DE');
       await preparing;
 
-      // Call B refuses the APK and records a recheck.
-      await expect(setAndroidSetting(device, 'locale', 'de-DE')).rejects.toMatchObject({
-        details: { reason: 'locale-helper-apk-unverified' },
+      // Call B revalidates the cached install and repairs the replaced APK before dispatch.
+      await expect(setAndroidSetting(device, 'locale', 'de-DE')).resolves.toMatchObject({
+        locale: 'de-DE',
       });
 
       // Call A resumes and fails on the transport, so it answers no refusal.
@@ -307,29 +307,24 @@ test('a locale call that saw no refusal keeps a refusal recorded while it prepar
   );
 });
 
-test('settings locale refuses a helper package replaced after a cached install decision, then rechecks it', async () => {
+test('settings locale repairs a helper package replaced after a cached install decision', async () => {
   await withHelperDevice(async ({ calls, device, helper }) => {
     await setAndroidSetting(device, 'locale', 'en-IN');
     let firstCall = calls.length;
     helper.apkPath = `/data/app/~~c3==/${PACKAGE}-d4==/base.apk`;
     helper.files.set(helper.apkPath, 'another-apk');
-    await expect(setAndroidSetting(device, 'locale', 'de-DE')).rejects.toMatchObject({
-      code: 'COMMAND_FAILED',
-      details: {
-        reason: 'locale-helper-apk-unverified',
-        dispatched: 'no',
-        apkPath: helper.apkPath,
-      },
+    await expect(setAndroidSetting(device, 'locale', 'de-DE')).resolves.toMatchObject({
+      locale: 'de-DE',
     });
     expect(calls.slice(firstCall).map((args) => args.join(' '))).toContain(VERSION_QUERY);
-    expect(helper.launches).toHaveLength(1);
+    expect(helper.launches).toHaveLength(2);
 
     // The genuine helper is back; the next locale command inspects the package again.
     helper.files.set(helper.apkPath, HELPER_BYTES);
     firstCall = calls.length;
     await setAndroidSetting(device, 'locale', 'de-DE');
     expect(calls.slice(firstCall).map((args) => args.join(' '))).toContain(VERSION_QUERY);
-    expect(helper.launches).toHaveLength(2);
+    expect(helper.launches).toHaveLength(3);
   });
 });
 
