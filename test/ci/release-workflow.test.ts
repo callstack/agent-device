@@ -9,6 +9,7 @@ const source = fs.readFileSync(path.join(repoRoot, '.github/workflows/release.ym
 type Job = {
   'cache-mode'?: string;
   'runs-on'?: string;
+  needs?: string[];
   environment?: string;
   permissions?: Record<string, string>;
   steps?: Array<{
@@ -62,11 +63,12 @@ test('the publisher authenticates through OIDC alone', () => {
 test('the build uses a disposable key only for dry runs until isolated release signing exists', () => {
   const steps = workflow.jobs.build?.steps ?? [];
   const refusal = steps.find(
-    (step) => step.name === 'Refuse production release until helper signing is isolated',
+    (step) => step.name === 'Pause nightly and stable release until helper signing is isolated',
   );
   const checkout = steps.find((step) => step.name === 'Checkout');
   expect(refusal?.if).toBe("needs.plan.outputs.mode != 'dry-run'");
   expect(steps.indexOf(refusal!)).toBeLessThan(steps.indexOf(checkout!));
+  expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
   const sdk = steps.find((step) => step.uses === './.github/actions/setup-android-sdk');
   expect(sdk?.with?.['ephemeral-helper-signing']).toBe('true');
 

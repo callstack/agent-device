@@ -266,6 +266,7 @@ test('Android helper release refuses before source checkout or metadata executio
     encoding: 'utf8',
   });
   assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /isolated signer and a stable external key/);
   assert.equal(fs.existsSync(f.env.FIXTURE_BUILD_MARKER), false);
 });
 
@@ -333,11 +334,19 @@ for (const [version, tag] of [
         } else {
           assert.equal(manifest.versionCode, 123);
           assert.equal(manifest.assetName, `agent-device-android-${helper}-helper-${version}.apk`);
+          assert.equal(
+            manifest.packageName,
+            `com.callstack.agentdevice.${helper === 'snapshot' ? 'snapshothelper' : 'imehelper'}.v2`,
+          );
           if (helper === 'snapshot') {
             assert.equal(manifest.releaseTag, tag);
             assert.equal(manifest.minSdk, 23);
             assert.equal(manifest.targetSdk, 36);
             assert.equal(manifest.apkUrl, assetUrl(manifest.assetName));
+            assert.equal(
+              manifest.instrumentationRunner,
+              'com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation',
+            );
           } else {
             assert.equal(
               manifest.serviceComponent,
@@ -349,6 +358,20 @@ for (const [version, tag] of [
     }
   }
 }
+
+test('Android helper signing inputs fail before Java compilation', () => {
+  const f = androidBuildFixture('snapshot');
+  f.tool('javac', 'printf compiled > "$FIXTURE_BUILD_MARKER"');
+  const result = run(
+    f.root,
+    { ...f.env, AGENT_DEVICE_ANDROID_KEYSTORE: '' },
+    path.join(f.scripts, 'build-android-helper.sh'),
+    ['1.2.3', path.join(f.root, 'output')],
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /AGENT_DEVICE_ANDROID_KEYSTORE must name/);
+  assert.equal(fs.existsSync(f.env.FIXTURE_BUILD_MARKER), false);
+});
 
 for (const helper of ['snapshot', 'ime'] as const) {
   for (const version of ['1.2.3', '1.2.3-dev', '1.2.3+build.42', '1.2.3-rc.1+build.42']) {
