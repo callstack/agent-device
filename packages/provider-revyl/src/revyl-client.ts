@@ -407,8 +407,7 @@ function resolveRevylArtifactOrigins(
     } catch {
       throw invalidArtifactOrigin(value);
     }
-    const loopback =
-      isLoopbackHostname(url.hostname) && url.origin === new URL(backendUrl).origin;
+    const loopback = isLoopbackHostname(url.hostname) && url.origin === new URL(backendUrl).origin;
     const ipLiteral = isIP(url.hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
     if (
       url.origin !== url.href.replace(/\/$/, '') ||

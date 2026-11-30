@@ -19,6 +19,7 @@ agent-device disconnect
 ```
 
 See the [Revyl guide](https://agent-device.dev/docs/revyl) for setup and supported operations.
+See [SECURITY.md](./SECURITY.md) for the artifact storage trust boundary.
 To update the plugin, run `agent-device plugins update @agent-device/revyl`.
 
 After you add or update the plugin, close your sessions and run `agent-device daemon stop` before reconnecting.

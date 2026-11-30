@@ -60,10 +60,9 @@ test('the plugin declares only the variables it still reads from the environment
     'REVYL_API_KEY',
     'REVYL_ARTIFACT_ORIGINS',
   ]);
-  assert.deepEqual(
-    revyl({ apiKey: 'k', apiUrl: 'https://backend.test' }).credentials?.variables,
-    ['REVYL_ARTIFACT_ORIGINS'],
-  );
+  assert.deepEqual(revyl({ apiKey: 'k', apiUrl: 'https://backend.test' }).credentials?.variables, [
+    'REVYL_ARTIFACT_ORIGINS',
+  ]);
   assert.deepEqual(
     revyl({ apiKey: 'k', apiUrl: 'https://backend.test', artifactOrigins: [] }).credentials
       ?.variables,
