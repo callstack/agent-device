@@ -1,11 +1,12 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
-import type { ConnectBudget } from './hosted-readiness.ts';
+import { HOSTED_READINESS_REASONS, type ConnectBudget } from './hosted-readiness.ts';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import {
   startCloudConnectProgress,
+  writeConnectProgress,
   type CloudAllocationProgress,
 } from './cloud-connect-progress.ts';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
@@ -40,6 +41,8 @@ const CLOUD_SESSION_API_REASONS = {
   budgetExceeded: { reason: 'budget_exceeded', commands: ['connect'] },
   // The account balance cannot cover the cost to start the session.
   insufficientBalance: { reason: 'insufficient_balance', commands: ['connect'] },
+  // The cloud service rate limited session starts until the connect budget ran out.
+  rateLimited: { reason: 'rate_limited', commands: ['connect'] },
   // The cloud session uses an attachment transport this CLI cannot drive.
   transportUnsupported: { reason: 'cloud_transport_unsupported', commands: ['connect'] },
   // The cloud API returned an invalid session response.
@@ -301,6 +304,7 @@ async function postCloudSession(
     ...(request.app ? [request.app.url, encodeURIComponent(request.app.url)] : []),
   ];
   let observeInitialRejection = attempt.observeInitialRejection;
+  let rateLimited = false;
   // Each create waits up to its cap within the budget. A lost response is replayed with the same key.
   for (;;) {
     budget.assertOpen('allocation');
@@ -321,11 +325,39 @@ async function postCloudSession(
       observeInitialRejection,
     ).finally(() => clearTimeout(timer));
     observeInitialRejection = undefined;
+    if (value !== RETRY_CREATION && value.kind === 'rate_limited') {
+      if (!rateLimited) writeConnectProgress('waiting on rate limit', budget);
+      rateLimited = true;
+      await waitOutRateLimit(value.retryAfterMs, budget);
+      continue;
+    }
+    rateLimited = false;
     const created = observeCreateResponse(value, access, attempt);
     if (created) return created;
     const wait = Math.min(CREATE_RETRY_INTERVAL_MS, budget.remainingMs());
     if (wait > 0) await sleep(wait, budget.signal).catch(() => undefined);
   }
+}
+
+/** Waits before the next create, or fails when the budget ends during the rate limit. */
+async function waitOutRateLimit(retryAfterMs: number, budget: ConnectBudget): Promise<void> {
+  const delayMs = Math.max(retryAfterMs, CREATE_RETRY_INTERVAL_MS);
+  const waitMs = Math.min(delayMs, budget.remainingMs());
+  await sleep(waitMs, budget.signal).catch(() => undefined);
+  const stop = budget.stopError('allocation');
+  if (stop?.details?.reason === HOSTED_READINESS_REASONS.cancelled.reason) throw stop;
+  if (!stop && waitMs === delayMs && budget.remainingMs() > 0) return;
+  const seconds = Math.ceil(Math.max(delayMs - waitMs, CREATE_RETRY_INTERVAL_MS) / 1_000);
+  throw new AppError(
+    'COMMAND_FAILED',
+    `The cloud service is rate limiting session starts. Try again in ${seconds} s.`,
+    { status: 429, reason: CLOUD_SESSION_API_REASONS.rateLimited.reason },
+  );
+}
+
+// Only whole seconds count. An HTTP date or any other value leaves the default retry interval.
+function readRetryAfterMs(value: string | null): number {
+  return value && /^\d{1,9}$/.test(value) ? Number(value) * 1_000 : 0;
 }
 
 function observeCreateResponse(
@@ -365,6 +397,10 @@ function isInitialCreateRejection(error: unknown): boolean {
 }
 
 type CreateResponse = CreatedResponse | { kind: 'allocating'; id: string };
+type CreateAnswer =
+  | CreateResponse
+  | { kind: 'rate_limited'; retryAfterMs: number }
+  | typeof RETRY_CREATION;
 
 async function requestCreateResponse(
   url: URL,
@@ -372,7 +408,7 @@ async function requestCreateResponse(
   needs: string[] | undefined,
   credentials: readonly string[],
   observeInitialRejection: (() => void) | undefined,
-): Promise<CreateResponse | typeof RETRY_CREATION> {
+): Promise<CreateAnswer> {
   try {
     return await readCreateResponse(await fetch(url, init), needs, url);
   } catch (error) {
@@ -389,7 +425,7 @@ async function readCreateResponse(
   response: Response,
   needs: string[] | undefined,
   url: URL,
-): Promise<CreateResponse | typeof RETRY_CREATION> {
+): Promise<CreateAnswer> {
   const { status } = response;
   if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
     const body = asCloudRecord(await response.json().catch(() => undefined));
@@ -428,10 +464,14 @@ async function readCreateRefusal(
   status: 400 | 402 | 409 | 422 | 429,
   needs: string[] | undefined,
   origin: string,
-): Promise<CreateResponse | typeof RETRY_CREATION> {
+): Promise<CreateAnswer> {
   const body = asCloudRecord(await response.json().catch(() => undefined));
   if (status === 409 && body?.error === 'allocation_in_progress') {
     return isSessionId(body.id) ? { kind: 'allocating', id: body.id } : RETRY_CREATION;
+  }
+  if (status === 429 && body?.error === CLOUD_SESSION_API_REASONS.rateLimited.reason) {
+    const retryAfterMs = readRetryAfterMs(response.headers.get('retry-after'));
+    return { kind: 'rate_limited', retryAfterMs };
   }
   throw parseCreateRejection(status, body, needs, origin);
 }
