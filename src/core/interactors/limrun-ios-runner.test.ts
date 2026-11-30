@@ -136,20 +136,23 @@ test('an admitted XCTest stream survives its launch deadline', async () => {
 
 test('a stalled rejection body respects the launch deadline and does not claim the occupied slot', async () => {
   const timeout = new AbortController();
-  let markHeadersSent!: () => void;
-  const headersSent = new Promise<void>((resolve) => {
-    markHeadersSent = resolve;
+  let markBodyRead!: () => void;
+  const bodyRead = new Promise<void>((resolve) => {
+    markBodyRead = resolve;
   });
+  const getBody = Object.getOwnPropertyDescriptor(Response.prototype, 'body')!.get!;
+  const responseBody = vi
+    .spyOn(Response.prototype, 'body', 'get')
+    .mockImplementation(function (this: Response) {
+      if (this.status === 409) markBodyRead();
+      return getBody.call(this);
+    });
   const realTimeout = AbortSignal.timeout.bind(AbortSignal);
   const timer = vi
     .spyOn(AbortSignal, 'timeout')
     .mockImplementation((ms) => (ms === 90_000 ? timeout.signal : realTimeout(ms)));
   try {
-    const options = {
-      launchStatus: 409,
-      holdLaunchErrorBody: true,
-      onLaunchErrorHeaders: markHeadersSent,
-    };
+    const options = { launchStatus: 409, holdLaunchErrorBody: true };
     const f = await fixture(options);
     const prepare = () =>
       f.runner.applicationTools.prewarmRunnerSession(
@@ -160,7 +163,7 @@ test('a stalled rejection body respects the launch deadline and does not claim t
         { healthCheck: false },
       );
     const failed = expect(prepare()).rejects.toMatchObject({ details: { status: 409 } });
-    await headersSent;
+    await bodyRead;
     timeout.abort(new DOMException('Admission expired', 'TimeoutError'));
     await failed;
     timer.mockRestore();
@@ -169,6 +172,7 @@ test('a stalled rejection body respects the launch deadline and does not claim t
     expect(f.requests.filter((p) => p.endsWith('/xctest/run'))).toHaveLength(2);
   } finally {
     timer.mockRestore();
+    responseBody.mockRestore();
   }
 });
 
