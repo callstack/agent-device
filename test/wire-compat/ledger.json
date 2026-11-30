@@ -23,7 +23,7 @@
     "packages/kernel/src/contracts.ts#DaemonInstallSource": "sha256:adfde90c81de72009bf0e092b95fcb41cece2ecd44e936dcb1f6beb220287f02",
     "packages/kernel/src/contracts.ts#DaemonLockPolicy": "sha256:f33d0ce7200a7d97c11e91bd2889b5d9bc7f35935a5370a29930118d091468f4",
     "packages/kernel/src/contracts.ts#DaemonRequest": "sha256:911d93245b8dc557db897c4cac051030db673711bf3af51baa8b82248d509c57",
-    "packages/kernel/src/contracts.ts#DaemonRequestMeta": "sha256:c2b14225388041f3a6e708c898c512f91b9b20e51a2656a1fa0d5bfa5989fa30",
+    "packages/kernel/src/contracts.ts#DaemonRequestMeta": "sha256:87fa7572b580917e89abc4a27ffbf72993ed562a0b7140c38211aa757d9b2b38",
     "packages/kernel/src/contracts.ts#DaemonResponse": "sha256:5f6cc08ed43f40c1cf17e33dd2b6b879dda1ac383de9c6c9a2c653929c21346b",
     "packages/kernel/src/contracts.ts#DaemonResponseData": "sha256:f16e61b7f0ea8cdae82349508383af2f97a4c16c8aa21952d833094673f86afc",
     "packages/kernel/src/contracts.ts#JsonRpcId": "sha256:5a5fdff1cd85971214117d69a8278d0ecaf21a6fa3f4582155d9b3d9cad1fbd0",
@@ -159,7 +159,7 @@
     "packages/remote/src/daemon-artifacts.ts#buildDaemonArtifactUrl": "sha256:06dcde057809b507f70f7bb5cdef9bde6515be84b67e45865cf19e70b8636208",
     "packages/remote/src/daemon-artifacts.ts#downloadRemoteArtifact": "sha256:3f3b6c01601c54ab2c76c8cb0946de623da4d24ba32254c75ae8a3993f66adcf",
     "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon": "sha256:0f6a714c5f60ce4e8548d811b516d8b6241eca9f7e5414733732da395b8a00e7",
-    "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:35b77d752799782ae0082b3123f9572e222a67f7d59d18c294c484d4226aabb7",
+    "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:b7b4edcccfee11633ebcc96d302f389f644cf39ecea0e471ef31fc1082db5615",
     "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:0495174ab15a8c5a7c159eb957d3fc463a856b151c47a77cf0d567eb9843ee21",
     "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath": "sha256:c0fdd490bb6e596adbbc2b9db35230eac5373c313fc5a230ac09ec70320694bb",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDaemonErrorPayload": "sha256:8fbcbcdf4bae7b66a08e465a72593794f36364759f18f1a814cd39dfdb76f309",
@@ -269,8 +269,8 @@
   "compatibleChanges": [
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonRequestMeta",
-      "digest": "sha256:c2b14225388041f3a6e708c898c512f91b9b20e51a2656a1fa0d5bfa5989fa30",
-      "rationale": "Adds the optional developerDir field: a local client's DEVELOPER_DIR, overlaid on the env of commands the daemon spawns for that request. A released daemon ignores the unknown meta key and keeps its own environment, exactly as before; a released client never sends it, so the new daemon inherits its own environment for that request. The remote HTTP surface strips it. Also adds the optional leaseRetainOnClose field, sent only on lease_allocate when the caller opts in: a released daemon ignores the unknown meta key and releases the lease on session close as before, and a released client never sends it. Adds the optional providerCredentialFingerprint field: a digest of the local caller's provider credential variables, which the daemon compares with its own on lease_allocate. A released daemon ignores the unknown meta key and allocates as before; a released client never sends it, so the new daemon skips the comparison. The client sends it only to a local daemon, and the remote HTTP surface strips it. #4511 adds the optional scriptPublicationId string, which a new client sends only on a remote open --save-script to a daemon that reports the script-artifacts capability. Any other request keeps its previous meta."
+      "digest": "sha256:87fa7572b580917e89abc4a27ffbf72993ed562a0b7140c38211aa757d9b2b38",
+      "rationale": "Adds the optional developerDir field: a local client's DEVELOPER_DIR, overlaid on the env of commands the daemon spawns for that request. A released daemon ignores the unknown meta key and keeps its own environment, exactly as before; a released client never sends it, so the new daemon inherits its own environment for that request. The remote HTTP surface strips it. Also adds the optional leaseRetainOnClose field, sent only on lease_allocate when the caller opts in: a released daemon ignores the unknown meta key and releases the lease on session close as before, and a released client never sends it. Adds the optional providerCredentialFingerprint field: a digest of the local caller's provider credential variables, which the daemon compares with its own on lease_allocate. A released daemon ignores the unknown meta key and allocates as before; a released client never sends it, so the new daemon skips the comparison. The client sends it only to a local daemon, and the remote HTTP surface strips it. #4511 adds the optional scriptPublicationId string, which a new client sends only on a remote open --save-script to a daemon that reports the script-artifacts capability. Any other request keeps its previous meta. Adds optional captureId metadata on trace and native perf start/stop. A released daemon ignores the unknown meta key and keeps its prior capture behavior; a released client omits it, so the new daemon preserves that behavior. A new client reuses a saved destination only when the daemon response confirms the live capture identity. Routes, authentication, and framing are unchanged under ADR 0006."
     },
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonArtifactKnownType",
@@ -674,8 +674,8 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts",
-      "digest": "sha256:35b77d752799782ae0082b3123f9572e222a67f7d59d18c294c484d4226aabb7",
-      "rationale": "Passes the in-memory fetchRemoteArtifact to the session-script owner instead of the file download, and retires a client-local capture destination before downloading a successful stop's artifacts. A pathless stop can carry the existing optional meta.clientArtifactPaths.outPath from client state; an older daemon can ignore that hint or use it as before. An older client receives the same response and retains its fallback. The GET /artifacts/:id request, headers, artifact fields, and response framing are unchanged."
+      "digest": "sha256:b7b4edcccfee11633ebcc96d302f389f644cf39ecea0e471ef31fc1082db5615",
+      "rationale": "Passes the in-memory fetchRemoteArtifact to the session-script owner instead of the file download, and retires a client-local capture destination before downloading a successful stop's artifacts. A pathless stop can carry the existing optional meta.clientArtifactPaths.outPath from client state; an older daemon can ignore that hint or use it as before. An older client receives the same response and retains its fallback. A new client uses the destination recorded with the confirmed live capture ID for a pathless stop; an unconfirmed response gets a fresh client cwd name. A released daemon ignores optional captureId metadata, so this client-only destination choice does not change peer parsing. The GET /artifacts/:id request, headers, artifact fields, and response framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/script-version-publisher.ts#publishScriptVersion",
