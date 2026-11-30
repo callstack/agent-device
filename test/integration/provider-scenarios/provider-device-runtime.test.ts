@@ -125,6 +125,7 @@ test('provider lease allocation is refused when no registered runtime claims the
   const daemon = await createProviderScenarioHarness({
     providerRuntimeIds: [FAKE_PROVIDER],
     deviceInventoryProvider: async () => null,
+    pluginInventory: [],
   });
   // A daemon never reuses an id it issued, so naming the refused lease's id again proves no lease
   // was recorded.
@@ -154,9 +155,10 @@ test('provider lease allocation is refused when no registered runtime claims the
     assert.equal(details.reason, 'provider-not-registered');
     assert.equal(details.provider, 'testmu');
     assert.deepEqual(details.registeredProviders, [FAKE_PROVIDER]);
+    assert.equal(details.failedPlugins, undefined);
     assert.equal(
       error.hint,
-      'Fix the plugin that failed to register (see failedPlugins or agent-device daemon status), restart the daemon, then retry lease allocation.',
+      'Restart the daemon with testmu configured, then retry lease allocation.',
     );
     const retried = await daemon.callCommand(
       'lease_allocate',

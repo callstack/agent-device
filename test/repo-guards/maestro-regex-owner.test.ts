@@ -117,35 +117,38 @@ function regexBypassViolations(source: string, filePath: string): string[] {
     );
   }
   function scopeForNode(node: Node, scope: Scope): Scope {
-    if (node.type === 'Program' || node.type === 'BlockStatement') {
-      return blockScope(node, scope);
-    }
-    if (
-      node.type === 'FunctionDeclaration' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'ArrowFunctionExpression'
-    ) {
-      const local: Scope = { parent: scope, bindings: new Map() };
-      bindPattern(node.id, local);
-      for (const parameter of node.params ?? []) bindPattern(parameter, local);
-      return local;
-    }
-    if (node.type === 'CatchClause') {
-      const local: Scope = { parent: scope, bindings: new Map() };
-      bindPattern(node.param as Node, local);
-      return local;
-    }
-    if (
-      node.type === 'ForStatement' ||
-      node.type === 'ForOfStatement' ||
-      node.type === 'ForInStatement'
-    ) {
-      const local: Scope = { parent: scope, bindings: new Map() };
-      const declaration = node.type === 'ForStatement' ? node.init : node.left;
-      if (declaration?.type === 'VariableDeclaration') {
-        for (const item of declaration.declarations ?? []) bindPattern(item.id, local);
+    switch (node.type) {
+      case 'Program':
+      case 'BlockStatement':
+        return blockScope(node, scope);
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        return functionScope(node, scope);
+      case 'CatchClause': {
+        const local: Scope = { parent: scope, bindings: new Map() };
+        bindPattern(node.param as Node, local);
+        return local;
       }
-      return local;
+      case 'ForStatement':
+      case 'ForOfStatement':
+      case 'ForInStatement':
+        return loopScope(node, scope);
+      default:
+        return scope;
+    }
+  }
+  function functionScope(node: Node, parent: Scope): Scope {
+    const scope: Scope = { parent, bindings: new Map() };
+    bindPattern(node.id, scope);
+    for (const parameter of node.params ?? []) bindPattern(parameter, scope);
+    return scope;
+  }
+  function loopScope(node: Node, parent: Scope): Scope {
+    const scope: Scope = { parent, bindings: new Map() };
+    const declaration = node.type === 'ForStatement' ? node.init : node.left;
+    if (declaration?.type === 'VariableDeclaration') {
+      for (const item of declaration.declarations ?? []) bindPattern(item.id, scope);
     }
     return scope;
   }
