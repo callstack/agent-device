@@ -833,6 +833,8 @@ These reasons can come from more than one command.
 | `limrun_download_http_error` | The service answered the download with an error status; `details.statusCode` and `details.body` carry its reply. |
 | `limrun_download_timeout` | The download passed its deadline; `details.timeoutMs` is that deadline. |
 | `limrun_download_failed` | The transfer broke for a reason the service never answered with, kept in `details.cause`. |
+| `limrun_download_unsafe_url` | The provider supplied an invalid, insecure, or cross-origin download URL. |
+| `limrun_download_too_large` | The downloaded response exceeds the file-size budget. |
 
 ### Limrun provider
 
@@ -1099,3 +1101,5 @@ These reasons can come from more than one command.
 | `hub_app_upload_timeout` | The app upload to the provider's storage did not answer within its own deadline. |
 | `hub_app_upload_transport_failed` | The app upload to the provider's storage never completed its transport. |
 | `provider_app_cwd_missing` | `--provider-app` is a relative path and the request names no working directory to resolve it in. |
+| `provider_credential_endpoint_unsafe` | A credential-bearing provider endpoint is neither HTTPS nor loopback HTTP. |
+| `provider_response_too_large` | A provider answered with more bytes than the response budget allows. |

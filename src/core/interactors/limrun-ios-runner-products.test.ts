@@ -240,10 +240,10 @@ for (const bindAddress of ['0.0.0.0', 'localhost', '', '::1']) {
 
 test('refuses release bytes with a mismatched checksum before extracting or deploying them', async () => {
   const urls: string[] = [];
-  vi.stubGlobal('fetch', async (url: string) => {
-    urls.push(url);
+  vi.stubGlobal('fetch', async (url: URL) => {
+    urls.push(url.href);
     return new Response(
-      url.endsWith('.json')
+      url.href.endsWith('.json')
         ? JSON.stringify({
             version: '0.1.0',
             platform_target: 'iphonesimulator',
@@ -293,7 +293,9 @@ test('a Watch lease rejects an iPhone manifest before downloading its runner', a
   ).rejects.toThrow('Invalid watchsimulator runner release manifest');
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith(
-    expect.stringContaining('/agent-device-watchos-runner-0.1.0.manifest.json'),
+    expect.objectContaining({
+      href: expect.stringContaining('/agent-device-watchos-runner-0.1.0.manifest.json'),
+    }),
     expect.anything(),
   );
 });

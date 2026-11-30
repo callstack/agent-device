@@ -174,6 +174,7 @@ const ATTACHED_RECORDING_PERSIST = Object.freeze({ ttlSeconds: 48 * 60 * 60 });
 
 function createRecordingOperations(session: {
   readonly client: LimrunRecordingClient;
+  readonly apiUrl: string;
   readonly token: string;
   readonly ownership: LimrunInstanceOwnership;
   readonly dependencies: { readonly host: Pick<LimrunHostAdapter, 'downloadFile'> };
@@ -193,6 +194,7 @@ function createRecordingOperations(session: {
     downloadRecording: async (input: { downloadUrl: string; outPath: string }) => {
       await host.downloadFile({
         url: input.downloadUrl,
+        expectedOrigin: new URL(session.apiUrl).origin,
         headers: { Authorization: `Bearer ${token}` },
         destinationPath: input.outPath,
         timeoutMs: LIMRUN_RECORDING_DOWNLOAD_TIMEOUT_MS,

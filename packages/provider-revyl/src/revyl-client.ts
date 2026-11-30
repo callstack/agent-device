@@ -7,6 +7,7 @@ import {
 import { isRecord } from '@agent-device/kernel/record';
 import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
 import fs from 'node:fs';
+import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
@@ -30,6 +31,7 @@ export const REVYL_DEFAULT_BACKEND_URL = 'https://backend.revyl.ai';
 const REVYL_ATTRIBUTION = 'agent-device';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MAX_REVYL_RESPONSE_BYTES = 32 * 1024 * 1024;
 /** How long `start_device` may take to answer: Revyl assigns a worker and boots the device in it. */
 export const REVYL_START_DEVICE_TIMEOUT_MS = 120_000;
 const RETRY_DELAYS_MS = [500, 1_500] as const;
@@ -290,16 +292,21 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
       assertLifecycleAccepted('stop', response);
       return response;
     },
-    createSessionArtifactUpload(sessionId, fileSize, contentType, signal) {
-      return json<RevylSessionArtifactUpload>({
+    async createSessionArtifactUpload(sessionId, fileSize, contentType, signal) {
+      const upload = await json<RevylSessionArtifactUpload>({
         method: 'POST',
         path: `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}/artifacts/upload-url`,
         body: { file_size: fileSize, content_type: contentType },
         route: 'session',
         ...(signal === undefined ? {} : { signal }),
       });
+      return {
+        upload_url: requireRevylArtifactUrl(upload.upload_url, backendUrl),
+        download_url: requireRevylArtifactUrl(upload.download_url, backendUrl),
+      };
     },
     async uploadSessionArtifact(uploadUrl, file, contentType, signal) {
+      const admittedUrl = requireRevylArtifactUrl(uploadUrl, backendUrl);
       // Node streams a request body only in half-duplex mode, which the DOM `RequestInit` type omits.
       const init: RequestInit & { duplex: 'half' } = {
         method: 'PUT',
@@ -312,7 +319,7 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
       };
       let response: Response;
       try {
-        response = await fetchImpl(uploadUrl, init);
+        response = await fetchImpl(admittedUrl, init);
       } catch (error) {
         throw new AppError(
           'COMMAND_FAILED',
@@ -357,6 +364,26 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
   });
 }
 
+function requireRevylArtifactUrl(value: string, backendUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new AppError('COMMAND_FAILED', 'Revyl artifact URL is invalid.', {
+      reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
+    });
+  }
+  const loopback = isLoopbackHostname(url.hostname) && url.origin === new URL(backendUrl).origin;
+  const ipLiteral = isIP(url.hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
+  if (url.username || url.password || (!loopback && (url.protocol !== 'https:' || ipLiteral))) {
+    throw new AppError('COMMAND_FAILED', 'Revyl artifact URL is not admitted.', {
+      reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
+      origin: url.origin,
+    });
+  }
+  return url.href;
+}
+
 async function sendOnce(
   backendUrl: string,
   fetchImpl: typeof fetch,
@@ -379,9 +406,10 @@ async function sendOnce(
     return Object.freeze({
       status: response.status,
       contentType: response.headers.get('content-type') ?? undefined,
-      body: new Uint8Array(await response.arrayBuffer()),
+      body: await readRevylResponseBody(response),
     });
   } catch (error) {
+    if (error instanceof AppError) return error;
     if (request.signal?.aborted) return requestCanceled(request, error);
     if (timeout.aborted) return requestTimedOut(request, error);
     return new AppError(
@@ -390,6 +418,29 @@ async function sendOnce(
       { reason: REVYL_HTTP_REASONS.unreachable.reason, path: request.path },
       error,
     );
+  }
+}
+
+async function readRevylResponseBody(response: Response): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return new Uint8Array(Buffer.concat(chunks, bytes));
+      bytes += value.byteLength;
+      if (bytes > MAX_REVYL_RESPONSE_BYTES) {
+        throw new AppError('COMMAND_FAILED', 'Revyl response exceeds the size limit.', {
+          reason: REVYL_OUTCOME_REASONS.responseInvalid.reason,
+          limitBytes: MAX_REVYL_RESPONSE_BYTES,
+        });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
   }
 }
 
