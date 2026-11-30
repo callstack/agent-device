@@ -311,7 +311,9 @@ function hasValidStoredAccepts(accepts: unknown): boolean {
     accepts === undefined ||
     (Array.isArray(accepts) &&
       accepts.length > 0 &&
-      accepts.every((kind) => kind === 'agent-device-daemon' || kind === 'limrun'))
+      accepts.every(
+        (kind) => kind === 'agent-device-daemon' || kind === 'limrun' || kind === 'adc',
+      ))
   );
 }
 
@@ -437,7 +439,7 @@ export function readCurrentCloudConnection(
 function assertCloudConnectionDeadline(
   location: ConnectionLocation,
   record: CloudConnectionRecord,
-  transport: 'agent-device-daemon' | 'limrun',
+  transport: CloudSessionBinding['transport'],
 ): void {
   if (isExpired(record)) {
     // A proxy front keeps its attachment until expiry cleanup releases its lease with the token.
