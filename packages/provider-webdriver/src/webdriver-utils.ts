@@ -12,6 +12,7 @@ import {
   PROVIDER_DEVICE_ORIENTATIONS,
   type ProviderDeviceOrientation,
 } from '@agent-device/contracts/remote';
+import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/provider-response-reasons';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
 
@@ -46,8 +47,6 @@ export function basicAuthHeader(credentials: { username: string; accessKey: stri
 const PROVIDER_RESPONSE_ADMISSION_REASONS = {
   // A credential-bearing provider endpoint is neither HTTPS nor loopback HTTP.
   credentialEndpointUnsafe: { reason: 'provider_credential_endpoint_unsafe' },
-  // A provider answered with more bytes than the response budget allows.
-  responseTooLarge: { reason: 'provider_response_too_large' },
 } as const satisfies ReasonTable<'webdriver provider'>;
 
 const LOOPBACK_HOSTS = new net.BlockList();
@@ -130,7 +129,7 @@ export async function readProviderTextBody(response: Response): Promise<string> 
       bytes += value.byteLength;
       if (bytes > MAX_PROVIDER_RESPONSE_BYTES) {
         throw new AppError('COMMAND_FAILED', 'Provider response exceeds the size limit.', {
-          reason: PROVIDER_RESPONSE_ADMISSION_REASONS.responseTooLarge.reason,
+          reason: PROVIDER_RESPONSE_REASONS.tooLarge.reason,
           limitBytes: MAX_PROVIDER_RESPONSE_BYTES,
         });
       }

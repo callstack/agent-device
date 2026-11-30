@@ -140,12 +140,13 @@ test('a stalled rejection body respects the launch deadline and does not claim t
   const readStarted = new Promise<void>((resolve) => {
     markReadStarted = resolve;
   });
-  const readText = Response.prototype.text;
+  let launchRequested = () => false;
+  const read = ReadableStreamDefaultReader.prototype.read;
   const responseBody = vi
-    .spyOn(Response.prototype, 'text')
-    .mockImplementation(function (this: Response) {
-      if (this.status === 409) markReadStarted();
-      return readText.call(this);
+    .spyOn(ReadableStreamDefaultReader.prototype, 'read')
+    .mockImplementation(function (this: ReadableStreamDefaultReader<unknown>) {
+      if (launchRequested()) markReadStarted();
+      return read.call(this);
     });
   const realTimeout = AbortSignal.timeout.bind(AbortSignal);
   const timer = vi
@@ -154,6 +155,7 @@ test('a stalled rejection body respects the launch deadline and does not claim t
   try {
     const options = { launchStatus: 409, holdLaunchErrorBody: true };
     const f = await fixture(options);
+    launchRequested = () => f.requests.some((request) => request.endsWith('/xctest/run'));
     const prepare = () =>
       f.runner.applicationTools.prewarmRunnerSession(
         f.device,
