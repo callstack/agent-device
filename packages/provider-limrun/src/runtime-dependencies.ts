@@ -157,6 +157,8 @@ export type LimrunAndroidRuntimeAdapter = {
 /** One authenticated HTTP download the host performs on the provider's behalf, bounded by `timeoutMs`. */
 export type LimrunFileDownload = Readonly<{
   url: string;
+  /** The instance API origin allowed to receive its bearer token. */
+  expectedOrigin?: string;
   headers: Readonly<Record<string, string>>;
   destinationPath: string;
   timeoutMs: number;

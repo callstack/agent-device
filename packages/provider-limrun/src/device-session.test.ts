@@ -97,6 +97,7 @@ test('iOS device session exposes reusable capabilities without its raw client', 
   assert.deepEqual(downloadFile.mock.calls.at(-1), [
     {
       url: 'https://ios.example/recording',
+      expectedOrigin: 'https://ios.example',
       headers: { Authorization: 'Bearer ios-instance-token' },
       destinationPath: '/tmp/ios-recording.mp4',
       timeoutMs: 60_000,
@@ -207,6 +208,7 @@ test('Android device session exposes semantic ADB capabilities without its raw c
   assert.deepEqual(downloadFile.mock.calls.at(-1), [
     {
       url: 'https://android.example/recording',
+      expectedOrigin: 'https://android.example',
       headers: { Authorization: 'Bearer android-instance-token' },
       destinationPath: '/tmp/android-recording.mp4',
       timeoutMs: 60_000,
@@ -223,6 +225,7 @@ function iosSession(client: Record<string, unknown>): LimrunIosSession {
     runner: testIosRunner,
     lease: lease('ios-instance'),
     instanceId: 'ios-instance',
+    apiUrl: 'https://ios.example/api',
     device: device('ios'),
     client,
     token: 'ios-instance-token',
@@ -238,6 +241,7 @@ function androidSession(
     platform: 'android',
     lease: lease('android-instance'),
     instanceId: 'android-instance',
+    apiUrl: 'https://android.example/api',
     device: device('android'),
     client,
     adbProvider,

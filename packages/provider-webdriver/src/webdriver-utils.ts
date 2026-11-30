@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import net from 'node:net';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type {
   LeaseLifecycleContext,
@@ -42,6 +43,46 @@ export function basicAuthHeader(credentials: { username: string; accessKey: stri
   return `Basic ${Buffer.from(`${credentials.username}:${credentials.accessKey}`).toString('base64')}`;
 }
 
+const PROVIDER_RESPONSE_ADMISSION_REASONS = {
+  // A credential-bearing provider endpoint is neither HTTPS nor loopback HTTP.
+  credentialEndpointUnsafe: { reason: 'provider_credential_endpoint_unsafe' },
+  // A provider answered with more bytes than the response budget allows.
+  responseTooLarge: { reason: 'provider_response_too_large' },
+} as const satisfies ReasonTable<'webdriver provider'>;
+
+const LOOPBACK_HOSTS = new net.BlockList();
+LOOPBACK_HOSTS.addSubnet('127.0.0.0', 8, 'ipv4');
+LOOPBACK_HOSTS.addAddress('::1', 'ipv6');
+LOOPBACK_HOSTS.addSubnet('::ffff:127.0.0.0', 104, 'ipv6');
+
+function isProviderLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[(.*)\]$/, '$1');
+  if (normalized === 'localhost') return true;
+  if (net.isIPv4(normalized)) return LOOPBACK_HOSTS.check(normalized, 'ipv4');
+  if (net.isIPv6(normalized)) return LOOPBACK_HOSTS.check(normalized, 'ipv6');
+  return false;
+}
+
+/** Admit a credential-bearing provider URL before a request can send its first byte. */
+export function requireAuthenticatedProviderEndpoint(endpoint: string | URL): URL {
+  const url = new URL(endpoint);
+  if (
+    url.username ||
+    url.password ||
+    (url.protocol !== 'https:' &&
+      !(url.protocol === 'http:' && isProviderLoopbackHostname(url.hostname)))
+  ) {
+    throw new AppError('INVALID_ARGS', 'Provider endpoint must use HTTPS or loopback HTTP.', {
+      reason: PROVIDER_RESPONSE_ADMISSION_REASONS.credentialEndpointUnsafe.reason,
+      endpoint: url.origin,
+    });
+  }
+  return url;
+}
+
 export function trimLeadingSlash(value: string): string {
   let firstNonSlash = 0;
   while (firstNonSlash < value.length && value.charCodeAt(firstNonSlash) === 47) {
@@ -73,6 +114,32 @@ export function withTrailingSlash(url: URL): URL {
 }
 
 type HubCredentials = { username: string; accessKey: string };
+
+const MAX_PROVIDER_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+/** Bound provider answers even when a peer omits or lies about Content-Length. */
+export async function readProviderTextBody(response: Response): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks, bytes).toString('utf8');
+      bytes += value.byteLength;
+      if (bytes > MAX_PROVIDER_RESPONSE_BYTES) {
+        throw new AppError('COMMAND_FAILED', 'Provider response exceeds the size limit.', {
+          reason: PROVIDER_RESPONSE_ADMISSION_REASONS.responseTooLarge.reason,
+          limitBytes: MAX_PROVIDER_RESPONSE_BYTES,
+        });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
 
 /**
  * A multipart form carrying the local app file under the hub's field name. Upload APIs take one
@@ -126,17 +193,19 @@ export async function postHubAppUpload(
   },
   signal?: AbortSignal,
 ): Promise<string> {
+  const endpoint = requireAuthenticatedProviderEndpoint(options.endpoint);
   const timeoutSignal = AbortSignal.timeout(HUB_APP_UPLOAD_TIMEOUT_MS);
   let response: Response;
   let json: unknown;
   try {
-    response = await fetch(options.endpoint, {
+    response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         Authorization: basicAuthHeader(options.auth),
       },
       body: form,
+      redirect: 'error',
       signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
     });
     json = await readProviderJsonBody(response);
@@ -260,15 +329,17 @@ export async function fetchProviderVerificationJson(
     hints: ProviderJsonFailureHints;
   },
 ): Promise<unknown> {
+  const admittedEndpoint = options.auth ? requireAuthenticatedProviderEndpoint(endpoint) : endpoint;
   const { service, unauthorizedHint, networkHint } = options.hints;
   const serviceHint = `Retry connect or check the ${service} service status.`;
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch(admittedEndpoint, {
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
       },
       signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
+      redirect: 'error',
     });
     if (!response.ok) {
       const unauthorized = response.status === 401 || response.status === 403;
@@ -313,15 +384,17 @@ export async function fetchProviderSessionDetails(
     service: string;
   },
 ): Promise<Record<string, unknown>> {
+  const admittedEndpoint = requireAuthenticatedProviderEndpoint(endpoint);
   let response: Response;
   let json: unknown;
   try {
-    response = await fetch(endpoint, {
+    response = await fetch(admittedEndpoint, {
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         Authorization: basicAuthHeader(options.auth),
       },
       signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
+      redirect: 'error',
     });
     json = await readProviderJsonBody(response);
   } catch (error) {
@@ -347,7 +420,7 @@ export async function fetchProviderSessionDetails(
 
 /** A provider response body parsed as JSON, or `undefined` when it is empty or not JSON (a gateway error page). */
 async function readProviderJsonBody(response: Response): Promise<unknown> {
-  const text = await response.text();
+  const text = await readProviderTextBody(response);
   if (text.length === 0) return undefined;
   try {
     return JSON.parse(text) as unknown;

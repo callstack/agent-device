@@ -1,7 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AppError, type DispatchDisclosure, type ReasonTable } from '@agent-device/kernel/errors';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
-import { basicAuthHeader, trimLeadingSlash, withTrailingSlash } from './webdriver-utils.ts';
+import {
+  basicAuthHeader,
+  readProviderTextBody,
+  requireAuthenticatedProviderEndpoint,
+  trimLeadingSlash,
+  withTrailingSlash,
+} from './webdriver-utils.ts';
 
 /** Why a WebDriver request failed at the transport. */
 const WEBDRIVER_TRANSPORT_REASONS = {
@@ -141,7 +147,11 @@ export class WebDriverTransport {
   private readonly requestPolicy: ResolvedWebDriverRequestPolicy;
 
   constructor(options: WebDriverTransportOptions) {
-    this.endpoint = withTrailingSlash(new URL(options.endpoint));
+    this.endpoint = withTrailingSlash(
+      options.auth
+        ? requireAuthenticatedProviderEndpoint(options.endpoint)
+        : new URL(options.endpoint),
+    );
     this.headers = {
       ...agentDeviceRequestHeaders(options.clientVersion),
       ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
@@ -255,14 +265,20 @@ export class WebDriverTransport {
           ...this.headers,
         },
         body: payload === undefined ? undefined : JSON.stringify(payload),
+        redirect: 'error',
         signal,
       });
     } catch (error) {
       throw classifyWebDriverFetchFailure(error, failure, 'request');
     }
     try {
-      return { ok: response.ok, status: response.status, text: await response.text() };
+      return {
+        ok: response.ok,
+        status: response.status,
+        text: await readProviderTextBody(response),
+      };
     } catch (error) {
+      if (error instanceof AppError) throw error;
       throw classifyWebDriverFetchFailure(error, failure, 'response');
     }
   }

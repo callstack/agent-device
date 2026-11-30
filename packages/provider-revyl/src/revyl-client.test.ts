@@ -22,6 +22,44 @@ test('uses the public Revyl backend when no URL is configured', () => {
   assert.equal(client.backendUrl, REVYL_DEFAULT_BACKEND_URL);
 });
 
+test('rejects an oversized provider answer before accepting its body', async () => {
+  const client = clientResponding(
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(32 * 1024 * 1024 + 1));
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  );
+  await assert.rejects(
+    client.verifyCredentials(),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'provider-response-invalid',
+  );
+});
+
+test('rejects unsafe provider-supplied artifact URLs before an app upload', async () => {
+  for (const uploadUrl of [
+    'http://169.254.169.254/upload',
+    'http://127.0.0.1:8/upload',
+    'https://127.0.0.1/upload',
+    'https://[fd00::1]/upload',
+    'https://user:pass@storage.example/upload',
+  ]) {
+    const client = clientResponding(() =>
+      jsonResponse({ upload_url: uploadUrl, download_url: 'https://storage.example/download' }),
+    );
+    await assert.rejects(
+      client.createSessionArtifactUpload('session-1', 10, 'application/octet-stream'),
+      (error: unknown) =>
+        error instanceof AppError && error.details?.reason === 'invalid_provider_url',
+    );
+  }
+});
+
 test('keeps plain HTTP only on loopback', () => {
   assert.equal(resolveRevylBackendUrl('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
   assert.equal(resolveRevylBackendUrl('http://localhost:8787'), 'http://localhost:8787');
