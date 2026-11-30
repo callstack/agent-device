@@ -66,10 +66,6 @@ export async function runReplayTestAttempt(
     emitDiagnostic,
     bindAttemptCancellation,
   } = params;
-  const cancellation = bindAttemptCancellation({
-    attemptId: requestId,
-    parentAttemptId: parentRequestId,
-  });
   const artifactPaths = new Set<string>();
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
@@ -85,19 +81,27 @@ export async function runReplayTestAttempt(
     platform,
     target,
   });
-  const replayPromise = runReplay({
-    filePath,
-    sessionName,
-    platform,
-    target,
-    requestId,
-    artifactsDir,
-    artifactPaths,
-    tracePath,
-    appendTimingEvent: (event) => appendReplayTestTimingEvent(tracePath, event),
-    shard,
-    onStep,
-  })
+  const appendTimingEvent = createAttemptTraceAppender(tracePath, emitDiagnostic);
+  const cancellation = bindAttemptCancellation({
+    attemptId: requestId,
+    parentAttemptId: parentRequestId,
+  });
+  async function replay(): Promise<ReplayTestAttemptOutcome> {
+    return await runReplay({
+      filePath,
+      sessionName,
+      platform,
+      target,
+      requestId,
+      artifactsDir,
+      artifactPaths,
+      tracePath,
+      appendTimingEvent,
+      shard,
+      onStep,
+    });
+  }
+  const replayPromise = replay()
     .catch((error) => replayTestAttemptFailure({ error: normalizeError(error) }))
     .finally(() => {
       cancellation.release();
@@ -117,7 +121,7 @@ export async function runReplayTestAttempt(
             }),
           ])
         : await replayPromise;
-    appendReplayTestTimingEvent(tracePath, {
+    appendTimingEvent({
       type: 'replay_test_attempt_stop',
       ts: new Date().toISOString(),
       session: sessionName,
@@ -156,6 +160,7 @@ export async function runReplayTestAttempt(
       artifactPaths,
       artifactsDir,
       tracePath,
+      appendTimingEvent,
       emitDiagnostic,
     });
     if (outcome?.status === 'passed' && finalizeFailure) {
@@ -166,13 +171,13 @@ export async function runReplayTestAttempt(
     }
     const cleanupStartedAt = Date.now();
     try {
-      appendReplayTestTimingEvent(tracePath, {
+      appendTimingEvent({
         type: 'replay_test_cleanup_start',
         ts: new Date().toISOString(),
         session: sessionName,
       });
       await cleanupSession(sessionName);
-      appendReplayTestTimingEvent(tracePath, {
+      appendTimingEvent({
         type: 'replay_test_cleanup_stop',
         ts: new Date().toISOString(),
         session: sessionName,
@@ -181,7 +186,7 @@ export async function runReplayTestAttempt(
       });
     } catch (error) {
       const appErr = normalizeError(error);
-      appendReplayTestTimingEvent(tracePath, {
+      appendTimingEvent({
         type: 'replay_test_cleanup_stop',
         ts: new Date().toISOString(),
         session: sessionName,
@@ -272,13 +277,21 @@ async function finalizeReplayTestAttempt(params: {
   artifactPaths: Set<string>;
   artifactsDir?: string;
   tracePath?: string;
+  appendTimingEvent: ReplayTestRunReplayParams['appendTimingEvent'];
   emitDiagnostic: ReplayTestEmitDiagnostic;
 }): Promise<ReplayTestAttemptFailed | undefined> {
-  const { finalizeAttempt, sessionName, artifactPaths, artifactsDir, tracePath, emitDiagnostic } =
-    params;
+  const {
+    finalizeAttempt,
+    sessionName,
+    artifactPaths,
+    artifactsDir,
+    tracePath,
+    appendTimingEvent,
+    emitDiagnostic,
+  } = params;
   if (!finalizeAttempt) return undefined;
   const finalizeStartedAt = Date.now();
-  appendReplayTestTimingEvent(tracePath, {
+  appendTimingEvent({
     type: 'replay_test_finalize_start',
     ts: new Date().toISOString(),
     session: sessionName,
@@ -289,9 +302,9 @@ async function finalizeReplayTestAttempt(params: {
       artifactPaths,
       artifactsDir,
       tracePath,
-      appendTimingEvent: (event) => appendReplayTestTimingEvent(tracePath, event),
+      appendTimingEvent,
     });
-    appendReplayTestTimingEvent(tracePath, {
+    appendTimingEvent({
       type: 'replay_test_finalize_stop',
       ts: new Date().toISOString(),
       session: sessionName,
@@ -302,7 +315,7 @@ async function finalizeReplayTestAttempt(params: {
     return finalized;
   } catch (error) {
     const appErr = normalizeError(error);
-    appendReplayTestTimingEvent(tracePath, {
+    appendTimingEvent({
       type: 'replay_test_finalize_stop',
       ts: new Date().toISOString(),
       session: sessionName,
@@ -413,4 +426,24 @@ function createReplayTestTimeoutOutcome(
       },
     },
   });
+}
+
+function createAttemptTraceAppender(
+  tracePath: string | undefined,
+  emitDiagnostic: ReplayTestEmitDiagnostic,
+): ReplayTestRunReplayParams['appendTimingEvent'] {
+  let writablePath = tracePath;
+  return (event) => {
+    if (!writablePath) return;
+    try {
+      appendReplayTestTimingEvent(writablePath, event);
+    } catch (error) {
+      writablePath = undefined;
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'test_timing_trace_failed',
+        data: { tracePath, error: normalizeError(error).message },
+      });
+    }
+  };
 }

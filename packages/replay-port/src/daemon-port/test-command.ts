@@ -20,6 +20,7 @@ import {
   type ReplayTestShardContext,
   type ReplayTestSuiteRequest,
 } from '@agent-device/replay-test';
+import { appendReplayTraceEvent } from './session-replay-trace.ts';
 import { runReplayCommand } from './native-command.ts';
 import { collectReplayActionArtifactPaths } from '@agent-device/replay-port/session-replay-runtime-artifacts';
 import { AppError, asAppError, BOUNDED_COMPOSITE_REASONS } from '@agent-device/kernel/errors';
@@ -258,6 +259,9 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
         }),
         session: attemptSession,
         tracePath,
+        appendTraceEvent: tracePath
+          ? (path, event) => appendReplayTraceEvent(path, event, appendTimingEvent)
+          : undefined,
         onStep,
         publicNetworkOnly: command.publicNetworkOnly,
         invoke: async (nestedReq) => {

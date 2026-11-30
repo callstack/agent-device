@@ -138,7 +138,7 @@ async function executeTypedMaestroReplay(
     // and a remote run compile the same flow closure.
     readSource: (includePath) => host.readScriptSourceFile(bundle, includePath),
     observer: createMaestroReplayObserver({
-      appendTraceEvent: host.appendTraceEvent,
+      appendTraceEvent: command.appendTraceEvent ?? host.appendTraceEvent,
       filePath: context.filePath,
       tracePath,
       onStep,
