@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { readCloudJsonResponse } from '../cloud-response.ts';
 
-const options = { invalidJsonMessage: 'Invalid JSON', rejectedMessage: 'Cloud request rejected' };
+const options = { origin: 'https://cloud.example', rejectedMessage: 'Cloud request rejected' };
 
 for (const status of [401, 403]) {
   test(`cloud response ${status} remains an authentication error`, async () => {
@@ -39,6 +39,20 @@ for (const [status, retriable, body] of [
     );
   });
 }
+
+test('an HTML 429 rate-limit page stays a retriable rejection', async () => {
+  const page = new Response('<html>secret</html>', {
+    status: 429,
+    headers: { 'content-type': 'text/html' },
+  });
+  await assert.rejects(readCloudJsonResponse(page, options), (error: unknown) => {
+    const normalized = normalizeError(error);
+    assert.equal(normalized.code, 'COMMAND_FAILED');
+    assert.equal(normalized.details?.status, 429);
+    assert.equal(normalized.retriable, true);
+    return true;
+  });
+});
 
 test('cloud response keeps successful JSON and invalid JSON behavior', async () => {
   assert.deepEqual(await readCloudJsonResponse(new Response('{"ok":true}'), options), { ok: true });
