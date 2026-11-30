@@ -72,7 +72,7 @@ export {
   shouldDeleteRunnerDerivedRootEntry,
   writeRunnerCacheMetadataForArtifacts,
 } from './runner-cache.ts';
-export { findXctestrun as findRunnerXctestrun } from './runner-artifact.ts';
+export { findXctestrun as findRunnerXctestrun } from './runner-xctestrun-discovery.ts';
 export { resolveExistingXctestrunProductPaths as resolveExistingRunnerProductPaths } from './runner-xctestrun-products.ts';
 export { hasCachedAppleRunnerArtifact, resolveRunnerAppBundleId } from './runner-xctestrun.ts';
 export { applyXctestRunnerAppIconFromDerivedPath } from './runner-icon.ts';
