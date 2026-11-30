@@ -241,7 +241,7 @@ test('every emitted input schema carries the aligned device-selector description
   const expected: Record<string, string> = {
     device: 'Device name; ids go in udid or serial.',
     udid: 'Apple device or simulator UDID.',
-    serial: 'Android, HarmonyOS, or Vega VVD serial.',
+    serial: 'Android, HarmonyOS, or Vega serial.',
   };
   let pinned = 0;
   for (const metadata of listCommandMetadata()) {

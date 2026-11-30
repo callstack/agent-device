@@ -3,7 +3,11 @@ import type { Interactor, RunnerContext } from '@agent-device/contracts/interact
 import { createUnsupportedInteractor } from '@agent-device/contracts/unsupported-interactor';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { stampSnapshotIdentity } from '@agent-device/contracts/snapshot-producers';
+import type { ThirdPartySnapshotProducer } from '@agent-device/contracts/snapshot-producers';
 import { closeVegaApp, openVegaApp, openVegaDevice } from './app-lifecycle.ts';
+import { snapshotVega } from './snapshot.ts';
+import { closeVegaKeyboard, fillVegaPoint, tapVegaPoint, typeVegaText } from './text-input.ts';
 import { pressVegaTvRemote } from './input-actions.ts';
 
 type VegaOpenOptions = Parameters<Interactor['open']>[1];
@@ -37,10 +41,10 @@ const UNSUPPORTED_VEGA_OPEN_VARIANTS = [
   },
 ] as const;
 
-export function createVegaInteractor(
-  device: DeviceInfo,
-  _runnerContext: RunnerContext,
-): Interactor {
+const VEGA_SNAPSHOT_PRODUCER = 'vega-automation-toolkit' as ThirdPartySnapshotProducer;
+
+export function createVegaInteractor(device: DeviceInfo, runnerContext: RunnerContext): Interactor {
+  const { signal } = runnerContext;
   return {
     ...createUnsupportedInteractor('Vega OS'),
     open: async (app, options) => {
@@ -49,9 +53,23 @@ export function createVegaInteractor(
     },
     openDevice: () => openVegaDevice(device),
     close: (app) => closeVegaApp(device, app),
-    back: () => pressVegaTvRemote(device, 'back'),
-    home: () => pressVegaTvRemote(device, 'home'),
-    tvRemote: (button, durationMs) => pressVegaTvRemote(device, button, durationMs),
+    tap: (x, y) => tapVegaPoint(device, { x, y }, signal),
+    type: (text, delayMs) => typeVegaText(device, text, delayMs ?? 0, signal),
+    fill: (x, y, text, delayMs, options) =>
+      fillVegaPoint(device, { x, y }, text, delayMs ?? 0, options?.target, signal),
+    keyboardDismiss: async () => {
+      const dismissed = await closeVegaKeyboard(device, signal);
+      return { kind: 'vega-back', wasVisible: dismissed, dismissed };
+    },
+    snapshot: async (options) =>
+      // why: the toolkit tree reaches the daemon unscoped, which is what the `linux-atspi` channel expects
+      stampSnapshotIdentity(await snapshotVega(device, options), {
+        backend: 'linux-atspi',
+        producer: VEGA_SNAPSHOT_PRODUCER,
+      }),
+    back: () => pressVegaTvRemote(device, 'back', undefined, signal),
+    home: () => pressVegaTvRemote(device, 'home', undefined, signal),
+    tvRemote: (button, durationMs) => pressVegaTvRemote(device, button, durationMs, signal),
   };
 }
 

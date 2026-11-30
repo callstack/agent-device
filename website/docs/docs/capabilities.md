@@ -28,17 +28,19 @@ A provider column answers for that provider in its default configuration. Provid
 | --- | --- | --- | --- | --- | --- | --- |
 | [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots) | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Refs, selectors, element lookup, and attribute reads](/docs/selectors) | Yes | Yes | Yes | Yes | Yes | Yes |
+| [Focus an element](/docs/selectors) | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Screenshots](/docs/commands#media-and-logs) | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | Yes | Yes |
 
 ### Inspect and verify the UI: TV targets
 
-| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) |
+| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device |
 | --- | --- | --- | --- | --- | --- |
-| [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots) | Yes | Yes | Yes | Yes | No |
-| [Refs, selectors, element lookup, and attribute reads](/docs/selectors) | Yes | Yes | Yes | Yes | No |
+| [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots) | Yes | Yes | Yes | Yes | Yes |
+| [Refs, selectors, element lookup, and attribute reads](/docs/selectors) | Yes | Yes | Yes | Yes | Yes |
+| [Focus an element](/docs/selectors) | Yes | Yes | Yes | Yes | No |
 | [Screenshots](/docs/commands#media-and-logs) | Yes | Yes | Yes | Yes | No |
-| [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | No |
+| [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | Yes |
 
 ### Inspect and verify the UI: desktop and web targets
 
@@ -46,6 +48,7 @@ A provider column answers for that provider in its default configuration. Provid
 | --- | --- | --- | --- | --- |
 | [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots) | Yes | Yes | Yes | Yes |
 | [Refs, selectors, element lookup, and attribute reads](/docs/selectors) | Yes | Yes | Yes | Yes |
+| [Focus an element](/docs/selectors) | Yes | Yes | Yes | Yes |
 | [Screenshots](/docs/commands#media-and-logs) | Yes | Yes | Yes | Yes |
 | [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes |
 
@@ -55,6 +58,7 @@ A provider column answers for that provider in its default configuration. Provid
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Refs, selectors, element lookup, and attribute reads](/docs/selectors) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| [Focus an element](/docs/selectors) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Screenshots](/docs/commands#media-and-logs) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 
@@ -80,17 +84,17 @@ What a **Yes** does not claim:
 
 ### Interact with the app: TV targets
 
-| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) |
+| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device |
 | --- | --- | --- | --- | --- | --- |
-| [Tap, press, and fill](/docs/commands#interactions) | Yes | Yes | Yes | Yes | No |
-| [Type into the focused field](/docs/commands#interactions) | Yes | Yes | Yes | Yes | No |
+| [Tap, press, and fill](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes |
+| [Type into the focused field](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes |
 | [Long press](/docs/commands#interactions) | Yes | Yes | Yes | Yes | No |
 | [Scroll](/docs/commands#scroll) | Yes | Yes | Yes | Yes | No |
 | [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | No |
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | No | No |
-| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Yes | No | No | No |
-| [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | No |
+| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Yes | No | No | Dismiss only; status and enter unsupported |
+| [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: desktop and web targets
 
@@ -147,7 +151,7 @@ What a **Yes** does not claim:
 
 ### Apps and devices: TV targets
 
-| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) |
+| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device |
 | --- | --- | --- | --- | --- | --- |
 | [Open and close apps, URLs, and deep links](/docs/commands#navigation) | Yes | Yes | Yes | Yes | App open/close only; URLs and deep links rejected |
 | [Install and reinstall an app](/docs/commands#app-install-in-place) | Yes | Yes | Yes | Yes | No |
@@ -209,7 +213,7 @@ What a **Yes** does not claim:
 
 ### Evidence and diagnostics: TV targets
 
-| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) |
+| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device |
 | --- | --- | --- | --- | --- | --- |
 | [Screen recording](/docs/commands#media-and-logs) | Yes | Yes | Yes | Yes | No |
 | [App logs](/docs/debugging-profiling#logs) | Yes | Yes | Yes | Yes | No |
@@ -266,7 +270,7 @@ What a **Yes** does not claim:
 
 ### System and hardware: TV targets
 
-| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) |
+| Capability and reference | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device |
 | --- | --- | --- | --- | --- | --- |
 | [Back](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes |
 | [Home](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes |

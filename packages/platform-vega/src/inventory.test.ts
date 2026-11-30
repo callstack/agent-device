@@ -13,7 +13,7 @@ const scope: PlatformRequestScope = {
   progress: { report: () => undefined },
 };
 
-test('Vega inventory resolves the default CLI lazily and accepts only its virtual device', async () => {
+test('Vega inventory resolves the default CLI lazily and lists the virtual device and hardware', async () => {
   const host = createHost({
     which: async () => undefined,
     isExecutable: async (path) => path === '/Users/test/vega/bin/vega',
@@ -21,16 +21,26 @@ test('Vega inventory resolves the default CLI lazily and accepts only its virtua
       assert.equal(request.executable, '/Users/test/vega/bin/vega');
       assert.deepEqual(request.args, ['device', 'list']);
       assert.equal(request.timeoutMs, 10_000);
-      return result('physical : tv\nVirtualDevice : tv - aarch64 - VegaOS\n');
+      return result(
+        'Found the following devices:\n192.168.0.10:5555 : SERIAL0000000001\nVirtualDevice : tv - aarch64 - VegaOS\n',
+      );
     },
   });
 
   const devices = await createVegaInventory(host).discover({}, scope);
 
   // Spelled out rather than compared against `parseVegaDeviceList(...)`: using the parser as the
-  // expected value lets both sides move together, which is exactly how a dropped `physical` row or
-  // a wrong `kind`/`booted` mapping would stay invisible.
+  // expected value lets both sides move together, which is exactly how a dropped row, a serial cut
+  // at its port, or a wrong `kind`/`booted` mapping would stay invisible.
   assert.deepEqual(devices, [
+    {
+      platform: 'vega',
+      id: '192.168.0.10:5555',
+      name: 'Vega TV (SERIAL0000000001)',
+      kind: 'device',
+      target: 'tv',
+      booted: true,
+    },
     {
       platform: 'vega',
       id: 'VirtualDevice',
@@ -42,11 +52,18 @@ test('Vega inventory resolves the default CLI lazily and accepts only its virtua
   ]);
 });
 
-test('Vega inventory fails closed when only an unsupported physical target is present', async () => {
-  const host = createHost({ run: async () => result('physical : tv\n') });
+test('Vega inventory reports no devices when the CLI lists none', async () => {
+  const host = createHost({ run: async () => result('No devices found\n') });
+
+  assert.deepEqual(await createVegaInventory(host).discover({}, scope), []);
+});
+
+test('Vega inventory surfaces a failing device list', async () => {
+  const host = createHost({ run: async () => result('', 'vda not running', 1) });
+
   await assert.rejects(
     createVegaInventory(host).discover({}, scope),
-    (error: unknown) => error instanceof AppError && error.code === 'DEVICE_NOT_FOUND',
+    (error: unknown) => error instanceof AppError && error.code === 'COMMAND_FAILED',
   );
 });
 

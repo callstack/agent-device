@@ -720,7 +720,7 @@ agent-device close com.example.app.main --session vega-tv
 vega virtual-device stop
 ```
 
-- TV targets include Apple TV and Android TV simulators, emulators, and devices, plus Fire TV devices running Fire OS. Vega OS support is limited to the Vega Virtual Device (VVD).
+- TV targets include Apple TV and Android TV simulators, emulators, and devices, plus Fire TV devices running Fire OS. Vega OS support covers the Vega Virtual Device (VVD) and Vega OS TV hardware in developer mode.
 - TV targets are focus-first: move focus with `tv-remote` before you select a control. Do not use raw `adb shell input keyevent` in command plans.
 - `tv-remote` is TV-only. Phones, tablets, and WebDriver (Appium) sessions refuse it.
 - All TV backends support `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`. The other named buttons are Android TV only. For an Android TV button without a name, use `android-keycode:<n>`.
@@ -728,7 +728,7 @@ vega virtual-device stop
 - On Android TV, `longpress` has no exact hold time. On tvOS and Vega, `--duration-ms` is an exact hold.
 - Fire TV with Fire OS connects as an Android TV device over ADB: enable ADB debugging in Settings > My Fire TV > Developer options, run `adb connect <device-ip>:5555`, and use `--platform android --target tv`. Android TV snapshots need Android 6.0 or newer.
 - tvOS supports the same runner commands as iOS. `back` is the Menu button and `home` is Home. Simulator-only helpers such as `settings` and `push` stay simulator-only, and multi-touch gestures are refused.
-- Vega OS: use `--platform vega --target tv` with component IDs such as `com.example.app.main`. The VVD supports open, close, `back`, `home`, and the eight navigation buttons. It has no snapshot, screenshot, or selectors, so use the VVD display as visual truth. Physical Vega OS devices, including some Fire TV models, are not supported.
+- Vega OS: use `--platform vega --target tv` with component IDs such as `com.example.app.main`. The VVD and Vega OS TV hardware in developer mode (for example a Fire TV running Vega OS, connected with `vda connect 192.168.0.10:5555`) support open, close, `back`, `home`, the eight navigation buttons, `snapshot`, `tap`, `fill`, `type`, and `keyboard dismiss`. `snapshot` reads the UI tree from the on-device Vega Automation Toolkit, and `tap` and `fill` act on the element at the point through the toolkit because TV hardware has no touch screen. `keyboard dismiss` presses Back only while the system keyboard dialog is open. On hardware, the Automation Toolkit service starts only after `/tmp/automation-toolkit.enable` exists on the device: run `vda -s 192.168.0.10:5555 shell touch /tmp/automation-toolkit.enable`, and run it again after a reboot. Device commands use one persistent `vda shell` per device when `vda` is found, and fall back to the slower `vega device run-cmd` otherwise; a diagnostic with a typed reason (`vega-vda-not-found`, `vega-vda-device-not-listed`, `vega-vda-no-matching-hostname`, or `vega-vda-lookup-failed`) reports the fallback. Screenshot, swipe/scroll, long press, and focus-by-point are unsupported.
 - LG webOS and Samsung Tizen TVs run through optional plugins. See [LG webOS](/docs/webos) and [Samsung Tizen](/docs/tizen).
 - On Android TV and tvOS, use `screenshot --overlay-refs` to see which control has focus when focus metadata is missing.
 
@@ -1033,7 +1033,7 @@ Focus input at screen coordinates.
 agent-device focus <x> <y>
 ```
 
-Supported targets: [Refs, selectors, element lookup, and attribute reads](/docs/capabilities#inspect-and-verify-the-ui).
+Supported targets: [Focus an element](/docs/capabilities#inspect-and-verify-the-ui).
 
 Exact behavior: `agent-device help focus`.
 

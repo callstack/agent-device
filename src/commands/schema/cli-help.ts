@@ -201,10 +201,10 @@ Recording:
   selectors: selectorsHelpTopic,
   tv: {
     summary:
-      'Android TV (incl. Fire TV on Fire OS), tvOS, and Vega VVD focus-first remote navigation',
+      'Android TV (incl. Fire TV on Fire OS), tvOS, and Vega OS focus-first remote navigation',
     body: `agent-device help tv
 
-Use this when the target is Android TV (including Fire TV devices on Fire OS over ADB), Apple TV/tvOS, or an Amazon Vega OS TV app running in the Vega Virtual Device (VVD). TV surfaces are focus-first: move focus with remote/D-pad buttons, then activate the focused control.
+Use this when the target is Android TV (including Fire TV devices on Fire OS over ADB), Apple TV/tvOS, or an Amazon Vega OS TV app running in the Vega Virtual Device (VVD) or on Vega OS TV hardware in developer mode. TV surfaces are focus-first: move focus with remote/D-pad buttons, then activate the focused control.
 
 Core loop:
   agent-device open Settings --platform android --target tv --session tv
@@ -216,8 +216,8 @@ Core loop:
 
 Vega OS:
   Vega OS is driven through the SDK-matched Vega CLI and VDA, not ADB.
-  Initial support is VVD-only. Physical devices that run Vega OS remain unsupported until their discovery, lifecycle, and remote controls have durable hardware evidence.
-  Use --platform vega --target tv for the running Vega Virtual Device.
+  The VVD and Vega OS TV hardware in developer mode (for example a Fire TV running Vega OS) are both supported.
+  Use --platform vega --target tv. Hardware lists by its <ip>:<port> serial; connect it with vda connect <ip>:5555.
   vega virtual-device start
   agent-device devices --platform vega --target tv
   agent-device open <component-id> --platform vega --target tv --session vega-tv
@@ -226,9 +226,12 @@ Vega OS:
   agent-device close <component-id> --session vega-tv
   vega virtual-device stop
   Use a component ID from the app package or Vega SDK tooling; agent-device app inventory is not yet supported.
-  Use --serial VirtualDevice for explicit VVD selection.
+  Use --serial VirtualDevice for explicit VVD selection, or --serial <ip>:<port> for hardware.
+  On hardware, the Automation Toolkit starts only once /tmp/automation-toolkit.enable exists: vda -s <serial> shell touch /tmp/automation-toolkit.enable, again after a reboot.
+  Device commands run over one persistent vda shell per device when vda is found (vega which vda); otherwise they fall back to the slower vega device run-cmd and a diagnostic reports the reason.
   The VVD is never booted implicitly; start it with vega virtual-device start.
-  Snapshot, screenshot, selectors, install, touch/text/gesture, logs, and performance commands remain unsupported until their Vega backends are implemented.
+  snapshot reads the UI tree from the on-device Automation Toolkit. tap and fill act on the element at the point through the toolkit, because TV hardware has no touch screen. type works, and keyboard dismiss presses Back only while the system keyboard dialog is open.
+  Screenshot, swipe/scroll, long press, focus-by-point, install, logs, and performance commands remain unsupported.
 
 Buttons:
   Examples: tv-remote longpress select; tv-remote press select --duration-ms 500. Syntax: tv-remote [press|longpress] <button> [--duration-ms <ms>]
@@ -255,7 +258,7 @@ Focus and visual truth:
   On Android TV and tvOS, if snapshot -i exposes a focused node, verify it with is focused <selector>.
   On tvOS, snapshot -i can report focus on the outer tile when duplicate accessibility wrappers collapse.
   Use wait focused=true only when repeated snapshots preserve focus metadata for the app.
-  If the app exposes only a surface view, or focus metadata is transient, use screenshot --overlay-refs, screenshot, or diff snapshot as visual truth and keep moving focus with tv-remote. On Vega OS, use the VVD display as visual truth until capture support lands.
+  If the app exposes only a surface view, or focus metadata is transient, use screenshot --overlay-refs, screenshot, or diff snapshot as visual truth and keep moving focus with tv-remote. On Vega OS, use snapshot as the structural view and the device display as visual truth, because screenshot is unsupported.
   Do not assume press/click @ref works on Android TV, tvOS, or Vega OS until the desired element is focused.`,
   },
   ...debuggingHelpTopics,

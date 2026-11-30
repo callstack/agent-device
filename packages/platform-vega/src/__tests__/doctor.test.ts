@@ -174,6 +174,9 @@ function makeVegaProvider(): VegaToolProvider {
     launchApp: unexpected,
     terminateApp: unexpected,
     pressRemote: unexpected,
+    callToolkit: unexpected,
+    sendText: unexpected,
+    touch: unexpected,
   };
 }
 

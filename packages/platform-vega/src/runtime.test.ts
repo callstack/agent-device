@@ -17,6 +17,17 @@ type LegacyLifecycleCell = Readonly<{
   portReverse: boolean;
 }>;
 
+const SERVED_ON_VEGA_TV = [
+  'captureSnapshot',
+  'typeText',
+  'fillPoint',
+  'tapPoint',
+  'keyboardDismiss',
+  'back',
+  'home',
+  'tvRemote',
+] as const;
+
 test.each([
   {
     name: 'Vega Virtual Device TV',
@@ -41,16 +52,17 @@ test.each([
     name: 'physical Vega TV',
     device: {
       platform: 'vega' as const,
-      id: 'vega-device',
-      name: 'Vega device',
+      id: '192.168.0.10:5555',
+      name: 'Vega TV (SERIAL0000000001)',
       kind: 'device' as const,
       target: 'tv' as const,
       booted: true,
     },
+    // A TV in developer mode is driven like the Virtual Device: the same SDK commands and toolkit.
     legacy: {
-      openTarget: false,
+      openTarget: true,
       prepareAppleRunner: false,
-      closeTarget: false,
+      closeTarget: true,
       runtimeHints: false,
       portReverse: false,
     },
@@ -132,24 +144,26 @@ test.each([
     expect(binding.facts.operations.bootTargetHeadless).toMatchObject({ available: false });
     expect(binding.facts.operations.appState).toMatchObject({ available: false });
     expect(binding.facts.operations.listApps).toMatchObject({ available: false });
-    expect(binding.facts.operations.captureSnapshot).toMatchObject({
+    const isVegaTv =
+      device.target === 'tv' && (device.kind === 'emulator' || device.kind === 'device');
+    for (const operation of SERVED_ON_VEGA_TV) {
+      expect(binding.facts.operations[operation].available, operation).toBe(isVegaTv);
+      expect(typeof binding.operations[operation], operation).toBe(
+        isVegaTv ? 'function' : 'undefined',
+      );
+    }
+    expect(binding.facts.operations.captureSnapshotWithCustomActions).toMatchObject({
       available: false,
-      reason: 'unsupported-platform-leaf',
     });
-    expect(binding.operations.captureSnapshot).toBeUndefined();
-    // R40/R41: Vega exposes remote navigation only; touch and text refuse with the owner hint.
+    // Focus by point stays refused; text entry and fill are served on the virtual device and TV hardware.
     expect(binding.facts.operations.focusPoint).toMatchObject({
       available: false,
       reason: 'unsupported-platform-leaf',
       hint: expect.stringContaining('remote navigation only'),
     });
-    expect(binding.facts.operations.typeText).toMatchObject({
-      available: false,
-      reason: 'unsupported-platform-leaf',
-      hint: expect.stringContaining('remote navigation only'),
-    });
+    expect(binding.facts.operations.longPressPoint.available).toBe(false);
+    expect(binding.operations.longPressPoint).toBeUndefined();
     expect(binding.operations.focusPoint).toBeUndefined();
-    expect(binding.operations.typeText).toBeUndefined();
     expect(binding.facts.operations.readTextAtPoint.available).toBe(false);
     expect(binding.operations.readTextAtPoint).toBeUndefined();
     expect(binding.facts.operations.setViewport).toMatchObject({ available: false });
@@ -159,21 +173,13 @@ test.each([
     });
     expect(binding.operations.captureScreenshot).toBeUndefined();
     expect(binding.operations.setViewport).toBeUndefined();
-    // Remote navigation is Vega's first available interaction surface: back/home/tv-remote share
-    // the same VVD-only gate the retired `vegaPlugin` closure applied to all three. Orientation
-    // and every keyboard action never carried a Vega capability bucket at all.
-    const supported = device.kind === 'emulator' && device.target === 'tv';
     // The runtime names the families it binds, so its facts must admit no operation outside them.
     for (const { operation } of INTERACTOR_OPERATIONS) {
       expect(typeof binding.operations[operation], operation).toBe(
         binding.facts.operations[operation].available ? 'function' : 'undefined',
       );
     }
-    for (const operation of ['back', 'home', 'tvRemote'] as const) {
-      expect(binding.facts.operations[operation].available).toBe(supported);
-      expect(binding.operations[operation]).toBeTypeOf(supported ? 'function' : 'undefined');
-    }
-    if (supported) {
+    if (isVegaTv) {
       expect(runtimeSubjectFact(binding.facts.operations.tvRemote, 'select')).toEqual({
         available: true,
       });
@@ -196,7 +202,7 @@ test.each([
       hint: 'orientation is not supported on Vega OS.',
     });
     expect(binding.operations.unlockOrientation).toBeUndefined();
-    for (const operation of ['keyboardStatus', 'keyboardDismiss', 'keyboardEnter'] as const) {
+    for (const operation of ['keyboardStatus', 'keyboardEnter'] as const) {
       expect(binding.facts.operations[operation]).toMatchObject({
         available: false,
         reason: 'unsupported-platform-leaf',

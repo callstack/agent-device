@@ -110,10 +110,10 @@ test('createInteractor binds each caller host into the interactor it returns', a
     const interactorB = await vegaPlugin.createInteractor(VEGA_VVD, {}, hostB);
 
     await interactorA.back();
-    assert.deepEqual(runExecutables(), ['vega']);
+    assert.deepEqual([...new Set(runExecutables())], ['vega']);
 
     mockRunCmd.mockClear();
     await interactorB.back();
-    assert.deepEqual(runExecutables(), [path.join(hostBHome, 'vega', 'bin', 'vega')]);
+    assert.deepEqual([...new Set(runExecutables())], [path.join(hostBHome, 'vega', 'bin', 'vega')]);
   });
 });

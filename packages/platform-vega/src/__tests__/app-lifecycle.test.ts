@@ -11,6 +11,9 @@ test('Vega app lifecycle uses the SDK device commands with an explicit serial', 
       commands.push(args);
       return { exitCode: 0, stdout: '', stderr: '' };
     },
+    runOnDevice: async () => {
+      throw new Error('no device shell command expected');
+    },
   });
 
   await withVegaToolProvider(provider, async () => {

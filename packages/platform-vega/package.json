@@ -8,7 +8,8 @@
     "@agent-device/contracts": "workspace:*",
     "@agent-device/host-kit": "workspace:*",
     "@agent-device/kernel": "workspace:*",
-    "@agent-device/provision-kit": "workspace:*"
+    "@agent-device/provision-kit": "workspace:*",
+    "@agent-device/xml": "workspace:*"
   },
   "exports": {
     ".": {
