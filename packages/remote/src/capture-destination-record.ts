@@ -10,8 +10,9 @@ import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-dev
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
 type Capture = { action: 'start' | 'stop'; family: string };
-type Active = { generation: string; destination: string };
-type RecordState = { active?: Active; pending: string[] };
+type Active = { generation: string; destination: string; order: number };
+type Pending = { generation: string; order: number };
+type RecordState = { active?: Active; pending: Pending[]; uncertain: boolean; nextOrder: number };
 const stopGenerations = new WeakMap<DaemonWireRequest, { file: string; generation: string }>();
 
 function captureOf(req: DaemonWireRequest): Capture | undefined {
@@ -70,17 +71,39 @@ function readRecord(file: string): RecordState | undefined {
   }
   if (typeof value !== 'object' || value === null) return undefined;
   const record = value as Partial<RecordState>;
-  if (!Array.isArray(record.pending) || !record.pending.every((id) => typeof id === 'string'))
+  if (
+    !Array.isArray(record.pending) ||
+    !record.pending.every(
+      (pending) =>
+        typeof pending === 'object' &&
+        pending !== null &&
+        typeof pending.generation === 'string' &&
+        Number.isSafeInteger(pending.order) &&
+        pending.order > 0,
+    ) ||
+    typeof record.uncertain !== 'boolean' ||
+    typeof record.nextOrder !== 'number' ||
+    !Number.isSafeInteger(record.nextOrder) ||
+    record.nextOrder < 0
+  )
     return undefined;
   const active = record.active;
   if (
     active !== undefined &&
-    (typeof active.generation !== 'string' ||
+    (active === null ||
+      typeof active.generation !== 'string' ||
       typeof active.destination !== 'string' ||
-      !path.isAbsolute(active.destination))
+      !path.isAbsolute(active.destination) ||
+      !Number.isSafeInteger(active.order) ||
+      active.order < 1)
   )
     return undefined;
-  return { ...(active ? { active } : {}), pending: record.pending };
+  return {
+    ...(active ? { active } : {}),
+    pending: record.pending,
+    uncertain: record.uncertain,
+    nextOrder: record.nextOrder,
+  };
 }
 
 function writeRecord(file: string, record: RecordState): void {
@@ -89,7 +112,8 @@ function writeRecord(file: string, record: RecordState): void {
 }
 
 function settleRecord(file: string, record: RecordState): void {
-  if (!record.active && record.pending.length === 0) fs.rmSync(file, { force: true });
+  if (!record.active && record.pending.length === 0 && !record.uncertain)
+    fs.rmSync(file, { force: true });
   else writeRecord(file, record);
 }
 
@@ -126,7 +150,7 @@ export async function sendRemoteCapture(
   if (capture.action === 'stop') {
     const active = await withRecordLock(file, async () => {
       const current = readRecord(file);
-      return current?.pending.length === 0 ? current.active : undefined;
+      return current?.pending.length === 0 && !current.uncertain ? current.active : undefined;
     });
     if (!active) return await send(req);
     const hasExplicitPath = typeof req.meta?.clientArtifactPaths?.outPath === 'string';
@@ -141,35 +165,55 @@ export async function sendRemoteCapture(
   }
 
   const generation = crypto.randomUUID();
-  await withRecordLock(file, async () => {
+  const order = await withRecordLock(file, async () => {
     const current = readRecord(file);
+    const nextOrder = (current?.nextOrder ?? 0) + 1;
     writeRecord(file, {
       ...(current?.active ? { active: current.active } : {}),
-      pending: [...(current?.pending ?? []), generation],
+      pending: [...(current?.pending ?? []), { generation, order: nextOrder }],
+      uncertain: current?.uncertain ?? false,
+      nextOrder,
     });
+    return nextOrder;
   });
-  const response = await send({ ...req, meta: { ...req.meta, captureId: generation } });
-  if (
-    !response.ok &&
-    response.error.details?.reason !== CAPTURE_IDENTITY_REASONS.alreadyActive.reason
-  )
-    return response;
+  let response: DaemonResponse | undefined;
+  let failure: unknown;
+  let threw = false;
+  try {
+    response = await send({ ...req, meta: { ...req.meta, captureId: generation } });
+  } catch (error) {
+    threw = true;
+    failure = error;
+  }
   const destination = req.meta?.clientArtifactPaths?.outPath;
   await withRecordLock(file, async () => {
     const current = readRecord(file);
-    if (!current?.pending.includes(generation)) return;
-    const pending = current.pending.filter((id) => id !== generation);
-    const active = response.ok
-      ? response.data?.clientCaptureId === generation &&
+    if (!current?.pending.some((pending) => pending.generation === generation)) return;
+    const pending = current.pending.filter((candidate) => candidate.generation !== generation);
+    const refusedActive =
+      response?.ok === false &&
+      response.error.details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason;
+    const uncertain = current.uncertain || (!response?.ok && !refusedActive);
+    let active = current.active;
+    if (response?.ok && order >= (active?.order ?? 0)) {
+      active =
+        response.data?.clientCaptureId === generation &&
         typeof destination === 'string' &&
         path.isAbsolute(destination)
-        ? { generation, destination }
-        : undefined
-      : response.error.details?.clientCaptureId === current.active?.generation
-        ? current.active
-        : undefined;
-    settleRecord(file, { ...(active ? { active } : {}), pending });
+          ? { generation, destination, order }
+          : undefined;
+    } else if (refusedActive && order >= (active?.order ?? 0)) {
+      active = response.error.details?.clientCaptureId === active?.generation ? active : undefined;
+    }
+    settleRecord(file, {
+      ...(active ? { active } : {}),
+      pending,
+      uncertain,
+      nextOrder: current.nextOrder,
+    });
   });
+  if (threw) throw failure;
+  if (!response) throw new TypeError('Capture start settled without a response');
   return response;
 }
 
@@ -181,7 +225,11 @@ export async function retireSuccessfulCaptureStop(req: DaemonWireRequest): Promi
   await withRecordLock(owned.file, async () => {
     const current = readRecord(owned.file);
     if (current?.active?.generation === owned.generation)
-      settleRecord(owned.file, { pending: current.pending });
+      settleRecord(owned.file, {
+        pending: current.pending,
+        uncertain: current.uncertain,
+        nextOrder: current.nextOrder,
+      });
   });
 }
 
@@ -194,7 +242,9 @@ export async function confirmedCaptureStopRequest(
   if (!owned || response.data?.clientCaptureId !== owned.generation) return req;
   const active = await withRecordLock(owned.file, async () => {
     const current = readRecord(owned.file);
-    return current?.pending.length === 0 && current.active?.generation === owned.generation
+    return current?.pending.length === 0 &&
+      !current.uncertain &&
+      current.active?.generation === owned.generation
       ? current.active
       : undefined;
   });

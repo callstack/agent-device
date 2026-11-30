@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect } from 'vitest';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
@@ -321,6 +323,82 @@ test('missing or mismatched stop confirmation cannot select a saved path', async
         .meta?.clientArtifactPaths?.outPath,
     ).toBeUndefined();
     return success;
+  });
+});
+
+test.each(['returned', 'thrown'] as const)(
+  'repeated %s start failures keep one bounded fail-closed marker',
+  async (failure) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/old.trace'),
+      stateDir,
+      async (req) => confirmed(req),
+    );
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const start = sendRemoteCapture(
+        endpoint,
+        request('start', '/client/new.trace'),
+        stateDir,
+        async () => {
+          if (failure === 'thrown') throw new Error('transport uncertain');
+          return { ok: false as const, error: { code: 'COMMAND_FAILED', message: 'uncertain' } };
+        },
+      );
+      if (failure === 'thrown') await expect(start).rejects.toThrow('transport uncertain');
+      else expect((await start).ok).toBe(false);
+    }
+    const root = path.join(stateDir, 'remote-connections', 'capture-destinations');
+    const [scope] = fs.readdirSync(root);
+    const [recordName] = fs.readdirSync(path.join(root, scope));
+    const record = JSON.parse(fs.readFileSync(path.join(root, scope, recordName), 'utf8'));
+    expect(record.pending).toEqual([]);
+    expect(record.uncertain).toBe(true);
+    await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+      expect(req.meta?.captureId).toBeUndefined();
+      expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+      return success;
+    });
+  },
+);
+
+test('a late successful start cannot replace a newer confirmed destination', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  let releaseFirst!: () => void;
+  const firstStarted = new Promise<void>((resolve) => (releaseFirst = resolve));
+  let finishFirst!: () => void;
+  const firstCanFinish = new Promise<void>((resolve) => (finishFirst = resolve));
+  const first = sendRemoteCapture(
+    endpoint,
+    request('start', '/client/old.trace'),
+    stateDir,
+    async (req) => {
+      releaseFirst();
+      await firstCanFinish;
+      return confirmed(req);
+    },
+  );
+  await firstStarted;
+  let newerCaptureId: string | undefined;
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/new.trace'),
+    stateDir,
+    async (req) => {
+      newerCaptureId = req.meta?.captureId;
+      return confirmed(req);
+    },
+  );
+  finishFirst();
+  await first;
+  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    expect(req.meta?.captureId).toBe(newerCaptureId);
+    const answer = confirmed(req);
+    expect(
+      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+    ).toBe('/client/new.trace');
+    return answer;
   });
 });
 
