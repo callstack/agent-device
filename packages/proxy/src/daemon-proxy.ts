@@ -32,7 +32,6 @@ import {
 } from './install-source-admission.ts';
 import type { createRpcBodyBudget } from './rpc-body-budget.ts';
 import type { beginRpcPreauth } from './rpc-preauth-deadline.ts';
-import { refuseInvalidRpcEnvelope, rpcErrorResponse } from './rpc-refusals.ts';
 
 /**
  * Carries one request to the upstream daemon and resolves with its response. Without `upstreamFetch`
@@ -208,6 +207,7 @@ async function handleProxyRequest(
   }
 
   if (!isRpcRoute(route)) return await handleDaemonRoute(request, route, options, instanceId);
+  const { refuseInvalidRpcEnvelope, rpcErrorResponse } = await import('./rpc-refusals.ts');
   let preauth!: ReturnType<typeof beginRpcPreauth>;
   let ingress: { body: string; release: () => void };
   try {
@@ -259,6 +259,7 @@ async function handleDaemonRoute(
   if (route === DAEMON_HTTP_CHECKED_RPC_ROUTE) {
     // Loaded only on the checked route: authentication, then the protocol, then the envelope.
     const { refuseCheckedRpcProtocol } = await import('./checked-rpc-admission.ts');
+    const { refuseInvalidRpcEnvelope } = await import('./rpc-refusals.ts');
     const refusal =
       (await refuseCheckedRpcProtocol(request, readJsonRpcId(rpcBody))) ??
       refuseInvalidRpcEnvelope(rpcBody ?? '');
