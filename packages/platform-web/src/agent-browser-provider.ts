@@ -58,11 +58,10 @@ type AgentBrowserProviderOptions = {
   /** The backend keys of the published web sessions. */
   openWebSessionNames?: () => readonly string[];
   ownedProcessRecords?: OwnedProcessRecordStore;
-  /** The daemon requires public-network confinement for this request. */
   publicNetworkOnly?: true;
 };
 
-/** How one backend call is executed: cancellation, plus the work it reads from stdin (`batch`). */
+/** Cancellation and stdin work for one backend call. */
 type AgentBrowserRunOptions = {
   signal?: AbortSignal;
   stdin?: string;
@@ -74,17 +73,8 @@ type AgentBrowserRunOptions = {
 };
 
 export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptions): WebProvider {
-  const { session } = options;
-  const runJson = async (args: string[], run?: AgentBrowserRunOptions): Promise<unknown> => {
-    if (options.publicNetworkOnly && args[0] !== 'close') {
-      throw new AppError(
-        'UNSUPPORTED_OPERATION',
-        'Remote web sessions require public-network confinement.',
-        { reason: 'remote_web_public_network_unenforced', retriable: false },
-      );
-    }
-    return await runAgentBrowserJson(args, { session, options, ...run });
-  };
+  const runJson = async (args: string[], run?: AgentBrowserRunOptions): Promise<unknown> =>
+    await runAgentBrowserJson(args, { session: options.session, options, ...run });
 
   return {
     async open(target) {
@@ -637,6 +627,7 @@ async function runAgentBrowserCommand(
       stateDir: options.stateDir,
       allowFailure: true,
       timeoutMs: AGENT_BROWSER_TIMEOUT_MS,
+      ...(options.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
       signal: run.signal,
       stdin: run.stdin,
     });

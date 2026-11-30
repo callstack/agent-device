@@ -62,16 +62,19 @@ test('a confined remote provider refuses browser commands before spawning the ba
     async (provider) => {
       const calls: AgentBrowserCall[] = [];
       await withCommandExecutorOverride(recordingExecutor(calls), async () => {
-        await assert.rejects(provider.open('https://example.test'), (error: unknown) =>
-          error instanceof AppError &&
-          error.code === 'UNSUPPORTED_OPERATION' &&
-          error.details?.reason === 'remote_web_public_network_unenforced',
+        await assert.rejects(
+          provider.open('https://example.test'),
+          (error: unknown) =>
+            error instanceof AppError &&
+            error.code === 'UNSUPPORTED_OPERATION' &&
+            error.details?.reason === 'remote_web_browser_unconfined',
         );
         await provider.close();
       });
-      assert.deepEqual(calls.map((call) => call.args), [
-        ['close', '--json', '--session', 't_remote-session'],
-      ]);
+      assert.deepEqual(
+        calls.map((call) => call.args),
+        [['close', '--json', '--session', 't_remote-session']],
+      );
     },
   );
 });
