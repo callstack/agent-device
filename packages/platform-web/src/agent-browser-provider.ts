@@ -141,7 +141,7 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
       }
     },
     async fillRef(ref, text) {
-      await sendTextEntry(runJson, 'fill', ['fill', browserRefSelector(ref), text]);
+      await sendTextEntry(runJson, 'fill', ['fill', browserRefSelector(ref), '--', text]);
     },
     async typeText(text) {
       await sendTextEntry(runJson, 'type', ['keyboard', 'type', text]);
