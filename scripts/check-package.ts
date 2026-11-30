@@ -305,7 +305,9 @@ try {
       throw new Error(`The packed bundle still imports ${name} at runtime.`);
     }
   }
-  step(`Confirmed ${bundledWorkspaceDependencies.size} workspace runtime dependencies are bundled.`);
+  step(
+    `Confirmed ${bundledWorkspaceDependencies.size} workspace runtime dependencies are bundled.`,
+  );
   importEveryExport(manifest);
   smokeTestBin(installedRoot, manifest);
 } catch (error) {
