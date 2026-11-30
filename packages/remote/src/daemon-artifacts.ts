@@ -492,6 +492,14 @@ export async function sendRemoteScriptOpen(
   return await scripts.sendRemoteScriptOpen(...args);
 }
 
+/** Keeps one remote capture's caller destination across separate client requests. */
+export async function sendRemoteCapture(
+  ...args: Parameters<typeof import('./capture-destination-record.ts').sendRemoteCapture>
+): Promise<DaemonResponse> {
+  const captures = await import('./capture-destination-record.ts');
+  return await captures.sendRemoteCapture(...args);
+}
+
 /**
  * Settles the batch delivery receipt a FAILED remote response names (ADR 0016, #4595): a batch that
  * stopped mid-plan still delivers what its completed steps wrote. The destination owner loads only
@@ -526,6 +534,8 @@ export async function materializeRemoteArtifacts(
   stateDir: string,
 ): Promise<DaemonResponse> {
   if (!info.baseUrl) return response;
+  const captures = await import('./capture-destination-record.ts');
+  await captures.retireSuccessfulCaptureStop(req);
   const endpoint = { baseUrl: info.baseUrl, token: info.token };
   const artifacts = Array.isArray(response.data?.artifacts) ? response.data.artifacts : [];
   const download = (scripts?: SessionScriptDelivery) =>

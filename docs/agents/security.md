@@ -3,6 +3,7 @@
 The CLI client trusts its caller to choose local destinations.
 The client trusts a remote daemon for data and validated identifiers.
 Remote downloads use client paths. Unnamed trace and perf files are unique in the client cwd.
+For remote trace and native perf captures, the client stores a caller-named start destination under the client state directory. A pathless stop reuses only the destination recorded for the same endpoint, tenant, run, lease, session, and capture kind. A new start invalidates the previous destination before dispatch. A successful stop retires its destination before artifact download.
 The daemon admits its state directory. Nobody trusts the network or other local users.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.
 ADR 0041 owns credential transport.
