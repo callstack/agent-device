@@ -727,7 +727,7 @@ function isRecordStop(req: DaemonWireRequest): boolean {
 }
 
 /**
- * A path from this request wins. A record stop without one can use only a plain name in cwd.
+ * A path from this request wins. Every unnamed artifact gets a unique client file in cwd.
  * A NUL in a response file name cannot provide a fallback destination.
  */
 function resolveMaterializedArtifactPath(
@@ -744,19 +744,26 @@ function resolveMaterializedArtifactPath(
     }
     if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
     const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
-    return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
+    return { path: uniqueClientArtifactPath(path.resolve(req.meta?.cwd ?? host.cwd, fileName)), fallback: true };
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
-  if (!fallbackPath) return undefined;
-  if (req.command === 'trace' || req.command === 'perf') {
-    const extension = path.extname(fallbackPath);
-    const stem = path.basename(fallbackPath, extension);
-    return {
-      path: path.join(path.dirname(fallbackPath), `${stem}-${crypto.randomUUID()}${extension}`),
-      fallback: false,
-    };
+  return fallbackPath ? { path: uniqueClientArtifactPath(fallbackPath), fallback: false } : undefined;
+}
+
+function uniqueClientArtifactPath(candidate: string): string {
+  const rawExtension = path.extname(candidate);
+  const extension = Buffer.byteLength(rawExtension) <= 64 ? rawExtension : '';
+  const suffix = `-${crypto.randomUUID()}${extension}`;
+  const stemBudget = 255 - Buffer.byteLength(suffix);
+  let stem = '';
+  let stemBytes = 0;
+  for (const character of path.basename(candidate, rawExtension)) {
+    const nextBytes = Buffer.byteLength(character);
+    if (stemBytes + nextBytes > stemBudget) break;
+    stem += character;
+    stemBytes += nextBytes;
   }
-  return { path: fallbackPath, fallback: false };
+  return path.join(path.dirname(candidate), `${stem || 'artifact'}${suffix}`);
 }
 
 function resolveOrdinaryArtifactFallbackPath(

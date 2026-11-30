@@ -75,7 +75,9 @@ test('record stop ignores the daemon localPath and warns about the cwd download'
   await withRecordingServer(t, async (cwd, stop) => {
     const hostile = path.resolve(cwd, '../hostile.mp4');
     const data = await stop([{ ...video, localPath: hostile }]);
-    const fallback = path.join(cwd, 'clip.mp4');
+    const fallback = String(data?.outPath);
+    expect(path.dirname(fallback)).toBe(cwd);
+    expect(path.basename(fallback)).toMatch(/^clip-[0-9a-f-]{36}\.mp4$/);
     expect(fs.existsSync(hostile)).toBe(false);
     expect(fs.readFileSync(fallback, 'utf8')).toBe('video');
     expect(data).toMatchObject({
@@ -103,17 +105,19 @@ test('record stop uses the destination named in the current request', async (t) 
   });
 });
 
-test('record stop replaces a destination symlink without writing through it', async (t) => {
+test('unnamed record stop leaves an existing destination symlink untouched', async (t) => {
   await withRecordingServer(t, async (cwd, stop) => {
     const destination = path.join(cwd, 'clip.mp4');
     const target = path.resolve(cwd, '../target');
     fs.writeFileSync(target, 'original');
     fs.symlinkSync(target, destination);
-    await stop([video]);
+    const data = await stop([video]);
+    const saved = String(data?.outPath);
     expect(fs.readFileSync(target, 'utf8')).toBe('original');
-    expect(fs.lstatSync(destination).isFile()).toBe(true);
-    expect(fs.readFileSync(destination, 'utf8')).toBe('video');
-    expect(fs.readdirSync(cwd)).toEqual(['clip.mp4']);
+    expect(fs.lstatSync(destination).isSymbolicLink()).toBe(true);
+    expect(path.basename(saved)).toMatch(/^clip-[0-9a-f-]{36}\.mp4$/);
+    expect(fs.readFileSync(saved, 'utf8')).toBe('video');
+    expect(fs.readdirSync(cwd)).toHaveLength(2);
   });
 });
 
@@ -125,6 +129,7 @@ test.for([
   'nested/clip.mp4',
   String.raw`x\clip.mp4`,
   'x\n.mp4',
+  `${'a'.repeat(250)}.mp4`,
 ])('record stop generates a name in cwd for %j', async (fileName, t) => {
   await withRecordingServer(t, async (cwd, stop) => {
     const data = await stop([{ ...video, fileName }]);
@@ -190,21 +195,25 @@ test('record stop downloads each chunk and telemetry to cwd', async (t) => {
         { index: 1, path: '/daemon/second.mp4' },
       ],
     );
-    const second = path.join(cwd, 'second.mp4');
-    const telemetry = path.join(cwd, 'telemetry.json');
-    expect(fs.readFileSync(path.join(cwd, 'clip.mp4'), 'utf8')).toBe('video');
+    const first = String(data?.outPath);
+    const second = String((data?.chunks as Array<{ path: string }> | undefined)?.[1]?.path);
+    const telemetry = String(data?.telemetryPath);
+    expect(path.basename(first)).toMatch(/^clip-[0-9a-f-]{36}\.mp4$/);
+    expect(path.basename(second)).toMatch(/^second-[0-9a-f-]{36}\.mp4$/);
+    expect(path.basename(telemetry)).toMatch(/^telemetry-[0-9a-f-]{36}\.json$/);
+    expect(fs.readFileSync(first, 'utf8')).toBe('video');
     expect(fs.readFileSync(second, 'utf8')).toBe('chunk');
     expect(fs.readFileSync(telemetry, 'utf8')).toBe('telemetry');
     expect(fs.existsSync(path.resolve(cwd, '../second.mp4'))).toBe(false);
     expect(fs.existsSync(path.resolve(cwd, '../telemetry.json'))).toBe(false);
     expect(data).toMatchObject({
       chunks: [
-        { index: 0, path: path.join(cwd, 'clip.mp4') },
+        { index: 0, path: first },
         { index: 1, path: second },
       ],
       telemetryPath: telemetry,
       recordingDestinationWarnings: [
-        { field: 'outPath', path: path.join(cwd, 'clip.mp4') },
+        { field: 'outPath', path: first },
         { field: 'chunkPath', path: second },
         { field: 'telemetryPath', path: telemetry },
       ],

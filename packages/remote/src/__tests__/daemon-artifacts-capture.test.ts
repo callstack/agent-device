@@ -92,7 +92,7 @@ const posixNameCases: MaterializationCase[] = [
     command: 'snapshot',
     localPath: 'outside/shot.png',
     fileName: 'C:shot.png',
-    expected: 'cwd/C:shot.png',
+    generatedName: /^C:shot-[0-9a-f-]{36}\.png$/,
   },
   {
     name: 'POSIX keeps a colon in the generated basename',
@@ -100,7 +100,7 @@ const posixNameCases: MaterializationCase[] = [
     localPath: 'outside/shot.png',
     field: 'subdir/c:path',
     fileName: '',
-    generatedName: /^c:path-\d+$/,
+    generatedName: /^c:path-\d+-[0-9a-f-]{36}$/,
   },
 ];
 
@@ -114,11 +114,19 @@ test.for<MaterializationCase>([
     expected: 'client/shot.png',
   },
   {
-    name: 'an unregistered response localPath and file name stay in cwd',
+    name: 'an unregistered response name cannot replace an existing cwd file',
     command: 'snapshot',
     localPath: 'outside/x',
     fileName: '../../x',
-    expected: 'cwd/x',
+    generatedName: /^x-[0-9a-f-]{36}$/,
+    protectedPath: 'cwd/x',
+  },
+  {
+    name: 'a long response name leaves room for the client suffix',
+    command: 'snapshot',
+    localPath: 'outside/long.mp4',
+    fileName: `${'a'.repeat(220)}.mp4`,
+    generatedName: /^a+-[0-9a-f-]{36}\.mp4$/,
   },
   {
     name: 'an omitted file name generates a destination in cwd',
@@ -130,7 +138,7 @@ test.for<MaterializationCase>([
     command: 'close',
     localPath: 'outside/shot.png',
     fileName: 'shot.png',
-    expected: 'cwd/shot.png',
+    generatedName: /^shot-[0-9a-f-]{36}\.png$/,
   },
   {
     name: 'a record start refuses a response localPath',
@@ -138,7 +146,7 @@ test.for<MaterializationCase>([
     positionals: ['start'],
     localPath: 'outside/clip.mp4',
     fileName: 'clip.mp4',
-    expected: 'cwd/clip.mp4',
+    generatedName: /^clip-[0-9a-f-]{36}\.mp4$/,
   },
   {
     name: 'a perf cpu profile stop ignores the daemon echo of its start destination',
@@ -205,7 +213,8 @@ test.for<MaterializationCase>([
     expect(saved).toEqual(c.expected ? inRoot(c.expected) : expect.any(String));
     if (!c.expected) {
       expect(path.dirname(String(saved))).toBe(inRoot('cwd'));
-      expect(path.basename(String(saved))).toMatch(c.generatedName ?? /^path-\d+$/);
+      expect(path.basename(String(saved))).toMatch(c.generatedName ?? /^path-\d+-[0-9a-f-]{36}$/);
+      expect(Buffer.byteLength(path.basename(String(saved)))).toBeLessThanOrEqual(255);
     }
     expect(fs.readFileSync(String(saved), 'utf8')).toBe('artifact-bytes');
     if (c.protectedPath) expect(fs.readFileSync(inRoot(c.protectedPath), 'utf8')).toBe('protected');

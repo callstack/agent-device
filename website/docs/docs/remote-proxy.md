@@ -94,14 +94,14 @@ The daemon itself cannot pick a device by these keys, so it refuses a named key 
 
 Remote screenshots, recordings, performance captures, and trace logs use generated output paths on
 the daemon. When you specify an output path through the CLI, SDK, or MCP, it selects the download
-destination on your machine. A recording is different: it downloads to the path named by the
-`record stop` request, or otherwise to the working directory with a warning. The directory of a
-`record start` path does not carry over; the working-directory fallback keeps only its file name. Direct RPC callers receive artifact IDs and download each result with
-`GET /artifacts/<id>` using the same authentication.
+destination on your machine. A recording downloads to the path named by the `record stop`
+request. Without one, it downloads to a unique file in the working directory with a warning.
+The directory of a `record start` path does not carry over. Direct RPC callers receive artifact IDs
+and download each result with `GET /artifacts/<id>` using the same authentication.
 
-For trace and performance stop or report, a destination on the current request wins. Without one,
-the client chooses a unique file in its working directory from the artifact file name. A path
-echoed by the daemon from an earlier request cannot select the client destination.
+For every artifact without a destination on the current request, the client appends a unique suffix
+to the artifact file name in its working directory. A daemon-provided name or path cannot select an
+existing client file, including for trace and performance stop or report.
 
 By default, artifacts leave the inventory after download or after 15 minutes.
 `AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. Downloads already in progress
