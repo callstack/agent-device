@@ -386,15 +386,8 @@ export function readAndroidTextAtPointInHierarchy(
 ): string | null {
   const observation = parseAndroidFillObservation(xml);
   if (target?.identifier) {
-    const matches = observation.nodes.filter((node) => androidNodeMatchesFillTarget(node, target));
-    const candidates = matches.flatMap((node) => {
-      const candidate = androidFillCandidateFromNode(node, {});
-      return candidate ? [candidate] : [];
-    });
-    if (matches.length === 1 && candidates.length === 1)
-      return candidates[0]!.textClipped ? null : candidates[0]!.text;
-    const atPoint = candidates.filter((candidate) => containsPoint(candidate.rect, x, y));
-    if (atPoint.length === 1) return atPoint[0]!.textClipped ? null : atPoint[0]!.text;
+    const identityCandidate = textCandidateByIdentity(observation, x, y, target);
+    if (identityCandidate) return completeAndroidText(identityCandidate);
   }
   // Reads are point-targeted: a focused sibling may be a different app field or an IME
   // composing surface, so it must not override the node that contains the requested point.
@@ -405,7 +398,27 @@ export function readAndroidTextAtPointInHierarchy(
     (target?.type && !androidRawClassMatchesPublishedType(pointTarget.className, target.type))
   )
     return null;
-  return pointTarget.textClipped ? null : pointTarget.text;
+  return completeAndroidText(pointTarget);
+}
+
+function textCandidateByIdentity(
+  observation: AndroidFillObservation,
+  x: number,
+  y: number,
+  target: ElementTextTarget,
+): AndroidFillVerificationCandidate | null {
+  const matches = observation.nodes.filter((node) => androidNodeMatchesFillTarget(node, target));
+  const candidates = matches.flatMap((node) => {
+    const candidate = androidFillCandidateFromNode(node, {});
+    return candidate ? [candidate] : [];
+  });
+  if (matches.length === 1 && candidates.length === 1) return candidates[0]!;
+  const atPoint = candidates.filter((candidate) => containsPoint(candidate.rect, x, y));
+  return atPoint.length === 1 ? atPoint[0]! : null;
+}
+
+function completeAndroidText(candidate: AndroidFillVerificationCandidate): string | null {
+  return candidate.textClipped ? null : candidate.text;
 }
 
 export function androidFillFailureMessage(verification: AndroidFillVerification | null): string {
