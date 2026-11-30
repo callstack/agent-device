@@ -165,15 +165,26 @@ export async function admitAndBindSnapshotCapture(
   return Object.freeze({
     ok: true,
     capture: async (input: CaptureSnapshotInput) => await bound.captureSnapshot(input),
-    ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
-    ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
-    ...(bound.keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
+    ...snapshotCaptureCapabilities(bound),
     ...(bound.readTextAtPoint ? { readTextAtPoint: bound.readTextAtPoint } : {}),
     ...(bound.findText ? { findText: bound.findText } : {}),
     ...(bound.focusPoint ? { focusPoint: bound.focusPoint } : {}),
     ...(bound.typeText ? { typeText: bound.typeText } : {}),
     ...(bound.querySelector ? { querySelector: bound.querySelector } : {}),
   });
+}
+
+function snapshotCaptureCapabilities(
+  bound: Pick<
+    Extract<AdmittedSnapshotCapture, { ok: true }>,
+    'accessibilityAudit' | 'keyboardEnterServed' | 'keyboardDismissServed'
+  >,
+) {
+  return {
+    ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
+    ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
+    ...(bound.keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
+  };
 }
 
 const ANDROID_SNAPSHOT_IDLE_GAP_MS = 500;
@@ -258,9 +269,7 @@ export async function resolveBoundSnapshotCaptureRuntime(
     session,
     device,
     snapshotScope: resolvedScope.scope,
-    ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
-    ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
-    ...(bound.keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
+    ...snapshotCaptureCapabilities(bound),
     captureSnapshot: async () => {
       observation?.assertCurrent();
       const captured = await bound.capture(
