@@ -478,6 +478,7 @@ export function buildMeta(options: InternalRequestOptions): DaemonWireRequest['m
     debug: options.debug,
     includeCost: options.cost,
     responseLevel: options.responseLevel,
+    coordinateUnit: options.coordinateUnit,
     lockPolicy: options.lockPolicy,
     lockPlatform: options.lockPlatform,
     ...leaseScopeToRequestMeta(leaseScope),

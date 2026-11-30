@@ -3,8 +3,9 @@
 // route, this client's own proof that the connection never opened. Nothing a response says on the
 // checked route triggers a resend. Loaded only on those failures; the transport hands in what it
 // owns as a `RemoteResendPort`, declared below both in `daemon-client-remote-resend-port.ts`.
-import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import type { DaemonRequest, DaemonResponse } from '@agent-device/kernel/contracts';
 import {
+  assertDpCoordinatesCapability,
   assertLeaseAdmissionCapability,
   assertScriptArtifactsCapability,
   remoteDaemonCapabilities,
@@ -68,7 +69,7 @@ export async function sendCheckedRpcAfterConnectFailure(
  */
 export async function retryAfterRemoteInstanceMismatch(
   port: RemoteResendPort,
-  scriptPublicationId: string | undefined,
+  meta: DaemonRequest['meta'],
 ): Promise<DaemonResponse> {
   const { info } = port;
   await port.invalidateHealth();
@@ -84,7 +85,9 @@ export async function retryAfterRemoteInstanceMismatch(
   info.capabilities = remoteDaemonCapabilities(health);
   cacheRemoteDaemonHealth(info, health);
   // A replacement daemon must still deliver the script that a remote recording asks for.
-  if (scriptPublicationId) assertScriptArtifactsCapability(info.capabilities);
+  if (meta?.scriptPublicationId) assertScriptArtifactsCapability(info.capabilities);
+  // A replacement must still convert the dp coordinates the request carries.
+  if (meta?.coordinateUnit === 'dp') assertDpCoordinatesCapability(info.capabilities);
   // A replacement that cannot check the lease at admission gets the heartbeat path instead.
   if (port.leaseCheckedByAdmission) assertLeaseAdmissionCapability(info.capabilities);
   try {

@@ -64,13 +64,18 @@ function mergeReplayDispatch<Private extends ReplayPrivateAdmission>(
  * Dispatches replay's nested requests through a caller-supplied invoke, re-attaching the private
  * half it read from the originating request. Replay never composes that half itself; this is the
  * one place it is folded in, so the merge order is production code and not each caller's copy.
+ *
+ * A `.ad` script and a Maestro flow hold native coordinates, so no nested request inherits the
+ * caller's `coordinateUnit`: the daemon would otherwise read their points as dp.
  */
 export function replayInvokeOverDispatch<Private extends ReplayPrivateAdmission>(
   invoke: (request: ReplayRequest<Private>) => Promise<DaemonResponse>,
   base: ReplayRequest<Private>,
 ): ReplayInvoke {
-  return async ({ dispatch, ...wire }: ReplayDispatchRequest) => {
+  return async ({ dispatch, meta, ...rest }: ReplayDispatchRequest) => {
     const internal = mergeReplayDispatch(base.internal, dispatch);
+    const { coordinateUnit: _coordinateUnit, ...inherited } = meta ?? {};
+    const wire = meta === undefined ? rest : { ...rest, meta: inherited };
     return await invoke(internal ? { ...wire, internal } : wire);
   };
 }

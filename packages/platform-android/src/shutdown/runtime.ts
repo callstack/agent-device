@@ -3,6 +3,7 @@ import type { TargetShutdownResult } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { normalizeError } from '@agent-device/kernel/errors';
 import { awaitTestImeFlushWindow } from '../ime-state.ts';
+import { rememberAndroidPixelDensity } from '../snapshot-capture.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 
@@ -26,6 +27,19 @@ export function canShutdownTarget(device: DeviceInfo): boolean {
 }
 
 async function shutdownAndroidTarget(
+  dependencies: Pick<DeviceShutdownRuntimeDependencies, 'commands' | 'stateDir'>,
+  device: DeviceInfo,
+  signal: AbortSignal,
+): Promise<TargetShutdownResult> {
+  try {
+    return await killAndroidTarget(dependencies, device, signal);
+  } finally {
+    // Another emulator can come up on this serial, so its density is read again.
+    rememberAndroidPixelDensity(device, undefined);
+  }
+}
+
+async function killAndroidTarget(
   { commands, stateDir }: Pick<DeviceShutdownRuntimeDependencies, 'commands' | 'stateDir'>,
   device: DeviceInfo,
   signal: AbortSignal,

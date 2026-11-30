@@ -23,6 +23,7 @@ async function pressThatLeftTheApp(): Promise<unknown> {
   const observation = {
     readAppFocus: async () => false,
     readAppState: async () => ({ package: 'com.android.settings' }),
+    readPixelDensity: async () => undefined,
     isPermissionPackage: async () => false,
   } as unknown as AndroidObservationAdapter;
   return await discloseRequestDispatch(

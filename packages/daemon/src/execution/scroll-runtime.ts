@@ -94,6 +94,9 @@ function assertScrollCommandInputs(
   if (amount !== undefined && !Number.isFinite(amount)) {
     throw new AppError('INVALID_ARGS', 'scroll amount must be a number');
   }
+  if (pixels !== undefined && !Number.isInteger(pixels)) {
+    throw new AppError('INVALID_ARGS', 'Expected pixels to be an integer.');
+  }
   normalizeScrollDurationMs(durationMs);
   assertExclusiveScrollDistanceInputs({ amount, pixels });
 }

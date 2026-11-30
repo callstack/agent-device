@@ -18,6 +18,8 @@ import type {
 } from '@agent-device/kernel/snapshot';
 import type { SnapshotBackend } from '@agent-device/contracts/snapshot-model';
 import { snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import type { AndroidSnapshotHelperMetadata } from './snapshot-helper-types.ts';
 import type { AndroidSnapshotAnalysis } from './ui-hierarchy.ts';
 
@@ -110,4 +112,45 @@ export function androidSnapshotPublicationInput(
     attachSnapshotScreenReaderOrderEvidence(publication, evidence.screenReaderOrder);
   }
   return publication;
+}
+
+/**
+ * Physical pixels per density-independent pixel that each Android device last reported, keyed by
+ * device id and owned by the daemon runtime, so two runtimes in one process never share an entry.
+ * Every helper snapshot replaces its entry, and one that reports no density (an older helper)
+ * forgets it, so the next read takes `wm density` again. A fold forgets it, since it can switch the
+ * display, and so do a boot and a shutdown, since another emulator can come up on the same serial.
+ * `undefined` forgets the entry.
+ */
+const pixelDensitySlot = Symbol('androidPixelDensity');
+const pixelDensityByDevice = (): Map<string, number> =>
+  runtimeSlot(pixelDensitySlot, () => new Map<string, number>());
+
+export function rememberAndroidPixelDensity(
+  device: Pick<DeviceInfo, 'id'>,
+  pixelDensity: number | undefined,
+): void {
+  if (isUsablePixelDensity(pixelDensity)) pixelDensityByDevice().set(device.id, pixelDensity);
+  else pixelDensityByDevice().delete(device.id);
+}
+
+export function readRememberedAndroidPixelDensity(
+  device: Pick<DeviceInfo, 'id'>,
+): number | undefined {
+  return pixelDensityByDevice().get(device.id);
+}
+
+/**
+ * Reads `adb shell wm density`. With an override set it prints `Override density:` beside
+ * `Physical density:`, and the override is what apps lay out with, so it wins. Android defines one
+ * dp as one pixel at 160 dpi.
+ */
+export function parseAndroidWmDensity(stdout: string): number | undefined {
+  const line = /Override density:\s*(\d+)/.exec(stdout) ?? /Physical density:\s*(\d+)/.exec(stdout);
+  const dpi = Number(line?.[1]);
+  return isUsablePixelDensity(dpi) ? dpi / 160 : undefined;
+}
+
+function isUsablePixelDensity(value: number | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }

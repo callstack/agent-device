@@ -23,9 +23,9 @@
     "packages/kernel/src/contracts.ts#DaemonInstallSource": "sha256:adfde90c81de72009bf0e092b95fcb41cece2ecd44e936dcb1f6beb220287f02",
     "packages/kernel/src/contracts.ts#DaemonLockPolicy": "sha256:f33d0ce7200a7d97c11e91bd2889b5d9bc7f35935a5370a29930118d091468f4",
     "packages/kernel/src/contracts.ts#DaemonRequest": "sha256:911d93245b8dc557db897c4cac051030db673711bf3af51baa8b82248d509c57",
-    "packages/kernel/src/contracts.ts#DaemonRequestMeta": "sha256:c2b14225388041f3a6e708c898c512f91b9b20e51a2656a1fa0d5bfa5989fa30",
+    "packages/kernel/src/contracts.ts#DaemonRequestMeta": "sha256:20b0941fc704f9f853b1f386ffe1c2951eda761c4e0949430ebad4593ea35d21",
     "packages/kernel/src/contracts.ts#DaemonResponse": "sha256:5f6cc08ed43f40c1cf17e33dd2b6b879dda1ac383de9c6c9a2c653929c21346b",
-    "packages/kernel/src/contracts.ts#DaemonResponseData": "sha256:f16e61b7f0ea8cdae82349508383af2f97a4c16c8aa21952d833094673f86afc",
+    "packages/kernel/src/contracts.ts#DaemonResponseData": "sha256:a5921503176f31ccab0cd1dc62aa315b7fab9b4dabedf420cf73922fc7c77c97",
     "packages/kernel/src/contracts.ts#JsonRpcId": "sha256:5a5fdff1cd85971214117d69a8278d0ecaf21a6fa3f4582155d9b3d9cad1fbd0",
     "packages/kernel/src/contracts.ts#JsonRpcRequestEnvelope": "sha256:d6328309fc4f8b310b88680181e46c802329de9b0e45682dd2e0f0c3e8d090e4",
     "packages/kernel/src/contracts.ts#LEASE_BACKENDS": "sha256:0d42bb4f810582f75ff3f31e7ef8001c48f6110ed94bd9c38f161eb23fb89676",
@@ -216,7 +216,7 @@
     "packages/contracts/src/daemon-http.ts#CheckedRpcProtocolRefusal": "sha256:75b71253734f2a7e1bc34c42d4c9caca0c2eb25d809e5efb2ae0df58ae694202",
     "packages/daemon/src/server/http/http-checked-rpc.ts#readCheckedRpcProtocolRefusal": "sha256:4c8924d8480a6af3acec96883d53636e33a199649bdd8ff63087dcf2ebaf4d29",
     "packages/daemon/src/server/http/http-checked-rpc.ts#sendCheckedRpcProtocolRefusal": "sha256:0538d0374405a082b3c79b4225124ecbfab49dd0f53f44e401c155834c5518a5",
-    "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES": "sha256:02f316135fa0c1e898a38a4fd19becbe1c0f0441455416df3472bce7114a5314",
+    "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES": "sha256:b24be7d0c0b4d9c1703b3065fc8d38c33e05afbad1829aff54e28218c2faebca",
     "packages/proxy/src/daemon-proxy.ts#isRpcRoute": "sha256:1bf3b68f6bc855bd87ee7c0bbdef467c3c76232238885ae6c67bcf245ce9b846",
     "packages/proxy/src/checked-rpc-admission.ts#refuseCheckedRpcProtocol": "sha256:dd63d879bf97d386889f1c4603b5722b9ad018a7f3415bcf72e44e3e8fefec48",
     "packages/proxy/src/daemon-proxy.ts#refuseStaleProxyInstance": "sha256:5c39c2b5a1b4bc897a2b01ac47c6856af47e787e8cc5798657f0ae24fd1c78e0",
@@ -239,7 +239,7 @@
     "packages/proxy/src/daemon-proxy.ts#rewriteUploadDirectUrl": "sha256:b121db3ffb5a520b4b31810a2e28ff01c1a15d959514c9fbe2a61cd960d2af93",
     "packages/proxy/src/daemon-proxy.ts#rewriteUploadPreflightResponse": "sha256:332820b6f10e079632330c2c4996c4faa6f339e921f12f287bd83c9296df5ccd",
     "packages/proxy/src/daemon-proxy.ts#rewrittenUploadPreflightResponse": "sha256:21d633d947cd72f5008bcc886a8f3ecd4f778b594d0654b8d0741db8594003db",
-    "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES": "sha256:d4912bf7c2f3b6ad66681eb39df376d6affdf284295fd5581ef015dc55f2745a",
+    "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES": "sha256:0b24106ff99b18b170451bb49affd3026f9a48e952cd966c918f5c840b6039ea",
     "packages/daemon-contracts/src/daemon-resolution.ts#DaemonCapability": "sha256:2a5acf280a72e3d54c5ad7b52aece3ced37a30e4e721ef106a98e3bbd18ddbc3",
     "packages/daemon-contracts/src/daemon-resolution.ts#readDaemonCapabilities": "sha256:e410d36be74d307f7e5d8ddae63af5aae77f8eef77951ce9eeb7724f2fefae88",
     "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:ba600575e06995bc903c107477b23f7853e920751452a50a9734fab6677326bf",
@@ -264,13 +264,16 @@
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#checkedRpcRefusalError": "sha256:eb18282eae11aea1a06d826afbc50afe123969504addaeb9cb7bb7001e089a9c",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#protocolMismatchError": "sha256:ae7a834278884658edf41c146f8b89adfa46021af0ffc2763c44ac94ea38be6a",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#readRefusalDetails": "sha256:41309e8fe57616e93848c93b36e8fb665a737f87d013243c6f6f1949e9f87215",
-    "packages/daemon-client/src/daemon-client-checked-rpc.ts#isJsonRpcAnswer": "sha256:ecbf4226264fe3d3b551f89a075729df477e5c3b183dc2a761123c7229f4fe99"
+    "packages/daemon-client/src/daemon-client-checked-rpc.ts#isJsonRpcAnswer": "sha256:ecbf4226264fe3d3b551f89a075729df477e5c3b183dc2a761123c7229f4fe99",
+    "packages/kernel/src/contracts.ts#COORDINATE_UNITS": "sha256:b1321d7e074af4e2774cc9667e013462beb2de636168c85fd1ec58128e1bb82f",
+    "packages/kernel/src/contracts.ts#CoordinateUnit": "sha256:f4d20c9b4bbe0822e59d47f79678de7c75ffbcf8457c0bc2025f9da3d11faad8",
+    "packages/kernel/src/contracts.ts#ResponseCoordinates": "sha256:9fb9e4defb36120b2d8d3ce658be2aeba9980ef541fe72c03744d7eefd172e1d"
   },
   "compatibleChanges": [
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonRequestMeta",
-      "digest": "sha256:c2b14225388041f3a6e708c898c512f91b9b20e51a2656a1fa0d5bfa5989fa30",
-      "rationale": "Adds the optional developerDir field: a local client's DEVELOPER_DIR, overlaid on the env of commands the daemon spawns for that request. A released daemon ignores the unknown meta key and keeps its own environment, exactly as before; a released client never sends it, so the new daemon inherits its own environment for that request. The remote HTTP surface strips it. Also adds the optional leaseRetainOnClose field, sent only on lease_allocate when the caller opts in: a released daemon ignores the unknown meta key and releases the lease on session close as before, and a released client never sends it. Adds the optional providerCredentialFingerprint field: a digest of the local caller's provider credential variables, which the daemon compares with its own on lease_allocate. A released daemon ignores the unknown meta key and allocates as before; a released client never sends it, so the new daemon skips the comparison. The client sends it only to a local daemon, and the remote HTTP surface strips it. #4511 adds the optional scriptPublicationId string, which a new client sends only on a remote open --save-script to a daemon that reports the script-artifacts capability. Any other request keeps its previous meta."
+      "digest": "sha256:20b0941fc704f9f853b1f386ffe1c2951eda761c4e0949430ebad4593ea35d21",
+      "rationale": "Adds the optional developerDir field: a local client's DEVELOPER_DIR, overlaid on the env of commands the daemon spawns for that request. A released daemon ignores the unknown meta key and keeps its own environment, exactly as before; a released client never sends it, so the new daemon inherits its own environment for that request. The remote HTTP surface strips it. Also adds the optional leaseRetainOnClose field, sent only on lease_allocate when the caller opts in: a released daemon ignores the unknown meta key and releases the lease on session close as before, and a released client never sends it. Adds the optional providerCredentialFingerprint field: a digest of the local caller's provider credential variables, which the daemon compares with its own on lease_allocate. A released daemon ignores the unknown meta key and allocates as before; a released client never sends it, so the new daemon skips the comparison. The client sends it only to a local daemon, and the remote HTTP surface strips it. #4511 adds the optional scriptPublicationId string, which a new client sends only on a remote open --save-script to a daemon that reports the script-artifacts capability. Any other request keeps its previous meta. Adds the optional coordinateUnit field ('native' | 'dp'). A released daemon ignores the unknown meta key and answers in native units with no coordinates label, and a new client sends it only after the daemon's /health reports android-dp-coordinates, refusing the call before the send with dp_coordinates_unsupported otherwise; a released client never sends it."
     },
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonArtifactKnownType",
@@ -694,13 +697,23 @@
     },
     {
       "declaration": "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES",
-      "digest": "sha256:d4912bf7c2f3b6ad66681eb39df376d6affdf284295fd5581ef015dc55f2745a",
-      "rationale": "Adds the checked-rpc capability (ADR 0006). readDaemonCapabilities filters to known names, so a released client drops it, and a released daemon never lists it; a client treats an absent capability as cannot-do. The existing quiesce and script-artifacts entries are unchanged. Adds the lease-admission capability the same way: the daemon refuses a request that names an inactive lease at admission, before dispatch, with LEASE_NOT_FOUND and dispatched no. A released client drops the unknown name and keeps its lease heartbeat; a released daemon never lists it, so a new client keeps its heartbeat."
+      "digest": "sha256:0b24106ff99b18b170451bb49affd3026f9a48e952cd966c918f5c840b6039ea",
+      "rationale": "Adds the checked-rpc capability (ADR 0006). readDaemonCapabilities filters to known names, so a released client drops it, and a released daemon never lists it; a client treats an absent capability as cannot-do. The existing quiesce and script-artifacts entries are unchanged. Adds the lease-admission capability the same way: the daemon refuses a request that names an inactive lease at admission, before dispatch, with LEASE_NOT_FOUND and dispatched no. A released client drops the unknown name and keeps its lease heartbeat; a released daemon never lists it, so a new client keeps its heartbeat. Adds the android-dp-coordinates capability. Clients treat an absent capability as unsupported, and a released client ignores one it does not know."
     },
     {
       "declaration": "packages/remote/src/session-script-destination.ts#RemoteEndpoint",
       "digest": "sha256:2fbcaa03bc0675fef8d19fd0a163d5d01a2162031745a41ff5c1db8a982cc2b6",
       "rationale": "Adds the client-local checkedRpc flag, set when the open goes on the checked RPC route. Nothing on the wire reads it; the open request and its response fields are unchanged."
+    },
+    {
+      "declaration": "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES",
+      "digest": "sha256:b24be7d0c0b4d9c1703b3065fc8d38c33e05afbad1829aff54e28218c2faebca",
+      "rationale": "Adds android-dp-coordinates to the capabilities /health advertises. A released client reads capabilities as an open list and ignores a value it does not know; an absent value still reads as unsupported."
+    },
+    {
+      "declaration": "packages/kernel/src/contracts.ts#DaemonResponseData",
+      "digest": "sha256:a5921503176f31ccab0cd1dc62aa315b7fab9b4dabedf420cf73922fc7c77c97",
+      "rationale": "Adds the optional coordinates label, which a daemon writes only on a response to a request that sent coordinateUnit dp. A released client never sends that field, so it never receives the label, and a client that reads the response as a record ignores an unknown key."
     }
   ]
 }

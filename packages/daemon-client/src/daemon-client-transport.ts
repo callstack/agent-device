@@ -513,7 +513,7 @@ async function sendRequestWithFallback(
       const port = remoteResendPort(info, req, statePaths, transport, timeoutMs, deadline, options);
       return info.checkedRpc
         ? await resend.sendCheckedRpcAfterConnectFailure(error, port)
-        : await resend.retryAfterRemoteInstanceMismatch(port, req.meta?.scriptPublicationId);
+        : await resend.retryAfterRemoteInstanceMismatch(port, req.meta);
     }
     if (isRemoteTransportFailure(error)) await invalidateRemoteDaemonHealth(info);
     const fallback = chooseAutoFallbackTransport(info, preference, transport);

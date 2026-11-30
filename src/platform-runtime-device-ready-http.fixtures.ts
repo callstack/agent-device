@@ -131,6 +131,7 @@ export async function route() {
           tap: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
           openApp: async () => {},
           readScreenSize: async () => ({ width: 1080, height: 1920 }),
+          readPixelDensity: async () => undefined,
           isPermissionPackage: async () => false,
         },
         providerCredentials: { stateDir: input.baseDir, fingerprint: () => undefined },

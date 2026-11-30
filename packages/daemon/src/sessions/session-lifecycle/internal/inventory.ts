@@ -481,6 +481,7 @@ async function resolveInventoryCommandDevice(params: {
 function publicDeviceInfo({
   simulatorSetPath: _simulatorSetPath,
   iosPhysicalDeviceBackend: _iosPhysicalDeviceBackend,
+  pixelDensity: _pixelDensity,
   appleOs,
   ...device
 }: DeviceInfo): Record<string, unknown> {

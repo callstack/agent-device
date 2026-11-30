@@ -90,6 +90,7 @@ import { ANDROID_WINDOW_TYPE_INPUT_METHOD, readAndroidSiblingOrder } from './ui-
 import {
   androidSnapshotViewportFromHelperMetadata,
   createAndroidSnapshotCapture,
+  rememberAndroidPixelDensity,
   type AndroidSnapshotCapture,
 } from './snapshot-capture.ts';
 
@@ -318,12 +319,14 @@ export async function captureAndroidUiHierarchy(
       ),
   );
   if (helper.artifact) {
-    return await captureAndroidUiHierarchyWithHelper(
+    const capture = await captureAndroidUiHierarchyWithHelper(
       device,
       options,
       adbProvider.exec,
       helper.artifact,
     );
+    rememberAndroidPixelDensity(device, capture.metadata.pixelDensity);
+    return capture;
   }
 
   emitDiagnostic({

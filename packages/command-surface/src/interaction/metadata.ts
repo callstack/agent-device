@@ -163,7 +163,7 @@ const typeFields = {
 const scrollFields = {
   direction: requiredField(enumField(SCROLL_INPUT_DIRECTIONS)),
   amount: numberField('Platform scroll amount.'),
-  pixels: integerField('Pixel scroll amount.', { min: 0 }),
+  pixels: numberField('Pixel scroll amount.', { min: 0 }),
   until: stringField(
     'Repeat scroll passes until this selector is visible on screen, then stop. Not valid with the top/bottom edge directions, which carry their own stop condition.',
   ),
@@ -236,7 +236,7 @@ const gestureFields = {
   ...postGestureStabilizationFields(),
   origin: pointField('Gesture origin point.'),
   delta: pointField('Movement delta for pan or transform gestures.'),
-  distance: integerField('Fling distance.', { min: 0 }),
+  distance: numberField('Fling distance.', { min: 0 }),
   scale: numberField('Pinch or transform scale.'),
   element: stringField(
     'Element to pinch, as an @ref or selector; the pinch centers on it, in place of origin.',

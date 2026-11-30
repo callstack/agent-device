@@ -110,6 +110,31 @@ if ('cloudArtifacts' in result) {
 }
 ```
 
+## Coordinate units
+
+Android reports geometry in physical pixels by default. Set `coordinateUnit: 'dp'` on the client config, or on one call, to work in density-independent pixels instead. Check `coordinates.unit` before you use a result's geometry:
+
+```ts
+import { createAgentDeviceClient } from 'agent-device';
+
+// Assumes a session is already open on the device, for example with client.apps.open().
+const client = createAgentDeviceClient({ coordinateUnit: 'dp' });
+const snapshot = await client.capture.snapshot();
+if (snapshot.coordinates?.unit === 'dp') {
+  await client.interactions.press({ x: 120, y: 340 }); // dp
+}
+await client.capture.snapshot({ coordinateUnit: 'native' }); // the native unit for this call
+```
+
+With `coordinateUnit: 'dp'`:
+
+- Node rects, `viewport`, the keyboard `frame`, the points that press, find, swipe, gesture, and scroll report, audit finding rects, screenshot overlay `rect`s, and the geometry in error `details` are in dp. Values keep their fraction. An overlay's `overlayRect` and `center` stay in image pixels. An Android screenshot also reports `pixelDensity`, `logicalWidth`, and `logicalHeight`, except a `--scale`d capture, whose image is not at the display's pixels.
+- The points, gesture deltas, fling `distance`, scroll `pixels`, and press `jitterPx` you send are dp, rounded to whole pixels, in a batch step too. In native units they must be whole pixels, and the daemon refuses a fraction with `INVALID_ARGS` before anything reaches the device. The `jitterPx` limit of 100 pixels applies after the conversion, so the dp limit is 100 divided by the density. A `.ad` script recorded in dp mode keeps physical pixels, and a replay or Maestro flow never inherits the unit.
+- A command that carries screen geometry names its unit in `coordinates` once the request reached a device, and an error in `details.coordinates`: `{ unit: 'dp', pixelDensity }`; `{ unit: 'px' }`, physical pixels on an Android device with no density source, and the native pixels of the web, Linux, HarmonyOS, and Vega, where nothing is converted or refused; or `{ unit: 'pt' }` on Apple targets. Other commands, and requests refused before a device was chosen, carry no label. Text in `message` and `warning` fields stays in the native unit.
+- On a device that reports no display density, a dp request that sends points, deltas, distances, or pixel amounts is refused with `coordinate_unit_density_unknown` before anything reaches the device. A read or a request with no geometry of its own still answers, in pixels labeled `px`.
+
+The density is read once from the device with `adb shell wm density`, then replaced by every snapshot, which measures it. A snapshot from an older helper that reports no density, a `fold`, and a boot or shutdown of the device make the next request read it again. A change made outside agent-device, such as `adb shell wm density`, is not seen until the next snapshot. A BrowserStack, TestMu AI, or AWS Device Farm Android device takes it from the capabilities its Appium session reported (`pixelRatio`, else `deviceScreenDensity`); a hub that reports neither, and a Revyl device, report none. A Limrun device has one only after a snapshot. A daemon that supports dp advertises the `android-dp-coordinates` capability, and the client refuses a dp request to one that does not with `dp_coordinates_unsupported`, before anything is sent.
+
 ## Daemon lifecycle
 
 A client talks to one local daemon per state directory. `daemonLifecycle` says who owns that daemon.

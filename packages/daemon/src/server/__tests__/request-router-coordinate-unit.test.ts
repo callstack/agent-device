@@ -1,0 +1,529 @@
+import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import { beforeEach, expect, test, vi } from 'vitest';
+import path from 'node:path';
+import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
+import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
+import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
+import type { ScrollDirectionInput } from '@agent-device/contracts/scroll-runtime';
+import type { FillPointInput, TapPointInput } from '@agent-device/contracts/touch-runtime';
+import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
+import { createAndroidObservationAdapter } from '@agent-device/platform-android';
+import type { GestureCommandInput } from '@agent-device/contracts/gesture-plan-types';
+import { buildGesturePlan, singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
+import { AppError } from '@agent-device/kernel/errors';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
+import {
+  ANDROID_EMULATOR,
+  IOS_SIMULATOR,
+  createTestHostEnvironment,
+  mkdtempForTestSync,
+} from '@agent-device/test-kit';
+import { createTouchCommandSurface } from '../../__tests__/support/touch-command-surface-fake.ts';
+import { forwardingCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
+import { clearAndroidObservationFixture } from '../../__tests__/support/android-observation-fixture.ts';
+import {
+  createRequestHandler,
+  lifecycleDeviceRuntimeGateway,
+} from '../../__tests__/support/test-device-runtime-gateway.ts';
+import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
+import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
+import type { DaemonRequest } from '../../core/daemon-request.ts';
+import { LeaseRegistry } from '../../resources/lease-registry.ts';
+
+vi.mock('../../core/device/device-ready.ts', () => ({ ensureDeviceReady: vi.fn(async () => {}) }));
+
+const SESSION = 'coordinate-session';
+const SCREEN = { x: 0, y: 0, width: 1080, height: 2400 };
+const LABEL = { unit: 'dp', pixelDensity: 2.5 };
+const RECT = { x: 100, y: 500, width: 400, height: 100 };
+const RECT_DP = { x: 40, y: 200, width: 160, height: 40 };
+const COVER = { kind: 'toolbar', rect: { x: 0, y: 0, width: 1080, height: 250 } };
+const COVER_DP = { rect: { x: 0, y: 0, width: 432, height: 100 } };
+const available = { available: true } as const;
+
+/** What the Android owner received, in physical pixels, and what it is set to answer. */
+const sent = {
+  taps: [] as TapPointInput[],
+  fills: [] as FillPointInput[],
+  gestures: [] as GestureCommandInput[],
+  scrolls: [] as ScrollDirectionInput[],
+};
+let screenshotExtra: Record<string, number> = {};
+let failure: AppError | undefined;
+
+beforeEach(() => {
+  for (const list of Object.values(sent)) list.length = 0;
+  screenshotExtra = {};
+  failure = undefined;
+});
+
+/** One field at a fixed pixel rect, which every snapshot and selector reads. */
+const capture = async (): Promise<SnapshotResult> => ({
+  backend: 'android',
+  producer: 'android-uiautomator',
+  nodes: [{ ref: 'e1', index: 0, role: 'textbox', label: 'Name', rect: RECT, hittable: true }],
+});
+
+const record =
+  <T, A>(list: T[], answer: A) =>
+  async (input: T) => {
+    list.push(input);
+    if (failure) throw failure;
+    return answer;
+  };
+
+/** The owner operations these requests reach, on top of the lifecycle fixture's. */
+const OWNER: Partial<PlatformRuntimeOperations> = {
+  captureSnapshot: capture,
+  captureSnapshotWithoutActiveApp: capture,
+  performGesturePlan: async () => ({}),
+  performDirectionalFlingPlan: async () => ({}),
+  captureScreenshot: async () => ({}),
+  gestureViewport: async () => SCREEN,
+  tapPoint: record(sent.taps, {}),
+  fillPoint: record(sent.fills, {}),
+  scrollDirection: record(sent.scrolls, {
+    report: { pixels: 1000, x1: 540, y1: 1500, x2: 540, y2: 500, keyboardMinY: 1500 },
+  }),
+};
+
+async function facts(device: DeviceInfo) {
+  const base = await lifecycleDeviceRuntimeGateway.inspectFacts(device);
+  const admitted = Object.fromEntries(
+    Object.keys(OWNER).map((operation) => [operation, available]),
+  );
+  return { ...base, operations: { ...base.operations, ...admitted } };
+}
+
+const gateway: DeviceRuntimeGateway<PlatformRuntimeOperations> = {
+  inspectFacts: facts,
+  bind: async (binding) => {
+    const lifecycle = await lifecycleDeviceRuntimeGateway.bind(binding);
+    return {
+      ...lifecycle,
+      facts: await facts(binding.device),
+      operations: { ...lifecycle.operations, ...OWNER },
+    };
+  },
+  shutdown: async () => {},
+};
+
+/** Touches and captures through the owner, and plans gestures on the 1080x2400 pixel screen. */
+const surface = createTouchCommandSurface({
+  members: (config) => ({
+    capture: {
+      snapshot: async (options) => ({
+        ...(await (await forwardingCreateCommandSurface(config)).capture.snapshot(options)),
+        keyboard: { kind: 'visible', frame: { x: 0, y: 1500, width: 1080, height: 900 } },
+        viewport: snapshotViewportSizeFrom(SCREEN),
+      }),
+      auditSnapshot: async () => ({
+        findings: [
+          {
+            ref: 'e1',
+            rect: RECT,
+            role: 'textbox',
+            kind: 'covered-control',
+            severity: 'observation',
+          },
+        ],
+        guidance: {},
+        checks: { snapshot: 'complete' },
+        limitations: [],
+      }),
+      screenshot: async () => ({
+        path: '/tmp/coordinate-unit.png',
+        width: 1080,
+        height: 2400,
+        overlayRefs: [{ ref: 'e1', rect: RECT, overlayRect: RECT, center: { x: 300, y: 550 } }],
+        ...screenshotExtra,
+      }),
+    },
+    selectors: {
+      find: async () => ({
+        kind: 'list',
+        matches: [{ ref: 'e1', node: { ref: 'e1', index: 0, rect: RECT, coveredBy: COVER } }],
+      }),
+    },
+    interactions: {
+      gesture: async ({ gesture }) => {
+        sent.gestures.push(gesture);
+        if (gesture.intent === 'drag') throw new Error('drag is not planned here');
+        const plan = buildGesturePlan(gesture, SCREEN, 'android');
+        if (plan.topology !== 'single') throw new Error('one pointer expected');
+        const { start: from, end: to } = singlePointerPlanEndpoints(plan);
+        return { kind: plan.intent, durationMs: plan.durationMs, pointerCount: 1, from, to };
+      },
+    },
+  }),
+});
+
+function makeHandler(
+  device: DeviceInfo | null = ANDROID_EMULATOR,
+  options: { density?: number; androidObservation?: AndroidObservationAdapter } = {},
+) {
+  const sessionStore = makeSessionStore('agent-device-router-coordinates-');
+  if (device) sessionStore.publish(SESSION, { name: SESSION, createdAt: 1, actions: [], device });
+  const androidObservation = options.androidObservation ?? {
+    ...clearAndroidObservationFixture,
+    readPixelDensity: vi.fn(async () => options.density ?? 2.5),
+  };
+  const handler = createRequestHandler({
+    host: createTestHostEnvironment(),
+    createCommandSurface: surface,
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    token: 'test-token',
+    sessionStore,
+    leaseRegistry: new LeaseRegistry(),
+    deviceInventoryGateways: createTestDeviceInventoryGateways({
+      local: async () => [ANDROID_EMULATOR, IOS_SIMULATOR],
+    }),
+    trackDownloadableArtifact: () => 'artifact-id',
+    deviceRuntimeGateway: gateway,
+    androidObservation,
+  });
+  return { handler, sessionStore, androidObservation };
+}
+
+function request(
+  command: string,
+  overrides: Partial<DaemonRequest> = {},
+  unit = 'dp',
+): DaemonRequest {
+  return {
+    token: 'test-token',
+    session: SESSION,
+    command,
+    positionals: [],
+    flags: { noRecord: true },
+    ...overrides,
+    meta: { sessionExplicit: true, coordinateUnit: unit as 'dp', ...overrides.meta },
+  };
+}
+
+const pan = (origin = { x: 100, y: 200 }, flags: DaemonRequest['flags'] = { noRecord: true }) =>
+  request('gesture', {
+    input: { kind: 'pan', origin, delta: { x: 0, y: 40 }, durationMs: 200 },
+    flags,
+  });
+const panOrigins = () =>
+  sent.gestures.map((gesture) => ('origin' in gesture ? gesture.origin : undefined));
+const points = (list: Array<{ point: unknown }>) => list.map(({ point }) => point);
+const PRESS_STEP = { command: 'press', positionals: ['100', '200'], flags: { noRecord: true } };
+
+test('a dp pan is dispatched and recorded in pixels and answered in dp', async () => {
+  const { handler, sessionStore } = makeHandler();
+
+  const response = await handler(pan(undefined, {}));
+
+  expect(panOrigins()).toEqual([{ x: 250, y: 500 }]);
+  expect(response).toMatchObject({
+    ok: true,
+    data: { from: { x: 100, y: 200 }, to: { x: 100, y: 240 }, coordinates: LABEL },
+  });
+  expect(sessionStore.get(SESSION)?.actions.map((action) => action.positionals)).toEqual([
+    ['pan', '250', '500', '0', '100', '200'],
+  ]);
+});
+
+test.each([
+  {
+    name: 'press rounds its dp point and jitter to whole pixels',
+    req: request('press', {
+      positionals: ['100.3', '200'],
+      flags: { noRecord: true, jitterPx: 4 },
+    }),
+    sent: () => points(sent.taps),
+    expected: [{ x: 251, y: 500 }],
+    data: { x: 251 / 2.5, y: 200, jitterPx: 4 },
+  },
+  {
+    name: 'fill keeps its text and converts only the point',
+    req: request('fill', { positionals: ['10', '20', 'apples'] }),
+    sent: () => sent.fills.map(({ point, text }) => ({ ...point, text })),
+    expected: [{ x: 25, y: 50, text: 'apples' }],
+    data: { x: 10, y: 20 },
+  },
+  {
+    name: 'find … fill forwards the nested fill answer in dp',
+    req: request('find', { positionals: ['label', 'Name', 'fill', 'apples'] }),
+    sent: () => points(sent.fills),
+    expected: [{ x: 300, y: 550 }],
+    data: { x: 120, y: 220, referenceWidth: 200, referenceHeight: 240 },
+  },
+  {
+    name: 'a fling distance with a fraction rounds to whole pixels',
+    req: request('gesture', {
+      input: { kind: 'fling', direction: 'up', origin: { x: 100, y: 600 }, distance: 12.5 },
+    }),
+    sent: () =>
+      sent.gestures.map((gesture) => ('distance' in gesture ? gesture.distance : undefined)),
+    expected: [31],
+    data: { from: { x: 100, y: 600 } },
+  },
+  {
+    name: 'scroll sends --pixels in pixels and reports the swipe and keyboard edge in dp',
+    req: request('scroll', { positionals: ['down'], flags: { noRecord: true, pixels: 400 } }),
+    sent: () => sent.scrolls.map(({ options }) => options.pixels),
+    expected: [1000],
+    data: { pixels: 400, x1: 216, y1: 600, y2: 200, keyboardMinY: 600 },
+  },
+  {
+    name: 'snapshot reports node, keyboard, and viewport geometry in dp',
+    req: request('snapshot'),
+    data: {
+      nodes: [{ rect: RECT_DP }],
+      keyboard: { frame: { x: 0, y: 600, width: 432, height: 360 } },
+      viewport: { width: 432, height: 960 },
+    },
+  },
+  {
+    name: 'a digest snapshot keeps the unit label',
+    req: request('snapshot', { meta: { responseLevel: 'digest' } }),
+  },
+  {
+    name: 'audit reports finding rects in dp',
+    req: request('audit'),
+    data: { findings: [{ rect: RECT_DP }] },
+  },
+  {
+    name: 'find list reports each match and what covers it in dp',
+    req: request('find', { positionals: ['label', 'Name', 'list'] }),
+    data: { matches: [{ node: { rect: RECT_DP, coveredBy: COVER_DP } }] },
+  },
+  {
+    name: 'screenshot reports overlay rects in dp and keeps the image space',
+    req: request('screenshot', { positionals: ['/tmp/coordinate-unit.png'] }),
+    data: {
+      width: 1080,
+      logicalWidth: 432,
+      logicalHeight: 960,
+      pixelDensity: 2.5,
+      overlayRefs: [{ rect: RECT_DP, overlayRect: RECT, center: { x: 300, y: 550 } }],
+    },
+  },
+  {
+    name: 'open --foreground answers with its initial snapshot in dp',
+    req: request('open', {
+      session: 'foreground-open',
+      positionals: ['com.example.app'],
+      flags: { serial: ANDROID_EMULATOR.id, foreground: true },
+    }),
+    data: { snapshot: { nodes: [{ rect: RECT_DP }] } },
+    device: null,
+  },
+  {
+    name: 'a native Android request is unchanged and unlabeled',
+    readsNoDensity: true,
+    req: request('gesture', { input: pan().input }, 'native'),
+    sent: panOrigins,
+    expected: [{ x: 100, y: 200 }],
+    label: undefined,
+  },
+  {
+    name: 'dp on iOS is a no-op labeled in points',
+    readsNoDensity: true,
+    req: pan(),
+    device: IOS_SIMULATOR,
+    sent: panOrigins,
+    expected: [{ x: 100, y: 200 }],
+    label: { unit: 'pt' },
+  },
+  {
+    name: 'each batch step converts once and the batch itself is not converted again',
+    req: request('batch', { flags: { batchSteps: [PRESS_STEP, PRESS_STEP] } }),
+    sent: () => points(sent.taps),
+    expected: [
+      { x: 250, y: 500 },
+      { x: 250, y: 500 },
+    ],
+    data: { results: [{ data: { x: 100, coordinates: LABEL } }, { data: { coordinates: LABEL } }] },
+    label: undefined,
+  },
+  {
+    name: 'a sessionless Android capture, selected without --platform, is in dp',
+    req: request('snapshot', { session: 'a', flags: { serial: ANDROID_EMULATOR.id } }),
+    device: null,
+    data: { nodes: [{ rect: RECT_DP }] },
+  },
+  {
+    name: 'a sessionless iOS capture, selected without --platform, is labeled in points',
+    req: request('snapshot', { session: 'i', flags: { udid: IOS_SIMULATOR.id } }),
+    device: null,
+    label: { unit: 'pt' },
+  },
+])('$name', async (row) => {
+  const { req, sent: dispatched = () => [], expected = [], data = {}, device } = row;
+  const label = 'label' in row ? row.label : LABEL;
+  const { handler, androidObservation } = makeHandler(device);
+
+  const response = await handler(req);
+
+  expect(dispatched()).toEqual(expected);
+  expect(response).toMatchObject({ ok: true, data });
+
+  if (label) {
+    expect(response).toHaveProperty('data.coordinates', label);
+  } else {
+    expect(response).not.toHaveProperty('data.coordinates');
+  }
+
+  if ('readsNoDensity' in row) {
+    expect(androidObservation.readPixelDensity).not.toHaveBeenCalled();
+  }
+});
+
+test.each([
+  {
+    name: 'android_fill_target_moved',
+    fails: new AppError('COMMAND_FAILED', 'No visible field covers (25, 50)', {
+      reason: 'android_fill_target_moved',
+      point: { x: 25, y: 50 },
+      movedToRect: { x: 0, y: 1000, width: 500, height: 100 },
+    }),
+    req: request('fill', { positionals: ['10', '20', 'apples'] }),
+    details: { point: { x: 10, y: 20 }, movedToRect: { x: 0, y: 400, width: 200, height: 40 } },
+  },
+  {
+    name: 'scroll_no_progress',
+    fails: new AppError('COMMAND_FAILED', 'scroll down moved nothing', {
+      reason: 'scroll_no_progress',
+      containerRect: { x: 0, y: 250, width: 1080, height: 2000 },
+      requestedPixels: 1000,
+    }),
+    req: request('scroll', { positionals: ['down'] }),
+    details: { containerRect: { x: 0, y: 100, width: 432, height: 800 }, requestedPixels: 400 },
+  },
+  {
+    name: 'GESTURE_TRAJECTORY_OUT_OF_BOUNDS',
+    req: pan({ x: 100, y: 959 }),
+    details: { viewport: { x: 0, y: 0, width: 432, height: 960 } },
+  },
+  {
+    name: 'drag_endpoint_is_coordinates, whose suggested pan echoes the dp endpoints,',
+    req: request('gesture', {
+      input: { kind: 'drag', source: '100,200', destination: '100,400' },
+    }),
+    details: { pan: { x: 100, y: 200, dx: 0, dy: 200 } },
+  },
+  {
+    name: 'blank fill target, refused as in native mode rather than filled at a converted point',
+    req: request('fill', { positionals: ['', '5', 'hello'] }),
+    details: { reason: 'fill_target_missing' },
+  },
+])('a $name refusal names its geometry in dp', async ({ fails, req, details }) => {
+  failure = fails;
+  const { handler } = makeHandler();
+
+  const response = await handler(req);
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: { details: { ...details, coordinates: LABEL } },
+  });
+});
+
+test('an unknown coordinate unit is refused before dispatch', async () => {
+  const { handler } = makeHandler();
+
+  const response = await handler(request('press', { positionals: ['100', '200'] }, 'mm'));
+
+  expect(response).toMatchObject({ ok: false, error: { details: { dispatched: 'no' } } });
+  expect(response).not.toHaveProperty('error.details.coordinates');
+  expect(sent.taps).toEqual([]);
+});
+
+test.each([
+  {
+    name: 'press jitterPx',
+    req: request(
+      'press',
+      { positionals: ['100', '200'], flags: { noRecord: true, jitterPx: 2.5 } },
+      'native',
+    ),
+    message: 'jitter-px must be an integer between 0 and 100',
+  },
+  {
+    name: 'scroll pixels',
+    req: request(
+      'scroll',
+      { positionals: ['down'], flags: { noRecord: true, pixels: 12.5 } },
+      'native',
+    ),
+    message: 'Expected pixels to be an integer.',
+  },
+  {
+    name: 'fling distance',
+    req: request(
+      'gesture',
+      { input: { kind: 'fling', direction: 'up', origin: { x: 100, y: 600 }, distance: 12.5 } },
+      'native',
+    ),
+    message: 'Expected distance to be an integer.',
+  },
+])('a native fractional $name is refused before dispatch', async ({ req, message }) => {
+  const { handler } = makeHandler();
+
+  const response = await handler(req);
+
+  expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS', message } });
+  expect([...sent.taps, ...sent.scrolls, ...sent.gestures]).toEqual([]);
+});
+
+test('an Android screenshot size stays fractional, a scaled one gets none, and a reported one stays', async () => {
+  const { handler } = makeHandler(ANDROID_EMULATOR, { density: 2.625 });
+  const shot = (flags: DaemonRequest['flags'] = { noRecord: true }) =>
+    handler(request('screenshot', { positionals: ['/tmp/coordinate-unit.png'], flags }));
+
+  const unscaled = await shot();
+  const scaled = await shot({ noRecord: true, screenshotScale: 0.5 });
+  screenshotExtra = { pixelDensity: 1, logicalWidth: 1080, logicalHeight: 2400 };
+  const reported = await shot();
+
+  expect(unscaled).toMatchObject({ ok: true, data: { logicalWidth: 1080 / 2.625 } });
+  expect(scaled.ok && scaled.data).not.toHaveProperty('logicalWidth');
+  expect(reported).toMatchObject({
+    ok: true,
+    data: { pixelDensity: 1, logicalWidth: 1080, coordinates: { pixelDensity: 2.625 } },
+  });
+});
+
+test.each([
+  {
+    name: 'reported by its provider converts a dp press with it',
+    device: { pixelDensity: 2.75 },
+    taps: [{ x: 275, y: 550 }],
+    press: { ok: true, data: { x: 100, y: 200 } },
+    snapshot: { ok: true, data: { coordinates: { unit: 'dp', pixelDensity: 2.75 } } },
+  },
+  {
+    name: 'unknown refuses a dp press and answers a snapshot in labeled pixels',
+    device: {},
+    taps: [],
+    press: {
+      ok: false,
+      error: { details: { reason: 'coordinate_unit_density_unknown', dispatched: 'no' } },
+    },
+    snapshot: { ok: true, data: { nodes: [{ rect: RECT }], coordinates: { unit: 'px' } } },
+  },
+])('a provider device whose density is $name', async (row) => {
+  const device = { ...ANDROID_EMULATOR, id: 'webdriver:android:lease-1', ...row.device };
+  const runAdb = vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'device not found' }));
+  const host = { runAdb, readSnapshotNodes: async () => [], openApp: async () => {} };
+  const { handler } = makeHandler(device, {
+    androidObservation: createAndroidObservationAdapter(host),
+  });
+  installProviderDeviceAdmission({ isActive: (candidate) => candidate.id === device.id });
+
+  try {
+    expect(await handler(request('press', { positionals: ['100', '200'] }))).toMatchObject(
+      row.press,
+    );
+    expect(await handler(request('snapshot'))).toMatchObject(row.snapshot);
+    expect(points(sent.taps)).toEqual(row.taps);
+    expect(runAdb).not.toHaveBeenCalled();
+  } finally {
+    installProviderDeviceAdmission({ isActive: () => false });
+  }
+});

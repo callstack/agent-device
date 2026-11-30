@@ -577,6 +577,9 @@ export class WebDriverSessionManager {
       kind: 'device',
       target: 'mobile',
       ...deviceDescriptionFromWebDriverCapabilities(capabilities),
+      ...(prepared.platform === 'android'
+        ? androidDensityFromWebDriverCapabilities(capabilities)
+        : {}),
       booted: true,
     };
   }
@@ -638,6 +641,31 @@ function deviceDescriptionFromWebDriverCapabilities(
 ): Pick<DeviceInfo, 'osVersion'> {
   const osVersion = readCapability(capabilities, 'platformVersion');
   return osVersion ? { osVersion } : {};
+}
+
+/**
+ * The display density UiAutomator2 reports in its create-session capabilities: `pixelRatio`
+ * (physical pixels per dp), else `deviceScreenDensity` (dpi, 160 per dp). A hub that reports
+ * neither leaves the device without one, and a dp request that sends points is then refused.
+ */
+function androidDensityFromWebDriverCapabilities(
+  capabilities: Record<string, unknown>,
+): Pick<DeviceInfo, 'pixelDensity'> {
+  const pixelRatio = readNumberCapability(capabilities, 'pixelRatio');
+  const dpi = readNumberCapability(capabilities, 'deviceScreenDensity');
+  const pixelDensity = pixelRatio ?? (dpi === undefined ? undefined : dpi / 160);
+  return pixelDensity === undefined ? {} : { pixelDensity };
+}
+
+function readNumberCapability(
+  capabilities: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  for (const value of [capabilities[key], capabilities[`appium:${key}`]]) {
+    const number = typeof value === 'string' ? Number(value) : value;
+    if (typeof number === 'number' && Number.isFinite(number) && number > 0) return number;
+  }
+  return undefined;
 }
 
 function readCapability(capabilities: Record<string, unknown>, key: string): string | undefined {

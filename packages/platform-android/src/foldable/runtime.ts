@@ -7,6 +7,7 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
+import { rememberAndroidPixelDensity } from '../snapshot-capture.ts';
 import { setAndroidFoldPose } from './pose.ts';
 
 const available = Object.freeze({ available: true } as const);
@@ -41,7 +42,12 @@ export function createAndroidFoldableOperations(params: {
   return whenAdmitted(androidFoldableFacts(device).setFoldPose, () => ({
     setFoldPose: async (input: SetFoldPoseInput) => {
       signal.throwIfAborted();
-      return await setAndroidFoldPose(device, input, { signal });
+      try {
+        return await setAndroidFoldPose(device, input, { signal });
+      } finally {
+        // A fold can switch the display, so a dp request reads its density again.
+        rememberAndroidPixelDensity(device, undefined);
+      }
     },
   }));
 }

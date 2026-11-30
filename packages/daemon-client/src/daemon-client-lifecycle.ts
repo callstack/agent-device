@@ -151,8 +151,10 @@ export function resolveClientSettings(
     remote.daemonRpc === 'checked' &&
     approvesCheckedRpcTarget(req.flags?.daemonRpcTarget, remote.remoteBaseUrl) &&
     isStandaloneRemoteRequest(req) &&
-    // An unchecked lease needs `lease-admission`, which only `/health` reports.
-    !leaseCheckedByAdmission
+    // An unchecked lease needs `lease-admission`, and a dp request `android-dp-coordinates`, which
+    // only `/health` reports.
+    !leaseCheckedByAdmission &&
+    req.meta?.coordinateUnit !== 'dp'
       ? { remoteCheckedRpc: true as const }
       : {}),
     ...(daemonBinding ? { daemonBinding } : {}),

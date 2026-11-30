@@ -2,6 +2,7 @@ import type { ScreenshotResultData } from '@agent-device/contracts/capture';
 import type { CaptureScreenshotResult } from '@agent-device/contracts/client';
 import { isDeviceRotation } from '@agent-device/contracts/device';
 import { readScriptDeliveryDisclosure } from './client-normalizers.ts';
+import { readResponseCoordinates } from '@agent-device/kernel/contracts';
 import { isRecord, parsePoint, parseRect, readRequiredString } from '@agent-device/kernel/record';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import type { ScreenshotOverlayRef } from '@agent-device/kernel/snapshot';
@@ -27,6 +28,7 @@ export function normalizeScreenshotCaptureResult(
 ): CaptureScreenshotResult {
   const screenshot = readScreenshotResultData(data);
   const { scriptDeliveryFailure } = readScriptDeliveryDisclosure(data);
+  const coordinates = readResponseCoordinates(data.coordinates);
   return {
     path: readRequiredString(data, 'path'),
     width: screenshot?.width,
@@ -40,6 +42,7 @@ export function normalizeScreenshotCaptureResult(
     // failed script delivery adds. Only the typed field needs adding here.
     ...(screenshot?.warnings ? { warnings: screenshot.warnings } : {}),
     ...(scriptDeliveryFailure ? { scriptDeliveryFailure } : {}),
+    ...(coordinates ? { coordinates } : {}),
     identifiers: { session },
   };
 }

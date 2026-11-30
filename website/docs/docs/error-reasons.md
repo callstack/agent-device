@@ -589,6 +589,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `flag_value_invalid` | The value is not a number, falls outside the flag's range, or is not one of its enum values. |
 
+### Coordinate units
+
+| Reason | Meaning |
+| --- | --- |
+| `coordinate_unit_density_unknown` | The device reports no display density, so the dp points the request carries cannot be converted. |
+
 ### Daemon lifecycle
 
 | Reason | Meaning |
@@ -617,6 +623,7 @@ These reasons can come from more than one command.
 | `relative_state_dir_without_cwd` | The state dir is a relative path and the caller gave no working directory to resolve it from. |
 | `remote_script_artifacts_unsupported` | The remote daemon reports no script-artifacts capability, so it would record to its own disk. |
 | `lease_admission_unsupported` | The daemon reports no lease-admission capability, so it cannot check a lease no heartbeat checked. |
+| `dp_coordinates_unsupported` | The daemon reports no android-dp-coordinates capability, so it would read dp points as pixels. |
 | `daemon-busy` | The daemon still holds work, so it refused to leave; `details` counts that work. |
 | `daemon-instance-mismatch` | The request names a different daemon instance than the one answering it. |
 | `daemon-owner-embedded` | A live host process owns this daemon and ends it through its own `close()`. |
