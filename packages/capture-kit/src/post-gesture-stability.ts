@@ -63,6 +63,8 @@ export type BaselineSurfaceEvidence = 'changed' | 'unchanged' | 'ambiguous';
 export type PostGestureSurfaceReading<S> = Readonly<{
   signature: S;
   comparisonKey: string | undefined;
+  /** When supplied, compare quiet pairs with this key and use the strict key for freshness. */
+  quietComparisonKey?: string | undefined;
   /** The source acquires each requested tree in order and does not replay earlier captures. */
   orderedAcquisition?: true | undefined;
   /** The keyboard fact the producer published with this reading; absent when it published none. */
@@ -216,6 +218,20 @@ function observedPostActionChangeKey<S extends readonly unknown[]>(
   return classifyBaselineEvidence(baseline, current) === 'changed' ? orderedKey : undefined;
 }
 
+function quietPairAgrees<S extends readonly unknown[]>(
+  previous: PostGestureSurfaceReading<S> | undefined,
+  current: PostGestureSurfaceReading<S>,
+  signaturesStable: PostGestureStabilityHooks<unknown, S>['signaturesStable'],
+): boolean {
+  return (
+    previous !== undefined &&
+    (previous.quietComparisonKey ?? previous.comparisonKey) ===
+      (current.quietComparisonKey ?? current.comparisonKey) &&
+    previous.orderedAcquisition === current.orderedAcquisition &&
+    signaturesStable(previous.signature, current.signature)
+  );
+}
+
 /**
  * The quiet-window stability verdict over the shared observation engine: keep
  * polling until two consecutive captures agree and the decision accepts the
@@ -258,11 +274,7 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
       const previous = previousValue === undefined ? undefined : surfaceOf(previousValue);
       const orderedKey = current.orderedAcquisition ? current.comparisonKey : undefined;
       if (observedChangeKey !== orderedKey) observedChangeKey = undefined;
-      lastPairAgreed =
-        previous !== undefined &&
-        previous.comparisonKey === current.comparisonKey &&
-        previous.orderedAcquisition === current.orderedAcquisition &&
-        hooks.signaturesStable(previous.signature, current.signature);
+      lastPairAgreed = quietPairAgrees(previous, current, hooks.signaturesStable);
       if (!lastPairAgreed) {
         if (previous !== undefined || params.initial === undefined) {
           observedChangeKey ??= observedPostActionChangeKey(

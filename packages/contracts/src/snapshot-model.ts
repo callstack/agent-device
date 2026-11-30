@@ -134,6 +134,8 @@ export type SnapshotState = {
   presentation?: SnapshotPresentation;
   /** Opaque equality key for iOS acquisition and presentation lineage. */
   comparisonKey?: string;
+  /** Opaque key for quiet pairs when the strict key carries a per-capture unknown-generation ID. */
+  quietComparisonKey?: string;
   /**
    * The occluding system surface this capture describes instead of app content. Consumers that
    * surface this tree to the agent disclose it through

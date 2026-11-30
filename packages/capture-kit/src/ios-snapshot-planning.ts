@@ -45,12 +45,29 @@ export function deriveIosCaptureHint(request: IosSnapshotRequest): CaptureHint {
 }
 
 export function iosSnapshotComparisonIdentityKey(identity: IosSnapshotComparisonIdentity): string {
+  return iosSnapshotIdentityKey(identity, true);
+}
+
+/** A quiet pair can compare captures on the same target without proving its process generation. */
+export function iosSnapshotQuietComparisonKey(
+  identity: IosSnapshotComparisonIdentity,
+): string | undefined {
+  if (!identity.residue.some((residue) => residue.kind === 'unknown-generation')) return undefined;
+  return iosSnapshotIdentityKey(identity, false);
+}
+
+function iosSnapshotIdentityKey(
+  identity: IosSnapshotComparisonIdentity,
+  includeUnknownGenerationCaptureId: boolean,
+): string {
   return JSON.stringify({
     producer: identity.producer,
     intent: identity.intent,
     lineage: identity.lineage,
     presentationKey: identity.presentationKey,
-    residue: identity.residue.map(residueIdentity).sort(),
+    residue: identity.residue
+      .map((residue) => residueIdentity(residue, includeUnknownGenerationCaptureId))
+      .sort(),
   });
 }
 
@@ -76,7 +93,10 @@ export function buildIosSnapshotComparisonIdentity(
   });
 }
 
-function residueIdentity(residue: IosAcquisitionResidue): string {
+function residueIdentity(
+  residue: IosAcquisitionResidue,
+  includeUnknownGenerationCaptureId: boolean,
+): string {
   switch (residue.kind) {
     case 'provider-pruned':
       return JSON.stringify({ kind: residue.kind, fields: [...residue.fields].sort() });
@@ -91,7 +111,10 @@ function residueIdentity(residue: IosAcquisitionResidue): string {
         observed: residue.observed,
       });
     case 'unknown-generation':
-      return JSON.stringify({ kind: residue.kind, captureId: residue.captureId });
+      return JSON.stringify({
+        kind: residue.kind,
+        ...(includeUnknownGenerationCaptureId ? { captureId: residue.captureId } : {}),
+      });
     case 'unavailable-fact':
       return JSON.stringify({ kind: residue.kind, fact: residue.fact });
     case 'fallback-source':

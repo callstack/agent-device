@@ -39,7 +39,10 @@ import {
 import { coveredAndroidReplacementNodeIndexes } from './snapshot/android-replacement-surface-occlusion.ts';
 import { scopeSnapshotNodes } from './snapshot-desktop-projection.ts';
 import { normalizeSnapshotTree, pruneGroupNodes } from './snapshot-tree-ingestion.ts';
-import { iosSnapshotComparisonIdentityKey } from './ios-snapshot-planning.ts';
+import {
+  iosSnapshotComparisonIdentityKey,
+  iosSnapshotQuietComparisonKey,
+} from './ios-snapshot-planning.ts';
 import type { IosSystemSurfaceProvenance } from '@agent-device/contracts/ios-system-surface';
 import type { IosSnapshotComparisonIdentity } from '@agent-device/contracts/ios-snapshot';
 
@@ -129,9 +132,7 @@ export function buildSnapshotState(
       quality: annotations.quality,
       qualityNotes: annotations.qualityNotes,
     }),
-    ...(data.comparisonIdentity
-      ? { comparisonKey: iosSnapshotComparisonIdentityKey(data.comparisonIdentity) }
-      : {}),
+    ...snapshotComparisonKeys(data.comparisonIdentity),
     ...(data.systemSurface ? { systemSurface: data.systemSurface } : {}),
     ...(data.presentedSurface ? { presentedSurface: data.presentedSurface } : {}),
     ...(data.targetActivation ? { targetActivation: data.targetActivation } : {}),
@@ -143,6 +144,17 @@ export function buildSnapshotState(
     // or filtered view, preserve that output contract but avoid pretending it is safe for
     // route-level comparisons on the next capture.
     comparisonSafe: isAndroidComparisonSafeSnapshot(data?.backend, flags),
+  };
+}
+
+function snapshotComparisonKeys(
+  identity: IosSnapshotComparisonIdentity | undefined,
+): Pick<SnapshotState, 'comparisonKey' | 'quietComparisonKey'> {
+  if (!identity) return {};
+  const quietComparisonKey = iosSnapshotQuietComparisonKey(identity);
+  return {
+    comparisonKey: iosSnapshotComparisonIdentityKey(identity),
+    ...(quietComparisonKey === undefined ? {} : { quietComparisonKey }),
   };
 }
 
