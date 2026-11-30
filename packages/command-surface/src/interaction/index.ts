@@ -507,7 +507,7 @@ type InteractionCommandMetadata = (typeof interactionCommandMetadata)[number];
 type InteractionCommandName = InteractionCommandMetadata['name'];
 
 const tapTextSelectorHelp =
-  'Boolean keys and valid key=value terms keep their selector meaning. Use text="..." to force a visible-text match.';
+  'Boolean keys and valid key=value terms keep their selector meaning. Text with = or ||, or a @ref shape, is refused. Use text="..." to force a visible-text match.';
 
 const clickCommandFacet = defineCommandFacet({
   name: 'click',

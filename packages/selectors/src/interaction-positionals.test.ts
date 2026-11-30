@@ -81,7 +81,7 @@ test('tap targets turn one bare argument into a literal text selector', () => {
   assert.deepEqual(readInteractionTargetFromPositionals(['Products'], { allowBareText: true }), {
     selector: 'text="Products"',
   });
-  const value = String.raw`Pick "A" || \ folder`;
+  const value = String.raw`Pick "A" \ folder`;
   const target = readInteractionTargetFromPositionals([value], { allowBareText: true });
   assert.ok('selector' in target);
   const parsed = parseSelectorChain(target.selector);
@@ -113,6 +113,13 @@ test('tap targets keep the refusals for malformed targets and extra arguments', 
     [['Sign', 'in'], 'is not a @ref, selector, or "x y" point'],
     [['10 20'], 'is not a @ref, selector, or "x y" point'],
     [[' '], 'Missing target'],
+    [[' @e4'], 'is not a @ref, selector, or "x y" point'],
+    [['e4-s12'], 'is not a @ref, selector, or "x y" point'],
+    [['Products, @e4'], 'is not a @ref, selector, or "x y" point'],
+    [['Products,e4'], 'is not a @ref, selector, or "x y" point'],
+    [['Sign in || Log in'], 'is not a @ref, selector, or "x y" point'],
+    [['Total = 5'], 'Unknown selector key "total"'],
+    [[String.raw`Pick "A" || \ folder`], 'is not a @ref, selector, or "x y" point'],
   ] as const) {
     assertInvalidArgs(
       () => readInteractionTargetFromPositionals([...positionals], { allowBareText: true }),
@@ -123,6 +130,14 @@ test('tap targets keep the refusals for malformed targets and extra arguments', 
     () => readInteractionTargetFromPositionals(['Products']),
     'To match by visible text',
   );
+});
+
+test('tap targets keep a parsed selector with = or || as a selector', () => {
+  for (const selector of ['text=Products', 'label="Sign in" || text="Log in"']) {
+    const target = readInteractionTargetFromPositionals([selector], { allowBareText: true });
+    assert.ok('selector' in target);
+    assert.doesNotMatch(target.selector, /^text="/);
+  }
 });
 
 test('readFillTargetFromPositionals points an unknown key at role=/label= without quoting positionals', () => {
