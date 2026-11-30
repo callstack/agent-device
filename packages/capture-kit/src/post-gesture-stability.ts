@@ -64,6 +64,8 @@ export type BaselineSurfaceEvidence = 'changed' | 'unchanged' | 'ambiguous';
 export type PostGestureSurfaceReading<S> = Readonly<{
   signature: S;
   comparisonKey: string | undefined;
+  /** The source acquires each requested tree in order and does not replay earlier captures. */
+  orderedAcquisition?: true | undefined;
   /** The keyboard fact the producer published with this reading; absent when it published none. */
   keyboard?: SnapshotKeyboardBandFact | undefined;
 }>;
@@ -201,7 +203,9 @@ export function decidePostGestureStabilityVerdict<S extends readonly unknown[]>(
 /**
  * The quiet-window stability verdict over the shared observation engine: keep
  * polling until two consecutive captures agree and the decision accepts the
- * agreement, or the (possibly distrust-extended) budget expires. Session
+ * agreement, or the (possibly distrust-extended) budget expires. An observed
+ * change to an ordered surface survives a return to the baseline on that same
+ * surface. Session
  * state never enters here — the caller owns the pending record's lifecycle
  * and clears it when this returns.
  */
@@ -216,6 +220,7 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
   const startedAt = now();
   let attempts = 0;
   let baseline: PostGestureBaseline<S> | undefined = pending.baseline;
+  let observedChangeKey: string | undefined;
   // A rebase or a distrust verdict keeps polling on a pair that DID agree, so
   // the budget can expire on a surface that is already at rest.
   let lastPairAgreed = false;
@@ -236,11 +241,25 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
     verdict: (latest, previousValue) => {
       attempts += 1;
       const current = surfaceOf(latest);
-      if (previousValue === undefined) return { kind: 'continue' };
-
-      const previous = surfaceOf(previousValue);
-      lastPairAgreed = hooks.signaturesStable(previous.signature, current.signature);
-      if (!lastPairAgreed) return { kind: 'continue' };
+      const orderedKey = current.orderedAcquisition ? current.comparisonKey : undefined;
+      if (observedChangeKey !== orderedKey) observedChangeKey = undefined;
+      lastPairAgreed =
+        previousValue !== undefined &&
+        hooks.signaturesStable(surfaceOf(previousValue).signature, current.signature);
+      if (!lastPairAgreed) {
+        if (
+          observedChangeKey === undefined &&
+          orderedKey !== undefined &&
+          (previousValue !== undefined || params.initial === undefined) &&
+          baseline?.provenance === 'pre-action' &&
+          baseline.signature.length > 0 &&
+          baseline.comparisonKey === orderedKey &&
+          hooks.classifyBaselineEvidence(baseline, current) === 'changed'
+        ) {
+          observedChangeKey = orderedKey;
+        }
+        return { kind: 'continue' };
+      }
 
       const elapsedMs = now() - startedAt;
       if (firstScreen && !hooks.showsFirstScreen(latest)) return { kind: 'continue' };
@@ -268,17 +287,26 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
         };
         return { kind: 'continue' };
       }
-      const decision = decidePostGestureStabilityVerdict({
-        baseline,
-        quiet: current,
-        elapsedMs,
-        distrustCapMs: STABILIZATION_DISTRUST_DEADLINE_MS,
-        classifyBaselineEvidence: hooks.classifyBaselineEvidence,
-      });
+      const decision: PostGestureStabilityDecision<S> =
+        observedChangeKey !== undefined
+          ? { verdict: 'trust' }
+          : decidePostGestureStabilityVerdict({
+              baseline,
+              quiet: current,
+              elapsedMs,
+              distrustCapMs: STABILIZATION_DISTRUST_DEADLINE_MS,
+              classifyBaselineEvidence: hooks.classifyBaselineEvidence,
+            });
       if (decision.verdict === 'distrust') {
         return { kind: 'continue', budgetMs: STABILIZATION_DISTRUST_DEADLINE_MS };
       }
-      emitSettleDiagnostic(decision.verdict, pending.action, attempts, elapsedMs);
+      emitSettleDiagnostic(
+        decision.verdict,
+        pending.action,
+        attempts,
+        elapsedMs,
+        observedChangeKey !== undefined,
+      );
       return {
         kind: 'done',
         result: buildAcceptedOutcome(decision, pending, current, hooks),
@@ -318,6 +346,7 @@ function emitSettleDiagnostic(
   action: string,
   attempts: number,
   durationMs: number,
+  observedPostActionChange: boolean,
 ): void {
   if (verdict === 'accept-stale') {
     emitDiagnostic({
@@ -330,7 +359,12 @@ function emitSettleDiagnostic(
   emitDiagnostic({
     level: attempts > 2 ? 'info' : 'debug',
     phase: 'post_gesture_snapshot_stabilized',
-    data: { action, attempts, durationMs },
+    data: {
+      action,
+      attempts,
+      durationMs,
+      ...(observedPostActionChange ? { observedPostActionChange } : {}),
+    },
   });
 }
 

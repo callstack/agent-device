@@ -25,6 +25,7 @@ type Surface = Readonly<{
   signature: readonly string[];
   costMs: number;
   backend?: string;
+  orderedAcquisition?: true;
   /** Whether this read shows a launched app's first screen; absent reads count as one. */
   firstScreen?: boolean;
 }>;
@@ -94,6 +95,7 @@ function hooksFor(
     readSurface: (value) => ({
       signature: value.signature,
       comparisonKey: value.backend ?? 'xctest',
+      orderedAcquisition: value.orderedAcquisition,
     }),
     signaturesStable: same,
     classifyBaselineEvidence: (baseline, quiet) =>
@@ -207,6 +209,49 @@ test('a quiet pair matching a same-backend baseline is still distrusted to the c
   assert.equal(diagnostics('post_gesture_snapshot_baseline_rebased').length, 0);
   assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 1);
   assert.ok(clock.now() >= 3_500, `accepted after ${clock.now()}ms`);
+});
+
+test('a live change lets a quiet return to the original surface settle', async () => {
+  const clock = fakeClock();
+  const before = {
+    signature: ['before'],
+    costMs: 100,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const refreshing = { ...before, signature: ['refreshing'] };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
+    hooks: hooksFor(clock, [refreshing, ...Array<Surface>(20).fill(before)]),
+    clock,
+  });
+
+  assert.equal(outcome.value, before);
+  assert.equal(outcome.postGestureOutcome, undefined);
+  assert.equal(clock.now(), 700);
+  assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 0);
+});
+
+test('a different capture surface invalidates a prior live change', async () => {
+  const clock = fakeClock();
+  const before = {
+    signature: ['before'],
+    costMs: 0,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const refreshing = { ...before, signature: ['refreshing'] };
+  const otherSurface = { ...before, signature: ['other'], backend: 'runner' };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
+    hooks: hooksFor(clock, [refreshing, otherSurface, ...Array<Surface>(20).fill(before)]),
+    clock,
+  });
+
+  assert.equal(outcome.postGestureOutcome?.kind, 'no-effect');
+  assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 1);
 });
 
 test('an effect that lands after a rebase keeps the loop polling until the moved surface is quiet', async () => {

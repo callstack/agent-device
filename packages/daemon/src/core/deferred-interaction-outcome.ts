@@ -455,6 +455,9 @@ export async function capturePostGestureStabilizedResult<T>(params: {
           return {
             signature: buildInteractionSurfaceSignature(snapshot.nodes),
             comparisonKey: snapshotSurfaceComparisonKey(snapshot),
+            ...(snapshot.producer === 'simulator-ax-bridge' && snapshot.comparisonKey !== undefined
+              ? { orderedAcquisition: true as const }
+              : {}),
             keyboard: snapshot.keyboard,
           };
         },
