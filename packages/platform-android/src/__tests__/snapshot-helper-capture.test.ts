@@ -27,6 +27,10 @@ test('one-shot capture that resolves during cancellation retires before rejectin
   });
   const adb: AndroidAdbExecutor = async (args, options) => {
     if (args.join(' ').includes('am instrument')) {
+      assert.equal(
+        args.at(-1),
+        'com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation',
+      );
       return await new Promise((resolve) => {
         const onAbort = () => {
           events.push('instrumentation-resolved');

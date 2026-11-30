@@ -144,7 +144,7 @@ async function helperArtifact(): Promise<AndroidSnapshotHelperArtifact> {
       sha256: crypto.createHash('sha256').update(HELPER_BYTES).digest('hex'),
       packageName: PACKAGE,
       versionCode: VERSION_CODE,
-      instrumentationRunner: `${PACKAGE}/.SnapshotInstrumentation`,
+      instrumentationRunner: `${PACKAGE}/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation`,
       minSdk: 23,
       outputFormat: 'uiautomator-xml',
       statusProtocol: 'android-snapshot-helper-v1',

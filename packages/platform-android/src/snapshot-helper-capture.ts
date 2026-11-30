@@ -17,6 +17,7 @@ import {
 } from './instrumentation-helper.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_CAPTURE_TIMEOUT_MS,
+  ANDROID_SNAPSHOT_HELPER_INSTRUMENTATION_CLASS,
   ANDROID_SNAPSHOT_HELPER_SESSION_MODE,
   ANDROID_SNAPSHOT_HELPER_SHORT_IDLE_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_COMMAND_OVERHEAD_MS,
@@ -232,7 +233,10 @@ export function resolveAndroidSnapshotHelperCaptureOptions(
     // `truncated` disclosure. Android acquisition is scope-blind (C2), so no hint can narrow it.
     maxNodes: withDefault(options.maxNodes, 5_000),
     packageName,
-    runner: withDefault(options.instrumentationRunner, `${packageName}/.SnapshotInstrumentation`),
+    runner: withDefault(
+      options.instrumentationRunner,
+      `${packageName}/${ANDROID_SNAPSHOT_HELPER_INSTRUMENTATION_CLASS}`,
+    ),
     ...(options.emitChunks !== undefined ? { emitChunks: options.emitChunks } : {}),
   };
 }

@@ -46,7 +46,7 @@ const device: DeviceInfo = {
 
 const HELPER_PACKAGE = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName;
 // The component as `am` names it in its refusal: fully qualified, not the `/.Class` short form.
-const HELPER_RUNNER = `${HELPER_PACKAGE}/${HELPER_PACKAGE}.SnapshotInstrumentation`;
+const HELPER_RUNNER = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.instrumentationRunner;
 
 // What `am instrument -w` printed, verbatim, when the system refused to start the uninstalled helper
 // on an Android 15 (API 35) emulator: ActivityManagerService reports the refusal as status -1, and

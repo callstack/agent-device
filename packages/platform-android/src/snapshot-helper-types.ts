@@ -13,6 +13,8 @@ export type AndroidSnapshotHelperInstallReason =
 
 export const ANDROID_SNAPSHOT_HELPER_NAME = 'android-snapshot-helper';
 export const ANDROID_SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper.v2';
+export const ANDROID_SNAPSHOT_HELPER_INSTRUMENTATION_CLASS =
+  'com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation';
 export const ANDROID_SNAPSHOT_HELPER_PROTOCOL = 'android-snapshot-helper-v1';
 export const ANDROID_SNAPSHOT_HELPER_OUTPUT_FORMAT = 'uiautomator-xml';
 // Keep common snapshots biased toward post-microinteraction reliability. The
