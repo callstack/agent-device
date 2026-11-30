@@ -57,10 +57,14 @@ test('escaped brackets and braces match literal node text', () => {
   expect(matchesMaestroRegex('price 22', String.raw`price {2}`)).toBe(false);
 });
 
-test('literal matches do not run the regex guard', () => {
+test('literal matches preserve text while regex-shaped matches still pass the guard', () => {
   expect(matchesMaestroRegex('  Save  now ', 'save now')).toBe(true);
   expect(matchesMaestroRegex('a'.repeat(257), 'a'.repeat(257))).toBe(true);
-  expect(matchesMaestroRegex('a*a*', 'a*a*')).toBe(true);
+  expect(() => matchesMaestroRegex('a*a*', 'a*a*')).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
   expect(matchesMaestroRegex('Item 22 [ready', 'Item 22 [ready')).toBe(true);
   expect(matchesMaestroRegex('Terms | Privacy', 'Terms | Privacy')).toBe(true);
   expect(() => matchesMaestroRegex('a'.repeat(256), 'a'.repeat(257))).toThrow(

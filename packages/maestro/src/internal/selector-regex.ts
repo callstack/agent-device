@@ -15,7 +15,10 @@ const parser = new RegExpParser();
 const matcherCache = new Map<string, { literal: string } | { regex: RegExp }>();
 
 export function matchesMaestroRegex(value: string, pattern: string): boolean {
-  if (normalizeText(value) === normalizeText(pattern)) return true;
+  if (normalizeText(value) === normalizeText(pattern)) {
+    if (literalFromMaestroRegex(pattern) === undefined) matcherForPattern(pattern);
+    return true;
+  }
   const matcher = matcherForPattern(pattern);
   if ('literal' in matcher)
     return value.toLocaleLowerCase() === matcher.literal.toLocaleLowerCase();
@@ -75,27 +78,34 @@ function assertBoundedMaestroPattern(pattern: string): void {
       if (node.element.alternatives.length > 1) unsafeMaestroRegex();
       visitRegExpAST(node.element, { onQuantifierEnter: unsafeMaestroRegex });
     },
-    onAlternativeEnter(node) {
-      for (let index = 0; index < node.elements.length; index += 1) {
-        const first = node.elements[index];
-        if (first?.type !== 'Quantifier' || first.max === first.min) continue;
-        for (let next = index + 1; next < node.elements.length; next += 1) {
-          const element = node.elements[next];
-          if (element?.type === 'Assertion') continue;
-          if (element?.type === 'Quantifier') {
-            if (
-              element.max > element.min &&
-              !quantifiedAtomsAreDisjoint(first.element, element.element)
-            ) {
-              unsafeMaestroRegex();
-            }
-            if (element.min === 0) continue;
-          }
-          break;
-        }
-      }
-    },
+    onAlternativeEnter: assertDisjointAlternativeQuantifiers,
   });
+}
+
+function assertDisjointAlternativeQuantifiers(node: AST.Alternative): void {
+  for (let index = 0; index < node.elements.length; index += 1) {
+    const first = node.elements[index];
+    if (first?.type !== 'Quantifier' || first.max === first.min) continue;
+    assertDisjointFollowingQuantifiers(node.elements, index, first);
+  }
+}
+
+function assertDisjointFollowingQuantifiers(
+  elements: AST.Alternative['elements'],
+  index: number,
+  first: AST.Quantifier,
+): void {
+  for (let next = index + 1; next < elements.length; next += 1) {
+    const element = elements[next];
+    if (element?.type === 'Assertion') continue;
+    if (element?.type === 'Quantifier') {
+      if (element.max > element.min && !quantifiedAtomsAreDisjoint(first.element, element.element)) {
+        unsafeMaestroRegex();
+      }
+      if (element.min === 0) continue;
+    }
+    break;
+  }
 }
 
 function quantifiedAtomsAreDisjoint(
