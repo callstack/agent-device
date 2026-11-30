@@ -23,9 +23,15 @@ const UPLOAD_FINALIZE_REASONS = {
   // Finalizing the upload failed, and removing its staged files failed too; `details.originalError`
   // holds the first failure.
   cleanupFailed: { reason: 'UPLOAD_FINALIZE_CLEANUP_FAILED' },
+  // A new upload would exceed the active upload count or reserved byte budget.
+  capacityExceeded: { reason: 'UPLOAD_CAPACITY_EXCEEDED' },
 } as const satisfies ReasonTable<'uploads'>;
 
 const RESUMABLE_UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000;
+const MAX_ACTIVE_UPLOADS_PER_TENANT = 32;
+const MAX_ACTIVE_UPLOADS_TOTAL = 256;
+const MAX_RESERVED_UPLOAD_BYTES_PER_TENANT = 4 * 1024 * 1024 * 1024;
+const MAX_RESERVED_UPLOAD_BYTES_TOTAL = 16 * 1024 * 1024 * 1024;
 const RESUMABLE_UPLOAD_RESOURCE: TenantOwnedResourceKind = {
   label: 'Upload',
   expiredHint: `Resumable uploads expire ${RESUMABLE_UPLOAD_CLEANUP_TIMEOUT_MS / 60_000} minutes after the last received chunk. Start the upload again from the beginning.`,
@@ -107,6 +113,7 @@ export function beginResumableUpload(
   const key = buildResumableUploadKey(options);
   const existingId = RESUMABLE_UPLOADS_BY_KEY().get(key);
   const existing = existingId ? RESUMABLE_UPLOADS_BY_ID().get(existingId) : undefined;
+  if (!existing) assertResumableUploadCapacity(options);
   const entry = existing ?? createResumableUploadEntry(options, key);
   const ticket = describeResumableUploadTicket(entry, options);
   if (!publish) return ticket;
@@ -120,6 +127,31 @@ export function beginResumableUpload(
     throw error;
   }
   return ticket;
+}
+
+function assertResumableUploadCapacity(options: BeginResumableUploadOptions): void {
+  let tenantCount = 0;
+  let tenantBytes = 0;
+  let totalBytes = 0;
+  for (const entry of RESUMABLE_UPLOADS_BY_ID().values()) {
+    totalBytes += entry.sizeBytes;
+    if (entry.tenantId === options.tenantId) {
+      tenantCount += 1;
+      tenantBytes += entry.sizeBytes;
+    }
+  }
+  if (
+    tenantCount < MAX_ACTIVE_UPLOADS_PER_TENANT &&
+    RESUMABLE_UPLOADS_BY_ID().size < MAX_ACTIVE_UPLOADS_TOTAL &&
+    tenantBytes + options.sizeBytes <= MAX_RESERVED_UPLOAD_BYTES_PER_TENANT &&
+    totalBytes + options.sizeBytes <= MAX_RESERVED_UPLOAD_BYTES_TOTAL
+  ) {
+    return;
+  }
+  throw new AppError('COMMAND_FAILED', 'Too many active resumable uploads', {
+    reason: UPLOAD_FINALIZE_REASONS.capacityExceeded.reason,
+    retriable: true,
+  });
 }
 
 function describeResumableUploadTicket(

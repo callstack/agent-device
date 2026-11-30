@@ -455,6 +455,12 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 
 These reasons can come from more than one command.
 
+### RPC ingress
+
+| Reason | Meaning |
+| --- | --- |
+| `RPC_BODY_CAPACITY_EXCEEDED` | Too many RPC bodies or aggregate bytes are in flight before request authentication. |
+
 ### Swift helper cache
 
 | Reason | Meaning |
@@ -895,6 +901,12 @@ These reasons can come from more than one command.
 | `exit-timeout` | SIGKILL was sent and nothing proved the process exited within the budget it was given. |
 | `identity-unverified` | Nothing confirmed the pid names the recorded process, so signalling it was refused. |
 
+### Proxy RPC ingress
+
+| Reason | Meaning |
+| --- | --- |
+| `PROXY_RPC_BODY_CAPACITY_EXCEEDED` | Too many proxy RPC bodies or aggregate bytes are in flight before authentication. |
+
 ### Ref frames
 
 | Reason | Meaning |
@@ -929,6 +941,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `REMOTE_HOST_INPUT_DENIED` | A remote request supplied a host path or other host input (`details.field`), which a remote daemon refuses. |
+| `remote_web_public_network_unenforced` | The managed browser cannot confine a remote tenant's requests to public destinations. |
 
 ### Remote transfer
 
@@ -1041,6 +1054,7 @@ These reasons can come from more than one command.
 | `UPLOAD_STATE_CORRUPT` | The staged upload holds more bytes than it declared, so it cannot resume; start a new upload. |
 | `UPLOAD_ROLLBACK_FAILED` | A failed chunk could not be rolled back, so the upload ticket was invalidated; start a new upload. |
 | `UPLOAD_FINALIZE_CLEANUP_FAILED` | Finalizing the upload failed, and removing its staged files failed too; `details.originalError` holds the first failure. |
+| `UPLOAD_CAPACITY_EXCEEDED` | A new upload would exceed the active upload count or reserved byte budget. |
 | `transfer_ingress_deadline_exceeded` | The upload request exceeded its aggregate deadline (`details.timeoutMs`), which also covers processing after the body arrived. |
 | `upload_canceled` | The client disconnected or canceled before the upload finished. |
 

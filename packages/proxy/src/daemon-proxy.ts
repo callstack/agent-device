@@ -28,6 +28,7 @@ import {
   carriesUnbackedHostPathInstallSource,
   hostPathInstallSourceRefusedResponse,
 } from './install-source-admission.ts';
+import type { createRpcBodyBudget } from './rpc-body-budget.ts';
 
 /**
  * Carries one request to the upstream daemon and resolves with its response. Without `upstreamFetch`
@@ -119,6 +120,7 @@ type NormalizedProxyOptions = {
   clientToken: string | undefined;
   authenticate: DaemonProxyAuthenticate | undefined;
   maxRpcBodyBytes: number;
+  getRpcBodyBudget: () => Promise<ReturnType<typeof createRpcBodyBudget>>;
   upstreamTimeoutMs: number | undefined;
   upstreamFetch: DaemonProxyUpstreamFetch;
   upstreamTransport: (route: string, request: Request) => Promise<Response>;
@@ -202,25 +204,26 @@ async function handleProxyRequest(
 
   if (!isRpcRoute(route)) return await handleDaemonRoute(request, route, options, instanceId);
 
-  let rpcBody: string;
+  let ingress: { body: string; release: () => void };
   try {
-    rpcBody = await readRequestText(
-      request,
-      options.maxRpcBodyBytes,
-      'Proxy request body is too large.',
-    );
+    ingress = await (await options.getRpcBodyBudget()).read(request, options.maxRpcBodyBytes);
   } catch (error) {
     return rpcErrorResponse(null, error);
   }
-  // The checked route checks its envelope after authentication and the protocol: a caller on
-  // another protocol is told so before the proxy reads what its own protocol defines.
-  const envelopeRefusal =
-    route === DAEMON_HTTP_CHECKED_RPC_ROUTE ? null : refuseInvalidRpcEnvelope(rpcBody);
-  if (envelopeRefusal) return envelopeRefusal;
   try {
-    return await handleDaemonRoute(request, route, options, instanceId, rpcBody);
-  } catch (error) {
-    return rpcErrorResponse(readJsonRpcId(rpcBody), error);
+    const rpcBody = ingress.body;
+    // The checked route checks its envelope after authentication and the protocol: a caller on
+    // another protocol is told so before the proxy reads what its own protocol defines.
+    const envelopeRefusal =
+      route === DAEMON_HTTP_CHECKED_RPC_ROUTE ? null : refuseInvalidRpcEnvelope(rpcBody);
+    if (envelopeRefusal) return envelopeRefusal;
+    try {
+      return await handleDaemonRoute(request, route, options, instanceId, rpcBody);
+    } catch (error) {
+      return rpcErrorResponse(readJsonRpcId(rpcBody), error);
+    }
+  } finally {
+    ingress.release();
   }
 }
 
@@ -598,6 +601,7 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
       await admission;
       return fetch(request);
     });
+  let rpcBodyBudget: Promise<ReturnType<typeof createRpcBodyBudget>> | undefined;
   return {
     upstreamBaseUrl,
     publicOrigin:
@@ -608,6 +612,10 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
     clientToken,
     authenticate: options.authenticate,
     maxRpcBodyBytes: options.maxRpcBodyBytes ?? DEFAULT_MAX_RPC_BODY_BYTES,
+    getRpcBodyBudget: () =>
+      (rpcBodyBudget ??= import('./rpc-body-budget.ts').then((module) =>
+        module.createRpcBodyBudget(),
+      )),
     upstreamTimeoutMs: options.upstreamTimeoutMs,
     upstreamFetch,
     upstreamTransport: async (route, request) => {
@@ -759,28 +767,6 @@ function resolveUpstreamBody(
   if (request.method === 'GET' || request.method === 'HEAD') return null;
   if (isRpcRoute(route)) return rewriteRpcParams(rpcBody ?? '', upstreamToken, tenantId);
   return request.body;
-}
-
-async function readRequestText(
-  request: Request,
-  maxBodyBytes: number,
-  tooLargeMessage: string,
-): Promise<string> {
-  if (!request.body) return '';
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bodyBytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bodyBytes += value.byteLength;
-    if (bodyBytes > maxBodyBytes) {
-      await reader.cancel();
-      throw new AppError('INVALID_ARGS', tooLargeMessage);
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString('utf8');
 }
 
 function isAuthorized(request: Request, expectedToken: string, rpcBody: string | undefined) {

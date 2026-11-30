@@ -323,6 +323,14 @@ export class LeaseRegistry {
     assertLeaseScopeMatch(this.getActiveLease(scope.leaseId), scope);
   }
 
+  /** Admit a scoped read without filling an omitted backend with an allocation default. */
+  assertLeaseReadAdmission(request: HeartbeatLeaseRequest): void {
+    this.cleanupExpiredLeases();
+    const lease = this.getActiveLease(normalizeRequiredLeaseId(request.leaseId));
+    assertLeaseOwnerScope(lease, request);
+    assertLeaseScopeMatch(lease, request);
+  }
+
   /** Whether this daemon ever allocated `tenantId` a `macos-app` lease, released or not. */
   hasHeldMacOsAppLease(tenantId: string): boolean {
     return this.macOsAppTenantIds.has(tenantId);

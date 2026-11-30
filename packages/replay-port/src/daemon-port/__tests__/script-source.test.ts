@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { readReplayScriptSourceFile } from '../script-source.ts';
+import { REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES } from '../../script-source-bundle.ts';
+import {
+  assertReplayScriptSourcesWithinLimit,
+  readReplayScriptSourceFile,
+  REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+} from '../script-source.ts';
+
+test('client and daemon enforce the same replay source byte ceiling', () => {
+  expect(REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES).toBe(CLIENT_SOURCE_MAX_BYTES);
+});
 
 test('reading a file the bundle does not carry names the file and the entry', () => {
   const bundle = { entry: '/flows/login.yaml', files: { '/flows/login.yaml': '---\n- back\n' } };
@@ -14,4 +23,17 @@ test('reading a file the bundle does not carry names the file and the entry', ()
     expect((error as AppError).message).toContain('/flows/missing.yaml');
     expect((error as AppError).details).toMatchObject({ entry: '/flows/login.yaml' });
   }
+});
+
+test('a remote test request cannot hide oversized sources across bundles', () => {
+  const half = 'x'.repeat(REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES / 2);
+  const source = { entry: 'flow.ad', files: { 'flow.ad': half } };
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSources: [source, source] }),
+  ).not.toThrow();
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({
+      replayScriptSources: [source, { entry: 'extra.ad', files: { 'extra.ad': 'x' } }, source],
+    }),
+  ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
 });

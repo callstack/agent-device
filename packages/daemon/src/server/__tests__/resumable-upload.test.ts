@@ -572,6 +572,28 @@ test('idempotent preflight does not extend upload expiry', async () => {
   }
 });
 
+test('upload preflights reserve tenant capacity and preserve idempotent tickets', async () => {
+  vi.useFakeTimers();
+  try {
+    const options = {
+      ...uploadOptions(Buffer.alloc(0)),
+      tenantId: 'quota-tenant',
+      sizeBytes: 2 * 1024 * 1024 * 1024,
+    };
+    const first = beginResumableUpload(options);
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    assert.equal(beginResumableUpload(options).uploadId, first.uploadId);
+    assert.throws(
+      () => beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() }),
+      (error: unknown) =>
+        error instanceof AppError && error.details?.reason === 'UPLOAD_CAPACITY_EXCEEDED',
+    );
+  } finally {
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    vi.useRealTimers();
+  }
+});
+
 function beginUpload(bytes: Buffer): ReturnType<typeof beginResumableUpload> {
   return beginResumableUpload(uploadOptions(bytes));
 }
