@@ -64,6 +64,17 @@ export function parseOptionValueFromSource(
   return parseSourceValue(resolveSourceValueDefinition(spec), value, sourceLabel, rawKey);
 }
 
+function addSupportedCommand(
+  commandsByKey: Map<FlagKey, Set<string>>,
+  key: FlagKey,
+  command: string,
+): void {
+  const existing = commandsByKey.get(key);
+  if (existing?.has('*')) return;
+  if (existing) existing.add(command);
+  else commandsByKey.set(key, new Set([command]));
+}
+
 function buildOptionSpecs(): OptionSpec[] {
   const definitionsByKey = new Map<FlagKey, FlagDefinition[]>();
   for (const definition of getFlagDefinitions()) {
@@ -78,18 +89,13 @@ function buildOptionSpecs(): OptionSpec[] {
   }
   for (const [command, keys] of Object.entries(SPECIAL_COMMAND_SUPPORTED_FLAG_KEYS)) {
     for (const key of keys) {
-      const existing = supportedCommandsByKey.get(key);
-      if (existing) existing.add(command);
-      else supportedCommandsByKey.set(key, new Set([command]));
+      addSupportedCommand(supportedCommandsByKey, key, command);
     }
   }
   for (const command of listCliCommandNames()) {
     const schema = getCliCommandSchema(command);
     for (const key of [...(schema.allowedFlags ?? []), ...(schema.supportedFlags ?? [])]) {
-      const existing = supportedCommandsByKey.get(key);
-      if (existing && existing.has('*')) continue;
-      if (existing) existing.add(command);
-      else supportedCommandsByKey.set(key, new Set([command]));
+      addSupportedCommand(supportedCommandsByKey, key, command);
     }
   }
 
