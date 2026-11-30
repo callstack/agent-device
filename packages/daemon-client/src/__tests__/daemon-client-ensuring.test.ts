@@ -362,3 +362,29 @@ test('a request canceled while the daemon is being ensured settles at once and s
   await setImmediate();
   assert.deepEqual(sent, []);
 });
+
+test('cancellation during a failed attach leaves recovery to the next live request', async () => {
+  const { stateDir } = stateDirAndPaths();
+  const ensure = vi.spyOn(ensureModule, 'ensureDaemon').mockResolvedValue(undefined as never);
+  const controller = new AbortController();
+  const ensuring = withEnsuredDaemon(async (req) => {
+    if (req.command === 'snapshot') {
+      controller.abort();
+      throw daemonNotRunningError(stateDir);
+    }
+    return { ok: true, data: {} };
+  });
+
+  await assert.rejects(
+    ensuring(request('snapshot', { stateDir }), { signal: controller.signal }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'request_canceled' &&
+      error.details?.dispatched === 'no',
+  );
+  await setImmediate();
+  assert.equal(ensure.mock.calls.length, 1);
+
+  await ensuring(request('devices', { stateDir }));
+  assert.equal(ensure.mock.calls.length, 2);
+});
