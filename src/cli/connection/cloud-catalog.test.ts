@@ -40,7 +40,7 @@ test('a static listing returns older-server rows unchanged and sends the API key
   expect(await listCloudVendors(baseUrl, 'example-key')).toEqual([legacyRow]);
   const { url, init, headers } = requestOf(fetchMock);
   expect(url.href).toBe('https://cloud.example/v1/vendors');
-  expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
+  expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
   expect(headers.get('authorization')).toBe('Bearer example-key');
 });
 
@@ -79,7 +79,7 @@ test('a live listing asks for fresh availability with the API key and returns th
   expect(rows).toEqual([{ ...legacyRow, availability: liveAvailability }]);
   const { url, init, headers } = requestOf(fetchMock);
   expect(url.href).toBe('https://cloud.example/v1/vendors?availability=live');
-  expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
+  expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
   expect(headers.get('authorization')).toBe('Bearer example-key');
 });
 
