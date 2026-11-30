@@ -87,7 +87,10 @@ test('declarations outside an internal subset end at the first unquoted closing 
 test('unterminated markup inside a subset preserves the following root', () => {
   for (const opener of ['<!--', '<?']) {
     const roots = parseXmlDocumentSync(`<!DOCTYPE root [${opener} x <a> b]><root/>`);
-    assert.deepEqual(roots.map((node) => node.name), ['root']);
+    assert.deepEqual(
+      roots.map((node) => node.name),
+      ['root'],
+    );
   }
 });
 
