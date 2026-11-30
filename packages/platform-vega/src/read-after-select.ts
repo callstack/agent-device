@@ -36,6 +36,8 @@ export async function waitUntilPageSourceReadable(
   ) {
     const remainingMs = heldUntil - Date.now();
     if (remainingMs > 0) await sleep(remainingMs, signal);
+    // why: sleep resolves on a cancel, and a read that never waited out the hold must not consume it
+    if (signal?.aborted) return;
     if (readsHeldUntil.get(deviceId) === heldUntil) readsHeldUntil.delete(deviceId);
   }
 }

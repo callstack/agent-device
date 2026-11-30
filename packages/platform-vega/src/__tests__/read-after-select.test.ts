@@ -57,7 +57,7 @@ test('a read aborted during its hold leaves the hold in place for the next read'
   const waiting = waitUntilPageSourceReadable('aborted-hold', controller.signal);
   vi.advanceTimersByTime(300);
   controller.abort();
-  await vi.advanceTimersByTimeAsync(0);
+  await waiting;
 
   assert.equal(await msUntilReadable('aborted-hold'), 700);
 });
