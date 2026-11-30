@@ -1,3 +1,4 @@
+import { requireExecSuccess } from '@agent-device/host-kit/command';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
@@ -33,10 +34,11 @@ export function createHarmonyScreenRecordingHost(): ScreenRecordingRuntimeHost['
         ],
         signal,
       ),
-    findMedia: async (device, fileName, signal) =>
-      (await hdcShell(device, ['mediatool', 'query', fileName, '-u'], signal)).stdout.match(
-        /file:\/\/[^\s"']+/,
-      )?.[0],
+    findMedia: async (device, fileName, signal) => {
+      const result = await hdcShell(device, ['mediatool', 'query', fileName, '-u'], signal);
+      requireExecSuccess(result, 'Failed to query HarmonyOS recording media');
+      return result.stdout.match(/file:\/\/[^\s"']+/)?.[0];
+    },
     stageMedia: async (device, input, signal) =>
       (await hdcShell(device, ['mediatool', 'recv', input.mediaUri, input.remotePath], signal))
         .exitCode === 0,

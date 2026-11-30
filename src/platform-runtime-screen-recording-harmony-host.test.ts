@@ -42,3 +42,14 @@ test('reads the staged byte count from focused HDC stat output', async () => {
     { allowFailure: true, signal: undefined },
   );
 });
+
+test('distinguishes a failed media query from a successful empty lookup', async () => {
+  hdc.mockResolvedValueOnce({ stdout: '', stderr: 'disconnected', exitCode: 1 });
+  hdc.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 });
+  const host = createHarmonyScreenRecordingHost();
+
+  await expect(host.findMedia(device, 'capture.mp4')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+  });
+  await expect(host.findMedia(device, 'capture.mp4')).resolves.toBeUndefined();
+});

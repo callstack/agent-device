@@ -88,23 +88,19 @@ async function startHarmonyRecording(params: {
     fileName,
     remotePath,
   };
-  let start;
+  signal.throwIfAborted();
   try {
-    start = await host.screenRecording.harmony.start(device, fileName, signal);
-    signal.throwIfAborted();
+    // HDC bounds the command. Once dispatched, observe its acknowledgement before deciding
+    // whether cancellation owns a recorder to toggle off.
+    const start = await host.screenRecording.harmony.start(device, fileName);
+    assertHarmonyRecorderCommandSucceeded(start, 'start');
   } catch (error) {
-    if (signal.aborted) {
-      await cleanupLiveHarmonyDescriptor(host, device, descriptor).catch(() => {});
-      throw signal.reason;
-    }
+    signal.throwIfAborted();
     throw error;
   }
-  assertHarmonyRecorderCommandSucceeded(start, 'start');
-  try {
-    signal.throwIfAborted();
-  } catch (error) {
+  if (signal.aborted) {
     await cleanupLiveHarmonyDescriptor(host, device, descriptor).catch(() => {});
-    throw error;
+    throw signal.reason;
   }
   const initial = snapshot(input);
   let recorderStopped = false;

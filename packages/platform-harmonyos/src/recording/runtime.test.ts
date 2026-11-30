@@ -155,6 +155,29 @@ test.each([
   },
 );
 
+test('retries a failed media lookup without toggling the stopped recorder again', async () => {
+  const findMedia = vi.fn(async () => 'file://media/video');
+  findMedia.mockRejectedValueOnce(new Error('HDC disconnected'));
+  const stop = vi.fn(async () => success());
+  const removeMedia = vi.fn(async () => true);
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ findMedia, stop, removeMedia }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  const handle = started.pendingHandle.transfer();
+
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+  });
+  await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledWith(device, 'file://media/video');
+});
+
 test('retries zero-byte Harmony staging and retains media when finalization fails', async () => {
   let sizeReads = 0;
   const sizes = [0, 0, 12, 12] as const;
@@ -253,23 +276,30 @@ test('cancellation after Harmony acquisition stops the recorder and preserves it
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test('Harmony start rejection after cancellation preserves the exact reason', async () => {
-  const controller = new AbortController();
-  const reason = new Error('cancelled during HDC start');
-  const operations = createHarmonyScreenRecordingOperations({
-    host: harmonyHost({
-      start: async () => {
-        controller.abort(reason);
-        throw new Error('different transport rejection');
-      },
-    }),
-    device,
-    owner: localRuntimeOwner('harmonyos'),
-    signal: controller.signal,
-  });
+test.each(['rejected', 'refused'])(
+  'cancellation during a %s Harmony start does not toggle an unacknowledged recorder',
+  async (failure) => {
+    const controller = new AbortController();
+    const reason = new Error('cancelled during HDC start');
+    const stop = vi.fn(async () => success());
+    const operations = createHarmonyScreenRecordingOperations({
+      host: harmonyHost({
+        start: async () => {
+          controller.abort(reason);
+          if (failure === 'rejected') throw new Error('different transport rejection');
+          return { stdout: '', stderr: 'refused', exitCode: 1 };
+        },
+        stop,
+      }),
+      device,
+      owner: localRuntimeOwner('harmonyos'),
+      signal: controller.signal,
+    });
 
-  await expect(operations.screenRecordingStart(input())).rejects.toBe(reason);
-});
+    await expect(operations.screenRecordingStart(input())).rejects.toBe(reason);
+    expect(stop).not.toHaveBeenCalled();
+  },
+);
 
 test('invalid Harmony options leave an existing output untouched', async () => {
   const root = mkdtempForTestSync('agent-device-harmony-output-');
