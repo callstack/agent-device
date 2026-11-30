@@ -210,7 +210,27 @@ test('an oversized rpc body resolves with a 400 instead of rejecting', async () 
   expect(upstream.requests).toHaveLength(0);
 });
 
-test('concurrent unread RPC bodies have a bounded proxy budget that releases after refusal', async () => {
+test('a stalled body cancellation does not delay a size refusal', async () => {
+  const proxy = proxyWith(async () => Response.json({ ok: true }), 16);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(17));
+    },
+    cancel() {
+      return new Promise<void>(() => {});
+    },
+  });
+  const response = await proxy.handle(
+    new Request(`${PROXY_ORIGIN}/agent-device/rpc`, {
+      method: 'POST',
+      body,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' }),
+  );
+  expect(response.status).toBe(400);
+});
+
+test('unread unauthenticated RPC bodies do not block an authenticated caller', async () => {
   const upstream = recordingUpstream(() => Response.json({ ok: true }));
   const proxy = proxyWith(upstream.fetch);
   const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -229,35 +249,17 @@ test('concurrent unread RPC bodies have a bounded proxy budget that releases aft
     );
   });
 
-  let refusedBodyCanceled = false;
-  const refusedBody = new ReadableStream<Uint8Array>({
-    cancel() {
-      refusedBodyCanceled = true;
-    },
-  });
-  const refused = await proxy.handle(
-    new Request(`${PROXY_ORIGIN}/agent-device/rpc`, {
-      method: 'POST',
-      body: refusedBody,
-      duplex: 'half',
-    } as RequestInit & { duplex: 'half' }),
-  );
-  expect(refused.status).toBe(503);
-  await vi.waitFor(() => expect(refusedBodyCanceled).toBe(true));
-  expect(await refused.json()).toMatchObject({
-    error: { data: { details: { reason: 'PROXY_RPC_BODY_CAPACITY_EXCEEDED' } } },
-  });
-  expect(upstream.requests).toHaveLength(0);
-
-  for (const body of bodies) body.close();
-  await Promise.all(pending);
   const admitted = await proxy.handle(
     rpcRequest({ jsonrpc: '2.0', id: 34, method: 'agent-device.command' }),
   );
   expect(admitted.status).toBe(200);
+  expect(upstream.requests).toHaveLength(1);
+
+  for (const body of bodies) body.close();
+  await Promise.all(pending);
 });
 
-test('aborting an unread RPC body releases its proxy budget slot', async () => {
+test('aborting an unread RPC body does not affect another caller', async () => {
   const upstream = recordingUpstream(() => Response.json({ ok: true }));
   const proxy = proxyWith(upstream.fetch);
   const controllers = Array.from({ length: 32 }, () => new AbortController());
@@ -271,10 +273,10 @@ test('aborting an unread RPC body releases its proxy budget slot', async () => {
       } as RequestInit & { duplex: 'half' }),
     ),
   );
-  const full = await proxy.handle(
+  const first = await proxy.handle(
     rpcRequest({ jsonrpc: '2.0', id: 33, method: 'agent-device.command' }),
   );
-  expect(full.status).toBe(503);
+  expect(first.status).toBe(200);
 
   controllers[0]!.abort();
   await pending[0];

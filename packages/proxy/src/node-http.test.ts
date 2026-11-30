@@ -130,6 +130,42 @@ test('a handler can cancel an unread body and still answer the request', async (
   }
 });
 
+test('cancelling an unfinished body still writes a capacity refusal', async () => {
+  const proxy: DaemonProxy = {
+    instanceId: 'test',
+    handle: async (request) => {
+      await request.body?.cancel();
+      return new Response(null, { status: 503 });
+    },
+  };
+  const server = http.createServer((req, res) => void serveProxyRequest(proxy, req, res));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const client = http.request(
+        {
+          port,
+          host: '127.0.0.1',
+          method: 'POST',
+          path: '/agent-device/rpc',
+          headers: { 'content-length': '100' },
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        },
+      );
+      client.on('error', reject);
+      client.write('partial');
+    });
+    expect(status).toBe(503);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('real HTTP ingress refuses invalid targets and Host before forwarding', async () => {
   let calls = 0;
   const server = http.createServer(

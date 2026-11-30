@@ -69,7 +69,7 @@ function rpcRequest(body: unknown, init: RequestInit = {}): Request {
   });
 }
 
-test('a disconnected RPC stops waiting for authentication and releases its body slot', async () => {
+test('a pending RPC authentication does not block another caller', async () => {
   let authenticating = 0;
   const proxy = createDaemonProxy({
     upstreamBaseUrl: 'http://daemon.internal:4310',
@@ -90,19 +90,38 @@ test('a disconnected RPC stops waiting for authentication and releases its body 
     ),
   );
   await vi.waitFor(() => expect(authenticating).toBe(32));
-  const full = await proxy.handle(
+  const admitted = await proxy.handle(
     rpcRequest({ jsonrpc: '2.0', id: 33, method: 'agent-device.command' }),
   );
-  expect(full.status).toBe(503);
+  expect(admitted.status).toBe(200);
 
   controllers[0]!.abort();
   await pending[0];
-  const admitted = await proxy.handle(
+  const afterDisconnect = await proxy.handle(
     rpcRequest({ jsonrpc: '2.0', id: 34, method: 'agent-device.command' }),
   );
-  expect(admitted.status).toBe(200);
+  expect(afterDisconnect.status).toBe(200);
   for (const controller of controllers.slice(1)) controller.abort();
   await Promise.all(pending);
+});
+
+test('an RPC authentication that never settles reaches the ingress deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    const proxy = createDaemonProxy({
+      upstreamBaseUrl: 'http://daemon.internal:4310',
+      upstreamToken: 'daemon-secret',
+      upstreamFetch: async () => Response.json({ ok: true }),
+      authenticate: () => new Promise<never>(() => {}),
+    });
+    const pending = proxy.handle(
+      rpcRequest({ jsonrpc: '2.0', id: 1, method: 'agent-device.command' }),
+    );
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect((await pending).status).toBeGreaterThanOrEqual(400);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test.each([

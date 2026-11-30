@@ -454,7 +454,7 @@ test('only local command RPC keeps the client developer dir', async (t) => {
   }
 });
 
-test('only local lease allocation RPC keeps the provider credential fingerprint', async (t) => {
+test('tenant-scoped lease allocation RPC strips the provider credential fingerprint', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const root = mkdtempForTestSync('agent-device-http-provider-credentials-');
   const fingerprintSeenBy = async (env: NodeJS.ProcessEnv): Promise<unknown> => {
@@ -493,7 +493,7 @@ test('only local lease allocation RPC keeps the provider credential fingerprint'
   };
 
   try {
-    assert.equal(await fingerprintSeenBy(localHttpEnvironment()), 'v1:0123456789abcdef');
+    assert.equal(await fingerprintSeenBy(localHttpEnvironment()), undefined);
     assert.equal(
       await fingerprintSeenBy(remoteHttpEnvironment(writeAllowingAuthHook(root))),
       undefined,

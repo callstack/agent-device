@@ -60,3 +60,24 @@ test.each([
     }),
   );
 });
+
+test('a directly admitted tenant receives remote restrictions without a proxy marker', () => {
+  const request: DaemonRequest = {
+    token: 'test',
+    session: 'owned',
+    command: 'open',
+    positionals: [],
+    flags: { saveScript: '/host/a.ad' },
+    meta: { tenantId: 'tenant-a', scriptPublicationId: PUBLICATION_ID },
+  };
+  expect(() => restrictRemoteHttpRequest(request, false, undefined)).toThrowError(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({ reason: 'REMOTE_HOST_INPUT_DENIED' }),
+    }),
+  );
+  expect(
+    restrictRemoteHttpRequest({ ...request, meta: {} }, false, undefined).internal
+      ?.publicNetworkOnly,
+  ).not.toBe(true);
+});

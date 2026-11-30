@@ -31,6 +31,7 @@ import {
   hostPathInstallSourceRefusedResponse,
 } from './install-source-admission.ts';
 import type { createRpcBodyBudget } from './rpc-body-budget.ts';
+import { beginRpcPreauth } from './rpc-preauth-deadline.ts';
 
 /**
  * Carries one request to the upstream daemon and resolves with its response. Without `upstreamFetch`
@@ -133,7 +134,6 @@ type ProxyCaller = { tenantId?: string; uploadHeaders: Record<string, string> };
 
 /** The client request headers an upload ticket repeats when `authenticate` names none. */
 const DEFAULT_UPLOAD_CREDENTIAL_HEADERS = Object.keys(buildDaemonHttpAuthHeaders('client'));
-
 const DEFAULT_MAX_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 /** `/health` answers quickly or not at all; its probe never waits on `upstreamTimeoutMs`. */
 const UPSTREAM_HEALTH_TIMEOUT_MS = 5_000;
@@ -207,11 +207,15 @@ async function handleProxyRequest(
   }
 
   if (!isRpcRoute(route)) return await handleDaemonRoute(request, route, options, instanceId);
-
+  let preauth!: ReturnType<typeof beginRpcPreauth>;
   let ingress: { body: string; release: () => void };
   try {
-    ingress = await (await options.getRpcBodyBudget()).read(request, options.maxRpcBodyBytes);
+    preauth = beginRpcPreauth(request);
+    ingress = await (
+      await options.getRpcBodyBudget()
+    ).read(preauth.request, options.maxRpcBodyBytes);
   } catch (error) {
+    preauth?.finish();
     return rpcErrorResponse(null, error);
   }
   try {
@@ -222,11 +226,15 @@ async function handleProxyRequest(
       route === DAEMON_HTTP_CHECKED_RPC_ROUTE ? null : refuseInvalidRpcEnvelope(rpcBody);
     if (envelopeRefusal) return envelopeRefusal;
     try {
-      return await handleDaemonRoute(request, route, options, instanceId, rpcBody);
+      const caller = await authenticateCaller(preauth.request, options, rpcBody);
+      preauth.signal.throwIfAborted();
+      preauth.finish();
+      return await handleDaemonRoute(request, route, options, instanceId, rpcBody, caller);
     } catch (error) {
       return rpcErrorResponse(readJsonRpcId(rpcBody), error);
     }
   } finally {
+    preauth.finish();
     ingress.release();
   }
 }
@@ -237,8 +245,12 @@ async function handleDaemonRoute(
   options: NormalizedProxyOptions,
   instanceId: string,
   rpcBody?: string,
+  admittedCaller?: ProxyCaller | null,
 ): Promise<Response> {
-  const caller = await authenticateCaller(request, options, rpcBody);
+  const caller =
+    admittedCaller === undefined
+      ? await authenticateCaller(request, options, rpcBody)
+      : admittedCaller;
   if (!caller) {
     return unauthorizedResponse(route, readJsonRpcId(rpcBody));
   }

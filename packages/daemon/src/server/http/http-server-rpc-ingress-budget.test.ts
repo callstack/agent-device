@@ -4,7 +4,7 @@ import { test } from 'vitest';
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { postRpcCommand, startRpcServer } from '../__tests__/http-server-rpc.fixtures.ts';
 
-test('unfinished RPC bodies exhaust a bounded ingress budget without dispatch', async (t) => {
+test('unfinished unauthenticated RPC bodies do not block authenticated dispatch', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   let dispatched = 0;
   const { port, server } = await startRpcServer('budget-token', async () => {
@@ -34,12 +34,13 @@ test('unfinished RPC bodies exhaust a bounded ingress budget without dispatch', 
       held.push(request);
     }
     await ready;
-    const refused = await postRpcCommand(port, 'budget-token', 'overflow');
-    assert.equal(refused.status, 503);
-    assert.equal(refused.body.error?.data?.details?.reason, 'RPC_BODY_CAPACITY_EXCEEDED');
-    assert.equal(dispatched, 0);
+    const admitted = await postRpcCommand(port, 'budget-token', 'admitted');
+    assert.equal(admitted.status, 200);
+    assert.equal(dispatched, 1);
   } finally {
     for (const request of held) request.destroy();
+    const afterDisconnect = await postRpcCommand(port, 'budget-token', 'after-disconnect');
+    assert.equal(afterDisconnect.status, 200);
     await closeLoopbackServer(server);
   }
 });

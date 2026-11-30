@@ -65,7 +65,8 @@ function restrictRemoteHttpRequest(
   ) {
     throw new AppError('INVALID_ARGS', 'Invalid daemon HTTP network access marker');
   }
-  if (!authHookConfigured && networkAccessMarker === undefined) return request;
+  if (!authHookConfigured && networkAccessMarker === undefined && !request.meta?.tenantId)
+    return request;
   // A developer dir is a host path whose tools the daemon would run, and a credential fingerprint
   // would let a remote caller probe the daemon's credentials. A daemon with an auth hook serves
   // remote callers and runs on its operator's credentials, so it treats every caller as remote.

@@ -5,10 +5,9 @@ import {
 } from '@agent-device/kernel/errors';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 
-const MAX_IN_FLIGHT_RPC_BODIES = 32;
 const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
 const RPC_INGRESS_REASONS = {
-  // Too many proxy RPC requests or aggregate body bytes are in flight through dispatch.
+  // Aggregate RPC body bytes are in flight through dispatch.
   capacityExceeded: { reason: 'PROXY_RPC_BODY_CAPACITY_EXCEEDED' },
 } as const satisfies ReasonTable<'proxy RPC ingress'>;
 
@@ -23,21 +22,14 @@ function capacityError(): AppError {
 export function createRpcBodyBudget(): {
   read(request: Request, maxBodyBytes: number): Promise<{ body: string; release: () => void }>;
 } {
-  let active = 0;
   let totalBytes = 0;
   return {
     async read(request, maxBodyBytes) {
-      if (active >= MAX_IN_FLIGHT_RPC_BODIES) {
-        void request.body?.cancel().catch(() => {});
-        throw capacityError();
-      }
-      active += 1;
       let ownedBytes = 0;
       let released = false;
       const release = () => {
         if (released) return;
         released = true;
-        active -= 1;
         totalBytes -= ownedBytes;
       };
       try {
@@ -51,11 +43,11 @@ export function createRpcBodyBudget(): {
           });
           if (done) break;
           if (ownedBytes + value.byteLength > maxBodyBytes) {
-            await reader.cancel();
+            void reader.cancel().catch(() => {});
             throw new AppError('INVALID_ARGS', 'Proxy request body is too large.');
           }
           if (totalBytes + value.byteLength > MAX_IN_FLIGHT_RPC_BODY_BYTES) {
-            await reader.cancel();
+            void reader.cancel().catch(() => {});
             throw capacityError();
           }
           ownedBytes += value.byteLength;
