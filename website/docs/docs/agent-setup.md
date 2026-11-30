@@ -211,7 +211,7 @@ The rule allows matching commands to run outside the sandbox without a prompt. I
 
 Tell Codex to run each agent-device call as its own shell command and set the working directory separately. The rule won't take a compound command such as `cd app && agent-device snapshot -i` or `pwd; agent-device snapshot -i` outside the sandbox unless every segment has an explicit allow rule.
 
-If you see `daemon-connect-denied`, the host blocked the client's connection to a running daemon. Check that the rule matches the invocation and that Codex runs the call on its own.
+If you see `daemon-connect-denied`, the host refused the client's loopback connection with a permission error (`EPERM` or `EACCES`), as the sandbox can. Other connection failures, such as `ECONNREFUSED`, a reset, or a timeout, get a different diagnostic and can mean the daemon is stopped or unresponsive.
 
 ## Claude Code
 
