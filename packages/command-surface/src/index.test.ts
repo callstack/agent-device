@@ -4,6 +4,7 @@ import { expect, expectTypeOf, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { prepareDaemonCommandRequest, type DaemonCommandName } from './index.ts';
 import type { BatchCommandName } from './batch/projection.ts';
+import type { CommandInput } from './cli-grammar/types.ts';
 
 const host = { env: {}, cwd: '/workspace' };
 
@@ -44,7 +45,7 @@ test('remote batch test step checks source count before reading files', async ()
     await expect(
       prepareDaemonCommandRequest(
         'batch',
-        { steps: [{ command: 'test', input: { paths: ['.'] } }] },
+        { steps: [{ command: 'test', input: { paths: ['.'] } }] } as unknown as CommandInput,
         { env: {}, cwd: root },
         { remoteSourceLimits: true },
       ),
