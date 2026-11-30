@@ -358,7 +358,11 @@ test.each([
     dismiss: available,
     enter: available,
   });
-  harness.keyboardDismiss.mockResolvedValue({ kind: 'vega-back', wasVisible: dismissed, dismissed });
+  harness.keyboardDismiss.mockResolvedValue({
+    kind: 'vega-back',
+    wasVisible: dismissed,
+    dismissed,
+  });
 
   const resolved = await resolveBoundKeyboardRuntime({
     platformServices: daemonPlatformServicesFixture(),
