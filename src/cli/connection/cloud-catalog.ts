@@ -83,7 +83,7 @@ export async function listCloudVendors(
     signal: AbortSignal.timeout(30_000),
   });
   const rows = await readCloudJsonResponse<unknown>(response, {
-    invalidJsonMessage: 'Cloud session API returned invalid JSON.',
+    origin: url.origin,
     rejectedMessage: 'Cloud session API could not list vendors.',
   });
   if (

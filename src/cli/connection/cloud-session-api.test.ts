@@ -63,8 +63,8 @@ test.each([
     expect(
       fetchMock.mock.calls.map(([url, { method, redirect }]) => [url.pathname, method, redirect]),
     ).toEqual([
-      [`/v1/sessions/${response.id}`, 'DELETE', 'error'],
-      [`/v1/sessions/${response.id}`, 'GET', 'error'],
+      [`/v1/sessions/${response.id}`, 'DELETE', 'manual'],
+      [`/v1/sessions/${response.id}`, 'GET', 'manual'],
     ]);
   },
 );
@@ -137,7 +137,7 @@ test('POSTs the requested limits with the cloud key and delivers the scoped atta
   const [url, init] = fetchMock.mock.calls[0]!;
   expect(url.href).toBe('https://cloud.example/v1/sessions');
   expect(init.method).toBe('POST');
-  expect(init.redirect).toBe('error');
+  expect(init.redirect).toBe('manual');
   expect(init.headers).toMatchObject({
     authorization: 'Bearer test-cloud-key',
     'Idempotency-Key': expect.stringMatching(/^[!-~]{1,255}$/),
@@ -195,7 +195,7 @@ test('sends app and spend cap together to the preloaded route', async () => {
   expect(fetchMock).toHaveBeenCalledOnce();
   const [url, init] = fetchMock.mock.calls[0]!;
   expect(url.pathname).toBe('/v1/sessions/preloaded');
-  expect(init.redirect).toBe('error');
+  expect(init.redirect).toBe('manual');
   expect(JSON.parse(String(init.body))).toMatchObject({
     app: { url: appUrl },
     maxUsdMicros: '500000',
