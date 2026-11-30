@@ -338,7 +338,7 @@ await client.interactions.press({ selector: 'label="Continue"' });
 
 If the wait times out, check the selector and app state with a fresh snapshot. A covered, off-screen, or ambiguous target still fails the interaction.
 
-On mobile, a scroll or swipe makes two checks: a directional `scroll` captures the screen again to report `movement`, and the first capture after `scroll`, `swipe`, or `swipeGesture` waits for two reads to agree. Code that verifies the screen by polling it can skip both with `postGestureStabilization: false`. The next read can then return a tree the gesture is still moving, so poll until the state you expect appears. See [Scroll](/docs/commands#scroll) for what the option changes and where else it can be set.
+On mobile, a scroll or swipe makes two checks: a directional `scroll` captures the screen again to report `movement`, and the first capture after `scroll`, `swipe`, or `swipeGesture` waits for two reads to agree. A `scroll` with `until`, or with direction `top` or `bottom`, that reports `passes: 0` sent no gesture and adds no wait of its own; a wait owed by an earlier gesture still applies. Code that verifies the screen by polling it can skip both with `postGestureStabilization: false`. The next read can then return a tree the gesture is still moving, so poll until the state you expect appears. See [Scroll](/docs/commands#scroll) for what the option changes and where else it can be set.
 
 ```ts
 await client.interactions.scroll({ direction: 'down', postGestureStabilization: false });
