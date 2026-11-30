@@ -4751,6 +4751,8 @@ agent-device perf trace start --kind perfetto --out app.perfetto-trace
 agent-device perf trace stop --kind perfetto --out app.perfetto-trace
 ```
 
+Keep the saved Simpleperf profile at its stop output path until you generate the report.
+
 * Name a `frames`, `memory`, `cpu`, or `trace` area. Bare `perf`, `perf sample`, `perf metrics`, and `metrics` fail with an error that names the replacement.
 * `perf frames` returns a focused frame/jank-health payload.
 * `perf memory sample` returns a compact memory-only payload. Prefer it over raw `dumpsys`/`leaks` output for a first pass: arrays stay bounded and the top consumers are listed compactly.
