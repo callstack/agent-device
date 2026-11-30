@@ -506,9 +506,7 @@ test('every host ps read pins LC_ALL=C.UTF-8 and TZ=UTC, so a C-locale daemon re
     text.replaceAll(/[^\u0020-\u007E]/g, (ch) => `M-C${ch}`);
   // The caller's own locale is C, as for a daemon a client without LANG started.
   const commandFor = (options?: { envOverrides?: NodeJS.ProcessEnv }) =>
-    options?.envOverrides?.LC_ALL?.endsWith('UTF-8')
-      ? utf8Command
-      : escapeLikeCLocalePs(utf8Command);
+    options?.envOverrides?.LC_ALL === 'C.UTF-8' ? utf8Command : escapeLikeCLocalePs(utf8Command);
   mockRunCmdSync.mockImplementation(
     (_cmd: string, args: readonly string[], options?: { envOverrides?: NodeJS.ProcessEnv }) => {
       const field = psFieldOf(args);
