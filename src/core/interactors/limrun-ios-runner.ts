@@ -188,9 +188,7 @@ export async function createLimrunIosRunner(
               `Limrun XCTest launch failed (${result.status})`,
               {
                 status: result.status,
-                response: await awaitWithSignal(readLimrunControlText(result), launchSignal).catch(
-                  () => undefined,
-                ),
+                response: await readLimrunControlText(result, launchSignal).catch(() => undefined),
               },
             );
             if (result.status === 409) lastConflict = failure;

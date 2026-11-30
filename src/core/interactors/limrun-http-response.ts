@@ -3,18 +3,25 @@ import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/provider-resp
 
 const MAX_LIMRUN_CONTROL_RESPONSE_BYTES = 32 * 1024 * 1024;
 
-export async function readLimrunControlText(response: Response): Promise<string> {
+export async function readLimrunControlText(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted();
   const declaredBytes = Number(response.headers.get('content-length'));
   if (Number.isFinite(declaredBytes) && declaredBytes > MAX_LIMRUN_CONTROL_RESPONSE_BYTES) {
     throw responseTooLarge();
   }
   if (!response.body) return '';
   const reader = response.body.getReader();
+  const cancel = () => void reader.cancel(signal?.reason).catch(() => {});
+  signal?.addEventListener('abort', cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) return Buffer.concat(chunks, bytes).toString('utf8');
       bytes += value.byteLength;
       if (bytes > MAX_LIMRUN_CONTROL_RESPONSE_BYTES) {
@@ -23,6 +30,7 @@ export async function readLimrunControlText(response: Response): Promise<string>
       chunks.push(value);
     }
   } finally {
+    signal?.removeEventListener('abort', cancel);
     void reader.cancel().catch(() => {});
   }
 }
