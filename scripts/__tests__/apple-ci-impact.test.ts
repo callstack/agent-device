@@ -367,6 +367,18 @@ test.each([
     },
     0,
   ],
+  [
+    'unselected macOS parallel members have no reported outcome',
+    {
+      MACOS_SELECTED: 'false',
+      MACOS_SOURCES_OUTCOME: '',
+      MACOS_OUTCOME: '',
+      MACOS_CLEANUP_OUTCOME: 'skipped',
+    },
+    0,
+  ],
+  ['selected macOS source checks have no outcome', { MACOS_SOURCES_OUTCOME: '' }, 1],
+  ['selected macOS host smoke has no outcome', { MACOS_OUTCOME: '' }, 1],
   ['unselected macOS unexpectedly ran', { MACOS_SELECTED: 'false' }, 1],
   [
     'no phase selected',

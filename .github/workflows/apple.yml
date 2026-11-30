@@ -267,8 +267,9 @@ jobs:
             test "$IOS_CLEANUP_OUTCOME" = success
           fi
           if [ "$MACOS_SELECTED" = false ]; then
-            test "$MACOS_SOURCES_OUTCOME" = skipped
-            test "$MACOS_OUTCOME" = skipped
+            # Skipped parallel members can publish an empty outcome.
+            test "${MACOS_SOURCES_OUTCOME:-skipped}" = skipped
+            test "${MACOS_OUTCOME:-skipped}" = skipped
             test "$MACOS_CLEANUP_OUTCOME" = skipped
           else
             test "$MACOS_SOURCES_OUTCOME" = success
