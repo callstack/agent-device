@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { portableXctestrunEdits, requireSafeRelativePath } from './ios-local-runner-xctestrun.mjs';
 import { isReleaseVersion } from './release-version.mjs';
 import { computeRunnerSourceFingerprint } from '../packages/apple-runner/src/runner-source.ts';
 
@@ -14,57 +15,6 @@ function plist(file) {
   return JSON.parse(
     execFileSync('plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8' }),
   );
-}
-
-function requireSafeRelativePath(relativePath) {
-  if (
-    typeof relativePath !== 'string' ||
-    relativePath.split('/').some((part) => !part || part === '.' || part === '..') ||
-    relativePath.includes('\\') ||
-    Array.from(relativePath).some((char) => char.charCodeAt(0) < 32)
-  ) {
-    throw new Error(`Unsafe local runner path: ${relativePath}`);
-  }
-  return relativePath;
-}
-
-const productKeys = new Set([
-  'ProductPaths',
-  'DependentProductPaths',
-  'TestHostPath',
-  'TestBundlePath',
-  'UITargetAppPath',
-]);
-
-function validateXctestrunPaths(value, key) {
-  if (Array.isArray(value)) {
-    for (const item of value) validateXctestrunPaths(item, key);
-  } else if (value && typeof value === 'object') {
-    for (const [name, item] of Object.entries(value)) validateXctestrunPaths(item, name);
-  } else if (typeof value === 'string') {
-    validateXctestrunPathValue(value, key);
-  }
-}
-
-function validateXctestrunPathValue(value, key) {
-  if (productKeys.has(key)) {
-    const reference = /^__(?:TESTROOT|TESTHOST)__\/([^:]+)$/.exec(value);
-    if (!reference) throw new Error(`Non-relocatable xctestrun product reference: ${key}`);
-    requireSafeRelativePath(reference[1]);
-    return;
-  }
-  for (const item of value.split(':')) {
-    // Xcode emits a /private prefix for a TESTROOT on the canonical macOS path.
-    const portable = item.replace(/^\/private(?=__TESTROOT__\/)/, '');
-    if (
-      portable.startsWith('/') &&
-      !(key === 'DYLD_INSERT_LIBRARIES' && portable === '/usr/lib/libRPAC.dylib')
-    ) {
-      throw new Error(`Absolute path in xctestrun: ${key}`);
-    }
-    const reference = /^__[A-Z_]+__\/(.*)$/.exec(portable);
-    if (reference) requireSafeRelativePath(reference[1]);
-  }
 }
 
 function requireArm64Bundle(bundle) {
@@ -136,7 +86,7 @@ function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
   ) {
     throw new Error('Local runner requires a certified iOS simulator build');
   }
-  validateXctestrunPaths(plist(sourceXctestrun));
+  const xctestrunEdits = portableXctestrunEdits(plist(sourceXctestrun));
   const runnerSourceFingerprint = resolveReleaseSourceFingerprint(builtSourceFingerprint);
 
   const appPaths = new Set();
@@ -157,6 +107,14 @@ function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
       stagedXctestrun,
       fs.readFileSync(stagedXctestrun, 'utf8').replaceAll('/private__TESTROOT__/', '__TESTROOT__/'),
     );
+    for (const { keyPath, value } of xctestrunEdits) {
+      execFileSync(
+        'plutil',
+        value === undefined
+          ? ['-remove', keyPath, stagedXctestrun]
+          : ['-replace', keyPath, '-string', value, stagedXctestrun],
+      );
+    }
     for (const app of appPaths) {
       const source = path.join(products, app);
       if (fs.realpathSync(source) !== path.join(realProducts, app)) {
