@@ -394,7 +394,7 @@ export function repeatedFields() {
     count: integerField('Number of press/click repetitions.', { min: 1 }),
     intervalMs: integerField('Delay between repeated press/click actions.', { min: 0 }),
     holdMs: integerField('Hold duration for each action.', { min: 0 }),
-    jitterPx: numberField(
+    jitterPx: integerField(
       'Deterministic per-axis coordinate jitter in pixels (each press offsets x and y by up to this amount).',
       { min: 0 },
     ),

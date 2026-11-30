@@ -8,7 +8,7 @@ import {
   type PinchGesturePayload,
   type TapGesturePayload,
 } from '@agent-device/contracts/gesture-input';
-import { readOptionalInteger, readOptionalNumber } from '@agent-device/contracts/input-validation';
+import { readOptionalInteger } from '@agent-device/contracts/input-validation';
 import {
   SCROLL_DIRECTIONS,
   SWIPE_PAUSE_MAX_MS,
@@ -67,7 +67,7 @@ export function readGesturePayload(input: unknown): GesturePayload {
       kind,
       direction: readEnum(record, 'direction', SCROLL_DIRECTIONS),
       origin: readPoint(record, 'origin'),
-      distance: readOptionalNumber(record, 'distance', { min: 0 }),
+      distance: readOptionalInteger(record, 'distance', { min: 0 }),
     };
   }
   if (kind === 'swipe') {
