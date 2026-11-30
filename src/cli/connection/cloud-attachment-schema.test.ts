@@ -24,3 +24,25 @@ test('a daemon attachment with an unknown leasing value is refused', () => {
   expect(parseCloudAttachment({ ...daemon, leasing: 'everything' })).toBeUndefined();
   expect(parseCloudAttachment({ ...daemon, leasing: '' })).toBeUndefined();
 });
+
+const adc = {
+  kind: 'adc',
+  platform: 'android',
+  target: 'tv',
+  apiUrl: 'https://api.adc.example',
+  adbWebSocketUrl: 'wss://api.adc.example/v2/leases/lease/adb',
+  token: 'scoped-lease-token',
+};
+
+test('an ADC attachment keeps its form factor and scoped access', () => {
+  expect(parseCloudAttachment(adc)).toEqual(adc);
+});
+
+test.each([
+  { platform: 'ios' },
+  { target: 'desktop' },
+  { token: ' ' },
+  { adbWebSocketUrl: 'wss://other.example/v2/leases/lease/adb' },
+])('an ADC attachment with %o is refused', (invalid) => {
+  expect(parseCloudAttachment({ ...adc, ...invalid })).toBeUndefined();
+});

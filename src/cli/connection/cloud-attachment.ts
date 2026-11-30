@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { DaemonTransport } from '@agent-device/daemon-client';
 import type { CliFlags } from '@agent-device/contracts/command';
+import { HOSTED_ATTACHMENT_PROVIDER_VARIABLE } from '@agent-device/contracts/provider-plugin-catalog';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -11,7 +12,12 @@ import type {
 } from '@agent-device/remote/remote-connection-state';
 import type { HostedConnectionLease } from '../commands/connection-lease-policy.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
-import { cloudLimrunDaemonDir, cloudLimrunEnv, requireHostedLimrunPlugin } from './cloud-limrun.ts';
+import {
+  attachedPluginEnv,
+  clearedPluginEnv,
+  hostedPluginDaemonDir,
+  requireHostedPlugin,
+} from './cloud-plugin-attachment.ts';
 import { parseCloudAttachment, type CloudAttachment } from './cloud-attachment-schema.ts';
 import {
   admitCloudCredentialDirectory,
@@ -89,7 +95,7 @@ type CloudAttachmentOptions = {
 
 export async function bindCloudAttachment(options: CloudAttachmentOptions) {
   const { location, session } = options;
-  if (session.transport === 'limrun') await requireHostedLimrunPlugin(options.host.env);
+  await requireSessionPlugin(options);
   return await withCloudConnectionOwner(location, session.generation, () =>
     bindAttachmentFlags(options, false),
   );
@@ -100,8 +106,13 @@ export async function bindCloudAttachment(options: CloudAttachmentOptions) {
  * generation of its readiness check, or the committed one it revalidates.
  */
 export async function bindOwnedCloudAttachment(options: CloudAttachmentOptions) {
-  if (options.session.transport === 'limrun') await requireHostedLimrunPlugin(options.host.env);
+  await requireSessionPlugin(options);
   return bindAttachmentFlags(options, true);
+}
+
+async function requireSessionPlugin({ host, session }: CloudAttachmentOptions): Promise<void> {
+  if (session.transport !== 'agent-device-daemon')
+    await requireHostedPlugin(session.transport, host.env);
 }
 
 export type BoundCloudAttachment = ReturnType<typeof bindAttachmentFlags>;
@@ -134,11 +145,11 @@ function bindAttachmentFlags(
     attachment.kind === 'agent-device-daemon' && attachment.leasing === 'proxy-front';
   // A proxy front committed before connect named its lease keeps the lease the front issued.
   const namesLease =
-    attachment.kind === 'limrun' || (proxyFront && (owner || !!record.hostedLeaseId));
+    attachment.kind !== 'agent-device-daemon' || (proxyFront && (owner || !!record.hostedLeaseId));
   const hostedLease = namesLease
     ? hostedLeaseFor(location, session.generation, record, owner)
     : undefined;
-  if (attachment.kind === 'limrun') {
+  if (attachment.kind !== 'agent-device-daemon') {
     delete env.AGENT_DEVICE_CLOUD_API_KEY;
     delete env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN;
     return {
@@ -146,8 +157,9 @@ function bindAttachmentFlags(
         ...options.host,
         env: {
           ...env,
-          ...cloudLimrunEnv(),
+          ...clearedPluginEnv(attachment.kind),
           LIMRUN_HOSTED_ATTACHMENT_DEADLINE: undefined,
+          [HOSTED_ATTACHMENT_PROVIDER_VARIABLE]: undefined,
           AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({
             ...location,
             generation: session.generation,
@@ -162,7 +174,7 @@ function bindAttachmentFlags(
         daemonServerMode: undefined,
       },
       token: attachment.token,
-      daemonStateDir: cloudLimrunDaemonDir(location, session),
+      daemonStateDir: hostedPluginDaemonDir(location, session),
       hostedLease,
       proxyFront: false,
     };
@@ -255,7 +267,7 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
     typeof stateDir !== 'string' ||
     typeof session !== 'string' ||
     typeof generation !== 'string' ||
-    cloudLimrunDaemonDir({ stateDir, session }, { generation }) !== daemonStateDir
+    hostedPluginDaemonDir({ stateDir, session }, { generation }) !== daemonStateDir
   )
     throw refuse();
   const location = { stateDir, session };
@@ -265,10 +277,10 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
     state: scope,
     binding,
   } = readCurrentCloudConnection(location, generation, 'staged');
-  if (!record.hostedLeaseId || !scope.leaseBackend || binding.transport !== 'limrun')
+  if (!record.hostedLeaseId || !scope.leaseBackend || binding.transport === 'agent-device-daemon')
     throw refuse();
   const attachment = resolveCloudAttachment(location, binding);
-  if (attachment.kind !== 'limrun') throw refuse();
+  if (attachment.kind === 'agent-device-daemon') throw refuse();
   const assertCurrent = () => {
     const current = readCurrentCloudConnection(location, generation, 'staged').record.hostedLeaseId;
     if (!current) throw refuse();
@@ -280,9 +292,11 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
       ...host,
       env: {
         ...host.env,
-        ...cloudLimrunEnv(attachment),
+        ...attachedPluginEnv(attachment),
         AGENT_DEVICE_HOSTED_ATTACHMENT: undefined,
-        LIMRUN_HOSTED_ATTACHMENT_DEADLINE: binding.deadlineAt,
+        [HOSTED_ATTACHMENT_PROVIDER_VARIABLE]: attachment.kind,
+        LIMRUN_HOSTED_ATTACHMENT_DEADLINE:
+          attachment.kind === 'limrun' ? binding.deadlineAt : undefined,
       },
     },
     assertCurrent,

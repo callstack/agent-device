@@ -274,6 +274,11 @@
   },
   "compatibleChanges": [
     {
+      "declaration": "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES",
+      "digest": "sha256:6369b74edd0ca30c80f41daa32016fa0592c8be89f92e623431a8832b83d875e",
+      "rationale": "0.22 adds the session-lease-id entry to the advertised capability list. A released client ignores capability names it does not know. A released daemon omits the entry, so a newer client sees it missing and does not send a lease id. A released client on a leased 0.22 session is refused with a normal admission error, not misread."
+    },
+    {
       "declaration": "packages/contracts/src/replay.ts#ReplaySuiteRecordingArtifact",
       "digest": "sha256:763f721f6f741cd7ed4ff9c5d7f823e52e57f360c1a3b730af5c82294dfe0952",
       "rationale": "The optional suite recording list adds a filename and can omit the client-local archive path when no destination was supplied. Released peers ignore the list and still receive the same test-artifacts archive."
