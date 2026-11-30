@@ -18,7 +18,7 @@ test('ref fill sends a literal double dash after the backend separator', async (
       async (_command, args, options) => {
         assert.deepEqual(managedAgentBrowserCliArgs(args).slice(0, 1), ['batch']);
         assert.equal(managedAgentBrowserCliArgs(args).includes('--'), false);
-        batchInput = JSON.parse(options.stdin ?? 'null');
+        batchInput = JSON.parse(String(options.stdin ?? 'null'));
         return agentBrowserJsonResult([{ command: expectedCommand, success: true }]);
       },
       async () => {
