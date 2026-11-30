@@ -28,8 +28,11 @@ export async function reconnectLimrunAppLogReader(
   options.signal?.throwIfAborted();
   const outcome = await acquireReader(options);
   if (options.signal?.aborted) {
-    if (outcome.status === 'opened') await outcome.reader[Symbol.asyncDispose]();
-    options.signal.throwIfAborted();
+    try {
+      if (outcome.status === 'opened') await outcome.reader[Symbol.asyncDispose]();
+    } finally {
+      options.signal.throwIfAborted();
+    }
   }
   return outcome;
 }

@@ -324,7 +324,9 @@ test('does not connect once the reconnect request is aborted', async () => {
 
 test('releases a reader acquired after reconnect cancellation', async () => {
   const controller = new AbortController();
-  const dispose = vi.fn(async () => {});
+  const dispose = vi.fn(async () => {
+    throw new Error('reader disposal failed');
+  });
   iosClient.disconnect.mockClear();
   await expect(
     reconnectLimrunAppLogReader({

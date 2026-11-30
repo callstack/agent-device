@@ -45,7 +45,7 @@ export type AgentBrowserCleanupOptions = {
   env: Readonly<EnvMap>;
   openWebSessionNames?: readonly string[];
   ownedProcessRecords?: OwnedProcessRecordStore;
-  /** The fleet session whose open runs this cleanup: it has spawned nothing yet, so it never blocks the reap. */
+  /** Only the caller's pending open is excluded when checking this session for browser ownership. */
   startingSession?: string;
 };
 
@@ -85,7 +85,7 @@ export async function cleanupManagedAgentBrowserOrphans(
     }
     const fleetSessions = fleet.sessions(options.startingSession);
     if (fleetSessions.length > 0) {
-      return skippedCleanupResult('open-web-session', { openWebSessionNames: fleetSessions });
+      return skippedCleanupResult('open-web-session', { openWebSessionNames: [...fleetSessions] });
     }
     const reaped = await reapOwnedProcessRecordsAtStartup(store, {
       openWebSessionNames,

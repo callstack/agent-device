@@ -25,7 +25,7 @@ export type AgentBrowserFleet = Readonly<{
   closed(session: string): void;
   /** Every launched browser exited without a close: drop them. Launching ones stay. */
   evictLaunched(): void;
-  /** The sessions whose browser is launching or up, whether or not the daemon published them. */
+  /** Lists launched and opening sessions, discounting one pending open for `startingSession`. */
   sessions(startingSession?: string): readonly string[];
 }>;
 
