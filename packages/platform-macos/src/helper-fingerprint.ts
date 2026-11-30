@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { commandDeveloperDir } from '@agent-device/host-kit/command';
 import {
   hostFileStat,
   readHostBinaryFile,
@@ -41,7 +40,7 @@ export async function resolveMacOsHelperFingerprint(
   packageRoot: string,
   isInstalled: (fingerprint: string) => Promise<boolean>,
 ): Promise<{ fingerprint: string; installed: boolean }> {
-  const inputs = await readFingerprintInputs(packageRoot);
+  const inputs = await readFingerprintInputs(box, packageRoot);
   const known = remembered;
   if (known && known.inputs === inputs && (await isInstalled(known.fingerprint))) {
     return { fingerprint: known.fingerprint, installed: true };
@@ -56,8 +55,12 @@ export async function resolveMacOsHelperFingerprint(
  * sources change only with its version, which replaces the daemon; a checkout's are stamped on every
  * call. Undefined when no compiler identifies the toolchain selection: nothing is remembered then.
  */
-async function readFingerprintInputs(packageRoot: string): Promise<string | undefined> {
-  const compiler = await stampSelectedSwiftCompiler();
+async function readFingerprintInputs(
+  box: MacOsToolbox,
+  packageRoot: string,
+): Promise<string | undefined> {
+  if (!box.tools.developerDir) return undefined;
+  const compiler = await stampSelectedSwiftCompiler(await box.tools.developerDir());
   if (!compiler) return undefined;
   const isCheckout = isSourceCheckoutProjectRoot(path.resolve(packageRoot, '..', '..', '..'));
   const sources = isCheckout
@@ -67,8 +70,10 @@ async function readFingerprintInputs(packageRoot: string): Promise<string | unde
 }
 
 /** The compiler, and its Xcode bundle's version file where there is one. */
-async function stampSelectedSwiftCompiler(): Promise<string[] | undefined> {
-  const developerDir = resolveSelectedDeveloperDir();
+async function stampSelectedSwiftCompiler(
+  override: string | undefined,
+): Promise<string[] | undefined> {
+  const developerDir = resolveSelectedDeveloperDir(override);
   if (!developerDir) return undefined;
   for (const { compiler, bundleVersion } of SWIFT_TOOLCHAIN_LAYOUTS) {
     const compilerStamp = await stampFileIfPresent(path.join(developerDir, compiler));
@@ -80,9 +85,9 @@ async function stampSelectedSwiftCompiler(): Promise<string[] | undefined> {
   return undefined;
 }
 
-function resolveSelectedDeveloperDir(): string | undefined {
+function resolveSelectedDeveloperDir(override: string | undefined): string | undefined {
   try {
-    return realHostPathSync(commandDeveloperDir() ?? XCODE_SELECT_LINK_PATH);
+    return realHostPathSync(override ?? XCODE_SELECT_LINK_PATH);
   } catch {
     return undefined;
   }
