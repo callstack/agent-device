@@ -366,3 +366,21 @@ test('unknown command without flags reports unknown command', async () => {
   assert.equal(result.calls.length, 0);
   assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: bogus-cmd/);
 });
+
+test('help accepts device selection flags and rejects unrelated flags', async () => {
+  for (const args of [['help'], ['help', 'gestures'], ['appstate', '--help']]) {
+    const baseline = await runCliCapture(args);
+    for (const flags of [
+      ['--platform', 'ios', '--udid', 'X'],
+      ['--device', 'phone', '--serial', 'X', '--session', 's', '--target', 'mobile'],
+    ]) {
+      const result = await runCliCapture([...args, ...flags]);
+      assert.equal(result.code, baseline.code);
+      assert.equal(result.stdout, baseline.stdout);
+      assert.equal(result.calls.length, 0);
+    }
+  }
+  const invalid = await runCliCapture(['help', 'gestures', '--timeout', '5']);
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stderr, /not supported for command help/);
+});

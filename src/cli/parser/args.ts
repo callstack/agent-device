@@ -11,6 +11,7 @@ import {
   getFlagDefinition,
   getFlagDefinitions,
 } from '@agent-device/command-registry/flag-registry';
+import { DEVICE_SELECTION_FLAG_KEYS } from '@agent-device/command-registry/flag-groups';
 import type { FlagDefinition, FlagKey } from '@agent-device/command-registry/flag-types';
 import { applyCommandDefaults } from '@agent-device/command-registry/registry';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
@@ -187,7 +188,11 @@ export function finalizeParsedArgs(
   }
 
   const disallowed = parsed.providedFlags.filter(
-    (entry) => !isFlagSupportedForCommand(entry.key, parsed.command),
+    (entry) =>
+      !(
+        (parsed.command === 'help' || parsed.flags.help) &&
+        (DEVICE_SELECTION_FLAG_KEYS.has(entry.key) || entry.key === 'target')
+      ) && !isFlagSupportedForCommand(entry.key, parsed.command),
   );
   if (disallowed.length > 0) {
     const unsupported = disallowed.map((entry) => entry.token);
