@@ -13,6 +13,7 @@ public final class AccessibilityTreeXmlTest {
     assertAppAttributeBoundsEscapedOutput();
     assertTextAttributeAdmitsMaximumFill();
     assertDocumentLimitedTextMarksClip();
+    assertUnmarkedPartialTextIsOmitted();
     assertWindowBudgetUsesDocumentLength();
   }
 
@@ -44,8 +45,11 @@ public final class AccessibilityTreeXmlTest {
 
   private static void assertWindowBudgetUsesDocumentLength() {
     StringBuilder document = new StringBuilder("<hierarchy>");
-    while (AccessibilityTreeXml.remainingDocumentChars(document) > 16) {
-      document.append('x');
+    int fillerChars = AccessibilityTreeXml.MAX_XML_CHARS
+        - document.length() - "</hierarchy>".length() - 16;
+    document.append("x".repeat(fillerChars));
+    if (AccessibilityTreeXml.remainingDocumentChars(document) != 16) {
+      throw new AssertionError("Document setup must leave 16 remaining chars");
     }
     StringBuilder nextWindow = new StringBuilder();
     AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
@@ -63,6 +67,15 @@ public final class AccessibilityTreeXmlTest {
     if (!stats.truncated || !xml.toString().endsWith(" text-clipped=\"true\"")
         || xml.length() > 64 * 1024) {
       throw new AssertionError("Document-limited text must report its clip within the document budget");
+    }
+  }
+
+  private static void assertUnmarkedPartialTextIsOmitted() {
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
+    AccessibilityTreeXml.appendTextAttribute(xml, "abcdef", stats, 10);
+    if (!stats.truncated || xml.length() != 0) {
+      throw new AssertionError("Partial text without room for a clip marker must be omitted");
     }
   }
 

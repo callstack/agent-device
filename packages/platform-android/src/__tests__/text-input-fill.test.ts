@@ -12,6 +12,7 @@ import { withAndroidAdbProvider, type AndroidAdbExecutor } from '../adb-executor
 import {
   androidFillFailureDetails,
   androidFillFailureMessage,
+  buildAndroidFillUnconfirmedVerification,
   readAndroidTextAtPointInHierarchy,
   verifyAndroidFilledTextInHierarchy,
 } from '../fill-verification.ts';
@@ -550,6 +551,14 @@ test('verifyAndroidFilledTextInHierarchy does not verify clipped text prefixes',
   assert.equal(verification.ok, false);
   assert.equal(verification.reason, 'text_clipped');
   assert.equal(verification.actualInput?.textClipped, true);
+  assert.equal(
+    buildAndroidFillUnconfirmedVerification(
+      'filed the expense',
+      verification.targetInput,
+      verification,
+    ),
+    null,
+  );
 });
 
 test('verifyAndroidFilledTextInHierarchy does not treat inputmethod substring as IME ownership', () => {

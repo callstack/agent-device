@@ -55,6 +55,21 @@ test('buildFillFailureDetails keeps non-masked text diagnostics visible', () => 
   assert.equal(details.actualInput?.text, 'search');
 });
 
+test('clipped fill evidence never includes the submitted or partial text', () => {
+  const details = buildFillFailureDetails('private-submission', {
+    ok: false,
+    actual: 'private-sub',
+    reason: 'text_clipped',
+    targetInput: node({ text: 'private-sub', focused: true }),
+    actualInput: node({ text: 'private-sub', focused: true }),
+  });
+  assert.equal(details.failureReason, 'text_clipped');
+  assert.equal(details.expectedLength, 'private-submission'.length);
+  assert.equal(details.targetInput?.text, null);
+  assert.equal(details.actualInput?.text, null);
+  assert.doesNotMatch(JSON.stringify(details), /private-sub/);
+});
+
 test('buildFillFailureDetails infers sensitivity from password nodes', () => {
   const details = buildFillFailureDetails('Secret123', {
     ok: false,

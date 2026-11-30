@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { WAIT_REASONS } from '@agent-device/contracts/wait';
 import { FIND_NO_MATCH_HINT } from '@agent-device/selectors';
@@ -21,25 +24,19 @@ import { createProviderScenarioHarness } from './harness.ts';
 test('Provider-backed integration Android find flow covers refs, wait, ambiguity, and first/last selection', async () => {
   const adbCalls: string[][] = [];
   let includeDuplicateAppsRow = false;
-  let snapshotHelperInstalled = false;
   const ime = createAndroidProviderShellState();
   const adbProvider: AndroidAdbProvider = {
     snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
     imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
     exec: async (args) => {
       adbCalls.push([...args]);
-      if (args[0] === 'install') snapshotHelperInstalled = true;
+      const trustedSnapshotHelper = trustedInstalledSnapshotHelperResult(args);
+      if (trustedSnapshotHelper) return trustedSnapshotHelper;
       updateAndroidProviderImeShellState([...args], ime);
       if (args[0] === 'shell' && args[1] === 'input' && args[2] === 'text') {
         ime.searchText = String(args[3] ?? '').replaceAll('%s', ' ');
       }
-      return androidFindAdbResult(
-        [...args],
-        ime.searchText,
-        includeDuplicateAppsRow,
-        ime,
-        snapshotHelperInstalled,
-      );
+      return androidFindAdbResult([...args], ime.searchText, includeDuplicateAppsRow, ime);
     },
   };
   const daemon = await createProviderScenarioHarness({
@@ -242,20 +239,7 @@ function androidFindAdbResult(
   searchText: string,
   includeDuplicateAppsRow: boolean,
   ime: ReturnType<typeof createAndroidProviderShellState>,
-  snapshotHelperInstalled: boolean,
 ): { stdout: string; stderr: string; exitCode: number } {
-  if (
-    args.join(' ') ===
-    'shell cmd package list packages --show-versioncode com.callstack.agentdevice.snapshothelper'
-  ) {
-    return snapshotHelperInstalled
-      ? {
-          stdout: `package:com.callstack.agentdevice.snapshothelper versionCode:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
-          stderr: '',
-          exitCode: 0,
-        }
-      : { stdout: '', stderr: '', exitCode: 1 };
-  }
   const imeResult = androidImeLifecycleAdbResult(args.join(' '), args, ime);
   if (imeResult) return imeResult;
   const imeAck = androidImeBroadcastAckResult(args);

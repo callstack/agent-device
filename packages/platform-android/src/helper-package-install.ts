@@ -29,6 +29,23 @@ export const ANDROID_HELPER_ADMISSION_REASONS = {
   newerUntrusted: { reason: 'android_helper_newer_untrusted' },
 } as const satisfies ReasonTable<'android helper'>;
 
+export function newerUntrustedAndroidHelperError(
+  packageName: string,
+  installedVersionCode: number,
+  versionCode: number,
+): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'Installed Android helper is newer than the trusted artifact.',
+    {
+      reason: ANDROID_HELPER_ADMISSION_REASONS.newerUntrusted.reason,
+      packageName,
+      installedVersionCode,
+      versionCode,
+    },
+  );
+}
+
 /**
  * The one install seam every Android helper APK crosses, so an install timeout carries the
  * install-specific hint wherever a helper is pushed on. Non-timeout failures pass through
@@ -104,16 +121,7 @@ async function ensureAndroidHelperPackageInstalled(options: {
   }
 
   if (state.installedVersionCode !== undefined && state.installedVersionCode > versionCode) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Installed Android helper is newer than the trusted artifact.',
-      {
-        reason: ANDROID_HELPER_ADMISSION_REASONS.newerUntrusted.reason,
-        packageName,
-        installedVersionCode: state.installedVersionCode,
-        versionCode,
-      },
-    );
+    throw newerUntrustedAndroidHelperError(packageName, state.installedVersionCode, versionCode);
   }
 
   const result = await installAndroidHelperPackage(apkPath, {
