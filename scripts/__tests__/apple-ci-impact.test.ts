@@ -38,13 +38,14 @@ function appleWorkflow() {
         steps: AppleStep[];
         strategy?: { matrix: { platform: string[] }; 'fail-fast': boolean };
         needs?: string;
+        outputs?: Record<string, string>;
         if?: string;
         'runs-on'?: string;
         env?: Record<string, string>;
       }
     >;
   };
-  expect(Object.keys(doc.jobs)).toHaveLength(3);
+  expect(Object.keys(doc.jobs)).toHaveLength(4);
   return doc;
 }
 
@@ -102,11 +103,21 @@ test('the macOS runner build finishes before the source checks and host smoke st
 });
 
 test('the tvOS/visionOS/watchOS runner build job compiles only on runner-owning PRs', () => {
-  const job = appleWorkflow().jobs['build-runner-tvos-visionos-watchos']!;
-  expect(job.if).toBe('${{ !github.event.pull_request.draft }}');
+  const { jobs } = appleWorkflow();
+  const selector = jobs['select-runner-build']!;
+  expect(selector['runs-on']).toBe('ubuntu-latest');
+  expect(selector.if).toBe(
+    "${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}",
+  );
+  expect(selector.outputs?.run).toBe('${{ steps.runner-impact.outputs.run }}');
+  const job = jobs['build-runner-tvos-visionos-watchos']!;
+  expect(job.needs).toBe('select-runner-build');
+  expect(job.if).toBe(
+    "${{ !cancelled() && !github.event.pull_request.draft && needs.select-runner-build.outputs.run != 'false' }}",
+  );
   expect(job['runs-on']).toBe('blacksmith-6vcpu-macos-26');
   const steps = job.steps.flatMap((step) => [step, ...(step.parallel ?? [])]);
-  const select = steps.find((step) => step.id === 'runner-impact')!;
+  const select = selector.steps.find((step) => step.id === 'runner-impact')!;
   expect(select.run).toContain(
     'scripts/device-lane-impact.ts swift-runner-tvos swift-runner-visionos swift-runner-watchos',
   );
@@ -123,7 +134,7 @@ test('the tvOS/visionOS/watchOS runner build job compiles only on runner-owning 
     ['swift-runner-watchos', 'watchos', 'generic/platform=watchOS Simulator'],
   ]);
   for (const build of builds) {
-    expect(build.if).toContain("steps.runner-impact.outputs.run != 'false'");
+    expect(build.if).toBeUndefined();
     expect(build.with?.['derived-path']).toMatch(/^\$\{\{ env\.\w+_DERIVED_PATH \}\}$/);
     expect(build.env?.AGENT_DEVICE_XCUITEST_ARCHS).toBe('arm64');
   }
