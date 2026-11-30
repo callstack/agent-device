@@ -62,6 +62,12 @@ test('parseXmlDocumentSync reads cdata text and skips declarations', () => {
   assert.equal(nodes[0]?.children[0]?.text, '<raw>&text</raw>');
 });
 
+test('an overlapping comment delimiter preserves the following root', () => {
+  const roots = parseXmlDocumentSync('<!---><root/><!-- x -->');
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0]?.name, 'root');
+});
+
 test('declaration delimiters inside comments and processing instructions stay literal', () => {
   for (const markup of ["<!-- it's ignored ]> -->", "<?note it's ignored ]> ?>"]) {
     const xml = `<!DOCTYPE root [${markup} <!ENTITY value "<!--">]><root/>`;

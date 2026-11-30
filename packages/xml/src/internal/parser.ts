@@ -232,15 +232,15 @@ class LimitedXmlParser {
   }
 
   private skipComment(): void {
-    this.skipDelimitedMarkup('<!--', '-->', 'Comment is not closed.');
+    this.skipDelimitedMarkup('-->', 'Comment is not closed.');
   }
 
   private skipProcessingInstruction(): void {
-    this.skipDelimitedMarkup('<?', '?>', 'Processing instruction is not closed.');
+    this.skipDelimitedMarkup('?>', 'Processing instruction is not closed.');
   }
 
-  private skipDelimitedMarkup(opener: string, token: string, errorMessage: string): void {
-    const endIndex = this.xml.indexOf(token, this.index + opener.length);
+  private skipDelimitedMarkup(token: string, errorMessage: string): void {
+    const endIndex = this.xml.indexOf(token, this.index + token.length);
     if (endIndex === -1) throw new Error(errorMessage);
     this.index = endIndex + token.length;
   }
