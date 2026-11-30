@@ -1,5 +1,6 @@
 export {
   createDurableResourceEnvelope,
+  createOpenResourceEnvelope,
   encodeDurableDescriptor,
 } from './durable-resource-envelope.ts';
 export {

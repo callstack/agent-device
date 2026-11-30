@@ -621,7 +621,7 @@ async function startDaemonRuntimeOnHost(
   });
   await reapOwnedProcessRecordsAtStartup(deps.ownedProcessRecords, {
     openWebSessionNames: openWebSessionNames(sessionStore),
-    purposes: ['simctl-screen-recording'],
+    purposes: ['simctl-screen-recording', 'ios-usb-capture-recording'],
     termTimeoutMs: DAEMON_RECORDING_REAP_TERM_TIMEOUT_MS,
   });
   await deps.cleanupManagedWebOrphans({

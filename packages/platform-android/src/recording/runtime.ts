@@ -1,6 +1,6 @@
 import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import path from 'node:path';
-import { deviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import {
@@ -10,7 +10,7 @@ import {
 } from '@agent-device/contracts/screen-recording-runtime';
 import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
 import {
-  createDurableResourceEnvelope,
+  createOpenResourceEnvelope,
   createScreenRecordingLiveHandle,
   encodeDurableDescriptor,
 } from '@agent-device/capture-kit';
@@ -294,13 +294,10 @@ async function startAndroidRecording(params: {
   });
   return Object.freeze({
     pendingHandle: new PendingTransferGuard(handle),
-    envelope: createDurableResourceEnvelope({
-      resourceKind: SCREEN_RECORDING_RESOURCE_KIND,
-      sessionId: input.sessionId,
-      device: deviceIdentity(device),
+    envelope: createOpenResourceEnvelope(SCREEN_RECORDING_RESOURCE_KIND, {
+      device,
       owner,
-      fence: input.fence,
-      lifecycle: 'open',
+      input,
       descriptor: encodeDurableDescriptor(androidScreenRecordingDescriptorCodec, {
         backend: 'adb-screenrecord',
         manifestPath,
