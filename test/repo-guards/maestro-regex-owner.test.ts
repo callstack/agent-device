@@ -65,71 +65,87 @@ function regexBypassViolations(source: string, filePath: string): string[] {
       scope.bindings.set(node.name, false);
       return;
     }
-    if (node.type === 'Property') {
-      bindPattern(node.value as Node, scope);
-      return;
-    }
-    if (node.type === 'RestElement') {
-      bindPattern(node.argument as Node, scope);
-      return;
-    }
-    if (node.type === 'AssignmentPattern') {
-      bindPattern(node.left as Node, scope);
-      return;
-    }
-    if (node.type === 'ObjectPattern' || node.type === 'ArrayPattern') {
-      for (const child of Object.values(node)) {
-        if (Array.isArray(child)) for (const item of child) bindPattern(item, scope);
-      }
-    }
+    for (const child of patternChildren(node)) bindPattern(child, scope);
+  }
+  function patternChildren(node: Node): Node[] {
+    if (node.type === 'Property') return [node.value as Node];
+    if (node.type === 'RestElement') return [node.argument as Node];
+    if (node.type === 'AssignmentPattern') return [node.left as Node];
+    if (node.type !== 'ObjectPattern' && node.type !== 'ArrayPattern') return [];
+    return Object.values(node).flatMap((child) => (Array.isArray(child) ? (child as Node[]) : []));
   }
   function blockScope(node: Node, parent: Scope): Scope {
     const scope: Scope = { parent, bindings: new Map() };
-    for (const statement of node.body ?? []) {
-      if (statement.type === 'VariableDeclaration') {
-        for (const declaration of statement.declarations ?? []) bindPattern(declaration.id, scope);
-      } else if (
-        statement.type === 'FunctionDeclaration' ||
-        statement.type === 'ClassDeclaration'
-      ) {
-        bindPattern(statement.id, scope);
-      }
-    }
-    for (const statement of node.body ?? []) {
-      if (statement.type !== 'VariableDeclaration') continue;
-      for (const declaration of statement.declarations ?? []) {
-        if (declaration.id?.type === 'Identifier' && isRegexReference(declaration.init, scope)) {
-          scope.bindings.set(declaration.id.name!, true);
-        }
-      }
-    }
+    for (const statement of node.body ?? []) declareStatement(statement, scope);
+    for (const statement of node.body ?? []) bindRegexAliases(statement, scope);
     return scope;
+  }
+  function declareStatement(statement: Node, scope: Scope): void {
+    if (statement.type === 'VariableDeclaration') {
+      for (const declaration of statement.declarations ?? []) bindPattern(declaration.id, scope);
+    } else if (statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') {
+      bindPattern(statement.id, scope);
+    }
+  }
+  function bindRegexAliases(statement: Node, scope: Scope): void {
+    if (statement.type !== 'VariableDeclaration') return;
+    for (const declaration of statement.declarations ?? []) {
+      if (declaration.id?.type === 'Identifier' && isRegexReference(declaration.init, scope)) {
+        scope.bindings.set(declaration.id.name!, true);
+      }
+    }
   }
   function isRegexBypass(node: Node, scope: Scope): boolean {
     if (node.type !== 'NewExpression' && node.type !== 'CallExpression') return false;
-    const name = calledName(node.callee);
     if (isRegexReference(node.callee, scope)) return true;
-    if (
-      node.type === 'CallExpression' &&
-      node.callee?.type === 'MemberExpression' &&
-      (name === 'call' || name === 'apply') &&
-      isRegexReference(node.callee.object, scope)
-    )
+    return node.type === 'CallExpression' && isIndirectRegexCall(node, scope);
+  }
+  function isIndirectRegexCall(node: Node, scope: Scope): boolean {
+    const name = calledName(node.callee);
+    if (node.callee?.type !== 'MemberExpression') return false;
+    if ((name === 'call' || name === 'apply') && isRegexReference(node.callee.object, scope)) {
       return true;
-    if (
-      node.type === 'CallExpression' &&
-      name === 'construct' &&
-      node.callee?.object?.name === 'Reflect' &&
-      binding(scope, 'Reflect') === undefined &&
-      isRegexReference(node.arguments?.[0], scope)
-    )
-      return true;
+    }
+    if (name === 'construct' && node.callee.object?.name === 'Reflect') {
+      return binding(scope, 'Reflect') === undefined && isRegexReference(node.arguments?.[0], scope);
+    }
     return (
-      node.type === 'CallExpression' &&
-      node.callee?.type === 'MemberExpression' &&
       (name === 'match' || name === 'matchAll' || name === 'search') &&
       node.arguments?.[0]?.regex === undefined
     );
+  }
+  function scopeForNode(node: Node, scope: Scope): Scope {
+    if (node.type === 'Program' || node.type === 'BlockStatement') {
+      return blockScope(node, scope);
+    }
+    if (
+      node.type === 'FunctionDeclaration' ||
+      node.type === 'FunctionExpression' ||
+      node.type === 'ArrowFunctionExpression'
+    ) {
+      const local: Scope = { parent: scope, bindings: new Map() };
+      bindPattern(node.id, local);
+      for (const parameter of node.params ?? []) bindPattern(parameter, local);
+      return local;
+    }
+    if (node.type === 'CatchClause') {
+      const local: Scope = { parent: scope, bindings: new Map() };
+      bindPattern(node.param as Node, local);
+      return local;
+    }
+    if (
+      node.type === 'ForStatement' ||
+      node.type === 'ForOfStatement' ||
+      node.type === 'ForInStatement'
+    ) {
+      const local: Scope = { parent: scope, bindings: new Map() };
+      const declaration = node.type === 'ForStatement' ? node.init : node.left;
+      if (declaration?.type === 'VariableDeclaration') {
+        for (const item of declaration.declarations ?? []) bindPattern(item.id, local);
+      }
+      return local;
+    }
+    return scope;
   }
   function visit(value: unknown, scope: Scope): void {
     if (!value || typeof value !== 'object') return;
@@ -138,31 +154,7 @@ function regexBypassViolations(source: string, filePath: string): string[] {
       return;
     }
     const node = value as Node;
-    let local = scope;
-    if (node.type === 'Program' || node.type === 'BlockStatement') {
-      local = blockScope(node, scope);
-    } else if (
-      node.type === 'FunctionDeclaration' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'ArrowFunctionExpression'
-    ) {
-      local = { parent: scope, bindings: new Map() };
-      bindPattern(node.id, local);
-      for (const parameter of node.params ?? []) bindPattern(parameter, local);
-    } else if (node.type === 'CatchClause') {
-      local = { parent: scope, bindings: new Map() };
-      bindPattern(node.param as Node, local);
-    } else if (
-      node.type === 'ForStatement' ||
-      node.type === 'ForOfStatement' ||
-      node.type === 'ForInStatement'
-    ) {
-      local = { parent: scope, bindings: new Map() };
-      const declaration = node.type === 'ForStatement' ? node.init : node.left;
-      if (declaration?.type === 'VariableDeclaration') {
-        for (const item of declaration.declarations ?? []) bindPattern(item.id, local);
-      }
-    }
+    const local = scopeForNode(node, scope);
     if (isRegexBypass(node, local)) {
       const line = source.slice(0, node.start).split('\n').length;
       violations.push(`${path.relative(SOURCE_ROOT, filePath)}:${line}`);

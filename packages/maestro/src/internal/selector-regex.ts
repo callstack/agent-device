@@ -110,21 +110,27 @@ function assertDisjointFollowingQuantifiers(
 ): void {
   for (let next = index + 1; next < elements.length; next += 1) {
     const element = elements[next];
-    if (element?.type === 'Assertion') {
-      if ('alternatives' in element) unsafeMaestroRegex();
+    if (!element) break;
+    if (element.type === 'Assertion') {
+      assertSafeAssertion(element);
       continue;
     }
-    if (element?.type === 'Group' || element?.type === 'CapturingGroup') unsafeMaestroRegex();
+    if (element.type === 'Group' || element.type === 'CapturingGroup') unsafeMaestroRegex();
     if (element?.type === 'Quantifier') {
-      if (
-        element.max > element.min &&
-        !quantifiedAtomsAreDisjoint(first.element, element.element)
-      ) {
-        unsafeMaestroRegex();
-      }
+      assertSafeFollowingQuantifier(first, element);
       if (element.min === 0) continue;
     }
     break;
+  }
+}
+
+function assertSafeAssertion(element: AST.Assertion): void {
+  if ('alternatives' in element) unsafeMaestroRegex();
+}
+
+function assertSafeFollowingQuantifier(first: AST.Quantifier, later: AST.Quantifier): void {
+  if (later.max > later.min && !quantifiedAtomsAreDisjoint(first.element, later.element)) {
+    unsafeMaestroRegex();
   }
 }
 
@@ -153,10 +159,7 @@ function unsafeMaestroRegex(): never {
 
 export function literalFromMaestroRegex(pattern: string): string | undefined {
   if (pattern.length > MAX_PATTERN_LENGTH) {
-    for (const character of pattern) {
-      if (REGEX_SYNTAX.has(character)) return undefined;
-    }
-    return pattern;
+    return hasRegexSyntax(pattern) ? undefined : pattern;
   }
   try {
     new RegExp(pattern);
@@ -164,6 +167,17 @@ export function literalFromMaestroRegex(pattern: string): string | undefined {
     return pattern;
   }
 
+  return literalFromEscapedPattern(pattern);
+}
+
+function hasRegexSyntax(pattern: string): boolean {
+  for (const character of pattern) {
+    if (REGEX_SYNTAX.has(character)) return true;
+  }
+  return false;
+}
+
+function literalFromEscapedPattern(pattern: string): string | undefined {
   let literal = '';
   for (let index = 0; index < pattern.length; index += 1) {
     const character = pattern[index]!;
