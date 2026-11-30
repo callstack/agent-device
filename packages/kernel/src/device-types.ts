@@ -18,6 +18,12 @@ export type DeviceInfo = {
   model?: string;
   osVersion?: string;
   booted?: boolean;
+  /**
+   * Android: the kernel's id for the running boot, so a fact kept for one boot is not reused
+   * by the next one on the same serial. Internal; never part of device identity or selection, and
+   * public device projections strip it.
+   */
+  bootId?: string;
   simulatorSetPath?: string;
   // Internal physical-iOS execution backend selected during discovery.
   // Public device projections strip this field.

@@ -1,6 +1,10 @@
 import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
 import { commandCarriesScreenGeometry } from '@agent-device/command-registry/registry';
 import {
+  validateAndNormalizeBatchSteps,
+  type NormalizedBatchStep,
+} from '@agent-device/command-registry/batch';
+import {
   COORDINATE_UNITS,
   errorResponse,
   type DaemonResponse,
@@ -45,6 +49,9 @@ export async function runInCoordinateUnit(
       `coordinateUnit must be one of: ${COORDINATE_UNITS.join(', ')}.`,
       { dispatched: 'no' },
     );
+  }
+  if (scope.req.command === 'batch') {
+    return nativeBatchStepRefusal(scope) ?? (await dispatch(scope));
   }
   if (!commandCarriesScreenGeometry(scope.req.command)) return await dispatch(scope);
   if (unit !== 'dp') {
@@ -145,17 +152,50 @@ function densityUnknownRefusal(): DaemonResponse {
 }
 
 /** The pixel amounts a request may send, by where they sit. */
+type PixelAmountCarrier = Readonly<{ flags?: Record<string, unknown>; input?: unknown }>;
+
 const PIXEL_AMOUNTS = [
-  ['jitterPx', (req: DaemonRequest) => req.flags?.jitterPx],
-  ['pixels', (req: DaemonRequest) => req.flags?.pixels],
-  ['distance', (req: DaemonRequest) => (isRecord(req.input) ? req.input.distance : undefined)],
+  ['jitterPx', (req: PixelAmountCarrier) => req.flags?.jitterPx],
+  ['pixels', (req: PixelAmountCarrier) => req.flags?.pixels],
+  ['distance', (req: PixelAmountCarrier) => (isRecord(req.input) ? req.input.distance : undefined)],
 ] as const;
+
+/**
+ * A batch whose steps stay in the native unit is checked whole before its first step runs, so a
+ * fraction in a later step never follows a step that already changed the device. The steps of a dp
+ * batch on an Android session convert one by one; without a session yet, each step is checked when
+ * it runs. A batch that does not normalize is left to the batch runner to refuse.
+ */
+function nativeBatchStepRefusal(scope: LockedRequestScope): DaemonResponse | undefined {
+  const device = scope.existingSession?.device;
+  const native =
+    scope.req.meta?.coordinateUnit !== 'dp' ||
+    (device !== undefined && device.platform !== 'android');
+  if (!native) return undefined;
+  let steps: NormalizedBatchStep[];
+  try {
+    steps = validateAndNormalizeBatchSteps(scope.req.flags?.batchSteps, Number.POSITIVE_INFINITY);
+  } catch {
+    return undefined;
+  }
+  for (const [index, step] of steps.entries()) {
+    if (!commandCarriesScreenGeometry(step.command)) continue;
+    const refusal = wholePixelAmountRefusal(step);
+    if (refusal && !refusal.ok) {
+      return {
+        ...refusal,
+        error: { ...refusal.error, details: { ...refusal.error.details, step: index + 1 } },
+      };
+    }
+  }
+  return undefined;
+}
 
 /**
  * A pixel amount sent in the native unit must be a whole number, as the native schema always
  * required. Only the dp conversion rounds a fraction, so the refusal names that route.
  */
-function wholePixelAmountRefusal(req: DaemonRequest): DaemonResponse | undefined {
+function wholePixelAmountRefusal(req: PixelAmountCarrier): DaemonResponse | undefined {
   const fractional = PIXEL_AMOUNTS.find(([, read]) => {
     const value = read(req);
     return typeof value === 'number' && !Number.isInteger(value);

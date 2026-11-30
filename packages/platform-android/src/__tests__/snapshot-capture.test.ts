@@ -121,6 +121,31 @@ test('each helper capture replaces the density, and one without a density forget
   assert.equal(await remembered(), undefined);
 });
 
+test('a helper reply whose tree is rejected still records the density it measured', async () => {
+  const rejected = { ...device, id: 'emulator-density-rejected' };
+  const observer = createAndroidObservationAdapter({
+    runAdb: async () => ({ exitCode: 1, stdout: '', stderr: 'unused' }),
+    readSnapshotNodes: async () => [],
+    openApp: async () => {},
+  });
+  await snapshotAndroid(rejected, { helperAdb: helperAdbServing(), helperArtifact });
+
+  await expect(
+    snapshotAndroid(rejected, {
+      helperAdb: helperAdbServing(
+        {},
+        '<?xml version="1.0"?><hierarchy rotation="0"></hierarchy>',
+        { windowCount: 0, nodeCount: 0 },
+        ['INSTRUMENTATION_RESULT: rootPresent=false'],
+        '3',
+      ),
+      helperArtifact,
+      transient: { settleBy: Date.now() },
+    }),
+  ).rejects.toThrow();
+  assert.equal(await observer.readPixelDensity(rejected, { deviceRead: false }), 3);
+});
+
 test('the Android viewport survives the publication adapter into the daemon capture (#3182)', async () => {
   const capture = await snapshotAndroid(device, {
     helperAdb: helperAdbServing({ width: 1080, height: 2400 }),

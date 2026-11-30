@@ -483,6 +483,28 @@ test.each([
   expect([...sent.taps, ...sent.scrolls, ...sent.gestures]).toEqual([]);
 });
 
+test.each([
+  { name: 'a native batch', unit: 'native', device: ANDROID_EMULATOR },
+  { name: 'a dp batch on iOS, where dp is the native unit', unit: 'dp', device: IOS_SIMULATOR },
+])('$name refuses a fractional step before its first step runs', async ({ unit, device }) => {
+  const { handler } = makeHandler(device);
+  const scroll = {
+    command: 'scroll',
+    positionals: ['down'],
+    flags: { noRecord: true, pixels: 12.5 },
+  };
+
+  const response = await handler(
+    request('batch', { flags: { batchSteps: [PRESS_STEP, scroll] } }, unit),
+  );
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS', details: { field: 'pixels', step: 2, dispatched: 'no' } },
+  });
+  expect(sent.taps).toEqual([]);
+});
+
 test('a result converts with the density its capture recorded, not the one the request read', async () => {
   const readPixelDensity = vi.fn(async () => 2.5).mockResolvedValueOnce(2);
   const { handler } = makeHandler(ANDROID_EMULATOR, {

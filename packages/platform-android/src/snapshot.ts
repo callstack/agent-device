@@ -319,14 +319,12 @@ export async function captureAndroidUiHierarchy(
       ),
   );
   if (helper.artifact) {
-    const capture = await captureAndroidUiHierarchyWithHelper(
+    return await captureAndroidUiHierarchyWithHelper(
       device,
       options,
       adbProvider.exec,
       helper.artifact,
     );
-    recordAndroidDisplayDensity(device, capture.metadata.pixelDensity);
-    return capture;
   }
 
   emitDiagnostic({
@@ -350,6 +348,7 @@ async function captureAndroidUiHierarchyWithHelper(
   );
   try {
     return await captureAndroidHelperContentWithinWindow({
+      device,
       options,
       adb,
       adbProvider: resolveAndroidAdbProvider(device, options.helperAdb),
@@ -368,6 +367,7 @@ async function captureAndroidUiHierarchyWithHelper(
  * window has closed by the time the next attempt would start.
  */
 async function captureAndroidHelperContentWithinWindow(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
@@ -577,6 +577,7 @@ type AndroidHelperContentAttempt =
   | { outcome: 'unusable'; decision: AndroidHelperContentRecoveryDecision };
 
 async function captureAndroidHelperContentAttempt(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
@@ -621,6 +622,8 @@ async function captureAndroidHelperContentAttempt(params: {
     };
   }
 
+  // Every parsed reply measured the display, even one whose tree is about to be rejected.
+  recordAndroidDisplayDensity(params.device, helperCapture.metadata.pixelDensity);
   const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
     foregroundAppPackage: options.appBundleId,
   });

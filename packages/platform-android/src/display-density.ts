@@ -11,26 +11,40 @@ import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
  * - {@link forgetAndroidDisplayDensity}: a fold, before and after its dispatch, since it can switch
  *   the display; a boot and a shutdown, since another emulator can come up on the same serial.
  *
- * Keyed by device id in a runtime slot, so two runtimes in one process never share an entry.
+ * Keyed by serial in a runtime slot, so two runtimes in one process never share an entry. An entry
+ * answers only the device it was measured on: the same name (the AVD, for an emulator) and the
+ * same boot. Another emulator or a later boot on that serial forgets it, even one that started
+ * outside agent-device.
  */
+type DisplayDensityEntry = Readonly<{ identity: string; pixelDensity: number }>;
+type DisplayDensityDevice = Pick<DeviceInfo, 'id' | 'name' | 'bootId'>;
+
 const displayDensitySlot = Symbol('androidDisplayDensity');
-const displayDensityByDevice = (): Map<string, number> =>
-  runtimeSlot(displayDensitySlot, () => new Map<string, number>());
+const displayDensityByDevice = (): Map<string, DisplayDensityEntry> =>
+  runtimeSlot(displayDensitySlot, () => new Map<string, DisplayDensityEntry>());
 
 export function recordAndroidDisplayDensity(
-  device: Pick<DeviceInfo, 'id'>,
+  device: DisplayDensityDevice,
   pixelDensity: number | undefined,
 ): void {
-  if (isUsablePixelDensity(pixelDensity)) displayDensityByDevice().set(device.id, pixelDensity);
-  else forgetAndroidDisplayDensity(device);
+  if (!isUsablePixelDensity(pixelDensity)) return forgetAndroidDisplayDensity(device);
+  displayDensityByDevice().set(device.id, { identity: deviceIdentity(device), pixelDensity });
 }
 
 export function forgetAndroidDisplayDensity(device: Pick<DeviceInfo, 'id'>): void {
   displayDensityByDevice().delete(device.id);
 }
 
-export function knownAndroidDisplayDensity(device: Pick<DeviceInfo, 'id'>): number | undefined {
-  return displayDensityByDevice().get(device.id);
+export function knownAndroidDisplayDensity(device: DisplayDensityDevice): number | undefined {
+  const entry = displayDensityByDevice().get(device.id);
+  if (entry === undefined) return undefined;
+  if (entry.identity === deviceIdentity(device)) return entry.pixelDensity;
+  forgetAndroidDisplayDensity(device);
+  return undefined;
+}
+
+function deviceIdentity(device: DisplayDensityDevice): string {
+  return JSON.stringify([device.name, device.bootId ?? null]);
 }
 
 /**

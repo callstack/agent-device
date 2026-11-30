@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { parseAndroidWmDensity } from './display-density.ts';
+import {
+  knownAndroidDisplayDensity,
+  parseAndroidWmDensity,
+  recordAndroidDisplayDensity,
+} from './display-density.ts';
 import { createAndroidObservationAdapter } from './observation.ts';
 import { createAndroidShutdownRuntime } from './shutdown/runtime.ts';
 
@@ -68,4 +72,16 @@ test('a failed wm density read answers nothing', async () => {
   });
 
   await expect(observer.readPixelDensity(device)).resolves.toBeUndefined();
+});
+
+test.each([
+  { name: 'another AVD on the same serial', replacement: { name: 'Pixel Tablet' } },
+  { name: 'a later boot of the same AVD', replacement: { bootId: '1796070000000' } },
+])('a density measured on one boot is forgotten by $name', ({ replacement }) => {
+  const measured = { ...device, id: 'emulator-density-identity', bootId: '1796060000000' };
+  recordAndroidDisplayDensity(measured, 2);
+
+  expect(knownAndroidDisplayDensity(measured)).toBe(2);
+  expect(knownAndroidDisplayDensity({ ...measured, ...replacement })).toBeUndefined();
+  expect(knownAndroidDisplayDensity(measured)).toBeUndefined();
 });
