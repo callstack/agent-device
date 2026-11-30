@@ -407,6 +407,9 @@ Android physical-device prerequisites:
   Enable USB debugging and confirm the device appears in agent-device devices --platform android.
   Android does not need the iOS runner signing setup. For React Native/Expo Metro reachability, read help react-native.
 
+iOS runner transport:
+  CoreDevice-backed devices use USB (usbmux) when connected by cable and the CoreDevice tunnel over Wi-Fi. agent-device selects the tunnel even when Finder's "Show this iPhone when on Wi-Fi" is enabled.
+
 iOS physical-device recording:
   A CoreDevice iPhone or iPad on a USB cable of this Mac records its USB screen-capture source (the source QuickTime Player records) at native resolution near 60 fps, video only, when the recording transports are this host's own. Otherwise it records runner screenshots at a low frame rate. record start and record stop --json name the recorder in recordingBackend.
   When USB capture cannot record, the runner records instead, and recorderFallbackReason names why: ios_usb_capture_camera_access_not_authorized, ios_usb_capture_device_name_shared (another Apple device in the daemon's inventory, cabled or wireless, or another USB capture source on this Mac has the name; give each device a unique name in Settings > General > About > Name), ios_usb_capture_device_not_found, ios_usb_capture_no_frames (screen asleep or locked), or ios_usb_capture_start_busy. This happens only before the first frame. After it the recorder never changes.
