@@ -53,10 +53,11 @@ export async function resolveIosApp(
   const trimmed = app.trim();
   const alias = resolveIosAppAlias(trimmed);
   const cacheScope = iosAppResolutionScope(device);
+  if (!options.installedOnly && trimmed.includes('.')) return trimmed;
+  if (!options.installedOnly && alias !== trimmed) return alias;
+  const lookup = iosAppResolutionCache.lookup(cacheScope, trimmed);
   if (!options.installedOnly) {
-    if (trimmed.includes('.')) return trimmed;
-    if (alias !== trimmed) return alias;
-    const cached = iosAppResolutionCache.get(cacheScope, trimmed);
+    const cached = lookup.get();
     if (cached) return cached;
   }
 
@@ -64,11 +65,7 @@ export async function resolveIosApp(
     device.kind === 'simulator'
       ? await requireSimulatorApps(device)
       : await resolveIosPhysicalDeviceControl(device).listApps(device, 'all');
-  return iosAppResolutionCache.set(
-    cacheScope,
-    trimmed,
-    matchInstalledIosApp(list, app, trimmed, alias),
-  );
+  return lookup.set(matchInstalledIosApp(list, app, trimmed, alias));
 }
 
 /**
