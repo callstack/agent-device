@@ -51,6 +51,8 @@ jobs:
       # Exports AGENT_DEVICE_ANDROID_BUILD_TOOLS, which the helper build requires on CI.
       - name: Setup Android SDK
         uses: ./.github/actions/setup-android-sdk
+        with:
+          ephemeral-helper-signing: 'true'
 
       # dist is fully determined by the base commit, so reuse it across PR runs
       # against the same base. Startup medians are still measured fresh on this

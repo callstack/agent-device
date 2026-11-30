@@ -22,7 +22,8 @@ test('Provider-backed integration Android TV remote flow sends navigation, hardw
       adbCalls.push([...args]);
       if (args.join(' ') === 'shell ime list -a -s') {
         return {
-          stdout: 'com.callstack.agentdevice.imehelper/.TestInputMethodService\n',
+          stdout:
+            'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService\n',
           stderr: '',
           exitCode: 0,
         };

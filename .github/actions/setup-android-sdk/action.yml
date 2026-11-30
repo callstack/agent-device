@@ -13,6 +13,10 @@ inputs:
     description: 'Install the API 36 x86_64 Play Store emulator image'
     required: false
     default: 'false'
+  ephemeral-helper-signing:
+    description: 'Generate a run-scoped helper signing key for non-release CI builds'
+    required: false
+    default: 'false'
 
 outputs:
   build-tools-dir:
@@ -76,3 +80,24 @@ runs:
         echo "AGENT_DEVICE_ANDROID_BUILD_TOOLS=$BUILD_TOOLS_VERSION" >> "$GITHUB_ENV"
         echo "build-tools-dir=$BUILD_TOOLS_DIR" >> "$GITHUB_OUTPUT"
         echo "system-image-dir=$SYSTEM_IMAGE_DIR" >> "$GITHUB_OUTPUT"
+
+    - name: Generate ephemeral Android helper signing key
+      if: inputs.ephemeral-helper-signing == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        KEYSTORE="$RUNNER_TEMP/agent-device-ci-helper-${GITHUB_RUN_ID}-${GITHUB_JOB}.jks"
+        keytool -genkeypair \
+          -keystore "$KEYSTORE" \
+          -storepass agent-device-ci-only \
+          -keypass agent-device-ci-only \
+          -alias agent-device-ci-helper \
+          -keyalg RSA \
+          -keysize 2048 \
+          -validity 1 \
+          -dname 'CN=Agent Device CI Helper, O=Callstack, C=PL'
+        chmod 600 "$KEYSTORE"
+        echo "AGENT_DEVICE_ANDROID_KEYSTORE=$KEYSTORE" >> "$GITHUB_ENV"
+        echo "AGENT_DEVICE_ANDROID_KEY_ALIAS=agent-device-ci-helper" >> "$GITHUB_ENV"
+        echo "AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD=agent-device-ci-only" >> "$GITHUB_ENV"
+        echo "AGENT_DEVICE_ANDROID_KEY_PASSWORD=agent-device-ci-only" >> "$GITHUB_ENV"
