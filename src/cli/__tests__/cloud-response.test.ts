@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { readCloudJsonResponse } from '../cloud-response.ts';
 
-const options = { invalidJsonMessage: 'Invalid JSON', rejectedMessage: 'Cloud request rejected' };
+const options = { origin: 'https://cloud.example', rejectedMessage: 'Cloud request rejected' };
 
 for (const status of [401, 403]) {
   test(`cloud response ${status} remains an authentication error`, async () => {

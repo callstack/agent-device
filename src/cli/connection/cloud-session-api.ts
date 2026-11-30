@@ -23,7 +23,9 @@ import {
   cloudUrlContainsCredential,
   fetchCloudApi,
   isCloudTextArray,
+  isUnexpectedCloudApiAnswer,
   readCloudJsonResponse,
+  requireCloudApiAnswer,
 } from '../cloud-response.ts';
 const CLOUD_SESSION_API_REASONS = {
   // The app URL is not a valid HTTPS archive reference.
@@ -85,10 +87,7 @@ const CREATE_REQUEST_TIMEOUT_MS = 125_000;
 const CREATE_RETRY_INTERVAL_MS = 2_000;
 const PROGRESS_REQUEST_TIMEOUT_MS = 1_500;
 const RETRY_CREATION = Symbol('retry cloud session creation');
-const CREATE_RESPONSE_MESSAGES = {
-  invalidJsonMessage: 'Cloud session API returned invalid JSON.',
-  rejectedMessage: 'Cloud session API could not create a session.',
-};
+const CREATE_REJECTED_MESSAGE = 'Cloud session API could not create a session.';
 
 export function readCloudSessionRequest(
   flags: CliFlags,
@@ -164,7 +163,7 @@ export type CloudSessionRequest = ReturnType<typeof readCloudSessionRequest>;
 type CloudCreateAttempt = {
   key: string;
   observeId: (id: string) => void;
-  observeInitialRejection?: () => void;
+  observeInitialRejection?: (rejection: unknown) => void;
 };
 
 export async function createCloudSession(
@@ -214,7 +213,7 @@ export async function lookupCloudSession(
   }
   const body = asCloudRecord(
     await readCloudJsonResponse(response, {
-      invalidJsonMessage: 'Cloud session API returned invalid JSON.',
+      origin: access.cloudBaseUrl,
       rejectedMessage: 'Cloud session API could not look up the session.',
     }),
   );
@@ -320,7 +319,7 @@ async function postCloudSession(
       url,
       {
         method: 'POST',
-        redirect: 'error',
+        redirect: 'manual',
         headers,
         body,
         signal: AbortSignal.any([budget.signal, requestCap.signal]),
@@ -409,6 +408,7 @@ function isInitialCreateRejection(error: unknown): boolean {
   if (!(error instanceof AppError)) return false;
   const status = error.details?.status;
   return (
+    isUnexpectedCloudApiAnswer(error) ||
     status === 404 ||
     status === 405 ||
     (status !== 409 && status !== 429 && isDefinitiveCloudCreateRejection(error))
@@ -426,16 +426,17 @@ async function requestCreateResponse(
   init: RequestInit,
   needs: string[] | undefined,
   credentials: readonly string[],
-  observeInitialRejection: (() => void) | undefined,
+  observeInitialRejection: CloudCreateAttempt['observeInitialRejection'],
 ): Promise<CreateAnswer> {
   try {
-    return await readCreateResponse(await fetch(url, init), needs, url);
+    const response = requireCloudApiAnswer(await fetch(url, init), url.origin);
+    return await readCreateResponse(response, needs, url);
   } catch (error) {
     if (!(error instanceof AppError)) return RETRY_CREATION;
     if (containsCloudCredential([error.message, error.details], credentials)) {
       throw invalidSession();
     }
-    if (observeInitialRejection && isInitialCreateRejection(error)) observeInitialRejection();
+    if (observeInitialRejection && isInitialCreateRejection(error)) observeInitialRejection(error);
     throw error;
   }
 }
@@ -473,7 +474,12 @@ async function readCreateResponse(
   }
   if (isCreateRejectionStatus(status))
     return readCreateRefusal(response, status, needs, url.origin);
-  const body = asCloudRecord(await readCloudJsonResponse(response, CREATE_RESPONSE_MESSAGES));
+  const body = asCloudRecord(
+    await readCloudJsonResponse(response, {
+      origin: url.origin,
+      rejectedMessage: CREATE_REJECTED_MESSAGE,
+    }),
+  );
   if (!body || !isSessionId(body.id)) throw invalidSession();
   return { kind: 'created', id: body.id, body };
 }
@@ -546,7 +552,7 @@ function parseCreateRejection(
 }
 
 function genericCreateRejection(status: number, reason?: 'invalid_request'): AppError {
-  return new AppError('COMMAND_FAILED', CREATE_RESPONSE_MESSAGES.rejectedMessage, {
+  return new AppError('COMMAND_FAILED', CREATE_REJECTED_MESSAGE, {
     status,
     ...(reason ? { reason } : {}),
   });
@@ -744,7 +750,6 @@ export async function postCloudReadinessReceipt(
       new URL(`${SESSIONS_PATH}/${id}/readiness`, access.cloudBaseUrl),
       {
         method: 'POST',
-        redirect: 'error',
         headers: {
           authorization: `Bearer ${access.accessToken}`,
           'content-type': 'application/json',
@@ -780,10 +785,7 @@ export async function deleteCloudSession(access: CloudAccess, id: string): Promi
   const rejectedMessage = 'Cloud session API could not end the session.';
   try {
     if (response.status === 409 && (await cloudSessionIsTerminal(url, access, id))) return;
-    await readCloudJsonResponse(response, {
-      invalidJsonMessage: 'Cloud session API returned invalid JSON.',
-      rejectedMessage,
-    });
+    await readCloudJsonResponse(response, { origin: url.origin, rejectedMessage });
   } catch (error) {
     if (error instanceof AppError) {
       error.details = { ...error.details, status: response.status };

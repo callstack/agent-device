@@ -45,6 +45,7 @@ import {
   resolveHostedCloudAccess,
   type HostedCloudAccess,
 } from './cloud-access.ts';
+import { isUnexpectedCloudApiAnswer } from '../cloud-response.ts';
 import { removeGeneratedRemoteConfigIfUnused } from './generated-config.ts';
 import { stopMetroCleanup } from '../commands/connection-metro-runtime.ts';
 
@@ -183,6 +184,7 @@ async function endBrokerSession(
   access: HostedCloudAccess,
   record: CloudConnectionRecord,
 ): Promise<void> {
+  if (record.brokerReleased) return;
   const id = record.id ?? (await lookupCloudSession(access, record.generation))?.id;
   if (id) await deleteCloudSession(access, id);
 }
@@ -225,6 +227,12 @@ function cloudAttempt(location: ConnectionLocation, record: CloudConnectionRecor
       if (record.id === id) return;
       if (record.id) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.idChanged.reason);
       record.id = id;
+      writeCloudConnection(location, record);
+    },
+    // An origin that is not the cloud API started nothing, and it cannot answer a lookup either.
+    observeInitialRejection: (rejection: unknown) => {
+      if (!isUnexpectedCloudApiAnswer(rejection)) return;
+      record.brokerReleased = true;
       writeCloudConnection(location, record);
     },
   };

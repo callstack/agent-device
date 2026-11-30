@@ -1,9 +1,20 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+
+const CLOUD_RESPONSE_REASONS = {
+  // The cloud API origin answered with a redirect, a web page, or a successful response that is not
+  // JSON, so it did not answer as the cloud API. The CLI does not retry the request. Set
+  // AGENT_DEVICE_CLOUD_BASE_URL to the cloud API origin.
+  unexpectedAnswer: {
+    reason: 'cloud_api_unexpected_answer',
+    commands: ['auth', 'connect', 'disconnect'],
+  },
+} as const satisfies ReasonTable<'cloud sessions'>;
 
 export async function readCloudJsonResponse<T>(
   response: Response,
   options: {
-    invalidJsonMessage: string;
+    // The origin that answered. A successful response that is not JSON is reported against it.
+    origin: string;
     rejectedMessage: string;
     // Reads a caller's own markers out of a response that is not JSON and answers with its own
     // failure. A rejected HTTP status means nothing until this has run, so a marker the caller
@@ -20,7 +31,7 @@ export async function readCloudJsonResponse<T>(
     } catch {
       // Only a body that cannot be read can hold a marker, so a body that is not JSON is read as one
       // that carries none, and the status below still refuses the request.
-      if (response.ok) throw new AppError('COMMAND_FAILED', options.invalidJsonMessage, { status });
+      if (response.ok) throw unexpectedCloudApiAnswer(options.origin, status);
     }
   }
   if (!response.ok) {
@@ -54,8 +65,9 @@ export function isCloudTextArray(value: unknown): value is string[] {
 }
 
 export async function fetchCloudApi(url: URL, init: RequestInit): Promise<Response> {
+  let response: Response;
   try {
-    return await fetch(url, { ...init, redirect: 'error' });
+    response = await fetch(url, { ...init, redirect: 'manual' });
   } catch (error) {
     throw new AppError(
       'COMMAND_FAILED',
@@ -64,6 +76,43 @@ export async function fetchCloudApi(url: URL, init: RequestInit): Promise<Respon
       error,
     );
   }
+  return requireCloudApiAnswer(response, url.origin);
+}
+
+/**
+ * Refuses a redirect or a web page, which the cloud API never answers with. The caller sends the
+ * request with `redirect: 'manual'`, so no credential follows a redirect. A 5xx page passes: a
+ * gateway answers with one while the API is unavailable, and the caller treats it as such.
+ */
+export function requireCloudApiAnswer(response: Response, origin: string): Response {
+  const { status } = response;
+  const redirected = status >= 300 && status < 400;
+  const page = status < 500 && /^\s*text\/html\b/i.test(response.headers.get('content-type') ?? '');
+  if (!redirected && !page) return response;
+  void response.body?.cancel().catch(() => undefined);
+  throw unexpectedCloudApiAnswer(origin, status);
+}
+
+export function isUnexpectedCloudApiAnswer(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === CLOUD_RESPONSE_REASONS.unexpectedAnswer.reason
+  );
+}
+
+function unexpectedCloudApiAnswer(origin: string, status: number): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    `${origin} did not answer as the cloud API (HTTP ${status}).`,
+    {
+      reason: CLOUD_RESPONSE_REASONS.unexpectedAnswer.reason,
+      origin,
+      status,
+      hint:
+        'Set AGENT_DEVICE_CLOUD_BASE_URL to the cloud API origin, then run agent-device auth login. ' +
+        'With an API key, set AGENT_DEVICE_CLOUD_API_KEY_ORIGIN to the same origin.',
+    },
+  );
 }
 
 export function containsCloudCredential(value: unknown, credentials: readonly string[]): boolean {
