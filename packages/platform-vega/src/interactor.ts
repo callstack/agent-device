@@ -4,7 +4,6 @@ import { createUnsupportedInteractor } from '@agent-device/contracts/unsupported
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { stampSnapshotIdentity } from '@agent-device/contracts/snapshot-producers';
-import type { ThirdPartySnapshotProducer } from '@agent-device/contracts/snapshot-producers';
 import { closeVegaApp, openVegaApp, openVegaDevice } from './app-lifecycle.ts';
 import { snapshotVega } from './snapshot.ts';
 import { closeVegaKeyboard, fillVegaPoint, tapVegaPoint, typeVegaText } from './text-input.ts';
@@ -41,7 +40,7 @@ const UNSUPPORTED_VEGA_OPEN_VARIANTS = [
   },
 ] as const;
 
-const VEGA_SNAPSHOT_PRODUCER = 'vega-automation-toolkit' as ThirdPartySnapshotProducer;
+const VEGA_SNAPSHOT_PRODUCER = 'vega-automation-toolkit';
 
 export function createVegaInteractor(device: DeviceInfo, runnerContext: RunnerContext): Interactor {
   const { signal } = runnerContext;

@@ -556,6 +556,18 @@ These reasons can come from more than one command.
 | --- | --- |
 | `vega-adapter-host-unbound` | A Vega CLI call reached the scope default without a host-bound provider. |
 
+### Vega snapshot
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-app-without-window` | The app stayed an entry with no window, so the capture would show its screen as empty. |
+
+### Vega text entry
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-text-needs-vda-shell` | No `vda` shell reaches the device, and `vega device run-cmd` would put the text in a host process argument. |
+
 ### Vega vda route
 
 | Reason | Meaning |

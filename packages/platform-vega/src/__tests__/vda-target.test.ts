@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { beforeEach, test, vi } from 'vitest';
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { ExecResult } from '@agent-device/host-kit/command';
 
