@@ -287,10 +287,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - name: Setup Node.js
-        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
-        with:
-          node-version: '24.13'
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-node-pnpm
       - name: Fetch the PR base for the runner selector
         run: git fetch origin "$BASE_SHA" --depth=1 || echo "Base fetch failed; the runner selector will fail open."
       - name: Select tvOS/visionOS/watchOS runner builds
