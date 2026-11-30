@@ -5,23 +5,30 @@ import { normalizeText } from './shared.ts';
 const MAESTRO_SELECTOR_REGEX_REASONS = {
   // The selector pattern uses constructs that the bounded matcher cannot safely execute.
   unsafe: { reason: 'maestro_selector_regex_unsafe' },
+  // A multiline value might match across partial lines, so absence cannot be confirmed safely.
+  indeterminate: { reason: 'maestro_selector_regex_indeterminate' },
 } as const satisfies ReasonTable<'maestro selector regex'>;
 
 const REGEX_SYNTAX = new Set(String.raw`^$\.*+?()[]{}|`);
 const MAX_PATTERN_LENGTH = 256;
+const MAX_COUNTED_REPETITION = 10_000;
 const MAX_CACHED_PATTERNS = 128;
 const MAX_PATTERN_PATHS = 32;
 const parser = new RegExpParser();
 type RegexElement = AST.Alternative['elements'][number];
 type LiteralMatcher = { literal: string; lineRegex?: RegExp };
-type Matcher = LiteralMatcher | { regex: RegExp };
+type Matcher = LiteralMatcher | { regex: RegExp; canSpanLines: boolean };
 const matcherCache = new Map<string, Matcher>();
 
 export function matchesMaestroRegex(value: string, pattern: string): boolean {
   const matcher = matcherForPattern(pattern);
   if ('literal' in matcher) return matchesLiteral(value, matcher);
   if (normalizeText(value) === normalizeText(pattern)) return true;
-  return matcher.regex.test(value);
+  if (matcher.regex.test(value)) return true;
+  if (!hasLineTerminator(value)) return false;
+  if (matchesAnyLine(value, matcher.regex)) return true;
+  if (matcher.canSpanLines) indeterminateMaestroRegex();
+  return false;
 }
 
 function matchesLiteral(value: string, matcher: LiteralMatcher): boolean {
@@ -39,18 +46,51 @@ function matchesLiteral(value: string, matcher: LiteralMatcher): boolean {
 function matchesLongLiteralLine(value: string, literal: string): boolean {
   const text = value.toLowerCase();
   const query = literal.toLowerCase();
-  for (let index = text.indexOf(query); index >= 0; index = text.indexOf(query, index + 1)) {
-    const before = index === 0 || isLineTerminator(text[index - 1]);
-    const after = index + query.length;
-    if (before && (after === text.length || isLineTerminator(text[after]))) return true;
+  const fallbacks = literalPrefixFallbacks(query);
+  let matched = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    while (matched > 0 && text[index] !== query[matched]) matched = fallbacks[matched - 1]!;
+    if (text[index] === query[matched]) matched += 1;
+    if (matched !== query.length) continue;
+    const start = index + 1 - matched;
+    const before = start === 0 || isLineTerminator(text[start - 1]);
+    const after = index + 1 === text.length || isLineTerminator(text[index + 1]);
+    if (before && after) return true;
+    matched = fallbacks[matched - 1]!;
   }
   return false;
+}
+
+function literalPrefixFallbacks(query: string): Uint32Array {
+  const fallbacks = new Uint32Array(query.length);
+  let matched = 0;
+  for (let index = 1; index < query.length; index += 1) {
+    while (matched > 0 && query[index] !== query[matched]) matched = fallbacks[matched - 1]!;
+    if (query[index] === query[matched]) matched += 1;
+    fallbacks[index] = matched;
+  }
+  return fallbacks;
 }
 
 function isLineTerminator(character: string | undefined): boolean {
   return (
     character === '\n' || character === '\r' || character === '\u2028' || character === '\u2029'
   );
+}
+
+function hasLineTerminator(value: string): boolean {
+  return /[\n\r\u2028\u2029]/.test(value);
+}
+
+function matchesAnyLine(value: string, regex: RegExp): boolean {
+  let start = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!isLineTerminator(value[index])) continue;
+    if (regex.test(value.slice(start, index))) return true;
+    if (value[index] === '\r' && value[index + 1] === '\n') index += 1;
+    start = index + 1;
+  }
+  return regex.test(value.slice(start));
 }
 
 function matcherForPattern(pattern: string): Matcher {
@@ -62,9 +102,9 @@ function matcherForPattern(pattern: string): Matcher {
     matcher = { literal };
   } else {
     if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
-    assertBoundedMaestroPattern(pattern);
+    const canSpanLines = assertBoundedMaestroPattern(pattern);
     try {
-      matcher = { regex: new RegExp(`^(?:${pattern})$`, 'ims') };
+      matcher = { regex: new RegExp(`^(?:${pattern})$`, 'is'), canSpanLines };
     } catch {
       unsafeMaestroRegex();
     }
@@ -76,7 +116,7 @@ function matcherForPattern(pattern: string): Matcher {
   return matcher;
 }
 
-function assertBoundedMaestroPattern(pattern: string): void {
+function assertBoundedMaestroPattern(pattern: string): boolean {
   let parsed: AST.Pattern;
   try {
     parsed = parser.parsePattern(pattern);
@@ -99,6 +139,12 @@ function assertBoundedMaestroPattern(pattern: string): void {
       countAlternatives(node.alternatives.length);
     },
     onQuantifierEnter(node) {
+      if (
+        node.min > MAX_COUNTED_REPETITION ||
+        (Number.isFinite(node.max) && node.max > MAX_COUNTED_REPETITION)
+      ) {
+        unsafeMaestroRegex();
+      }
       if (node.element.type !== 'Group' && node.element.type !== 'CapturingGroup') return;
       if (node.element.alternatives.length > 1) unsafeMaestroRegex();
       visitRegExpAST(node.element, { onQuantifierEnter: unsafeMaestroRegex });
@@ -107,6 +153,19 @@ function assertBoundedMaestroPattern(pattern: string): void {
   for (const alternative of parsed.alternatives) {
     for (const path of expandedPaths(alternative.elements)) assertDisjointQuantifiers(path);
   }
+  return parsed.alternatives.some((alternative) => alternative.elements.some(elementCanSpanLines));
+}
+
+function elementCanSpanLines(element: RegexElement): boolean {
+  if (element.type === 'Assertion') return false;
+  if (element.type === 'Quantifier') return elementCanSpanLines(element.element);
+  if (element.type === 'Group' || element.type === 'CapturingGroup') {
+    return element.alternatives.some((alternative) =>
+      alternative.elements.some(elementCanSpanLines),
+    );
+  }
+  const atom = new RegExp(`^(?:${element.raw})$`, 'is');
+  return ['\n', '\r', '\u2028', '\u2029'].some((character) => atom.test(character));
 }
 
 function expandedPaths(elements: AST.Alternative['elements']): RegexElement[][] {
@@ -203,6 +262,17 @@ function unsafeMaestroRegex(): never {
     reason: MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason,
     retriable: false,
   });
+}
+
+function indeterminateMaestroRegex(): never {
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'Maestro selector cannot safely decide a multiline match.',
+    {
+      reason: MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason,
+      retriable: false,
+    },
+  );
 }
 
 export function literalFromMaestroRegex(pattern: string): string | undefined {

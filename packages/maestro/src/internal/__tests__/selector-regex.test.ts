@@ -31,6 +31,8 @@ test.each([
   '.*a.*a.*a.*b',
   '(a*)(a*)b',
   '(?:aa)+a+b',
+  'a{10001}',
+  'a{10001,}',
   'a+(?:|a)a+b',
   'a+(?=a)a+b',
   'a+(?:a*)b',
@@ -85,6 +87,23 @@ test('long device labels retain literal and bounded regex matches', () => {
   );
   expect(matchesMaestroRegex(`Details: ${'x'.repeat(8300)} End`, 'Details: x+ End')).toBe(true);
   expect(matchesMaestroRegex('item', 'item')).toBe(true);
+});
+
+test('multiline regex matches whole values and individual lines without retrying every suffix', () => {
+  expect(matchesMaestroRegex('start\nmiddle\nend', 'start.*end')).toBe(true);
+  expect(matchesMaestroRegex('before\nReady\nafter', 'Ready')).toBe(true);
+  expect(matchesMaestroRegex('before\nReady\nafter', '.*Ready.*')).toBe(true);
+  expect(matchesMaestroRegex('a\n'.repeat(192_000), 'a+Z')).toBe(false);
+  expect(() => matchesMaestroRegex('a\n'.repeat(192_000), '.*Z')).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+  expect(() => matchesMaestroRegex('prefix\nstart\nmiddle\nend\nsuffix', 'start.*end')).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
 });
 
 test('escaped brackets and braces match literal node text', () => {

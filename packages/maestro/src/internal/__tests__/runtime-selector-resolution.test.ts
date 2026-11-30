@@ -55,6 +55,20 @@ test('rejects cyclic selector graphs explicitly', () => {
   expect(() => resolver.resolve(selector)).toThrow(/cannot contain cycles/);
 });
 
+test('refuses uncertain multiline regex candidates before ordered target selection', () => {
+  const snapshot = makeSnapshot([
+    { index: 0, label: 'prefix\nstart\nmiddle\nend\nsuffix' },
+    { index: 1, label: 'start\nend' },
+  ]);
+  const resolver = createMaestroSnapshotResolver(snapshot);
+
+  expect(() => resolver.resolve({ text: 'start.*end', index: 0 })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+});
+
 test('resolves containment through array-offset parent links with non-contiguous indexes', () => {
   const snapshot = makeSnapshot([
     { index: 10, identifier: 'container' },
