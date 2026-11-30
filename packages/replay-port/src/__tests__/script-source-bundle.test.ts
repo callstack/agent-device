@@ -21,6 +21,7 @@ test('client refuses the first file beyond the remote request ceiling', () => {
       details: expect.objectContaining({
         limitCount: REPLAY_SCRIPT_SOURCE_MAX_FILES,
         totalCount: REPLAY_SCRIPT_SOURCE_MAX_FILES + 1,
+        hint: expect.stringContaining('Split the suite'),
       }),
     }),
   );

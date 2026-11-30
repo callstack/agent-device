@@ -54,6 +54,7 @@ async function prepareBatchDaemonCommandRequest(
   input: CommandInput,
   stepNumber: number,
   host: HostEnvironment,
+  context: { remoteSourceLimits?: boolean } | undefined,
 ): Promise<DaemonCommandRequest> {
   const writer = (daemonWriters as Readonly<Record<string, AnyDaemonWriter>>)[command];
   if (!writer) {
@@ -69,6 +70,7 @@ async function prepareBatchDaemonCommandRequest(
       metadata,
       metadata.readInput(input) as CommandInput,
       host,
+      context,
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -102,7 +104,7 @@ async function prepareRequestWithMetadataFlags(
   metadata: ReturnType<typeof findCommandMetadata>,
   input: CommandInput,
   host: HostEnvironment,
-  context?: { remoteSourceLimits?: boolean },
+  context: { remoteSourceLimits?: boolean } | undefined,
 ): Promise<DaemonCommandRequest> {
   const request = await writer(input, host, context);
   return {

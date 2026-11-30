@@ -249,10 +249,23 @@ export const testCliReader: CliReader = (positionals, flags) => ({
   testIme: flags.testIme,
 });
 
-export const replayDaemonWriter: AsyncDaemonWriter = async (input, host) => {
+export const replayDaemonWriter: AsyncDaemonWriter = async (input, host, context) => {
   const inputPath = requiredDaemonString(input.path, 'replay requires path');
   const replayBackend = readReplayBackend(input);
   const replayShellEnv = collectReplayClientShellEnv(host.env);
+  const replayScriptSource = await loadReplayScriptSourceBundle({
+    inputPath,
+    cwd: readReplayClientCwd(input, host.cwd),
+    replayBackend,
+    env: readReplayScriptSourceEnv(
+      input,
+      replayShellEnv,
+      resolveReplayFormat(inputPath, replayBackend),
+    ),
+  });
+  if (context?.remoteSourceLimits) {
+    assertReplaySourceFileCount(Object.keys(replayScriptSource.files).length);
+  }
   return request(REPLAY_COMMAND_NAME, [inputPath], {
     ...input,
     replayUpdate: input.update,
@@ -262,16 +275,7 @@ export const replayDaemonWriter: AsyncDaemonWriter = async (input, host) => {
     // #1802: the caller owns the flow files, so it reads them here — the same
     // client-collects-local-input move `replayShellEnv` already makes — and
     // the daemon executes only what arrives in this bundle.
-    replayScriptSource: await loadReplayScriptSourceBundle({
-      inputPath,
-      cwd: readReplayClientCwd(input, host.cwd),
-      replayBackend,
-      env: readReplayScriptSourceEnv(
-        input,
-        replayShellEnv,
-        resolveReplayFormat(inputPath, replayBackend),
-      ),
-    }),
+    replayScriptSource,
     replayFrom: input.resumeFrom,
     replayPlanDigest: input.resumePlanDigest,
     replayKeepSession: input.keepSession,

@@ -131,7 +131,7 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
 
 - Replay reads `.ad` scripts.
 - The CLI reads script paths on your machine and sends the script, with the Maestro `runFlow` includes it can resolve and read, to the daemon. An include it cannot read is left out, and the run fails if it reaches that include. The same `replay` or `test` command works against a local or a remote daemon without copying files. A script that doesn't exist on your machine fails at once, naming the path you typed.
-- A public-network remote daemon accepts at most 2 MiB of script text per request. A `test` request can carry at most 256 source bundles and 2,048 files across those bundles. Split the suite or run smaller shards if it exceeds a count limit. These count limits do not apply to a local daemon.
+- Each replay source bundle is limited to 2 MiB of script text, whether the daemon is local or remote. A non-local remote daemon also accepts at most 2 MiB of source text per request. A `test` request can carry at most 256 source bundles and 2,048 files across those bundles. Split the inputs into separate invocations whose discovered sources fit the count limits. These count limits do not apply to a local daemon.
 - A script that does not end in `close` leaves its session open. For a script that does end in
   `close`, pass `--keep-session` to skip only that final action and keep working in the same
   session:

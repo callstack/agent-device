@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { REPLAY_ONLY_TEST_FLAG_REJECTIONS } from '@agent-device/replay-port/session-replay-test-policy';
@@ -165,18 +165,48 @@ describe('replay command interface', () => {
       fs.writeFileSync(path.join(root, `${index}.ad`), '');
     }
     const host = { env: {}, cwd: root };
-    await expect(
-      testDaemonWriter({ paths: ['.'] }, host, { remoteSourceLimits: true }),
-    ).rejects.toMatchObject({
-      code: 'INVALID_ARGS',
-      details: {
-        limitCount: 256,
-        totalCount: 257,
-        hint: expect.stringContaining('Split the suite'),
-      },
-    });
+    const read = vi.spyOn(fs, 'readFileSync');
+    try {
+      await expect(
+        testDaemonWriter({ paths: ['.'] }, host, { remoteSourceLimits: true }),
+      ).rejects.toMatchObject({
+        code: 'INVALID_ARGS',
+        details: {
+          limitCount: 256,
+          totalCount: 257,
+          hint: expect.stringContaining('Split the suite'),
+        },
+      });
+      expect(
+        read.mock.calls.filter(([file]) => typeof file === 'string' && file.startsWith(root)),
+      ).toEqual([]);
+    } finally {
+      read.mockRestore();
+    }
     const local = await testDaemonWriter({ paths: ['.'] }, host);
     expect(local.options.replayScriptSources).toHaveLength(257);
+  });
+
+  test('remote replay refuses a Maestro include closure over the file limit before request', async () => {
+    const root = mkdtempForTestSync('agent-device-replay-file-count-');
+    const includes: string[] = [];
+    for (let index = 0; index < 2_048; index += 1) {
+      const name = `${index}.yaml`;
+      fs.writeFileSync(path.join(root, name), '---\n- back\n');
+      includes.push(`- runFlow: ${name}`);
+    }
+    fs.writeFileSync(path.join(root, 'flow.yaml'), `appId: demo\n---\n${includes.join('\n')}\n`);
+
+    await expect(
+      replayDaemonWriter(
+        { path: './flow.yaml', backend: 'maestro' },
+        { env: {}, cwd: root },
+        { remoteSourceLimits: true },
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { limitCount: 2_048, totalCount: 2_049 },
+    });
   });
 
   test('validates -e keys with the grammar of the resolved replay format', async () => {
