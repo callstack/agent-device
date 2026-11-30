@@ -261,7 +261,8 @@ function activationRestoreTarget(
   if (record.kind === 'absent') return { previousIme: currentIme, priorPersistedIme: undefined };
   return {
     previousIme:
-      record.rebindDisplaced || isAndroidImeHelperServiceComponent(currentIme)
+      (record.rebindDisplaced && !isAndroidImeHelperServiceComponent(record.previousIme)) ||
+      isAndroidImeHelperServiceComponent(currentIme)
         ? record.previousIme
         : currentIme,
     priorPersistedIme: record.previousIme,

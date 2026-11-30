@@ -6,6 +6,7 @@ import type { AndroidAdbExecutor } from './adb-transport.ts';
 import { bindAndroidAdbHostStub, type AndroidAdbHostStub } from './adb-host.fixtures.ts';
 import { withAndroidAdbProvider } from './adb-provider-scope.ts';
 import { activateAndroidTestIme } from './ime-activation.ts';
+import { restoreAndroidTestIme } from './ime-restore.ts';
 import { fakeImeDeviceAdb, type FakeImeDeviceState } from './ime-device.fixtures.ts';
 import {
   getAndroidTestImeOwnership,
@@ -240,6 +241,34 @@ test('a confirmed activation clears a rebind record left without a restore recor
   expect(result).toMatchObject({ activated: true, previousIme: 'com.samsung/.Keyboard' });
   expect(state.settings.has(REBIND_DISPLACED)).toBe(false);
   expect(getAndroidTestImeOwnership(DEVICE)?.rebindUnconfirmed).toBe(false);
+});
+
+test('a displaced helper restore record uses the current user keyboard before switching', async () => {
+  const host = activationHost();
+  const currentIme = 'com.android.inputmethod.latin/.LatinIME';
+  const state: FakeImeDeviceState = {
+    settings: new Map([
+      ['default_input_method', currentIme],
+      ['agent_device_ime_helper_previous_ime', LEGACY_HELPER_SERVICE],
+      [REBIND_DISPLACED, '1'],
+    ]),
+  };
+
+  const activation = await activateWith(state);
+
+  expect(activation).toMatchObject({ activated: true, previousIme: currentIme });
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe(currentIme);
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+  expect(state.settings.has(REBIND_DISPLACED)).toBe(false);
+
+  const restoration = await withDeviceAdb(fakeImeDeviceAdb(state), async () =>
+    await restoreAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+  );
+
+  expect(restoration).toMatchObject({ restored: true, previousIme: currentIme, reason: 'ok' });
+  expect(state.settings.get('default_input_method')).toBe(currentIme);
+  expect(state.settings.has('agent_device_ime_helper_previous_ime')).toBe(false);
+  expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
 });
 
 test('activation claims ownership before settling an earlier rebind record', async () => {
