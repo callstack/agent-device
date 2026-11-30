@@ -39,7 +39,7 @@ export type CloudSessionBinding = {
   id: string;
   baseUrl: string;
   vendor: string;
-  transport: 'agent-device-daemon' | 'limrun';
+  transport: 'agent-device-daemon' | 'limrun' | 'adc';
   viewerAvailable?: boolean;
   deadlineAt: string;
   generation: string;
@@ -964,7 +964,9 @@ function isOptionalCloudSessionBinding(value: unknown): boolean {
     hasStringFields(record, ['id', 'baseUrl', 'deadlineAt', 'generation']) &&
     typeof record.vendor === 'string' &&
     (record.viewerAvailable === undefined || typeof record.viewerAvailable === 'boolean') &&
-    (record.transport === 'agent-device-daemon' || record.transport === 'limrun')
+    (record.transport === 'agent-device-daemon' ||
+      record.transport === 'limrun' ||
+      record.transport === 'adc')
   );
 }
 
