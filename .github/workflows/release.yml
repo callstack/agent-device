@@ -243,7 +243,6 @@ jobs:
     uses: ./.github/workflows/release-ios-runner.yml
     with:
       release_tag: v${{ needs.plan.outputs.version }}
-
   android-snapshot-helper:
     name: Android helper assets
     needs: [plan, github-release]
@@ -252,6 +251,11 @@ jobs:
     uses: ./.github/workflows/release-android-snapshot-helper.yml
     with:
       release_tag: v${{ needs.plan.outputs.version }}
+    secrets:
+      android_helper_keystore_base64: ${{ secrets.ANDROID_HELPER_KEYSTORE_BASE64 }}
+      android_helper_key_alias: ${{ secrets.ANDROID_HELPER_KEY_ALIAS }}
+      android_helper_keystore_password: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
+      android_helper_key_password: ${{ secrets.ANDROID_HELPER_KEY_PASSWORD }}
 
   publish-github-release:
     name: Publish GitHub release

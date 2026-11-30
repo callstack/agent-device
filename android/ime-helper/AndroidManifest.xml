@@ -1,6 +1,6 @@
 <manifest
     xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.callstack.agentdevice.imehelper">
+    package="com.callstack.agentdevice.imehelper.v2">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="36" />
 
     <application
@@ -9,7 +9,7 @@
         android:theme="@android:style/Theme.NoDisplay">
 
         <service
-            android:name=".TestInputMethodService"
+            android:name="com.callstack.agentdevice.imehelper.TestInputMethodService"
             android:label="Agent Device Test IME"
             android:permission="android.permission.BIND_INPUT_METHOD"
             android:exported="true"

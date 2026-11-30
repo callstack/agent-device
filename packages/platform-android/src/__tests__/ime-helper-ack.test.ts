@@ -10,7 +10,7 @@ import {
 } from '../ime-helper.ts';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
 
-const PACKAGE = 'com.callstack.agentdevice.imehelper';
+const PACKAGE = 'com.callstack.agentdevice.imehelper.v2';
 const CLEAR_ACTION = 'com.callstack.agentdevice.imehelper.ACTION_CLEAR_TEXT';
 const INPUT_ACTION = 'com.callstack.agentdevice.imehelper.ACTION_INPUT_TEXT_B64';
 

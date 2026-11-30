@@ -16,7 +16,8 @@ import { resourceAdmissionWorld, assertRpcOk } from './composite-resource-admiss
 import { isDaemonIdle } from '../sessions/server/daemon-idle-reap.ts';
 
 const originalIme = 'com.google.android.inputmethod.latin/.LatinIME';
-const helperIme = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
+const helperIme =
+  'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
 
 function gate() {
   let release!: () => void;
@@ -283,7 +284,7 @@ function androidHelperWorld(failRestoreOnce = false) {
         version: '1.0.0',
         assetName: 'helper.apk',
         sha256: '0'.repeat(64),
-        packageName: 'com.callstack.agentdevice.imehelper',
+        packageName: 'com.callstack.agentdevice.imehelper.v2',
         versionCode: 1,
         serviceComponent: helperIme,
         broadcastProtocol: 'android-ime-helper-v2' as const,

@@ -40,6 +40,8 @@ xcuserdata/
 *.xcresult
 *.ipa
 *.apk
+*.jks
+*.keystore
 *.dSYM
 *.dSYM.zip
 *.app

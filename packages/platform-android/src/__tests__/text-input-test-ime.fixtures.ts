@@ -3,7 +3,7 @@
 // leaves behind. Both files that exercise the channel read the same fake, so an ack and the field it
 // wrote mean the same thing in all of them.
 
-export const PACKAGE = 'com.callstack.agentdevice.imehelper';
+export const PACKAGE = 'com.callstack.agentdevice.imehelper.v2';
 
 export const CLEAR_ACTION = 'com.callstack.agentdevice.imehelper.ACTION_CLEAR_TEXT';
 export const INPUT_ACTION = 'com.callstack.agentdevice.imehelper.ACTION_INPUT_TEXT_B64';
@@ -23,7 +23,8 @@ export function androidImeHelperFixtureArtifact() {
       sha256: 'a'.repeat(64),
       packageName: PACKAGE,
       versionCode: 1,
-      serviceComponent: 'com.callstack.agentdevice.imehelper/.TestInputMethodService',
+      serviceComponent:
+        'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService',
       broadcastProtocol: 'android-ime-helper-v2' as const,
     },
   };

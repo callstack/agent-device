@@ -183,8 +183,9 @@ test('a session capture keeps a short connect wait and the full session share of
     commandTimeoutMs: 30_000,
     maxDepth: 128,
     maxNodes: 5_000,
-    packageName: 'com.callstack.agentdevice.snapshothelper',
-    runner: 'com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation',
+    packageName: 'com.callstack.agentdevice.snapshothelper.v2',
+    runner:
+      'com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation',
   });
   assert.equal(resolved.timeoutMs, 2_000);
   assert.equal(resolved.commandTimeoutMs, 15_000);

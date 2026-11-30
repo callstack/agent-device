@@ -30,7 +30,7 @@ the [snapshot helper's Build section](../snapshot-helper/README.md#build) for th
 ## Run
 
 ```sh
-PACKAGE="com.callstack.agentdevice.imehelper"
+PACKAGE="com.callstack.agentdevice.imehelper.v2"
 SERVICE="$PACKAGE/.TestInputMethodService"
 VERSION="$(node -p 'require("./package.json").version')"
 

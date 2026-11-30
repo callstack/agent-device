@@ -79,7 +79,7 @@ export function bindAndroidImeTestHost(): (stateDir: string) => string[] {
       read: async (stateDir, serial) => flushRecords.get(`${stateDir}\u0000${serial}`),
     },
     ensureHelperInstalled: async () => ({
-      packageName: 'com.callstack.agentdevice.imehelper',
+      packageName: 'com.callstack.agentdevice.imehelper.v2',
       versionCode: 1,
       installed: false,
       reason: 'current',

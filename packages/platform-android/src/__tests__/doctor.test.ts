@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 
-const HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
+const HELPER_SERVICE =
+  'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
 const NORMAL_IME = 'com.google.android.inputmethod.latin/.LatinIME';
 
 // probeAndroidTestIme reads the helper's service component from the bundled artifact; inject a
@@ -20,7 +21,7 @@ vi.mock('../ime-helper.ts', async (importOriginal) => {
         version: '0.0.0',
         assetName: 'helper.apk',
         sha256: 'a'.repeat(64),
-        packageName: 'com.callstack.agentdevice.imehelper',
+        packageName: 'com.callstack.agentdevice.imehelper.v2',
         versionCode: 1,
         serviceComponent: HELPER_SERVICE,
         broadcastProtocol: 'android-ime-helper-v2' as const,

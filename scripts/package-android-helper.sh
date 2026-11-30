@@ -47,8 +47,8 @@ if [ "$HAS_RELEASE_TAG" = 1 ]; then
 fi
 
 case "$HELPER" in
-  snapshot) PACKAGE_NAME="com.callstack.agentdevice.snapshothelper" ;;
-  ime) PACKAGE_NAME="com.callstack.agentdevice.imehelper" ;;
+  snapshot) PACKAGE_NAME="com.callstack.agentdevice.snapshothelper.v2" ;;
+  ime) PACKAGE_NAME="com.callstack.agentdevice.imehelper.v2" ;;
 esac
 
 MIN_SDK=23
@@ -91,13 +91,13 @@ case "$HELPER" in
 
     node - "$VERSION" "$RELEASE_TAG" "$APK_BASENAME" "$APK_URL" "$SHA256" "$CHECKSUM_BASENAME" "$PACKAGE_NAME" "$VERSION_CODE" "$MIN_SDK" "$TARGET_SDK" > "$MANIFEST_PATH" <<'NODE'
 const [version, releaseTag, assetName, apkUrl, sha256, checksumName, packageName, versionCode, minSdk, targetSdk] = process.argv.slice(2);
-console.log(JSON.stringify({ name: 'android-snapshot-helper', version, releaseTag, assetName, apkUrl: apkUrl || null, sha256, checksumName, packageName, versionCode: Number(versionCode), instrumentationRunner: `${packageName}/.SnapshotInstrumentation`, minSdk: Number(minSdk), targetSdk: Number(targetSdk), outputFormat: 'uiautomator-xml', statusProtocol: 'android-snapshot-helper-v1' }, null, 2));
+console.log(JSON.stringify({ name: 'android-snapshot-helper', version, releaseTag, assetName, apkUrl: apkUrl || null, sha256, checksumName, packageName, versionCode: Number(versionCode), instrumentationRunner: `${packageName}/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation`, minSdk: Number(minSdk), targetSdk: Number(targetSdk), outputFormat: 'uiautomator-xml', statusProtocol: 'android-snapshot-helper-v1' }, null, 2));
 NODE
     ;;
   ime)
     node - "$VERSION" "$APK_BASENAME" "$SHA256" "$PACKAGE_NAME" "$VERSION_CODE" > "$MANIFEST_PATH" <<'NODE'
 const [version, assetName, sha256, packageName, versionCode] = process.argv.slice(2);
-console.log(JSON.stringify({ name: 'android-ime-helper', version, assetName, sha256, packageName, versionCode: Number(versionCode), serviceComponent: `${packageName}/.TestInputMethodService`, broadcastProtocol: 'android-ime-helper-v2' }, null, 2));
+console.log(JSON.stringify({ name: 'android-ime-helper', version, assetName, sha256, packageName, versionCode: Number(versionCode), serviceComponent: `${packageName}/com.callstack.agentdevice.imehelper.TestInputMethodService`, broadcastProtocol: 'android-ime-helper-v2' }, null, 2));
 NODE
     ;;
 esac

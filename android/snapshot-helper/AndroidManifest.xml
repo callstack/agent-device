@@ -1,6 +1,6 @@
 <manifest
     xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.callstack.agentdevice.snapshothelper">
+    package="com.callstack.agentdevice.snapshothelper.v2">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -10,8 +10,8 @@
         android:theme="@android:style/Theme.NoDisplay" />
 
     <instrumentation
-        android:name=".SnapshotInstrumentation"
-        android:targetPackage="com.callstack.agentdevice.snapshothelper"
+        android:name="com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation"
+        android:targetPackage="com.callstack.agentdevice.snapshothelper.v2"
         android:label="Agent Device Snapshot Helper"
         android:functionalTest="true" />
 </manifest>

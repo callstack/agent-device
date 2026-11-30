@@ -8,8 +8,30 @@ unavailable, it falls back to the active-window root.
 
 The helper is intentionally provider-neutral. Local `adb`, cloud ADB tunnels, and remote device
 providers can all install and run the same APK as long as they can execute ADB-style operations.
-Released helper APKs use the committed `debug.keystore`; do not rotate it casually, because Android
-requires a stable signing certificate for `adb install -r` upgrades.
+The snapshot and IME helpers use rotated package identities. The release workflow reads the signing
+keystore and credentials from GitHub Actions secrets. The repository does not contain a private key.
+Android treats the rotated packages as new applications, so a compromised legacy package cannot
+satisfy the current helper manifest or receive package-scoped host commands.
+
+## Signing rotation
+
+Configure `ANDROID_HELPER_KEYSTORE_BASE64`, `ANDROID_HELPER_KEY_ALIAS`,
+`ANDROID_HELPER_KEYSTORE_PASSWORD`, and `ANDROID_HELPER_KEY_PASSWORD` as GitHub Actions secrets
+before you enable the rotated release workflow. Generate and protect the release key outside this
+repository. Do not use the removed legacy key.
+
+The first rotated release installs beside the legacy packages. The host addresses only
+`com.callstack.agentdevice.snapshothelper.v2` and `com.callstack.agentdevice.imehelper.v2`.
+After you verify both rotated helpers on a device, remove the legacy packages:
+
+```sh
+adb uninstall com.callstack.agentdevice.snapshothelper
+adb uninstall com.callstack.agentdevice.imehelper
+```
+
+If the legacy IME is active, select another input method before you remove it. Do not configure a
+legacy helper as the restore target for a rotated helper session. Package removal is an explicit
+deployment step because it changes device state and can affect an active input method.
 
 ## Accessibility services
 
@@ -27,7 +49,12 @@ See [issue #4179](https://github.com/callstack/agent-device/issues/4179).
 
 ```sh
 VERSION="$(node -p 'require("./package.json").version')"
-AGENT_DEVICE_ANDROID_HELPER=snapshot sh ./scripts/build-android-helper.sh "$VERSION" .tmp/android-snapshot-helper
+AGENT_DEVICE_ANDROID_HELPER=snapshot \
+AGENT_DEVICE_ANDROID_KEYSTORE=/secure/path/android-helper.jks \
+AGENT_DEVICE_ANDROID_KEY_ALIAS=android-helper \
+AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD=... \
+AGENT_DEVICE_ANDROID_KEY_PASSWORD=... \
+sh ./scripts/build-android-helper.sh "$VERSION" .tmp/android-snapshot-helper
 ```
 
 The build uses Android SDK command-line tools directly. It expects `ANDROID_HOME` or
@@ -50,7 +77,7 @@ adb shell am instrument -w \
   -e timeoutMs 8000 \
   -e maxDepth 128 \
   -e maxNodes 5000 \
-  com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation
+  com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation
 ```
 
 `maxDepth` also caps recursive traversal depth inside the helper.
@@ -80,11 +107,11 @@ Snapshot mode uses the idle wait configured above.
 ```sh
 # Read the interactive-window viewport without capturing a snapshot.
 adb shell am instrument -w -e mode viewport \
-  com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation
+  com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation
 
 # Inject a planned touch gesture, described by a base64 JSON payload.
 adb shell am instrument -w -e mode gesture -e payloadBase64 "$PAYLOAD" \
-  com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation
+  com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation
 ```
 
 The `gesture` payload is a base64-encoded JSON object using protocol `android-touch-plan-v1`:

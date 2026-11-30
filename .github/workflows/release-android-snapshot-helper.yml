@@ -8,6 +8,15 @@ on:
         description: GitHub Release tag to upload assets to, for example v0.13.3.
         required: true
         type: string
+    secrets:
+      android_helper_keystore_base64:
+        required: true
+      android_helper_key_alias:
+        required: true
+      android_helper_keystore_password:
+        required: true
+      android_helper_key_password:
+        required: true
   workflow_dispatch:
     inputs:
       release_tag:
@@ -76,13 +85,21 @@ jobs:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           AGENT_DEVICE_ANDROID_HELPER: snapshot
+          AGENT_DEVICE_ANDROID_KEYSTORE: ${{ runner.temp }}/android-helper-release.jks
+          AGENT_DEVICE_ANDROID_KEY_ALIAS: ${{ secrets.android_helper_key_alias || secrets.ANDROID_HELPER_KEY_ALIAS }}
+          AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.android_helper_keystore_password || secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
+          AGENT_DEVICE_ANDROID_KEY_PASSWORD: ${{ secrets.android_helper_key_password || secrets.ANDROID_HELPER_KEY_PASSWORD }}
+          ANDROID_HELPER_KEYSTORE_BASE64: ${{ secrets.android_helper_keystore_base64 || secrets.ANDROID_HELPER_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
+          printf '%s' "$ANDROID_HELPER_KEYSTORE_BASE64" | base64 --decode > "$AGENT_DEVICE_ANDROID_KEYSTORE"
+          chmod 600 "$AGENT_DEVICE_ANDROID_KEYSTORE"
           mkdir -p "${RELEASE_ASSET_DIR}"
           sh ./scripts/package-android-helper.sh \
             "$RELEASE_VERSION" \
             "$RELEASE_TAG" \
             "${RELEASE_ASSET_DIR}"
+          rm -f "$AGENT_DEVICE_ANDROID_KEYSTORE"
         shell: bash
 
       - name: Upload helper assets to GitHub Release

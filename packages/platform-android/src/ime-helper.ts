@@ -22,8 +22,9 @@ import { requireAndroidAdbHost } from './adb-host.ts';
 
 const HELPER_LABEL = 'Android IME helper';
 const ANDROID_IME_HELPER_NAME = 'android-ime-helper';
-const ANDROID_IME_HELPER_PACKAGE = 'com.callstack.agentdevice.imehelper';
-const ANDROID_IME_HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
+const ANDROID_IME_HELPER_PACKAGE = 'com.callstack.agentdevice.imehelper.v2';
+const ANDROID_IME_HELPER_SERVICE =
+  'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
 const ANDROID_IME_HELPER_PROTOCOL = 'android-ime-helper-v2';
 
 // Stable service-component id, matched literally by the manifest parser. Exported so the restore

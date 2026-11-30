@@ -73,7 +73,7 @@ async function helperNotCurrentError(): Promise<unknown> {
           version: '0.13.3',
           apkUrl: null,
           sha256,
-          packageName: 'com.callstack.agentdevice.snapshothelper',
+          packageName: 'com.callstack.agentdevice.snapshothelper.v2',
           versionCode: 13003,
           instrumentationRunner:
             'com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation',

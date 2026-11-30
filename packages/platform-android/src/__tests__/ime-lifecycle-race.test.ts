@@ -14,7 +14,8 @@ import {
   runStartupRecoveryFence,
 } from '@agent-device/contracts/startup-recovery-fence';
 
-const HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
+const HELPER_SERVICE =
+  'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
 const LATIN_IME = 'com.google.android.inputmethod.latin/.LatinIME';
 const PREVIOUS_IME_KEY = 'agent_device_ime_helper_previous_ime';
 const REBIND_DISPLACED_KEY = 'agent_device_ime_helper_rebind_displaced';
@@ -51,7 +52,7 @@ vi.mock('../ime-helper.ts', async (importOriginal) => {
       version: '0.0.0',
       assetName: 'ime-helper.apk',
       sha256: 'fixture',
-      packageName: 'com.callstack.agentdevice.imehelper',
+      packageName: 'com.callstack.agentdevice.imehelper.v2',
       versionCode: 1,
       serviceComponent: HELPER_SERVICE,
       broadcastProtocol: 'android-ime-helper-v2' as const,

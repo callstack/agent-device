@@ -14,7 +14,7 @@ import {
 import type { AndroidAdbExecutor, AndroidAdbProvider } from '../adb-executor.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
-const PACKAGE = 'com.callstack.agentdevice.imehelper';
+const PACKAGE = 'com.callstack.agentdevice.imehelper.v2';
 const LATIN_IME = 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME';
 
 const manifest = {
@@ -24,7 +24,8 @@ const manifest = {
   sha256: 'a'.repeat(64),
   packageName: PACKAGE,
   versionCode: 19002,
-  serviceComponent: 'com.callstack.agentdevice.imehelper/.TestInputMethodService',
+  serviceComponent:
+    'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService',
   broadcastProtocol: 'android-ime-helper-v2' as const,
 };
 

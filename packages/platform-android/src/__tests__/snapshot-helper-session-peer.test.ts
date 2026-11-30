@@ -115,8 +115,9 @@ test('after a refused peer, touch commands run one-shot until the start backoff 
       deviceKey: DEVICE_KEY,
       action: 'viewport',
       helper: {
-        packageName: 'com.callstack.agentdevice.snapshothelper',
-        runner: 'com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation',
+        packageName: 'com.callstack.agentdevice.snapshothelper.v2',
+        runner:
+          'com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation',
       },
       timeoutMs: 2_000,
     });

@@ -142,7 +142,8 @@ printf signed > "$output"`,
   }
   const snapshot = path.join(f.root, 'android', 'snapshot-helper');
   fs.mkdirSync(snapshot, { recursive: true });
-  fs.writeFileSync(path.join(snapshot, 'debug.keystore'), '');
+  const keystore = path.join(f.root, 'android-helper.jks');
+  fs.writeFileSync(keystore, '');
   for (const sourceSet of ['main', 'test']) {
     fs.mkdirSync(path.join(f.root, 'android', `${helper}-helper`, 'src', sourceSet, 'java'), {
       recursive: true,
@@ -155,6 +156,10 @@ printf signed > "$output"`,
       ANDROID_HOME: sdk,
       AGENT_DEVICE_ANDROID_BUILD_TOOLS: '36.0.0',
       AGENT_DEVICE_ANDROID_HELPER: helper,
+      AGENT_DEVICE_ANDROID_KEYSTORE: keystore,
+      AGENT_DEVICE_ANDROID_KEY_ALIAS: 'android-helper',
+      AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: 'fixture-store-password',
+      AGENT_DEVICE_ANDROID_KEY_PASSWORD: 'fixture-key-password',
       FIXTURE_AAPT_ARGS: path.join(f.root, 'aapt-args'),
     },
   };
@@ -320,7 +325,7 @@ for (const [version, tag] of [
           } else {
             assert.equal(
               manifest.serviceComponent,
-              'com.callstack.agentdevice.imehelper/.TestInputMethodService',
+              'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService',
             );
           }
         }

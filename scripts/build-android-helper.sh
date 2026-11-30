@@ -20,7 +20,8 @@ BUILD_TOOLS_VERSION="${3:-${AGENT_DEVICE_ANDROID_BUILD_TOOLS:-}}"
 PROJECT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 MIN_SDK=23
 TARGET_SDK=36
-KEYSTORE="$PROJECT_DIR/android/snapshot-helper/debug.keystore"
+KEYSTORE="${AGENT_DEVICE_ANDROID_KEYSTORE:-}"
+KEY_ALIAS="${AGENT_DEVICE_ANDROID_KEY_ALIAS:-}"
 
 # Per-helper config: HELPER_DIR/PACKAGE_NAME/APK name always differ; RUN_TEST_CLASS is
 # only set for the snapshot helper (it has a unit test to compile+run); RESOURCE_DIR is
@@ -28,13 +29,13 @@ KEYSTORE="$PROJECT_DIR/android/snapshot-helper/debug.keystore"
 case "$HELPER" in
   snapshot)
     HELPER_DIR="$PROJECT_DIR/android/snapshot-helper"
-    PACKAGE_NAME="com.callstack.agentdevice.snapshothelper"
+    PACKAGE_NAME="com.callstack.agentdevice.snapshothelper.v2"
     RUN_TEST_CLASS="com.callstack.agentdevice.snapshothelper.SnapshotHelperTestSuite"
     RESOURCE_DIR=""
     ;;
   ime)
     HELPER_DIR="$PROJECT_DIR/android/ime-helper"
-    PACKAGE_NAME="com.callstack.agentdevice.imehelper"
+    PACKAGE_NAME="com.callstack.agentdevice.imehelper.v2"
     RUN_TEST_CLASS=""
     RESOURCE_DIR="$PROJECT_DIR/android/ime-helper/res"
     ;;
@@ -173,15 +174,20 @@ zip -q -j "$UNSIGNED_APK" "$DEX_DIR/classes.dex"
 
 "$BUILD_TOOLS_DIR/zipalign" -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
 
-if [ ! -f "$KEYSTORE" ]; then
-  echo "Missing Android helper signing keystore: $KEYSTORE" >&2
+if [ -z "$KEYSTORE" ] || [ ! -f "$KEYSTORE" ]; then
+  echo "AGENT_DEVICE_ANDROID_KEYSTORE must name an existing Android helper signing keystore" >&2
+  exit 1
+fi
+if [ -z "$KEY_ALIAS" ] || [ -z "${AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${AGENT_DEVICE_ANDROID_KEY_PASSWORD:-}" ]; then
+  echo "Android helper signing requires AGENT_DEVICE_ANDROID_KEY_ALIAS, AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD, and AGENT_DEVICE_ANDROID_KEY_PASSWORD" >&2
   exit 1
 fi
 
 "$BUILD_TOOLS_DIR/apksigner" sign \
   --ks "$KEYSTORE" \
-  --ks-pass pass:android \
-  --key-pass pass:android \
+  --ks-key-alias "$KEY_ALIAS" \
+  --ks-pass env:AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD \
+  --key-pass env:AGENT_DEVICE_ANDROID_KEY_PASSWORD \
   --out "$APK_PATH" \
   "$ALIGNED_APK"
 

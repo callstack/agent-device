@@ -35,7 +35,8 @@ const DEVICE: DeviceInfo = {
   kind: 'emulator',
   booted: true,
 };
-const HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
+const HELPER_SERVICE =
+  'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
 const STATE_DIR = '/state';
 
 function stuckDeviceState(): FakeImeDeviceState {
