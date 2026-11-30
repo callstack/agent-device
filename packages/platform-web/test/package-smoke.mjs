@@ -77,6 +77,100 @@ function debugRecordsOf(stderr) {
 
 const DEBUG_RECORD_PREFIX = '[agent-device][diag] ';
 
+function assertManagedBackendTrace(records, command, expected) {
+  const nodeBasenames = new Set(['node', 'node.exe']);
+  const backend = records.filter((record) => nodeBasenames.has(record.data?.command));
+  const spawns = backend.filter((record) => record.data.event === 'spawn');
+  const exits = backend.filter((record) => record.data.event === 'exit');
+  assert.ok(
+    spawns.length > 0,
+    `the ${command} request traced no managed-backend spawn (${expected}) out of ${records.length} exec records`,
+  );
+  assert.deepEqual(
+    exits.map((record) => record.data.execId).sort(),
+    spawns.map((record) => record.data.execId).sort(),
+    `the ${command} request must trace one exit for each managed-backend spawn`,
+  );
+  assert.ok(
+    exits.every((record) => record.data.exitCode === 0 && record.data.signal === null),
+    `the ${command} request traced a backend call that did not exit cleanly: ${JSON.stringify(exits)}`,
+  );
+}
+
+const execRecord = (event, execId, command, exitCode = undefined, signal = null) => ({
+  phase: 'exec_command',
+  data: { event, execId, command, exitCode, signal },
+});
+
+test('backend trace accounts for every interleaved Node backend call on either host', () => {
+  assertManagedBackendTrace(
+    [
+      execRecord('spawn', 'first', 'node'),
+      execRecord('spawn', 'second', 'node.exe'),
+      execRecord('exit', 'second', 'node.exe', 0),
+      execRecord('exit', 'first', 'node', 0),
+    ],
+    'press',
+    'mouse down',
+  );
+});
+
+test('backend trace accepts successful backend calls alongside a timed-out process observation', () => {
+  assertManagedBackendTrace(
+    [
+      execRecord('spawn', 'backend', 'node'),
+      execRecord('exit', 'backend', 'node', 0),
+      execRecord('spawn', 'observation', 'osascript'),
+      execRecord('exit', 'observation', 'osascript', null, 'SIGKILL'),
+    ],
+    'press',
+    'mouse down',
+  );
+});
+
+for (const [name, records] of [
+  ['no backend spawn', [execRecord('spawn', 'probe', 'ps'), execRecord('exit', 'probe', 'ps', 0)]],
+  ['missing backend exit', [execRecord('spawn', 'backend', 'node')]],
+  [
+    'nonzero backend exit',
+    [execRecord('spawn', 'backend', 'node'), execRecord('exit', 'backend', 'node', 1)],
+  ],
+  [
+    'signalled backend exit',
+    [
+      execRecord('spawn', 'backend', 'node'),
+      execRecord('exit', 'backend', 'node', null, 'SIGKILL'),
+    ],
+  ],
+  [
+    'unmatched backend exit',
+    [execRecord('spawn', 'backend', 'node'), execRecord('exit', 'other', 'node', 0)],
+  ],
+  [
+    'duplicate backend exit',
+    [
+      execRecord('spawn', 'backend', 'node'),
+      execRecord('exit', 'backend', 'node', 0),
+      execRecord('exit', 'backend', 'node', 0),
+    ],
+  ],
+  [
+    'a missing second backend exit',
+    [
+      execRecord('spawn', 'first', 'node'),
+      execRecord('exit', 'first', 'node', 0),
+      execRecord('spawn', 'second', 'node'),
+    ],
+  ],
+]) {
+  test(`backend trace rejects ${name}`, () => {
+    assert.throws(
+      () => assertManagedBackendTrace(records, 'press', 'mouse down'),
+      assert.AssertionError,
+    );
+  });
+}
+
 /**
  * Read the open record by its CLI-reported path. Use its directory to find follow-up records,
  * which the daemon names independently and the CLI does not report on success.
@@ -321,7 +415,6 @@ test('packed core discovers web only after the managed platform is installed', (
         `the open request traced no executable-path read out of ${openRecords.length} exec records`,
       );
     }
-    const nodeBasenames = new Set(['node', 'node.exe']);
     for (const [command, expected] of [
       ['open', 'open https://example.test'],
       ['press', 'mouse down'],
@@ -329,20 +422,7 @@ test('packed core discovers web only after the managed platform is installed', (
       ['close', 'close'],
     ]) {
       const records = requestRecordsOf(openLogPath, 'exec_command', command);
-      const spawns = records.filter((record) => record.data?.event === 'spawn');
-      const exits = records.filter((record) => record.data?.event === 'exit');
-      assert.ok(
-        spawns.some((record) => nodeBasenames.has(record.data.command)),
-        `the ${command} request traced no managed-backend spawn (${expected}) out of ${records.length} exec records`,
-      );
-      assert.ok(
-        exits.every(
-          (record) =>
-            spawns.some((spawn) => spawn.data.execId === record.data.execId) &&
-            record.data.exitCode === 0,
-        ),
-        `the ${command} request traced a backend call that did not exit cleanly: ${JSON.stringify(exits)}`,
-      );
+      assertManagedBackendTrace(records, command, expected);
     }
     // The interactor's snapshot timer reports through the host too, so one capture timing is
     // attributed to the request that asked for the capture.
