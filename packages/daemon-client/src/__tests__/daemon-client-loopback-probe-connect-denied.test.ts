@@ -172,6 +172,7 @@ test.for([
   'a denied connect reports the $label hint and leaves the daemon running',
   async ({ sandbox, hint }, t) => {
     vi.stubEnv('CODEX_SANDBOX', sandbox);
+    vi.stubEnv('CODEX_HOME', undefined);
     await withRegisteredStandIn(t, async ({ stateDir, pid }) => {
       mockProbeAnswers.push(denied(DENIED_ERRNO, 'socket'));
 
@@ -180,7 +181,14 @@ test.for([
       assert.equal(failure.details?.reason, 'daemon-connect-denied');
       assert.equal(failure.details?.errno, DENIED_ERRNO);
       assert.equal((failure.details?.daemon as { pid?: number } | undefined)?.pid, pid);
-      assert.match(String(failure.details?.hint), hint);
+      const actualHint = String(failure.details?.hint);
+      assert.match(actualHint, hint);
+      if (sandbox) {
+        assert.match(actualHint, /as its own shell command\./);
+        assert.match(actualHint, /Rerun once with escalated permissions\./);
+      } else {
+        assert.match(actualHint, /host access/);
+      }
       assert.equal(spawnDaemon.mock.calls.length, 0, 'a refusal is not a dead daemon to replace');
       assert.equal(isProcessAlive(pid), true, 'the daemon outside the sandbox is not signaled');
     });

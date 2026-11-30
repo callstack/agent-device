@@ -623,16 +623,24 @@ test('an unproven registration exit reports startup-exited even under a short en
 });
 
 test.for([
-  { label: 'generic', sandbox: undefined, hint: /A sandbox around this command/ },
+  { label: 'generic', sandbox: undefined, codexHome: undefined, rulesPath: undefined },
   {
-    label: 'Codex',
+    label: 'default Codex',
     sandbox: 'seatbelt',
-    hint: /prefix_rule\(pattern=\["agent-device"\], decision="allow"\)/,
+    codexHome: undefined,
+    rulesPath: '~/.codex/rules/agent-device.rules',
+  },
+  {
+    label: 'custom Codex',
+    sandbox: 'seatbelt',
+    codexHome: path.join(path.sep, 'custom codex home'),
+    rulesPath: path.join(path.sep, 'custom codex home', 'rules', 'agent-device.rules'),
   },
 ])(
   'a denied listen fails once with startup-listen-denied and the $label hint',
-  async ({ sandbox, hint }) => {
+  async ({ sandbox, codexHome, rulesPath }) => {
     vi.stubEnv('CODEX_SANDBOX', sandbox);
+    vi.stubEnv('CODEX_HOME', codexHome);
     const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-listen-denied-'));
     spawn.mockImplementation(
       planRegisteredDaemonLaunches([
@@ -645,7 +653,15 @@ test.for([
     });
     const failure = await expectStartupFailure(sendToDaemon(request(paths)));
     assert.equal(failure.details?.reason, 'startup-listen-denied');
-    assert.match(String(failure.details?.hint), hint);
+    const hint = String(failure.details?.hint);
+    if (rulesPath) {
+      assert.match(hint, /as its own shell command\./);
+      assert.match(hint, /Rerun once with escalated permissions\./);
+      assert.match(hint, /prefix_rule\(pattern=\["agent-device"\], decision="allow"\)/);
+      assert.ok(hint.includes(`to \`${rulesPath}\` and restart Codex`), hint);
+    } else {
+      assert.match(hint, /A sandbox around this command/);
+    }
     assert.equal(spawn.mock.calls.length, 1, 'a denied listen is not retried');
   },
 );

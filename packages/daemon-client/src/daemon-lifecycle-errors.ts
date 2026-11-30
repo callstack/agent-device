@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import type { ProcessLockReading } from '@agent-device/host-kit/file';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
@@ -277,15 +278,19 @@ const DAEMON_LOOPBACK_DENIED_HINT =
   "outside the sandbox: allow the agent-device command in the agent's sandbox rules, or rerun it " +
   'with host access (escalated permissions).';
 
-const CODEX_LOOPBACK_DENIED_HINT =
-  "Codex's sandbox blocks the local daemon and simulator. " +
-  'Run each agent-device call as its own shell command. Avoid `cd … &&` or `;` chaining. ' +
-  'Add `prefix_rule(pattern=["agent-device"], decision="allow")` ' +
-  'to ~/.codex/rules/agent-device.rules and restart Codex, or rerun once with escalated permissions. ' +
-  'https://agent-device.dev/docs/agent-setup';
-
 export function resolveDaemonLoopbackDeniedHint(env: Readonly<EnvMap>): string {
-  return env.CODEX_SANDBOX ? CODEX_LOOPBACK_DENIED_HINT : DAEMON_LOOPBACK_DENIED_HINT;
+  if (!env.CODEX_SANDBOX) return DAEMON_LOOPBACK_DENIED_HINT;
+
+  const rulesPath = env.CODEX_HOME
+    ? path.join(env.CODEX_HOME, 'rules', 'agent-device.rules')
+    : '~/.codex/rules/agent-device.rules';
+  return (
+    "Codex's sandbox blocks the local daemon and simulator. " +
+    'Run each agent-device call as its own shell command. Avoid `cd … &&` or `;` chaining. ' +
+    'Rerun once with escalated permissions. ' +
+    'Add `prefix_rule(pattern=["agent-device"], decision="allow")` ' +
+    `to \`${rulesPath}\` and restart Codex. https://agent-device.dev/docs/agent-setup`
+  );
 }
 
 /**
