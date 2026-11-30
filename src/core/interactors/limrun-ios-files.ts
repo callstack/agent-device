@@ -85,6 +85,7 @@ export function createLimrunSimulatorFiles(
     copyToHost: async (input) => {
       await downloadLimrunFile({
         url: urlFor('files', input.sourcePath, input).href,
+        expectedOrigin: new URL(session.apiUrl).origin,
         headers: { Authorization: `Bearer ${session.token}` },
         destinationPath: input.destinationPath,
         timeoutMs: input.timeoutMs,
@@ -188,6 +189,7 @@ export async function readLimrunAppInfo(
     }).toString();
     await downloadLimrunFile({
       url: url.href,
+      expectedOrigin: new URL(access.apiUrl).origin,
       headers: { Authorization: `Bearer ${access.token}` },
       destinationPath,
       timeoutMs,

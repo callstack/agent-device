@@ -67,6 +67,22 @@ test('refuses a provider-supplied URL outside the authenticated instance origin'
   expect(fs.existsSync(destinationPath)).toBe(false);
 });
 
+test('requires an origin fence whenever a download carries authorization', async () => {
+  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'clip.mp4');
+  await expect(
+    downloadLimrunFile({
+      url: 'https://instance.example/recording',
+      headers: { authorization: 'Bearer instance-token' },
+      destinationPath,
+      timeoutMs: 5_000,
+    }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'limrun_download_unsafe_url' },
+  });
+  expect(fs.existsSync(destinationPath)).toBe(false);
+});
+
 test('refuses a recording larger than the download limit before writing it', async () => {
   const url = await serve((_request, response) => {
     response.writeHead(200, { 'content-length': String(512 * 1024 * 1024 + 1) });
