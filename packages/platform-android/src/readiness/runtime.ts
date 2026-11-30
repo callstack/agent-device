@@ -12,7 +12,7 @@ export type AndroidReadinessHost = Pick<
 >;
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
-import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { bootFailureHint } from '@agent-device/provision-kit/boot-diagnostics';
 import { androidAdbResultError, attachAdbFailureHint } from '../adb-executor.ts';
 import {
@@ -23,6 +23,38 @@ import {
 
 const BOOT_TIMEOUT_MS = 120_000;
 const POLL_MS = 1_000;
+
+export async function confirmAndroidDeviceOnline(
+  host: AndroidReadinessHost,
+  serial: string,
+  deadlineAtMs: number | undefined,
+  signal: AbortSignal,
+): Promise<void> {
+  signal.throwIfAborted();
+  const observation = await observeBootProbe(
+    host,
+    serial,
+    bootDeadlineAtMs(host, { deadlineAtMs }),
+    signal,
+  );
+  signal.throwIfAborted();
+  const failure = observation.failure;
+  if (!failure || failure.details?.bootObservation === 'not_ready') return;
+  switch (failure.details?.adbFailure) {
+    case 'device_not_found':
+    case 'device_offline':
+    case 'no_devices':
+    case 'device_unauthorized':
+      throw new AppError(
+        'DEVICE_NOT_FOUND',
+        `No online Android device with serial ${serial}`,
+        { ...failure.details, serial, dispatched: 'no' },
+        failure,
+      );
+    default:
+      throw discloseDispatch(failure, 'no');
+  }
+}
 
 export async function ensureAndroidReady(
   host: AndroidReadinessHost,
@@ -171,8 +203,8 @@ async function observeBootProbe(
     // evidence: it never reaches the caller as UNKNOWN.
     return { booted: false, failure: attachAdbFailureHint(asAppError(error, 'COMMAND_FAILED')) };
   }
-  if (result.stdout.trim() === '1') return { booted: true };
   if (result.exitCode === 0) {
+    if (result.stdout.trim() === '1') return { booted: true };
     return {
       booted: false,
       // exec-guard-allow: getprop exits 0 while the device is still booting;
