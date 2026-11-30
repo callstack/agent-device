@@ -66,9 +66,11 @@ The build uses Android SDK command-line tools directly. It expects `ANDROID_HOME
 build-tools version named by `AGENT_DEVICE_ANDROID_BUILD_TOOLS` (or the script's last positional).
 CI must name that version; a local build without it uses the newest version under `build-tools`
 and says so on stderr.
+The root `build:android-*` and `package:android-*` scripts need the same four signing values.
+`pnpm prepack` reaches those scripts through release preparation and needs the values too; it
+builds the npm-bundled helper into `android/snapshot-helper/dist`.
 For a local test build, use a disposable caller-owned key; never use the release signing key.
-`pnpm prepack` builds the npm-bundled helper into `android/snapshot-helper/dist`; npm users get
-that APK in the package and the first helper-backed `snapshot` installs it automatically when
+Npm users get that APK in the package and the first helper-backed `snapshot` installs it when
 missing or outdated.
 
 ## Run

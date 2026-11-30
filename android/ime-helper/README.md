@@ -21,11 +21,16 @@ verified the same way (bundled npm-packaged dist + version-keyed manifest.json),
 
 ```sh
 VERSION="$(node -p 'require("./package.json").version')"
+# Export AGENT_DEVICE_ANDROID_KEYSTORE, AGENT_DEVICE_ANDROID_KEY_ALIAS,
+# AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD, and AGENT_DEVICE_ANDROID_KEY_PASSWORD
+# from your secret store before running this in a trusted signing shell.
 AGENT_DEVICE_ANDROID_HELPER=ime sh ./scripts/build-android-helper.sh "$VERSION" .tmp/android-ime-helper
 ```
 
 The shared script needs its build-tools version named by `AGENT_DEVICE_ANDROID_BUILD_TOOLS`; see
 the [snapshot helper's Build section](../snapshot-helper/README.md#build) for the full rule.
+The root `build:android-*` and `package:android-*` scripts, and `pnpm prepack`, need the same
+four signing values. Use a disposable caller-owned key for a local test build.
 
 ## Run
 
