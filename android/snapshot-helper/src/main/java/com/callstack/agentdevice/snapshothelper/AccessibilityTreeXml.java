@@ -171,12 +171,20 @@ final class AccessibilityTreeXml {
     appendAttribute(xml, name, value);
   }
 
-  private static void appendAppAttribute(
+  static void appendAppAttribute(
       StringBuilder xml, String name, CharSequence value, Stats stats) {
     if (value == null || value.length() == 0) return;
-    int length = Math.min(value.length(), MAX_APP_ATTRIBUTE_CHARS);
-    if (length < value.length()) stats.truncated = true;
-    appendAttribute(xml, name, value.subSequence(0, length));
+    String prefix = " " + name + "=\"";
+    int escapedBudget =
+        Math.min(MAX_APP_ATTRIBUTE_CHARS, MAX_XML_CHARS - xml.length() - prefix.length() - 1);
+    if (escapedBudget <= 0) {
+      stats.truncated = true;
+      return;
+    }
+    xml.append(prefix);
+    int consumed = appendEscaped(xml, value, escapedBudget);
+    xml.append('"');
+    if (consumed < value.length()) stats.truncated = true;
   }
 
   private static void appendNonNegativeAttribute(StringBuilder xml, String name, int value) {
@@ -281,38 +289,57 @@ final class AccessibilityTreeXml {
   }
 
   private static void appendEscaped(StringBuilder xml, String value) {
+    appendEscaped(xml, value, Integer.MAX_VALUE);
+  }
+
+  private static int appendEscaped(StringBuilder xml, CharSequence value, int maxChars) {
+    int appendedChars = 0;
     for (int index = 0; index < value.length(); index += 1) {
       char character = value.charAt(index);
+      String escaped;
       switch (character) {
         case '&':
-          xml.append("&amp;");
+          escaped = "&amp;";
           break;
         case '<':
-          xml.append("&lt;");
+          escaped = "&lt;";
           break;
         case '>':
-          xml.append("&gt;");
+          escaped = "&gt;";
           break;
         case '"':
-          xml.append("&quot;");
+          escaped = "&quot;";
           break;
         case '\'':
-          xml.append("&apos;");
+          escaped = "&apos;";
           break;
         case '\n':
-          xml.append("&#10;");
+          escaped = "&#10;";
           break;
         case '\r':
-          xml.append("&#13;");
+          escaped = "&#13;";
           break;
         case '\t':
-          xml.append("&#9;");
+          escaped = "&#9;";
           break;
         default:
-          xml.append(character);
-          break;
+          int sourceChars =
+              Character.isHighSurrogate(character)
+                      && index + 1 < value.length()
+                      && Character.isLowSurrogate(value.charAt(index + 1))
+                  ? 2
+                  : 1;
+          if (appendedChars + sourceChars > maxChars) return index;
+          xml.append(value, index, index + sourceChars);
+          appendedChars += sourceChars;
+          index += sourceChars - 1;
+          continue;
       }
+      if (appendedChars + escaped.length() > maxChars) return index;
+      xml.append(escaped);
+      appendedChars += escaped.length();
     }
+    return value.length();
   }
 
   static final class Stats {

@@ -31,6 +31,27 @@ test('a session launch owns one abstract socket name and the forward targets it'
   );
 });
 
+test('the host response ceiling admits the helper XML character budget', () => {
+  const java = readFileSync(
+    new URL(
+      '../../../../android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityTreeXml.java',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const cap = /MAX_XML_CHARS = (\d+) \* (\d+) \* (\d+);/.exec(java);
+  assert.ok(cap, 'expected an XML character cap in AccessibilityTreeXml');
+  const protocol = readFileSync(
+    new URL('../snapshot-helper-session-protocol.ts', import.meta.url),
+    'utf8',
+  );
+  const responseCap = /MAX_RESPONSE_BYTES = (\d+) \* (\d+) \* (\d+);/.exec(protocol);
+  assert.ok(responseCap, 'expected a session response byte cap');
+  const maxXmlChars = Number(cap[1]) * Number(cap[2]) * Number(cap[3]);
+  const maxResponseBytes = Number(responseCap[1]) * Number(responseCap[2]) * Number(responseCap[3]);
+  assert.ok(maxResponseBytes >= maxXmlChars * 4);
+});
+
 test('the host socket namespace, session mode and byte cap agree with the Android helper', () => {
   const java = readFileSync(
     new URL(

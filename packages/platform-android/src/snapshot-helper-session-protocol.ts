@@ -43,7 +43,10 @@ export function allocateAndroidSnapshotHelperSessionPort(): Promise<number> {
 // A 64 KiB `fill --text-stdin` value of JSON-escaped control characters encodes to 524,368 Base64
 // bytes, and the action and request id follow; SessionPeerPolicy.java owns the full derivation.
 export const ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES = 513 * 1024;
-const ANDROID_SNAPSHOT_HELPER_SESSION_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+// AccessibilityTreeXml admits 8 MiB UTF-16 chars and limits an escaped app attribute to 64 KiB.
+// UTF-8 needs at most three bytes per UTF-16 code unit, so 32 MiB admits every helper-legal tree
+// plus its bounded final-node structural overshoot while still rejecting an unbounded peer.
+const ANDROID_SNAPSHOT_HELPER_SESSION_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 
 /**
  * What this host launched one session with: the abstract socket the helper was told to bind, named

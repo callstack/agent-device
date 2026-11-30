@@ -400,7 +400,7 @@ test('installing a same-version different-sha helper evicts the stale install me
   assert.deepEqual(installs, [apkPathB, apkPathA]);
 });
 
-test('ensureAndroidSnapshotHelper caches successful install checks per device and helper version', async () => {
+test('ensureAndroidSnapshotHelper revalidates a cached same-version helper digest', async () => {
   const tmpDir = await mkdtempForTest('snapshot-helper-install-cache-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
@@ -410,6 +410,7 @@ test('ensureAndroidSnapshotHelper caches successful install checks per device an
   };
   const calls: (readonly string[])[] = [];
   let installedVersionCode: number | undefined;
+  let installedBytes = '';
   const adb: AndroidAdbExecutor = async (args) => {
     calls.push(args);
     if (args.includes('--show-versioncode')) {
@@ -421,7 +422,17 @@ test('ensureAndroidSnapshotHelper caches successful install checks per device an
             stderr: '',
           };
     }
-    if (args[0] === 'install') installedVersionCode = localManifest.versionCode;
+    if (args.join(' ') === `shell pm path ${localManifest.packageName}`) {
+      return { exitCode: 0, stdout: 'package:/data/app/helper/base.apk\n', stderr: '' };
+    }
+    if (args[0] === 'pull' && args[2]) {
+      await fs.writeFile(args[2], installedBytes);
+      return { exitCode: 0, stdout: '1 file pulled\n', stderr: '' };
+    }
+    if (args[0] === 'install') {
+      installedVersionCode = localManifest.versionCode;
+      installedBytes = 'helper-apk';
+    }
     return { exitCode: 0, stdout: '', stderr: '' };
   };
   const artifact = { apkPath, manifest: localManifest };
@@ -431,7 +442,6 @@ test('ensureAndroidSnapshotHelper caches successful install checks per device an
     artifact,
     deviceKey: 'android:emulator-5554',
   });
-  await fs.rm(apkPath);
   const cached = await ensureAndroidSnapshotHelper({
     adb,
     artifact,
@@ -444,25 +454,15 @@ test('ensureAndroidSnapshotHelper caches successful install checks per device an
   assert.equal(cached.installedVersionCode, localManifest.versionCode);
   assert.equal(calls.filter((args) => args[0] === 'install').length, 1);
 
-  await fs.writeFile(apkPath, 'helper-apk');
-  await ensureAndroidSnapshotHelper({
+  installedBytes = 'same-version-replacement';
+  const replaced = await ensureAndroidSnapshotHelper({
     adb,
     artifact,
-    deviceKey: 'android:device-2',
+    deviceKey: 'android:emulator-5554',
   });
+  assert.equal(replaced.reason, 'mismatched');
+  assert.equal(replaced.installed, true);
   assert.equal(calls.filter((args) => args[0] === 'install').length, 2);
-
-  forgetAndroidSnapshotHelperInstall({
-    deviceKey: 'android:emulator-5554',
-    packageName: localManifest.packageName,
-    versionCode: localManifest.versionCode,
-  });
-  await ensureAndroidSnapshotHelper({
-    adb,
-    artifact,
-    deviceKey: 'android:emulator-5554',
-  });
-  assert.equal(calls.filter((args) => args[0] === 'install').length, 3);
 });
 
 test('ensureAndroidSnapshotHelper always policy bypasses cached install result', async () => {
