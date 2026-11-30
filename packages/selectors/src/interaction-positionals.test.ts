@@ -81,7 +81,7 @@ test('tap targets turn one bare argument into a literal text selector', () => {
   assert.deepEqual(readInteractionTargetFromPositionals(['Products'], { allowBareText: true }), {
     selector: 'text="Products"',
   });
-  const value = 'Pick "A" || \\ folder';
+  const value = String.raw`Pick "A" || \ folder`;
   const target = readInteractionTargetFromPositionals([value], { allowBareText: true });
   assert.ok('selector' in target);
   const parsed = parseSelectorChain(target.selector);
