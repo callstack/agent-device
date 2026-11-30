@@ -903,6 +903,12 @@ These reasons can come from more than one command.
 | `exit-timeout` | SIGKILL was sent and nothing proved the process exited within the budget it was given. |
 | `identity-unverified` | Nothing confirmed the pid names the recorded process, so signalling it was refused. |
 
+### Provider response
+
+| Reason | Meaning |
+| --- | --- |
+| `provider_response_too_large` | A provider answered with more bytes than the response budget allows. |
+
 ### Proxy RPC ingress
 
 | Reason | Meaning |
@@ -1102,4 +1108,3 @@ These reasons can come from more than one command.
 | `hub_app_upload_transport_failed` | The app upload to the provider's storage never completed its transport. |
 | `provider_app_cwd_missing` | `--provider-app` is a relative path and the request names no working directory to resolve it in. |
 | `provider_credential_endpoint_unsafe` | A credential-bearing provider endpoint is neither HTTPS nor loopback HTTP. |
-| `provider_response_too_large` | A provider answered with more bytes than the response budget allows. |
