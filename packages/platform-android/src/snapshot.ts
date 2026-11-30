@@ -55,7 +55,7 @@ import {
 } from './snapshot-helper.ts';
 import {
   acquireAndroidSnapshotHelperSession,
-  releasesAndroidSnapshotHelperSessionAfterCapture,
+  resolveAndroidSnapshotHelperCaptureOwnership,
 } from './snapshot-helper-session-lifecycle.ts';
 import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
 import { isAndroidSnapshotHelperNotCurrentError } from './snapshot-helper-install.ts';
@@ -349,13 +349,11 @@ async function captureAndroidUiHierarchyWithHelper(
   artifact: AndroidSnapshotHelperArtifact,
 ): Promise<AndroidUiHierarchyCapture> {
   const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  const releaseHelperSession = await releasesAndroidSnapshotHelperSessionAfterCapture(
-    helperDeviceKey,
-    { transient: options.transient !== undefined, helperSessionScope: options.helperSessionScope },
-  );
-  const ownsHelperSession =
-    releaseHelperSession ||
-    (options.helperSessionScope === 'daemon-session' && options.transient === undefined);
+  const { ownsHelperSession, releaseHelperSession } =
+    await resolveAndroidSnapshotHelperCaptureOwnership(helperDeviceKey, {
+      transient: options.transient !== undefined,
+      helperSessionScope: options.helperSessionScope,
+    });
   try {
     return await captureAndroidHelperContentWithinWindow({
       device,
