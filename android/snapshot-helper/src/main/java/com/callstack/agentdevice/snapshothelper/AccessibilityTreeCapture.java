@@ -62,10 +62,12 @@ final class AccessibilityTreeCapture {
                 ? null
                 : stats.activeWindowMetadata.withIndex(windowCount);
         if (root != null
+            && AccessibilityTreeXml.remainingDocumentChars(xml) > 0
             && AccessibilityCaptureStabilizer.canAppendActiveWindowFallback(
                 windowCount, fallbackMetadata != null)) {
           AccessibilityTreeXml.appendNode(
-              xml, root, windowCount, 0, maxDepth, maxNodes, stats, fallbackMetadata);
+              xml, root, windowCount, 0, maxDepth, maxNodes, stats, fallbackMetadata,
+              xml.length() + AccessibilityTreeXml.remainingDocumentChars(xml));
           windowCount += 1;
           stats.activeWindowRootMissing = false;
         }
@@ -191,7 +193,7 @@ final class AccessibilityTreeCapture {
     }
     int windowCount = 0;
     for (int index = 0; index < windows.size(); index += 1) {
-      if (stats.nodeCount >= maxNodes) {
+      if (stats.nodeCount >= maxNodes || AccessibilityTreeXml.remainingDocumentChars(xml) <= 0) {
         stats.truncated = true;
         break;
       }
@@ -222,7 +224,8 @@ final class AccessibilityTreeCapture {
             maxDepth,
             maxNodes,
             windowStats,
-            windowMetadata);
+            windowMetadata,
+            AccessibilityTreeXml.remainingDocumentChars(xml));
         xml.append(windowXml);
         stats.copyFrom(windowStats);
         windowCount += 1;
