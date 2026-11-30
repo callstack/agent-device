@@ -42,7 +42,7 @@ export function parseCloudAttachment(
 }
 
 const adcLeaseSocket =
-  /^wss:\/\/api\.agentdevicecloud\.xyz\/v2\/leases\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/adb$/;
+  /^wss:\/\/api\.agentdevicecloud\.xyz\/v2\/leases\/[\da-fA-F]{8}-[\da-fA-F]{4}-4[\da-fA-F]{3}-[89aAbB][\da-fA-F]{3}-[\da-fA-F]{12}\/adb$/;
 
 function parseAdcAttachment(
   entry: Record<string, unknown> | undefined,

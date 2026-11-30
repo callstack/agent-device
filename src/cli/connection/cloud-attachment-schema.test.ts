@@ -25,6 +25,19 @@ test('a daemon attachment with an unknown leasing value is refused', () => {
   expect(parseCloudAttachment({ ...daemon, leasing: '' })).toBeUndefined();
 });
 
+test('keeps the Router spelling of a mixed-case ADC lease UUID', () => {
+  const attachment = {
+    kind: 'adc',
+    platform: 'android',
+    target: 'tv',
+    apiUrl: 'https://api.agentdevicecloud.xyz',
+    token: 'adc_lease.adb.fixture',
+    adbWebSocketUrl:
+      'wss://api.agentdevicecloud.xyz/v2/leases/A0000000-0000-4000-B000-00000000000f/adb',
+  };
+  expect(parseCloudAttachment(attachment, 'adc')).toEqual(attachment);
+});
+
 test.each([
   { platform: 'ios' },
   { target: 'desktop' },
