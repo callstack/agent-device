@@ -1,0 +1,136 @@
+# Remote web public-network confinement
+
+## Status
+
+Design proposal. Remote tenant web commands stay refused with
+`remote_web_public_network_unenforced` until this contract has an implementation and end-to-end
+evidence.
+
+## Security invariant
+
+A browser that belongs to a request with `internal.publicNetworkOnly` must not create a network
+connection to an address that is not globally reachable. This rule applies to every browser-created
+connection for the session. It is not limited to the URL supplied to `open`.
+
+The enforcement point must select and connect the destination IP address. A URL check, a DNS check
+followed by a browser connection, or inspection after a request cannot enforce the invariant.
+
+## Required boundary
+
+Use one daemon-owned explicit forward proxy for confined web sessions. Start the proxy before the
+first browser process for a confined session. Keep it alive until that browser is closed. Configure
+the browser with a fixed proxy and no direct fallback.
+
+The proxy must apply these rules:
+
+1. Accept connections only on a loopback listener. Apply global and per-session connection limits,
+   because another local user can discover and use a TCP listener.
+2. Accept only HTTP proxy requests and HTTP `CONNECT` requests.
+3. Parse the authority once. Reject user information, malformed ports, IP zone identifiers, and
+   non-canonical or ambiguous IP address forms.
+4. Permit only `http`, `https`, `ws`, and `wss` browser traffic. Treat every other external protocol
+   as denied unless a later design names its enforcement path.
+5. Resolve a hostname for each new upstream connection. Never reuse a browser-supplied resolution.
+6. Classify every resolved address. Reject the request when any answer is unspecified, loopback,
+   link-local, private, carrier-grade NAT, documentation, benchmarking, multicast, reserved, or
+   otherwise non-unicast. Also reject every address assigned to a current daemon-host network
+   interface, including a publicly routed address. Apply IPv4 classification and local-interface
+   comparison to IPv4-mapped IPv6 addresses.
+7. Connect to one admitted numeric address from that resolution result. Do not resolve the hostname
+   again in the connection API. Preserve the original hostname only for the HTTP `Host` field and
+   TLS server name that pass through the tunnel.
+8. Apply the same resolution and connection rule to an absolute-form HTTP request and to `CONNECT`.
+9. Re-resolve on a new connection, including after redirects, connection failure, proxy retry, and
+   keep-alive expiry. A previously admitted address does not admit a different address.
+10. Bound request headers, connection count, DNS time, connect time, idle time, and bytes buffered
+    before either side applies backpressure.
+11. Require absolute-form targets for ordinary HTTP. Treat the parsed target as the only authority,
+    and overwrite `Host` from that authority after admission.
+12. Reject conflicting or ambiguous `Content-Length`, `Transfer-Encoding`, and upgrade framing.
+    Remove proxy credentials and hop-by-hop headers before forwarding. Preserve only the one valid
+    WebSocket upgrade shape.
+13. Emit typed refusal details without returning resolved private addresses to the remote caller.
+
+The browser launch must use the fixed proxy as its only network route. It must remove Chromium's
+implicit loopback bypass, disable QUIC, and disable non-proxied WebRTC UDP. The launch owner must
+replace conflicting caller-supplied proxy, bypass, QUIC, and WebRTC arguments. Appending another
+argument without proving Chromium's duplicate-argument precedence is not sufficient.
+
+If Chromium or `agent-browser` can create another external transport that does not use the fixed
+proxy, remote web remains refused until that transport is disabled or confined. Examples include
+WebTransport, direct sockets exposed by an extension, and a browser feature added after the pinned
+backend version.
+
+## Coverage table
+
+| Traffic source | Required enforcement |
+| --- | --- |
+| Initial `open` URL | Scheme admission plus the proxy's resolution and pinned numeric connection |
+| HTTP redirect | The redirected request returns through the proxy and receives a fresh connection admission |
+| HTML subresource, worker, service worker, `fetch`, and XHR | The browser has no direct route, so every external connection returns through the proxy |
+| WebSocket | `ws` uses an absolute-form proxy request and `wss` uses `CONNECT`; both use the same admission |
+| DNS rebinding | The proxy connects only to an address from its own current result and never asks the socket layer to resolve again |
+| HTTP keep-alive and HTTP/2 inside `CONNECT` | The admitted numeric peer stays fixed for the life of that connection |
+| QUIC and WebTransport over HTTP/3 | Disabled unless the confinement owner later provides a UDP enforcement path |
+| WebRTC | Non-proxied UDP disabled. A test must prove that the pinned Chromium build does not reach a private peer through another candidate type |
+| `file`, `ftp`, `gopher`, custom handlers, and extension protocols | Refused before navigation or disabled at browser launch; no claim relies only on the current CLI URL parser |
+| `data`, `blob`, `about`, and `view-source` | Local rendering may run, but any external connection that it initiates still uses the proxy |
+| Browser proxy settings | Conflicting environment and caller arguments are replaced. Page content cannot change the fixed browser proxy |
+
+## Trust-boundary case table
+
+| Case | Who chooses the name | What the kernel resolves | What can change | Where bytes first leave the host | Result |
+| --- | --- | --- | --- | --- | --- |
+| Public hostname | Remote page or remote caller | Nothing by hostname; the proxy supplies a numeric address | DNS can change before the next connection | Proxy socket to the admitted public address | Accept |
+| Public hostname resolves only to a denied address | Remote page or remote caller | No upstream socket is created | DNS can change after refusal | Nowhere | Refuse |
+| Mixed public and denied answers | Authoritative DNS | No upstream socket is created | Answer order and TTL can change | Nowhere | Refuse the complete answer set |
+| Hostname changes from public to denied | Authoritative DNS | Each connection receives one numeric address | DNS changes between connections | Existing connection stays on its admitted peer; the next connection is refused | Accept existing, refuse new |
+| Numeric private address | Remote page or remote caller | Nothing | Text representations can be ambiguous | Nowhere | Refuse |
+| Daemon host's public interface address | Remote page or remote caller | Nothing | Interface addresses can change | Nowhere | Refuse |
+| Public HTTP redirect to private | Remote server | Nothing by hostname | Redirect target is attacker-controlled | Nowhere for the redirected destination | Refuse redirected connection |
+| Public TLS tunnel | Remote page or remote caller | Nothing by hostname; proxy connects to an admitted numeric peer | Bytes inside TLS are opaque | Proxy socket to the admitted public address | Accept |
+| Proxy unavailable or loses its listener capability | Daemon lifecycle | Nothing | Browser may retry | Nowhere | Fail closed; no direct fallback |
+
+## Lifecycle and ownership
+
+The confinement proxy belongs beside the managed browser lifecycle in `@agent-device/platform-web`.
+The request router supplies the trusted `publicNetworkOnly` fact through request-bound runtime
+composition. Page input and command flags must not be able to enable confinement for one call and
+then reuse the browser without it, or disable confinement on a browser that was created with it.
+
+Confinement does not add a suffix or another axis to the device ID or backend key. ADR 0037 already
+separates local `p_` browser keys from tenant-derived `t_` browser keys. Every `t_` browser is
+confined, and its durable process record also identifies its proxy listener. A local request must
+not adopt a confined remote browser, and a remote request must not adopt an unconfined browser.
+Startup recovery must close a browser when it cannot prove that the matching proxy listener is live
+and owned by this daemon process.
+
+`close` remains available when proxy startup, proxy recovery, or confinement admission fails.
+
+## Proof required before enabling remote web
+
+Focused unit tests must cover the complete IPv4 and IPv6 classification table, authority parsing,
+pinned-address connection, limits, and typed refusals. Integration tests with the real pinned
+Chromium and managed `agent-browser` must demonstrate denial for initial URLs, redirects,
+subresources, workers, service workers, WebSockets, DNS rebinding, loopback bypass, QUIC, WebRTC,
+and conflicting browser arguments.
+
+The browser evidence must observe attempted connections at a host network boundary. A proxy log
+alone cannot prove that Chromium had no bypass. Run the same public destinations as negative
+controls and prove that normal remote web commands still work.
+
+Repeat this evidence when the pinned `agent-browser` or Chromium version changes. Keep remote web
+fail-closed when the evidence lane is absent or fails.
+
+## Rejected partial fixes
+
+- Checking only the `open` URL misses redirects, subresources, script-created requests, and sockets.
+- Resolving before navigation and then passing the hostname to Chromium permits a second DNS lookup
+  and DNS rebinding.
+- Request interception through an `agent-browser` command is unavailable in the managed backend and
+  would still need proof for workers, WebSockets, service workers, and browser-owned traffic.
+- Observing `network requests` after execution detects traffic after the protected service may have
+  received it.
+- An HTTP proxy without browser launch hardening leaves implicit bypasses and UDP transports.
+- A DNS server that filters private answers does not pin the address used by the connection and does
+  not cover numeric destinations.
