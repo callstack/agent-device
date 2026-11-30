@@ -288,6 +288,11 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `contact_sheet_threshold_invalid` | The change threshold is not a finite share between 0 and 1. |
 | `video_validator_compile_timeout` | The Swift compile is still running past the caller's wait; try the stop again. |
 | `video_validator_unavailable` | The validator could not be built or run at all, so playability stays unverified. |
+| `ios_usb_capture_device_not_found` | No USB screen-capture source with the device name appeared on the host. |
+| `ios_usb_capture_no_frames` | The capture source opened but sent no frame before the first-frame timeout. |
+| `ios_usb_capture_camera_access_not_authorized` | macOS camera access is not authorized for the app that launched the daemon. Nothing prompts for it. |
+| `ios_usb_capture_start_busy` | Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout. |
+| `ios_usb_capture_device_name_shared` | Another Apple device in the daemon's inventory, cabled or wireless, has the device name. |
 | `android_screenrecord_startup_failed` | Android `screenrecord` exited before it began writing; its startup output says why. |
 | `recording-output-unplayable` | The recording's file is not a playable video, which only a recorder still finalizing it can undo. |
 | `native_recovery_evidence_unavailable` | The marker exists but the device could not be read, so it cannot be classified. |
@@ -300,6 +305,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `native_recording_recorder_unproven` | The probe could not prove no recorder is writing the pending artifact. |
 | `recording_destination_not_requested` | A remote recording was saved to the current directory because the request named no destination; a warning. |
 | `apple_simulator_recording_busy` | Another recorder holds the CoreSimulator host lock; `details.exitCode` is the `simctl` verdict. |
+| `ios_usb_capture_start_lock_unusable` | This user cannot use the file at the start lock path, which every user on this Mac shares. |
 
 ### `replay`
 
