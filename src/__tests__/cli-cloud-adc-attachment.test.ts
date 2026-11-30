@@ -14,7 +14,7 @@ vi.mock('@agent-device/plugins/store', async (importOriginal) => ({
           {
             package: '@agent-device/adc',
             source: 'store',
-            load: async () => (await import('../../packages/provider-adc/src/index.ts')).default(),
+            load: async () => (await import('@agent-device/adc')).default(),
           },
         ],
 }));
@@ -37,6 +37,32 @@ test('refuses an explicit ADC booking before billing when its plugin is missing'
   expect(result.code).toBe(1);
   expect(result.stdout + result.stderr).toContain('cloud_adc_plugin_required');
   expect(broker).not.toHaveBeenCalled();
+});
+
+test('releases a daemon booking that does not supply the explicitly requested TV target', async () => {
+  const env = cloudEnv();
+  const broker = stubCloudApi();
+  broker.mockResolvedValueOnce(
+    Response.json({ ...hostedDevice, platform: 'android' }, { status: 201 }),
+  );
+  const result = await runCliCapture(
+    [
+      'connect',
+      'cloud',
+      '--platform',
+      'android',
+      '--device',
+      'android-tv',
+      '--target',
+      'tv',
+      '--json',
+    ],
+    { env },
+  );
+  expect(result.code).toBe(1);
+  expect(JSON.parse(result.stdout).error.code).toBe('INVALID_ARGS');
+  expect(broker.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(true);
+  expect(readRemoteConnectionState(locationOf(env))).toBeNull();
 });
 
 test.each([
@@ -96,7 +122,17 @@ test.each([
       host,
       location,
       session: state.cloudSession!,
-      flags: { help: false, version: false, json: true },
+      flags: {
+        help: false,
+        version: false,
+        json: true,
+        target: target === 'tv' ? 'mobile' : 'tv',
+        device: 'requested',
+      },
+    });
+    expect(bound.flags).toMatchObject({
+      target: target === 'tv' ? 'mobile' : 'tv',
+      device: 'requested',
     });
     expect(bound.host.env.ADC_API_KEY).toBeUndefined();
     expect(bound.host.env.ADC_LEASE_TOKEN).toBeUndefined();

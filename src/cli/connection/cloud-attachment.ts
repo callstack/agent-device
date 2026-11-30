@@ -161,7 +161,7 @@ function bindAttachmentFlags(
       },
       flags: {
         ...options.flags,
-        ...(attachment.kind === 'adc'
+        ...(owner && attachment.kind === 'adc'
           ? { target: attachment.target, device: undefined, osVersion: undefined }
           : {}),
         daemonBaseUrl: undefined,

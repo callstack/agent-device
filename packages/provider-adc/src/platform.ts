@@ -21,6 +21,7 @@ import {
   bindProviderInteractionOperations,
   loadProviderAndroidInteractionFacts,
 } from '@agent-device/capture-kit/provider-interaction';
+import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-runtime';
 import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
 import { bindAdmittedProviderInteractorOperations } from '@agent-device/contracts/interactor-operation-binding';
 import { availableApplicationLifecycleOperations } from '@agent-device/contracts/application-lifecycle-runtime';
@@ -38,6 +39,12 @@ import type { AdcSession } from './runtime.ts';
 const available = { available: true } as const;
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
 const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
+const settings = settingsRuntimeOperationFacts({
+  target: available,
+  unsupported,
+  write: {},
+  read: { 'text-size': available },
+});
 
 export async function createPlatformOwner(
   owner: RuntimeOwnerRef,
@@ -75,6 +82,7 @@ export async function createPlatformOwner(
       operations: {
         ...base.operations,
         ...providerAndroidInteractionFacts(device, clipboard),
+        ...settings,
         captureSnapshot: available,
         captureSnapshotWithoutActiveApp: available,
         captureScreenshot: available,

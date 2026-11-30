@@ -39,10 +39,12 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
     ADC_LEASE_TOKEN: 'lease-token',
     ADC_ADB_WEBSOCKET_URL: url,
   });
+  const readSetting = vi.fn().mockResolvedValue({ category: 'default', platformValue: '1.0' });
+  const createLeaseInteractor = vi.fn().mockReturnValue({ readSetting });
   const { runtime, platformModule } = createRegistration(
     config,
     {},
-    { createLeaseInteractor: vi.fn(), getForegroundApp: vi.fn(), bindDeployment: vi.fn() },
+    { createLeaseInteractor, getForegroundApp: vi.fn(), bindDeployment: vi.fn() },
   );
   expect(platformModule.owner.provider).toBe('adc');
   const result = await runtime.leaseLifecycle.allocate?.(lease, { flags: { target: 'tv' } });
@@ -55,6 +57,22 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
   const device = visible?.[0];
   if (!device) throw new Error('Expected a live device.');
   expect(runtime.ownsDevice(device)).toBe(true);
+  const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
+  const facts = await owner.inspectFacts(device, ['readSetting']);
+  expect(facts.operations.readSetting).toMatchObject({
+    available: true,
+    subjects: { 'text-size': { available: true } },
+  });
+  expect(facts.operations.setSetting.available).toBe(false);
+  const scope = {
+    signal: new AbortController().signal,
+    diagnostics: { emit: vi.fn() },
+    progress: { report: vi.fn() },
+  };
+  const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+  const setting = await binding.operations.readSetting!({ setting: 'text-size' });
+  expect(setting).toMatchObject({ platformValue: '1.0' });
+  expect(readSetting).toHaveBeenCalledWith('text-size');
 
   const foreign = await runtime.deviceInventoryProvider({ ...request, leaseProvider: 'other' });
   expect(foreign).toBeNull();

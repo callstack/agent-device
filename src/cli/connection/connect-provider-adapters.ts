@@ -118,6 +118,8 @@ export async function resolveCloudSessionProfile(
   const { binding, attachment } = session;
   if (attachment.kind !== 'agent-device-daemon')
     await requireHostedPlugin(context.env, attachment.kind);
+  const target = attachment.kind === 'adc' ? attachment.target : 'mobile';
+  requireConnectionTarget(context.flags, target);
   const clientId = buildConnectClientId('cloud', binding.baseUrl, binding.id);
   const flags = {
     ...context.flags,
@@ -128,7 +130,7 @@ export async function resolveCloudSessionProfile(
     leaseBackend: undefined,
     tenant: 'cloud',
     runId: `cloud-${clientId}`,
-    target: attachment.kind === 'adc' ? attachment.target : ('mobile' as const),
+    target,
   };
   let profile: RemoteConfigProfile = {
     runId: flags.runId,
