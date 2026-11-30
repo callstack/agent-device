@@ -90,7 +90,7 @@ test('applies index after composed positional intersections using y then x', () 
     { index: 3, identifier: 'upper', rect: { x: 0, y: 80, width: 40, height: 30 } },
   ]);
   const selector = {
-    id: 'candidate-.*',
+    id: 'candidate-(low|high)',
     index: 0,
     below: { id: 'upper' },
     above: { id: 'lower' },

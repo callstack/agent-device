@@ -17,7 +17,37 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'vitest';
-import { auditDependencyClosure, type PackedManifest } from '../lib/shipped-imports.ts';
+import {
+  auditDependencyClosure,
+  assertBundledWorkspaceDependencies,
+  type PackedManifest,
+} from '../lib/shipped-imports.ts';
+
+test('a bundled workspace dependency needs rendered notice attribution', () => {
+  assert.throws(
+    () => assertBundledWorkspaceDependencies(new Set(['regexpp']), new Set(), new Map()),
+    /does not attribute rendered regexpp modules/,
+  );
+  assert.doesNotThrow(() =>
+    assertBundledWorkspaceDependencies(
+      new Set(['regexpp']),
+      new Set(['regexpp@4.12.2 (MIT)']),
+      new Map(),
+    ),
+  );
+});
+
+test('a bundled workspace dependency cannot retain a shipped runtime import', () => {
+  assert.throws(
+    () =>
+      assertBundledWorkspaceDependencies(
+        new Set(['regexpp']),
+        new Set(['regexpp@4.12.2 (MIT)']),
+        new Map([['regexpp', ['dist/cli.js']]]),
+      ),
+    /still imports regexpp at runtime/,
+  );
+});
 
 const tempRoots: string[] = [];
 

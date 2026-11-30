@@ -37,6 +37,7 @@ test('plain http upstream off loopback is refused ahead of any send', async () =
   const proxy = proxyFor('http://upstream.example.test:4310');
   const response = await proxy.handle(health());
   expect(response.status).toBe(400);
+  expect(await response.text()).not.toMatch(/daemon-secret/);
   expect(atSend).toEqual([]);
   expect(stderr).not.toMatch(/daemon-secret|AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT/);
 });

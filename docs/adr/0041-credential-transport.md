@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-28). Enforcement is implemented by `admitCredentialDestination`.
+Accepted (2026-11-28). `admitCredentialDestination` and upload tickets' `credentialTransportRefusal` use the shared rule.
 ADR 0006 continues to govern checked RPC.
 
 ## Rules at a glance

@@ -16,7 +16,9 @@ afterEach(() => {
 });
 
 test('a plain http daemon off loopback is refused before the token leaves', async () => {
-  const request = vi.spyOn(http, 'request');
+  const request = vi.spyOn(http, 'request').mockImplementation(() => {
+    throw new Error('insecure request reached the transport');
+  });
 
   await assert.rejects(
     assertRemoteServesCheckedRpc(

@@ -554,7 +554,10 @@ async function assertRecordingArtifactRoundTrip(
   assert.equal(stop.recording, 'stopped');
   const landed = stop.outPath;
   assert.equal(path.dirname(landed), paths.cwd);
-  assert.match(path.basename(landed), /^remote-recording-[0-9a-f-]{36}\.mp4$/);
+  assert.match(
+    path.basename(landed),
+    /^remote-recording-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.mp4$/,
+  );
   assert.deepEqual(fs.readFileSync(landed), RECORDING_BYTES);
   assert.equal(fs.existsSync(paths.recordingPath), false);
   assert.deepEqual(

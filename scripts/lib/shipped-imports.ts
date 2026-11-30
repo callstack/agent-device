@@ -59,6 +59,22 @@ export type PackedManifest = {
   peerDependencies?: Record<string, string>;
 };
 
+/** Prove that a workspace runtime dependency omitted from the root manifest is in the packed code. */
+export function assertBundledWorkspaceDependencies(
+  names: ReadonlySet<string>,
+  attributionLabels: ReadonlySet<string>,
+  importedBy: ReadonlyMap<string, unknown>,
+): void {
+  for (const name of names) {
+    if (![...attributionLabels].some((label) => label.startsWith(`${name}@`))) {
+      throw new Error(`The packed bundle does not attribute rendered ${name} modules.`);
+    }
+    if (importedBy.has(name)) {
+      throw new Error(`The packed bundle still imports ${name} at runtime.`);
+    }
+  }
+}
+
 /** Every file extension the package ships that Node can resolve a specifier from. */
 const SHIPPED_SOURCE = /\.(?:m?js|cjs|d\.ts)$/;
 

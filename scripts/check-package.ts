@@ -28,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   auditDependencyClosure,
+  assertBundledWorkspaceDependencies,
   type PackedManifest as PackedDependencies,
 } from './lib/shipped-imports.ts';
 import { assertInstalledSnapshotBridge } from './size-report-install.mjs';
@@ -36,6 +37,7 @@ import { bundledDependencyNames } from './bundled-dependency-names.ts';
 import { readWorkspacePackages } from './layering/package-boundaries.ts';
 import {
   assertBundledLicenseNotices,
+  BUNDLED_LICENSE_NOTICES_PATH,
   parseNpmPackOutput,
   type NpmPackEntry,
 } from './size-report-package.mjs';
@@ -295,16 +297,13 @@ try {
     ),
   );
   const notices = readLicenseNotices(
-    fs.readFileSync(path.join(installedRoot, 'dist/src/THIRD_PARTY_NOTICES.txt'), 'utf8'),
+    fs.readFileSync(path.join(installedRoot, BUNDLED_LICENSE_NOTICES_PATH), 'utf8'),
   );
-  for (const name of bundledWorkspaceDependencies) {
-    if (!notices.attributions.some(({ label }) => label.startsWith(`${name}@`))) {
-      throw new Error(`The packed bundle does not attribute rendered ${name} modules.`);
-    }
-    if (importedBy.has(name)) {
-      throw new Error(`The packed bundle still imports ${name} at runtime.`);
-    }
-  }
+  assertBundledWorkspaceDependencies(
+    bundledWorkspaceDependencies,
+    new Set(notices.attributions.map(({ label }) => label)),
+    importedBy,
+  );
   step(
     `Confirmed ${bundledWorkspaceDependencies.size} workspace runtime dependencies are bundled.`,
   );

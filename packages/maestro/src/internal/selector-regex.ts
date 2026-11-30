@@ -15,24 +15,13 @@ const parser = new RegExpParser();
 const matcherCache = new Map<string, { literal: string } | { regex: RegExp }>();
 
 export function matchesMaestroRegex(value: string, pattern: string): boolean {
-  if (normalizeText(value) === normalizeText(pattern)) {
-    if (literalFromMaestroRegex(pattern) === undefined) matcherForPattern(pattern);
-    return true;
-  }
   const matcher = matcherForPattern(pattern);
-  if ('literal' in matcher)
-    return value.toLocaleLowerCase() === matcher.literal.toLocaleLowerCase();
-  if (value.length > MAX_VALUE_LENGTH) {
-    throw new AppError('INVALID_ARGS', 'Maestro selector node value exceeds 8192 characters.', {
-      reason: MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason,
-      retriable: false,
-    });
-  }
+  if ('literal' in matcher) return normalizeText(value) === normalizeText(matcher.literal);
+  if (value.length > MAX_VALUE_LENGTH) return false;
   return matcher.regex.test(value);
 }
 
 function matcherForPattern(pattern: string): { literal: string } | { regex: RegExp } {
-  if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
   const cached = matcherCache.get(pattern);
   if (cached) return cached;
   const literal = literalFromMaestroRegex(pattern);
@@ -40,6 +29,7 @@ function matcherForPattern(pattern: string): { literal: string } | { regex: RegE
   if (literal !== undefined) {
     matcher = { literal };
   } else {
+    if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
     assertBoundedMaestroPattern(pattern);
     try {
       matcher = { regex: new RegExp(`^(?:${pattern})$`, 'ims') };
@@ -85,8 +75,31 @@ function assertBoundedMaestroPattern(pattern: string): void {
 function assertDisjointAlternativeQuantifiers(node: AST.Alternative): void {
   for (let index = 0; index < node.elements.length; index += 1) {
     const first = node.elements[index];
-    if (first?.type !== 'Quantifier' || first.max === first.min) continue;
-    assertDisjointFollowingQuantifiers(node.elements, index, first);
+    if (first?.type === 'Quantifier' && first.max !== first.min) {
+      assertDisjointFollowingQuantifiers(node.elements, index, first);
+    } else if (first?.type === 'Group' || first?.type === 'CapturingGroup') {
+      assertDisjointGroupedQuantifiers(node.elements, index, first);
+    }
+  }
+}
+
+function assertDisjointGroupedQuantifiers(
+  elements: AST.Alternative['elements'],
+  index: number,
+  group: AST.Group | AST.CapturingGroup,
+): void {
+  const nested: AST.Quantifier[] = [];
+  visitRegExpAST(group, {
+    onQuantifierEnter(node) {
+      if (node.max > node.min) nested.push(node);
+    },
+  });
+  if (nested.length === 0) return;
+  for (const later of elements.slice(index + 1)) {
+    if (later.type !== 'Quantifier' || later.max === later.min) continue;
+    if (nested.some((earlier) => !quantifiedAtomsAreDisjoint(earlier.element, later.element))) {
+      unsafeMaestroRegex();
+    }
   }
 }
 
@@ -97,7 +110,11 @@ function assertDisjointFollowingQuantifiers(
 ): void {
   for (let next = index + 1; next < elements.length; next += 1) {
     const element = elements[next];
-    if (element?.type === 'Assertion') continue;
+    if (element?.type === 'Assertion') {
+      if ('alternatives' in element) unsafeMaestroRegex();
+      continue;
+    }
+    if (element?.type === 'Group' || element?.type === 'CapturingGroup') unsafeMaestroRegex();
     if (element?.type === 'Quantifier') {
       if (
         element.max > element.min &&
@@ -135,6 +152,12 @@ function unsafeMaestroRegex(): never {
 }
 
 export function literalFromMaestroRegex(pattern: string): string | undefined {
+  if (pattern.length > MAX_PATTERN_LENGTH) {
+    for (const character of pattern) {
+      if (REGEX_SYNTAX.has(character)) return undefined;
+    }
+    return pattern;
+  }
   try {
     new RegExp(pattern);
   } catch {
