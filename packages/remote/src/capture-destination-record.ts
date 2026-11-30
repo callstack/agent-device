@@ -5,14 +5,13 @@ import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import { parsePerfRuntimeRequest } from '@agent-device/capture-kit/perf-runtime-plan';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import { CAPTURE_IDENTITY_REASONS } from '@agent-device/kernel/errors';
 import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
 type Capture = { action: 'start' | 'stop'; family: string };
-type Active = { state: 'active'; generation: string; destination: string };
-type Pending = { state: 'pending'; generation: string };
-type RecordState = Active | Pending;
-
+type Active = { generation: string; destination: string };
+type RecordState = { active?: Active; pending: string[] };
 const stopGenerations = new WeakMap<DaemonWireRequest, { file: string; generation: string }>();
 
 function captureOf(req: DaemonWireRequest): Capture | undefined {
@@ -35,12 +34,7 @@ function captureOf(req: DaemonWireRequest): Capture | undefined {
   return undefined;
 }
 
-function recordFile(
-  stateDir: string,
-  baseUrl: string,
-  req: DaemonWireRequest,
-  family: string,
-): string {
+function sessionRecordDir(stateDir: string, baseUrl: string, req: DaemonWireRequest): string {
   const scope = leaseScopeFromRequest(req);
   const key = crypto
     .createHash('sha256')
@@ -51,11 +45,20 @@ function recordFile(
         scope.runId ?? null,
         scope.leaseId ?? null,
         req.session ?? null,
-        family,
       ]),
     )
     .digest('hex');
-  return path.join(stateDir, 'remote-connections', 'capture-destinations', `${key}.json`);
+  return path.join(stateDir, 'remote-connections', 'capture-destinations', key);
+}
+
+function recordFile(
+  stateDir: string,
+  baseUrl: string,
+  req: DaemonWireRequest,
+  family: string,
+): string {
+  const key = crypto.createHash('sha256').update(family).digest('hex');
+  return path.join(sessionRecordDir(stateDir, baseUrl, req), `${key}.json`);
 }
 
 function readRecord(file: string): RecordState | undefined {
@@ -67,19 +70,27 @@ function readRecord(file: string): RecordState | undefined {
   }
   if (typeof value !== 'object' || value === null) return undefined;
   const record = value as Partial<RecordState>;
-  if (typeof record.generation !== 'string') return undefined;
-  if (record.state === 'active') {
-    return typeof record.destination === 'string' && path.isAbsolute(record.destination)
-      ? { state: 'active', generation: record.generation, destination: record.destination }
-      : undefined;
-  }
-  if (record.state !== 'pending') return undefined;
-  return { state: 'pending', generation: record.generation };
+  if (!Array.isArray(record.pending) || !record.pending.every((id) => typeof id === 'string'))
+    return undefined;
+  const active = record.active;
+  if (
+    active !== undefined &&
+    (typeof active.generation !== 'string' ||
+      typeof active.destination !== 'string' ||
+      !path.isAbsolute(active.destination))
+  )
+    return undefined;
+  return { ...(active ? { active } : {}), pending: record.pending };
 }
 
 function writeRecord(file: string, record: RecordState): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   publishFileSync({ destination: file, contents: `${JSON.stringify(record)}\n`, mode: 0o600 });
+}
+
+function settleRecord(file: string, record: RecordState): void {
+  if (!record.active && record.pending.length === 0) fs.rmSync(file, { force: true });
+  else writeRecord(file, record);
 }
 
 async function withRecordLock<T>(file: string, task: () => Promise<T>): Promise<T> {
@@ -105,43 +116,59 @@ export async function sendRemoteCapture(
   send: (req: DaemonWireRequest) => Promise<DaemonResponse>,
 ): Promise<DaemonResponse> {
   const capture = captureOf(req);
-  if (!capture) return await send(req);
+  if (!capture) {
+    const response = await send(req);
+    if (response.ok && req.command === 'close')
+      await retireClosedSessionCaptures(baseUrl, req, stateDir);
+    return response;
+  }
   const file = recordFile(stateDir, baseUrl, req, capture.family);
   if (capture.action === 'stop') {
     const active = await withRecordLock(file, async () => {
       const current = readRecord(file);
-      return current?.state === 'active' ? current : undefined;
+      return current?.pending.length === 0 ? current.active : undefined;
     });
     if (!active) return await send(req);
     const hasExplicitPath = typeof req.meta?.clientArtifactPaths?.outPath === 'string';
     const sent = hasExplicitPath
       ? req
-      : {
-          ...req,
-          meta: {
-            ...req.meta,
-            clientArtifactPaths: { ...req.meta?.clientArtifactPaths, outPath: active.destination },
-          },
-        };
+      : { ...req, meta: { ...req.meta, captureId: active.generation } };
     stopGenerations.set(sent, { file, generation: active.generation });
-    return await send(sent);
+    const response = await send(sent);
+    if (!response.ok && response.error.details?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
+      await retireSuccessfulCaptureStop(sent);
+    return response;
   }
 
   const generation = crypto.randomUUID();
   await withRecordLock(file, async () => {
-    writeRecord(file, { state: 'pending', generation });
+    const current = readRecord(file);
+    writeRecord(file, {
+      ...(current?.active ? { active: current.active } : {}),
+      pending: [...(current?.pending ?? []), generation],
+    });
   });
-  const response = await send(req);
-  if (!response.ok) return response;
+  const response = await send({ ...req, meta: { ...req.meta, captureId: generation } });
+  if (
+    !response.ok &&
+    response.error.details?.reason !== CAPTURE_IDENTITY_REASONS.alreadyActive.reason
+  )
+    return response;
   const destination = req.meta?.clientArtifactPaths?.outPath;
   await withRecordLock(file, async () => {
     const current = readRecord(file);
-    if (current?.state !== 'pending' || current.generation !== generation) return;
-    if (typeof destination === 'string' && path.isAbsolute(destination)) {
-      writeRecord(file, { state: 'active', generation, destination });
-    } else {
-      fs.rmSync(file, { force: true });
-    }
+    if (!current?.pending.includes(generation)) return;
+    const pending = current.pending.filter((id) => id !== generation);
+    const active = response.ok
+      ? response.data?.clientCaptureId === generation &&
+        typeof destination === 'string' &&
+        path.isAbsolute(destination)
+        ? { generation, destination }
+        : undefined
+      : response.error.details?.clientCaptureId === current.active?.generation
+        ? current.active
+        : undefined;
+    settleRecord(file, { ...(active ? { active } : {}), pending });
   });
   return response;
 }
@@ -153,8 +180,51 @@ export async function retireSuccessfulCaptureStop(req: DaemonWireRequest): Promi
   stopGenerations.delete(req);
   await withRecordLock(owned.file, async () => {
     const current = readRecord(owned.file);
-    if (current?.state === 'active' && current.generation === owned.generation) {
-      fs.rmSync(owned.file, { force: true });
-    }
+    if (current?.active?.generation === owned.generation)
+      settleRecord(owned.file, { pending: current.pending });
   });
+}
+
+/** A response can use a saved path only when it confirms this client's live capture identity. */
+export async function confirmedCaptureStopRequest(
+  req: DaemonWireRequest,
+  response: Extract<DaemonResponse, { ok: true }>,
+): Promise<DaemonWireRequest> {
+  const owned = stopGenerations.get(req);
+  if (!owned || response.data?.clientCaptureId !== owned.generation) return req;
+  const active = await withRecordLock(owned.file, async () => {
+    const current = readRecord(owned.file);
+    return current?.pending.length === 0 && current.active?.generation === owned.generation
+      ? current.active
+      : undefined;
+  });
+  if (!active || typeof req.meta?.clientArtifactPaths?.outPath === 'string') return req;
+  return {
+    ...req,
+    meta: {
+      ...req.meta,
+      clientArtifactPaths: { ...req.meta?.clientArtifactPaths, outPath: active.destination },
+    },
+  };
+}
+
+/** A successful full close ends all captures attached to this session address. */
+export async function retireClosedSessionCaptures(
+  baseUrl: string,
+  req: DaemonWireRequest,
+  stateDir: string,
+): Promise<void> {
+  if (req.command !== 'close') return;
+  const dir = sessionRecordDir(stateDir, baseUrl, req);
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(dir).filter((entry) => entry.endsWith('.json'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  for (const entry of entries) {
+    const file = path.join(dir, entry);
+    await withRecordLock(file, async () => fs.rmSync(file, { force: true }));
+  }
 }

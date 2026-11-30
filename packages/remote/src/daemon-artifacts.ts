@@ -535,11 +535,12 @@ export async function materializeRemoteArtifacts(
 ): Promise<DaemonResponse> {
   if (!info.baseUrl) return response;
   const captures = await import('./capture-destination-record.ts');
+  const downloadRequest = await captures.confirmedCaptureStopRequest(req, response);
   await captures.retireSuccessfulCaptureStop(req);
   const endpoint = { baseUrl: info.baseUrl, token: info.token };
   const artifacts = Array.isArray(response.data?.artifacts) ? response.data.artifacts : [];
   const download = (scripts?: SessionScriptDelivery) =>
-    downloadResponseArtifacts(endpoint, req, response, host, scripts);
+    downloadResponseArtifacts(endpoint, downloadRequest, response, host, scripts);
   // A receipt is a delivery instruction of its own: a batch answer may carry one while naming no
   // publication and no script artifact of its own (#4595).
   if (

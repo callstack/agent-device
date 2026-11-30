@@ -36,14 +36,21 @@ function fixture() {
   return { root, session, sessionStore };
 }
 
-function request(positionals: string[], clientOutPath?: string): DaemonRequest {
+function request(positionals: string[], clientOutPath?: string, captureId?: string): DaemonRequest {
   return {
     token: 'token',
     session: 'trace-session',
     command: 'trace',
     positionals,
     flags: {},
-    ...(clientOutPath ? { meta: { clientArtifactPaths: { outPath: clientOutPath } } } : {}),
+    ...(clientOutPath || captureId
+      ? {
+          meta: {
+            ...(clientOutPath ? { clientArtifactPaths: { outPath: clientOutPath } } : {}),
+            ...(captureId ? { captureId } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -67,6 +74,36 @@ test('starts and stops one trace through the session-owned trace slot', () => {
   });
   expect(stop).toMatchObject({ ok: true, data: { trace: 'stopped' } });
   expect(session.trace).toBeUndefined();
+});
+
+test('a stale client capture identity cannot stop a reopened trace', () => {
+  const { session, sessionStore } = fixture();
+  const host = createTestHostEnvironment();
+  const started = handleTraceCommand({
+    host,
+    req: request(['start'], undefined, 'capture-b'),
+    sessionName: session.name,
+    sessionStore,
+  });
+  expect(started).toMatchObject({ ok: true, data: { clientCaptureId: 'capture-b' } });
+  const stale = handleTraceCommand({
+    host,
+    req: request(['stop'], undefined, 'capture-a'),
+    sessionName: session.name,
+    sessionStore,
+  });
+  expect(stale).toMatchObject({
+    ok: false,
+    error: { details: { reason: 'capture-identity-mismatch' } },
+  });
+  expect(session.trace).toBeDefined();
+  const stopped = handleTraceCommand({
+    host,
+    req: request(['stop'], undefined, 'capture-b'),
+    sessionName: session.name,
+    sessionStore,
+  });
+  expect(stopped).toMatchObject({ ok: true, data: { clientCaptureId: 'capture-b' } });
 });
 
 test('relocates trace output and projects the client artifact path', () => {

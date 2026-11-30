@@ -39,12 +39,13 @@ export function bindSessionPerfCapture(
   sessionStore: SessionStore,
   ref: SessionRef,
   clientOutPath?: string,
+  clientCaptureId?: string,
 ) {
   return bindSessionCapture(sessionStore, ref, {
     read: (session) => session.perfCapture,
     write: (perfCapture) => {
       sessionStore.update(ref, {
-        perfCapture: perfCapture ? { ...perfCapture, clientOutPath } : undefined,
+        perfCapture: perfCapture ? { ...perfCapture, clientOutPath, clientCaptureId } : undefined,
       });
     },
   });

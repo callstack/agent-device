@@ -1,13 +1,10 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import { CAPTURE_IDENTITY_REASONS } from '@agent-device/kernel/errors';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  parseTraceAction,
-  TRACE_ACTION_REQUIRED_MESSAGE,
-  type TraceCommandResult,
-} from '@agent-device/contracts/recording';
+import { parseTraceAction, TRACE_ACTION_REQUIRED_MESSAGE } from '@agent-device/contracts/recording';
 import type { SessionStore } from '../../core/session-store.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { requestCwd } from '../../core/context.ts';
@@ -38,7 +35,11 @@ function startTrace(
   ref: SessionRef,
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
-  if (session.trace) return errorResponse('INVALID_ARGS', 'trace already in progress');
+  if (session.trace)
+    return errorResponse('INVALID_ARGS', 'trace already in progress', {
+      reason: CAPTURE_IDENTITY_REASONS.alreadyActive.reason,
+      clientCaptureId: session.trace.clientCaptureId,
+    });
   const outPath = expandSessionPath(
     req.positionals?.[1] ?? sessionStore.defaultTracePath(session),
     requestCwd(req, host),
@@ -47,6 +48,7 @@ function startTrace(
   fs.appendFileSync(outPath, '');
   session.trace = {
     outPath,
+    clientCaptureId: req.meta?.captureId,
     startedAt: Date.now(),
     clientOutPath: req.meta?.clientArtifactPaths?.outPath,
     ...(req.internal?.publicNetworkOnly ? { remoteCaptureOutputPath: outPath } : {}),
@@ -55,7 +57,11 @@ function startTrace(
   recordSessionAction(sessionStore, ref, req, req.command, { action: 'start', outPath });
   return {
     ok: true,
-    data: { trace: 'started', outPath } satisfies TraceCommandResult,
+    data: {
+      trace: 'started',
+      outPath,
+      ...(req.meta?.captureId ? { clientCaptureId: req.meta.captureId } : {}),
+    },
   };
 }
 
@@ -67,6 +73,11 @@ function stopTrace(
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
   if (!session.trace) return errorResponse('INVALID_ARGS', 'no active trace');
+  if (req.meta?.captureId && req.meta.captureId !== session.trace.clientCaptureId)
+    return errorResponse('INVALID_ARGS', 'trace capture identity changed', {
+      reason: CAPTURE_IDENTITY_REASONS.mismatch.reason,
+    });
+  const clientCaptureId = session.trace.clientCaptureId;
   const outPath = relocateTraceOutput(
     requestCwd(req, host),
     session.trace.outPath,
@@ -86,6 +97,7 @@ function stopTrace(
       {
         trace: 'stopped',
         outPath,
+        ...(clientCaptureId ? { clientCaptureId } : {}),
         artifacts: [
           {
             field: 'outPath',
@@ -95,7 +107,7 @@ function stopTrace(
             fileName: path.basename(clientOutPath ?? outPath),
           },
         ],
-      } satisfies TraceCommandResult,
+      },
       daemonOwned ? 'daemon' : 'caller',
       tenantId,
     ),

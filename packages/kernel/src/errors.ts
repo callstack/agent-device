@@ -496,6 +496,12 @@ export const DURABLE_RESOURCE_REASONS = {
   transportNotReattachable: { reason: 'transport-not-reattachable' },
 } as const satisfies ReasonTable<'durable captures'>;
 
+/** Refusals that identify the live trace or native perf capture without trusting an output path. */
+export const CAPTURE_IDENTITY_REASONS = {
+  alreadyActive: { reason: 'capture-already-active' },
+  mismatch: { reason: 'capture-identity-mismatch' },
+} as const satisfies ReasonTable<'capture identity'>;
+
 const REQUEST_CANCELED_HINT =
   'The request was canceled intentionally (explicit cancel or client disconnect) — no retry is needed unless the cancellation was unintended.';
 

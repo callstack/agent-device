@@ -224,6 +224,7 @@ export type SessionState = {
   snapshotDiagnostics?: SnapshotDiagnosticsState;
   trace?: {
     outPath: string;
+    clientCaptureId?: string;
     clientOutPath?: string;
     remoteCaptureOutputPath?: string;
     remoteCaptureTenantId?: string;
@@ -231,6 +232,7 @@ export type SessionState = {
   };
   /** Native profiling mechanics stay behind one exact-owner durable handle. */
   perfCapture?: {
+    clientCaptureId?: string;
     clientOutPath?: string;
     handle: PerfNativeCaptureLiveHandle;
     envelope: DurableResourceEnvelope<'perf-capture'>;
