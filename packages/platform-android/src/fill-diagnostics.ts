@@ -2,6 +2,7 @@ import type { Rect } from '@agent-device/kernel/snapshot';
 
 export type AndroidFillVerificationNode = {
   text: string | null;
+  textClipped?: boolean;
   className: string | null;
   resourceId: string | null;
   packageName: string | null;
@@ -19,7 +20,7 @@ export type AndroidFillVerificationNode = {
   placeholder: string | null;
 };
 
-export type FillFailureReason = 'ime_capture' | 'masked_unverified' | 'text_mismatch';
+export type FillFailureReason = 'ime_capture' | 'masked_unverified' | 'text_clipped' | 'text_mismatch';
 
 export type AndroidFillVerification = {
   ok: boolean;

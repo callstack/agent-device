@@ -210,16 +210,22 @@ final class AccessibilityTreeXml {
       return;
     }
     xml.append(prefix);
+    int valueStart = xml.length();
     int consumed = appendEscaped(xml, value, escapedBudget);
+    String clippedMarker = " " + name + "-clipped=\"true\"";
+    if (consumed < value.length()
+        && escapedBudget < maxAttributeChars
+        && escapedBudget >= clippedMarker.length()) {
+      xml.setLength(valueStart);
+      consumed = appendEscaped(xml, value, escapedBudget - clippedMarker.length());
+    }
     xml.append('"');
     if (consumed < value.length()) {
-      String clippedMarker = " " + name + "-clipped=\"true\"";
-      if (escapedBudget < maxAttributeChars
-          || xml.length() + clippedMarker.length() > maxXmlChars) {
-        stats.truncated = true;
-      } else {
+      boolean markerFits = xml.length() + clippedMarker.length() <= maxXmlChars;
+      if (markerFits) {
         xml.append(clippedMarker);
       }
+      if (escapedBudget < maxAttributeChars || !markerFits) stats.truncated = true;
     }
   }
 

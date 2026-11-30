@@ -25,6 +25,8 @@ export type {
 /** Parsed node metadata plus status/navigation subtree provenance when present. */
 export type AndroidUiNodeMetadata = {
   text: string | null;
+  /** Helper-only: the `text` attribute contains only a prefix of the observed value. */
+  textClipped?: boolean;
   desc: string | null;
   resourceId: string | null;
   packageName: string | null;
@@ -165,6 +167,7 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
   };
   return {
     text: getAttr('text'),
+    ...optionalBoolAttr('textClipped', 'text-clipped'),
     desc: getAttr('content-desc'),
     resourceId: getAttr('resource-id'),
     packageName: getAttr('package'),

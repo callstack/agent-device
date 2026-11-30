@@ -12,6 +12,7 @@ public final class AccessibilityTreeXmlTest {
     assertLongClickable(false, " long-clickable=\"false\"");
     assertAppAttributeBoundsEscapedOutput();
     assertTextAttributeAdmitsMaximumFill();
+    assertDocumentLimitedTextMarksClip();
     assertWindowBudgetUsesDocumentLength();
   }
 
@@ -52,6 +53,16 @@ public final class AccessibilityTreeXmlTest {
         nextWindow, "&".repeat(64), stats, AccessibilityTreeXml.remainingDocumentChars(document));
     if (!stats.truncated || nextWindow.length() > 16) {
       throw new AssertionError("A second window must use only the document's remaining characters");
+    }
+  }
+
+  private static void assertDocumentLimitedTextMarksClip() {
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
+    AccessibilityTreeXml.appendTextAttribute(xml, "x".repeat(70 * 1024), stats, 64 * 1024);
+    if (!stats.truncated || !xml.toString().endsWith(" text-clipped=\"true\"")
+        || xml.length() > 64 * 1024) {
+      throw new AssertionError("Document-limited text must report its clip within the document budget");
     }
   }
 
