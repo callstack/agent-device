@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { portableXctestrun, requireSafeRelativePath } from './ios-local-runner-xctestrun.mjs';
+import { portableXctestrunXml, requireSafeRelativePath } from './ios-local-runner-xctestrun.mjs';
 import { isReleaseVersion } from './release-version.mjs';
 import { computeRunnerSourceFingerprint } from '../packages/apple-runner/src/runner-source.ts';
 
@@ -138,17 +138,16 @@ function packageLocalRunner(version, derivedPath, xctestrunPath, outputDir) {
     path.resolve(derivedPath),
     sourceXctestrun,
   );
-  const portable = portableXctestrun(plist(sourceXctestrun));
+  const portableXml = portableXctestrunXml(
+    execFileSync('plutil', ['-convert', 'xml1', '-o', '-', sourceXctestrun], { encoding: 'utf8' }),
+  );
   const runnerSourceFingerprint = resolveReleaseSourceFingerprint(build.runnerSourceFingerprint);
   const { productPaths } = build.artifacts;
   const appPaths = resolveAppPaths(productPaths, products);
 
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-ios-local-runner-'));
   try {
-    // The archive ships exactly the plist that portableXctestrun validated.
-    execFileSync('plutil', ['-convert', 'xml1', '-o', path.join(stage, xctestrun), '-'], {
-      input: JSON.stringify(portable),
-    });
+    fs.writeFileSync(path.join(stage, xctestrun), portableXml);
     stageProducts(stage, { products, realProducts, appPaths, productPaths });
     writeRelease({
       version,
