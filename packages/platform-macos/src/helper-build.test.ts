@@ -91,7 +91,11 @@ const runCommand = async (cmd: string, args: string[]) => {
 
 // The helper is a macOS-only build and the lane that scores this file runs on Linux, so the host
 // reports macOS. The toolbox is unscoped: a scoped request names its own helper binary instead.
-const box = macOsToolboxFixture({ runCommand, scoped: false, hostOs: 'darwin' });
+const fixture = macOsToolboxFixture({ runCommand, scoped: false, hostOs: 'darwin' });
+const box = {
+  ...fixture,
+  tools: { ...fixture.tools, developerDir: async () => process.env.DEVELOPER_DIR || undefined },
+};
 
 const scratchRoot = await mkdtempForTest('agent-device-macos-helper-build-');
 layout.home = path.join(scratchRoot, 'home');
