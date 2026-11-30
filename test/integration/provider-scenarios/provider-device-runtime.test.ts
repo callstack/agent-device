@@ -154,7 +154,7 @@ test('provider lease allocation is refused when no registered runtime claims the
     assert.equal(details.reason, 'provider-not-registered');
     assert.equal(details.provider, 'testmu');
     assert.deepEqual(details.registeredProviders, [FAKE_PROVIDER]);
-    assert.match(String(error.hint), /Restart the daemon/);
+    assert.match(String(error.hint), /restart the daemon/i);
     const retried = await daemon.callCommand(
       'lease_allocate',
       [],
