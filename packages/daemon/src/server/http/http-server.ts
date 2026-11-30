@@ -228,6 +228,7 @@ export async function createDaemonHttpServer(options: {
             authHook,
             expectedToken: token,
             daemonRequest: request.daemonRequest,
+            signal: responseDisconnectSignal(request.req, request.res),
           }),
       })
     ) {
@@ -246,6 +247,7 @@ export async function createDaemonHttpServer(options: {
             authHook,
             expectedToken: token,
             leaseRegistry: options.leaseRegistry,
+            signal: responseDisconnectSignal(request.req, request.res),
           }),
       })
     ) {

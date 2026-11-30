@@ -1,7 +1,8 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { createDaemonHttpServer } from './http-server.ts';
 import {
@@ -104,4 +105,29 @@ test('aux route: a hook returning an invalid tenantId answers 500, not a 401 cal
       assert.match(body.error ?? '', /invalid tenantId/i);
     },
   );
+});
+
+test('aux route: a disconnected caller cancels a nonresolving auth hook', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const state = globalThis as typeof globalThis & { __auxAuthHookSignal?: AbortSignal };
+  try {
+    await withAuxRouteAndHook(
+      'export default ({ signal }) => { globalThis.__auxAuthHookSignal = signal; return new Promise(() => {}); };',
+      async ({ baseUrl }) => {
+        const target = new URL('/sessions/default/requests/abc123/diagnostics', baseUrl);
+        const request = http.request(target, {
+          headers: { authorization: `Bearer ${DAEMON_TOKEN}` },
+        });
+        request.on('error', () => {});
+        request.end();
+        await vi.waitFor(() => assert.ok(state.__auxAuthHookSignal), { timeout: 1_000 });
+        const signal = state.__auxAuthHookSignal;
+        assert.ok(signal);
+        request.destroy();
+        await vi.waitFor(() => assert.equal(signal.aborted, true), { timeout: 1_000 });
+      },
+    );
+  } finally {
+    delete state.__auxAuthHookSignal;
+  }
 });
