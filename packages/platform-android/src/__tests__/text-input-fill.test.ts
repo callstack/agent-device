@@ -540,6 +540,18 @@ test('verifyAndroidFilledTextInHierarchy rejects near-complete prefixes', () => 
   assert.equal(verification.actual, 'filed the expens');
 });
 
+test('verifyAndroidFilledTextInHierarchy does not verify clipped text prefixes', () => {
+  const xml = androidInputXml({ text: 'filed the expense' }).replace(
+    'text="filed the expense"',
+    'text="filed the expense" text-clipped="true"',
+  );
+  const verification = verifyAndroidFilledTextInHierarchy(xml, 10, 10, 'filed the expense');
+
+  assert.equal(verification.ok, false);
+  assert.equal(verification.reason, 'text_clipped');
+  assert.equal(verification.actualInput?.textClipped, true);
+});
+
 test('verifyAndroidFilledTextInHierarchy does not treat inputmethod substring as IME ownership', () => {
   const verification = verifyAndroidFilledTextInHierarchy(
     appPackageWithInputMethodSubstringHierarchy(),

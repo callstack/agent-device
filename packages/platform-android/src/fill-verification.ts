@@ -361,6 +361,16 @@ function verifyAndroidFilledTextInObservation(
     };
   }
 
+  if (inspection.actualInput?.textClipped) {
+    return {
+      ok: false,
+      actual: inspection.actualInput.text,
+      reason: 'text_clipped',
+      targetInput: inspection.targetInput,
+      actualInput: inspection.actualInput,
+    };
+  }
+
   return (
     maskedAndroidFillVerification(inspection, expected) ??
     textAndroidFillVerification(inspection, expected)
@@ -402,6 +412,9 @@ export function androidFillFailureMessage(verification: AndroidFillVerification 
   }
   if (verification?.reason === 'masked_unverified') {
     return 'Android fill verification could not confirm masked text value';
+  }
+  if (verification?.reason === 'text_clipped') {
+    return 'Android fill verification could not confirm clipped text value';
   }
   return 'Android fill verification failed';
 }
@@ -626,6 +639,7 @@ function androidFillCandidateFromNode(
   const area = Math.max(1, node.rect.width * node.rect.height);
   return {
     text: text || null,
+    textClipped: node.textClipped === true,
     className: node.className,
     resourceId: node.resourceId,
     packageName: node.packageName,

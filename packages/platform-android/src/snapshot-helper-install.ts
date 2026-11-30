@@ -16,7 +16,6 @@ import type {
   AndroidSnapshotHelperInstallPolicy,
   AndroidSnapshotHelperInstallResult,
 } from './snapshot-helper-types.ts';
-import { getLiveAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
 
 const installedSnapshotHelpers = new Map<string, number>();
 
@@ -82,7 +81,6 @@ function forgetInstalledSnapshotHelper(cacheKey: string | undefined): void {
 
 async function inspectCachedSnapshotHelper(options: {
   installCacheKey: string | undefined;
-  deviceKey: string | undefined;
   cachedVersionCode: number | undefined;
   installPolicy: AndroidSnapshotHelperInstallPolicy;
   inspectInstalled: boolean | undefined;
@@ -95,24 +93,11 @@ async function inspectCachedSnapshotHelper(options: {
 }): Promise<Awaited<ReturnType<typeof inspectInstalledAndroidHelper>> | undefined> {
   if (
     !options.installCacheKey ||
-    !options.deviceKey ||
     options.installPolicy === 'always' ||
     options.inspectInstalled ||
     options.cachedVersionCode === undefined
   ) {
     return undefined;
-  }
-  const liveSession = await getLiveAndroidSnapshotHelperSession(options.deviceKey);
-  if (
-    liveSession?.helper.packageName === options.packageName &&
-    liveSession.helper.helperVersionCode === options.versionCode &&
-    liveSession.helper.sha256 === options.sha256
-  ) {
-    return {
-      reason: 'current',
-      installedVersionCode: options.cachedVersionCode,
-      installedSha256: options.sha256,
-    };
   }
   return await inspectInstalledAndroidHelper({
     adb: options.adb,
@@ -154,7 +139,6 @@ export async function ensureAndroidSnapshotHelper(options: {
     : undefined;
   const cachedInstalledState = await inspectCachedSnapshotHelper({
     installCacheKey,
-    deviceKey: options.deviceKey,
     cachedVersionCode,
     installPolicy,
     inspectInstalled: options.inspectInstalled,

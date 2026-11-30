@@ -401,7 +401,7 @@ test('installing a same-version different-sha helper evicts the stale install me
   assert.deepEqual(installs, [apkPathB, apkPathA]);
 });
 
-test('ensureAndroidSnapshotHelper revalidates a cached same-version helper digest', async () => {
+test('ensureAndroidSnapshotHelper revalidates a cached digest while a session stays live', async () => {
   const tmpDir = await mkdtempForTest('snapshot-helper-install-cache-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
@@ -463,16 +463,16 @@ test('ensureAndroidSnapshotHelper revalidates a cached same-version helper diges
   assert.equal(cached.reason, 'current');
   assert.equal(cached.installed, false);
   assert.equal(cached.installedVersionCode, localManifest.versionCode);
-  assert.equal(calls.length, callsBeforeMemoHit);
+  assert.ok(calls.length > callsBeforeMemoHit);
   assert.equal(calls.filter((args) => args[0] === 'install').length, 1);
 
-  liveSession.mockRestore();
   installedBytes = 'same-version-replacement';
   const replaced = await ensureAndroidSnapshotHelper({
     adb,
     artifact,
     deviceKey: 'android:emulator-5554',
   });
+  liveSession.mockRestore();
   assert.equal(replaced.reason, 'mismatched');
   assert.equal(replaced.installed, true);
   assert.equal(calls.filter((args) => args[0] === 'install').length, 2);
