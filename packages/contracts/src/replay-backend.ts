@@ -134,6 +134,7 @@ export type ReplayBackendCommand = Readonly<{
   session: ReplayBackendSession;
   invoke: ReplayInvoke;
   tracePath?: string;
+  appendTraceEvent?: ReplayBackendHost['appendTraceEvent'];
   onStep?: (step: ReplayBackendStep) => void;
 }>;
 

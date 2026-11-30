@@ -323,10 +323,12 @@ test('a lost timing trace preserves the replay result and runs finalization and 
     sessionName: 'trace-lost',
     requestId: 'trace-lost',
     artifactsDir,
-    runReplay: async () => {
+    runReplay: async ({ appendTimingEvent }) => {
       const tracePath = path.join(artifactsDir, 'replay-timing.ndjson');
       fs.unlinkSync(tracePath);
       fs.mkdirSync(tracePath);
+      appendTimingEvent({ type: 'replay_action_start' });
+      expect(diagnostic).toHaveBeenCalledTimes(1);
       return PASSED;
     },
     finalizeAttempt: async () => {
