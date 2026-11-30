@@ -265,6 +265,7 @@
   },
   "devDependencies": {
     "@agent-device/ad-script": "workspace:*",
+    "@agent-device/adc": "workspace:*",
     "@agent-device/build-config": "workspace:*",
     "@agent-device/apple-runner": "workspace:*",
     "@agent-device/aws-device-farm": "workspace:*",

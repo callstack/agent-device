@@ -23,6 +23,7 @@ import {
 } from '@agent-device/capture-kit/provider-interaction';
 import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
 import { bindAdmittedProviderInteractorOperations } from '@agent-device/contracts/interactor-operation-binding';
+import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-runtime';
 import { availableApplicationLifecycleOperations } from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   bindDirectApplicationLifecycle,
@@ -75,6 +76,12 @@ export async function createPlatformOwner(
       operations: {
         ...base.operations,
         ...providerAndroidInteractionFacts(device, clipboard),
+        ...settingsRuntimeOperationFacts({
+          target: available,
+          unsupported,
+          write: {},
+          read: { 'text-size': available },
+        }),
         captureSnapshot: available,
         captureSnapshotWithoutActiveApp: available,
         captureScreenshot: available,
