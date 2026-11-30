@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { bundledDependencyNames } from '../bundled-dependency-names.ts';
 import { listSourceFiles } from './check.ts';
 import { readNamedExports, readReExportSources } from './facade-exports.ts';
 import {
@@ -880,13 +881,22 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/platform-android',
   ]);
   const rootExternalDependencies = rootExternalDependencyRanges(repoRoot);
+  const bundled = new Set<string>(bundledDependencyNames);
   for (const pkg of packages) {
     for (const [name, range] of pkg.externalDependencies) {
-      assert.equal(
-        rootExternalDependencies.get(name),
-        range,
-        `${pkg.name} external dependency ${name} must match the root dependency range`,
-      );
+      if (bundled.has(name)) {
+        assert.equal(
+          rootExternalDependencies.has(name),
+          false,
+          `${pkg.name} bundled dependency ${name} must not ship as a root runtime dependency`,
+        );
+      } else {
+        assert.equal(
+          rootExternalDependencies.get(name),
+          range,
+          `${pkg.name} externalized dependency ${name} must match the root runtime range`,
+        );
+      }
     }
   }
   const xmlPackage = packages.find((pkg) => pkg.name === '@agent-device/xml');

@@ -312,9 +312,6 @@
       "optional": true
     }
   },
-  "dependencies": {
-    "@eslint-community/regexpp": "4.12.2"
-  },
   "devDependencies": {
     "@agent-device/ad-replay": "workspace:*",
     "@agent-device/ad-script": "workspace:*",

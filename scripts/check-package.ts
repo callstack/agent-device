@@ -31,6 +31,9 @@ import {
   type PackedManifest as PackedDependencies,
 } from './lib/shipped-imports.ts';
 import { assertInstalledSnapshotBridge } from './size-report-install.mjs';
+import { readLicenseNotices } from './size-report-package-notices.mjs';
+import { bundledDependencyNames } from './bundled-dependency-names.ts';
+import { readWorkspacePackages } from './layering/package-boundaries.ts';
 import {
   assertBundledLicenseNotices,
   parseNpmPackOutput,
@@ -282,6 +285,27 @@ try {
   ) as PackedManifest;
   const importedBy = auditDependencyClosure(installedRoot, manifest);
   step(`Verified the dependency closure: ${[...importedBy.keys()].sort().join(', ')}.`);
+  // R11 permits a workspace runtime dependency to be absent from the root manifest only when
+  // tsdown bundles it. The notices plugin attributes only modules rendered into the artifact.
+  // Check that proof for every such dependency in the installed tarball, not only today's regexpp.
+  const bundled = new Set<string>(bundledDependencyNames);
+  const bundledWorkspaceDependencies = new Set(
+    readWorkspacePackages(repoRoot).flatMap((pkg) =>
+      [...pkg.externalDependencies.keys()].filter((name) => bundled.has(name)),
+    ),
+  );
+  const notices = readLicenseNotices(
+    fs.readFileSync(path.join(installedRoot, 'dist/src/THIRD_PARTY_NOTICES.txt'), 'utf8'),
+  );
+  for (const name of bundledWorkspaceDependencies) {
+    if (!notices.attributions.some(({ label }) => label.startsWith(`${name}@`))) {
+      throw new Error(`The packed bundle does not attribute rendered ${name} modules.`);
+    }
+    if (importedBy.has(name)) {
+      throw new Error(`The packed bundle still imports ${name} at runtime.`);
+    }
+  }
+  step(`Confirmed ${bundledWorkspaceDependencies.size} workspace runtime dependencies are bundled.`);
   importEveryExport(manifest);
   smokeTestBin(installedRoot, manifest);
 } catch (error) {

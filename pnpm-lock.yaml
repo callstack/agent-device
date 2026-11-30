@@ -20,10 +20,6 @@ patchedDependencies:
 importers:
 
   .:
-    dependencies:
-      '@eslint-community/regexpp':
-        specifier: 4.12.2
-        version: 4.12.2
     devDependencies:
       '@agent-device/ad-replay':
         specifier: workspace:*

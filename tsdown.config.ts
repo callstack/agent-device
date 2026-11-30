@@ -1,4 +1,5 @@
 import { buildEntries } from './scripts/build-entries.ts';
+import { bundledDependencyNames } from './scripts/bundled-dependency-names.ts';
 import fs from 'node:fs';
 import { defineConfig, type TsdownPluginOption } from 'tsdown';
 import { bundledLicenseNotices } from './scripts/lib/bundled-license-notices.ts';
@@ -86,39 +87,7 @@ export default defineConfig({
   entry: buildEntries,
   deps: {
     alwaysBundle: [/^@agent-device\//],
-    onlyBundle: [
-      '@eslint-community/regexpp',
-      '@limrun/api',
-      '@limrun/xdelta3-wasm',
-      '@xmldom/xmldom',
-      'agent-base',
-      'b4a',
-      'debug',
-      'events-universal',
-      'eventsource-client',
-      'eventsource-parser',
-      'fast-fifo',
-      'has-flag',
-      'https-proxy-agent',
-      'ignore',
-      'ipaddr.js',
-      'jpeg-js',
-      'ms',
-      'pend',
-      'plist',
-      'pngjs',
-      'proxy-from-env',
-      'streamx',
-      'supports-color',
-      'tar-stream',
-      'text-decoder',
-      'undici',
-      'undici-types',
-      'ws',
-      'xmlbuilder',
-      'yaml',
-      'yauzl',
-    ],
+    onlyBundle: bundledDependencyNames,
     // The Limrun SDK is dev-bundled, so a published install has no `@limrun/api` to resolve:
     // the limrun facade declares the session and runtime types consumers may use.
     dts: {
