@@ -150,3 +150,7 @@ export const GLOBAL_FLAG_KEYS: ReadonlySet<FlagKey> = new Set([
   'cost',
   'responseLevel',
 ]);
+
+export const SPECIAL_COMMAND_SUPPORTED_FLAG_KEYS = {
+  help: [...DEVICE_SELECTION_FLAG_KEYS, 'target'],
+} as const;

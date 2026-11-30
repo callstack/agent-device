@@ -1,6 +1,9 @@
 import { buildPrimaryEnvVarName, parseSourceValue } from '@agent-device/kernel/source-value';
 import { listCliCommandNames } from '@agent-device/command-registry/catalog';
-import { GLOBAL_FLAG_KEYS } from '@agent-device/command-registry/flag-groups';
+import {
+  GLOBAL_FLAG_KEYS,
+  SPECIAL_COMMAND_SUPPORTED_FLAG_KEYS,
+} from '@agent-device/command-registry/flag-groups';
 import { getFlagDefinitions } from '@agent-device/command-registry/flag-registry';
 import type { FlagDefinition, FlagKey } from '@agent-device/command-registry/flag-types';
 import { getCliCommandSchema } from './command-schema.ts';
@@ -72,6 +75,13 @@ function buildOptionSpecs(): OptionSpec[] {
   const supportedCommandsByKey = new Map<FlagKey, Set<string>>();
   for (const key of GLOBAL_FLAG_KEYS) {
     supportedCommandsByKey.set(key, new Set(['*']));
+  }
+  for (const [command, keys] of Object.entries(SPECIAL_COMMAND_SUPPORTED_FLAG_KEYS)) {
+    for (const key of keys) {
+      const existing = supportedCommandsByKey.get(key);
+      if (existing) existing.add(command);
+      else supportedCommandsByKey.set(key, new Set([command]));
+    }
   }
   for (const command of listCliCommandNames()) {
     const schema = getCliCommandSchema(command);
