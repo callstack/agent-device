@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { awaitWithSignal } from './await-with-signal.ts';
 
 type LockFrame = {
   locks: Map<string, Promise<unknown>>;
@@ -37,8 +36,20 @@ function findPendingHold(
   return undefined;
 }
 
-async function waitForHold(acquired: Promise<void>, signal?: AbortSignal): Promise<void> {
-  await awaitWithSignal(acquired, signal, () => signal?.reason);
+async function waitForLock<T>(
+  completion: Promise<T>,
+  signal?: AbortSignal,
+  canCancel = () => true,
+): Promise<T> {
+  if (!signal) return await completion;
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      if (canCancel()) reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    completion.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    if (signal.aborted) onAbort();
+  });
 }
 
 const keyedLockStorage = new AsyncLocalStorage<LockScope>();
@@ -129,15 +140,7 @@ async function acquireKeyedLock<T>(
       locks.delete(key);
     }
   });
-  if (!signal) return await completion;
-  return await new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      if (!entered) reject(signal.reason);
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    completion.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
-    if (signal.aborted) onAbort();
-  });
+  return await waitForLock(completion, signal, () => !entered);
 }
 
 export async function withKeyedLock<T>(
@@ -151,7 +154,7 @@ export async function withKeyedLock<T>(
   if (held) return await runInHeldFrame(held, task);
   const pending = findPendingHold(locks, key);
   if (pending) {
-    await waitForHold(pending.acquired, signal);
+    await waitForLock(pending.acquired, signal);
     signal?.throwIfAborted();
     const landed = findHeldFrame(locks, key);
     if (landed) return await runInHeldFrame(landed, task);
@@ -209,11 +212,11 @@ export async function withKeyedLockHolder<T>(
       signal?.throwIfAborted();
       if (!state.open) throw new Error('A keyed lock holder cannot take a lock after it ends.');
       const existing = holds.find((hold) => hold.locks === locks && hold.key === key);
-      if (existing) return await waitForHold(existing.acquired, signal);
+      if (existing) return await waitForLock(existing.acquired, signal);
       if (findHeldFrame(locks, key)) return;
       const enclosing = findPendingHold(locks, key);
       if (enclosing) {
-        await waitForHold(enclosing.acquired, signal);
+        await waitForLock(enclosing.acquired, signal);
         signal?.throwIfAborted();
         if (findHeldFrame(locks, key)) return;
         if (!state.open) throw new Error('A keyed lock holder cannot take a lock after it ends.');
