@@ -23,6 +23,12 @@ export type AndroidRecordingDescriptor = Readonly<{
   exportQuality?: ScreenRecordingStartInput['exportQuality'];
   fps?: number;
   transportMode: 'local' | 'transport-composed';
+  /**
+   * Host instant by which the first recorder was confirmed running on the device. A device whose
+   * current boot began later is not the boot this recording ran on. A descriptor written before
+   * this field existed proves no boot.
+   */
+  recorderLiveAtMs?: number;
 }>;
 
 export type NativeChunk = Readonly<{
@@ -85,6 +91,9 @@ export const androidScreenRecordingDescriptorCodec = Object.freeze({
                   exportQuality: body.exportQuality as AndroidRecordingDescriptor['exportQuality'],
                 }),
             ...(body.fps === undefined ? {} : { fps: body.fps }),
+            ...(body.recorderLiveAtMs === undefined
+              ? {}
+              : { recorderLiveAtMs: body.recorderLiveAtMs }),
           }),
         } as const)
       : ({ status: 'invalid', message: 'Invalid Android screen-recording descriptor' } as const),
