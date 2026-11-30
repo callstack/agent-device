@@ -16,7 +16,7 @@ import {
   writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
 import { resolveCloudAdmission } from '../cli/connection/active-connection.ts';
-import { cloudLimrunDaemonDir } from '../cli/connection/cloud-limrun.ts';
+import { hostedPluginDaemonDir } from '../cli/connection/cloud-plugin-attachment.ts';
 import { runCliCapture } from './cli-capture.ts';
 import {
   cloudEnv,
@@ -97,7 +97,7 @@ test('forget clears Limrun state when its daemon stop never confirms', async () 
   expect((await runCliCapture(args('ios'), { env })).code).toBeNull();
   const record = readCloudConnection(location)!;
   const state = readRemoteConnectionState(location)!;
-  const daemonDir = cloudLimrunDaemonDir(location, record);
+  const daemonDir = hostedPluginDaemonDir(location, record);
   writeHostedDaemonRegistration(location);
   let markStopStarted!: () => void;
   const stopStarted = new Promise<void>((resolve) => {
@@ -223,7 +223,7 @@ test.each(['valid', 'unreadable', 'missing'] as const)(
     expect(stop).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
       expect.objectContaining({
-        paths: expect.objectContaining({ baseDir: cloudLimrunDaemonDir(location, record) }),
+        paths: expect.objectContaining({ baseDir: hostedPluginDaemonDir(location, record) }),
       }),
     );
     expect(fs.existsSync(credential)).toBe(kind !== 'missing');

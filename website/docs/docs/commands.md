@@ -2652,6 +2652,8 @@ A compatible [Limrun plugin](/docs/limrun) enables its scoped attachment transpo
 
 For a Limrun iOS attachment on a nightly or development build, set `AGENT_DEVICE_LIMRUN_IOS_RUNNER_APP` before connecting. [iOS simulator runner setup](/docs/limrun#use-an-ios-simulator)
 
+An installed [ADC plugin](/docs/adc#book-through-agent-device-cloud) enables Android phones and TVs from ADC. The CLI offers the ADC attachment to the cloud API only when that plugin is installed, so automatic selection never picks a device the CLI cannot drive. `--vendor adc` without the plugin fails with `cloud_adc_plugin_required` before the cloud API starts a device.
+
 Use the CLI with the session name to control the rental. MCP returns `cloud_connection_owns_session` for device commands that name a cloud-owned session.
 
 ## Remote Metro workflow

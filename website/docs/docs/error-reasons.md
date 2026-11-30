@@ -704,6 +704,7 @@ These reasons can come from more than one command.
 | `cloud_session_id_changed` | The cloud returned a different session ID for the same request. |
 | `connection_kind_conflict` | A direct and a hosted connection cannot replace each other under one session name. |
 | `cloud_limrun_plugin_required` | No compatible Limrun plugin is installed or available for scoped hosted attachments. |
+| `cloud_adc_plugin_required` | No compatible ADC plugin is installed or available for scoped hosted attachments. |
 | `cloud_attachment_daemon_stop_unconfirmed` | The client could not confirm its attachment daemon stopped. |
 | `cloud_invalid_app_url` | The app URL is not a valid HTTPS archive reference. |
 | `app_source_unsupported` | The cloud API or offering cannot preload an app from a URL. |
