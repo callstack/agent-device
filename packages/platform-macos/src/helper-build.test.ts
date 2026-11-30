@@ -369,7 +369,7 @@ test('a configured macOS helper binary skips the fingerprint and the build', asy
   await fs.writeFile(configured, '#!/bin/sh\n', { mode: 0o755 });
   process.env.AGENT_DEVICE_MACOS_HELPER_BIN = configured;
 
-  await resolveFrontmostMacOsApp(process.env);
+  await resolveFrontmostMacOsApp(box, process.env);
 
   assert.deepEqual(layout.helperCommands, [`${configured} app frontmost`]);
   assert.deepEqual(layout.sourceReads, []);
