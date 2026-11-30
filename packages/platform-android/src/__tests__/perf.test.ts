@@ -548,11 +548,23 @@ test('writeAndroidSimpleperfReport writes full artifact rows and returns bounded
       return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
     }
     if (args[0] === 'shell' && args[1] === 'simpleperf') {
+      assert.deepEqual(args, [
+        'shell',
+        'simpleperf',
+        'report',
+        '-i',
+        ...staged.keys(),
+        '--sort',
+        'comm,dso,symbol',
+      ]);
       assert.notEqual(args[4], session.remotePath);
       assert.equal(staged.get(args[4]!), 'collected profile');
       return {
         exitCode: 0,
-        stdout: '12.34%  com.example.app  /data/app/libapp.so  Java_com_example_Foo\n',
+        stdout: [
+          'Overhead  Command          Shared Object        Symbol',
+          '12.34%    com.example.app  /data/app/libapp.so  Java_com_example_Foo',
+        ].join('\n'),
         stderr: '',
       };
     }

@@ -207,7 +207,7 @@ async function runAndroidSimpleperfReport(
     }
     return await runAdbShell(
       adb,
-      ['simpleperf', 'report', '-i', remotePath, '--stdio', '--sort', 'comm,dso,symbol'],
+      ['simpleperf', 'report', '-i', remotePath, '--sort', 'comm,dso,symbol'],
       {
         timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
       },
