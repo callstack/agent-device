@@ -68,6 +68,7 @@ import {
   requireConnectionTarget,
 } from '../connection/generated-config.ts';
 import { writeStderr } from '../process-exit.ts';
+import { isUnexpectedCloudApiAnswer } from '../cloud-response.ts';
 import {
   acquireConnectionLease,
   createLeaseLedger,
@@ -238,6 +239,12 @@ const CLEANUP_TIMEOUT_MS = 15_000;
 const UNCONFIRMED_CLEANUP_HINT =
   'Run agent-device disconnect --session <name> to end what this connect left. If the hosted broker is still allocating, retry it after a minute; the lease and session also expire on their own.';
 
+/** The cleanup guidance for a failed connect. A wrong origin keeps its own hint in front. */
+function unconfirmedCleanupHint(error: AppError): string {
+  if (!isUnexpectedCloudApiAnswer(error)) return UNCONFIRMED_CLEANUP_HINT;
+  return `${String(error.details?.hint)} Then run connect again: it first retries the cleanup, because this connect may have started a session.`;
+}
+
 /** Best-effort cleanup of an uncommitted generation that a crash left; it is forgotten either way. */
 async function cleanUncommittedGeneration(
   params: ConnectionCommandParams,
@@ -303,7 +310,7 @@ async function connectCloudProfile(
       error.details = {
         ...error.details,
         cleanup,
-        ...(cleanup === 'unconfirmed' ? { hint: UNCONFIRMED_CLEANUP_HINT } : {}),
+        ...(cleanup === 'unconfirmed' ? { hint: unconfirmedCleanupHint(error) } : {}),
       };
     }
     throw error;
