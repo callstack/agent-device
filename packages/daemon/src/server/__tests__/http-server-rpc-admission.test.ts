@@ -1,5 +1,5 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -101,17 +101,11 @@ test('the rpc admission registers the tracking id before consulting the auth hoo
 test('a disconnected rpc caller cancels a nonresolving auth hook and releases request state', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const state = globalThis as typeof globalThis & {
-    __rpcAuthHookReady?: () => void;
     __rpcAuthHookSignal?: AbortSignal;
   };
   const previousHook = process.env.AGENT_DEVICE_HTTP_AUTH_HOOK;
-  let signalReady!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    signalReady = resolve;
-  });
-  state.__rpcAuthHookReady = signalReady;
   const { port, server } = await startWithAuthHook(
-    'export default ({ signal }) => { globalThis.__rpcAuthHookSignal = signal; globalThis.__rpcAuthHookReady(); return new Promise(() => {}); };',
+    'export default ({ signal }) => { globalThis.__rpcAuthHookSignal = signal; return new Promise(() => {}); };',
     async () => ({ ok: true, data: {} }),
   );
   try {
@@ -135,18 +129,15 @@ test('a disconnected rpc caller cancels a nonresolving auth hook and releases re
         },
       }),
     );
-    await ready;
+    await vi.waitFor(() => assert.ok(state.__rpcAuthHookSignal), { timeout: 1_000 });
     const signal = state.__rpcAuthHookSignal;
     assert.ok(signal);
     request.destroy();
-    if (!signal.aborted)
-      await new Promise<void>((resolve) =>
-        signal.addEventListener('abort', () => resolve(), { once: true }),
-      );
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(getRequestSignal('stalled-auth-hook'), undefined);
+    await vi.waitFor(() => assert.equal(signal.aborted, true), { timeout: 1_000 });
+    await vi.waitFor(() => assert.equal(getRequestSignal('stalled-auth-hook'), undefined), {
+      timeout: 1_000,
+    });
   } finally {
-    delete state.__rpcAuthHookReady;
     delete state.__rpcAuthHookSignal;
     restoreEnv('AGENT_DEVICE_HTTP_AUTH_HOOK', previousHook);
     await closeLoopbackServer(server);

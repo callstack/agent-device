@@ -43,7 +43,23 @@ test('artifacts admits an owned lease ID and refuses a foreign lease ID before c
 
   await assert.rejects(
     () => listArtifacts(world, { tenantId: 'tenant-b', runId: 'run-b', leaseId: lease.leaseId }),
-    (error: unknown) => error instanceof AppError && error.code === 'UNAUTHORIZED',
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'UNAUTHORIZED');
+      assert.equal(error.details?.reason, 'LEASE_SCOPE_MISMATCH');
+      return true;
+    },
+  );
+  assert.deepEqual(world.providerCalls, []);
+
+  await assert.rejects(
+    () => listArtifacts(world, { leaseId: lease.leaseId }),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'UNAUTHORIZED');
+      assert.equal(error.details?.reason, 'LEASE_SCOPE_REQUIRED');
+      return true;
+    },
   );
   assert.deepEqual(world.providerCalls, []);
 
@@ -308,8 +324,8 @@ async function releaseLease(world: World, lease: DeviceLease): Promise<void> {
 async function listArtifacts(
   world: World,
   scope: {
-    tenantId: string;
-    runId: string;
+    tenantId?: string;
+    runId?: string;
     providerSessionId?: string;
     leaseId?: string;
     leaseProvider?: string;

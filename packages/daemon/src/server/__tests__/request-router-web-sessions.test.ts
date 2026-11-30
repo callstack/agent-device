@@ -223,6 +223,25 @@ test('remote requests cannot use an existing web session without a platform flag
   expect(binds).toBe(0);
 });
 
+test('remote close can release an existing web session', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-remote-web-close-');
+  store.publish('existing-web', makeSession('existing-web', { device: WEB_DESKTOP_DEVICE }));
+  const handler = createOpenHandler(store);
+
+  const result = await handler({
+    token: 'test-token',
+    session: 'existing-web',
+    command: 'close',
+    positionals: [],
+    flags: {},
+    meta: { requestId: 'remote-close-web', sessionExplicit: true },
+    internal: { publicNetworkOnly: true },
+  });
+  expect(result).toMatchObject({ ok: true });
+  expect(store.get('existing-web')).toBeUndefined();
+});
+
 test('implicit web sessions isolate workspaces and retain their device on follow-up requests', async () => {
   mockResolveTargetDevice.mockImplementation(webSessionResolution);
   const claimsDir = mkdtempForTestSync('agent-device-web-workspace-claims-');
