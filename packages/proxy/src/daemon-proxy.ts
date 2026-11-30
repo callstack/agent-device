@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
-import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import {
   buildDaemonHealthPayload,
@@ -282,6 +281,7 @@ async function authenticateCaller(
       ? { uploadHeaders: buildDaemonHttpAuthHeaders(options.clientToken) }
       : null;
   }
+  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
   const result = await awaitWithSignal(
     Promise.resolve(
       options.authenticate(

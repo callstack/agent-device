@@ -99,7 +99,8 @@ const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 const MAX_IN_FLIGHT_RPC_BODIES = 32;
 const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
 const RPC_INGRESS_REASONS = {
-  // Too many RPC bodies or aggregate bytes are in flight before request authentication.
+  // Too many daemon RPC requests are in flight through dispatch. The daemon closes a request
+  // that exceeds its aggregate body-byte limit.
   capacityExceeded: { reason: 'RPC_BODY_CAPACITY_EXCEEDED' },
 } as const satisfies ReasonTable<'RPC ingress'>;
 type RpcBodyBudget = { active: number; bytes: number };
