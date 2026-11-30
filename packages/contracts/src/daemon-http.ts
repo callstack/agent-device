@@ -10,8 +10,8 @@ import type { ReasonTable } from '@agent-device/kernel/errors';
 export const DAEMON_HTTP_BASE_PATH = '/agent-device';
 export const DAEMON_HTTP_TENANT_HEADER = 'x-agent-device-tenant';
 // Names the lease a non-RPC request (upload, artifact download, request diagnostics) belongs to,
-// as RPC calls name it in their body. Neither the daemon nor the proxy reads it; it lets a gateway
-// in front of many daemons route those requests to the one holding the lease.
+// as RPC calls name it in their body. The daemon reads it for lease admission and a gateway
+// can route the request to the daemon holding the lease. The header is caller-declared.
 export const DAEMON_HTTP_LEASE_HEADER = 'x-agent-device-lease-id';
 export const DAEMON_HTTP_RUN_HEADER = 'x-agent-device-run-id';
 export const DAEMON_HTTP_NETWORK_ACCESS_HEADER = 'x-agent-device-network-access';

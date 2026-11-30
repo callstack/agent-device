@@ -703,6 +703,12 @@ export class LeaseRegistry {
 
   private cleanupExpiredLeases(): void {
     this.consumeExpiredLeases();
+    const now = this.now();
+    for (const [leaseId, owner] of this.artifactLeaseOwners) {
+      if (owner.retainedUntil !== undefined && owner.retainedUntil <= now) {
+        this.artifactLeaseOwners.delete(leaseId);
+      }
+    }
   }
 
   private enforceCapacity(backend: LeaseBackend): void {

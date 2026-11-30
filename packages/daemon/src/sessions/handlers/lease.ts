@@ -97,6 +97,11 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
+      if (!leaseScope.leaseId && args.sessionStore.get(args.sessionName)?.lease) {
+        throw new AppError('INVALID_ARGS', 'Leased session artifacts require --lease-id', {
+          hint: 'Pass --lease-id and --run-id for the lease that produced the artifacts.',
+        });
+      }
       return {
         ok: true,
         data: (await listArtifactsForRequest(
@@ -604,6 +609,7 @@ function resolveProviderSession(
   if (!leaseScope.runId) {
     throw new AppError('UNAUTHORIZED', 'Provider session requires the request run', {
       reason: LEASE_HANDLER_REASONS.providerSessionNotOwned.reason,
+      hint: 'Pass --run-id for the run that owns this provider session.',
     });
   }
   const providerSession = leaseRegistry.resolveProviderSession({

@@ -8,7 +8,7 @@ import { defineFieldCommandMetadata } from '../field-command-contract.ts';
 
 const artifactsCommandMetadata = defineFieldCommandMetadata(
   'artifacts',
-  'List daemon or cloud provider artifacts for an active or completed session.',
+  'List daemon or cloud provider artifacts for an active or completed session. For leased artifacts, pass the producing --lease-id and --run-id.',
   {
     provider: stringField(
       'Cloud provider name, for example browserstack, aws-device-farm, or testmu.',
@@ -19,13 +19,15 @@ const artifactsCommandMetadata = defineFieldCommandMetadata(
 
 const artifactsCliSchema = {
   usageOverride: 'artifacts [provider-session-id]',
-  usageFlags: ['provider'],
+  usageFlags: ['provider', 'leaseId', 'runId'],
   positionalArgs: ['provider-session-id?'],
-  allowedFlags: ['provider', 'providerSessionId'],
+  allowedFlags: ['provider', 'providerSessionId', 'leaseId', 'runId'],
 } as const satisfies CommandSchemaOverride;
 
 const artifactsCliReader: CliReader = (positionals, flags) => ({
   ...commonInputFromFlags(flags),
+  runId: flags.runId,
+  leaseId: flags.leaseId,
   provider: flags.provider,
   providerSessionId: positionals[0] ?? flags.providerSessionId,
 });

@@ -63,10 +63,11 @@ Use `snapshot -i` to confirm the target. If the driver does not support the `/el
 After `close`, run `agent-device artifacts --json` to check for the artifacts your provider makes available (see [Compare providers](#compare-providers)). To look up an earlier session, pass its provider session ID:
 
 ```bash
-agent-device artifacts <provider-session-id> --provider <provider> --json
+agent-device artifacts <provider-session-id> --provider <provider> --run-id <run-id> --json
 ```
 
 Providers finalize video and log URLs after the session ends. If the lookup reports artifacts as pending right after `close`, retry it a little later.
+For artifacts produced by a lease, pass that lease's `--lease-id` and `--run-id` explicitly. A session name alone does not grant access to its artifacts.
 
 ## NoMac
 

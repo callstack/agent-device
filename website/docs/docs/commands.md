@@ -2760,25 +2760,28 @@ agent-device session list --json
 List daemon or cloud provider session artifacts.
 
 ```bash
-agent-device artifacts [provider-session-id] [--provider <name>]
+agent-device artifacts [provider-session-id] [--provider <name>] [--lease-id <id>] [--run-id <id>]
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--provider <name>` | Cloud provider name for provider-scoped commands |
 | `--provider-session <id>` | Cloud provider session id or ARN |
+| `--lease-id <id>` | Lease that produced the artifacts |
+| `--run-id <id>` | Run that owns the lease or provider session |
 
 Exact behavior: `agent-device help artifacts`.
 
 <!-- /generated -->
 
 ```bash
-agent-device artifacts --provider browserstack --provider-session <webdriver-session-id> --json
-agent-device artifacts --provider aws-device-farm --provider-session <remote-access-session-arn> --json
+agent-device artifacts --provider browserstack --provider-session <webdriver-session-id> --run-id <run-id> --json
+agent-device artifacts --provider aws-device-farm --provider-session <remote-access-session-arn> --run-id <run-id> --json
 ```
 
 - `artifacts` lists the provider-hosted videos, logs, and dashboard links as `cloudArtifacts`. See [Device clouds](/docs/device-clouds#compare-providers) for what each provider returns.
-- To look up a past session, pass `--provider <name>` and `--provider-session <id>`.
+- To look up a past session, pass `--provider <name>`, `--provider-session <id>`, and the owning `--run-id <id>`.
+- For leased artifacts, pass the producing `--lease-id <id>` and `--run-id <id>`; a session name alone does not grant access.
 - Providers can finish their URLs only after the session stops, so retry `artifacts` if the first response is `pending`.
 
 ## MCP server
