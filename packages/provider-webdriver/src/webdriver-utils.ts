@@ -125,7 +125,7 @@ export async function readProviderTextBody(response: Response): Promise<string> 
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) return Buffer.concat(chunks, bytes).toString('utf8');
+      if (done) return new TextDecoder().decode(Buffer.concat(chunks, bytes));
       bytes += value.byteLength;
       if (bytes > MAX_PROVIDER_RESPONSE_BYTES) {
         throw new AppError('COMMAND_FAILED', 'Provider response exceeds the size limit.', {

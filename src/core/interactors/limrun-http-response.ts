@@ -22,7 +22,7 @@ export async function readLimrunControlText(
     while (true) {
       const { done, value } = await reader.read();
       signal?.throwIfAborted();
-      if (done) return Buffer.concat(chunks, bytes).toString('utf8');
+      if (done) return new TextDecoder().decode(Buffer.concat(chunks, bytes));
       bytes += value.byteLength;
       if (bytes > MAX_LIMRUN_CONTROL_RESPONSE_BYTES) {
         throw responseTooLarge();
