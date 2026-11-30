@@ -96,11 +96,15 @@ function requireLimrunDownloadUrl(options: LimrunFileDownload): URL {
       reason: LIMRUN_DOWNLOAD_REASONS.unsafeUrl.reason,
     });
   }
+  const carriesAuthorization = Object.keys(options.headers).some(
+    (name) => name.toLowerCase() === 'authorization',
+  );
   if (
     url.username ||
     url.password ||
     (url.protocol !== 'https:' &&
       !(url.protocol === 'http:' && isLoopbackHostname(url.hostname))) ||
+    (carriesAuthorization && options.expectedOrigin === undefined) ||
     (options.expectedOrigin !== undefined && url.origin !== options.expectedOrigin)
   ) {
     throw new AppError('COMMAND_FAILED', 'Limrun download URL is not admitted', {
