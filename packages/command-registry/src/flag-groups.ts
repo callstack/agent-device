@@ -151,6 +151,6 @@ export const GLOBAL_FLAG_KEYS: ReadonlySet<FlagKey> = new Set([
   'responseLevel',
 ]);
 
-export const SPECIAL_COMMAND_SUPPORTED_FLAG_KEYS = {
+export const SPECIAL_COMMAND_SUPPORTED_FLAG_KEYS: Readonly<Record<'help', readonly FlagKey[]>> = {
   help: [...DEVICE_SELECTION_FLAG_KEYS, 'target'],
 } as const;
