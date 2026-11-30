@@ -166,7 +166,7 @@ async function readAndroidFillTargetAtPoint(
   };
 }
 
-export function androidNodeMatchesFillTarget(
+function androidNodeMatchesFillTarget(
   node: AndroidUiNodeMetadata,
   target: ElementTextTarget,
 ): boolean {
