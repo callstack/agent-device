@@ -87,6 +87,7 @@ export default defineConfig({
   deps: {
     alwaysBundle: [/^@agent-device\//],
     onlyBundle: [
+      '@eslint-community/regexpp',
       '@limrun/api',
       '@limrun/xdelta3-wasm',
       '@xmldom/xmldom',
