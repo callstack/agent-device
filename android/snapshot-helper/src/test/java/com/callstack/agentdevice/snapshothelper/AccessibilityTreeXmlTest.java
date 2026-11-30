@@ -11,6 +11,8 @@ public final class AccessibilityTreeXmlTest {
     assertLongClickable(true, " long-clickable=\"true\"");
     assertLongClickable(false, " long-clickable=\"false\"");
     assertAppAttributeBoundsEscapedOutput();
+    assertTextAttributeAdmitsMaximumFill();
+    assertWindowBudgetUsesDocumentLength();
   }
 
   private static void assertAppAttributeBoundsEscapedOutput() {
@@ -24,6 +26,32 @@ public final class AccessibilityTreeXmlTest {
     }
     if (stats.truncated || !xml.toString().endsWith(" text-clipped=\"true\"")) {
       throw new AssertionError("Clipped value must stay distinct from missing nodes and stay well formed");
+    }
+  }
+
+  private static void assertTextAttributeAdmitsMaximumFill() {
+    StringBuilder value = new StringBuilder();
+    for (int index = 0; index < 64 * 1024; index += 1) value.append('"');
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
+    AccessibilityTreeXml.appendTextAttribute(xml, value, stats, AccessibilityTreeXml.MAX_XML_CHARS);
+    if (stats.truncated || xml.indexOf("text-clipped") >= 0
+        || xml.length() != " text=\"\"".length() + 6 * 64 * 1024) {
+      throw new AssertionError("Maximum admitted fill text must remain complete after XML escaping");
+    }
+  }
+
+  private static void assertWindowBudgetUsesDocumentLength() {
+    StringBuilder document = new StringBuilder("<hierarchy>");
+    while (AccessibilityTreeXml.remainingDocumentChars(document) > 16) {
+      document.append('x');
+    }
+    StringBuilder nextWindow = new StringBuilder();
+    AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
+    AccessibilityTreeXml.appendTextAttribute(
+        nextWindow, "&".repeat(64), stats, AccessibilityTreeXml.remainingDocumentChars(document));
+    if (!stats.truncated || nextWindow.length() > 16) {
+      throw new AssertionError("A second window must use only the document's remaining characters");
     }
   }
 

@@ -12,10 +12,15 @@ import java.util.Map;
 
 /** Serializes accessibility nodes using the helper's host-consumed XML contract. */
 final class AccessibilityTreeXml {
-  private static final int MAX_XML_CHARS = 8 * 1024 * 1024;
+  static final int MAX_XML_CHARS = 8 * 1024 * 1024;
   private static final int MAX_APP_ATTRIBUTE_CHARS = 64 * 1024;
+  private static final int MAX_TEXT_ATTRIBUTE_CHARS = 6 * 64 * 1024;
 
   private AccessibilityTreeXml() {}
+
+  static int remainingDocumentChars(StringBuilder document) {
+    return MAX_XML_CHARS - document.length() - "</hierarchy>".length();
+  }
 
   @SuppressWarnings("deprecation")
   static void appendNode(
@@ -26,8 +31,9 @@ final class AccessibilityTreeXml {
       int maxDepth,
       int maxNodes,
       Stats stats,
-      WindowMetadata windowMetadata) {
-    if (stats.nodeCount >= maxNodes || xml.length() >= MAX_XML_CHARS) {
+      WindowMetadata windowMetadata,
+      int maxXmlChars) {
+    if (stats.nodeCount >= maxNodes || xml.length() >= maxXmlChars) {
       stats.truncated = true;
       return;
     }
@@ -42,7 +48,7 @@ final class AccessibilityTreeXml {
     }
     CharSequence text = node.getText();
     if (text != null) {
-      appendAppAttribute(xml, "text", text, stats);
+      appendTextAttribute(xml, text, stats, maxXmlChars);
     }
     // getText() returns the HINT for an empty field on modern Android, so `text` alone cannot
     // distinguish a cleared field from one whose value equals its hint; only this flag can
@@ -51,18 +57,24 @@ final class AccessibilityTreeXml {
       appendAttribute(xml, "hint-showing", Boolean.toString(node.isShowingHintText()));
       // The hint itself, whether or not the field is showing it: `text` holds the hint only while
       // the field is empty, so a filled field's placeholder is readable nowhere else.
-      appendAppAttribute(xml, "hint", node.getHintText(), stats);
+      appendAppAttribute(
+          xml, "hint", node.getHintText(), stats, maxXmlChars, MAX_APP_ATTRIBUTE_CHARS);
     }
     appendAttribute(xml, "editable", Boolean.toString(node.isEditable()));
     // Accessibility selection offsets, not a measurement of the value's length. Read-only
     // selectable text exposes a selection too, so they do not depend on `editable`; -1 = unavailable.
     appendNonNegativeAttribute(xml, "selection-start", node.getTextSelectionStart());
     appendNonNegativeAttribute(xml, "selection-end", node.getTextSelectionEnd());
-    appendAppAttribute(xml, "resource-id", node.getViewIdResourceName(), stats);
-    appendAppAttribute(xml, "class", node.getClassName(), stats);
-    appendAppAttribute(xml, "package", node.getPackageName(), stats);
-    appendAppAttribute(xml, "content-desc", node.getContentDescription(), stats);
-    appendAppAttribute(xml, "role-description", roleDescription(node), stats);
+    appendAppAttribute(
+        xml, "resource-id", node.getViewIdResourceName(), stats, maxXmlChars, MAX_APP_ATTRIBUTE_CHARS);
+    appendAppAttribute(
+        xml, "class", node.getClassName(), stats, maxXmlChars, MAX_APP_ATTRIBUTE_CHARS);
+    appendAppAttribute(
+        xml, "package", node.getPackageName(), stats, maxXmlChars, MAX_APP_ATTRIBUTE_CHARS);
+    appendAppAttribute(
+        xml, "content-desc", node.getContentDescription(), stats, maxXmlChars, MAX_APP_ATTRIBUTE_CHARS);
+    appendAppAttribute(
+        xml, "role-description", roleDescription(node), stats, maxXmlChars, MAX_APP_ATTRIBUTE_CHARS);
     appendTrueAttribute(xml, "heading", isHeading(node));
     appendAttribute(xml, "visible-to-user", Boolean.toString(node.isVisibleToUser()));
     appendDrawingOrderAttribute(xml, node);
@@ -98,7 +110,7 @@ final class AccessibilityTreeXml {
     }
     appendAttribute(xml, "password", Boolean.toString(node.isPassword()));
     appendBoundsAttribute(xml, "bounds", bounds.left, bounds.top, bounds.right, bounds.bottom);
-    appendScreenReaderFacts(xml, node, stats);
+    appendScreenReaderFacts(xml, node, stats, maxXmlChars);
 
     int childCount = depth >= maxDepth ? 0 : node.getChildCount();
     if (depth >= maxDepth && node.getChildCount() > 0) {
@@ -111,7 +123,7 @@ final class AccessibilityTreeXml {
 
     xml.append(">");
     int index = 0;
-    while (index < childCount && stats.nodeCount < maxNodes && xml.length() < MAX_XML_CHARS) {
+    while (index < childCount && stats.nodeCount < maxNodes && xml.length() < maxXmlChars) {
       int count = Math.min(
           AccessibilityReadBatch.MAX_READS, Math.min(childCount - index, maxNodes - stats.nodeCount));
       int offset = 0;
@@ -119,10 +131,12 @@ final class AccessibilityTreeXml {
           new AccessibilityReadBatch<>(
               index, count, childIndex -> AccessibilityNodeReads.child(node, childIndex),
               AccessibilityNodeInfo::recycle)) {
-        for (; offset < count && stats.nodeCount < maxNodes && xml.length() < MAX_XML_CHARS; offset += 1) {
+        for (; offset < count && stats.nodeCount < maxNodes && xml.length() < maxXmlChars; offset += 1) {
           AccessibilityNodeInfo child = children.get(offset);
           if (child != null) {
-            appendNode(xml, child, index + offset, depth + 1, maxDepth, maxNodes, stats, null);
+            appendNode(
+                xml, child, index + offset, depth + 1, maxDepth, maxNodes, stats, null,
+                maxXmlChars);
           }
         }
       }
@@ -173,10 +187,24 @@ final class AccessibilityTreeXml {
 
   static void appendAppAttribute(
       StringBuilder xml, String name, CharSequence value, Stats stats) {
+    appendAppAttribute(xml, name, value, stats, MAX_XML_CHARS, MAX_APP_ATTRIBUTE_CHARS);
+  }
+
+  static void appendTextAttribute(
+      StringBuilder xml, CharSequence value, Stats stats, int maxXmlChars) {
+    appendAppAttribute(xml, "text", value, stats, maxXmlChars, MAX_TEXT_ATTRIBUTE_CHARS);
+  }
+
+  private static void appendAppAttribute(
+      StringBuilder xml,
+      String name,
+      CharSequence value,
+      Stats stats,
+      int maxXmlChars, int maxAttributeChars) {
     if (value == null || value.length() == 0) return;
     String prefix = " " + name + "=\"";
     int escapedBudget =
-        Math.min(MAX_APP_ATTRIBUTE_CHARS, MAX_XML_CHARS - xml.length() - prefix.length() - 1);
+        Math.min(maxAttributeChars, maxXmlChars - xml.length() - prefix.length() - 1);
     if (escapedBudget <= 0) {
       stats.truncated = true;
       return;
@@ -186,8 +214,8 @@ final class AccessibilityTreeXml {
     xml.append('"');
     if (consumed < value.length()) {
       String clippedMarker = " " + name + "-clipped=\"true\"";
-      if (escapedBudget < MAX_APP_ATTRIBUTE_CHARS
-          || xml.length() + clippedMarker.length() > MAX_XML_CHARS) {
+      if (escapedBudget < maxAttributeChars
+          || xml.length() + clippedMarker.length() > maxXmlChars) {
         stats.truncated = true;
       } else {
         xml.append(clippedMarker);
@@ -257,7 +285,7 @@ final class AccessibilityTreeXml {
   // its focus rules read. `checked` above already marks a checkable node.
   @SuppressWarnings("deprecation")
   private static void appendScreenReaderFacts(
-      StringBuilder xml, AccessibilityNodeInfo node, Stats stats) {
+      StringBuilder xml, AccessibilityNodeInfo node, Stats stats, int maxXmlChars) {
     appendTraversalLink(xml, "traversal-before", node.getTraversalBefore(), stats);
     appendTraversalLink(xml, "traversal-after", node.getTraversalAfter(), stats);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -269,7 +297,9 @@ final class AccessibilityTreeXml {
     appendTrueAttribute(
         xml, "focus-action", hasAccessibilityAction(node, AccessibilityAction.ACTION_FOCUS));
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      appendAppAttribute(xml, "state-description", node.getStateDescription(), stats);
+      appendAppAttribute(
+          xml, "state-description", node.getStateDescription(), stats, maxXmlChars,
+          MAX_APP_ATTRIBUTE_CHARS);
     }
     appendTrueAttribute(xml, "collection", node.getCollectionInfo() != null);
     appendTrueAttribute(xml, "range", node.getRangeInfo() != null);
