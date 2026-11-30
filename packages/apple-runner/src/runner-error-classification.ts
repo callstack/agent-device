@@ -250,8 +250,14 @@ const PROFILE_UNUSABLE: RunnerErrorRule['buildFailure'] = {
 };
 
 /**
- * This table owns runner recovery verdicts (#1631) and startup failure reasons and hints (#2680).
- * For each recovery axis, the first matching rule that defines the axis wins.
+ * The one declaration of runner error classes (#1631), mirroring
+ * RUNNER_COMMAND_TRAITS' role for commands: every recovery predicate
+ * below derives from this table instead of keeping its own substring chain,
+ * and since #2680 so does the one classification of startup failures — a row
+ * carries recovery verdicts, a `buildFailure` reason and hint, or both.
+ * Per axis, the FIRST matching rule that defines the axis wins — which is why
+ * `usbmux_device_unattached` sits first (retrying cannot attach a cable, and its
+ * typed verdict carries the recovery hint a generic connect failure would replace).
  */
 export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   {
