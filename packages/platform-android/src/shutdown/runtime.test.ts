@@ -75,15 +75,33 @@ test('an active emulator shuts down through the owning adb command', async () =>
   );
 });
 
-test('waits until an emulator disappears from adb after the kill', async () => {
+test.each(['adb: device offline', 'error: protocol fault', 'adb: unable to connect to adb daemon'])(
+  'waits for the emulator to disappear after a probe reports %s',
+  async (stderr) => {
+    const device = androidDevice();
+    const available = { stdout: '', stderr, exitCode: 1 };
+    run.mockResolvedValueOnce(success()).mockResolvedValueOnce(available);
+    const runtime = createAndroidShutdownRuntime({ commands, stateDir: STATE_DIR });
+
+    await expect(runtime.shutdownTarget(device, signal())).resolves.toEqual(success());
+    expect(run.mock.calls).toHaveLength(3);
+    expect(sleep).toHaveBeenCalledWith(100, expect.any(AbortSignal));
+  },
+);
+
+test('a terminal confirmation error does not count as a disconnect', async () => {
   const device = androidDevice();
-  const available = { stdout: '', stderr: 'adb: device offline', exitCode: 1 };
-  run.mockResolvedValueOnce(success()).mockResolvedValueOnce(available);
+  run
+    .mockResolvedValueOnce(success())
+    .mockResolvedValueOnce({ stdout: '', stderr: 'adb: device unauthorized', exitCode: 1 });
+
   const runtime = createAndroidShutdownRuntime({ commands, stateDir: STATE_DIR });
 
-  await expect(runtime.shutdownTarget(device, signal())).resolves.toEqual(success());
-  expect(run.mock.calls).toHaveLength(3);
-  expect(sleep).toHaveBeenCalledWith(100, expect.any(AbortSignal));
+  await expect(runtime.shutdownTarget(device, signal())).resolves.toMatchObject({
+    success: false,
+    error: { details: { adbFailure: 'device_unauthorized' } },
+  });
+  expect(sleep).not.toHaveBeenCalled();
 });
 
 test('only Android emulators are available', () => {

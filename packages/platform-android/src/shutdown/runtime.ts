@@ -83,6 +83,7 @@ async function waitForEmulatorDisconnect(
 ): Promise<void> {
   const deadline = performance.now() + SHUTDOWN_TIMEOUT_MS;
   let remainingMs = SHUTDOWN_TIMEOUT_MS;
+  let lastProbeFailure: AppError | undefined;
   while (remainingMs > 0) {
     signal.throwIfAborted();
     const result = await commands.run(
@@ -103,13 +104,17 @@ async function waitForEmulatorDisconnect(
       );
       const reason = failure.details?.adbFailure;
       if (reason === 'device_not_found' || reason === 'no_devices') return;
-      if (reason !== 'device_offline') throw failure;
+      if (reason !== undefined && failure.details?.retriable !== true) throw failure;
+      lastProbeFailure = failure;
+    } else {
+      lastProbeFailure = undefined;
     }
     remainingMs = Math.floor(deadline - performance.now());
     if (remainingMs <= 0) break;
     await sleep(Math.min(remainingMs, DISCONNECT_POLL_MS), signal);
     remainingMs = Math.floor(deadline - performance.now());
   }
+  if (lastProbeFailure) throw lastProbeFailure;
   throw new AppError('COMMAND_FAILED', 'Android emulator did not disconnect after shutdown', {
     serial,
   });
