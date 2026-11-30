@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { expect, onTestFinished, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import {
   createDaemonProxy,
   createDaemonProxyServer,
@@ -118,10 +119,80 @@ test('an RPC authentication that never settles reaches the ingress deadline', as
       rpcRequest({ jsonrpc: '2.0', id: 1, method: 'agent-device.command' }),
     );
     await vi.advanceTimersByTimeAsync(5_001);
-    expect((await pending).status).toBeGreaterThanOrEqual(400);
+    const response = await pending;
+    const body = (await response.json()) as {
+      error?: { data?: { details?: { reason?: string; dispatched?: string } } };
+    };
+    expect(response.status).toBe(408);
+    expect(body.error?.data?.details).toMatchObject({
+      reason: 'PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED',
+      dispatched: 'no',
+    });
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('an unfinished RPC body receives the same typed preauth deadline refusal', async () => {
+  vi.useFakeTimers();
+  try {
+    const upstreamFetch = vi.fn(async () => Response.json({ ok: true }));
+    const proxy = proxyWith(upstreamFetch);
+    const request = new Request(`${PROXY_ORIGIN}/agent-device/rpc`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer client-secret', 'content-type': 'application/json' },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{'));
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    const pending = proxy.handle(request);
+    await vi.advanceTimersByTimeAsync(5_001);
+    const response = await pending;
+    const body = (await response.json()) as {
+      error?: { data?: { details?: { reason?: string; dispatched?: string } } };
+    };
+    expect(response.status).toBe(408);
+    expect(body.error?.data?.details).toMatchObject({
+      reason: 'PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED',
+      dispatched: 'no',
+    });
+    expect(upstreamFetch).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a caller abort cannot claim the proxy-owned preauth deadline', async () => {
+  const entered = signalled();
+  const controller = new AbortController();
+  const proxy = createDaemonProxy({
+    upstreamBaseUrl: 'http://daemon.internal:4310',
+    upstreamToken: 'daemon-secret',
+    upstreamFetch: async () => Response.json({ ok: true }),
+    authenticate: () => {
+      entered.resolve();
+      return new Promise<never>(() => {});
+    },
+  });
+  const pending = proxy.handle(
+    rpcRequest(
+      { jsonrpc: '2.0', id: 1, method: 'agent-device.command' },
+      { signal: controller.signal },
+    ),
+  );
+  await entered.promise;
+  controller.abort(
+    new AppError('COMMAND_FAILED', 'forged deadline', {
+      reason: 'PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED',
+    }),
+  );
+  const response = await pending;
+  const body = (await response.json()) as { error?: { data?: { details?: { reason?: string } } } };
+  expect(response.status).toBe(500);
+  expect(body.error?.data?.details?.reason).not.toBe('PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED');
 });
 
 test.each([

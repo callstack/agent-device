@@ -1,17 +1,34 @@
+import {
+  AppError,
+  createRequestCanceledError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
+
 const RPC_PREAUTH_TIMEOUT_MS = 5_000;
+const PROXY_RPC_INGRESS_REASONS = {
+  // Proxy RPC body or authentication did not finish before its deadline, so nothing was dispatched.
+  preauthDeadlineExceeded: { reason: 'PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED' },
+} as const satisfies ReasonTable<'proxy RPC ingress'>;
 
 /** Bounds an RPC body read and its authentication without shortening dispatch. */
 export function beginRpcPreauth(request: Request): {
   request: Request;
   signal: AbortSignal;
+  deadlineError: () => AppError | null;
   finish: () => void;
 } {
   const preauth = new AbortController();
-  const deadline = setTimeout(
-    () => preauth.abort(new Error('RPC ingress deadline exceeded')),
-    RPC_PREAUTH_TIMEOUT_MS,
-  );
-  const onClientAbort = () => preauth.abort(request.signal.reason);
+  let deadlineError: AppError | null = null;
+  const deadline = setTimeout(() => {
+    deadlineError = new AppError('COMMAND_FAILED', 'Proxy RPC ingress deadline exceeded', {
+      reason: PROXY_RPC_INGRESS_REASONS.preauthDeadlineExceeded.reason,
+      dispatched: 'no',
+      retriable: true,
+    });
+    preauth.abort(deadlineError);
+  }, RPC_PREAUTH_TIMEOUT_MS);
+  const onClientAbort = () =>
+    preauth.abort(createRequestCanceledError(undefined, request.signal.reason));
   const finish = () => {
     clearTimeout(deadline);
     request.signal.removeEventListener('abort', onClientAbort);
@@ -28,6 +45,7 @@ export function beginRpcPreauth(request: Request): {
         signal: preauth.signal,
       } as RequestInit & { duplex: 'half' }),
       signal: preauth.signal,
+      deadlineError: () => deadlineError,
       finish,
     };
   } catch (error) {

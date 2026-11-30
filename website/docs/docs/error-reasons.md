@@ -929,6 +929,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `PROXY_RPC_BODY_CAPACITY_EXCEEDED` | Proxy RPC request bodies exceed the aggregate buffered-byte limit. |
+| `PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED` | Proxy RPC body or authentication did not finish before its deadline, so nothing was dispatched. |
 
 ### Ref frames
 

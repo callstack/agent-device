@@ -217,7 +217,7 @@ async function handleProxyRequest(
     ).read(preauth.request, options.maxRpcBodyBytes);
   } catch (error) {
     preauth?.finish();
-    return rpcErrorResponse(null, error);
+    return rpcErrorResponse(null, preauth?.deadlineError() ?? error);
   }
   try {
     const rpcBody = ingress.body;
@@ -232,7 +232,7 @@ async function handleProxyRequest(
       preauth.finish();
       return await handleDaemonRoute(request, route, options, instanceId, rpcBody, caller);
     } catch (error) {
-      return rpcErrorResponse(readJsonRpcId(rpcBody), error);
+      return rpcErrorResponse(readJsonRpcId(rpcBody), preauth.deadlineError() ?? error);
     }
   } finally {
     preauth.finish();
@@ -973,13 +973,14 @@ function rpcErrorResponse(rpcId: unknown, error: unknown): Response {
   const normalized = normalizeError(error);
   const invalidArgs = normalized.code === 'INVALID_ARGS';
   const capacityExceeded = normalized.details?.reason === 'PROXY_RPC_BODY_CAPACITY_EXCEEDED';
+  const preauthDeadline = normalized.details?.reason === 'PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED';
   return Response.json(
     {
       jsonrpc: '2.0',
       id: rpcId,
       error: { code: invalidArgs ? -32602 : -32000, message: normalized.message, data: normalized },
     },
-    { status: invalidArgs ? 400 : capacityExceeded ? 503 : 500 },
+    { status: invalidArgs ? 400 : capacityExceeded ? 503 : preauthDeadline ? 408 : 500 },
   );
 }
 
