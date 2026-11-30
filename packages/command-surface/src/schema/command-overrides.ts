@@ -118,7 +118,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Inspect and recover enforced local device ownership without a daemon',
       description:
-        'Inspect enforced host-local device ownership claims without starting or contacting a daemon; status --stale only inspects proven-stale claims. release --stale settles a reclaimable owner (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs) through exact-owner resource reconciliation and clears its claim last — every other owner is refused. Automatic reclamation still occurs during open and daemon startup.',
+        'Inspect enforced host-local device ownership claims without starting or contacting a daemon; status --stale only inspects proven-stale claims. release --stale settles a reclaimable owner (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs) through exact-owner resource reconciliation and clears its claim last — every other owner is refused. An Android screen recording that owner left also settles once its device has completed a later boot, with credential storage unlocked, and no longer holds it. Automatic reclamation still occurs during open and daemon startup.',
     },
     usageOverride:
       'device status|release [--platform <platform>] [--udid <udid>] [--serial <serial>]',

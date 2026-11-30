@@ -44,27 +44,33 @@ const UPTIME_FIELDS = /^\s*(\d+(?:\.\d+)?)/;
  */
 export async function observeAndroidBootTimeMs(device: DeviceInfo): Promise<DeviceBootObservation> {
   const probeStartedAtMs = Date.now();
-  const uptimeSeconds = await readUptimeSeconds(device);
-  if (uptimeSeconds === undefined) return { observed: false, reason: 'unobserved' };
-  // The sample was taken at or after the probe began, so this bound is never later than the real
-  // boot instant. Reading the clock after the response instead would let transport latency push the
-  // answer forward and condemn a claim taken after the reboot to look stale.
-  return { observed: true, bootedAtMs: probeStartedAtMs - uptimeSeconds * 1000 };
-}
-
-async function readUptimeSeconds(device: DeviceInfo): Promise<number | undefined> {
   try {
     const { runAndroidShell } = await import('./adb.ts');
     const result = await runAndroidShell(device, ['cat', '/proc/uptime'], {
       allowFailure: true,
       timeoutMs: BOOT_PROBE_TIMEOUT_MS,
     });
-    if (result.exitCode !== 0) return undefined;
-    const seconds = Number.parseFloat(UPTIME_FIELDS.exec(result.stdout)?.[1] ?? '');
-    return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+    return androidBootObservation(probeStartedAtMs, result);
   } catch {
-    return undefined;
+    return { observed: false, reason: 'unobserved' };
   }
+}
+
+/**
+ * The boot instant a `cat /proc/uptime` read answers. `probeStartedAtMs` must be taken before the
+ * read is sent: the sample was taken at or after that instant, so this bound is never later than the
+ * real boot instant. Reading the clock after the response instead would let transport latency push
+ * the answer forward and condemn a claim taken after the reboot to look stale.
+ */
+export function androidBootObservation(
+  probeStartedAtMs: number,
+  result: Readonly<{ exitCode: number | null; stdout: string }>,
+): DeviceBootObservation {
+  if (result.exitCode !== 0) return { observed: false, reason: 'unobserved' };
+  const seconds = Number.parseFloat(UPTIME_FIELDS.exec(result.stdout)?.[1] ?? '');
+  return Number.isFinite(seconds) && seconds >= 0
+    ? { observed: true, bootedAtMs: probeStartedAtMs - seconds * 1000 }
+    : { observed: false, reason: 'unobserved' };
 }
 
 /**
