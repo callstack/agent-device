@@ -19,6 +19,7 @@ type RefusedAddress = Readonly<{
 }>;
 
 export type PublicDestinationAddress = AdmittedAddress | RefusedAddress;
+type CandidateDecision = Readonly<{ ok: true; candidate: ResolvedAddress }> | RefusedAddress;
 
 const deniedIpv4 = new BlockList();
 for (const [subnet, prefix] of [
@@ -97,33 +98,55 @@ export function admitPublicDestinationAddress(
   const candidates = literal === undefined ? answers : [literal];
   if (candidates.length === 0) return { ok: false, reason: 'invalid_destination' };
 
+  const localAddresses = collectLocalAddresses(interfaces);
+  if (localAddresses === undefined) return { ok: false, reason: 'invalid_destination' };
+  const decision = selectAdmittedCandidate(candidates, localAddresses);
+  if (!decision.ok) return decision;
+  return { ok: true, hostname, ...decision.candidate };
+}
+
+function collectLocalAddresses(interfaces: InterfaceAddresses): ReadonlySet<string> | undefined {
   const localAddresses = new Set<string>();
   for (const group of Object.values(interfaces)) {
     for (const entry of group ?? []) {
       const local = parseAddress(entry.address.split('%', 1)[0] ?? '');
-      if (local === undefined) return { ok: false, reason: 'invalid_destination' };
+      if (local === undefined) return undefined;
       localAddresses.add(`${local.family}:${local.address}`);
     }
   }
+  return localAddresses;
+}
 
-  const admitted: ResolvedAddress[] = [];
+function selectAdmittedCandidate(
+  candidates: readonly ResolvedAddress[],
+  localAddresses: ReadonlySet<string>,
+): CandidateDecision {
+  let selected: ResolvedAddress | undefined;
   for (const candidate of candidates) {
-    const parsed = parseAddress(candidate.address);
-    const mappedIpv4 =
-      candidate.family === 6 && parsed?.family === 4 && isIP(candidate.address) === 6;
-    if (parsed === undefined || (parsed.family !== candidate.family && !mappedIpv4)) {
-      return { ok: false, reason: 'invalid_destination' };
-    }
-    if (!isGlobalAddress(parsed)) return { ok: false, reason: 'non_public_address' };
-    if (localAddresses.has(`${parsed.family}:${parsed.address}`)) {
-      return { ok: false, reason: 'local_interface_address' };
-    }
-    admitted.push(parsed);
+    const decision = classifyCandidate(candidate, localAddresses);
+    if (!decision.ok) return decision;
+    selected ??= decision.candidate;
   }
+  return selected === undefined
+    ? { ok: false, reason: 'invalid_destination' }
+    : { ok: true, candidate: selected };
+}
 
-  const selected = admitted[0];
-  if (selected === undefined) return { ok: false, reason: 'invalid_destination' };
-  return { ok: true, hostname, ...selected };
+function classifyCandidate(
+  candidate: ResolvedAddress,
+  localAddresses: ReadonlySet<string>,
+): CandidateDecision {
+  const parsed = parseAddress(candidate.address);
+  const mappedIpv4 =
+    candidate.family === 6 && parsed?.family === 4 && isIP(candidate.address) === 6;
+  if (parsed === undefined || (parsed.family !== candidate.family && !mappedIpv4)) {
+    return { ok: false, reason: 'invalid_destination' };
+  }
+  if (!isGlobalAddress(parsed)) return { ok: false, reason: 'non_public_address' };
+  if (localAddresses.has(`${parsed.family}:${parsed.address}`)) {
+    return { ok: false, reason: 'local_interface_address' };
+  }
+  return { ok: true, candidate: parsed };
 }
 
 function normalizeHostname(raw: string): string | undefined {
