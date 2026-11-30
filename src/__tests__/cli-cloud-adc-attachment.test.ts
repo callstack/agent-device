@@ -148,7 +148,7 @@ test.each([
     expect(browser).toHaveBeenCalledExactlyOnceWith(viewerUrl);
     const attachmentFile = cloudAttachmentPath(location);
     expect(fs.statSync(attachmentFile).mode & 0o077).toBe(0);
-    for (const secret of [leaseToken, viewerCredential]) {
+    for (const secret of [leaseToken, viewerCredential, viewerUrl]) {
       expect(connected.stdout + connected.stderr).not.toContain(secret);
       expect(
         savedFiles(location.stateDir).filter((file) =>

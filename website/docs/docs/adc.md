@@ -13,10 +13,10 @@ agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
 
 ### Book through agent-device cloud
 
-Agent-device cloud can book an ADC phone or TV for you. You need no ADC account or `ADC_*` variables. Install the plugin (before its npm release, use the tarball above), then sign in with `agent-device auth login` or set `AGENT_DEVICE_CLOUD_API_KEY`.
+Agent-device cloud can book an ADC phone or TV for you. You need no ADC account or `ADC_*` variables. Install the plugin from the tarball above (after its npm release, use `agent-device plugins add @agent-device/adc`), then sign in with `agent-device auth login` or set `AGENT_DEVICE_CLOUD_API_KEY`.
 
 ```bash
-agent-device plugins add @agent-device/adc
+agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
 export AGENT_DEVICE_SESSION=tv
 agent-device connect cloud --platform android --vendor adc --device android-tv --os "Android 14"
 agent-device open com.android.tv.settings

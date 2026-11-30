@@ -152,10 +152,16 @@ export async function stopHostedPluginDaemon(
     if (identity.ownership === 'unreadable')
       throw new Error('Hosted daemon registration is unverified.');
     if (identity.ownership !== 'absent') await stopRecordedDaemon(identity, { paths, host });
-  } catch {
+  } catch (error) {
     const reason = CLOUD_PLUGIN_REASONS.daemonStopUnconfirmed.reason;
     const hint = 'Run agent-device disconnect again to finish closing this session.';
-    emitDiagnostic({ level: 'warn', phase: reason, data: { session: location.session, hint } });
+    const failure =
+      error instanceof AppError ? error.code : error instanceof Error ? error.name : 'unknown';
+    emitDiagnostic({
+      level: 'warn',
+      phase: reason,
+      data: { session: location.session, failure, hint },
+    });
     throw new AppError(
       'COMMAND_FAILED',
       'Could not confirm the hosted attachment daemon stopped.',
