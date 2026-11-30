@@ -8,7 +8,7 @@ import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 const MAX_IN_FLIGHT_RPC_BODIES = 32;
 const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
 const RPC_INGRESS_REASONS = {
-  // Too many proxy RPC requests or aggregate body bytes are in flight.
+  // Too many proxy RPC requests or aggregate body bytes are in flight through dispatch.
   capacityExceeded: { reason: 'PROXY_RPC_BODY_CAPACITY_EXCEEDED' },
 } as const satisfies ReasonTable<'proxy RPC ingress'>;
 
