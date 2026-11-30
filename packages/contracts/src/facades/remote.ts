@@ -21,8 +21,8 @@ export {
   PROVIDER_DEVICE_TYPES,
   PROVIDER_PROFILE_FIELD_FLAG_ALIASES,
   PROVIDER_PROFILE_FIELD_FLAGS,
-  PROVIDER_RESPONSE_REASONS,
 } from '../remote-config-fields.ts';
+export { PROVIDER_RESPONSE_REASONS } from '../provider-response.ts';
 export type {
   CloudProviderProfileFields,
   DaemonRpcMode,

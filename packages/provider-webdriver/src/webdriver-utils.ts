@@ -67,7 +67,14 @@ function isProviderLoopbackHostname(hostname: string): boolean {
 
 /** Admit a credential-bearing provider URL before a request can send its first byte. */
 export function requireAuthenticatedProviderEndpoint(endpoint: string | URL): URL {
-  const url = new URL(endpoint);
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    throw new AppError('INVALID_ARGS', 'Provider endpoint must use HTTPS or loopback HTTP.', {
+      reason: PROVIDER_RESPONSE_ADMISSION_REASONS.credentialEndpointUnsafe.reason,
+    });
+  }
   if (
     url.username ||
     url.password ||
@@ -210,6 +217,7 @@ export async function postHubAppUpload(
     json = await readProviderJsonBody(response);
   } catch (error) {
     if (signal?.aborted) throw error;
+    if (error instanceof AppError) throw error;
     const timedOut = timeoutSignal.aborted;
     throw new AppError(
       'COMMAND_FAILED',
@@ -338,7 +346,7 @@ export async function fetchProviderVerificationJson(
         ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
       },
       signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
-      redirect: 'error',
+      redirect: options.auth ? 'error' : 'follow',
     });
     if (!response.ok) {
       const unauthorized = response.status === 401 || response.status === 403;
@@ -397,6 +405,7 @@ export async function fetchProviderSessionDetails(
     });
     json = await readProviderJsonBody(response);
   } catch (error) {
+    if (error instanceof AppError) throw error;
     throw new AppError(
       'COMMAND_FAILED',
       `${options.service} session details lookup failed.`,

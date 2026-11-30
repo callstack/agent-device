@@ -1,5 +1,4 @@
 import type { DeviceTarget, PlatformSelector } from '@agent-device/kernel/device';
-import type { ReasonTable } from '@agent-device/kernel/errors';
 import type {
   DaemonServerMode,
   DaemonTransportPreference,
@@ -25,12 +24,6 @@ export type ProviderDeviceOrientation = (typeof PROVIDER_DEVICE_ORIENTATIONS)[nu
 /** Device pool a hosted provider session is created in: physical devices or emulators/simulators. */
 export const PROVIDER_DEVICE_TYPES = ['real', 'virtual'] as const;
 export type ProviderDeviceType = (typeof PROVIDER_DEVICE_TYPES)[number];
-
-/** Why a provider response was rejected before its body was accepted. */
-export const PROVIDER_RESPONSE_REASONS = {
-  // A provider answered with more bytes than the response budget allows.
-  tooLarge: { reason: 'provider_response_too_large' },
-} as const satisfies ReasonTable<'provider response'>;
 
 /**
  * How a client sends a remote command. `health` reads `/health` before each command RPC. `checked`

@@ -55,7 +55,9 @@ test('WebDriver stops reading a response after its byte limit', async () => {
   await assert.rejects(
     transport.requestValue('GET', '/session/x/source'),
     (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'provider_response_too_large',
+      error instanceof AppError &&
+      error.details?.reason === 'provider_response_too_large' &&
+      error.details?.dispatched === 'unknown',
   );
 });
 

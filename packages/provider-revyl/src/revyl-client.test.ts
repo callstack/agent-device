@@ -46,6 +46,7 @@ test('rejects unsafe provider-supplied artifact URLs before an app upload', asyn
     'http://169.254.169.254/upload',
     'http://127.0.0.1:8/upload',
     'https://127.0.0.1/upload',
+    'https://localhost/upload',
     'https://[fd00::1]/upload',
     'https://user:pass@storage.example/upload',
   ]) {
@@ -58,6 +59,26 @@ test('rejects unsafe provider-supplied artifact URLs before an app upload', asyn
         error instanceof AppError && error.details?.reason === 'invalid_provider_url',
     );
   }
+});
+
+test('accepts an artifact URL on a configured HTTPS IP backend origin', async () => {
+  const client = createRevylClient({
+    apiKey: 'test-key',
+    backendUrl: 'https://203.0.113.5:8443',
+    clientVersion: '0.0.0-test',
+    fetch: stubFetch(() =>
+      jsonResponse({
+        upload_url: 'https://203.0.113.5:8443/upload',
+        download_url: 'https://203.0.113.5:8443/download',
+      }),
+    ),
+  });
+  const artifact = await client.createSessionArtifactUpload(
+    'session-1',
+    10,
+    'application/octet-stream',
+  );
+  assert.equal(artifact.upload_url, 'https://203.0.113.5:8443/upload');
 });
 
 test('keeps plain HTTP only on loopback', () => {

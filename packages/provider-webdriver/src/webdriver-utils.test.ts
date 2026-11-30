@@ -56,6 +56,7 @@ test('credential-bearing provider endpoints reject cleartext hosts before fetch'
     'http://127.0.0.1.evil.test/upload',
     'ftp://example.test/upload',
     'https://user:pass@example.test/upload',
+    'not a url',
   ]) {
     assert.throws(
       () => requireAuthenticatedProviderEndpoint(endpoint),

@@ -84,6 +84,22 @@ test('requires an origin fence whenever a download carries authorization', async
   expect(fs.existsSync(destinationPath)).toBe(false);
 });
 
+test('requires an origin fence for any caller-supplied header', async () => {
+  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'clip.mp4');
+  await expect(
+    downloadLimrunFile({
+      url: 'https://instance.example/recording',
+      headers: { 'X-API-Key': 'secret' },
+      destinationPath,
+      timeoutMs: 5_000,
+    }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'limrun_download_unsafe_url' },
+  });
+  expect(fs.existsSync(destinationPath)).toBe(false);
+});
+
 test('anonymous release downloads follow redirects while origin-fenced downloads refuse them', async () => {
   const requests: string[] = [];
   const url = await serve((request, response) => {

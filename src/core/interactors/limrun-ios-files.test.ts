@@ -6,11 +6,20 @@ import { resolveIosSimulatorDeepLinkBundleId } from '@agent-device/platform-appl
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import { AppError } from '@agent-device/kernel/errors';
 
 const plist = (scheme: string) =>
   Buffer.from(
     `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Example</string><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>${scheme}</string></array></dict></array></dict></plist>`,
   );
+
+test('refuses a cleartext remote file API before creating bearer-backed operations', async () => {
+  const f = await fixture();
+  f.session.apiUrl = 'http://remote.example.test/v1/ios_test/api';
+  expect(() => createLimrunAppleToolProvider(f.session, new AbortController().signal)).toThrowError(
+    AppError,
+  );
+});
 
 test('remote app metadata resolves Expo and deep-link ownership and rejects duplicate claims', async () => {
   const f = await fixture({

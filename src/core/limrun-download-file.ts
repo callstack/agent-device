@@ -38,17 +38,18 @@ export async function downloadLimrunFile(options: LimrunFileDownload): Promise<v
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   try {
-    const { url, carriesAuthorization } = requireLimrunDownloadUrl(options);
+    const { url, carriesHeaders } = requireLimrunDownloadUrl(options);
     await fs.promises.mkdir(path.dirname(options.destinationPath), { recursive: true });
     const response = await fetch(url, {
       method: 'GET',
       headers: options.headers,
-      redirect: carriesAuthorization || options.expectedOrigin !== undefined ? 'error' : 'follow',
+      redirect: carriesHeaders || options.expectedOrigin !== undefined ? 'error' : 'follow',
       signal,
     });
     if (!response.ok) throw await httpFailure(response, options);
     const declaredBytes = Number(response.headers.get('content-length'));
     if (Number.isFinite(declaredBytes) && declaredBytes > MAX_LIMRUN_DOWNLOAD_BYTES) {
+      await response.body?.cancel().catch(() => {});
       throw new AppError('COMMAND_FAILED', 'Limrun download exceeds the size limit', {
         reason: LIMRUN_DOWNLOAD_REASONS.tooLarge.reason,
         limitBytes: MAX_LIMRUN_DOWNLOAD_BYTES,
@@ -89,25 +90,12 @@ export async function downloadLimrunFile(options: LimrunFileDownload): Promise<v
 
 function requireLimrunDownloadUrl(options: LimrunFileDownload): {
   url: URL;
-  carriesAuthorization: boolean;
+  carriesHeaders: boolean;
 } {
-  let url: URL;
-  try {
-    url = new URL(options.url);
-  } catch {
-    throw new AppError('COMMAND_FAILED', 'Limrun download URL is invalid', {
-      reason: LIMRUN_DOWNLOAD_REASONS.unsafeUrl.reason,
-    });
-  }
-  const carriesAuthorization = Object.keys(options.headers).some(
-    (name) => name.toLowerCase() === 'authorization',
-  );
+  const url = requireLimrunApiUrl(options.url);
+  const carriesHeaders = Object.keys(options.headers).length > 0;
   if (
-    url.username ||
-    url.password ||
-    (url.protocol !== 'https:' &&
-      !(url.protocol === 'http:' && isLoopbackHostname(url.hostname))) ||
-    (carriesAuthorization && options.expectedOrigin === undefined) ||
+    (carriesHeaders && options.expectedOrigin === undefined) ||
     (options.expectedOrigin !== undefined && url.origin !== options.expectedOrigin)
   ) {
     throw new AppError('COMMAND_FAILED', 'Limrun download URL is not admitted', {
@@ -115,7 +103,30 @@ function requireLimrunDownloadUrl(options: LimrunFileDownload): {
       origin: url.origin,
     });
   }
-  return { url, carriesAuthorization };
+  return { url, carriesHeaders };
+}
+
+/** Admit a Limrun API URL before any request sends a bearer or caller-supplied header. */
+export function requireLimrunApiUrl(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new AppError('COMMAND_FAILED', 'Limrun API URL is invalid', {
+      reason: LIMRUN_DOWNLOAD_REASONS.unsafeUrl.reason,
+    });
+  }
+  if (
+    url.username ||
+    url.password ||
+    (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHostname(url.hostname)))
+  ) {
+    throw new AppError('COMMAND_FAILED', 'Limrun API URL is not admitted', {
+      reason: LIMRUN_DOWNLOAD_REASONS.unsafeUrl.reason,
+      origin: url.origin,
+    });
+  }
+  return url;
 }
 
 async function httpFailure(response: Response, options: LimrunFileDownload): Promise<AppError> {

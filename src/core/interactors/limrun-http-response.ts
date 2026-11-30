@@ -10,6 +10,7 @@ export async function readLimrunControlText(
   signal?.throwIfAborted();
   const declaredBytes = Number(response.headers.get('content-length'));
   if (Number.isFinite(declaredBytes) && declaredBytes > MAX_LIMRUN_CONTROL_RESPONSE_BYTES) {
+    await response.body?.cancel().catch(() => {});
     throw responseTooLarge();
   }
   if (!response.body) return '';
