@@ -385,3 +385,16 @@ test('help accepts device selection flags and rejects unrelated flags', async ()
   assert.equal(invalid.calls.length, 0);
   assert.match(invalid.stderr, /not supported for command help/);
 });
+
+test('help ignores invalid environment defaults', async () => {
+  for (const args of [
+    ['help', 'gestures'],
+    ['appstate', '--help'],
+  ]) {
+    const baseline = await runCliCapture(args);
+    const result = await runCliCapture(args, { env: { AGENT_DEVICE_PLATFORM: 'bogus' } });
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, baseline.stdout);
+    assert.equal(result.calls.length, 0);
+  }
+});
