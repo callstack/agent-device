@@ -52,10 +52,7 @@ const PLUGIN_CREDENTIAL_VARIABLES = {
   adc: ['ADC_API_KEY', 'ADC_API_URL', 'ADC_ADB_WEBSOCKET_URL', 'ADC_LEASE_TOKEN'],
 } as const satisfies Record<HostedAttachmentProvider, readonly string[]>;
 
-export async function hasHostedPlugin(
-  provider: HostedAttachmentProvider,
-  env: EnvMap,
-): Promise<boolean> {
+async function hasHostedPlugin(provider: HostedAttachmentProvider, env: EnvMap): Promise<boolean> {
   const { primePluginConnections, pluginConnectionCapabilities, pluginConnectionInventory } =
     await import('@agent-device/plugins/connection');
   await primePluginConnections(env);
