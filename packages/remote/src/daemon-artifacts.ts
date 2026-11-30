@@ -744,10 +744,15 @@ function resolveMaterializedArtifactPath(
     }
     if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
     const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
-    return { path: uniqueClientArtifactPath(path.resolve(req.meta?.cwd ?? host.cwd, fileName)), fallback: true };
+    return {
+      path: uniqueClientArtifactPath(path.resolve(req.meta?.cwd ?? host.cwd, fileName)),
+      fallback: true,
+    };
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
-  return fallbackPath ? { path: uniqueClientArtifactPath(fallbackPath), fallback: false } : undefined;
+  return fallbackPath
+    ? { path: uniqueClientArtifactPath(fallbackPath), fallback: false }
+    : undefined;
 }
 
 function uniqueClientArtifactPath(candidate: string): string {

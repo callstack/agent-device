@@ -45,11 +45,12 @@ function regexBypassViolations(source: string, filePath: string): string[] {
     const node = value as Node;
     if (node.type === 'NewExpression' || node.type === 'CallExpression') {
       const callee = node.callee;
-      const name = callee?.type === 'Identifier'
-        ? callee.name
-        : callee?.type === 'MemberExpression'
-          ? (callee.property?.name ?? callee.property?.value)
-          : undefined;
+      const name =
+        callee?.type === 'Identifier'
+          ? callee.name
+          : callee?.type === 'MemberExpression'
+            ? (callee.property?.name ?? callee.property?.value)
+            : undefined;
       const implicitRegex =
         node.type === 'CallExpression' &&
         callee?.type === 'MemberExpression' &&
