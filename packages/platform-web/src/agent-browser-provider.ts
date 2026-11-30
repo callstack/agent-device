@@ -74,10 +74,8 @@ type AgentBrowserRunOptions = {
 };
 
 export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptions): WebProvider {
-  const runJson = async (args: string[], run?: AgentBrowserRunOptions): Promise<unknown> => {
-    assertManagedAgentBrowserNetworkPolicy(args, options.publicNetworkOnly);
-    return await runAgentBrowserJson(args, { session: options.session, options, ...run });
-  };
+  const runJson = async (args: string[], run?: AgentBrowserRunOptions): Promise<unknown> =>
+    await runAgentBrowserJson(args, { session: options.session, options, ...run });
 
   return {
     async open(target) {
@@ -571,15 +569,7 @@ async function runAgentBrowserJson(
 }
 
 /** Detail keys that hold what an executed backend command printed. */
-const BACKEND_OUTPUT_DETAIL_KEYS: ReadonlySet<string> = new Set([
-  'stdout',
-  'stderr',
-  'agentBrowserError',
-]);
-
-function hasBackendOutput(error: AppError): boolean {
-  return Object.keys(error.details ?? {}).some((key) => BACKEND_OUTPUT_DETAIL_KEYS.has(key));
-}
+const BACKEND_OUTPUT_DETAIL_KEYS = new Set(['stdout', 'stderr', 'agentBrowserError']);
 
 function detailsWithoutBackendOutput(error: AppError): Record<string, unknown> {
   return Object.fromEntries(
@@ -603,7 +593,11 @@ function withoutBackendAnswer(error: unknown, label: string): unknown {
  * ran (the backend missing, a cancellation) carries no output and passes through unchanged.
  */
 function withoutBackendOutput(error: unknown): unknown {
-  if (!(error instanceof AppError) || !hasBackendOutput(error)) return error;
+  if (
+    !(error instanceof AppError) ||
+    !Object.keys(error.details ?? {}).some((key) => BACKEND_OUTPUT_DETAIL_KEYS.has(key))
+  )
+    return error;
   return new AppError(error.code, error.message, detailsWithoutBackendOutput(error));
 }
 
@@ -613,6 +607,7 @@ async function runAgentBrowserCommand(
   interpret: (result: { stdout: string; stderr: string; exitCode: number }) => unknown,
   run: AgentBrowserRunOptions,
 ): Promise<unknown> {
+  assertManagedAgentBrowserNetworkPolicy(cliArgs, options.publicNetworkOnly);
   let stdout = '';
   let stderr = '';
   let exitCode = 0;
