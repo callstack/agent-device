@@ -92,21 +92,14 @@ export async function startAppleUsbCaptureRecording(
   outputPath: string,
   signal?: AbortSignal,
 ): Promise<IosUsbCaptureStart> {
-  const nameIsUnique = deviceNameIsUnique(device);
-  // The helper outcome decides what is awaited next, so a failed read must not surface as unhandled.
-  nameIsUnique.catch(() => undefined);
+  // An inventory that cannot be read proves no name unique.
+  const nameIsUnique = deviceNameIsUnique(device).catch(() => false);
   // A helper that failed or could not record answers at once: only a recording needs the name check.
   const started = await startUsbCaptureHelper(host, device, outputPath, signal);
-  if (started.status === 'unavailable') return started;
-  // An inventory that cannot be read proves no name unique.
-  if (await nameIsUnique.catch(() => false)) return started;
+  if (started.status === 'unavailable' || (await nameIsUnique)) return started;
   await started.process.terminate();
   await started.process.wait.catch(() => undefined);
   fs.rmSync(outputPath, { force: true });
-  return nameShared(device);
-}
-
-function nameShared(device: DeviceInfo): IosUsbCaptureStart {
   return {
     status: 'unavailable',
     reason: IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNameShared.reason,
@@ -130,8 +123,18 @@ async function startUsbCaptureHelper(
   outputPath: string,
   signal?: AbortSignal,
 ): Promise<IosUsbCaptureStart> {
-  const executablePath = await compileUsbCaptureHelper(host, signal);
-  const { startSwiftHelper } = await import('@agent-device/host-swift/swift-cache');
+  const [{ compileSwiftSources, startSwiftHelper }, { IOS_USB_CAPTURE_SOURCES }] =
+    await Promise.all([
+      import('@agent-device/host-swift/swift-cache'),
+      import('@agent-device/host-swift/recording-swift-sources'),
+    ]);
+  const executablePath = await compileSwiftSources({
+    host,
+    cacheName: 'ios-usb-capture',
+    sources: IOS_USB_CAPTURE_SOURCES,
+    timeoutMs: COMPILE_TIMEOUT_MS,
+    ...(signal === undefined ? {} : { signal }),
+  });
   await waitForCaptureToSettle(device, signal);
   try {
     const process = await startAppleHostRecorder(
@@ -246,23 +249,6 @@ async function recordingTransportsAreLocal(): Promise<boolean> {
     resolveAppleSimulatorScreenRecordingTransport().mode === 'local' &&
     resolveAppleRunnerScreenRecordingTransport().authority === 'local-lease'
   );
-}
-
-async function compileUsbCaptureHelper(
-  host: HostEnvironment,
-  signal?: AbortSignal,
-): Promise<string> {
-  const [{ compileSwiftSources }, { IOS_USB_CAPTURE_SOURCES }] = await Promise.all([
-    import('@agent-device/host-swift/swift-cache'),
-    import('@agent-device/host-swift/recording-swift-sources'),
-  ]);
-  return await compileSwiftSources({
-    host,
-    cacheName: 'ios-usb-capture',
-    sources: IOS_USB_CAPTURE_SOURCES,
-    timeoutMs: COMPILE_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
-  });
 }
 
 /** Maps a helper that exited before its first frame to what its exit code means. */

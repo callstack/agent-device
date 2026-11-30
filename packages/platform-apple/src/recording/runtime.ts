@@ -46,14 +46,13 @@ import {
   type AppleHostRecorderExportRestore,
 } from './recovery.ts';
 import { validateAppleSimulatorRecording } from './validation.ts';
-import { AppleRecorderLifecycle, type AppleRecorder } from './recorder-state.ts';
+import { AppleRecorderLifecycle } from './recorder-state.ts';
 
 /**
  * A recorder that runs on the host and writes the device's screen to a file it owns: `simctl
  * recordVideo` for a simulator, or USB screen capture for a physical iOS device on a cable.
  */
 type AppleHostRecorderKind = Readonly<{
-  backend: AppleHostRecorderBackend;
   label: string;
   purpose: string;
   start(
@@ -66,7 +65,6 @@ type AppleHostRecorderKind = Readonly<{
 
 const HOST_RECORDERS: Readonly<Record<AppleHostRecorderBackend, AppleHostRecorderKind>> = {
   simctl: {
-    backend: 'simctl',
     label: 'simctl recordVideo',
     purpose: 'simctl-screen-recording',
     start: async (host, device, outputPath, signal) => ({
@@ -75,7 +73,6 @@ const HOST_RECORDERS: Readonly<Record<AppleHostRecorderBackend, AppleHostRecorde
     }),
   },
   'usb-capture': {
-    backend: 'usb-capture',
     label: 'iOS USB screen capture',
     purpose: 'ios-usb-capture-recording',
     start: async (host, device, outputPath, signal) =>
@@ -142,28 +139,16 @@ type AppleRecordingStartParams = Readonly<{
 async function startAppleRecording(params: AppleRecordingStartParams) {
   params.signal.throwIfAborted();
   const lifecycle = new AppleRecorderLifecycle();
-  const selected = await selectAppleRecorder(params);
+  const selected =
+    params.device.kind === 'simulator'
+      ? 'simctl'
+      : await params.host.screenRecording.apple.physicalDeviceRecorder(params.device);
   lifecycle.apply({ type: 'select', recorder: selected });
-  try {
-    if (selected !== 'runner') {
-      const started = await startAppleHostRecording(params, HOST_RECORDERS[selected], lifecycle);
-      if (started !== undefined) return started;
-    }
-    return await startAppleRunnerRecording(params, lifecycle);
-  } catch (error) {
-    if (lifecycle.state.phase === 'starting') {
-      lifecycle.apply({
-        type: 'fail',
-        failure: error instanceof Error ? error.message : String(error),
-      });
-    }
-    throw error;
+  if (selected !== 'runner') {
+    const started = await startAppleHostRecording(params, selected, lifecycle);
+    if (started !== undefined) return started;
   }
-}
-
-async function selectAppleRecorder(params: AppleRecordingStartParams): Promise<AppleRecorder> {
-  if (params.device.kind === 'simulator') return 'simctl';
-  return await params.host.screenRecording.apple.physicalDeviceRecorder(params.device);
+  return await startAppleRunnerRecording(params, lifecycle);
 }
 
 /**
@@ -172,10 +157,11 @@ async function selectAppleRecorder(params: AppleRecordingStartParams): Promise<A
  */
 async function startAppleHostRecording(
   params: AppleRecordingStartParams,
-  recorder: AppleHostRecorderKind,
+  backend: AppleHostRecorderBackend,
   lifecycle: AppleRecorderLifecycle,
 ) {
   const { host, device, owner, input, signal } = params;
+  const recorder = HOST_RECORDERS[backend];
   await validateAppleSimulatorRecording(device, input, host.screenRecording.apple.isRunnerBundleId);
   const clockAnchor = input.activeSessionApp
     ? await host.screenRecording.apple.captureClockAnchor(
@@ -226,16 +212,10 @@ async function startAppleHostRecording(
     // whatever it wrote, and the playability rule is what answers whether that is a video
     // (ADR 0024 2.2). Refusing by exit code alone threw away a finished recording and left a retry
     // that could only re-read the same settled exit, so the exit is disclosed and collection proceeds.
-    lifecycle.apply({ type: 'stop' });
     await nativeProcess.terminate();
     const result = await nativeProcess.wait;
     recorderResult = result;
     recorderExit = describeHostRecorderExit(recorder.label, result);
-    if (lifecycle.state.phase === 'stopping') {
-      lifecycle.apply(
-        recorderExit === undefined ? { type: 'stopped' } : { type: 'fail', failure: recorderExit },
-      );
-    }
     host.screenRecording.ownedProcesses.clear({ kind: 'session', sessionId: input.sessionId });
     return {
       observation: { recorder: 'confirmed' },
@@ -253,7 +233,7 @@ async function startAppleHostRecording(
     owner,
     input,
     descriptor: {
-      backend: recorder.backend,
+      backend,
       outputPath: nativePath,
       processes,
       recording: hostRecorderExportCoordinates(startedSnapshot),
@@ -292,7 +272,6 @@ async function startAppleHostRecording(
         },
       }),
     cleanup: async () => {
-      lifecycle.apply({ type: 'stop' });
       const result = await cleanupHostRecorderProcess(nativeProcess);
       if (result.status === 'cleaned' || result.status === 'already-missing') {
         host.screenRecording.ownedProcesses.clear({
@@ -413,9 +392,7 @@ async function startAppleRunnerRecording(
     runnerStop ??= runAppleRecordingOperation(() =>
       host.screenRecording.apple
         .runRunner(device, { kind: 'stop', appBundleId, ...runnerOwnership })
-        .then(() => {
-          if (lifecycle.state.phase === 'stopping') lifecycle.apply({ type: 'stopped' });
-        }),
+        .then(() => undefined),
     ).catch((error: unknown) => {
       runnerStop = undefined;
       throw error;
@@ -447,7 +424,6 @@ async function startAppleRunnerRecording(
     },
     snapshot: snapshot(input, 'runner AVAssetWriter', result, undefined, fallbackReason),
     finish: async (current) => {
-      lifecycle.apply({ type: 'stop' });
       await stopRunner();
       if (result.remotePath !== undefined) {
         await host.screenRecording.apple.retrieveRunnerRecording(
@@ -467,7 +443,6 @@ async function startAppleRunnerRecording(
       });
     },
     cleanup: async () => {
-      lifecycle.apply({ type: 'stop' });
       await stopRunner();
       return { status: 'cleaned' } as const;
     },
