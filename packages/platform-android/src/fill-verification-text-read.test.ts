@@ -26,6 +26,20 @@ test('a unique identity can still read a field that moved away from the recorded
   expect(readAndroidTextAtPointInHierarchy(xml, 10, 10, identity)).toBe('moved live');
 });
 
+test('a clipped text value is not returned as complete from identity or point reads', () => {
+  const clipped = `<hierarchy><node package="com.example"
+    resource-id="${identity.identifier}" class="android.widget.TextView" text="prefix"
+    text-clipped="true" bounds="[0,0][200,100]"/></hierarchy>`;
+  expect(readAndroidTextAtPointInHierarchy(clipped, 10, 10, identity)).toBeNull();
+  expect(readAndroidTextAtPointInHierarchy(clipped, 10, 10)).toBeNull();
+  expect(
+    readAndroidTextAtPointInHierarchy(clipped, 10, 10, { ...identity, identifier: 'missing' }),
+  ).toBeNull();
+  expect(
+    readAndroidTextAtPointInHierarchy(clipped.replace('text-clipped="true"', ''), 10, 10, identity),
+  ).toBe('prefix');
+});
+
 test('a moved Compose container reads by its published button role', () => {
   const xml = `<hierarchy>
     <node package="com.example" class="android.widget.Button" text="other button" bounds="[0,0][200,100]"/>
