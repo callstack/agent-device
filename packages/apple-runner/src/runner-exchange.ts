@@ -168,9 +168,13 @@ async function exchangeWithRunner(
       timeoutMs,
       signal,
       readOnlyCommand,
-      waitForConnection: readOnlyCommand && preflightDecision.reason !== 'foreground_probe_read',
     });
   } catch (error) {
+    // A transport failure right after a skipped preflight means the recency
+    // bet was wrong; clear it so a flaky transport cannot loop on stale skips,
+    // and mark the error with the skip context for status recovery. The marker
+    // key is disjoint from runnerReadinessPreflightFailed, so this never routes
+    // into the restart-and-replay path.
     throw markSkippedPreflightTransportError(error, session, preflightDecision);
   }
   try {
@@ -256,14 +260,12 @@ function markSkippedPreflightTransportError(
   session: RunnerExchangeSession,
   preflightDecision: RunnerReadinessPreflightDecision,
 ): unknown {
-  if (preflightDecision.reason === 'foreground_probe_read') {
-    return markRunnerPreflightError(error, {
-      runnerReadinessPreflightSkipped: true,
-      runnerReadinessPreflightSkipReason: preflightDecision.reason,
-      ...(isRunnerCommandProvablyUnwritten(error) ? { dispatched: 'no' } : {}),
-    });
+  if (
+    preflightDecision.action !== 'skip' ||
+    preflightDecision.reason !== 'recent_healthy_mutation'
+  ) {
+    return error;
   }
-  if (preflightDecision.reason !== 'recent_healthy_mutation') return error;
   session.lastHealthyMutation = undefined;
   return markRunnerPreflightError(error, {
     runnerReadinessPreflightSkipped: true,
@@ -281,7 +283,6 @@ async function sendRunnerCommandAfterPreflight(params: {
   timeoutMs: number;
   signal: AbortSignal | undefined;
   readOnlyCommand: boolean;
-  waitForConnection: boolean;
 }): Promise<Response> {
   const { device, session, runnerCommand, logPath, deadline, timeoutMs, signal, readOnlyCommand } =
     params;
@@ -312,7 +313,7 @@ async function sendRunnerCommandAfterPreflight(params: {
     return await withDiagnosticTimer(
       'ios_runner_command_send',
       async () => {
-        if (params.waitForConnection) {
+        if (readOnlyCommand) {
           return await waitForRunner(
             device,
             session.endpoint,
@@ -563,10 +564,8 @@ function resolveRunnerReadinessPreflightDecision(
   command: RunnerCommand,
   foregroundProbe: true | undefined,
 ): RunnerReadinessPreflightDecision {
-  if (foregroundProbe && command.command === 'appState') {
-    return session.state === 'ready'
-      ? { action: 'skip', reason: 'foreground_probe_read' }
-      : { action: 'run', reason: 'startup' };
+  if (foregroundProbe && command.command === 'appState' && session.state === 'ready') {
+    return { action: 'skip', reason: 'foreground_probe_read' };
   }
   const readOnlyCommand = isReadOnlyRunnerCommand(command);
   // Until a runner has answered, the `uptime` probe is what proves it requires the token, so no

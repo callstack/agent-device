@@ -16,6 +16,7 @@ export type AppleRunnerCommandOptions = AppleRunnerRequestOptions & {
    * cleanup must never start, adopt, or dispatch to a replacement session.
    */
   expectedRunnerSessionId?: string;
+  /** Skips the readiness preflight only for an `appState` command with `expectedRunnerSessionId`. */
   foregroundProbe?: true;
 };
 

@@ -19,6 +19,19 @@ function ok(data: Record<string, unknown> = {}) {
   );
 }
 
+function useProbeClock() {
+  vi.useFakeTimers().setTimerTickMode('nextTimerAsync');
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const deadline = new AbortController();
+    setTimeout(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+    return deadline.signal;
+  });
+  onTestFinished(() => {
+    timeout.mockRestore();
+    vi.useRealTimers();
+  });
+}
+
 async function runnerFixture(
   answer: (command: RunnerCommand, signal: AbortSignal) => Response | Promise<Response> = () =>
     ok(),
@@ -115,11 +128,24 @@ test('the warm probe finds the second host with two sends, and ordinary reads st
   ]);
 });
 
-test('the pinned foreground read preflights a starting session', async () => {
-  const runner = await runnerFixture();
-  expect(runner.session.state).toBe('starting');
-  await runner.pinnedRead();
-  expect(runner.requests.map(({ command }) => command)).toEqual(['uptime', 'appState']);
+test('a foreground read returns the state after one connection reset without a preflight', async () => {
+  let resetConnection = true;
+  const runner = await runnerFixture(({ command }) => {
+    if (command === 'appState' && resetConnection) {
+      resetConnection = false;
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+      });
+    }
+    return ok({ applicationState: 'runningForeground' });
+  });
+  await runner.warm();
+  useProbeClock();
+  await expect(runner.pinnedRead(AbortSignal.timeout(1_000))).resolves.toMatchObject({
+    applicationState: 'runningForeground',
+  });
+  expect(runner.requests.map(({ command }) => command)).toEqual(['appState', 'appState']);
+  expect(runner.session.commandCharges.outstandingChargeCount).toBe(0);
 });
 
 test('a replacement runner receives nothing from the old probe', async () => {
@@ -141,7 +167,7 @@ test('a replacement runner receives nothing from the old probe', async () => {
   expect(runner.requests).toEqual([]);
 });
 
-test('a foreground read timeout preserves its skip context and outstanding charges', async () => {
+test('a foreground read timeout reports uncertain dispatch and keeps the outstanding charges', async () => {
   const { promise: sent, resolve: started } = Promise.withResolvers<void>();
   const runner = await runnerFixture((command, signal) => {
     if (command.command !== 'appState') return ok();
@@ -158,10 +184,7 @@ test('a foreground read timeout preserves its skip context and outstanding charg
   expect(runner.session.commandCharges.outstandingChargeCount).toBe(2);
   deadline.abort(new DOMException('Foreground read timed out', 'TimeoutError'));
   await expect(read).rejects.toMatchObject({
-    details: {
-      runnerReadinessPreflightSkipped: true,
-      runnerReadinessPreflightSkipReason: 'foreground_probe_read',
-    },
+    details: { reason: 'request_canceled', dispatched: 'unknown' },
   });
   expect(runner.requests.map(({ command }) => command)).toEqual(['appState']);
   expect(runner.session.commandCharges.settleTerminalEvidence('outstanding')).toBe(false);
@@ -179,11 +202,17 @@ test('a lost foreground response leaves the host state unknown and the read char
     return ok({ applicationState: 'runningBackground' });
   });
   await runner.warm();
+  useProbeClock();
   const probe = createSystemSurfaceForegroundProbe();
   await expect(
     runner.scoped(() => probe(IOS_SIMULATOR, { signal: new AbortController().signal })),
   ).resolves.toEqual({ foreground: 'unknown', sessionId: runner.session.sessionId });
-  expect(runner.requests.map(({ command }) => command)).toEqual(['appState', 'appState']);
+  const reads = runner.requests.filter(({ command }) => command === 'appState');
+  expect(reads).toHaveLength(runner.requests.length);
+  expect(reads.filter(({ appBundleId }) => appBundleId === firstHost.bundleId)).toHaveLength(1);
+  expect(
+    reads.filter(({ appBundleId }) => appBundleId === secondHost.bundleId).length,
+  ).toBeGreaterThan(1);
   expect(runner.session.commandCharges.outstandingChargeCount).toBe(1);
 });
 
@@ -197,8 +226,12 @@ test('a refused foreground read preserves the pinned session and skips status re
     return ok();
   });
   await runner.warm();
-  await expect(runner.pinnedRead()).rejects.toMatchObject({ details: { dispatched: 'no' } });
-  expect(runner.requests.map(({ command }) => command)).toEqual(['appState']);
+  useProbeClock();
+  await expect(runner.pinnedRead(AbortSignal.timeout(1_000))).rejects.toMatchObject({
+    details: { reason: 'request_canceled', dispatched: 'no' },
+  });
+  expect(runner.requests.length).toBeGreaterThan(1);
+  expect(new Set(runner.requests.map(({ command }) => command))).toEqual(new Set(['appState']));
   expect(runner.session.commandCharges.outstandingChargeCount).toBe(0);
   await expect(
     runner.provider.ensure({ expectedRunnerSessionId: runner.session.sessionId }),

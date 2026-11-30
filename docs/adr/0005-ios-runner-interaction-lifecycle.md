@@ -177,16 +177,12 @@ Raw or strict snapshot paths continue to return an error, because those callers 
 
 For each system-surface host, the foreground probe sends a queued `appState` read.
 If the runner session is ready and its ID matches the expected ID, skip the `uptime` preflight for this read.
-If the same session is still starting, send the preflight.
 If the session ID changes, send nothing to the replacement.
-Apply the same charge rules as for other queued reads.
 
+The probe skips only the `uptime` request.
+The read keeps the connection wait, the read-only resend, and the charge rules for queued commands.
 The probe sends the reads in parallel with a one-second deadline for each read.
-Even if `uptime` reports busy, the daemon still sends `appState`.
-The read also does not wait for the runner connection, so the deadline stays one second.
-If the transport fails after the skip, propagate the error to the probe.
-The probe treats that host's state as unknown.
-It does not request status recovery or invalidate the session.
+If the read fails at its deadline, the probe treats that host's state as unknown.
 
 See the [foreground probe measurements](../evidence/ios-foreground-probe-preflight.md).
 
@@ -218,7 +214,7 @@ That response is recorded only after the `runnerFatal` check and only for allowl
 Thus, a repeated series of allowlisted interactions skips the per-command `uptime` request.
 If the mutation record is absent or stale, the session changes, or the app bundle changes, the next allowlisted mutation requires a preflight.
 On a ready session, the foreground probe skips the preflight when the session ID matches.
-All other ready-session commands require a preflight unless they are readiness probes or preflight-exempt commands.
+Other ready-session commands require a preflight unless they are readiness probes, preflight-exempt commands, or eligible for the recent healthy mutation skip.
 
 XCTest may still be unable to examine deeply an app with a broken accessibility tree.
 However, one failed snapshot no longer causes the runner to keep using a suspect cached app target.
