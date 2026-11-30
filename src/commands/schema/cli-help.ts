@@ -1,6 +1,7 @@
 import {
   AWS_DEVICE_FARM,
   BROWSERSTACK,
+  HOSTED_ATTACHMENT_PLUGINS,
   LIMRUN,
   getProviderPluginDeclaration,
 } from '@agent-device/contracts/provider-plugin-catalog';
@@ -496,6 +497,7 @@ Remote connection providers use the same lifecycle:
 
 Providers:
   Cloud: agent-device connect cloud --platform ios|android starts a hosted session. Use --needs to require capabilities, --vendor to select a vendor, --device and --os to select a configuration, and --max-minutes to request a duration. Use --max-usd <decimal> to cap the session charge. Use --app-url <url> to preload an app from an HTTPS archive on a supported offering. Use connect cloud list for the catalog. connect cloud succeeds only when the assigned device answers a fresh read of its text size setting (settings text-size, no value). It takes the lease of a proxy front first and never launches an app, changes a setting, or installs a runner. The next command uses that device and lease without another wait. One budget of 300 s starts after sign-in and covers the lock, allocation, lease, check, and publication for every vendor. Progress goes to stderr; --json prints one result with ready: true and readyElapsedMs. A failure tries to end the lease and hosted session, reports details.cleanup (run disconnect when it is unconfirmed), and names details.reason and details.stage: connect_timeout, connect_cancelled (exit 130 after Ctrl-C), target_mismatch, probe_unsupported, or probe_invalid_reply. Run the same connect again to retry; on a ready session it checks the same device again and reports the same session. Switching a session name between a direct and a hosted connection needs disconnect first (connection_kind_conflict); --force replaces a hosted connection and ends its old allocation first.
+  Cloud ADC (Android phones and TVs): ${pluginInstallCommand(HOSTED_ATTACHMENT_PLUGINS.adc, coreVersion)}, install Android SDK Platform-Tools on this macOS or Linux host, then run agent-device connect cloud --platform android --vendor adc [--device android-phone|android-tv] [--os "Android 14"]. open, screenshot, press and the other device commands then need no ADC_* variables. Automatic selection offers ADC only while the plugin is installed. --vendor adc without it fails with cloud_adc_plugin_required before a device starts. The lease token and viewer link are session credentials that the CLI never prints; --show-viewer opens the link. disconnect ends the hosted session.
   Remote config: agent-device connect --remote-config ./remote-config.json uses a local profile.
   Direct proxy: agent-device connect proxy --daemon-base-url <proxy-agent-device-url> stores the shared proxy profile and client identity. Use https or a loopback http URL such as an ssh -L forward. Other plain http URLs fail with insecure_credential_transport unless AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 is set in the client environment.
   BrowserStack (plugin, install separately): agent-device connect browserstack verifies credentials, the exact device, and a bs:// app reference, then stores a local provider profile. It does not create an App Automate session.

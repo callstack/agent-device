@@ -37,7 +37,7 @@ test('a hosted attachment daemon refuses an older plugin before setup', async ()
   ]);
   const host = createTestHostEnvironment({
     env: {
-      LIMRUN_HOSTED_ATTACHMENT_DEADLINE: new Date(Date.now() + 60_000).toISOString(),
+      AGENT_DEVICE_HOSTED_PROVIDER: 'limrun',
       LIM_IOS_INSTANCE_URL: 'https://instance.example',
       LIM_IOS_INSTANCE_TOKEN: 'fixture-instance-token',
     },
@@ -52,7 +52,7 @@ test('a hosted attachment daemon refuses an older plugin before setup', async ()
 test('a hosted attachment daemon reports a missing Limrun plugin', async () => {
   store.mockResolvedValueOnce([]);
   const host = createTestHostEnvironment({
-    env: { LIMRUN_HOSTED_ATTACHMENT_DEADLINE: new Date(Date.now() + 60_000).toISOString() },
+    env: { AGENT_DEVICE_HOSTED_PROVIDER: 'limrun' },
   });
   await expect(
     createDaemonProviderRuntimeComposition(host, {} as PlatformHost),
