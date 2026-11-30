@@ -28,6 +28,7 @@ export function parseXmlDocumentSync(xml: string, options: XmlParseOptions = {})
 class LimitedXmlParser {
   private readonly roots: XmlNode[] = [];
   private readonly stack: XmlNode[] = [];
+  private readonly missingMarkupClosers = new Set<string>();
   private index = 0;
   private readonly xml: string;
 
@@ -220,11 +221,9 @@ class LimitedXmlParser {
     this.index += 2;
     while (this.index < this.xml.length) {
       const inSubset = state.bracketDepth > 0 && !state.quote;
-      if (inSubset && this.startsWith('<!--')) {
-        this.skipComment();
-      } else if (inSubset && this.startsWith('<?')) {
-        this.skipProcessingInstruction();
-      } else if (updateDeclarationScan(state, this.xml[this.index++])) {
+      if (inSubset && this.startsWith('<!--') && this.trySkipDelimitedMarkup('-->')) continue;
+      if (inSubset && this.startsWith('<?') && this.trySkipDelimitedMarkup('?>')) continue;
+      if (updateDeclarationScan(state, this.xml[this.index++])) {
         return;
       }
     }
@@ -232,17 +231,24 @@ class LimitedXmlParser {
   }
 
   private skipComment(): void {
-    this.skipDelimitedMarkup('-->', 'Comment is not closed.');
+    if (!this.trySkipDelimitedMarkup('-->')) throw new Error('Comment is not closed.');
   }
 
   private skipProcessingInstruction(): void {
-    this.skipDelimitedMarkup('?>', 'Processing instruction is not closed.');
+    if (!this.trySkipDelimitedMarkup('?>')) {
+      throw new Error('Processing instruction is not closed.');
+    }
   }
 
-  private skipDelimitedMarkup(token: string, errorMessage: string): void {
+  private trySkipDelimitedMarkup(token: string): boolean {
+    if (this.missingMarkupClosers.has(token)) return false;
     const endIndex = this.xml.indexOf(token, this.index + token.length);
-    if (endIndex === -1) throw new Error(errorMessage);
+    if (endIndex === -1) {
+      this.missingMarkupClosers.add(token);
+      return false;
+    }
     this.index = endIndex + token.length;
+    return true;
   }
 
   private skipWhitespace(): void {

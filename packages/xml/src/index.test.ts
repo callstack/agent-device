@@ -84,9 +84,16 @@ test('declarations outside an internal subset end at the first unquoted closing 
   }
 });
 
-test('declaration scanning requires the embedded markup to close', () => {
-  assert.throws(() => parseXmlDocumentSync('<!DOCTYPE root [<!-- ]><root/>'), /Comment/);
-  assert.throws(() => parseXmlDocumentSync('<!DOCTYPE root [<?note ]><root/>'), /instruction/);
+test('unterminated markup inside a subset preserves the following root', () => {
+  for (const opener of ['<!--', '<?']) {
+    const roots = parseXmlDocumentSync(`<!DOCTYPE root [${opener} x <a> b]><root/>`);
+    assert.deepEqual(roots.map((node) => node.name), ['root']);
+  }
+});
+
+test('unterminated top-level markup still requires its own closing delimiter', () => {
+  assert.throws(() => parseXmlDocumentSync('<!-- x'), /Comment is not closed/);
+  assert.throws(() => parseXmlDocumentSync('<? x'), /Processing instruction is not closed/);
 });
 
 test('parseXmlDocumentSync skips UTF-8 byte order marks', () => {
