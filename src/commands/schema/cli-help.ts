@@ -683,7 +683,7 @@ Rules:
     body: `agent-device help web
 
 Use --platform web only for the minimal browser command loop exposed through agent-device.
-Managed web sessions run locally. A remote tenant request to a web device is refused with reason remote_web_public_network_unenforced because browser subrequests cannot be confined to public destinations. The managed browser also refuses a confined request that bypasses daemon admission with reason remote_web_browser_unconfined; close remains available for cleanup.
+Managed web sessions run locally. A tenant request through the remote proxy or a daemon auth hook is refused with reason remote_web_public_network_unenforced because browser subrequests cannot be confined to public destinations. The managed browser also refuses a confined request that bypasses daemon admission with reason remote_web_browser_unconfined; close remains available for cleanup.
 
 Dependency:
   Browser mechanics come from a managed, pinned agent-browser backend. agent-device owns command/session/replay integration, selectors/refs at the command surface, and artifact routing; agent-browser owns browser launch, page control, screenshots, and browser-specific behavior.
