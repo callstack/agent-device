@@ -1,11 +1,13 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 
 const MAX_LIMRUN_CONTROL_RESPONSE_BYTES = 32 * 1024 * 1024;
-const LIMRUN_CONTROL_RESPONSE_REASONS = {
-  tooLarge: { reason: 'provider_response_too_large' },
-} as const satisfies ReasonTable<'limrun'>;
+const PROVIDER_RESPONSE_TOO_LARGE = 'provider_response_too_large';
 
 export async function readLimrunControlText(response: Response): Promise<string> {
+  const declaredBytes = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declaredBytes) && declaredBytes > MAX_LIMRUN_CONTROL_RESPONSE_BYTES) {
+    throw responseTooLarge();
+  }
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -16,16 +18,20 @@ export async function readLimrunControlText(response: Response): Promise<string>
       if (done) return Buffer.concat(chunks, bytes).toString('utf8');
       bytes += value.byteLength;
       if (bytes > MAX_LIMRUN_CONTROL_RESPONSE_BYTES) {
-        throw new AppError('COMMAND_FAILED', 'Limrun response exceeds the size limit.', {
-          reason: LIMRUN_CONTROL_RESPONSE_REASONS.tooLarge.reason,
-          limitBytes: MAX_LIMRUN_CONTROL_RESPONSE_BYTES,
-        });
+        throw responseTooLarge();
       }
       chunks.push(value);
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
+}
+
+function responseTooLarge(): AppError {
+  return new AppError('COMMAND_FAILED', 'Limrun response exceeds the size limit.', {
+    reason: PROVIDER_RESPONSE_TOO_LARGE,
+    limitBytes: MAX_LIMRUN_CONTROL_RESPONSE_BYTES,
+  });
 }
 
 export async function readLimrunControlJson<T>(response: Response): Promise<T> {
