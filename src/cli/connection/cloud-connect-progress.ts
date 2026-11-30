@@ -19,7 +19,7 @@ export function writeConnectProgress(
 export type CloudConnectProgress = {
   /** Drops the pending line and read while no allocation exists. */
   pause(): void;
-  /** Restarts a paused poll. A running poll keeps its schedule. */
+  /** Restarts a paused poll. A running poll keeps its schedule; a settled or stopped poll stays stopped. */
   resume(): void;
   stop(): void;
 };
@@ -29,6 +29,8 @@ export function startCloudConnectProgress(
   readProgress: (signal: AbortSignal) => Promise<CloudAllocationProgress | undefined>,
 ): CloudConnectProgress {
   let controller = new AbortController();
+  // Set when the allocation settles or the caller stops; a resume never undoes it.
+  let stopped = false;
   let timer = schedule();
 
   function schedule() {
@@ -43,6 +45,7 @@ export function startCloudConnectProgress(
     const progress = await readProgress(signal).catch(() => undefined);
     if (signal.aborted) return;
     if (progress?.kind === 'settled') {
+      stopped = true;
       controller.abort();
       return;
     }
@@ -60,10 +63,13 @@ export function startCloudConnectProgress(
   return {
     pause,
     resume() {
-      if (!controller.signal.aborted) return;
+      if (stopped || !controller.signal.aborted) return;
       controller = new AbortController();
       timer = schedule();
     },
-    stop: pause,
+    stop() {
+      stopped = true;
+      pause();
+    },
   };
 }
