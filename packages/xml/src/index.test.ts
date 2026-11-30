@@ -62,6 +62,19 @@ test('parseXmlDocumentSync reads cdata text and skips declarations', () => {
   assert.equal(nodes[0]?.children[0]?.text, '<raw>&text</raw>');
 });
 
+test('declaration delimiters inside comments and processing instructions stay literal', () => {
+  for (const markup of ["<!-- it's ignored ]> -->", "<?note it's ignored ]> ?>"]) {
+    const xml = `<!DOCTYPE root [${markup} <!ENTITY value "<!--">]><root/>`;
+    const roots = parseXmlDocumentSync(xml);
+    assert.deepEqual(roots.map((node) => node.name), ['root']);
+  }
+});
+
+test('declaration scanning requires the embedded markup to close', () => {
+  assert.throws(() => parseXmlDocumentSync('<!DOCTYPE root [<!-- ]><root/>'), /Comment/);
+  assert.throws(() => parseXmlDocumentSync('<!DOCTYPE root [<?note ]><root/>'), /instruction/);
+});
+
 test('parseXmlDocumentSync skips UTF-8 byte order marks', () => {
   const nodes = parseXmlDocumentSync('\uFEFF<root/>');
 

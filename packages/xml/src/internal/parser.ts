@@ -55,9 +55,8 @@ class LimitedXmlParser {
   }
 
   private resolveMarkupReader(): () => void {
-    if (this.startsWith('<!--')) return () => this.skipUntil('-->', 'Comment is not closed.');
-    if (this.startsWith('<?'))
-      return () => this.skipUntil('?>', 'Processing instruction is not closed.');
+    if (this.startsWith('<!--')) return () => this.skipComment();
+    if (this.startsWith('<?')) return () => this.skipProcessingInstruction();
     if (this.startsWith('<![CDATA[')) return () => this.readCdata();
     if (this.startsWith('<!')) return () => this.skipDeclaration();
     if (this.startsWith('</')) return () => this.readClosingTag();
@@ -218,19 +217,29 @@ class LimitedXmlParser {
 
   private skipDeclaration(): void {
     const state: DeclarationScanState = { quote: null, bracketDepth: 0 };
-    for (let cursor = this.index + 2; cursor < this.xml.length; cursor += 1) {
-      if (updateDeclarationScan(state, this.xml[cursor])) {
-        this.index = cursor + 1;
+    this.index += 2;
+    while (this.index < this.xml.length) {
+      if (!state.quote && this.startsWith('<!--')) {
+        this.skipComment();
+      } else if (!state.quote && this.startsWith('<?')) {
+        this.skipProcessingInstruction();
+      } else if (updateDeclarationScan(state, this.xml[this.index++])) {
         return;
       }
     }
     throw new Error('XML declaration is not closed.');
   }
 
-  private skipUntil(token: string, errorMessage: string): void {
-    // Opening markup tokens are longer than or equal to their closing tokens here, so
-    // this skips past the opening token without missing a valid overlapping close.
-    const endIndex = this.xml.indexOf(token, this.index + token.length);
+  private skipComment(): void {
+    this.skipDelimitedMarkup('<!--', '-->', 'Comment is not closed.');
+  }
+
+  private skipProcessingInstruction(): void {
+    this.skipDelimitedMarkup('<?', '?>', 'Processing instruction is not closed.');
+  }
+
+  private skipDelimitedMarkup(opener: string, token: string, errorMessage: string): void {
+    const endIndex = this.xml.indexOf(token, this.index + opener.length);
     if (endIndex === -1) throw new Error(errorMessage);
     this.index = endIndex + token.length;
   }
