@@ -20,6 +20,7 @@ import {
   isAndroidFillCommitDropped,
   readAndroidFillTargetBeforeMutation,
   verifyAndroidFilledText,
+  verifyAndroidFilledTextWithDeadline,
 } from '../fill-verification.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import {
@@ -35,6 +36,11 @@ const device: DeviceInfo = {
   kind: 'emulator',
   booted: true,
 };
+
+function sampleBudget(samples: number): { remainingMs(): number } {
+  let remaining = samples;
+  return { remainingMs: () => (remaining-- > 0 ? 150 : 0) };
+}
 
 beforeEach(async () => {
   await resetAndroidSnapshotHelperSessions();
@@ -108,7 +114,7 @@ test('a value the app renders late still verifies, as long as it lands before th
       await withFillHelperProvider(
         session.provider,
         async () =>
-          await verifyAndroidFilledText(device, 10, 10, 'chips', {
+          await verifyAndroidFilledTextWithDeadline(device, 10, 10, 'chips', sampleBudget(10), {
             helperSessionScope: 'daemon-session',
           }),
       ),
@@ -122,28 +128,21 @@ test('a value that never lands is a mismatch read from the last sample', async (
   const session = createFillHelperSession({
     textForCapture: (captureIndex) => `Key echo ${captureIndex}`,
   });
-  let elapsedMs = 0;
-
-  const verification = await underFakeTimers(async () => {
-    const startedAt = Date.now();
-    const result = await withFillHelperProvider(
-      session.provider,
-      async () =>
-        await verifyAndroidFilledText(device, 10, 10, 'chips', {
-          helperSessionScope: 'daemon-session',
-        }),
-    );
-    elapsedMs = Date.now() - startedAt;
-    return result;
-  });
+  const verification = await underFakeTimers(
+    async () =>
+      await withFillHelperProvider(
+        session.provider,
+        async () =>
+          await verifyAndroidFilledTextWithDeadline(device, 10, 10, 'chips', sampleBudget(10), {
+            helperSessionScope: 'daemon-session',
+          }),
+      ),
+  );
 
   assert.equal(verification.ok, false);
   assert.equal(verification.reason, 'text_mismatch');
   assert.equal(verification.actual, `Key echo ${session.captureCount()}`);
-  assert.ok(
-    elapsedMs >= 1_500 && elapsedMs < 1_650,
-    `sampled until the deadline, took ${elapsedMs} ms`,
-  );
+  assert.equal(session.captureCount(), 11, 'initial sample plus the ten-sample poll budget');
 });
 
 test('the pre-action target read shares the daemon-session helper with the samples', async () => {
