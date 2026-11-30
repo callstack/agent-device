@@ -283,12 +283,6 @@ export async function reattachAppleRecording(
 
 /**
  * A host recorder (`simctl` or `usb-capture`) that is proven gone is the ordinary state of a recording
- * whose daemon died, and it says nothing about the file that recorder already wrote (ADR 0024 2.2). The manifest's
- * coordinates plus that file are what a retried `record stop` still owes the caller, so this answers
- * with a handle that finishes the export instead of with a loss nobody observed.
- */
-/**
- * A host recorder (`simctl` or `usb-capture`) that is proven gone is the ordinary state of a recording
  * whose daemon died, and it says nothing about what the export can still become (ADR 0024 2.2). So the answer comes from what a
  * resumed stop would still have to read: nothing when the first attempt journaled a finalization, that
  * copy when it journaled one, and otherwise the recorder's own file. Nothing reachable is reported as a

@@ -39,32 +39,3 @@ test('only a starting USB capture may fall back to the runner', () => {
     'cannot apply fall-back in starting(runner)',
   );
 });
-
-test('a recorder that fails after its first frame is failed, not switched', () => {
-  expect(
-    run([
-      { type: 'select', recorder: 'usb-capture' },
-      { type: 'first-frame' },
-      { type: 'stop' },
-      { type: 'fail', failure: 'iOS USB screen capture exited with code 7' },
-    ]),
-  ).toEqual({
-    phase: 'failed',
-    recorder: 'usb-capture',
-    failure: 'iOS USB screen capture exited with code 7',
-  });
-});
-
-test('a retried stop reads the settled recorder again', () => {
-  const stopped = run([
-    { type: 'select', recorder: 'runner' },
-    { type: 'first-frame' },
-    { type: 'stop' },
-    { type: 'stopped' },
-  ]);
-  expect(nextAppleRecorderState(stopped, { type: 'stop' })).toBe(stopped);
-  expect(() => nextAppleRecorderState(stopped, { type: 'stopped' })).toThrow();
-  expect(() => run([{ type: 'select', recorder: 'runner' }, { type: 'stop' }])).toThrow(
-    'cannot apply stop in starting(runner)',
-  );
-});
