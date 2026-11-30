@@ -199,6 +199,20 @@ If Codex can't find `agent-device`, see [Fix a missing agent-device command](#fi
 
 For reviews or planning-only tasks, tell the agent not to touch devices unless you ask.
 
+### Run agent-device with the Codex sandbox on macOS
+
+The Codex `workspace-write` sandbox blocks access to the local agent-device daemon when network access is off. It can also block simulator access. To let Codex run agent-device on the host, add this rule to `~/.codex/rules/agent-device.rules` (or `$CODEX_HOME/rules/agent-device.rules` if you set `CODEX_HOME`), then restart Codex.
+
+```python
+prefix_rule(pattern=["agent-device"], decision="allow")
+```
+
+The rule allows matching commands to run outside the sandbox without a prompt. If a login shell may pick up a different installation, run `command -v agent-device` in the terminal that uses the intended installation. Replace `"agent-device"` in the rule with that absolute path and tell Codex to invoke the same path. See [Codex rules](https://developers.openai.com/codex/exec-policy).
+
+Tell Codex to run each agent-device call as its own shell command and set the working directory separately. The rule won't take a compound command such as `cd app && agent-device snapshot -i` or `pwd; agent-device snapshot -i` outside the sandbox unless every segment has an explicit allow rule.
+
+If you see `daemon-connect-denied`, the host blocked the client's connection to a running daemon. Check that the rule matches the invocation and that Codex runs the call on its own.
+
 ## Claude Code
 
 Claude Code can use `agent-device` from the terminal or from the VS Code extension. The VS Code extension uses MCP servers you add with the `claude` CLI and manage with `/mcp`.
