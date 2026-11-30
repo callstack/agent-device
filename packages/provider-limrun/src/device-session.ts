@@ -8,7 +8,11 @@ import type {
   LimrunHostAdapter,
 } from './runtime-dependencies.ts';
 import type { LimrunInstanceOwnership } from './instance-access.ts';
-import { createLimrunAndroidInteractor, readLimrunAndroidLogs, type LimrunAndroidSession } from './android.ts';
+import {
+  createLimrunAndroidInteractor,
+  readLimrunAndroidLogs,
+  type LimrunAndroidSession,
+} from './android.ts';
 import {
   createLimrunIosInteractor,
   installLimrunIosRemoteApp,
