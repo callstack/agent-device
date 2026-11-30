@@ -70,19 +70,32 @@ export async function startApplePerfCapture(
     template,
     outPath: input.outPath,
   });
-  const marker = await resolveManagedProcessIdentity(capture.child.pid ?? undefined);
-  if (!marker) {
-    await apple.cleanupAppleXctracePerfCapture(capture).catch(() => {});
-    throw new AppError('COMMAND_FAILED', 'Apple xctrace exposed no exact process identity');
+  let marker: ManagedProcessIdentity | undefined;
+  try {
+    marker = await resolveManagedProcessIdentity(capture.child.pid ?? undefined);
+    if (!marker) {
+      throw new AppError('COMMAND_FAILED', 'Apple xctrace exposed no exact process identity');
+    }
+    return startedCaptureResult(
+      device,
+      owner,
+      input,
+      { family: 'apple', marker, capture: stripAppleCapture(capture) },
+      createAppleCaptureHandle(capture),
+      compactAppleCapture('started', capture),
+    );
+  } catch (error) {
+    return await rollbackPerfStart(
+      error,
+      () => apple.cleanupAppleXctracePerfCapture(capture),
+      marker
+        ? {
+            version: perfCaptureDescriptorCodec.version,
+            body: { family: 'apple', marker, capture: stripAppleCapture(capture) },
+          }
+        : undefined,
+    );
   }
-  return startedCaptureResult(
-    device,
-    owner,
-    input,
-    { family: 'apple', marker, capture: stripAppleCapture(capture) },
-    createAppleCaptureHandle(capture),
-    compactAppleCapture('started', capture),
-  );
 }
 
 export async function startAndroidPerfCapture(
@@ -99,14 +112,45 @@ export async function startAndroidPerfCapture(
     if (input.kind !== 'perfetto') throw wrongNativeKind('Android', 'perfetto', input.kind);
     capture = await android.startAndroidPerfettoTrace(device, input.appId, input.outPath);
   }
-  return startedCaptureResult(
-    device,
-    owner,
-    input,
-    { family: 'android', capture },
-    createAndroidCaptureHandle(device, capture),
-    compactAndroidCapture(capture),
-  );
+  try {
+    return startedCaptureResult(
+      device,
+      owner,
+      input,
+      { family: 'android', capture },
+      createAndroidCaptureHandle(device, capture),
+      compactAndroidCapture(capture),
+    );
+  } catch (error) {
+    return await rollbackPerfStart(
+      error,
+      () => android.cleanupAndroidNativePerfSession(device, capture),
+      { version: perfCaptureDescriptorCodec.version, body: { family: 'android', capture } },
+    );
+  }
+}
+
+async function rollbackPerfStart(
+  failure: unknown,
+  cleanup: () => Promise<unknown>,
+  descriptor: PerfNativeCaptureStartResult['envelope']['descriptor'] | undefined,
+): Promise<never> {
+  try {
+    await cleanup();
+  } catch (error) {
+    throw new AppError(
+      failure instanceof AppError ? failure.code : 'COMMAND_FAILED',
+      failure instanceof Error ? failure.message : String(failure),
+      {
+        ...(failure instanceof AppError ? failure.details : {}),
+        reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+        cleanup: cleanupPending(error),
+        descriptor,
+      },
+      failure,
+    );
+  }
+  throw failure;
 }
 
 function startedCaptureResult(
