@@ -2,6 +2,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 export const REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
 const REPLAY_SCRIPT_SOURCE_PATH_MAX_BYTES = 64 * 1024;
+const REPLAY_SCRIPT_SOURCE_MAX_BUNDLES = 256;
+const REPLAY_SCRIPT_SOURCE_MAX_FILES = 2_048;
 
 /** Admit client-supplied replay sources before any engine reads or splits their text. */
 export function assertReplayScriptSourcesWithinLimit(
@@ -10,7 +12,14 @@ export function assertReplayScriptSourcesWithinLimit(
   if (!flags) return;
   const sources = replaySourcesFromFlags(flags);
   if (!sources) return;
-  const size = { text: 0, paths: 0 };
+  if (sources.length === 0) invalidReplaySources();
+  if (sources.length > REPLAY_SCRIPT_SOURCE_MAX_BUNDLES) {
+    throw new AppError('INVALID_ARGS', 'Replay request carries too many source bundles.', {
+      limitCount: REPLAY_SCRIPT_SOURCE_MAX_BUNDLES,
+      totalCount: sources.length,
+    });
+  }
+  const size = { text: 0, paths: 0, files: 0 };
   for (const source of sources) validateReplaySource(source, size);
 }
 
@@ -24,14 +33,29 @@ function replaySourcesFromFlags(flags: Record<string, unknown>): unknown[] | und
   return sources;
 }
 
-function validateReplaySource(source: unknown, size: { text: number; paths: number }): void {
-  if (!isRecord(source) || typeof source.entry !== 'string' || !isRecord(source.files)) {
+function validateReplaySource(
+  source: unknown,
+  size: { text: number; paths: number; files: number },
+): void {
+  if (
+    !isRecord(source) ||
+    typeof source.entry !== 'string' ||
+    source.entry.length === 0 ||
+    !isRecord(source.files)
+  ) {
     invalidReplaySources();
   }
   if (typeof source.files[source.entry] !== 'string') invalidReplaySources();
   size.paths += Buffer.byteLength(source.entry, 'utf8');
   for (const [filePath, text] of Object.entries(source.files)) {
-    if (typeof text !== 'string') invalidReplaySources();
+    if (filePath.length === 0 || typeof text !== 'string') invalidReplaySources();
+    size.files += 1;
+    if (size.files > REPLAY_SCRIPT_SOURCE_MAX_FILES) {
+      throw new AppError('INVALID_ARGS', 'Replay request carries too many source files.', {
+        limitCount: REPLAY_SCRIPT_SOURCE_MAX_FILES,
+        totalCount: size.files,
+      });
+    }
     size.paths += Buffer.byteLength(filePath, 'utf8');
     size.text += Buffer.byteLength(text, 'utf8');
     if (size.text > REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES) {

@@ -63,3 +63,40 @@ test('an oversized replay source path reports the path byte limit', () => {
     }),
   );
 });
+
+test('empty replay source names are refused before suite discovery', () => {
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSource: { entry: '', files: { '': '' } } }),
+  ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({
+      replayScriptSource: { entry: 'flow.ad', files: { '': '', 'flow.ad': '' } },
+    }),
+  ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+});
+
+test('empty replay source text cannot evade bundle or file counts', () => {
+  const source = { entry: 'flow.ad', files: { 'flow.ad': '' } };
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSources: Array(256).fill(source) }),
+  ).not.toThrow();
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSources: Array(257).fill(source) }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({ limitCount: 256, totalCount: 257 }),
+    }),
+  );
+  const files = Object.fromEntries(
+    Array.from({ length: 2_049 }, (_, index) => [`file-${index}`, '']),
+  );
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSource: { entry: 'file-0', files } }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({ limitCount: 2_048, totalCount: 2_049 }),
+    }),
+  );
+});
