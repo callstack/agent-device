@@ -21,17 +21,25 @@ import { createProviderScenarioHarness } from './harness.ts';
 test('Provider-backed integration Android find flow covers refs, wait, ambiguity, and first/last selection', async () => {
   const adbCalls: string[][] = [];
   let includeDuplicateAppsRow = false;
+  let snapshotHelperInstalled = false;
   const ime = createAndroidProviderShellState();
   const adbProvider: AndroidAdbProvider = {
     snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
     imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
     exec: async (args) => {
       adbCalls.push([...args]);
+      if (args[0] === 'install') snapshotHelperInstalled = true;
       updateAndroidProviderImeShellState([...args], ime);
       if (args[0] === 'shell' && args[1] === 'input' && args[2] === 'text') {
         ime.searchText = String(args[3] ?? '').replaceAll('%s', ' ');
       }
-      return androidFindAdbResult([...args], ime.searchText, includeDuplicateAppsRow, ime);
+      return androidFindAdbResult(
+        [...args],
+        ime.searchText,
+        includeDuplicateAppsRow,
+        ime,
+        snapshotHelperInstalled,
+      );
     },
   };
   const daemon = await createProviderScenarioHarness({
@@ -227,7 +235,20 @@ function androidFindAdbResult(
   searchText: string,
   includeDuplicateAppsRow: boolean,
   ime: ReturnType<typeof createAndroidProviderShellState>,
+  snapshotHelperInstalled: boolean,
 ): { stdout: string; stderr: string; exitCode: number } {
+  if (
+    args.join(' ') ===
+    'shell cmd package list packages --show-versioncode com.callstack.agentdevice.snapshothelper'
+  ) {
+    return snapshotHelperInstalled
+      ? {
+          stdout: `package:com.callstack.agentdevice.snapshothelper versionCode:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
+          stderr: '',
+          exitCode: 0,
+        }
+      : { stdout: '', stderr: '', exitCode: 1 };
+  }
   const imeResult = androidImeLifecycleAdbResult(args.join(' '), args, ime);
   if (imeResult) return imeResult;
   const imeAck = androidImeBroadcastAckResult(args);

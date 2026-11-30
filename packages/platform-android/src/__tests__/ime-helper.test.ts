@@ -119,7 +119,7 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
   assert.deepEqual(installCalls, [{ apkPath, replace: true }]);
 });
 
-test('ensureAndroidImeHelper skips install when a newer version is already present', async () => {
+test('ensureAndroidImeHelper refuses a newer helper whose digest is not trusted', async () => {
   const tmpDir = await mkdtempForTest('ime-helper-current-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
@@ -140,15 +140,16 @@ test('ensureAndroidImeHelper skips install when a newer version is already prese
     },
   };
 
-  const result = await ensureAndroidImeHelper({
-    adb,
-    adbProvider,
-    artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
-    deviceKey: 'android:emulator-5554',
-  });
-
-  assert.equal(result.installed, false);
-  assert.equal(result.reason, 'current');
+  await assert.rejects(
+    ensureAndroidImeHelper({
+      adb,
+      adbProvider,
+      artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
+      deviceKey: 'android:emulator-5554',
+    }),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'android_helper_newer_untrusted',
+  );
 });
 
 test('ensureAndroidImeHelper returns from an install once the IME is registered', async () => {

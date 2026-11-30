@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
 import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
 import {
   androidAdbResultError,
@@ -24,6 +24,10 @@ import {
 export type { AndroidHelperInstallDecision, InstalledAndroidHelperState };
 
 const ANDROID_HELPER_IDENTITY_TIMEOUT_MS = 10_000;
+export const ANDROID_HELPER_ADMISSION_REASONS = {
+  // The installed helper has a higher version than the bundled artifact and cannot be trusted.
+  newerUntrusted: { reason: 'android_helper_newer_untrusted' },
+} as const satisfies ReasonTable<'android helper'>;
 
 /**
  * The one install seam every Android helper APK crosses, so an install timeout carries the
@@ -70,7 +74,7 @@ async function ensureAndroidHelperPackageInstalled(options: {
     // The cache skips the checksums, never the presence check: an emulator that is wiped or
     // restored from a snapshot keeps its serial but may no longer have the helper.
     const installedVersionCode = await readInstalledAndroidPackageVersionCode(adb, packageName);
-    if (installedVersionCode !== undefined && installedVersionCode >= versionCode) {
+    if (installedVersionCode === versionCode) {
       return {
         packageName,
         versionCode,
@@ -97,6 +101,19 @@ async function ensureAndroidHelperPackageInstalled(options: {
       ...state,
       installed: false,
     };
+  }
+
+  if (state.installedVersionCode !== undefined && state.installedVersionCode > versionCode) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Installed Android helper is newer than the trusted artifact.',
+      {
+        reason: ANDROID_HELPER_ADMISSION_REASONS.newerUntrusted.reason,
+        packageName,
+        installedVersionCode: state.installedVersionCode,
+        versionCode,
+      },
+    );
   }
 
   const result = await installAndroidHelperPackage(apkPath, {
@@ -142,7 +159,6 @@ export async function inspectInstalledAndroidHelper(options: {
       installedVersionCode,
       reason: ANDROID_HELPER_INSTALL_STATE_REASONS.outdated.reason,
     };
-  if (installedVersionCode > versionCode) return { installedVersionCode, reason: 'current' };
 
   try {
     const installedSha256 = await readInstalledAndroidPackageSha256(
