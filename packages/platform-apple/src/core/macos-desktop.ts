@@ -22,6 +22,10 @@ function currentMacOsLeafTools(): MacOsLeafTools {
   const provider = resolveAppleToolProvider();
   return {
     runCommand: provider.runCommand,
+    developerDir: async () => {
+      const { commandDeveloperDir } = await import('@agent-device/host-kit/command');
+      return commandDeveloperDir();
+    },
     // The host-kit process and exec modules load with the first call that needs them, so this
     // binding stays off the eager closure of the façades that reach it (ADR 0019).
     listProcesses: async ({ timeoutMs }) => {
