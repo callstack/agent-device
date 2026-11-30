@@ -45,13 +45,13 @@ test.each(['trace', 'perf'] as const)(
       stateDir,
       async () => success,
     );
-    let sent: DaemonWireRequest | undefined;
+    const sent: DaemonWireRequest[] = [];
     await sendRemoteCapture(
       endpoint,
       request('stop', undefined, { family }),
       stateDir,
       async (req) => {
-        sent = req;
+        sent.push(req);
         await materializeRemoteArtifacts(
           { baseUrl: endpoint, token: 'test' },
           req,
@@ -62,18 +62,17 @@ test.each(['trace', 'perf'] as const)(
         return success;
       },
     );
-    expect(sent?.meta?.clientArtifactPaths?.outPath).toBe(destination);
-    sent = undefined;
+    expect(sent[0]?.meta?.clientArtifactPaths?.outPath).toBe(destination);
     await sendRemoteCapture(
       endpoint,
       request('stop', undefined, { family }),
       stateDir,
       async (req) => {
-        sent = req;
+        sent.push(req);
         return success;
       },
     );
-    expect(sent?.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+    expect(sent[1]?.meta?.clientArtifactPaths?.outPath).toBeUndefined();
   },
 );
 
