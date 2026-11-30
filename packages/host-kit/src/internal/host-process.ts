@@ -198,7 +198,7 @@ async function runHostPsAsync<Row>(
   parse: (stdout: string) => Row[],
 ): Promise<Row[]> {
   try {
-    const result = await runCmd(hostPsCommand(), args, hostPsOptions(args, timeoutMs));
+    const result = await runCmd(hostPsCommand(), args, hostPsOptions(timeoutMs));
     return result.exitCode !== 0 ? [] : parse(result.stdout);
   } catch {
     // A failed ps read is unknown evidence; callers remain fail-closed.
@@ -263,15 +263,16 @@ function parseLinuxProcessStat(
 }
 
 /**
- * `ps` renders `lstart` in the caller's locale and time zone, so every read that carries it pins
- * both, as the final word over the child environment. Readers under different locales or zones
- * then agree on one process. Other fields keep the caller's locale.
+ * `ps` renders `lstart` and non-ASCII argv bytes in the caller's locale and `lstart` in its time
+ * zone, and a daemon inherits the locale of the client that started it. Every host `ps` read pins
+ * both, as the final word over the child environment, so a process identity one daemon recorded
+ * reads the same in the next. `C.UTF-8` keeps the POSIX `lstart` form and argv as UTF-8 text; a
+ * host without that locale renders every read in `C`.
  */
-const PS_LSTART_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C', TZ: 'UTC' };
+const PS_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C.UTF-8', TZ: 'UTC' };
 
-function hostPsOptions(args: readonly string[], timeoutMs: number): ExecOptions {
-  const envOverrides = args.some((arg) => arg.includes('lstart=')) ? PS_LSTART_ENV : undefined;
-  return { allowFailure: true, timeoutMs, envOverrides };
+function hostPsOptions(timeoutMs: number): ExecOptions {
+  return { allowFailure: true, timeoutMs, envOverrides: PS_ENV };
 }
 
 const PS_LSTART = /^[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
@@ -391,7 +392,7 @@ function readHostProcessIdentityRowsSync(
   }
   try {
     const args = HOST_PROCESS_IDENTITY_PS_ARGS(pids);
-    const result = runCmdSync(hostPsCommand(), args, hostPsOptions(args, PS_TIMEOUT_MS));
+    const result = runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS));
     if (result.exitCode !== 0) return [];
     return parsePsIdentityRows(result.stdout).flatMap((row) =>
       identityRows(row, readLinuxProcessStat(row.pid)),
@@ -470,7 +471,7 @@ function readProcessField(pid: number, field: HostProcessField): string | null {
   try {
     const args = ['-p', String(pid), '-o', field];
     const value = processFieldValue(
-      runCmdSync(hostPsCommand(), args, hostPsOptions(args, PS_TIMEOUT_MS)),
+      runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS)),
     );
     return field === 'lstart=' && value !== null ? posixStartTimeToken(value) : value;
   } catch {
@@ -634,10 +635,7 @@ export async function listHostProcesses(
   const result = await (options.runCommand ?? runCmd)(
     options.runCommand ? 'ps' : hostPsCommand(),
     ['-ax', '-o', 'pid=,ppid=,command='],
-    {
-      allowFailure: true,
-      timeoutMs: options.timeoutMs,
-    },
+    hostPsOptions(options.timeoutMs),
   );
   if (result.exitCode !== 0) return [];
   return parseHostProcessList(result.stdout);
