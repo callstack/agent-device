@@ -46,6 +46,7 @@ import {
   resolveRunnerDerivedPath,
   resolveRunnerMaxConcurrentDestinationsFlag,
   resolveRunnerPerformanceBuildSettings,
+  resolveRunnerProvisioningAuthArgs,
   resolveRunnerSandboxBuildArgs,
   resolveRunnerSigningBuildSettings,
   requireCertifiedRunnerCacheArtifacts,
@@ -59,12 +60,12 @@ import {
   repairMacOsRunnerProductsIfNeeded,
   isExpectedRunnerRepairFailure,
 } from './runner-macos-products.ts';
-import { resolveExistingXctestrunProductPaths } from './runner-xctestrun-products.ts';
-import { applyXctestRunnerAppIcon } from './runner-icon.ts';
 import {
-  resolveRunnerBuildDestination,
-  resolveRunnerXctestrunHints,
-} from './apple-runner-platform.ts';
+  findXctestrun,
+  resolveExistingXctestrunProductPaths,
+} from './runner-xctestrun-products.ts';
+import { applyXctestRunnerAppIcon } from './runner-icon.ts';
+import { resolveRunnerBuildDestination } from './apple-runner-platform.ts';
 import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
@@ -825,84 +826,6 @@ export async function hasCachedAppleRunnerArtifact(device: DeviceInfo): Promise<
   }
 }
 
-type XctestrunCandidate = {
-  path: string;
-  mtimeMs: number;
-};
-
-export function findXctestrun(root: string, device?: DeviceInfo): string | null {
-  const candidates = collectXctestrunCandidates(root);
-  if (candidates.length === 0) return null;
-  candidates.sort((left, right) => compareXctestrunCandidates(left, right, device));
-  return candidates[0]?.path ?? null;
-}
-
-function collectXctestrunCandidates(root: string): XctestrunCandidate[] {
-  if (!fs.existsSync(root)) return [];
-  const candidates: XctestrunCandidate[] = [];
-  const stack: string[] = [root];
-  while (stack.length > 0) {
-    const current = stack.pop() as string;
-    const entries = fs.readdirSync(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(full);
-        continue;
-      }
-      if (entry.isFile() && entry.name.endsWith('.xctestrun')) {
-        try {
-          const stat = fs.statSync(full);
-          candidates.push({ path: full, mtimeMs: stat.mtimeMs });
-        } catch {}
-      }
-    }
-  }
-  return candidates;
-}
-
-function compareXctestrunCandidates(
-  left: XctestrunCandidate,
-  right: XctestrunCandidate,
-  device: DeviceInfo | undefined,
-): number {
-  if (device) {
-    const scoreDiff =
-      scoreXctestrunCandidate(right.path, device) - scoreXctestrunCandidate(left.path, device);
-    if (scoreDiff !== 0) return scoreDiff;
-  }
-  return right.mtimeMs - left.mtimeMs || left.path.localeCompare(right.path);
-}
-
-export function scoreXctestrunCandidate(candidatePath: string, device: DeviceInfo): number {
-  let score = 0;
-  const normalizedPath = candidatePath.toLowerCase();
-  const fileName = path.basename(normalizedPath);
-
-  if (fileName.startsWith('agentdevicerunner.env.')) {
-    score -= 1_000;
-  }
-
-  if (normalizedPath.includes(`${path.sep}macos${path.sep}`)) {
-    score -= 5_000;
-  }
-
-  const platformHints = resolveRunnerXctestrunHints(device);
-  if (platformHints.preferred.length > 0) {
-    if (platformHints.preferred.some((hint) => normalizedPath.includes(hint))) {
-      score += 2_000;
-    } else {
-      score -= 500;
-    }
-  }
-
-  if (platformHints.disallowed.some((hint) => normalizedPath.includes(hint))) {
-    score -= 2_500;
-  }
-
-  return score;
-}
-
 async function buildRunnerXctestrun(
   device: DeviceInfo,
   projectPath: string,
@@ -923,10 +846,14 @@ async function buildRunnerXctestrun(
     device.kind === 'device',
     device,
   );
-  const provisioningArgs = device.kind === 'device' ? ['-allowProvisioningUpdates'] : [];
+  const forDeviceBuild = device.kind === 'device';
+  const provisioningArgs = forDeviceBuild ? ['-allowProvisioningUpdates'] : [];
+  const provisioningAuthArgs = resolveRunnerProvisioningAuthArgs(env, forDeviceBuild, device);
   const performanceBuildSettings = resolveRunnerPerformanceBuildSettings();
   const archBuildSettings = resolveRunnerArchBuildSettings(env);
   const sandboxBuildArgs = resolveRunnerSandboxBuildArgs(env);
+  const logBuildChunk = (chunk: string) =>
+    logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
   try {
     await runCmdStreaming(
       'xcodebuild',
@@ -949,6 +876,7 @@ async function buildRunnerXctestrun(
         ...sandboxBuildArgs,
         ...runnerBundleBuildSettings,
         ...provisioningArgs,
+        ...provisioningAuthArgs,
         ...signingBuildSettings,
       ],
       {
@@ -958,12 +886,8 @@ async function buildRunnerXctestrun(
         onSpawn: (child) => {
           registerRunnerPrepProcess(device.id, child, options.startAdmission);
         },
-        onStdoutChunk: (chunk) => {
-          logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
-        },
-        onStderrChunk: (chunk) => {
-          logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
-        },
+        onStdoutChunk: logBuildChunk,
+        onStderrChunk: logBuildChunk,
       },
     );
   } catch (error) {

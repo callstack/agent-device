@@ -18,9 +18,12 @@ import { stubbedAppleDeveloperDir } from './apple-toolchain-fixtures.ts';
 import type { ExecOptions, ExecResult } from '@agent-device/host-kit/command';
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { findXctestrun, scoreXctestrunCandidate } from '../runner-artifact.ts';
 import { evaluateExistingXctestrun } from '../runner-cache.ts';
-import { resolveExistingXctestrunProductPaths } from '../runner-xctestrun-products.ts';
+import {
+  findXctestrun,
+  resolveExistingXctestrunProductPaths,
+  scoreXctestrunCandidate,
+} from '../runner-xctestrun-products.ts';
 import type { RunnerXctestrunCacheArtifacts } from '../runner-cache-metadata.ts';
 import {
   ensureXctestrunArtifact,
