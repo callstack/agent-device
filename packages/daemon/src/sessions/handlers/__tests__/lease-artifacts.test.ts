@@ -74,6 +74,49 @@ test('artifacts admits an owned lease ID and refuses a foreign lease ID before c
   ]);
 });
 
+test('artifacts admits a closed lease for its owner until retention expires', async () => {
+  let now = 1_000;
+  const world = createWorld({ now: () => now, providerSessionRetentionMs: 100 });
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+  await releaseLease(world, lease);
+
+  const scope = { tenantId: 'tenant-a', runId: 'run-a', leaseId: lease.leaseId };
+  assert.equal((await listArtifacts(world, scope)).ok, true);
+  assert.deepEqual(world.providerCalls, [
+    { provider: CLOUD_PROVIDER, leaseId: lease.leaseId, providerSessionId: undefined },
+  ]);
+  world.providerCalls.length = 0;
+
+  for (const denied of [
+    { ...scope, tenantId: 'tenant-b' },
+    { ...scope, runId: 'run-b' },
+    { leaseId: lease.leaseId },
+  ]) {
+    await assert.rejects(() => listArtifacts(world, denied), (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'UNAUTHORIZED');
+      return true;
+    });
+  }
+  assert.deepEqual(world.providerCalls, []);
+
+  now = 1_101;
+  await assert.rejects(() => listArtifacts(world, scope), { code: 'UNAUTHORIZED' });
+  assert.deepEqual(world.providerCalls, []);
+});
+
+test('artifacts admits a released cloud lease without a provider session ID', async () => {
+  const world = createWorld();
+  world.lifecycle.allocate = async () => ({});
+  world.lifecycle.release = async () => ({});
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+  await releaseLease(world, lease);
+
+  assert.equal((await listArtifacts(world, {
+    tenantId: 'tenant-a', runId: 'run-a', leaseId: lease.leaseId,
+  })).ok, true);
+});
+
 test('artifacts lists an owned active and recently released provider session', async () => {
   const world = createWorld();
   const lease = await allocateLease(world, 'tenant-a', 'run-a');

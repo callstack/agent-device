@@ -77,7 +77,7 @@ export async function handleAppDeploymentCommand(params: {
   const uploadedArtifactId = req.meta?.uploadedArtifactId;
   // Acquire before the cleanup scope: a rejected foreign upload ID must not delete that upload.
   const appPath = uploadedArtifactId
-    ? prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId)
+    ? prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId, req.meta?.leaseId)
     : expandSessionPath(target.appPathInput, requestCwd(req, params.host));
   try {
     if (!fs.existsSync(appPath)) {

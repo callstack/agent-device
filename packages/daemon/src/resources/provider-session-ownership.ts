@@ -7,11 +7,14 @@ export type ProviderSessionOwnership = Readonly<{
   providerSessionId: string;
   leaseId: string;
   tenantId: string;
+  runId: string;
 }>;
 
 type ProviderSessionRecord = ProviderSessionOwnership & {
   retainedUntil?: number;
 };
+
+type LeaseOwnershipRecord = Omit<ProviderSessionRecord, 'providerSessionId'>;
 
 export function providerSessionIdFromData(
   providerData: Record<string, unknown> | undefined,
@@ -24,6 +27,7 @@ export function providerSessionIdFromData(
 
 export class ProviderSessionOwnershipRegistry {
   private readonly records = new Map<string, ProviderSessionRecord>();
+  private readonly leases = new Map<string, LeaseOwnershipRecord>();
   private readonly now: () => number;
   private readonly retentionMs: number;
 
@@ -34,7 +38,10 @@ export class ProviderSessionOwnershipRegistry {
       : DEFAULT_PROVIDER_SESSION_RETENTION_MS;
   }
 
-  record(lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'leaseProvider'>, rawId: string): void {
+  record(
+    lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'runId' | 'leaseProvider'>,
+    rawId: string,
+  ): void {
     const provider = lease.leaseProvider?.trim();
     const providerSessionId = rawId.trim();
     if (!provider || !providerSessionId) return;
@@ -44,8 +51,21 @@ export class ProviderSessionOwnershipRegistry {
       providerSessionId,
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
+      runId: lease.runId,
     };
     this.records.set(this.key(provider, providerSessionId), ownership);
+  }
+
+  recordLease(lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'runId' | 'leaseProvider'>): void {
+    const provider = lease.leaseProvider?.trim();
+    if (!provider) return;
+    this.prune();
+    this.leases.set(lease.leaseId, {
+      provider,
+      leaseId: lease.leaseId,
+      tenantId: lease.tenantId,
+      runId: lease.runId,
+    });
   }
 
   markLeaseReleased(
@@ -56,6 +76,8 @@ export class ProviderSessionOwnershipRegistry {
     if (!provider) return;
     this.prune();
     const retainedUntil = releasedAt + this.retentionMs;
+    const leaseRecord = this.leases.get(lease.leaseId);
+    if (leaseRecord) this.leases.set(lease.leaseId, { ...leaseRecord, retainedUntil });
     for (const [key, record] of this.records) {
       if (record.provider !== provider || record.leaseId !== lease.leaseId) continue;
       this.records.set(key, { ...record, retainedUntil });
@@ -66,15 +88,32 @@ export class ProviderSessionOwnershipRegistry {
     provider?: string;
     providerSessionId?: string;
     tenantId?: string;
+    runId?: string;
   }): ProviderSessionOwnership | undefined {
     const provider = params.provider?.trim();
     const providerSessionId = params.providerSessionId?.trim();
     const tenantId = params.tenantId?.trim();
-    if (!provider || !providerSessionId || !tenantId) return undefined;
+    if (!provider || !providerSessionId || !tenantId || !params.runId) return undefined;
     this.prune();
     const record = this.records.get(this.key(provider, providerSessionId));
-    if (!record || record.tenantId !== tenantId) return undefined;
+    if (!record || record.tenantId !== tenantId || record.runId !== params.runId) return undefined;
     return { ...record };
+  }
+
+  resolveLease(params: {
+    leaseId: string;
+    provider?: string;
+    tenantId?: string;
+    runId?: string;
+  }): LeaseOwnershipRecord | undefined {
+    if (!params.provider || !params.tenantId || !params.runId) return undefined;
+    this.prune();
+    const record = this.leases.get(params.leaseId);
+    return record?.provider === params.provider &&
+      record.tenantId === params.tenantId &&
+      record.runId === params.runId
+      ? { ...record }
+      : undefined;
   }
 
   private prune(): void {
@@ -83,6 +122,9 @@ export class ProviderSessionOwnershipRegistry {
       if (record.retainedUntil !== undefined && record.retainedUntil <= now) {
         this.records.delete(key);
       }
+    }
+    for (const [key, record] of this.leases) {
+      if (record.retainedUntil !== undefined && record.retainedUntil <= now) this.leases.delete(key);
     }
   }
 

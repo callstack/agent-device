@@ -25,6 +25,7 @@ type RetainedEntry = {
   installablePath: string;
   archivePath?: string;
   tenantId?: string;
+  leaseId?: string;
   sessionName?: string;
   expiresAt: number;
   timer: ReturnType<typeof setTimeout>;
@@ -58,6 +59,7 @@ export async function retainMaterializedPaths(params: {
   installablePath: string;
   archivePath?: string;
   tenantId?: string;
+  leaseId?: string;
   sessionName?: string;
   ttlMs?: number;
 }): Promise<RetainedMaterializedPaths> {
@@ -81,6 +83,7 @@ export async function retainMaterializedPaths(params: {
       installablePath: retainedInstallablePath,
       archivePath: retainedArchivePath,
       tenantId: params.tenantId,
+      leaseId: params.leaseId,
       sessionName: params.sessionName,
       expiresAt,
       timer,
@@ -117,6 +120,7 @@ export function resolveMaterializedPathRetentionMs(
 export async function cleanupRetainedMaterializedPaths(
   materializationId: string,
   tenantId?: string,
+  leaseId?: string,
 ): Promise<void> {
   const entry = requireTenantOwnedEntry(
     retainedPaths(),
@@ -124,6 +128,9 @@ export async function cleanupRetainedMaterializedPaths(
     tenantId,
     MATERIALIZED_PATHS_RESOURCE,
   );
+  if (entry.leaseId !== leaseId) {
+    throw new AppError('UNAUTHORIZED', 'Materialized paths belong to a different lease');
+  }
   await removeRetainedEntry(materializationId, entry);
 }
 

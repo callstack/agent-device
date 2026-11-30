@@ -48,7 +48,7 @@ export function resolveInstallSource(req: DaemonRequest): {
   return {
     source: {
       kind: 'path',
-      path: prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId),
+      path: prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId, req.meta?.leaseId),
     },
     cleanup: () => {
       cleanupUploadedArtifact(uploadedArtifactId);

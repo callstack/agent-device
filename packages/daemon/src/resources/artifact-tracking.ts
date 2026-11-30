@@ -53,6 +53,7 @@ type ArtifactDownload = {
 type ArtifactEntry = {
   artifactPath: string;
   tenantId?: string;
+  leaseId?: string;
   artifactType: DaemonArtifactType | undefined;
   fileName?: string;
   displayRotation?: DeviceRotation;
@@ -83,6 +84,7 @@ const artifactTracking = (): ArtifactTrackingState =>
       }
       for (const entry of state.uploads.values()) {
         clearTimeout(entry.timer);
+        entry.releaseReservation?.();
         removeBestEffort(entry.tempDir);
       }
     },
@@ -94,6 +96,7 @@ const pendingUploads = () => artifactTracking().uploads;
 export type DownloadableArtifactRegistration = {
   artifactPath: string;
   tenantId?: string;
+  leaseId?: string;
   artifactType: DaemonArtifactType | undefined;
   fileName?: string;
   displayRotation?: DeviceRotation;
@@ -124,7 +127,7 @@ export type OpenedDownloadableArtifact = PreparedDownloadableArtifact & {
  * download.
  */
 export function trackDownloadableArtifact(params: DownloadableArtifactRegistration): string {
-  const existingId = findTrackedArtifactId(params.artifactPath, params.tenantId);
+  const existingId = findTrackedArtifactId(params.artifactPath, params.tenantId, params.leaseId);
   if (existingId) return existingId;
   const artifactId = crypto.randomUUID();
   const createdAt = Date.now();
@@ -141,6 +144,7 @@ export function trackDownloadableArtifact(params: DownloadableArtifactRegistrati
   pendingArtifacts().set(artifactId, {
     artifactPath: params.artifactPath,
     tenantId: params.tenantId,
+    leaseId: params.leaseId,
     artifactType: params.artifactType,
     fileName: params.fileName,
     ...(params.displayRotation !== undefined ? { displayRotation: params.displayRotation } : {}),
@@ -157,12 +161,14 @@ export function trackDownloadableArtifact(params: DownloadableArtifactRegistrati
 function findTrackedArtifactId(
   artifactPath: string,
   tenantId: string | undefined,
+  leaseId: string | undefined,
 ): string | undefined {
   for (const [artifactId, entry] of pendingArtifacts()) {
     if (
       !entry.cleanupRequested &&
       entry.artifactPath === artifactPath &&
-      entry.tenantId === tenantId
+      entry.tenantId === tenantId &&
+      entry.leaseId === leaseId
     )
       return artifactId;
   }
@@ -181,10 +187,11 @@ export async function openDownloadableArtifact(
   tenantId: string | undefined,
   hostEnv: NodeJS.ProcessEnv,
   signal?: AbortSignal,
+  leaseId?: string,
 ): Promise<OpenedDownloadableArtifact> {
   if (signal?.aborted) throw createRequestCanceledError();
   const artifacts = pendingArtifacts();
-  const { entry, stat } = readDownloadableArtifactEntry(artifactId, tenantId);
+  const { entry, stat } = readDownloadableArtifactEntry(artifactId, tenantId, leaseId);
   const download: ArtifactDownload = {
     controller: new AbortController(),
     release: () => {
@@ -245,10 +252,11 @@ function cancelArtifactDownload(
 export async function listDownloadableArtifacts(
   tenantId: string | undefined,
   hostEnv: NodeJS.ProcessEnv,
+  leaseId?: string,
 ): Promise<DaemonArtifactInventoryEntry[]> {
   const artifacts: DaemonArtifactInventoryEntry[] = [];
   for (const [id, entry] of pendingArtifacts()) {
-    if (!canReadArtifact(entry, tenantId)) continue;
+    if (!canReadArtifact(entry, tenantId, leaseId)) continue;
     let stat: fs.Stats;
     try {
       stat = fs.statSync(entry.artifactPath);
@@ -290,6 +298,7 @@ async function prepareArtifactPayloadForInventory(
 function readDownloadableArtifactEntry(
   artifactId: string,
   tenantId: string | undefined,
+  leaseId: string | undefined,
 ): { entry: ArtifactEntry; stat: fs.Stats } {
   const entry = requireTenantOwnedEntry(
     pendingArtifacts(),
@@ -299,6 +308,9 @@ function readDownloadableArtifactEntry(
   );
   if (entry.cleanupRequested) {
     throw expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
+  }
+  if (entry.leaseId !== leaseId) {
+    throw new AppError('UNAUTHORIZED', 'Artifact belongs to a different lease');
   }
   let stat: fs.Stats;
   try {
@@ -435,8 +447,12 @@ function archiveFilename(fileName: string): string {
   return `${fileName}.tar.gz`;
 }
 
-function canReadArtifact(entry: ArtifactEntry, tenantId: string | undefined): boolean {
-  return !entry.cleanupRequested && entry.tenantId === tenantId;
+function canReadArtifact(
+  entry: ArtifactEntry,
+  tenantId: string | undefined,
+  leaseId?: string,
+): boolean {
+  return !entry.cleanupRequested && entry.tenantId === tenantId && entry.leaseId === leaseId;
 }
 
 function safeArtifactFilename(fileName: string | undefined, fallback: string): string {
@@ -510,6 +526,8 @@ type UploadEntry = {
   artifactPath: string;
   tempDir: string;
   tenantId?: string;
+  leaseId?: string;
+  releaseReservation?: () => void;
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -517,6 +535,8 @@ export function trackUploadedArtifact(params: {
   artifactPath: string;
   tempDir: string;
   tenantId?: string;
+  leaseId?: string;
+  releaseReservation?: () => void;
 }): string {
   const uploadId = crypto.randomUUID();
   const timer = setTimeout(() => {
@@ -527,18 +547,27 @@ export function trackUploadedArtifact(params: {
     artifactPath: params.artifactPath,
     tempDir: params.tempDir,
     tenantId: params.tenantId,
+    leaseId: params.leaseId,
+    releaseReservation: params.releaseReservation,
     timer,
   });
   return uploadId;
 }
 
-export function prepareUploadedArtifact(uploadId: string, tenantId?: string): string {
+export function prepareUploadedArtifact(
+  uploadId: string,
+  tenantId?: string,
+  leaseId?: string,
+): string {
   const entry = requireTenantOwnedEntry(
     pendingUploads(),
     uploadId,
     tenantId,
     UPLOADED_ARTIFACT_RESOURCE,
   );
+  if (entry.leaseId !== leaseId) {
+    throw new AppError('UNAUTHORIZED', 'Uploaded artifact belongs to a different lease');
+  }
   clearTimeout(entry.timer);
   return entry.artifactPath;
 }
@@ -548,5 +577,6 @@ export function cleanupUploadedArtifact(uploadId: string): void {
   if (!entry) return;
   clearTimeout(entry.timer);
   pendingUploads().delete(uploadId);
+  entry.releaseReservation?.();
   fs.rmSync(entry.tempDir, { recursive: true, force: true });
 }

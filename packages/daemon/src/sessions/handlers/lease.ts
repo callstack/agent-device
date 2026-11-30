@@ -33,7 +33,6 @@ import type { SessionStore } from '../../core/session-store.ts';
 import {
   isProxyLeaseScope,
   resolveLeaseScope,
-  resolveRequestOrSessionLeaseScope,
 } from '../../core/lease-context.ts';
 import {
   isProviderInstanceEndedError,
@@ -103,12 +102,11 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
-      const artifactScope = resolveRequestOrSessionLeaseScope(req, sessionStore.get(sessionName));
       return {
         ok: true,
         data: (await listArtifactsForRequest(
           req,
-          artifactScope,
+          leaseScope,
           leaseRegistry,
           cloudArtifactProvider,
           args.host.env,
@@ -518,7 +516,7 @@ async function listArtifactsForRequest(
 ): Promise<AgentArtifactsResult> {
   const providerSessionId = readFlagString(req.flags, 'providerSessionId');
   if (shouldListDaemonArtifacts(leaseScope, providerSessionId)) {
-    return await listDaemonArtifacts(leaseScope.tenantId, hostEnv);
+    return await listDaemonArtifacts(leaseScope.tenantId, leaseScope.leaseId, hostEnv);
   }
 
   return await listCloudArtifactsForRequest(
@@ -538,9 +536,10 @@ function shouldListDaemonArtifacts(
 
 async function listDaemonArtifacts(
   tenantId: string | undefined,
+  leaseId: string | undefined,
   hostEnv: NodeJS.ProcessEnv,
 ): Promise<AgentArtifactsResult> {
-  const artifacts = await listDownloadableArtifacts(tenantId, hostEnv);
+  const artifacts = await listDownloadableArtifacts(tenantId, hostEnv, leaseId);
   return {
     source: 'daemon',
     status: 'ready',
@@ -568,9 +567,22 @@ async function listCloudArtifactsForRequest(
     );
   }
   if (leaseScope.leaseId && !providerSessionId) {
-    leaseRegistry.assertLeaseReadAdmission({ ...leaseScope, leaseId: leaseScope.leaseId });
+    const activeLease = leaseRegistry.getLease({ ...leaseScope, leaseId: leaseScope.leaseId });
+    if (!activeLease && !leaseRegistry.resolveRetainedProviderLease({
+      leaseId: leaseScope.leaseId,
+      provider: leaseScope.leaseProvider,
+      tenantId: leaseScope.tenantId,
+      runId: leaseScope.runId,
+    })) {
+      throw new AppError('UNAUTHORIZED', 'Lease is not owned by the request scope');
+    }
   }
   const providerSession = resolveProviderSession(leaseRegistry, leaseScope, providerSessionId);
+  if (providerSession && leaseScope.leaseId && providerSession.leaseId !== leaseScope.leaseId) {
+    throw new AppError('UNAUTHORIZED', 'Provider session does not belong to the requested lease', {
+      reason: LEASE_HANDLER_REASONS.providerSessionNotOwned.reason,
+    });
+  }
   const result = await cloudArtifactProvider?.listCloudArtifacts?.({
     provider: leaseScope.leaseProvider,
     leaseId: providerSession?.leaseId ?? leaseScope.leaseId,
@@ -595,6 +607,7 @@ function resolveProviderSession(
     provider: leaseScope.leaseProvider,
     providerSessionId,
     tenantId: leaseScope.tenantId,
+    runId: leaseScope.runId,
   });
   if (providerSession) return providerSession;
   throw new AppError('UNAUTHORIZED', 'Provider session is not owned by the request tenant', {

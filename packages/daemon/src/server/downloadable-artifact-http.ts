@@ -12,6 +12,7 @@ import {
 import { failStreamedHttpResponse, sendRestJsonError } from './http-errors.ts';
 import { decodeUriSegment } from './http-request-target.ts';
 import { responseDisconnectSignal } from './http/response-disconnect-signal.ts';
+import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
 
 const ARTIFACT_DOWNLOAD_REASONS = {
   // The artifact stream ended at a different size than the daemon recorded; `details` gives both
@@ -107,6 +108,7 @@ async function handleArtifactDownload(
       auth.tenantId,
       options.hostEnv,
       signal,
+      readLeaseId(req),
     );
     const { stream } = artifact;
     const closed = finished(stream, { cleanup: true }).catch(() => {});
@@ -179,12 +181,17 @@ async function handleArtifactInventory(
     res.setHeader('content-type', 'application/json');
     res.end(
       JSON.stringify({
-        artifacts: await listDownloadableArtifacts(auth.tenantId, options.hostEnv),
+        artifacts: await listDownloadableArtifacts(auth.tenantId, options.hostEnv, readLeaseId(req)),
       }),
     );
   } catch (error) {
     sendRestJsonError(res, normalizeError(error));
   }
+}
+
+function readLeaseId(req: http.IncomingMessage): string | undefined {
+  const value = req.headers[DAEMON_HTTP_LEASE_HEADER];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 function readArtifactId(pathname: string): string {

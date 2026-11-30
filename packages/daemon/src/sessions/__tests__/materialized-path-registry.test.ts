@@ -129,6 +129,28 @@ test('cleanup of tenant-owned materialization rejects other tenants', async () =
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
+test('same tenant cannot release materialized paths from another lease', async () => {
+  const tempRoot = mkdtempForTestSync('agent-device-retained-lease-');
+  const appPath = path.join(tempRoot, 'Sample.app');
+  fs.mkdirSync(appPath, { recursive: true });
+  const retained = await retainMaterializedPaths({
+    installablePath: appPath,
+    tenantId: 'tenant-a',
+    leaseId: 'lease-a',
+  });
+
+  for (const leaseId of [undefined, 'lease-b']) {
+    await assert.rejects(
+      () => cleanupRetainedMaterializedPaths(retained.materializationId, 'tenant-a', leaseId),
+      { code: 'UNAUTHORIZED' },
+    );
+    assert.equal(fs.existsSync(retained.installablePath), true);
+  }
+  await cleanupRetainedMaterializedPaths(retained.materializationId, 'tenant-a', 'lease-a');
+  assert.equal(fs.existsSync(retained.installablePath), false);
+  fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
 test('TTL expiry cleans up tenant-owned materializations without a tenant context', async () => {
   const tempRoot = mkdtempForTestSync('agent-device-retained-ttl-');
   const appPath = path.join(tempRoot, 'Sample.app');

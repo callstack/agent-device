@@ -187,6 +187,7 @@ export class LeaseRegistry {
   private issueLease(lease: DeviceLease): void {
     this.issuedLeaseIds.add(lease.leaseId);
     this.leases.set(lease.leaseId, lease);
+    this.providerSessionOwnership.recordLease(lease);
     this.bindLease(lease);
     this.reportProviderLeases(lease);
   }
@@ -361,7 +362,7 @@ export class LeaseRegistry {
   }
 
   recordProviderSession(
-    lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'leaseProvider' | 'expiresAt'>,
+    lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'runId' | 'leaseProvider' | 'expiresAt'>,
     providerSessionId: string,
   ): void {
     this.cleanupExpiredLeases();
@@ -376,9 +377,20 @@ export class LeaseRegistry {
     provider?: string;
     providerSessionId?: string;
     tenantId?: string;
+    runId?: string;
   }): ProviderSessionOwnership | undefined {
     this.cleanupExpiredLeases();
     return this.providerSessionOwnership.resolve(params);
+  }
+
+  resolveRetainedProviderLease(params: {
+    leaseId: string;
+    provider?: string;
+    tenantId?: string;
+    runId?: string;
+  }): ReturnType<ProviderSessionOwnershipRegistry['resolveLease']> {
+    this.cleanupExpiredLeases();
+    return this.providerSessionOwnership.resolveLease(params);
   }
 
   listHumanControlHolds(authority: HumanControlAuthority): HumanControlHold[] {

@@ -37,6 +37,7 @@ export function retainLeasedSessionRecording(
         trackDownloadableArtifact({
           artifactPath: artifact.path!,
           tenantId: lease.tenantId,
+          leaseId: lease.leaseId,
           artifactType: artifact.artifactType,
           fileName: artifact.fileName,
           sessionName,
