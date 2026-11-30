@@ -86,6 +86,8 @@ export type MacOsHostProvider = {
  * and no command starts from the plugin's bundled copy of the host kit.
  */
 export type MacOsLeafTools = Readonly<{
+  /** Effective Xcode selection for this request, before falling back to xcode-select. */
+  developerDir?(): Promise<string | undefined>;
   runCommand(
     cmd: string,
     args: string[],
