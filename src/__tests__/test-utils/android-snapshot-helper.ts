@@ -17,7 +17,7 @@ export const ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT: AndroidSnapshotHelperArti
     sha256: SNAPSHOT_HELPER_FIXTURE_APK_SHA256,
     packageName: SNAPSHOT_HELPER_PACKAGE,
     versionCode: 13003,
-    instrumentationRunner: `${SNAPSHOT_HELPER_PACKAGE}/.SnapshotInstrumentation`,
+    instrumentationRunner: `${SNAPSHOT_HELPER_PACKAGE}/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation`,
     minSdk: 23,
     targetSdk: 36,
     outputFormat: 'uiautomator-xml',
