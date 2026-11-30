@@ -875,7 +875,7 @@ agent-device get attrs @e1
 
 - `--raw` returns the full provider tree, including offscreen nodes and structural wrappers. See [iOS capture behavior](/docs/snapshots#ios-capture-behavior) and [Android capture behavior](/docs/snapshots#android-capture-behavior).
 - A source checkout must run `pnpm build:android` before Android verification, because Android snapshots install a bundled helper.
-- `truncated: true` means the capture hit a backend node limit and the last elements are missing; see [Truncated captures](/docs/snapshots#truncated-captures).
+- `truncated: true` means the capture hit a backend node limit or Android's total XML character budget, so later elements may be missing; see [Truncated captures](/docs/snapshots#truncated-captures).
 - For `viewport`, `--scope`, and `--actions`, see [Snapshots](/docs/snapshots).
 - `diff snapshot` compares with the previous snapshot in the session, then makes the new one the baseline. A snapshot read with different flags starts a new baseline instead of listing changes.
 
