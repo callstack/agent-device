@@ -348,12 +348,52 @@ test('a scope waiting on its holder for a key fails with the hold when the hold 
 
   await withKeyedLockHolder(async (holder) => {
     const taking = holder.hold(locks, 'device:app', controller.signal);
+    const repeated = holder.hold(locks, 'device:app');
     const step = withKeyedLock(locks, 'device:app', async () => 'ran');
     controller.abort(reason);
     await expect(taking).rejects.toBe(reason);
     await expect(step).rejects.toBe(reason);
+    await expect(repeated).rejects.toBe(reason);
   });
   releaseOwner();
   await owner;
+  expect(locks.size).toBe(0);
+});
+
+test('canceling waiters on a shared hold leaves its acquisition live', async () => {
+  const locks = new Map<string, Promise<unknown>>();
+  const gate = Promise.withResolvers<void>();
+  const owner = withKeyedLock(locks, 'device', async () => await gate.promise);
+  const controller = new AbortController();
+  const reason = new Error('waiter canceled');
+  const ran: string[] = [];
+
+  const holding = withKeyedLockHolder(async (holder) => {
+    const taking = holder.hold(locks, 'device');
+    const waiters = [
+      withKeyedLock(locks, 'device', async () => ran.push('step'), controller.signal),
+      holder.hold(locks, 'device', controller.signal),
+      withKeyedLockHolder(async (nested) => await nested.hold(locks, 'device', controller.signal)),
+    ];
+    const cancellations: unknown[] = [];
+    const settled = Promise.all(
+      waiters.map((waiter) =>
+        waiter.catch((error: unknown) => {
+          cancellations.push(error);
+        }),
+      ),
+    );
+    controller.abort(reason);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const beforeRelease = [...cancellations];
+    gate.resolve();
+    await Promise.all([taking, settled]);
+    expect(beforeRelease).toEqual([reason, reason, reason]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(ran).toEqual([]);
+  });
+  const live = withKeyedLock(locks, 'device', async () => ran.push('live'));
+  await Promise.all([owner, holding, live]);
+  expect(ran).toEqual(['live']);
   expect(locks.size).toBe(0);
 });
