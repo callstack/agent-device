@@ -567,6 +567,7 @@ Human takeover of a leased remote device:
 Cloud profile flow:
   export AGENT_DEVICE_SESSION=checkout-ios
   agent-device connect cloud --platform ios
+  agent-device connect cloud --platform android --vendor adc --device android-tv
   agent-device open com.example.app
   agent-device snapshot
   agent-device disconnect

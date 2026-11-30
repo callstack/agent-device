@@ -1,4 +1,7 @@
-import { LIMRUN } from '@agent-device/contracts/provider-plugin-catalog';
+import {
+  HOSTED_DEVICE_PLUGINS,
+  type ProviderPluginDeclaration,
+} from '@agent-device/contracts/provider-plugin-catalog';
 import { AppError, PLUGIN_INSTALLATION_REASONS } from '@agent-device/kernel/errors';
 import type { PlatformHost } from '@agent-device/plugins/contract';
 import type {
@@ -39,9 +42,13 @@ export async function createDaemonProviderRuntimeComposition(
   const { storePluginCandidates, createPluginSelectionGuard } =
     await import('@agent-device/plugins/store');
   const stored = await storePluginCandidates(host.env);
-  const hostedLimrun = host.env.LIMRUN_HOSTED_ATTACHMENT_DEADLINE !== undefined;
-  const candidates = hostedLimrun
-    ? stored.filter(({ package: name }) => name === LIMRUN.package)
+  const hostedPlugin = host.env.ADC_HOSTED_ATTACHMENT_DEADLINE
+    ? HOSTED_DEVICE_PLUGINS.adc
+    : host.env.LIMRUN_HOSTED_ATTACHMENT_DEADLINE !== undefined
+      ? HOSTED_DEVICE_PLUGINS.limrun
+      : undefined;
+  const candidates = hostedPlugin
+    ? stored.filter(({ package: name }) => name === hostedPlugin.package)
     : stored;
   return await composeProviderRuntime(
     host,
@@ -50,7 +57,7 @@ export async function createDaemonProviderRuntimeComposition(
       platformHost,
       assertSelectionCurrent: createPluginSelectionGuard(candidates, host.env),
     },
-    hostedLimrun,
+    hostedPlugin,
   );
 }
 
@@ -69,19 +76,19 @@ async function composeProviderRuntime(
   host: HostEnvironment,
   candidates: readonly PluginCandidate[],
   policy: PluginRegistryPolicy & { platformHost: PlatformHost },
-  hostedLimrun = false,
+  hostedPlugin?: ProviderPluginDeclaration,
 ): Promise<ProviderRuntimeComposition> {
   const { resolveProviderPlugins, startProviderRegistry } =
     await import('@agent-device/plugins/registry');
   const { builtinPlatformCandidates } = await import('./platform-runtime/platform-plugins.ts');
   const resolved = await resolveProviderPlugins([...builtinPlatformCandidates(), ...candidates]);
   if (
-    hostedLimrun &&
-    resolved.connections.get(LIMRUN.provider)?.capabilities.acceptsHostedAttachment !== true
+    hostedPlugin &&
+    resolved.connections.get(hostedPlugin.provider)?.capabilities.acceptsHostedAttachment !== true
   ) {
     throw new AppError(
       'COMMAND_FAILED',
-      'A compatible Limrun plugin is required for this session.',
+      `A compatible ${hostedPlugin.label} plugin is required for this session.`,
       {
         reason: (candidates.length === 0
           ? PLUGIN_INSTALLATION_REASONS.notInstalled

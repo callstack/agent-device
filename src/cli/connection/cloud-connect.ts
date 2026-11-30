@@ -36,7 +36,7 @@ import {
   type CloudConnectionRecord,
   type ConnectionLocation,
 } from './cloud-connection-record.ts';
-import { cloudLimrunDaemonDir, stopHostedLimrunDaemon } from './cloud-limrun.ts';
+import { hostedProviderDaemonDir, stopHostedProviderDaemon } from './cloud-provider-attachment.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
 import {
@@ -362,7 +362,7 @@ export async function releaseCloudConnection(options: {
   removeCloudAttachment(location);
   const daemonGeneration =
     binding?.transport === 'agent-device-daemon' ? undefined : (record ?? binding)?.generation;
-  await stopHostedLimrunDaemon(location, daemonGeneration, host);
+  await stopHostedProviderDaemon(location, daemonGeneration, host);
   await stopMetroCleanup(binding ? state?.metro : undefined);
   removeCloudState(location, state, record);
   return { cloudSessionId: releasedId ?? record?.id, leaseReleaseError };
@@ -514,15 +514,15 @@ async function stopHostedDaemonForForget(
   binding: CloudSessionBinding | undefined,
   host: HostEnvironment,
 ): Promise<string | undefined> {
-  if (binding?.transport !== 'limrun') return undefined;
+  if (!binding || binding.transport === 'agent-device-daemon') return undefined;
   const stopped = await settleWithin(
-    () => stopHostedLimrunDaemon(location, binding.generation, host),
+    () => stopHostedProviderDaemon(location, binding.generation, host),
     FORGET_TEARDOWN_TIMEOUT_MS,
   ).then(
     (result) => result.kind === 'settled',
     () => false,
   );
-  if (!stopped) return cloudLimrunDaemonDir(location, binding);
+  if (!stopped) return hostedProviderDaemonDir(location, binding);
 }
 
 function removeCloudState(

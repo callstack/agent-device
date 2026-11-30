@@ -24,3 +24,22 @@ test('a daemon attachment with an unknown leasing value is refused', () => {
   expect(parseCloudAttachment({ ...daemon, leasing: 'everything' })).toBeUndefined();
   expect(parseCloudAttachment({ ...daemon, leasing: '' })).toBeUndefined();
 });
+
+test.each([
+  { platform: 'ios' },
+  { target: 'desktop' },
+  { kind: 'limrun' },
+  { token: 'workspace-key' },
+  { adbWebSocketUrl: 'wss://other.example/v2/leases/a0000000-0000-4000-8000-000000000001/adb' },
+])('rejects an invalid ADC attachment %o', (change) => {
+  const attachment = {
+    kind: 'adc',
+    platform: 'android',
+    target: 'tv',
+    apiUrl: 'https://api.agentdevicecloud.xyz',
+    token: 'adc_lease.adb.fixture',
+    adbWebSocketUrl:
+      'wss://api.agentdevicecloud.xyz/v2/leases/a0000000-0000-4000-8000-000000000001/adb',
+  };
+  expect(parseCloudAttachment({ ...attachment, ...change }, 'adc')).toBeUndefined();
+});

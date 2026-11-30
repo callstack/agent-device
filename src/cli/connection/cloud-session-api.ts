@@ -835,7 +835,11 @@ function parseCloudSession(
   if (
     !attachment ||
     platform !== request.platform ||
-    (attachment.kind === 'limrun' && attachment.platform !== platform) ||
+    (attachment.kind !== 'agent-device-daemon' && attachment.platform !== platform) ||
+    (attachment.kind === 'adc' &&
+      (vendor !== 'adc' ||
+        (request.device === 'android-tv' && attachment.target !== 'tv') ||
+        (request.device === 'android-phone' && attachment.target !== 'mobile'))) ||
     !isPublicCatalogId(vendor) ||
     (request.vendor && vendor !== request.vendor) ||
     !deadlineAt ||
@@ -893,7 +897,8 @@ function readSafeCloudViewer(
     receivedDeadline: unknown;
   },
 ): string | undefined {
-  const scopedToken = attachment.kind === 'limrun' ? attachment.token : attachment.daemonAuthToken;
+  const scopedToken =
+    attachment.kind === 'agent-device-daemon' ? attachment.daemonAuthToken : attachment.token;
   const credentials = [brokerToken, scopedToken];
   if (
     exposesAttachmentCredential(attachment, brokerToken) ||

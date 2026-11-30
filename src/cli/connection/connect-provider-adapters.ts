@@ -5,6 +5,7 @@ import type {
 } from '@agent-device/contracts/remote';
 import { canonicalLeaseProvider, leaseBackendForPlatform } from '@agent-device/kernel/contracts';
 import { AppError } from '@agent-device/kernel/errors';
+import type { RemoteConfigProfile } from '@agent-device/remote/remote-config-schema';
 import { resolveRemoteConfigProfile } from '@agent-device/remote/remote-config';
 import { type EnvMap, type HostEnvironment } from '@agent-device/kernel/source-value';
 
@@ -21,7 +22,7 @@ import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection
 import { readMetroProfileFields } from './profile-fields.ts';
 import { buildConnectClientId } from './client-id.ts';
 import { persistAndResolveGeneratedProfile, requireConnectionTarget } from './generated-config.ts';
-import { cloudLimrunEnv, requireHostedLimrunPlugin } from './cloud-limrun.ts';
+import { hostedProviderEnv, requireHostedPlugin } from './cloud-provider-attachment.ts';
 import type { CreatedCloudSession } from './cloud-session-api.ts';
 
 type ConnectProfile = { flags: CliFlags; remoteConfigPath: string };
@@ -115,7 +116,8 @@ export async function resolveCloudSessionProfile(
   session: CreatedCloudSession,
 ): Promise<ResolvedConnectProfile> {
   const { binding, attachment } = session;
-  if (attachment.kind === 'limrun') await requireHostedLimrunPlugin(context.env);
+  if (attachment.kind !== 'agent-device-daemon')
+    await requireHostedPlugin(context.env, attachment.kind);
   const clientId = buildConnectClientId('cloud', binding.baseUrl, binding.id);
   const flags = {
     ...context.flags,
@@ -126,24 +128,22 @@ export async function resolveCloudSessionProfile(
     leaseBackend: undefined,
     tenant: 'cloud',
     runId: `cloud-${clientId}`,
-    target: 'mobile' as const,
+    target: attachment.kind === 'adc' ? attachment.target : ('mobile' as const),
   };
-  const profile =
-    attachment.kind === 'limrun'
-      ? (
-          await (
-            await providerConnection('limrun', context)
-          ).resolve({
-            ...context,
-            flags: { ...flags, device: undefined },
-            env: { ...context.env, ...cloudLimrunEnv(attachment) },
-          })
-        ).profile
-      : {
-          runId: flags.runId,
-          platform: flags.platform,
-          target: flags.target,
-        };
+  let profile: RemoteConfigProfile = {
+    runId: flags.runId,
+    platform: flags.platform,
+    target: flags.target,
+  };
+  if (attachment.kind !== 'agent-device-daemon') {
+    const provider = await providerConnection(attachment.kind, context);
+    const resolved = await provider.resolve({
+      ...context,
+      flags: { ...flags, device: undefined },
+      env: { ...context.env, ...hostedProviderEnv(attachment) },
+    });
+    profile = resolved.profile;
+  }
   return {
     ...persistAndResolveGeneratedProfile({
       ...context,

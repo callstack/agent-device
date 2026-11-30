@@ -8,8 +8,20 @@ From a checkout containing the ADC plugin on `0.22`, you can build and install t
 
 ```bash
 pnpm --filter @agent-device/adc pack --pack-destination /tmp
-agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
+agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.3.tgz
 ```
+
+### Book through Device Router
+
+With the ADC plugin installed, sign in to Device Router and select a device from its catalog. Use a named session for each booking.
+
+```bash
+agent-device connect cloud --platform android --vendor adc --device android-tv --session router-tv
+agent-device snapshot -i --session router-tv
+agent-device disconnect --session router-tv
+```
+
+Use `--device android-phone` for a phone. Router charges your prepaid balance and supplies credentials for the booked device. Disconnect releases the Router booking.
 
 ### Rent a device
 

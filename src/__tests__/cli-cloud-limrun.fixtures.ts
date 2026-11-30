@@ -5,7 +5,7 @@ import {
   readCloudConnection,
   type ConnectionLocation,
 } from '../cli/connection/cloud-connection-record.ts';
-import { cloudLimrunDaemonDir } from '../cli/connection/cloud-limrun.ts';
+import { hostedProviderDaemonDir } from '../cli/connection/cloud-provider-attachment.ts';
 import { limrunPluginCandidate } from './test-utils/limrun-plugin-store.ts';
 import { cloudEnv, hostedDevice } from './cli-cloud-session.fixtures.ts';
 
@@ -59,7 +59,7 @@ export function writeHostedDaemonRegistration(
   scope: { session: string; generation: string } | null = readCloudConnection(location)!,
 ): void {
   const record = readCloudConnection(location)!;
-  const paths = resolveDaemonPaths(cloudLimrunDaemonDir(location, record));
+  const paths = resolveDaemonPaths(hostedProviderDaemonDir(location, record));
   fs.mkdirSync(paths.baseDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(
     paths.infoPath,

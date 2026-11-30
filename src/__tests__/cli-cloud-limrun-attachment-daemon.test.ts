@@ -15,7 +15,7 @@ import {
   readCloudConnection,
   writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
-import { cloudLimrunDaemonDir } from '../cli/connection/cloud-limrun.ts';
+import { hostedProviderDaemonDir } from '../cli/connection/cloud-provider-attachment.ts';
 import { runCliCapture } from './cli-capture.ts';
 import { hostedDevice, locationOf, stubCloudApi } from './cli-cloud-session.fixtures.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
@@ -388,7 +388,7 @@ test('debug output uses the hosted attachment daemon log', async () => {
   stubCloudApi().mockResolvedValueOnce(Response.json(limrunLease('ios'), { status: 201 }));
   expect((await runCliCapture(args('ios'), { env })).code).toBeNull();
   const record = readCloudConnection(location)!;
-  const paths = resolveDaemonPaths(cloudLimrunDaemonDir(location, record));
+  const paths = resolveDaemonPaths(hostedProviderDaemonDir(location, record));
   fs.mkdirSync(paths.baseDir, { mode: 0o700 });
   fs.writeFileSync(paths.logPath, 'attached startup fixture\n');
   fs.writeFileSync(resolveDaemonPaths(location.stateDir).logPath, 'caller daemon fixture\n');

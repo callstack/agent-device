@@ -41,8 +41,8 @@ export async function resolveCloudAdmission(options: {
   await cleanExpiredCloudAttachments(
     stateDir,
     async (location, generation) => {
-      const { stopHostedLimrunDaemon } = await import('./cloud-limrun.ts');
-      await stopHostedLimrunDaemon(location, generation, options.host);
+      const { stopHostedProviderDaemon } = await import('./cloud-provider-attachment.ts');
+      await stopHostedProviderDaemon(location, generation, options.host);
     },
     async (location, attachment) => {
       const release = options.releaseProxyFrontLease;

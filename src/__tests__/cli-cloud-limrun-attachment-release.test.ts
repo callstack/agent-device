@@ -11,7 +11,7 @@ import {
   readCloudConnection,
   removeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
-import { cloudLimrunDaemonDir } from '../cli/connection/cloud-limrun.ts';
+import { hostedProviderDaemonDir } from '../cli/connection/cloud-provider-attachment.ts';
 import { materializeRemoteConnectionForCommand } from '../cli/commands/connection-runtime.ts';
 import { createTestClient, grantedLease } from './remote-connection.fixtures.ts';
 import { runCliCapture } from './cli-capture.ts';
@@ -134,7 +134,7 @@ test('a DELETE 404 preserves the Limrun attachment until a confirmed broker rele
   expect(stop).toHaveBeenCalledExactlyOnceWith(
     expect.anything(),
     expect.objectContaining({
-      paths: expect.objectContaining({ baseDir: cloudLimrunDaemonDir(location, record) }),
+      paths: expect.objectContaining({ baseDir: hostedProviderDaemonDir(location, record) }),
     }),
   );
   expect(fs.existsSync(attachment)).toBe(false);
