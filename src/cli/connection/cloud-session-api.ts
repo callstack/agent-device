@@ -835,7 +835,7 @@ function parseCloudSession(
   if (
     !attachment ||
     platform !== request.platform ||
-    (attachment.kind === 'limrun' && attachment.platform !== platform) ||
+    (attachment.kind !== 'agent-device-daemon' && attachment.platform !== platform) ||
     !isPublicCatalogId(vendor) ||
     (request.vendor && vendor !== request.vendor) ||
     !deadlineAt ||
@@ -843,6 +843,8 @@ function parseCloudSession(
   ) {
     throw invalidSession();
   }
+  // A viewer link can carry its own credential, so no diagnostic may repeat it.
+  if (viewerUrl !== undefined) registerDiagnosticSensitiveValue(viewerUrl);
   const safeViewerUrl = readSafeCloudViewer(attachment, access.accessToken, {
     vendor,
     fallbackFrom,
@@ -893,7 +895,8 @@ function readSafeCloudViewer(
     receivedDeadline: unknown;
   },
 ): string | undefined {
-  const scopedToken = attachment.kind === 'limrun' ? attachment.token : attachment.daemonAuthToken;
+  const scopedToken =
+    attachment.kind === 'agent-device-daemon' ? attachment.daemonAuthToken : attachment.token;
   const credentials = [brokerToken, scopedToken];
   if (
     exposesAttachmentCredential(attachment, brokerToken) ||

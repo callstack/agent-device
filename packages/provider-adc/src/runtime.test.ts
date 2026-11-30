@@ -96,8 +96,9 @@ it.each([
       closed: new AbortController().signal,
       close: async () => {},
     });
+    const readSetting = vi.fn().mockResolvedValue({});
     const android = {
-      createLeaseInteractor: vi.fn(),
+      createLeaseInteractor: vi.fn().mockReturnValue({ readSetting }),
       getForegroundApp: vi.fn().mockResolvedValue({ appId: 'com.example.foreground' }),
       bindDeployment: vi.fn(),
     };
@@ -131,6 +132,10 @@ it.each([
       const cold = await inspectAndRunAppState();
       expect(cold?.package).toBe('com.example.foreground');
       expect(exec).not.toHaveBeenCalled();
+      const settings = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+      await settings.operations.readSetting?.({ setting: 'text-size' });
+      expect(readSetting).toHaveBeenCalledWith('text-size');
+      expect(settings.operations.setSetting).toBeUndefined();
 
       const reading = owner.inspectFacts(device, ['readClipboard']);
       const writing = owner.inspectFacts(device, ['writeClipboard']);
