@@ -307,7 +307,6 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `native_recording_recorder_unproven` | The probe could not prove no recorder is writing the pending artifact. |
 | `recording_destination_not_requested` | A remote recording was saved to the current directory because the request named no destination; a warning. |
 | `apple_simulator_recording_busy` | Another recorder holds the CoreSimulator host lock; `details.exitCode` is the `simctl` verdict. |
-| `ios_usb_capture_device_ambiguous` | More than one USB screen-capture source on the host has the device name. |
 | `ios_usb_capture_start_lock_unusable` | This user cannot use the file at the start lock path, which every user on this Mac shares. |
 
 ### `replay`

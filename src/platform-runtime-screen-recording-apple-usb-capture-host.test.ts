@@ -49,6 +49,7 @@ test('each start failure the helper declares maps to a fallback or a typed reaso
   const codes = helperExitCodes();
   const fallbacks = [
     ['deviceNotFound', 'ios_usb_capture_device_not_found'],
+    ['deviceAmbiguous', 'ios_usb_capture_device_name_shared'],
     ['noFrames', 'ios_usb_capture_no_frames'],
     ['permissionDenied', 'ios_usb_capture_camera_access_not_authorized'],
     ['startBusy', 'ios_usb_capture_start_busy'],
@@ -59,17 +60,10 @@ test('each start failure the helper declares maps to a fallback or a typed reaso
     expect(error).toBeInstanceOf(UsbCaptureUnavailable);
     expect(error).toMatchObject({ reason });
   }
-  const failures = [
-    ['deviceAmbiguous', 'ios_usb_capture_device_ambiguous'],
-    ['startLockUnusable', 'ios_usb_capture_start_lock_unusable'],
-  ] as const;
-  for (const [name, reason] of failures) {
-    expect(codes[name], `CaptureExit.${name}`).toBeTypeOf('number');
-    expect(exitedWith(codes[name]!)).toMatchObject({
-      code: 'COMMAND_FAILED',
-      details: { reason, retriable: false },
-    });
-  }
+  expect(exitedWith(codes.startLockUnusable!)).toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'ios_usb_capture_start_lock_unusable', retriable: false },
+  });
 });
 
 test('an exit the helper gives no reason for keeps its code and stderr', () => {
@@ -216,4 +210,25 @@ test('a helper that cannot record answers without waiting for the inventory', as
         await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, cabled, '/tmp/usb-capture.mp4'),
     ),
   ).rejects.toBe(failure);
+});
+
+test('two capture sources with the device name fall back to the runner without the inventory', async () => {
+  const cabled = iphone('00008103-000B2C3D4E5F001E');
+  hostRecorder.startAppleHostRecorder.mockImplementationOnce(
+    async ({ startError }: { startError: typeof usbCaptureStartError }) => {
+      throw startError({
+        kind: 'exited',
+        result: { stdout: '', stderr: '2 USB capture devices are named iPhone', exitCode: 4 },
+      });
+    },
+  );
+  const started = withTestDeviceInventory(
+    { local: () => new Promise<never>(() => {}) },
+    async () =>
+      await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, cabled, '/tmp/usb-capture.mp4'),
+  );
+  await expect(started).resolves.toMatchObject({
+    status: 'unavailable',
+    reason: 'ios_usb_capture_device_name_shared',
+  });
 });

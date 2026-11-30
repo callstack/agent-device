@@ -35,10 +35,8 @@ const SETTLE_AFTER_CLOSE_MS = 5_000;
 // When the last USB capture recording of each device in this daemon ended.
 const captureClosedAt = new Map<string, number>();
 
-/** Why the USB screen-capture recorder of a physical iOS device fails to start. */
+/** Why the USB screen-capture recorder of a physical iOS device fails to start without a runner fallback. */
 const IOS_USB_CAPTURE_REASONS = {
-  // More than one USB screen-capture source on the host has the device name.
-  deviceAmbiguous: { reason: 'ios_usb_capture_device_ambiguous' },
   // This user cannot use the file at the start lock path, which every user on this Mac shares.
   startLockUnusable: { reason: 'ios_usb_capture_start_lock_unusable' },
 } as const satisfies ReasonTable<'record'>;
@@ -55,10 +53,8 @@ const EXIT_MEANINGS: Readonly<Record<number, ExitMeaning>> = {
     message: 'No USB screen-capture source for this device appeared on the host',
   },
   4: {
-    reason: IOS_USB_CAPTURE_REASONS.deviceAmbiguous.reason,
-    message: 'More than one connected device exposes a USB screen-capture source with this name',
-    hint: 'USB capture finds the device only by its name. Give each Apple device a unique name in Settings > General > About > Name, then retry record start.',
-    retriable: false,
+    fallbackReason: IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNameShared.reason,
+    message: 'More than one USB screen-capture source on the host has the device name',
   },
   5: {
     fallbackReason: IOS_USB_CAPTURE_FALLBACK_REASONS.noFrames.reason,
