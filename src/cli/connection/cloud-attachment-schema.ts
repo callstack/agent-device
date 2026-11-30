@@ -10,7 +10,18 @@ export type CloudAttachment =
       leasing?: 'proxy-front';
     }
   | { kind: 'limrun'; platform: 'ios'; apiUrl: string; token: string }
-  | { kind: 'limrun'; platform: 'android'; apiUrl: string; token: string; adbWebSocketUrl: string };
+  | { kind: 'limrun'; platform: 'android'; apiUrl: string; token: string; adbWebSocketUrl: string }
+  | {
+      kind: 'adc';
+      platform: 'android';
+      target: 'mobile' | 'tv';
+      apiUrl: string;
+      token: string;
+      adbWebSocketUrl: string;
+    };
+
+/** An attachment that a local provider plugin serves, rather than a hosted daemon. */
+export type PluginCloudAttachment = Exclude<CloudAttachment, { kind: 'agent-device-daemon' }>;
 
 export function parseCloudAttachment(
   value: unknown,
@@ -19,17 +30,49 @@ export function parseCloudAttachment(
   const entry = asCloudRecord(value);
   const kind = transport ?? entry?.kind;
   if (kind === 'agent-device-daemon') return parseDaemonAttachment(entry);
-  if (kind !== 'limrun' || !entry) return;
-  const { apiUrl, platform, adbWebSocketUrl } = entry;
+  if (kind === 'limrun') return parseLimrunAttachment(entry);
+  if (kind === 'adc') return parseAdcAttachment(entry);
+}
+
+function parseLimrunAttachment(
+  entry: Record<string, unknown> | undefined,
+): Extract<CloudAttachment, { kind: 'limrun' }> | undefined {
+  const access = readInstanceAccess(entry);
+  if (!access) return;
+  const kind = 'limrun';
+  const { platform } = entry ?? {};
+  if (platform === 'ios') return { kind, ...access, platform };
+  const adbWebSocketUrl = readAdbWebSocketUrl(entry, access.apiUrl);
+  if (platform === 'android' && adbWebSocketUrl)
+    return { kind, ...access, platform, adbWebSocketUrl };
+}
+
+function parseAdcAttachment(
+  entry: Record<string, unknown> | undefined,
+): Extract<CloudAttachment, { kind: 'adc' }> | undefined {
+  const access = readInstanceAccess(entry);
+  if (!access) return;
+  const { platform, target } = entry ?? {};
+  const adbWebSocketUrl = readAdbWebSocketUrl(entry, access.apiUrl);
+  if (platform !== 'android' || (target !== 'mobile' && target !== 'tv') || !adbWebSocketUrl)
+    return;
+  return { kind: 'adc', ...access, platform, target, adbWebSocketUrl };
+}
+
+function readInstanceAccess(
+  entry: Record<string, unknown> | undefined,
+): { apiUrl: string; token: string } | undefined {
+  const apiUrl = entry?.apiUrl;
   const token = readScopedToken(entry, true);
-  if (!isCredentialEndpoint(apiUrl) || !token) return;
-  if (platform === 'ios') return { kind, apiUrl, token, platform };
-  if (
-    platform === 'android' &&
-    typeof adbWebSocketUrl === 'string' &&
-    matchesAdbAudience(apiUrl, adbWebSocketUrl)
-  )
-    return { kind, apiUrl, token, platform, adbWebSocketUrl };
+  if (isCredentialEndpoint(apiUrl) && token) return { apiUrl, token };
+}
+
+function readAdbWebSocketUrl(
+  entry: Record<string, unknown> | undefined,
+  apiUrl: string,
+): string | undefined {
+  const url = entry?.adbWebSocketUrl;
+  if (typeof url === 'string' && matchesAdbAudience(apiUrl, url)) return url;
 }
 
 function matchesAdbAudience(apiUrl: string, adbWebSocketUrl: string): boolean {
@@ -56,9 +99,9 @@ function parseDaemonAttachment(
   return undefined;
 }
 
-export function readScopedToken(value: unknown, limrun: boolean): string | undefined {
+export function readScopedToken(value: unknown, pluginServed: boolean): string | undefined {
   const attachment = asCloudRecord(value);
-  const token = limrun ? attachment?.token : attachment?.daemonAuthToken;
+  const token = pluginServed ? attachment?.token : attachment?.daemonAuthToken;
   return isCloudText(token) ? token.trim() : undefined;
 }
 

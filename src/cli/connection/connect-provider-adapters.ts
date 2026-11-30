@@ -21,7 +21,8 @@ import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection
 import { readMetroProfileFields } from './profile-fields.ts';
 import { buildConnectClientId } from './client-id.ts';
 import { persistAndResolveGeneratedProfile, requireConnectionTarget } from './generated-config.ts';
-import { cloudLimrunEnv, requireHostedLimrunPlugin } from './cloud-limrun.ts';
+import { attachedPluginEnv, requireHostedPlugin } from './cloud-plugin-attachment.ts';
+import type { PluginCloudAttachment } from './cloud-attachment-schema.ts';
 import type { CreatedCloudSession } from './cloud-session-api.ts';
 
 type ConnectProfile = { flags: CliFlags; remoteConfigPath: string };
@@ -115,7 +116,8 @@ export async function resolveCloudSessionProfile(
   session: CreatedCloudSession,
 ): Promise<ResolvedConnectProfile> {
   const { binding, attachment } = session;
-  if (attachment.kind === 'limrun') await requireHostedLimrunPlugin(context.env);
+  if (attachment.kind !== 'agent-device-daemon')
+    await requireHostedPlugin(attachment.kind, context.env);
   const clientId = buildConnectClientId('cloud', binding.baseUrl, binding.id);
   const flags = {
     ...context.flags,
@@ -126,24 +128,16 @@ export async function resolveCloudSessionProfile(
     leaseBackend: undefined,
     tenant: 'cloud',
     runId: `cloud-${clientId}`,
-    target: 'mobile' as const,
+    target: attachment.kind === 'adc' ? attachment.target : ('mobile' as const),
   };
   const profile =
-    attachment.kind === 'limrun'
-      ? (
-          await (
-            await providerConnection('limrun', context)
-          ).resolve({
-            ...context,
-            flags: { ...flags, device: undefined },
-            env: { ...context.env, ...cloudLimrunEnv(attachment) },
-          })
-        ).profile
-      : {
+    attachment.kind === 'agent-device-daemon'
+      ? {
           runId: flags.runId,
           platform: flags.platform,
           target: flags.target,
-        };
+        }
+      : await resolveHostedPluginProfile({ ...context, flags }, attachment);
   return {
     ...persistAndResolveGeneratedProfile({
       ...context,
@@ -161,6 +155,29 @@ export async function resolveCloudSessionProfile(
       },
     }),
     provider: 'cloud',
+  };
+}
+
+/**
+ * The plugin's own profile for a hosted attachment, over the local-daemon defaults that every
+ * direct provider connection saves. The cloud already chose the device, so `--device` stays out.
+ */
+async function resolveHostedPluginProfile(
+  context: AdapterContext,
+  attachment: PluginCloudAttachment,
+) {
+  const connection = await providerConnection(attachment.kind, context);
+  const { profile } = await connection.resolve({
+    ...context,
+    flags: { ...context.flags, device: undefined },
+    env: { ...context.env, ...attachedPluginEnv(attachment) },
+  });
+  return {
+    daemonTransport: 'auto' as const,
+    sessionIsolation: 'tenant' as const,
+    runId: context.flags.runId,
+    leaseBackend: leaseBackendForPlatform(attachment.platform),
+    ...profile,
   };
 }
 
