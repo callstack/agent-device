@@ -99,7 +99,10 @@ function assertDisjointFollowingQuantifiers(
     const element = elements[next];
     if (element?.type === 'Assertion') continue;
     if (element?.type === 'Quantifier') {
-      if (element.max > element.min && !quantifiedAtomsAreDisjoint(first.element, element.element)) {
+      if (
+        element.max > element.min &&
+        !quantifiedAtomsAreDisjoint(first.element, element.element)
+      ) {
         unsafeMaestroRegex();
       }
       if (element.min === 0) continue;
