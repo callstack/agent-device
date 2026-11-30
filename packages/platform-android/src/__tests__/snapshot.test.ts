@@ -640,7 +640,8 @@ test('snapshotAndroid fails closed when helper returns only system windows', asy
   );
   assert.equal(
     adbCalls.some(
-      (args) => args.join(' ') === 'shell am force-stop com.callstack.agentdevice.snapshothelper',
+      (args) =>
+        args.join(' ') === 'shell am force-stop com.callstack.agentdevice.snapshothelper.v2',
     ),
     true,
   );

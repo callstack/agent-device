@@ -79,6 +79,6 @@ test("a runtime's pending retirement survives another runtime's close", async ()
 
 function forceStops(calls: readonly (readonly string[])[]): number {
   return calls.filter(
-    (args) => args.join(' ') === 'shell am force-stop com.callstack.agentdevice.snapshothelper',
+    (args) => args.join(' ') === 'shell am force-stop com.callstack.agentdevice.snapshothelper.v2',
   ).length;
 }

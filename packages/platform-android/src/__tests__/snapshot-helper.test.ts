@@ -203,7 +203,7 @@ test('ensureAndroidSnapshotHelper installs when missing and skips a newer versio
   const skipped = await ensureAndroidSnapshotHelper({
     adb: async () => ({
       exitCode: 0,
-      stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+      stdout: 'package:com.callstack.agentdevice.snapshothelper.v2 versionCode:13004',
       stderr: '',
     }),
     artifact: { apkPath, manifest: localManifest },
@@ -569,7 +569,7 @@ test('ensureAndroidSnapshotHelper uninstalls and retries when signatures differ'
       if (args.includes('--show-versioncode')) {
         return {
           exitCode: 0,
-          stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:1',
+          stdout: 'package:com.callstack.agentdevice.snapshothelper.v2 versionCode:1',
           stderr: '',
         };
       }
@@ -594,7 +594,7 @@ test('ensureAndroidSnapshotHelper uninstalls and retries when signatures differ'
   assert.equal(result.installed, true);
   assert.equal(result.reason, 'outdated');
   assert.deepEqual(calls[1], ['install', '-r', apkPath]);
-  assert.deepEqual(calls[2], ['uninstall', 'com.callstack.agentdevice.snapshothelper']);
+  assert.deepEqual(calls[2], ['uninstall', 'com.callstack.agentdevice.snapshothelper.v2']);
   assert.deepEqual(calls[3], ['install', '-r', apkPath]);
 });
 
@@ -642,7 +642,7 @@ test('ensureAndroidSnapshotHelper retry install also uses provider install capab
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:1',
+        stdout: 'package:com.callstack.agentdevice.snapshothelper.v2 versionCode:1',
         stderr: '',
       };
     }
@@ -672,7 +672,7 @@ test('ensureAndroidSnapshotHelper retry install also uses provider install capab
 
   assert.equal(result.installed, true);
   assert.deepEqual(installCalls, [apkPath, apkPath]);
-  assert.deepEqual(adbCalls[1], ['uninstall', 'com.callstack.agentdevice.snapshothelper']);
+  assert.deepEqual(adbCalls[1], ['uninstall', 'com.callstack.agentdevice.snapshothelper.v2']);
 });
 
 test('captureAndroidSnapshotWithHelper gives adb command overhead beyond helper timeout', async () => {

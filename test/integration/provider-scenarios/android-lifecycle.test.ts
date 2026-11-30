@@ -979,10 +979,8 @@ async function runAndroidCaptureInteractionAndReplayWorkflow(
   const logsBeforeClose = await client.observability.logs({ action: 'start', ...selection });
   assert.equal(logsBeforeClose.started, true);
 
-  // close --save-script now requires the session to have been armed at open (recording-time
-  // target-v1 evidence cannot be reconstructed retroactively for a session that never recorded
-  // it). End this long-lived unarmed session plainly, then arm a fresh one before exercising
-  // close --save-script + shutdown below.
+  // End this unarmed session plainly. Then arm a fresh session before close --save-script and
+  // shutdown because recording evidence cannot be reconstructed after open.
   const plainCloseBeforeArm = await daemon.callCommand('close');
   assert.equal(plainCloseBeforeArm.statusCode, 200, JSON.stringify(plainCloseBeforeArm.json));
   assert.equal(await daemon.hasSession(), false);

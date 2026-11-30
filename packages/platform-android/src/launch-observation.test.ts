@@ -76,7 +76,7 @@ async function helperNotCurrentError(): Promise<unknown> {
           packageName: 'com.callstack.agentdevice.snapshothelper.v2',
           versionCode: 13003,
           instrumentationRunner:
-            'com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation',
+            'com.callstack.agentdevice.snapshothelper.v2/com.callstack.agentdevice.snapshothelper.SnapshotInstrumentation',
           minSdk: 23,
           targetSdk: 36,
           outputFormat: 'uiautomator-xml',

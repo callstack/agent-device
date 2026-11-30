@@ -89,7 +89,7 @@ function createFillWorld(
       }
       if (
         args.includes('--show-versioncode') ||
-        args.join(' ') === 'shell pm path com.callstack.agentdevice.snapshothelper' ||
+        args.join(' ') === 'shell pm path com.callstack.agentdevice.snapshothelper.v2' ||
         args[0] === 'pull'
       ) {
         return await persistent.exec(args, execOptions);

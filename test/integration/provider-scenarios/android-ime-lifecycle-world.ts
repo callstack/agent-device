@@ -90,7 +90,8 @@ export function androidImeLifecycleAdbResult(
   state: AndroidProviderShellState | undefined,
 ): AndroidImeAdbResult | undefined {
   if (
-    key === 'shell cmd package list packages --show-versioncode com.callstack.agentdevice.imehelper.v2'
+    key ===
+    'shell cmd package list packages --show-versioncode com.callstack.agentdevice.imehelper.v2'
   ) {
     // A newer provider-installed helper takes the actual durable activation/recovery path without
     // adding an unrelated helper-installation fixture to each scenario.

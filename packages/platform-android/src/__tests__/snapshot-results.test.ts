@@ -214,7 +214,8 @@ test('snapshotAndroid fails closed after unparseable helper output', async () =>
   );
   assert.equal(
     calls.some(
-      (args) => args.join(' ') === 'shell am force-stop com.callstack.agentdevice.snapshothelper',
+      (args) =>
+        args.join(' ') === 'shell am force-stop com.callstack.agentdevice.snapshothelper.v2',
     ),
     true,
   );

@@ -82,7 +82,8 @@ async function doubleTapWithSecondTapRefused(): Promise<void> {
   assert.equal(taps, 2);
 }
 
-const HELPER_IME_ACTIVE = 'mInputShown=true mCurMethodId=com.callstack.agentdevice.imehelper/.Ime';
+const HELPER_IME_ACTIVE =
+  'mInputShown=true mCurMethodId=com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
 
 /** `type` on a device whose active input method is the helper IME, with the broadcast scripted. */
 async function typeThroughHelperIme(broadcast: Error | { exitCode: number; stderr: string }) {

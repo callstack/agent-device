@@ -106,7 +106,7 @@ function fakeDeviceState(initialIme: string) {
 
   function handleShowVersionCode(): FakeAdbResult {
     return installed
-      ? ok('package:com.callstack.agentdevice.imehelper versionCode:19002')
+      ? ok('package:com.callstack.agentdevice.imehelper.v2 versionCode:1')
       : { exitCode: 1, stdout: '', stderr: 'not found' };
   }
 
@@ -159,6 +159,11 @@ function fakeDeviceState(initialIme: string) {
 
   const adb: AndroidAdbExecutor = async (args) => {
     if (args.includes('--show-versioncode')) return handleShowVersionCode();
+    const installedHelper = trustedInstalledSnapshotHelperResult(args, {
+      apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
+      manifest: { packageName: 'com.callstack.agentdevice.imehelper.v2', versionCode: 1 },
+    });
+    if (installedHelper) return installedHelper;
     const handler = handlers[args.slice(0, 3).join(' ')];
     if (!handler) throw new Error(`unexpected adb call: ${args.join(' ')}`);
     return handler(args);

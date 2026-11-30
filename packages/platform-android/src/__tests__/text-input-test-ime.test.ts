@@ -454,7 +454,10 @@ test('fillAndroid stops on an unconfirmed rebind and leaves the helper for close
   await writeAndroidTestImeRecoveryMarker(stateDir, ANDROID_EMULATOR.id);
   const device: FakeImeDeviceState = {
     settings: new Map([
-      ['default_input_method', 'com.callstack.agentdevice.imehelper/.TestInputMethodService'],
+      [
+        'default_input_method',
+        'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService',
+      ],
       ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
     ]),
     // `settings get` timing out under load: the rebind cannot read back which IME is selected.

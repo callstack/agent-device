@@ -22,7 +22,7 @@ vi.mock('../automation-helper-artifact.ts', async (importOriginal) => {
   };
 });
 
-const PACKAGE = 'com.callstack.agentdevice.snapshothelper';
+const PACKAGE = 'com.callstack.agentdevice.snapshothelper.v2';
 const VERSION_CODE = 13003;
 const HELPER_BYTES = 'helper-apk';
 const APK = `/data/app/~~a1==/${PACKAGE}-b2==/base.apk`;

@@ -75,7 +75,7 @@ export function helperSelected(args: readonly string[]): {
   const stdout =
     args[4] === 'agent_device_ime_helper_rebind_displaced'
       ? '1\n'
-      : 'com.callstack.agentdevice.imehelper/.TestInputMethodService\n';
+      : 'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService\n';
   return { exitCode: 0, stdout, stderr: '' };
 }
 
