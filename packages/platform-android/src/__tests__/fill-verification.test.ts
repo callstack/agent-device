@@ -37,9 +37,18 @@ const device: DeviceInfo = {
   booted: true,
 };
 
-function sampleBudget(samples: number): { remainingMs(): number } {
+function sampleBudget(samples: number): {
+  remainingMs(): number;
+  elapsedMs(): number;
+  isExpired(): boolean;
+} {
   let remaining = samples;
-  return { remainingMs: () => (remaining-- > 0 ? 150 : 0) };
+  const remainingMs = () => (remaining-- > 0 ? 150 : 0);
+  return {
+    remainingMs,
+    elapsedMs: () => (samples - Math.max(remaining, 0)) * 150,
+    isExpired: () => remaining <= 0,
+  };
 }
 
 beforeEach(async () => {
