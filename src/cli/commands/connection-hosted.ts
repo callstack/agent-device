@@ -26,7 +26,11 @@ import {
   writeCloudAttachment,
   type BoundCloudAttachment,
 } from '../connection/cloud-attachment.ts';
-import { hasHostedLimrunPlugin, stopHostedLimrunDaemon } from '../connection/cloud-limrun.ts';
+import {
+  installedHostedPlugins,
+  requireHostedPlugin,
+  stopHostedPluginDaemon,
+} from '../connection/cloud-plugin-attachment.ts';
 import {
   cloudConnectionUnavailable,
   cloudRequestFingerprint,
@@ -128,7 +132,9 @@ export async function connectHostedCloud(
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
   requireConnectionTarget(flags, 'mobile');
   // Refuse invalid options before sign-in.
-  readCloudSessionRequest(flags);
+  const { vendor } = readCloudSessionRequest(flags);
+  // A named ADC booking needs its plugin before the cloud API can start a device.
+  if (vendor === 'adc') await requireHostedPlugin('adc', host.env);
   // Sign-in time is outside the budget: the clock starts once a credential is in hand.
   const access = await resolveHostedCloudAccess({
     env: host.env,
@@ -157,10 +163,10 @@ export async function connectHostedCloud(
         await cleanUncommittedGeneration(params, location, access);
         const previous = readRemoteConnectionState(location);
         const record = readCloudConnection(location);
-        const accepts = (await hasHostedLimrunPlugin(host.env))
-          ? (['agent-device-daemon', 'limrun'] as const)
-          : undefined;
-        const request = readCloudSessionRequest(flags, accepts);
+        const request = readCloudSessionRequest(flags, [
+          'agent-device-daemon',
+          ...(await installedHostedPlugins(host.env)),
+        ]);
         const connection = { location, record, state: previous, host };
         if (record && !flags.force) {
           if (!isSameCommittedIntent(record, previous, request, access)) {
@@ -365,8 +371,9 @@ async function releaseLease(
       throw new AppError('COMMAND_FAILED', 'The proxy front did not confirm the lease release.');
     }
   }
-  if (record && state?.cloudSession?.transport === 'limrun') {
-    await stopHostedLimrunDaemon(location, record.generation, params.host);
+  const transport = state?.cloudSession?.transport;
+  if (record && transport && transport !== 'agent-device-daemon') {
+    await stopHostedPluginDaemon(location, record.generation, params.host);
   }
 }
 

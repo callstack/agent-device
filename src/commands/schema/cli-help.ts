@@ -537,6 +537,8 @@ Device cloud interfaces:
   JavaScript can skip persisted connect state by passing leaseProvider plus provider fields to createAgentDeviceClient or per-command options.
   MCP exposes operational tools such as open, snapshot, click, close, and artifacts. It does not expose connect/disconnect. For direct-provider sessions, run CLI connect first in the same state dir. Use the CLI for sessions started by connect cloud.
 
+Cloud ADC (Android phones and TVs): install the ADC plugin from a packed tarball (pnpm --filter @agent-device/adc pack in an agent-device 0.22 checkout, then agent-device plugins add <tarball>), install Android SDK Platform-Tools on this macOS or Linux host, then run agent-device connect cloud --platform android --vendor adc [--device android-phone|android-tv] [--os "Android 14"]. open, screenshot, press and the other device commands then need no ADC_* variables. Automatic selection offers ADC only while the plugin is installed. --vendor adc without it fails with cloud_adc_plugin_required before a device starts. The lease token and viewer link are session credentials that the CLI never prints; --show-viewer opens the link. disconnect ends the hosted session.
+
 Cloud session security and recovery:
   Cloud API URLs require HTTPS or loopback HTTP by default. Set AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 in the CLI environment to allow a plain HTTP cloud API URL on a protected route.
   Device endpoints require TLS or loopback for local testing.
