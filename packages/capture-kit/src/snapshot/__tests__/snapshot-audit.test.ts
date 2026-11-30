@@ -702,6 +702,21 @@ describe('scope', () => {
   });
 });
 
+test.each(['android', 'ios'] as const)('ignores zero-area controls on %s', (platform) => {
+  const emptyRect = { x: 0, y: 0, width: 0, height: 0 };
+  const result = audit(
+    [
+      node(1, { type: 'button', rect: emptyRect, hittable: undefined }),
+      node(2, { type: 'button', label: 'Save', rect: emptyRect, hittable: undefined }),
+      node(3, { type: 'button', label: 'Save' }),
+    ],
+    { platform, truncated: false },
+  );
+  expect(
+    result.findings.filter(({ kind }) => kind === 'missing-name' || kind === 'ambiguous-name'),
+  ).toEqual([]);
+});
+
 test('publishes the captured label and identifier but omits a missing-name label', () => {
   const findings = audit([
     node(1, { label: 'Save Lemon Herb Rice', rect: { x: 0, y: 0, width: 22, height: 22 } }),

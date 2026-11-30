@@ -288,7 +288,6 @@ function createDaemonSnapshotBackend(params: {
         device,
         session,
         flags: req.flags,
-        includeRects: options?.includeRects,
         logPath,
         snapshotScope,
         signal: context.signal,
