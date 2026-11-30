@@ -1,6 +1,7 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { SettleObservation } from '@agent-device/contracts/interaction';
+import type { ScrollCommandResult } from '@agent-device/contracts/scroll-command';
 import { commandSupportsSettleObservation } from '@agent-device/command-registry/registry';
 import type { SessionStore } from '../core/session-store.ts';
 import type { DaemonCommandContext } from '../core/context.ts';
@@ -8,7 +9,11 @@ import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import { ensureAndroidBlockingSystemDialogReady } from './android-system-dialog.ts';
-import { markDeferredInteractionOutcome } from '../core/deferred-interaction-outcome.ts';
+import {
+  holdDeferredSurface,
+  markDeferredInteractionOutcome,
+  type HeldDeferredSurface,
+} from '../core/deferred-interaction-outcome.ts';
 import {
   augmentScrollVisualizationResult,
   recordTouchVisualizationEvent,
@@ -93,6 +98,7 @@ export async function dispatchGenericCommand(params: {
     ...contextFromFlags(req.flags, current.appBundleId, current.trace?.outPath),
     surface: current.surface,
   };
+  const heldSurface = holdDeferredSurface(current);
   // ADR 0014 side-effect seam for generic-route leaves (back/home/rotate/scroll/
   // tv-remote/app-switcher/viewport/focus). Effect classification
   // is the honesty guard that decides which of these mutate; expire the frame
@@ -120,6 +126,7 @@ export async function dispatchGenericCommand(params: {
     recorded,
     data,
     actionStartedAt,
+    heldSurface,
     readinessWarning:
       preflightReadiness.status === 'recovered' ? preflightReadiness.warning : undefined,
     observeSettle: settlePlan.observe,
@@ -141,6 +148,7 @@ async function finalizeGenericCommand(params: {
   recorded: RecordedGenericRequest;
   data: Record<string, unknown> | void;
   actionStartedAt: number;
+  heldSurface: HeldDeferredSurface;
   readinessWarning: string | undefined;
   observeSettle?: () => Promise<SettleObservation | undefined>;
   androidObservation?: AndroidObservationAdapter;
@@ -173,6 +181,7 @@ async function finalizeGenericCommand(params: {
     command,
     positionals: params.resolvedPositionals,
     flags: req.flags,
+    noGesture: dispatchedGesture(command, data) ? undefined : params.heldSurface,
   });
 
   // Strictly after the deferred-outcome markers so settle's first capture folds
@@ -185,6 +194,15 @@ async function finalizeGenericCommand(params: {
   }
 
   return { ok: true, data: data ?? {} };
+}
+
+/**
+ * A pass-counted scroll (`--until`, `top`/`bottom`) that stopped on its first capture sent no
+ * gesture, so it owes no deferred outcome and keeps the one an earlier mutation left.
+ */
+function dispatchedGesture(command: string, data: Record<string, unknown> | void): boolean {
+  if (command !== 'scroll' || !data) return true;
+  return (data as ScrollCommandResult).passes !== 0;
 }
 
 /** A readiness warning is disclosed on the result it made possible without clobbering its data. */
