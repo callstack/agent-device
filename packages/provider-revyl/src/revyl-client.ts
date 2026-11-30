@@ -82,7 +82,7 @@ const REVYL_HTTP_REASONS = {
   requestFailed: { reason: 'provider-request-failed' },
   // Revyl gave no response before the request's own deadline passed.
   requestTimeout: { reason: 'request_timeout' },
-  // `REVYL_API_URL` is not an origin Revyl's API can be addressed at.
+  // `REVYL_API_URL`, `REVYL_ARTIFACT_ORIGINS`, or a returned artifact URL is not an admitted origin.
   invalidProviderUrl: { reason: 'invalid_provider_url' },
 } as const satisfies ReasonTable<'revyl provider'>;
 

@@ -20,10 +20,10 @@ export type RevylPluginOptions = {
  * Revyl cloud devices as a plugin: a device is rented from the Revyl backend and driven through its
  * device-proxy actions, with no WebDriver or Appium session in between.
  *
- * The credentials come from `options`, with `REVYL_API_KEY` and the optional `REVYL_API_URL`
- * environment variables as the fallback. The plugin declares only the variables it reads from the
- * environment: a credential passed as an option is not part of the environment the daemon
- * fingerprints.
+ * The configuration comes from `options`, with `REVYL_API_KEY`, optional `REVYL_API_URL`, and
+ * `REVYL_ARTIFACT_ORIGINS` environment variables as the fallback. The plugin declares only the
+ * variables it reads from the environment: a value passed as an option is not part of the
+ * environment the daemon fingerprints.
  */
 function revyl(options: RevylPluginOptions = {}): AgentDevicePlugin {
   // Each option replaces its own variable and nothing else: an `apiUrl` with no `apiKey` still has
