@@ -835,7 +835,15 @@ function unwrapAgentBrowserJson(
     );
   }
 
-  return Object.hasOwn(parsed, 'data') ? parsed.data : parsed;
+  const data = Object.hasOwn(parsed, 'data') ? parsed.data : parsed;
+  if (cliArgs[0] === 'close' && isJsonObject(data) && data.confirmation_required === true) {
+    throw new AppError('COMMAND_FAILED', 'agent-browser requires confirmation to close', {
+      cmd: AGENT_BROWSER,
+      args: cliArgs,
+      confirmationRequired: true,
+    });
+  }
+  return data;
 }
 
 function parseAgentBrowserJson(

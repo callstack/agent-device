@@ -21,7 +21,7 @@ export type AgentBrowserFleet = Readonly<{
   openStarted(session: string): void;
   /** The `open` for `session` ended; `launched` is whether the browser is up. */
   openSettled(session: string, launched: boolean): void;
-  /** The browser of `session` was closed. */
+  /** A completed close releases membership. A refused or unconfirmed close retains it. */
   closed(session: string): void;
   /** Every launched browser exited without a close: drop them. Launching ones stay. */
   evictLaunched(): void;

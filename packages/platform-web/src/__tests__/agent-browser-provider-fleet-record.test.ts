@@ -150,15 +150,26 @@ test('a record update waits for the update in progress to finish', async () => {
   assert.equal(mockProcessRecordScan.mock.calls.length, 2);
 });
 
-test('a refused close keeps its launched browser in the fleet for the next close', async () => {
+test.each([
+  { success: false, error: 'close refused' },
+  {
+    success: true,
+    data: { confirmation_required: true, confirmation_id: 'close-1', action: 'close' },
+  },
+])('an incomplete close keeps ownership until the browser closes (%j)', async (reply) => {
   const daemon = createTwoSessionDaemon();
   await withCommandExecutorOverride(succeedingBackend, () => daemon.b.open('about:blank'));
   await withCommandExecutorOverride(
-    async () => agentBrowserJsonResult({ success: false, error: 'close refused' }),
+    async () => agentBrowserJsonResult(reply),
     async () => {
       await assert.rejects(daemon.b.close());
     },
   );
-  await withCommandExecutorOverride(succeedingBackend, () => daemon.a.close());
+  daemon.setPublished([]);
+  const completedClose: CommandExecutorOverride = async () =>
+    agentBrowserJsonResult({ success: true, data: { closed: true } });
+  await withCommandExecutorOverride(completedClose, () => daemon.a.close());
   assert.equal(vi.mocked(daemon.store.clear).mock.calls.length, 0);
+  await withCommandExecutorOverride(completedClose, () => daemon.b.close());
+  assert.deepEqual(vi.mocked(daemon.store.clear).mock.calls, [[{ kind: 'daemon' }]]);
 });
