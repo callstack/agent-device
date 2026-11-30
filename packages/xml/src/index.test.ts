@@ -77,6 +77,22 @@ test('declaration delimiters inside comments and processing instructions stay li
   }
 });
 
+test('a complete subset comment or processing instruction cannot close the declaration', () => {
+  for (const subset of [
+    '<!-- a ]> b -->',
+    '<?pi a ]> b ?>',
+    '<!-- ]>-->',
+    '<!ENTITY a "q"><!-- x ]> y -->',
+  ]) {
+    const declaration = `<!DOCTYPE d [${subset}`;
+    assert.throws(
+      () => parseXmlDocumentSync(`${declaration}<root/>`),
+      /XML declaration is not closed/,
+    );
+    assert.equal(parseXmlDocumentSync(`${declaration}]><root/>`)[0]?.name, 'root');
+  }
+});
+
 test('declarations outside an internal subset end at the first unquoted closing bracket', () => {
   for (const markup of ['<!-- -->', '<?note?>']) {
     const roots = parseXmlDocumentSync(`<!DOCTYPE root SYSTEM "a"${markup}<root/>`);
