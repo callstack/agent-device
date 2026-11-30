@@ -462,17 +462,8 @@ test.each([
     ),
     field: 'distance',
   },
-  {
-    name: 'press jitterPx on iOS, where dp is the native unit',
-    req: request('press', {
-      positionals: ['100', '200'],
-      flags: { noRecord: true, jitterPx: 2.5 },
-    }),
-    device: IOS_SIMULATOR,
-    field: 'jitterPx',
-  },
-])('a native fractional $name is refused before dispatch', async ({ req, field, device }) => {
-  const { handler } = makeHandler(device);
+])('a native fractional $name is refused before dispatch', async ({ req, field }) => {
+  const { handler } = makeHandler();
 
   const response = await handler(req);
 
@@ -484,25 +475,43 @@ test.each([
 });
 
 test.each([
-  { name: 'a native batch', unit: 'native', device: ANDROID_EMULATOR },
-  { name: 'a dp batch on iOS, where dp is the native unit', unit: 'dp', device: IOS_SIMULATOR },
-])('$name refuses a fractional step before its first step runs', async ({ unit, device }) => {
+  { name: 'Android', device: ANDROID_EMULATOR },
+  { name: 'iOS', device: IOS_SIMULATOR },
+])(
+  'a native batch on $name refuses a fractional step before its first step runs',
+  async ({ device }) => {
+    const unit = 'native';
+    const { handler } = makeHandler(device);
+    const scroll = {
+      command: 'scroll',
+      positionals: ['down'],
+      flags: { noRecord: true, pixels: 12.5 },
+    };
+
+    const response = await handler(
+      request('batch', { flags: { batchSteps: [PRESS_STEP, scroll] } }, unit),
+    );
+
+    expect(response).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_ARGS', details: { field: 'pixels', step: 2, dispatched: 'no' } },
+    });
+    expect(sent.taps).toEqual([]);
+  },
+);
+
+test.each([
+  { name: 'a dp scroll on Android', device: ANDROID_EMULATOR, pixels: [31] },
+  { name: 'a dp scroll on iOS, where dp is the native unit', device: IOS_SIMULATOR, pixels: [13] },
+])('$name takes a fractional amount and sends whole native units', async ({ device, pixels }) => {
   const { handler } = makeHandler(device);
-  const scroll = {
-    command: 'scroll',
-    positionals: ['down'],
-    flags: { noRecord: true, pixels: 12.5 },
-  };
 
   const response = await handler(
-    request('batch', { flags: { batchSteps: [PRESS_STEP, scroll] } }, unit),
+    request('scroll', { positionals: ['down'], flags: { noRecord: true, pixels: 12.5 } }),
   );
 
-  expect(response).toMatchObject({
-    ok: false,
-    error: { code: 'INVALID_ARGS', details: { field: 'pixels', step: 2, dispatched: 'no' } },
-  });
-  expect(sent.taps).toEqual([]);
+  expect(response).toMatchObject({ ok: true });
+  expect(sent.scrolls.map(({ options }) => options.pixels)).toEqual(pixels);
 });
 
 test('a result converts with the density its capture recorded, not the one the request read', async () => {

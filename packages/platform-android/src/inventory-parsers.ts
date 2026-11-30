@@ -37,29 +37,19 @@ export const ANDROID_INVENTORY_PROPS = [
   'ro.build.characteristics',
 ] as const;
 
-/** The kernel's id for the running boot, which the probe prints on the line after the properties. */
-export const ANDROID_BOOT_ID_FILE = '/proc/sys/kernel/random/boot_id';
-
 export type AndroidDeviceProps = Readonly<
-  Partial<Record<(typeof ANDROID_INVENTORY_PROPS)[number], string>> & { bootId?: string }
+  Partial<Record<(typeof ANDROID_INVENTORY_PROPS)[number], string>>
 >;
 
-/**
- * One line per property in ANDROID_INVENTORY_PROPS order, then the boot id; `getprop` prints an
- * unset one as empty.
- */
+/** One line per property in ANDROID_INVENTORY_PROPS order; `getprop` prints an unset one as empty. */
 export function parseAndroidDeviceProps(rawOutput: string): AndroidDeviceProps {
   const lines = rawOutput.split(/\r?\n/);
-  const bootId = lines[ANDROID_INVENTORY_PROPS.length]?.trim();
-  return {
-    ...Object.fromEntries(
-      ANDROID_INVENTORY_PROPS.flatMap((prop, index) => {
-        const value = lines[index]?.trim();
-        return value ? [[prop, value]] : [];
-      }),
-    ),
-    ...(bootId ? { bootId } : {}),
-  };
+  return Object.fromEntries(
+    ANDROID_INVENTORY_PROPS.flatMap((prop, index) => {
+      const value = lines[index]?.trim();
+      return value ? [[prop, value]] : [];
+    }),
+  );
 }
 
 /** avdmanager restricts AVD names to these characters; other stdout lines are emulator logging. */

@@ -21,21 +21,16 @@ import {
   parseAndroidEmulatorAvdNameOutput,
   androidFeatureListDeclares,
   parseAndroidTargetFromCharacteristics,
-  ANDROID_BOOT_ID_FILE,
   ANDROID_INVENTORY_PROPS,
   type AndroidDeviceEntry,
   type AndroidDeviceProps,
 } from './inventory-parsers.ts';
 
 const PROBE_TIMEOUT_MS = 10_000;
-// Every property discovery reads, one `getprop` per line in ANDROID_INVENTORY_PROPS order, then the
-// boot id, in one adb shell: getprop reads the property area without a binder call, so a busy device
-// answers it.
+// Every property discovery reads, one `getprop` per line in ANDROID_INVENTORY_PROPS order, in one
+// adb shell: getprop reads the property area without a binder call, so a busy device answers it.
 const DEVICE_PROPS_PROBE = shellFragment(
-  [
-    ...ANDROID_INVENTORY_PROPS.map((prop) => `getprop ${prop}`),
-    `cat ${ANDROID_BOOT_ID_FILE} 2>/dev/null`,
-  ].join('; '),
+  ANDROID_INVENTORY_PROPS.map((prop) => `getprop ${prop}`).join('; '),
 );
 // Fire OS devices declare amazon.hardware.fire_tv and may not declare the AOSP leanback
 // features, so TV detection must read it as a TV signal too (Amazon: "Identify Fire TV
@@ -170,7 +165,6 @@ async function probeRunningDevice(
       ? { osVersion: props['ro.build.version.release'] }
       : {}),
     booted: props?.['sys.boot_completed'] === '1',
-    ...(props?.bootId ? { bootId: props.bootId } : {}),
   };
 }
 

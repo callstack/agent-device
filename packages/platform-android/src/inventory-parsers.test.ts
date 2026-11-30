@@ -64,9 +64,5 @@ test('Android props parser reads one line per property in order and skips unset 
     },
   );
   assert.deepEqual(parseAndroidDeviceProps('\n\n\n\n16\n'), { 'ro.build.version.release': '16' });
-  assert.deepEqual(parseAndroidDeviceProps('1\n\n\n\n\n\nboot-7\n'), {
-    'sys.boot_completed': '1',
-    bootId: 'boot-7',
-  });
   assert.deepEqual(parseAndroidDeviceProps(''), {});
 });

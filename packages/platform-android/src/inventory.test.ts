@@ -16,8 +16,7 @@ const scope: PlatformRequestScope = {
 
 const PROPS_PROBE =
   'getprop sys.boot_completed; getprop ro.boot.qemu.avd_name; getprop persist.sys.avd_name; ' +
-  'getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.characteristics; ' +
-  'cat /proc/sys/kernel/random/boot_id 2>/dev/null';
+  'getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.characteristics';
 
 /** One line per property, in the props probe's order. */
 function props(lines: readonly string[]): string {

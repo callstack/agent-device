@@ -7,7 +7,6 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
-import { forgetAndroidDisplayDensity } from '../display-density.ts';
 import { setAndroidFoldPose } from './pose.ts';
 
 const available = Object.freeze({ available: true } as const);
@@ -42,15 +41,7 @@ export function createAndroidFoldableOperations(params: {
   return whenAdmitted(androidFoldableFacts(device).setFoldPose, () => ({
     setFoldPose: async (input: SetFoldPoseInput) => {
       signal.throwIfAborted();
-      // A fold can switch the display. Forget its density before the dispatch, and again when the
-      // fold settles, so no dp request converts with the old display's density, even after a
-      // fold that failed or timed out once it reached the device.
-      forgetAndroidDisplayDensity(device);
-      try {
-        return await setAndroidFoldPose(device, input, { signal });
-      } finally {
-        forgetAndroidDisplayDensity(device);
-      }
+      return await setAndroidFoldPose(device, input, { signal });
     },
   }));
 }

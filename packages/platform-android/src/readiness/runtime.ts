@@ -20,7 +20,6 @@ import {
   buildAndroidBootError,
   isTransientAndroidBootFailure,
 } from '../emulator-lifecycle.ts';
-import { forgetAndroidDisplayDensity } from '../display-density.ts';
 
 const BOOT_TIMEOUT_MS = 120_000;
 const POLL_MS = 1_000;
@@ -33,14 +32,10 @@ export async function ensureAndroidReady(
 ): Promise<DeviceInfo> {
   signal.throwIfAborted();
   if (device.kind === 'emulator' && (device.booted !== true || !isRunningEmulator(device))) {
-    const booted = await ensureEmulatorReady(host, device, input, signal);
-    // A booted emulator can reuse a serial another one used, so its density is read again.
-    forgetAndroidDisplayDensity(booted);
-    return booted;
+    return await ensureEmulatorReady(host, device, input, signal);
   }
   if (device.booted !== true) {
     await waitForBoot(host, device.id, bootDeadlineAtMs(host, input), signal);
-    forgetAndroidDisplayDensity(device);
   }
   return { ...device, booted: true };
 }

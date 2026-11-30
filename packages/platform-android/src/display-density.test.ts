@@ -1,21 +1,26 @@
 import { expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import {
-  knownAndroidDisplayDensity,
-  parseAndroidWmDensity,
-  recordAndroidDisplayDensity,
-} from './display-density.ts';
+import { parseAndroidWmDensity, recordAndroidDisplayDensity } from './display-density.ts';
 import { createAndroidObservationAdapter } from './observation.ts';
-import { createAndroidShutdownRuntime } from './shutdown/runtime.ts';
 
 const device: DeviceInfo = {
   platform: 'android',
   target: 'mobile',
-  id: 'emulator-density-unread',
+  id: 'emulator-density',
   name: 'Pixel',
   kind: 'emulator',
   booted: true,
 };
+
+function observerAnswering(exitCode: number, stdout: string) {
+  const runAdb = vi.fn(async () => ({ exitCode, stdout, stderr: '' }));
+  const observer = createAndroidObservationAdapter({
+    runAdb,
+    readSnapshotNodes: vi.fn(async () => []),
+    openApp: vi.fn(async () => {}),
+  });
+  return { observer, runAdb };
+}
 
 test('wm density reads the override ahead of the physical density', () => {
   expect(parseAndroidWmDensity('Physical density: 420\nOverride density: 300\n')).toBe(300 / 160);
@@ -25,63 +30,30 @@ test('wm density reads the override ahead of the physical density', () => {
 });
 
 test.each([
-  { stdout: 'Physical density: 420\n', pixelDensity: 2.625 },
-  { stdout: 'Physical density: 420\nOverride density: 480\n', pixelDensity: 3 },
-])(
-  'a wm density read answers $pixelDensity and is not repeated',
-  async ({ stdout, pixelDensity }) => {
-    const read = { ...device, id: `emulator-density-read-${pixelDensity}` };
-    const runAdb = vi.fn(async () => ({ exitCode: 0, stdout, stderr: '' }));
-    const observer = createAndroidObservationAdapter({
-      runAdb,
-      readSnapshotNodes: vi.fn(async () => []),
-      openApp: vi.fn(async () => {}),
-    });
+  { exitCode: 0, stdout: 'Physical density: 480\n', pixelDensity: 3 },
+  { exitCode: 1, stdout: 'error: device offline', pixelDensity: undefined },
+])('every read with no new capture asks wm density again: exit $exitCode', async (row) => {
+  const { observer, runAdb } = observerAnswering(row.exitCode, row.stdout);
+  const read = { measuredSince: performance.now(), deviceRead: true };
 
-    await expect(observer.readPixelDensity(read)).resolves.toBe(pixelDensity);
-    await expect(observer.readPixelDensity(read, { deviceRead: false })).resolves.toBe(
-      pixelDensity,
-    );
-    expect(runAdb).toHaveBeenCalledTimes(1);
-    expect(runAdb).toHaveBeenCalledWith(read, ['shell', 'wm', 'density'], { allowFailure: true });
-  },
-);
-
-test('a shutdown forgets the density, since another emulator can come up on the serial', async () => {
-  const stopped = { ...device, id: 'emulator-density-shutdown', booted: false };
-  const observer = createAndroidObservationAdapter({
-    runAdb: vi.fn(async () => ({ exitCode: 0, stdout: 'Physical density: 420\n', stderr: '' })),
-    readSnapshotNodes: vi.fn(async () => []),
-    openApp: vi.fn(async () => {}),
-  });
-  await observer.readPixelDensity(stopped);
-
-  await createAndroidShutdownRuntime({
-    commands: { which: async () => 'adb', run: vi.fn() },
-    stateDir: '/tmp/agent-device-density-shutdown',
-  }).shutdownTarget(stopped, new AbortController().signal);
-
-  await expect(observer.readPixelDensity(stopped, { deviceRead: false })).resolves.toBeUndefined();
+  await expect(observer.readPixelDensity(device, read)).resolves.toBe(row.pixelDensity);
+  await expect(observer.readPixelDensity(device, read)).resolves.toBe(row.pixelDensity);
+  expect(runAdb).toHaveBeenCalledTimes(2);
+  expect(runAdb).toHaveBeenCalledWith(device, ['shell', 'wm', 'density'], { allowFailure: true });
 });
 
-test('a failed wm density read answers nothing', async () => {
-  const observer = createAndroidObservationAdapter({
-    runAdb: vi.fn(async () => ({ exitCode: 1, stdout: 'error: device offline', stderr: '' })),
-    readSnapshotNodes: vi.fn(async () => []),
-    openApp: vi.fn(async () => {}),
-  });
+test('a capture measured during the request answers; one from before it does not', async () => {
+  const { observer, runAdb } = observerAnswering(1, 'unused');
+  const captured = { ...device, id: 'emulator-density-window' };
+  recordAndroidDisplayDensity(captured, 2);
+  const startedAtMs = performance.now();
 
-  await expect(observer.readPixelDensity(device)).resolves.toBeUndefined();
-});
-
-test.each([
-  { name: 'another AVD on the same serial', replacement: { name: 'Pixel Tablet' } },
-  { name: 'a later boot of the same AVD', replacement: { bootId: '1796070000000' } },
-])('a density measured on one boot is forgotten by $name', ({ replacement }) => {
-  const measured = { ...device, id: 'emulator-density-identity', bootId: '1796060000000' };
-  recordAndroidDisplayDensity(measured, 2);
-
-  expect(knownAndroidDisplayDensity(measured)).toBe(2);
-  expect(knownAndroidDisplayDensity({ ...measured, ...replacement })).toBeUndefined();
-  expect(knownAndroidDisplayDensity(measured)).toBeUndefined();
+  await expect(
+    observer.readPixelDensity(captured, { measuredSince: startedAtMs, deviceRead: false }),
+  ).resolves.toBeUndefined();
+  recordAndroidDisplayDensity(captured, 3);
+  await expect(
+    observer.readPixelDensity(captured, { measuredSince: startedAtMs, deviceRead: true }),
+  ).resolves.toBe(3);
+  expect(runAdb).not.toHaveBeenCalled();
 });

@@ -19,11 +19,7 @@ import {
   readAndroidBlockingDialogFocus,
   resolveAndroidProcessOwner,
 } from './app-parsers.ts';
-import {
-  knownAndroidDisplayDensity,
-  parseAndroidWmDensity,
-  recordAndroidDisplayDensity,
-} from './display-density.ts';
+import { androidDisplayDensityMeasuredSince, parseAndroidWmDensity } from './display-density.ts';
 
 const WINDOW_DUMPS: readonly (readonly string[])[] = [
   ['dumpsys', 'window', 'windows'],
@@ -88,15 +84,13 @@ export function createAndroidObservationAdapter(
       if (!match) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
       return { width: Number(match[1]), height: Number(match[2]) };
     },
-    async readPixelDensity(device, options = {}) {
-      const known = knownAndroidDisplayDensity(device);
-      if (known !== undefined || options.deviceRead === false) return known;
+    async readPixelDensity(device, { measuredSince, deviceRead }) {
+      const measured = androidDisplayDensityMeasuredSince(device, measuredSince);
+      if (measured !== undefined || !deviceRead) return measured;
       const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', ['wm', 'density']), {
         allowFailure: true,
       });
-      const pixelDensity = result.exitCode === 0 ? parseAndroidWmDensity(result.stdout) : undefined;
-      recordAndroidDisplayDensity(device, pixelDensity);
-      return pixelDensity;
+      return result.exitCode === 0 ? parseAndroidWmDensity(result.stdout) : undefined;
     },
     async isPermissionPackage(packageName) {
       return PERMISSION_PACKAGES.has(packageName);

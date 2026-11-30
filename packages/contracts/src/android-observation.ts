@@ -72,14 +72,13 @@ export type AndroidObservationAdapter = Readonly<{
   openApp(device: DeviceInfo, appBundleId: string): Promise<void>;
   readScreenSize(device: DeviceInfo): Promise<Readonly<{ width: number; height: number }>>;
   /**
-   * Physical pixels per dp: the density the device's last helper capture measured, else one
-   * `wm density` read, which is then kept until the next capture, fold, boot, or shutdown.
-   * `deviceRead: false` skips that read, for a device no local adb reaches. `undefined` when
-   * nothing answered.
+   * Physical pixels per dp: the density a helper capture of the device measured at or after
+   * `measuredSince` (a `performance.now()` instant), else, with `deviceRead`, one `wm density`
+   * read. Nothing is kept for a later call. `undefined` when nothing answered.
    */
   readPixelDensity(
     device: DeviceInfo,
-    options?: Readonly<{ deviceRead?: boolean }>,
+    options: Readonly<{ measuredSince: number; deviceRead: boolean }>,
   ): Promise<number | undefined>;
   isPermissionPackage(packageName: string): Promise<boolean>;
 }>;
