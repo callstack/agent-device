@@ -825,6 +825,8 @@ These reasons can come from more than one command.
 | `provider-not-registered` | The lease names a provider this daemon has not registered; `details.failedPlugins` lists plugins that failed to load. |
 | `provider-credentials-changed` | The running daemon holds different provider credentials than this shell; stop the daemon and rerun. |
 | `PROVIDER_SESSION_NOT_OWNED` | The provider session belongs to another tenant. |
+| `PROVIDER_SESSION_RUN_REQUIRED` | Provider-session artifact lookup needs the run that owns the session. |
+| `ARTIFACT_LEASE_NOT_OWNED` | The requested cloud artifact lease is outside the caller's ownership scope. |
 | `MACOS_APP_LEASE_HOST_OWNED` | Only the host administrator releases a `macos-app` lease. |
 | `MACOS_APP_LEASE_HOST_ALLOCATED` | Only the host administrator allocates a `macos-app` lease. |
 | `LEASE_SESSION_MISMATCH` | The lease scope of the request differs from the lease of its session; `details.field` names the field. |

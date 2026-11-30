@@ -63,7 +63,9 @@ const LEASE_HANDLER_REASONS = {
   providerCredentialsChanged: { reason: 'provider-credentials-changed' },
   // The provider session belongs to another tenant.
   providerSessionNotOwned: { reason: 'PROVIDER_SESSION_NOT_OWNED' },
+  // Provider-session artifact lookup needs the run that owns the session.
   providerSessionRunRequired: { reason: 'PROVIDER_SESSION_RUN_REQUIRED' },
+  // The requested cloud artifact lease is outside the caller's ownership scope.
   artifactLeaseNotOwned: { reason: 'ARTIFACT_LEASE_NOT_OWNED' },
   // Only the host administrator releases a `macos-app` lease.
   macOsAppHostOwned: { reason: 'MACOS_APP_LEASE_HOST_OWNED' },
