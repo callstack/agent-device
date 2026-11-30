@@ -267,9 +267,12 @@ test('perf native capture is adopted durably and stop uses the live handle witho
   );
 });
 
-test('failed native handoff persists unconfirmed cleanup with the current session fence', async () => {
+test.each([
+  { evidence: 'runtime descriptor', descriptor: { version: 1, body: { captureId: 'owned' } } },
+  { evidence: 'no descriptor', descriptor: undefined },
+])('retains failed native handoff with $evidence', async ({ descriptor }) => {
   const sessionStore = makeStore();
-  const descriptor = { version: 0, body: { pid: 100, outPath: '/tmp/app.trace' } };
+  const ledger = createPerfCaptureAdmissionLedger();
   const runtime = createPerfRuntime({
     perfNativeCaptureStart: async () => {
       throw new AppError('COMMAND_FAILED', 'marker unavailable', {
@@ -285,7 +288,7 @@ test('failed native handoff persists unconfirmed cleanup with the current sessio
     sessionStore,
     inspectFacts: runtime.inspectFacts,
     bindDevice: runtime.bindDevice,
-    perfCaptureAdmissionLedger: createPerfCaptureAdmissionLedger(),
+    perfCaptureAdmissionLedger: ledger,
     throwIfCanceled: () => {},
     req: {
       token: 't',
@@ -298,6 +301,14 @@ test('failed native handoff persists unconfirmed cleanup with the current sessio
   if (response && !response.ok) assert.equal(response.error.message, 'marker unavailable');
   const store = perfCaptureDurableResource.store;
   const record = store.read(store.resolvePath(sessionStore.resolveSessionDir('android')));
+  if (!descriptor) {
+    assert.equal(record.status, 'missing');
+    assert.throws(
+      () => ledger.assertStartAllowed(sessionStore.get('android')!.device),
+      (error) => error instanceof AppError && error.details?.reason === 'cleanup-unconfirmed',
+    );
+    return;
+  }
   assert.equal(record.status, 'decoded');
   if (record.status === 'decoded') {
     assert.deepEqual(record.envelope.descriptor, descriptor);

@@ -93,10 +93,7 @@ export async function startApplePerfCapture(
             version: perfCaptureDescriptorCodec.version,
             body: { family: 'apple', marker, capture: stripAppleCapture(capture) },
           }
-        : {
-            version: 0,
-            body: { family: 'apple', pid: capture.child.pid ?? null, outPath: capture.outPath },
-          },
+        : undefined,
     );
   }
 }
@@ -136,7 +133,7 @@ export async function startAndroidPerfCapture(
 async function rollbackPerfStart(
   failure: unknown,
   cleanup: () => Promise<unknown>,
-  descriptor: PerfNativeCaptureStartResult['envelope']['descriptor'],
+  descriptor: PerfNativeCaptureStartResult['envelope']['descriptor'] | undefined,
 ): Promise<never> {
   try {
     await cleanup();

@@ -398,6 +398,7 @@ test('retains the handoff failure and reports unconfirmed xctrace rollback', asy
     message: primary.message,
     cause: primary,
     details: {
+      descriptor: undefined,
       reason: 'cleanup-unconfirmed',
       cleanup: { status: 'cleanup-pending', message: 'stop unavailable' },
     },
