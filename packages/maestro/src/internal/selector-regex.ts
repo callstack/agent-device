@@ -21,6 +21,13 @@ type Matcher = LiteralMatcher | { regex: RegExp; canSpanLines: boolean };
 const matcherCache = new Map<string, Matcher>();
 
 export function matchesMaestroRegex(value: string, pattern: string): boolean {
+  if (
+    pattern.length > MAX_PATTERN_LENGTH &&
+    hasRegexSyntax(pattern) &&
+    normalizeText(value) === normalizeText(pattern)
+  ) {
+    return true;
+  }
   const matcher = matcherForPattern(pattern);
   if ('literal' in matcher) return matchesLiteral(value, matcher);
   if (normalizeText(value) === normalizeText(pattern)) return true;

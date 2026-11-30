@@ -89,6 +89,16 @@ test('long device labels retain literal and bounded regex matches', () => {
   expect(matchesMaestroRegex('item', 'item')).toBe(true);
 });
 
+test('a long regex-shaped selector matches exact text without executing its regex', () => {
+  const pattern = `Total: 12.5 ${'x'.repeat(300)}`;
+  expect(matchesMaestroRegex(` total: 12.5 ${'x'.repeat(300)} `, pattern)).toBe(true);
+  expect(() => matchesMaestroRegex(`${pattern} more`, pattern)).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
+});
+
 test('multiline regex matches whole values and individual lines without retrying every suffix', () => {
   expect(matchesMaestroRegex('start\nmiddle\nend', 'start.*end')).toBe(true);
   expect(matchesMaestroRegex('before\nReady\nafter', 'Ready')).toBe(true);
