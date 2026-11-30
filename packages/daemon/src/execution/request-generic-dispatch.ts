@@ -1,7 +1,7 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { SettleObservation } from '@agent-device/contracts/interaction';
-import type { ScrollCommandResult } from '@agent-device/contracts/scroll-command';
+import { dispatchedGesture } from '../core/dispatched-gesture.ts';
 import { commandSupportsSettleObservation } from '@agent-device/command-registry/registry';
 import type { SessionStore } from '../core/session-store.ts';
 import type { DaemonCommandContext } from '../core/context.ts';
@@ -194,15 +194,6 @@ async function finalizeGenericCommand(params: {
   }
 
   return { ok: true, data: data ?? {} };
-}
-
-/**
- * A pass-counted scroll (`--until`, `top`/`bottom`) that stopped on its first capture sent no
- * gesture, so it owes no deferred outcome and keeps the one an earlier mutation left.
- */
-function dispatchedGesture(command: string, data: Record<string, unknown> | void): boolean {
-  if (command !== 'scroll' || !data) return true;
-  return (data as ScrollCommandResult).passes !== 0;
 }
 
 /** A readiness warning is disclosed on the result it made possible without clobbering its data. */
