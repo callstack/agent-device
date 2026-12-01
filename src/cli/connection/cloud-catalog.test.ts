@@ -266,3 +266,45 @@ test('groups by platform and model id and shows each offer OS', async () => {
     if (os.startsWith('iOS')) expect(text).not.toContain('Android 27');
   }
 });
+
+test('matches numeric-only OS names using the row platform', async () => {
+  const { filterCatalog, formatCatalog } = await import('./cloud-catalog-devices.ts');
+  const row = {
+    ...legacyRow,
+    platform: 'ios',
+    devices: [{ id: 'one', name: 'One', form: 'phone', os: [{ name: '27.1' }] }],
+  };
+  for (const os of ['iOS 27', '27']) {
+    const filtered = filterCatalog([row], { os });
+    expect(filtered).toHaveLength(1);
+    expect(formatCatalog(filtered, { os })).toContain('OS: 27.1');
+  }
+  expect(filterCatalog([row], { os: 'Android 27' })).toEqual([]);
+});
+
+test('merges versions for the same model across both catalog fields', async () => {
+  const { formatCatalog } = await import('./cloud-catalog-devices.ts');
+  const model = { id: 'one', name: 'One', form: 'phone' };
+  const row = {
+    ...legacyRow,
+    devices: [{ ...model, os: [{ name: 'Android 15' }] }],
+    models: [{ ...model, os: [{ name: 'Android 14' }, { name: 'Android 15' }] }],
+  };
+  const output = formatCatalog([row]);
+  expect(output.match(/provider-b {2}OS:/g)).toHaveLength(1);
+  expect(output).toContain('OS: Android 15, Android 14');
+});
+
+test('shows the booking vendor id and capabilities next to the display name', async () => {
+  const { formatCatalog } = await import('./cloud-catalog-devices.ts');
+  const row = {
+    ...legacyRow,
+    vendor: 'actual-vendor',
+    displayName: 'Friendly Vendor',
+    capabilities: ['adb', 'viewer'],
+    devices: [{ id: 'one', name: 'One', form: 'phone' }],
+  };
+  const output = formatCatalog([row]);
+  expect(output).toContain('Friendly Vendor (actual-vendor)');
+  expect(output).toContain('capabilities: adb, viewer');
+});
