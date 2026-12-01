@@ -17,7 +17,9 @@ Core validates the envelope before any plugin sees it: booking id, platform, a c
 
 The envelope stays in the session's private sidecar with its generation and a monotonic revision. Profiles, argv, environment, status, and receipts never hold it. The daemon receives only the nonsecret launch descriptor and reads the sidecar after it owns its registration.
 
-Renewal runs only in `connect`, under the named connection lock, and at most once per run: when the credential expired before the booking deadline, or when a probe fails with the typed reason `cloud_attachment_token_rejected`. Core writes a refresh marker that fences every command, stops the generation's daemon, and then calls `GET /v1/sessions/<id>?attach=1`. It replaces the sidecar with the next revision and clears the marker. The next probe starts a daemon on the new revision. After issuance core never trusts the old credential again: an interrupted renewal leaves the marker, and the next `connect` renews again. An authoritative end answers `cloud_session_ended`.
+Renewal runs only in `connect`, under the named connection lock, and at most once per run: when the credential expired before the booking deadline, or when a probe fails with the typed reason `cloud_attachment_token_rejected`. Core writes a refresh marker that fences every command, stops the generation's daemon, and then calls `GET /v1/sessions/<id>?attach=1`. It replaces the sidecar with the next revision, and the readiness probe starts a daemon on it. The fence stays until that probe and the target identity check pass; only the connect owner and its daemon pass it, and only after the replacement is saved. After issuance core never trusts the old credential again. The next `connect` verifies a saved replacement that is still valid, and renews again otherwise. An authoritative end or an elapsed booking deadline answers `cloud_session_ended`.
+
+A crashed or failed `connect` keeps its closing record, with the booking id and recovery key, until the release is confirmed. A later `connect` on that session name retries the release and books nothing before it is confirmed.
 
 ## Reason
 
@@ -35,4 +37,3 @@ Each provider needs one attachment format, and only its package can interpret it
 - A renewal restarts the session's local daemon. Local handles rebind to the same booked device.
 - SIGKILL cannot run `dispose`. The plugin stops attachment traffic at expiry, and server-side expiry bounds the remote lifetime.
 - The wire format has no legacy decoder. Sessions booked with the earlier vendor-shaped format must end before the upgrade.
-- Open gap: a crashed `connect` before commit still forgets the generation after an unconfirmed cleanup.

@@ -10,7 +10,7 @@ import {
   withProcessLock,
 } from '@agent-device/host-kit/file';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   readRemoteConnectionState,
   type CloudSessionBinding,
@@ -42,9 +42,7 @@ export const CLOUD_CONNECTION_REASONS = {
   ownsSession: { reason: 'cloud_connection_owns_session' },
   // The named cloud connection changed before the operation could complete.
   changed: { reason: 'cloud_connection_changed' },
-  // The cloud session passed its deadline.
-  expired: { reason: 'cloud_connection_expired' },
-  // The cloud did not confirm cleanup after attachment failed.
+  // The cloud did not confirm that the session an unfinished connect left has ended.
   rollbackFailed: { reason: 'cloud_connect_rollback_failed' },
   // The cloud returned a different session ID for the same request.
   idChanged: { reason: 'cloud_session_id_changed' },
@@ -69,7 +67,7 @@ export type CloudConnectionRecord = {
    * A renewal of the plugin attachment is in progress: no command runs until the attachment with
    * this revision is saved and bound, or a later connect renews it again.
    */
-  attachmentRefresh?: { revision: number };
+  attachmentRefresh?: { revision: number; issued?: true };
   brokerReleased?: true;
   /** The device that answered the readiness check. */
   target?: { platform: 'ios' | 'android'; id: string };
@@ -288,7 +286,8 @@ export function readCloudConnection(location: ConnectionLocation): CloudConnecti
 }
 
 function hasValidRefreshMarker(marker: unknown): boolean {
-  return marker === undefined || Number.isSafeInteger(asCloudRecord(marker)?.revision);
+  const { revision, issued } = asCloudRecord(marker) ?? {};
+  return marker === undefined || (Number.isSafeInteger(revision) && (issued ?? true) === true);
 }
 
 function hasValidCloudRecordFingerprint(record: Record<string, unknown>): boolean {
@@ -459,8 +458,9 @@ export function readCurrentCloudConnection(
     !binding ||
     binding.generation !== generation ||
     binding.id !== record.id ||
-    // A renewal in progress fences every command until the new attachment is saved.
-    record.attachmentRefresh
+    // A renewal fences every command until the connect owner verifies the device. Only that owner
+    // and its daemon pass, and only once the replacement is saved.
+    (record.attachmentRefresh && (admit !== 'staged' || !record.attachmentRefresh.issued))
   ) {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   }
@@ -478,7 +478,7 @@ function assertCloudConnectionDeadline(
     if (transport === 'agent-device-daemon' && !readProxyFrontAttachment(location)) {
       removeCloudAttachment(location);
     }
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.expired.reason);
+    throw cloudSessionEnded();
   }
 }
 
@@ -626,6 +626,14 @@ export async function withCloudConnectionOwner<T>(
     },
     generation === undefined ? () => assertCloudConnectionOwner(location, undefined) : undefined,
   );
+}
+
+/** The booking deadline passed or the cloud service ended the session. */
+export function cloudSessionEnded(): AppError {
+  return new AppError('COMMAND_FAILED', 'The cloud session has ended.', {
+    reason: CLOUD_ATTACHMENT_REASONS.sessionEnded.reason,
+    hint: 'Run agent-device disconnect in this session to clear it, then connect again to book a new session.',
+  });
 }
 
 export function cloudConnectionUnavailable(

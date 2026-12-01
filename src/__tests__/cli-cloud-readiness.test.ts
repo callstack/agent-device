@@ -388,7 +388,7 @@ test('a lease the proxy front refuses fails connect at the lease stage and ends 
   expect(readCloudConnection(locationOf(env))).toBeNull();
 });
 
-test('Ctrl-C during an allocation in flight exits 130, settles the lease and session independently, and the next connect starts fresh', async () => {
+test('Ctrl-C during an allocation in flight exits 130, settles the lease and session independently, and the next connect books nothing until the release is confirmed', async () => {
   const env = cloudEnv();
   const fetchMock = proxyFrontBroker();
   const front = withLeaseAllocation();
@@ -428,10 +428,19 @@ test('Ctrl-C during an allocation in flight exits 130, settles the lease and ses
   });
   expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(true);
 
-  // The next connect makes one more best-effort attempt, forgets the attempt, and starts fresh.
+  // The next connect retries the release. While it stays unconfirmed, the closing record keeps the
+  // booking id and recovery key, and no second booking starts.
   const retried = await runCliCapture(connectArgs, { env, sendToDaemon: front });
-  expect(retried.code, retried.stdout).toBeNull();
-  expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
+  expect(retried.code).toBe(1);
+  expect(JSON.parse(retried.stdout).error.details).toMatchObject({
+    reason: 'cloud_connect_rollback_failed',
+    cleanup: 'unconfirmed',
+  });
+  expect(fetchMock.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1);
+  expect(readCloudConnection(locationOf(env))).toMatchObject({
+    phase: 'closing',
+    hostedLeaseId: proposed,
+  });
 });
 
 test('forgetting an uncommitted generation never removes a newer generation', () => {

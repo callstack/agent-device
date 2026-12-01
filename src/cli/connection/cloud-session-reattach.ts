@@ -1,4 +1,5 @@
-import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
+import { cloudSessionEnded } from './cloud-connection-record.ts';
 import {
   asCloudRecord,
   canonicalCloudTimestamp,
@@ -77,11 +78,4 @@ export async function reattachCloudSession(
 
 function isElapsed(deadlineAt: string | undefined): boolean {
   return deadlineAt !== undefined && Date.parse(deadlineAt) <= Date.now();
-}
-
-function cloudSessionEnded(): AppError {
-  return new AppError('COMMAND_FAILED', 'The cloud session has ended.', {
-    reason: CLOUD_ATTACHMENT_REASONS.sessionEnded.reason,
-    hint: 'Run agent-device disconnect in this session, then connect again.',
-  });
 }

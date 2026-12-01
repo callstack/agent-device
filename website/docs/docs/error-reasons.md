@@ -709,8 +709,7 @@ These reasons can come from more than one command.
 | `connection_busy` | A connection operation is in progress for the session. |
 | `cloud_connection_owns_session` | The named session is owned by a cloud connection. |
 | `cloud_connection_changed` | The named cloud connection changed before the operation could complete. |
-| `cloud_connection_expired` | The cloud session passed its deadline. |
-| `cloud_connect_rollback_failed` | The cloud did not confirm cleanup after attachment failed. |
+| `cloud_connect_rollback_failed` | The cloud did not confirm that the session an unfinished connect left has ended. |
 | `cloud_session_id_changed` | The cloud returned a different session ID for the same request. |
 | `connection_kind_conflict` | A direct and a hosted connection cannot replace each other under one session name. |
 | `cloud_attachment_daemon_stop_unconfirmed` | The client could not confirm its attachment daemon stopped. |

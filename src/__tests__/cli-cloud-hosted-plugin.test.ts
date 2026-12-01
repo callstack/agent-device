@@ -10,10 +10,15 @@ import {
   selectPlugin,
 } from '@agent-device/test-kit';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
-import { bindCloudAttachment, bindHostedDaemon } from '../cli/connection/cloud-attachment.ts';
+import {
+  bindCloudAttachment,
+  bindHostedDaemon,
+  replacePluginAttachment,
+} from '../cli/connection/cloud-attachment.ts';
 import {
   cloudAttachmentPath,
   readCloudConnection,
+  writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
@@ -324,6 +329,90 @@ test('a reattach answer that the session ended reports cloud_session_ended and k
   const command = await runCliCapture(['snapshot', '--json'], { env });
   expect(command.code).toBe(1);
   expect(command.calls).toEqual([]);
+});
+
+const tokenRejected = {
+  ok: false as const,
+  error: {
+    code: 'COMMAND_FAILED',
+    message: 'rejected',
+    details: { reason: 'cloud_attachment_token_rejected' },
+  },
+};
+
+function savedAttachment(location: ReturnType<typeof locationOf>) {
+  return JSON.parse(fs.readFileSync(cloudAttachmentPath(location), 'utf8'));
+}
+
+test('a renewal keeps commands fenced until the readiness check passes on the new revision', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const cloud = stubCloud([Response.json(pluginSession(renewedToken))]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  // The probe fails again after the renewal: the replacement is saved but not verified.
+  const failed = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? tokenRejected
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(failed.code).toBe(1);
+  expect(savedAttachment(location)).toMatchObject({ revision: 2, attach: { token: renewedToken } });
+  expect(readCloudConnection(location)?.attachmentRefresh).toEqual({ revision: 2, issued: true });
+  const command = await runCliCapture(['snapshot', '--json'], { env });
+  expect(command.code).toBe(1);
+  expect(command.calls).toEqual([]);
+
+  // The next connect verifies the saved, still valid revision without another issuance.
+  const verified = await runCliCapture(connect, { env });
+  expect(verified.code, verified.stdout).toBeNull();
+  expect(readCloudConnection(location)?.attachmentRefresh).toBeUndefined();
+  expect(cloud.filter(({ url }) => url.searchParams.get('attach') === '1')).toHaveLength(1);
+});
+
+test.each([{ issued: true as const }, {}])(
+  'a renewal interrupted after saving an already expired revision renews again in one connect (%o)',
+  async (marker) => {
+    const { env } = fixtureEnv();
+    const location = locationOf(env);
+    const third = 'fixture-scoped-credential-3';
+    const cloud = stubCloud([Response.json(pluginSession(third))]);
+    expect((await runCliCapture(connect, { env })).code).toBeNull();
+    const record = readCloudConnection(location)!;
+    const expired = { ...pluginSession(renewedToken).attach, expiresAt: new Date(0).toISOString() };
+    replacePluginAttachment(location, record.generation, expired as never, 2);
+    writeCloudConnection(location, { ...record, attachmentRefresh: { revision: 2, ...marker } });
+
+    const recovered = await runCliCapture(connect, { env });
+
+    expect(recovered.code, recovered.stdout).toBeNull();
+    expect(cloud.filter(({ url }) => url.searchParams.get('attach') === '1')).toHaveLength(1);
+    expect(savedAttachment(location)).toMatchObject({ revision: 3, attach: { token: third } });
+    expect(readCloudConnection(location)?.attachmentRefresh).toBeUndefined();
+  },
+);
+
+test('a same-intent connect after the booking deadline reports cloud_session_ended', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const cloud = stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  // An earlier expiry cleanup may already have removed the private attachment.
+  fs.rmSync(cloudAttachmentPath(location));
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(hostedDevice.deadlineAt) + 1);
+
+  const ended = await runCliCapture(connect, { env });
+
+  vi.restoreAllMocks();
+  expect(ended.code).toBe(1);
+  expect(JSON.parse(ended.stdout).error).toMatchObject({
+    details: { reason: 'cloud_session_ended' },
+    hint: expect.stringMatching(/disconnect.*book a new session/),
+  });
+  expect(cloud.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test.each([

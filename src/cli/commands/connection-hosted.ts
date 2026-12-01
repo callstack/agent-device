@@ -37,6 +37,7 @@ import {
   cloudConnectionUnavailable,
   cloudRequestFingerprint,
   CLOUD_CONNECTION_REASONS,
+  cloudSessionEnded,
   readCloudConnection,
   readProxyFrontAttachment,
   refuseContendedConnection,
@@ -254,7 +255,10 @@ function unconfirmedCleanupHint(error: AppError): string {
   return `${String(error.details?.hint)} Then run connect again: it first retries the cleanup, because this connect may have started a session.`;
 }
 
-/** Best-effort cleanup of an uncommitted generation that a crash left; it is forgotten either way. */
+/**
+ * Ends an uncommitted generation that an earlier connect left. Its record, with the booking id and
+ * recovery key, stays until the release is confirmed, and no new booking starts before that.
+ */
 async function cleanUncommittedGeneration(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
@@ -262,7 +266,17 @@ async function cleanUncommittedGeneration(
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return;
-  await closeWithin(params, location, access);
+  if ((await closeWithin(params, location, access)) !== 'released') {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Could not confirm that the session an earlier connect left has ended.',
+      {
+        reason: CLOUD_CONNECTION_REASONS.rollbackFailed.reason,
+        cleanup: 'unconfirmed',
+        hint: 'Run agent-device disconnect --session <name> or this connect again to retry ending it. A new session starts only after that is confirmed.',
+      },
+    );
+  }
   forgetUncommittedGeneration(location, record);
 }
 
@@ -541,13 +555,12 @@ async function revalidateHostedConnection(
   const binding = state?.cloudSession;
   if (!state || !binding || !record)
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  // An elapsed booking can no longer be renewed or verified.
+  if (Date.parse(binding.deadlineAt) <= Date.now()) throw cloudSessionEnded();
   budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(binding.deadlineAt) - Date.now()));
-  const renewal = { location, record, state, binding, access: options.access, params };
-  let renewed = false;
-  if (binding.transport === 'plugin' && needsRenewal(renewal)) {
-    await renewPluginAttachment(renewal);
-    renewed = true;
-  }
+  const renewal = { location, state, binding, access: options.access, params };
+  const plugin = binding.transport === 'plugin';
+  let renewed = plugin && (await settlePluginAttachment(renewal));
   const observe = async () => {
     const bound = await bindOwnedCloudAttachment({
       host: params.host,
@@ -564,10 +577,12 @@ async function revalidateHostedConnection(
     observed = await observe();
   } catch (error) {
     // At most one renewal per connect, and only on the typed rejection of the scoped credential.
-    if (renewed || binding.transport !== 'plugin' || !isTokenRejection(error)) throw error;
+    if (renewed || !plugin || !isTokenRejection(error)) throw error;
     await renewPluginAttachment(renewal);
+    renewed = true;
     observed = await observe();
   }
+  // A renewal fence stays in place on a changed device: no command reaches it.
   if (record.target?.id !== undefined && observed.target.id !== record.target.id) {
     throw new AppError('COMMAND_FAILED', 'The hosted device changed after connect.', {
       reason: HOSTED_READINESS_REASONS.targetMismatch.reason,
@@ -575,6 +590,7 @@ async function revalidateHostedConnection(
     });
   }
   budget.assertOpen('publish');
+  if (plugin) clearRefreshFence(location, binding.generation);
   if (observed.state.leaseId !== state.leaseId) {
     writeRemoteConnectionState({ stateDir: location.stateDir, state: observed.state });
   }
@@ -585,7 +601,6 @@ async function revalidateHostedConnection(
 
 type PluginRenewal = {
   location: ConnectionLocation;
-  record: CloudConnectionRecord;
   state: RemoteConnectionState;
   binding: CloudSessionBinding;
   access: HostedCloudAccess;
@@ -599,45 +614,54 @@ function isTokenRejection(error: unknown): boolean {
   );
 }
 
-/** An interrupted renewal, or a scoped credential that expired before the booking deadline. */
-function needsRenewal({ location, record, binding }: PluginRenewal): boolean {
-  if (record.attachmentRefresh) return true;
-  const { attachment } = readSavedCloudAttachment(location, binding);
-  return attachment.kind === 'plugin' && Date.parse(attachment.expiresAt) <= Date.now();
+/** The current record of the renewal's generation, read fresh under the connection lock. */
+function readRenewalRecord({ location, binding }: PluginRenewal): CloudConnectionRecord {
+  const record = readCloudConnection(location);
+  if (record?.generation !== binding.generation || binding.plugin === undefined)
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  return record;
+}
+
+/**
+ * Brings the plugin attachment to a usable revision before the readiness check, and returns
+ * whether it renewed. A credential that expired before the booking deadline is renewed. After an
+ * interrupted renewal, a saved replacement that is still valid is verified under the fence; an
+ * expired one, or a renewal interrupted before its replacement was saved, is renewed again.
+ */
+async function settlePluginAttachment(renewal: PluginRenewal): Promise<boolean> {
+  const { location, binding } = renewal;
+  const record = readRenewalRecord(renewal);
+  const saved = readSavedCloudAttachment(location, binding);
+  const expired =
+    saved.attachment.kind === 'plugin' && Date.parse(saved.attachment.expiresAt) <= Date.now();
+  const marker = record.attachmentRefresh;
+  const replaced = marker !== undefined && (saved.revision ?? 1) >= marker.revision;
+  if (!expired && (!marker || replaced)) {
+    if (marker && !marker.issued)
+      writeCloudConnection(location, {
+        ...record,
+        attachmentRefresh: { revision: marker.revision, issued: true },
+      });
+    return false;
+  }
+  await renewPluginAttachment(renewal);
+  return true;
 }
 
 /**
  * Renews the scoped credential of a plugin attachment by booking id, under the connection lock.
- * The marker fences every command first and the generation's daemon stops, so no request uses the
- * old credential once the service rotates it. After issuance the old credential is never trusted
- * again: a lost answer leaves the marker, and the next connect renews again.
+ * The fence blocks every command first and the generation's daemon stops, so no request uses the
+ * old credential once the service rotates it. The fence stays until the readiness check verifies
+ * the device on the new revision. After issuance the old credential is never trusted again.
  */
-async function renewPluginAttachment({
-  location,
-  state,
-  binding,
-  access,
-  params,
-}: PluginRenewal): Promise<void> {
+async function renewPluginAttachment(renewal: PluginRenewal): Promise<void> {
+  const { location, state, binding, access, params } = renewal;
   const platform = state.platform;
-  // The readiness check may have saved a lease id since the connect began.
-  const record = readCloudConnection(location);
-  if (
-    record?.generation !== binding.generation ||
-    binding.plugin === undefined ||
-    (platform !== 'ios' && platform !== 'android')
-  )
+  const record = readRenewalRecord(renewal);
+  if (binding.plugin === undefined || (platform !== 'ios' && platform !== 'android'))
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  const saved = readSavedCloudAttachment(location, binding);
-  const current = saved.revision ?? 1;
-  const next = record.attachmentRefresh?.revision ?? current + 1;
-  // The saved revision already equals the marker: the replacement was written before a stop.
-  if (current >= next) {
-    writeCloudConnection(location, withoutRefresh(record));
-    return;
-  }
-  const fenced = { ...record, attachmentRefresh: { revision: next } };
-  writeCloudConnection(location, fenced);
+  const revision = (readSavedCloudAttachment(location, binding).revision ?? 1) + 1;
+  writeCloudConnection(location, { ...record, attachmentRefresh: { revision } });
   await stopHostedPluginDaemon(location, record.generation, params.host);
   const attachment = await reattachCloudSession(access, {
     id: binding.id,
@@ -645,11 +669,14 @@ async function renewPluginAttachment({
     plugin: binding.plugin,
     deadlineAt: binding.deadlineAt,
   });
-  replacePluginAttachment(location, record.generation, attachment, next);
-  writeCloudConnection(location, withoutRefresh(fenced));
+  replacePluginAttachment(location, record.generation, attachment, revision);
+  writeCloudConnection(location, { ...record, attachmentRefresh: { revision, issued: true } });
 }
 
-function withoutRefresh(record: CloudConnectionRecord): CloudConnectionRecord {
-  const { attachmentRefresh: _done, ...rest } = record;
-  return rest;
+/** Lifts the renewal fence once the readiness check verified the device on the new revision. */
+function clearRefreshFence(location: ConnectionLocation, generation: string): void {
+  const record = readCloudConnection(location);
+  if (record?.generation !== generation || !record.attachmentRefresh) return;
+  const { attachmentRefresh: _verified, ...rest } = record;
+  writeCloudConnection(location, rest);
 }
