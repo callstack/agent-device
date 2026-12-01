@@ -208,7 +208,7 @@ test('snapshotAndroid uses the injected helper artifact', async () => {
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stdout: installedHelperProbe.stdout,
         stderr: '',
       };
     }
@@ -294,7 +294,7 @@ test('snapshotAndroid emits helper phase diagnostics', async () => {
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stdout: installedHelperProbe.stdout,
         stderr: '',
       };
     }
@@ -336,7 +336,7 @@ test('snapshotAndroid resolves helper adb through scoped provider', async () => 
       if (args.includes('--show-versioncode')) {
         return {
           exitCode: 0,
-          stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+          stdout: installedHelperProbe.stdout,
           stderr: '',
         };
       }
@@ -598,7 +598,7 @@ test('snapshotAndroid fails closed when the helper fails', async () => {
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stdout: installedHelperProbe.stdout,
         stderr: '',
       };
     }
