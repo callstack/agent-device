@@ -2,14 +2,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import {
+  assertReplaySourceFileCount,
   loadReplayScriptSourceBundle,
   REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+  REPLAY_SCRIPT_SOURCE_MAX_FILES,
 } from '@agent-device/replay-port/script-source-bundle';
 import { DAEMON_REQUEST_MAX_BYTES } from '@agent-device/contracts/daemon-http';
 import { mkdtempForTestSync } from '../tmp-dir.fixtures.ts';
 
 // #1802: the caller reads every script file a replay run needs and sends the text. These pin the
 // collection itself; that the daemon consumes only the result is pinned beside the replay handler.
+
+test('client refuses the first file beyond the remote request ceiling', () => {
+  expect(() => assertReplaySourceFileCount(REPLAY_SCRIPT_SOURCE_MAX_FILES)).not.toThrow();
+  expect(() => assertReplaySourceFileCount(REPLAY_SCRIPT_SOURCE_MAX_FILES + 1)).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({
+        limitCount: REPLAY_SCRIPT_SOURCE_MAX_FILES,
+        totalCount: REPLAY_SCRIPT_SOURCE_MAX_FILES + 1,
+        hint: expect.stringContaining('Split the suite'),
+      }),
+    }),
+  );
+});
 
 test('a native .ad bundle carries the entry script resolved against the caller cwd', async () => {
   const root = mkdtempForTestSync('agent-device-bundle-native-');
