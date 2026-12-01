@@ -202,11 +202,6 @@ export function createAgentDeviceClient(
       command,
       coordinateUnit === undefined ? options : { ...options, coordinateUnit },
       host,
-      {
-        remoteSourceLimits: !daemonBaseUrlIsLocal(
-          options.daemonBaseUrl ?? config.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL,
-        ),
-      },
     );
     return (await execute(
       request.command,

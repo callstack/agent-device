@@ -5,26 +5,6 @@ import { resolveUserPath } from '@agent-device/host-kit/file';
 import { resolveReplayFormat } from '@agent-device/ad-script';
 import type { ReplayBackend } from '@agent-device/contracts/replay-backend';
 export const REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
-export const REPLAY_SCRIPT_SOURCE_MAX_BUNDLES = 256;
-export const REPLAY_SCRIPT_SOURCE_MAX_FILES = 2_048;
-
-export function assertReplaySourceBundleCount(count: number): void {
-  if (count <= REPLAY_SCRIPT_SOURCE_MAX_BUNDLES) return;
-  throw new AppError('INVALID_ARGS', 'Replay request carries too many source bundles.', {
-    limitCount: REPLAY_SCRIPT_SOURCE_MAX_BUNDLES,
-    totalCount: count,
-    hint: 'Split the suite or shard it into smaller invocations.',
-  });
-}
-
-export function assertReplaySourceFileCount(count: number): void {
-  if (count <= REPLAY_SCRIPT_SOURCE_MAX_FILES) return;
-  throw new AppError('INVALID_ARGS', 'Replay request carries too many source files.', {
-    limitCount: REPLAY_SCRIPT_SOURCE_MAX_FILES,
-    totalCount: count,
-    hint: 'Split the suite or shard it into smaller invocations.',
-  });
-}
 
 export type ReplayScriptSourceRequest = {
   inputPath: string;

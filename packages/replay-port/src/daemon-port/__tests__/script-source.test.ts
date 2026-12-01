@@ -2,8 +2,6 @@ import { expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES,
-  REPLAY_SCRIPT_SOURCE_MAX_BUNDLES as CLIENT_SOURCE_MAX_BUNDLES,
-  REPLAY_SCRIPT_SOURCE_MAX_FILES as CLIENT_SOURCE_MAX_FILES,
 } from '../../script-source-bundle.ts';
 import {
   assertReplayScriptSourcesWithinLimit,
@@ -13,10 +11,8 @@ import {
   REPLAY_SCRIPT_SOURCE_MAX_FILES,
 } from '../script-source.ts';
 
-test('client and daemon enforce the same replay source ceilings', () => {
+test('client and daemon enforce the same replay source byte ceiling', () => {
   expect(REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES).toBe(CLIENT_SOURCE_MAX_BYTES);
-  expect(REPLAY_SCRIPT_SOURCE_MAX_BUNDLES).toBe(CLIENT_SOURCE_MAX_BUNDLES);
-  expect(REPLAY_SCRIPT_SOURCE_MAX_FILES).toBe(CLIENT_SOURCE_MAX_FILES);
 });
 
 test('reading a file the bundle does not carry names the file and the entry', () => {
