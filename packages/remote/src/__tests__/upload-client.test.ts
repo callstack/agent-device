@@ -91,6 +91,7 @@ test('uploadArtifact uploads with hash headers after preflight cache miss', asyn
       return;
     }
     if (req.method === 'POST' && req.url === '/upload') {
+      assert.equal(req.headers['x-agent-device-tenant'], 'tenant-a');
       assert.equal(req.headers['x-artifact-type'], 'file');
       assert.equal(req.headers['x-artifact-filename'], 'app.apk');
       assert.equal(req.headers['x-artifact-hash'], expectedHash);
@@ -109,6 +110,7 @@ test('uploadArtifact uploads with hash headers after preflight cache miss', asyn
       localPath: artifactPath,
       baseUrl: server.baseUrl,
       token: TEST_TOKEN,
+      tenantId: 'tenant-a',
     });
     assert.equal(uploadId, 'upload-miss');
     assert.deepEqual(requests, ['POST /upload/preflight', 'POST /upload']);
@@ -392,6 +394,7 @@ test('uploadArtifact uses direct upload ticket and finalize flow', async () => {
   const server = await startServer(async (req, res) => {
     requests.push(`${req.method} ${req.url}`);
     if (req.method === 'POST' && req.url === '/upload/preflight') {
+      assert.equal(req.headers['x-agent-device-tenant'], 'tenant-a');
       const body = JSON.parse((await readRequestBody(req)).toString('utf8')) as {
         uploadAttemptId: string;
         sha256: string;
@@ -420,6 +423,7 @@ test('uploadArtifact uses direct upload ticket and finalize flow', async () => {
       return;
     }
     if (req.method === 'PUT' && req.url === '/signed-upload') {
+      assert.equal(req.headers['x-agent-device-tenant'], 'tenant-a');
       assert.equal(req.headers.authorization, undefined);
       assert.equal(req.headers['x-agent-device-token'], undefined);
       assert.equal(req.headers['x-signed-ticket'], 'ticket-header');
@@ -429,6 +433,7 @@ test('uploadArtifact uses direct upload ticket and finalize flow', async () => {
       return;
     }
     if (req.method === 'POST' && req.url === '/upload/finalize') {
+      assert.equal(req.headers['x-agent-device-tenant'], 'tenant-a');
       assert.equal(req.headers.authorization, `Bearer ${TEST_TOKEN}`);
       const body = JSON.parse((await readRequestBody(req)).toString('utf8')) as {
         uploadId: string;
@@ -446,6 +451,7 @@ test('uploadArtifact uses direct upload ticket and finalize flow', async () => {
       localPath: artifactPath,
       baseUrl: server.baseUrl,
       token: TEST_TOKEN,
+      tenantId: 'tenant-a',
       onProgress: (event) => progressEvents.push(event),
     });
     assert.equal(uploadId, 'upload-finalized');

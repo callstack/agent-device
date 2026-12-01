@@ -1,3 +1,4 @@
+import { removeStagedUpload } from '../resources/staged-upload-cleanup.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
@@ -18,6 +19,7 @@ import {
   pipeRequestBody,
 } from './resumable-upload-transfer.ts';
 import { resolveIngressFailure, throwIfIngressAborted } from './upload-ingress.ts';
+import type { UploadCapacityReservation } from './upload-capacity.ts';
 
 /**
  * The ingress owner a single-shot upload runs under (#4441): its signal aborts the joined
@@ -28,12 +30,13 @@ export type UploadIngressLink = {
   signal?: AbortSignal;
   onBodyBytes?: (bytes: number) => void;
   onBodyComplete?: () => void;
+  reserveCapacity?: (bytes: number) => UploadCapacityReservation;
 };
 
 export async function receiveUpload(
   req: IncomingMessage,
   ingress?: UploadIngressLink,
-): Promise<{ artifactPath: string; tempDir: string }> {
+): Promise<{ artifactPath: string; tempDir: string; releaseReservation?: () => void }> {
   const artifactType = req.headers['x-artifact-type'] as string | undefined;
   const rawFilename = req.headers['x-artifact-filename'] as string | undefined;
   if (!artifactType || !rawFilename) {
@@ -49,41 +52,52 @@ export async function receiveUpload(
     );
   }
 
-  validateArtifactContentLength(req.headers['content-length']);
+  const declaredBytes = validateArtifactContentLength(req.headers['content-length']);
   const expectedSha256 = readExpectedUploadSha256(req);
   const artifactFilename = sanitizeArtifactFilename(rawFilename);
-  const tempDir = createArtifactTempDir('upload');
+  const reservation = ingress?.reserveCapacity?.(declaredBytes ?? 0);
+  let tempDir: string | undefined;
   try {
+    tempDir = createArtifactTempDir('upload');
+    const releaseReservation = reservation?.release;
+    const reserveBodyBytes = declaredBytes === undefined ? reservation?.addBytes : undefined;
     if (artifactType === 'file') {
       const artifactPath = path.join(tempDir, artifactFilename);
-      await receiveUploadBody(req, artifactPath, ingress);
+      await receiveUploadBody(req, artifactPath, ingress, reserveBodyBytes);
       // Hashing reads only the bounded file just received under the ingress owner's
       // signal; the check keeps an already-fired owner authoritative even when no
       // hash header was sent.
       throwIfIngressAborted(ingress?.signal);
       await verifyUploadSha256(artifactPath, expectedSha256, ingress?.signal);
-      return { artifactPath, tempDir };
+      return { artifactPath, tempDir, releaseReservation };
     }
 
     const archivePath = path.join(tempDir, 'artifact.tar');
-    await receiveUploadBody(req, archivePath, ingress);
+    await receiveUploadBody(req, archivePath, ingress, reserveBodyBytes);
     throwIfIngressAborted(ingress?.signal);
     await verifyUploadSha256(archivePath, expectedSha256, ingress?.signal);
     throwIfIngressAborted(ingress?.signal);
     // Extraction reads only the archive just received, which the body pipeline capped
     // at MAX_ARTIFACT_COMPRESSED_BYTES; the owner's signal destroys the extraction
     // stream mid-phase instead of admitting unbounded work behind the byte cap.
+    let expandedBytes = 0;
     const artifactPath = await extractTarInstallableArtifact({
       archivePath,
       tempDir,
       platform: 'ios',
       expectedRootName: artifactFilename,
       signal: ingress?.signal,
+      reserveExpandedBytes: (bytes) => {
+        reservation?.addBytes(bytes);
+        expandedBytes = bytes;
+      },
     });
     fs.rmSync(archivePath, { force: true });
-    return { artifactPath, tempDir };
+    reservation?.setBytes(expandedBytes);
+    return { artifactPath, tempDir, releaseReservation };
   } catch (error) {
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    if (tempDir) removeStagedUpload(tempDir, reservation?.release);
+    else reservation?.release();
     throw resolveIngressFailure(ingress?.signal, error);
   }
 }
@@ -100,9 +114,11 @@ async function receiveUploadBody(
   req: IncomingMessage,
   destPath: string,
   ingress?: UploadIngressLink,
+  reserveBodyBytes?: (bytes: number) => void,
 ): Promise<void> {
   const byteLimit = createByteLimitStream({
     maxBytes: MAX_ARTIFACT_COMPRESSED_BYTES,
+    acceptBytes: reserveBodyBytes,
     createLimitError: () =>
       new AppError(
         'INVALID_ARGS',

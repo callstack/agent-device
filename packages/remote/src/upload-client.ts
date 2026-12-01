@@ -6,6 +6,7 @@ import {
   buildDaemonHttpLeaseHeaders,
   buildDaemonHttpRunHeaders,
   buildDaemonHttpTenantHeaders,
+  UPLOAD_CAPACITY_REASONS,
 } from '@agent-device/contracts/daemon-http';
 import { prepareUploadArtifact, type PreparedUploadArtifact } from './upload-client-artifact.ts';
 import {
@@ -189,6 +190,11 @@ async function tryDirectUploadWithResume(options: {
     if (options.signal.aborted) throw error;
     // An expired phase is this client's own deadline, never a transport break to retry.
     if (isTransferPhaseTimeoutError(error)) throw error;
+    if (
+      error instanceof AppError &&
+      error.details?.reason === UPLOAD_CAPACITY_REASONS.exceeded.reason
+    )
+      throw error;
     if (!shouldRetryDirectUpload(error)) return undefined;
     return await retryDirectUpload(options, uploadOnce);
   }
@@ -238,6 +244,11 @@ async function retryDirectUpload(
     } catch (error) {
       options.signal.throwIfAborted();
       if (isTransferPhaseTimeoutError(error)) throw error;
+      if (
+        error instanceof AppError &&
+        error.details?.reason === UPLOAD_CAPACITY_REASONS.exceeded.reason
+      )
+        throw error;
       return undefined;
     }
   }
@@ -268,7 +279,9 @@ async function uploadLegacyArtifact(options: {
     'x-artifact-filename': artifact.fileName,
     'x-artifact-hash': artifact.sha256,
     'x-artifact-hash-algorithm': ARTIFACT_HASH_ALGORITHM,
-    'transfer-encoding': 'chunked',
+    ...(artifact.artifactType === 'file'
+      ? { 'transfer-encoding': 'chunked' }
+      : { 'content-length': String(artifact.sizeBytes) }),
   };
   Object.assign(headers, buildDaemonHttpAuthHeaders(token), uploadScopeHeaders(options));
 
@@ -288,7 +301,13 @@ async function uploadLegacyArtifact(options: {
   });
 
   try {
-    const parsed = JSON.parse(response.body) as UploadResponse;
+    const parsed = JSON.parse(response.body) as Partial<UploadResponse> & { reason?: unknown };
+    if (response.statusCode === 503 && parsed.reason === UPLOAD_CAPACITY_REASONS.exceeded.reason) {
+      throw new AppError('COMMAND_FAILED', 'Upload capacity exceeded', {
+        reason: UPLOAD_CAPACITY_REASONS.exceeded.reason,
+        retriable: true,
+      });
+    }
     if (!parsed.ok || !parsed.uploadId) {
       throw new AppError('COMMAND_FAILED', `Upload failed: ${response.body}`);
     }
@@ -354,6 +373,7 @@ async function requestUploadPreflight(options: {
     return undefined;
   });
 
+  throwIfUploadCapacityRefused(result);
   if (!result?.response.ok) {
     return undefined;
   }
@@ -384,7 +404,10 @@ async function requestUploadControl(
       redirect: 'error',
       signal: watchdog.signal,
     });
-    const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined;
+    const body: unknown =
+      response.ok || response.status === 503
+        ? await response.json().catch(() => undefined)
+        : undefined;
     watchdog.signal.throwIfAborted();
     return { response, body };
   } catch (error) {
@@ -392,6 +415,21 @@ async function requestUploadControl(
     throw error;
   } finally {
     watchdog.dispose();
+  }
+}
+
+function throwIfUploadCapacityRefused(
+  result: { response: Response; body: unknown } | undefined,
+): void {
+  if (
+    result?.response.status === 503 &&
+    (result.body as { reason?: unknown } | undefined)?.reason ===
+      UPLOAD_CAPACITY_REASONS.exceeded.reason
+  ) {
+    throw new AppError('COMMAND_FAILED', 'Upload capacity exceeded', {
+      reason: UPLOAD_CAPACITY_REASONS.exceeded.reason,
+      retriable: true,
+    });
   }
 }
 
@@ -504,6 +542,8 @@ async function finalizeDirectUpload(options: {
     if (options.signal?.aborted || isTransferPhaseTimeoutError(error)) throw error;
     throw new AppError('COMMAND_FAILED', 'Failed to finalize direct artifact upload', {}, error);
   });
+
+  throwIfUploadCapacityRefused(result);
 
   if (!result.response.ok) {
     throw new AppError('COMMAND_FAILED', 'Direct artifact upload finalize failed', {

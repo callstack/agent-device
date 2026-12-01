@@ -13,6 +13,11 @@ export const DAEMON_HTTP_TENANT_HEADER = 'x-agent-device-tenant';
 // as RPC calls name it in their body. The daemon reads it for lease admission and a gateway
 // can route the request to the daemon holding the lease. The header is caller-declared.
 export const DAEMON_HTTP_LEASE_HEADER = 'x-agent-device-lease-id';
+/** Why an upload is refused before its staging directory is created. */
+export const UPLOAD_CAPACITY_REASONS = {
+  // A new upload would exceed the active upload count or reserved byte budget.
+  exceeded: { reason: 'UPLOAD_CAPACITY_EXCEEDED' },
+} as const satisfies ReasonTable<'uploads'>;
 export const DAEMON_HTTP_RUN_HEADER = 'x-agent-device-run-id';
 export const DAEMON_HTTP_NETWORK_ACCESS_HEADER = 'x-agent-device-network-access';
 export const DAEMON_HTTP_PUBLIC_NETWORK_ACCESS = 'public-only';

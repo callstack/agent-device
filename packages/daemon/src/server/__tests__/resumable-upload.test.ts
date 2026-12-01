@@ -610,6 +610,7 @@ test('upload preflights reserve tenant capacity and preserve idempotent tickets'
     };
     const first = beginResumableUpload(options);
     beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
     assert.equal(beginResumableUpload(options).uploadId, first.uploadId);
     assert.throws(
       () => beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() }),
@@ -617,6 +618,52 @@ test('upload preflights reserve tenant capacity and preserve idempotent tickets'
         error instanceof AppError && error.details?.reason === 'UPLOAD_CAPACITY_EXCEEDED',
     );
   } finally {
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    vi.useRealTimers();
+  }
+});
+
+test('expired upload keeps staged capacity through a failed removal and retry', async () => {
+  vi.useFakeTimers();
+  const cleanupStarted = acceptedWrite();
+  const cleanupAllowed = acceptedWrite();
+  const cleanupFinished = acceptedWrite();
+  vi.spyOn(fs.promises, 'rm').mockImplementationOnce(async () => {
+    cleanupStarted.resolve();
+    await cleanupAllowed.promise;
+    cleanupFinished.resolve();
+    throw Object.assign(new Error('staging directory is busy'), { code: 'EBUSY' });
+  });
+  try {
+    const options = {
+      ...uploadOptions(Buffer.alloc(0)),
+      tenantId: 'expiry-capacity-tenant',
+      sizeBytes: 2 * 1024 * 1024 * 1024,
+    };
+    beginResumableUpload(options);
+    await vi.advanceTimersByTimeAsync(60 * 1000);
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+    await cleanupStarted.promise;
+    const beginNext = () =>
+      beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    const assertCapacityHeld = () =>
+      assert.throws(
+        beginNext,
+        (error: unknown) =>
+          error instanceof AppError && error.details?.reason === 'UPLOAD_CAPACITY_EXCEEDED',
+      );
+    assertCapacityHeld();
+    cleanupAllowed.resolve();
+    await cleanupFinished.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    assertCapacityHeld();
+    await vi.advanceTimersByTimeAsync(30_000);
+    beginNext();
+  } finally {
+    cleanupAllowed.resolve();
+    vi.restoreAllMocks();
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     vi.useRealTimers();
   }

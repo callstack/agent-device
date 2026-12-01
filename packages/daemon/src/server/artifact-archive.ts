@@ -9,6 +9,7 @@ export async function extractTarInstallableArtifact(params: {
   platform: 'ios' | 'android';
   expectedRootName?: string;
   signal?: AbortSignal;
+  reserveExpandedBytes?: (bytes: number) => void;
 }): Promise<string> {
   params.signal?.throwIfAborted();
   const outputRoot = path.join(params.tempDir, 'extracted');
@@ -23,6 +24,9 @@ export async function extractTarInstallableArtifact(params: {
     signal: params.signal,
     validateManifest: (manifest) => {
       rootName = resolveArchiveRootName(manifest, params.platform, params.expectedRootName);
+      params.reserveExpandedBytes?.(
+        manifest.reduce((bytes, entry) => bytes + (entry.kind === 'file' ? entry.size : 0), 0),
+      );
     },
   });
   params.signal?.throwIfAborted();

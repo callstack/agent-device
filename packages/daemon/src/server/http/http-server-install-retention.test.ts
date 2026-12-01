@@ -115,6 +115,52 @@ test('HTTP install rejection leaves an uploaded artifact available', async (t) =
   }
 });
 
+test('HTTP upload and install dispatch resolve the same declared tenant without an auth hook', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'HTTP upload and install')) return;
+  const host = createLiveTestHostEnvironment();
+  const env = { ...host.env };
+  delete env.AGENT_DEVICE_HTTP_AUTH_HOOK;
+  let uploadedId: string | undefined;
+  const server = await createDaemonHttpServer({
+    token: 'test-token',
+    ...host,
+    env,
+    handleRequest: async (req) => {
+      assert.equal(req.command, 'install');
+      assert.equal(req.meta?.tenantId, 'tenant-a');
+      assert.equal(req.meta?.uploadedArtifactId, uploadedId);
+      const artifactPath = prepareUploadedArtifact(uploadedId!, req.meta?.tenantId);
+      assert.equal(fs.readFileSync(artifactPath, 'utf8'), 'uploaded-apk');
+      return { ok: true, data: { installed: true } };
+    },
+  });
+  try {
+    const port = await listenOnLoopback(server);
+    const upload = await fetch(`http://127.0.0.1:${port}/upload`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer test-token',
+        'x-agent-device-tenant': 'tenant-a',
+        'x-artifact-type': 'file',
+        'x-artifact-filename': 'app.apk',
+      },
+      body: 'uploaded-apk',
+    });
+    assert.equal(upload.status, 200);
+    uploadedId = ((await upload.json()) as { uploadId: string }).uploadId;
+    const install = await callRpc(port, 'agent_device.command', {
+      command: 'install',
+      positionals: ['app.apk'],
+      meta: { tenantId: 'tenant-a', uploadedArtifactId: uploadedId },
+    });
+    assert.equal(install.status, 200);
+    assert.equal(((await install.json()) as { result?: { ok: boolean } }).result?.ok, true);
+  } finally {
+    if (uploadedId) cleanupUploadedArtifact(uploadedId);
+    await closeLoopbackServer(server);
+  }
+});
+
 test('HTTP leased resumable upload remains readable by install dispatch', async (t) => {
   if (await skipWhenLoopbackUnavailable(t, 'leased resumable upload')) return;
   const host = createLiveTestHostEnvironment();
