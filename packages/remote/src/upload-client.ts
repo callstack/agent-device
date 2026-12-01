@@ -318,7 +318,7 @@ async function uploadLegacyArtifact(options: {
   }
 }
 
-function uploadScopeHeaders(scope: Pick<UploadArtifactOptions, 'tenantId' | 'leaseId' | 'runId'>) {
+function uploadScopeHeaders(scope: { tenantId?: string; leaseId?: string; runId?: string }) {
   return {
     ...buildDaemonHttpTenantHeaders(scope.tenantId),
     ...buildDaemonHttpLeaseHeaders(scope.leaseId),
@@ -326,9 +326,12 @@ function uploadScopeHeaders(scope: Pick<UploadArtifactOptions, 'tenantId' | 'lea
   };
 }
 
-function uploadControlHeaders(
-  scope: Pick<UploadArtifactOptions, 'token' | 'tenantId' | 'leaseId' | 'runId'>,
-) {
+function uploadControlHeaders(scope: {
+  token: string;
+  tenantId?: string;
+  leaseId?: string;
+  runId?: string;
+}) {
   return {
     'content-type': 'application/json',
     ...buildDaemonHttpAuthHeaders(scope.token),
