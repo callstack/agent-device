@@ -227,7 +227,7 @@ export async function recordManagedAgentBrowserProcesses(
     command,
     purpose: managedBrowserRecordPurpose(status),
   }));
-  if (records.length > 0) replaceManagedBrowserRecords(store, status, records);
+  if (records.length > 0) replaceManagedBrowserRecords(store, status, records, after);
   return summary;
 }
 
@@ -248,13 +248,22 @@ function replaceManagedBrowserRecords(
   store: OwnedProcessRecordStore,
   status: AgentBrowserToolStatus,
   records: readonly OwnedProcessRecord[],
+  observations?: Awaited<ReturnType<typeof readProcessIdentities>>,
 ): void {
   const purpose = managedBrowserRecordPurpose(status);
+  const refreshedPids = new Set(records.map(({ pid }) => pid));
   const existing = store
     .read()
     .filter((entry) => entry.scope.kind === 'daemon' && entry.status === 'decoded')
     .flatMap((entry) => entry.records)
-    .filter((record) => record.purpose !== purpose);
+    .filter((record) => {
+      if (record.purpose !== purpose) return true;
+      if (!observations || refreshedPids.has(record.pid)) return false;
+      const current = observations.get(record.pid);
+      return (
+        current?.zombie !== true && !processStartTimesDiffer(current?.startTime, record.startTime)
+      );
+    });
   const next = [...existing, ...records];
   if (next.length > 0) store.replace({ kind: 'daemon' }, next);
   else store.clear({ kind: 'daemon' });

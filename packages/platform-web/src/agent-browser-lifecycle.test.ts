@@ -815,7 +815,7 @@ test('an unstable root or intermediate process cannot authorize its descendants'
   }
 });
 
-test('recording refuses a scanned command that differs from the bracketed identity', async () => {
+test('empty and partial scans preserve previously verified ownership', async () => {
   const stateDir = mkdtempForTestSync('agent-device-web-life-');
   try {
     installFakeManagedAgentBrowser(stateDir);
@@ -853,6 +853,13 @@ test('recording refuses a scanned command that differs from the bracketed identi
     expect((await recordManagedAgentBrowserProcesses(status, store, testHost)).pids).toEqual([]);
     expect(store.replace).not.toHaveBeenCalled();
     expect(store.clear).not.toHaveBeenCalled();
+
+    observeProcesses([{ pid: 102, command: `${binary} daemon`, executable: binary }]);
+    expect((await recordManagedAgentBrowserProcesses(status, store, testHost)).pids).toEqual([102]);
+    expect(store.replace).toHaveBeenCalledWith({ kind: 'daemon' }, [
+      expect.objectContaining({ pid: 101 }),
+      expect.objectContaining({ pid: 102 }),
+    ]);
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
