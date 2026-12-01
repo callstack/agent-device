@@ -1,13 +1,14 @@
+import { AppError } from '@agent-device/kernel/errors';
+import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
 import type { MaestroLeafSelector, MaestroRelationalSelectorFields } from './program-ir.ts';
+import { matchesMaestroRegex, requiresExactMaestroRegexMatch } from './selector-regex.ts';
+import { extractNodeText } from './shared.ts';
+import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
 export type MaestroFlatSelector = MaestroLeafSelector & {
   [Key in keyof MaestroRelationalSelectorFields]?: never;
 };
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
-import { matchesMaestroRegex } from './selector-regex.ts';
-import { extractNodeText, normalizeText } from './shared.ts';
-import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
 export type MaestroRuntimePlatform = 'ios' | 'android';
 
@@ -28,13 +29,13 @@ export function matchesMaestroTypedSelector(
   const textTerms = [
     selector.id === undefined
       ? undefined
-      : matchesMaestroSelectorValue(node.identifier, selector.id),
+      : tryMatchMaestroSelectorValue(node.identifier, selector.id),
     selector.text === undefined ? undefined : matchesMaestroVisibleText(node, selector.text),
-  ].filter((matched): matched is boolean => matched !== undefined);
+  ].filter((matched): matched is boolean | AppError => matched !== undefined);
   if (textTerms.length === 0 && selector.enabled === undefined && selector.selected === undefined) {
     return false;
   }
-  if (textTerms.some((matched) => !matched)) return false;
+  if (textTerms.includes(false)) return false;
 
   if (selector.enabled !== undefined && Boolean(node.enabled !== false) !== selector.enabled) {
     return false;
@@ -42,7 +43,32 @@ export function matchesMaestroTypedSelector(
   if (selector.selected !== undefined && Boolean(node.selected === true) !== selector.selected) {
     return false;
   }
+  const uncertain = textTerms.find((term): term is AppError => term instanceof AppError);
+  if (uncertain) throw uncertain;
   return true;
+}
+
+export function assertLongMaestroSelectorsHaveExactCandidates(
+  nodes: readonly SnapshotNode[],
+  selector: MaestroFlatSelector,
+): void {
+  const { id, text } = selector;
+  if (
+    id !== undefined &&
+    requiresExactMaestroRegexMatch(id) &&
+    !nodes.some((node) => matchesMaestroRegex(node.identifier ?? '', id, true))
+  ) {
+    matchesMaestroRegex('', id);
+  }
+  if (
+    text !== undefined &&
+    requiresExactMaestroRegexMatch(text) &&
+    !nodes.some((node) =>
+      visibleTextValues(node).some((value) => matchesMaestroRegex(value, text, true)),
+    )
+  ) {
+    matchesMaestroRegex('', text);
+  }
 }
 
 export function filterVisibleMaestroMatches(params: {
@@ -55,16 +81,35 @@ export function filterVisibleMaestroMatches(params: {
   );
 }
 
-function matchesMaestroSelectorValue(value: string | undefined, query: string): boolean {
-  const text = value ?? '';
-  const normalizedText = normalizeText(text);
-  const normalizedQuery = normalizeText(query);
-  if (normalizedText === normalizedQuery) return true;
-  return matchesMaestroRegex(text, query);
+function tryMatchMaestroSelectorValue(
+  value: string | undefined,
+  query: string,
+): boolean | AppError {
+  try {
+    return matchesMaestroRegex(value ?? '', query, true);
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === 'maestro_selector_regex_indeterminate'
+    ) {
+      return error;
+    }
+    throw error;
+  }
 }
 
-function matchesMaestroVisibleText(node: SnapshotNode, query: string): boolean {
-  return [node.label, extractNodeText(node), node.identifier]
-    .filter((value): value is string => Boolean(value))
-    .some((value) => matchesMaestroSelectorValue(value, query));
+function visibleTextValues(node: SnapshotNode): string[] {
+  return [node.label, extractNodeText(node), node.identifier].filter((value): value is string =>
+    Boolean(value),
+  );
+}
+
+function matchesMaestroVisibleText(node: SnapshotNode, query: string): boolean | AppError {
+  let uncertain: AppError | undefined;
+  for (const value of visibleTextValues(node)) {
+    const result = tryMatchMaestroSelectorValue(value, query);
+    if (result === true) return true;
+    if (result instanceof AppError) uncertain ??= result;
+  }
+  return uncertain ?? false;
 }

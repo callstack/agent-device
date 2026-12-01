@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { AppError } from '@agent-device/kernel/errors';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
@@ -28,6 +29,7 @@ import {
 import type { MaestroReplayPlan } from './replay-plan-types.ts';
 import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
 import { rankMaestroCandidates } from './runtime-target-ranking.ts';
+import { MAESTRO_SELECTOR_REGEX_REASONS } from './selector-regex.ts';
 
 const flowProgram = Symbol('maestroFlowProgram');
 const failureCommand = Symbol('maestroFailureCommand');
@@ -190,10 +192,20 @@ export function collectMaestroFailureSuggestions(
   const query = suggestionQuery(failure[failureCommand]);
   const platform = failure[failurePlan].platform;
   if (!query || (platform !== 'android' && platform !== 'ios')) return [];
-  return rankMaestroCandidates(snapshot, query.selector, platform).ranked.map((node) => ({
-    node,
-    basis: suggestionBasis(query.selector, node),
-  }));
+  try {
+    return rankMaestroCandidates(snapshot, query.selector, platform).ranked.map((node) => ({
+      node,
+      basis: suggestionBasis(query.selector, node),
+    }));
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      (error.details?.reason === MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason ||
+        error.details?.reason === MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason)
+    )
+      return [];
+    throw error;
+  }
 }
 
 function createObserver(

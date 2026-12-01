@@ -737,6 +737,9 @@ importers:
       '@agent-device/selectors':
         specifier: workspace:*
         version: link:../selectors
+      '@eslint-community/regexpp':
+        specifier: 4.12.2
+        version: 4.12.2
     devDependencies:
       undici:
         specifier: 7.30.1

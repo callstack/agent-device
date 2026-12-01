@@ -881,6 +881,13 @@ These reasons can come from more than one command.
 | `event_creation_failed` | macOS could not create the keyboard or mouse event to post. |
 | `missing_button` | No button on the alert fits the requested accept or dismiss. |
 
+### Maestro selector regex
+
+| Reason | Meaning |
+| --- | --- |
+| `maestro_selector_regex_unsafe` | The selector pattern uses constructs that the bounded matcher cannot safely execute. |
+| `maestro_selector_regex_indeterminate` | A multiline value might match across partial lines, so absence cannot be confirmed safely. |
+
 ### Metro reload
 
 | Reason | Meaning |

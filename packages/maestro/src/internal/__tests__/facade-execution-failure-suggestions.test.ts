@@ -68,6 +68,15 @@ describe('Maestro failure suggestion queries', () => {
     expect(suggestions.map(({ node, basis }) => [node.ref, basis])).toEqual([['e1', 'id']]);
   });
 
+  test('an unsafe failed selector yields no suggestions', async () => {
+    const suggestions = await suggestionsFor(
+      ['appId: com.example.app', '---', '- tapOn:', '    id: (a+)+$', ''].join('\n'),
+      'android',
+      [{ ...saveButton, identifier: 'a'.repeat(4096) }],
+    );
+    expect(suggestions).toEqual([]);
+  });
+
   test('a coordinate tapOn has no selector to suggest from', async () => {
     const suggestions = await suggestionsFor(
       ['appId: com.example.app', '---', '- tapOn:', '    point: 50%,50%', ''].join('\n'),

@@ -13,7 +13,8 @@
     "@agent-device/host-kit": "workspace:*",
     "@agent-device/kernel": "workspace:*",
     "@agent-device/provision-kit": "workspace:*",
-    "@agent-device/selectors": "workspace:*"
+    "@agent-device/selectors": "workspace:*",
+    "@eslint-community/regexpp": "4.12.2"
   },
   "exports": {
     ".": {

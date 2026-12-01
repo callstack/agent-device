@@ -58,18 +58,18 @@ test('intersects every field in a compound Maestro selector', () => {
   );
 });
 
-test('treats selector values as full Maestro regex without punctuation inference', () => {
+test('treats admitted selector values as full Maestro regex without punctuation inference', () => {
   const node = makeSnapshot([
     {
       index: 1,
       type: 'TextView',
-      label: 'Item 22 [ready',
+      label: 'Item 22 ready',
     },
   ]).nodes[0]!;
 
-  expect(matchesMaestroTypedSelector(node, { text: 'item \\d{2} \\[ready' })).toBe(true);
+  expect(matchesMaestroTypedSelector(node, { text: 'item \\d\\d ready' })).toBe(true);
   expect(matchesMaestroTypedSelector(node, { text: 'Item 2' })).toBe(false);
-  expect(matchesMaestroTypedSelector(node, { text: 'Item 22 [ready' })).toBe(true);
+  expect(matchesMaestroTypedSelector(node, { text: 'Item 22 ready' })).toBe(true);
 });
 
 test('the node-only matcher rejects full selectors at the type boundary', () => {
@@ -81,4 +81,13 @@ test('the node-only matcher rejects full selectors at the type boundary', () => 
     matchesMaestroTypedSelector(node, recursiveSelector);
   });
   expect(node.label).toBe('Save');
+});
+
+test('typed selectors validate even when node text equals the unsafe pattern', () => {
+  const node = makeSnapshot([{ index: 1, label: 'a*a*' }]).nodes[0]!;
+  expect(() => matchesMaestroTypedSelector(node, { text: 'a*a*' })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
 });

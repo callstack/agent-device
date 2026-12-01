@@ -118,6 +118,7 @@ function resolveTargetFromSnapshot(params: {
     params.platform,
     {
       interactiveBounds: params.mode === 'tap',
+      confirmedUnindexedExistence: params.mode === 'observe',
       presentation: presentation
         ? {
             snapshot: interactiveSnapshot,
