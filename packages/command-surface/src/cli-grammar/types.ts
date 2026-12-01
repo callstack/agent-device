@@ -89,10 +89,7 @@ export type SelectionOptions = {
 export type CliInput = Record<string, unknown>;
 export type CliReader = (positionals: string[], flags: CliFlags) => CliInput;
 /** Builds the daemon request for one command. Most writers are pure projections of their input. */
-export type DaemonWriter = (
-  input: CommandInput,
-  host?: HostEnvironment,
-) => DaemonCommandRequest;
+export type DaemonWriter = (input: CommandInput, host?: HostEnvironment) => DaemonCommandRequest;
 
 /**
  * A writer that has caller-side work to do before the request exists: reading the replay script
