@@ -461,7 +461,7 @@ test('device login does not print a user code that carries control characters', 
             }),
     },
   });
-  assert.equal(stderr, 'Opening https://cloud.example/authorize...\n');
+  assert.equal(stderr, 'Opening https://cloud.example/authorize\n');
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
@@ -601,7 +601,7 @@ test('device login opens browser, stores CLI session, and returns agent token', 
 
   assert.equal(login.accessToken, 'adc_agent_login');
   assert.deepEqual(opened, ['https://cloud.example/device?user_code=ABCD-EFGH']);
-  assert.match(stderr, /Opening https:\/\/cloud\.example\/authorize/);
+  assert.match(stderr, /Opening https:\/\/cloud\.example\/device\?user_code=ABCD-EFGH\n/);
   assert.match(stderr, /Confirm that the browser shows this code: ABCD-EFGH\n/);
   assert.deepEqual(requests, [
     'https://cloud.example/api/control-plane/device-auth/start',
