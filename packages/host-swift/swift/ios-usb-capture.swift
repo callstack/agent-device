@@ -411,7 +411,8 @@ DispatchQueue.main.asyncAfter(deadline: .now() + options.firstFrameTimeout) {
   }
 }
 // AVFoundation posts its notifications, the disconnect among them, from the main run loop, which
-// dispatchMain never runs. The main run loop also drains the main queue.
+// dispatchMain never runs. The main run loop also drains the main queue. CFRunLoopRun returns when
+// the run loop has no sources; the loop keeps the helper from falling through to exit 0.
 withExtendedLifetime((stopSources, interruptions)) {
   while true { CFRunLoopRun() }
 }
