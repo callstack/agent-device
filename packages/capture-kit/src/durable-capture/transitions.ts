@@ -296,7 +296,7 @@ export function transitionCleanupOutcome<K extends string>(
 ): void {
   lease.transition(isConfirmedCleanup(outcome) ? 'completed' : 'open', {
     metadata: {
-      ...(lease.envelope.metadata ?? {}),
+      ...withoutPendingCleanupMetadata(lease.envelope.metadata),
       phase: isConfirmedCleanup(outcome) ? 'completed' : 'cleanup-pending',
       cleanupStatus: outcome.status,
       ...(outcome.status === 'cleanup-pending'
@@ -341,7 +341,7 @@ export function transitionFinishOutcome<K extends string, C>(
   if (outcome.status === 'completed') {
     lease.transition('completed', {
       metadata: {
-        ...(lease.envelope.metadata ?? {}),
+        ...withoutPendingCleanupMetadata(lease.envelope.metadata),
         ...definition.completionMetadata(outcome.result),
         phase: 'completed',
       },
@@ -349,6 +349,14 @@ export function transitionFinishOutcome<K extends string, C>(
     return;
   }
   transitionCleanupOutcome(lease, outcome);
+}
+
+export function withoutPendingCleanupMetadata(metadata: JsonObject | undefined): JsonObject {
+  const current = { ...metadata };
+  if (current.cleanupStatus === 'cleanup-pending') delete current.cleanupStatus;
+  delete current.cleanupPendingReason;
+  delete current.cleanupPendingMessage;
+  return current;
 }
 
 /**

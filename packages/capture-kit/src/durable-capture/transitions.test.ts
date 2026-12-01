@@ -54,7 +54,11 @@ test('finish failure remains primary when cleanup and cleanup-pending persistenc
 test('an uncertain finish preserves its error after confirmed compensating cleanup', async () => {
   const context = makeDurableCaptureContext();
   const start = makeDurableCaptureStartResult(context, {
-    finish: { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' },
+    finish: {
+      status: 'cleanup-pending',
+      reason: 'cleanup-unconfirmed',
+      message: 'finish could not confirm cleanup',
+    },
   });
   await adoptStartedDurableCapture(
     testCaptureDefinition,
@@ -76,38 +80,42 @@ test('an uncertain finish preserves its error after confirmed compensating clean
   ).rejects.toMatchObject({ details: { reason: 'cleanup-unconfirmed' } });
   expect(start.forceCleanup).toHaveBeenCalledOnce();
   expect(context.sessions.get(context.sessionName)?.capture).toBeUndefined();
-  expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
+  const record = testCaptureStore.read(context.resourcePath);
+  expect(record).toMatchObject({
     status: 'decoded',
-    envelope: { lifecycle: 'completed', metadata: { phase: 'completed' } },
+    envelope: { lifecycle: 'completed', metadata: { phase: 'completed', cleanupStatus: 'cleaned' } },
   });
+  expect(record).not.toHaveProperty('envelope.metadata.cleanupPendingReason');
+  expect(record).not.toHaveProperty('envelope.metadata.cleanupPendingMessage');
 });
 
-test('an uncertain finish retains live evidence when compensating cleanup is unconfirmed', async () => {
+test('a disposal retry replaces transport failure metadata with its completed export', async () => {
   const context = makeDurableCaptureContext();
   const finishError = new Error('finalizer failed after native stop');
+  const completion = { outputPath: '/tmp/capture', completedAt: 2 };
   const start = makeDurableCaptureStartResult(context, {
-    finishError,
-    cleanup: { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' },
+    finish: { status: 'completed', result: completion },
+    cleanup: {
+      status: 'cleanup-pending',
+      reason: 'transport-failed',
+      message: 'device disconnected',
+    },
   });
+  start.finish.mockRejectedValueOnce(finishError);
   await adoptStartedDurableCapture(
     testCaptureDefinition,
     { ...context, ...start, throwIfCanceled: () => {} },
     context.resourcePath,
   );
-  const active = context.sessions.get(context.sessionName);
-  if (!active) throw new Error('Expected adopted test capture session');
+  const finish = () =>
+    finishLiveDurableCapture(
+      testCaptureDefinition,
+      { binding: context.binding, intent: 'disposal' },
+      context.resourcePath,
+    );
 
   await withDiagnosticsScope({ command: 'record' }, async () => {
-    await expect(
-      finishLiveDurableCapture(
-        testCaptureDefinition,
-        {
-          binding: context.binding,
-          intent: 'capture',
-        },
-        context.resourcePath,
-      ),
-    ).rejects.toBe(finishError);
+    await expect(finish()).rejects.toBe(finishError);
     expect(countDiagnosticEventsByPhase(['test_capture_finish_cleanup_failed'])).toBe(1);
   });
   expect(start.forceCleanup).toHaveBeenCalledOnce();
@@ -116,9 +124,21 @@ test('an uncertain finish retains live evidence when compensating cleanup is unc
     status: 'decoded',
     envelope: {
       lifecycle: 'open',
-      metadata: { phase: 'cleanup-pending', cleanupPendingReason: 'cleanup-unconfirmed' },
+      metadata: {
+        phase: 'cleanup-pending',
+        cleanupStatus: 'cleanup-pending',
+        cleanupPendingReason: 'transport-failed',
+        cleanupPendingMessage: 'device disconnected',
+      },
     },
   });
+
+  await expect(finish()).resolves.toEqual(completion);
+  expect(start.forceCleanup).toHaveBeenCalledOnce();
+  expect(context.binding.read()).toBeUndefined();
+  const record = testCaptureStore.read(context.resourcePath);
+  expect(record).toMatchObject({ status: 'decoded', envelope: { lifecycle: 'completed' } });
+  expect(record).toHaveProperty('envelope.metadata', { phase: 'completed', completion });
 });
 
 test('a preserved finish leaves the record open without disposing what its retry reads back', async () => {

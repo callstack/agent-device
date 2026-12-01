@@ -21,6 +21,7 @@ import {
   cleanupDurableCaptureDescriptor,
   markCompletingDurableCapture,
   transitionCleanupOutcome,
+  withoutPendingCleanupMetadata,
 } from './transitions.ts';
 
 const DEFAULT_ACQUISITION_DEADLINE_MS = 5_000;
@@ -237,7 +238,11 @@ async function transitionTerminal<K extends string, H extends LiveResourceHandle
     onCompleted: () => undefined,
     run: async (lease) => {
       lease.transition('completed', {
-        metadata: { ...(lease.envelope.metadata ?? {}), phase: 'completed', ...metadata },
+        metadata: {
+          ...withoutPendingCleanupMetadata(lease.envelope.metadata),
+          phase: 'completed',
+          ...metadata,
+        },
       });
     },
   });
