@@ -2,9 +2,10 @@
 
 ## Status
 
-Design proposal. Remote tenant web commands stay refused with
-`remote_web_public_network_unenforced` until this contract has an implementation and end-to-end
-evidence.
+Design proposal. [#5243](https://github.com/callstack/agent-device/pull/5243) introduces
+`remote_web_public_network_unenforced` for remote tenant web commands.
+The refusal is absent from the `main` revision that this proposal targets.
+Land #5243 before landing the confinement implementation. Keep its refusal until the final phase.
 
 ## Security invariant
 
@@ -156,8 +157,14 @@ an existing session is adopted, compare that fact with the request and refuse a 
 of key prefix. Keep confined browser sockets in a separate namespace from local browser sockets.
 The process record also identifies the confined browser's proxy listener.
 Startup recovery must close a browser when it cannot prove that the matching proxy listener is live
-and owned by this daemon process. The remote socket namespace must remain separate after a daemon
-restart. A local session must not be able to reuse its backend key to enter that namespace.
+and owned by this daemon process. Recent socket activity must not suppress confined-browser
+recovery. The remote socket namespace must remain separate after a daemon restart. A local session
+must not be able to reuse its backend key to enter that namespace.
+
+Startup recovery alone leaves an interval between daemon exit and browser cleanup. The browser
+can still connect to a loopback address in that interval. Before enabling remote web, prove that
+the browser can only use its authenticated proxy endpoint, or that host enforcement blocks
+connections from the browser as soon as the proxy is lost.
 
 `close` remains available when proxy startup, proxy recovery, or confinement admission fails.
 
@@ -178,12 +185,12 @@ fail-closed when the evidence lane is absent or fails.
 
 ## Phased implementation
 
-Each phase can merge while `assertRemoteWebDeviceAdmitted` still refuses remote web. Remove that
-refusal only in the final phase.
+After #5243 lands, each phase can merge while `assertRemoteWebDeviceAdmitted` refuses remote web.
+Keep that refusal and the independent launch guard until the final phase.
 
-1. Add `publicNetworkOnly?: true` to `PlatformProviderRequestContext`. Populate it only from
-   `DaemonRequest.internal.publicNetworkOnly`. Forward it to default web provider construction.
-   Add routing tests that prove nested batch and replay requests cannot clear the fact.
+1. Use the `publicNetworkOnly` provider context from #5265, carried by #5243. Preserve the trusted
+   marker through default web provider construction. Prove that nested batch and replay requests
+   cannot clear the marker.
 2. Add a private `@agent-device/platform-web` public-destination classifier. Cover every IPv4 and
    IPv6 range, IPv4-mapped IPv6, DNS64/NAT64 synthesis, mixed DNS answers, and current host-interface
    addresses. Pin `2001::/23` exceptions to IANA registry entries in tests. Do not export it as a
@@ -204,15 +211,16 @@ refusal only in the final phase.
 5. Add real Chromium integration evidence for every row in the coverage table. Observe attempted
    egress outside the proxy process. Include public positive controls, a local listener replacement
    attempt after proxy death, and fail-closed behavior on macOS, Linux, and Windows.
-6. Replace `remote_web_public_network_unenforced` admission with a check for a live, matching
-   confinement lease. Keep `close` independent of that check. Update help and security docs in the
-   same change.
+6. Replace the routing refusal in `assertRemoteWebDeviceAdmitted` with confinement lease admission.
+   At launch, keep `remote_web_browser_unconfined` unless the backend can prove it has the matching
+   proxy. Keep `close` available when either check fails. Update help and security docs in the same
+   change.
 
-The dependency change is optional. The current backend flags can launch a confined browser. A
-smaller and safer integration would add an upstream `--public-network-proxy <url>` mode that rejects
-profiles, providers, restore/state, extensions, startup URLs in raw arguments, proxy bypasses, QUIC,
-and unsafe WebRTC settings as one atomic launch policy. Without that API, agent-device must pin and
-re-audit those launch-option conflicts at each backend upgrade.
+The launch phases require the managed `agent-browser` 0.42.0 pin from #5273. An optional upstream
+`--public-network-proxy <url>` mode could reject profiles, providers, restore/state, extensions,
+startup URLs in raw arguments, proxy bypasses, QUIC, and unsafe WebRTC settings as one atomic
+launch policy. Until that mode exists, re-audit those launch-option conflicts at each backend
+upgrade.
 
 ## Rejected partial fixes
 
