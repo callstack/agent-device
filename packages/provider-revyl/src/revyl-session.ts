@@ -206,6 +206,15 @@ export async function attachRevylSession(
   const { platform, sessionId } = input;
   try {
     const health = await client.getWorkerHealth(sessionId, input.signal);
+    if (health.device_connected !== true) {
+      return {
+        status: 'failed',
+        error: new AppError('COMMAND_FAILED', 'The attached Revyl device is not connected.', {
+          reason: REVYL_SESSION_REASONS.notReady.reason,
+          hint: 'Retry the command once the device is connected.',
+        }),
+      };
+    }
     return {
       status: 'ready',
       session: {

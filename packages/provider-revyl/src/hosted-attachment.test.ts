@@ -26,7 +26,11 @@ function refusal(error: unknown): { code?: string; reason?: unknown; hint?: unkn
   return { code: typed.code, reason: typed.details?.reason, hint: typed.details?.hint };
 }
 
+/** Every runtime a test bound, shut down after it even when an assertion failed. */
+const runtimes: RevylRuntime[] = [];
+
 afterEach(async () => {
+  await Promise.all(runtimes.splice(0).map(async (runtime) => await runtime.shutdown()));
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -110,6 +114,7 @@ async function attachedRuntime(
   env: Record<string, string | undefined> = {},
 ) {
   const { runtime } = await hosted.bind(pluginHost(env), attachmentInput(origin, change));
+  runtimes.push(runtime as RevylRuntime);
   return { runtime: runtime as RevylRuntime };
 }
 
@@ -174,7 +179,6 @@ test('a bound lease sends only device actions to the route, with the session tok
   await runtime.getInteractor(device)?.tap(100, 200);
   const client = runtime.getDeploymentSession(device)?.client;
   await runtime.leaseLifecycle?.release?.(revylLease('android'));
-  await runtime.shutdown();
 
   assert.equal(device.name, `Revyl android ${SESSION}`);
   assert.deepEqual(route.paths(), [`GET ${ROUTE}/health`, `POST ${ROUTE}/tap`]);
@@ -210,7 +214,6 @@ test('the idle-clock refresh outlives the lease and stops when the token expires
     vi.advanceTimersByTime(180_000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(route.paths().filter((entry) => entry.endsWith('/appearance')).length, 1);
-    await runtime.shutdown();
   } finally {
     vi.useRealTimers();
   }
@@ -283,7 +286,6 @@ test.each([
         );
       },
     );
-    await runtime.shutdown();
   },
 );
 
@@ -296,7 +298,6 @@ test('a second lease cannot take a session another lease holds', async () => {
     async () => await runtime.leaseLifecycle?.allocate?.(revylLease('android', 'lease-2')),
     (error: unknown) => refusal(error).code === 'DEVICE_IN_USE',
   );
-  await runtime.shutdown();
   assert.deepEqual(route.paths(), [`GET ${ROUTE}/health`]);
 });
 
@@ -318,9 +319,18 @@ test('two leases that start at once cannot both take the session', async () => {
     runtime.leaseLifecycle?.allocate?.(revylLease('android', 'lease-1')),
     runtime.leaseLifecycle?.allocate?.(revylLease('android', 'lease-2')),
   ]);
-  await runtime.shutdown();
 
   assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
   const refused = outcomes.find((outcome) => outcome.status === 'rejected');
   assert.equal(refusal(refused?.reason).code, 'DEVICE_IN_USE');
+});
+
+test('a session whose device is not connected is not bound', async () => {
+  const route = await fakeRoute({ [`GET ${ROUTE}/health`]: { body: { device_connected: false } } });
+  const { runtime } = await attachedRuntime(route.origin);
+
+  await assert.rejects(
+    async () => await runtime.leaseLifecycle?.allocate?.(revylLease('android')),
+    (error: unknown) => refusal(error).reason === 'provider-not-ready',
+  );
 });
