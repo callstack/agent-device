@@ -132,10 +132,6 @@ export async function route() {
           openApp: async () => {},
           readScreenSize: async () => ({ width: 1080, height: 1920 }),
           readPixelDensity: async () => undefined,
-          openDensityScope: async () => ({
-            run: async (task) => await task(),
-            measured: () => undefined,
-          }),
           isPermissionPackage: async () => false,
         },
         providerCredentials: { stateDir: input.baseDir, fingerprint: () => undefined },

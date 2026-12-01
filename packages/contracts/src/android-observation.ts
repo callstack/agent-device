@@ -55,13 +55,6 @@ export type AndroidObservationHost = Readonly<{
   openApp(device: DeviceInfo, appBundleId: string): Promise<void>;
 }>;
 
-/** The display densities one request's own helper captures measured. */
-export type AndroidDensityScope = Readonly<{
-  run<T>(task: () => Promise<T>): Promise<T>;
-  /** What the latest helper capture of `device` inside `run` measured; `undefined` if none did. */
-  measured(device: DeviceInfo): number | undefined;
-}>;
-
 /** Root-composed Android observations and narrowly scoped recovery actions. */
 export type AndroidObservationAdapter = Readonly<{
   readAppState(device: DeviceInfo): Promise<AppStateRuntimeResult>;
@@ -86,10 +79,5 @@ export type AndroidObservationAdapter = Readonly<{
     device: DeviceInfo,
     options: Readonly<{ timeoutMs: number; signal?: AbortSignal }>,
   ): Promise<number | undefined>;
-  /**
-   * One request's view of the densities its own helper captures measure: a capture inside `run`
-   * records for that scope only, so no other request, overlapping or later, ever reads it.
-   */
-  openDensityScope(): Promise<AndroidDensityScope>;
   isPermissionPackage(packageName: string): Promise<boolean>;
 }>;

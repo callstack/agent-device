@@ -76,10 +76,6 @@ export function makeAnrDialogObservation(dialogPackage: string): {
     },
     readScreenSize: async () => ({ width: 1080, height: 1920 }),
     readPixelDensity: async () => undefined,
-    openDensityScope: async () => ({
-      run: async (task) => await task(),
-      measured: () => undefined,
-    }),
     isPermissionPackage: async () => false,
   };
   return { observation, events };

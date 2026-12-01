@@ -22,23 +22,22 @@ test('a client config default asks every request for dp and a call can override 
   expect(setup.calls[2]?.input).toMatchObject({ kind: 'fling', distance: 12.5 });
 });
 
-test('fractional pixel amounts reach the daemon in any unit, which rounds them to whole pixels', async () => {
+test('a native batch refuses a fractional pixel amount before sending; a dp batch sends it', async () => {
   const setup = createClientTransport(async () => ({ ok: true, data: { results: [] } }));
   const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
+  const steps = [
+    { command: 'press', input: { x: 1, y: 2 } },
+    { command: 'scroll', input: { direction: 'down', pixels: 12.5 } },
+  ];
 
-  await client.interactions.fling({ direction: 'up', x: 100, y: 600, distance: 12.5 });
-  await client.batch.run({
-    steps: [
-      { command: 'scroll', input: { direction: 'down', pixels: 12.5 } },
-      { command: 'press', input: { x: 1, y: 2, jitterPx: 1.5 } },
-    ],
+  await expect(client.batch.run({ steps })).rejects.toMatchObject({
+    code: 'INVALID_ARGS',
+    message: 'Batch step 2 scroll input is invalid: Expected pixels to be an integer.',
   });
+  await client.batch.run({ steps, coordinateUnit: 'dp' });
 
-  expect(setup.calls[0]?.input).toMatchObject({ kind: 'fling', distance: 12.5 });
-  expect(setup.calls[1]?.flags?.batchSteps).toMatchObject([
-    { flags: { pixels: 12.5 } },
-    { flags: { jitterPx: 1.5 } },
-  ]);
+  expect(setup.calls).toHaveLength(1);
+  expect(setup.calls[0]?.flags?.batchSteps).toMatchObject([{}, { flags: { pixels: 12.5 } }]);
 });
 
 test('an open names its unit, and a call passes the density of an earlier label', async () => {

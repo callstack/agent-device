@@ -11,6 +11,7 @@ import { createAndroidObservationAdapter } from '@agent-device/platform-android'
 import type { GestureCommandInput } from '@agent-device/contracts/gesture-plan-types';
 import { buildGesturePlan, singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
+import { recordDisplayDensity } from '@agent-device/host-kit/display-density-scope';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
 import {
@@ -51,11 +52,14 @@ const sent = {
 };
 let screenshotExtra: Record<string, number> = {};
 let failure: AppError | undefined;
+/** The density the press's own capture measures; `undefined` when it captures nothing. */
+let capturedDensity: number | undefined;
 
 beforeEach(() => {
   for (const list of Object.values(sent)) list.length = 0;
   screenshotExtra = {};
   failure = undefined;
+  capturedDensity = undefined;
 });
 
 /** One field at a fixed pixel rect, which every snapshot and selector reads. */
@@ -81,7 +85,11 @@ const OWNER: Partial<PlatformRuntimeOperations> = {
   performDirectionalFlingPlan: async () => ({}),
   captureScreenshot: async () => ({}),
   gestureViewport: async () => SCREEN,
-  tapPoint: record(sent.taps, {}),
+  tapPoint: async (input: TapPointInput) => {
+    // A press that settles captures, and that capture measures the display.
+    if (capturedDensity !== undefined) recordDisplayDensity(ANDROID_EMULATOR.id, capturedDensity);
+    return await record(sent.taps, {})(input);
+  },
   fillPoint: record(sent.fills, {}),
   scrollDirection: record(sent.scrolls, {
     report: { pixels: 1000, x1: 540, y1: 1500, x2: 540, y2: 500, keyboardMinY: 1500 },
@@ -434,16 +442,18 @@ test('an unknown coordinate unit is refused before dispatch', async () => {
   expect(sent.taps).toEqual([]);
 });
 
+test('a native fractional scroll goes to the planner as sent, as before', async () => {
+  const { handler } = makeHandler();
+
+  const response = await handler(
+    request('scroll', { positionals: ['down'], flags: { noRecord: true, pixels: 0.25 } }, 'native'),
+  );
+
+  expect(response).toMatchObject({ ok: true });
+  expect(sent.scrolls.map(({ options }) => options.pixels)).toEqual([0.25]);
+});
+
 test.each([
-  {
-    name: 'scroll pixels',
-    req: request(
-      'scroll',
-      { positionals: ['down'], flags: { noRecord: true, pixels: 12.5 } },
-      'native',
-    ),
-    sent: () => sent.scrolls.map(({ options }) => options.pixels),
-  },
   {
     name: 'fling distance',
     req: request(
@@ -451,68 +461,55 @@ test.each([
       { input: { kind: 'fling', direction: 'up', origin: { x: 100, y: 600 }, distance: 12.5 } },
       'native',
     ),
-    sent: () =>
-      sent.gestures.map((gesture) => ('distance' in gesture ? gesture.distance : undefined)),
+    message: 'Expected distance to be an integer.',
   },
-])('a native fractional $name rounds to a whole pixel, as before', async ({ req, sent }) => {
+  {
+    name: 'press jitterPx above its ceiling',
+    req: request(
+      'press',
+      { positionals: ['100', '200'], flags: { noRecord: true, jitterPx: 100.4 } },
+      'native',
+    ),
+    message: 'jitter-px must be an integer between 0 and 100',
+  },
+])('a native fractional $name is refused, as before', async ({ req, message }) => {
   const { handler } = makeHandler();
 
   const response = await handler(req);
 
-  expect(response).toMatchObject({ ok: true });
-  expect(sent()).toEqual([13]);
+  expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS', message } });
+  expect([...sent.taps, ...sent.gestures]).toEqual([]);
 });
 
 test.each([
-  { name: 'a dp scroll on Android', device: ANDROID_EMULATOR, pixels: [31] },
-  { name: 'a dp scroll on iOS, where dp is the native unit', device: IOS_SIMULATOR, pixels: [13] },
-])('$name takes a fractional amount and sends whole native units', async ({ device, pixels }) => {
+  { name: 'a dp scroll on Android', device: ANDROID_EMULATOR, amount: 12.5, pixels: [31] },
+  {
+    name: 'a positive dp scroll below half a pixel',
+    device: ANDROID_EMULATOR,
+    amount: 0.1,
+    pixels: [1],
+  },
+  {
+    name: 'a dp scroll on iOS, where dp is the native unit',
+    device: IOS_SIMULATOR,
+    amount: 12.5,
+    pixels: [12.5],
+  },
+])('$name sends $pixels', async ({ device, amount, pixels }) => {
   const { handler } = makeHandler(device);
 
   const response = await handler(
-    request('scroll', { positionals: ['down'], flags: { noRecord: true, pixels: 12.5 } }),
+    request('scroll', { positionals: ['down'], flags: { noRecord: true, pixels: amount } }),
   );
 
   expect(response).toMatchObject({ ok: true });
   expect(sent.scrolls.map(({ options }) => options.pixels)).toEqual(pixels);
 });
 
-test.each([
-  { name: 'a native press', req: request('press', { positionals: ['100', '200'] }, 'native') },
-  {
-    name: 'a request with no unit',
-    req: request('snapshot', { meta: { coordinateUnit: undefined } }),
-  },
-  { name: 'a dp press', req: request('press', { positionals: ['100', '200'] }) },
-])('$name dispatches inside a density scope of its own', async ({ req }) => {
-  const scopes: string[] = [];
-  const { handler } = makeHandler(ANDROID_EMULATOR, {
-    androidObservation: {
-      ...clearAndroidObservationFixture,
-      readPixelDensity: async () => 2.5,
-      openDensityScope: async () => ({
-        run: async (task) => {
-          scopes.push('entered');
-          return await task();
-        },
-        measured: () => undefined,
-      }),
-    },
-  });
-
-  const response = await handler(req);
-
-  expect(response).toMatchObject({ ok: true });
-  expect(scopes).toEqual(['entered']);
-});
-
 test('a result converts with the density its own capture measured, not the one the request read', async () => {
+  capturedDensity = 2.5;
   const { handler } = makeHandler(ANDROID_EMULATOR, {
-    androidObservation: {
-      ...clearAndroidObservationFixture,
-      readPixelDensity: async () => 2,
-      openDensityScope: async () => ({ run: async (task) => await task(), measured: () => 2.5 }),
-    },
+    androidObservation: { ...clearAndroidObservationFixture, readPixelDensity: async () => 2 },
   });
 
   const response = await handler(request('press', { positionals: ['100', '200'] }));
@@ -522,6 +519,19 @@ test('a result converts with the density its own capture measured, not the one t
     ok: true,
     data: { x: 80, y: 160, coordinates: { unit: 'dp', pixelDensity: 2.5 } },
   });
+});
+
+test('a density one request measured never reaches the next request', async () => {
+  const { handler } = makeHandler(ANDROID_EMULATOR, {
+    androidObservation: { ...clearAndroidObservationFixture, readPixelDensity: async () => 2 },
+  });
+  capturedDensity = 3;
+  await handler(request('press', { positionals: ['10', '20'] }, 'native'));
+  capturedDensity = undefined;
+
+  const response = await handler(request('press', { positionals: ['100', '200'] }));
+
+  expect(response).toMatchObject({ ok: true, data: { coordinates: { pixelDensity: 2 } } });
 });
 
 test('an Android screenshot size stays fractional, a scaled one gets none, and a reported one stays', async () => {

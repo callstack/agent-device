@@ -1,11 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import {
-  createAndroidDensityScope,
-  parseAndroidWmDensity,
-  recordAndroidDisplayDensity,
-} from './display-density.ts';
-import { createAndroidObservationAdapter } from './observation.ts';
+import { createAndroidObservationAdapter, parseAndroidWmDensity } from './observation.ts';
 
 const device: DeviceInfo = {
   platform: 'android',
@@ -46,39 +41,4 @@ test.each([
     timeoutMs: 5_000,
     signal: undefined,
   });
-});
-
-test('a scope sees only the densities its own captures measured, even when scopes overlap', async () => {
-  const first = createAndroidDensityScope();
-  const second = createAndroidDensityScope();
-  let releaseFirst = () => {};
-  const firstWaits = new Promise<void>((resolve) => {
-    releaseFirst = resolve;
-  });
-  recordAndroidDisplayDensity(device, 4);
-
-  const running = first.run(async () => {
-    recordAndroidDisplayDensity(device, 2);
-    await firstWaits;
-  });
-  await second.run(async () => recordAndroidDisplayDensity(device, 3));
-  releaseFirst();
-  await running;
-
-  expect(first.measured(device)).toBe(2);
-  expect(second.measured(device)).toBe(3);
-  expect(createAndroidDensityScope().measured(device)).toBeUndefined();
-});
-
-test('a scope opened inside another keeps its captures from the outer scope', async () => {
-  const outer = createAndroidDensityScope();
-  const inner = createAndroidDensityScope();
-
-  await outer.run(async () => {
-    recordAndroidDisplayDensity(device, 2);
-    await inner.run(async () => recordAndroidDisplayDensity(device, 3));
-  });
-
-  expect(outer.measured(device)).toBe(2);
-  expect(inner.measured(device)).toBe(3);
 });

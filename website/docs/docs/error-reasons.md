@@ -593,7 +593,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `coordinate_unit_density_unknown` | No display density is known for this request before dispatch, so the dp points it carries cannot be converted. Pass `coordinateDensity` from an earlier `coordinates` label, or send native pixels. |
+| `coordinate_unit_density_unknown` | No density is known before dispatch: no `wm density` read answered and no `coordinateDensity` came with the request, so the dp points it carries cannot be converted. |
 
 ### Daemon lifecycle
 

@@ -35,10 +35,6 @@ test('provider-owned Android sessions bypass local observation and recovery', as
     openApp: vi.fn(async () => undefined),
     readScreenSize: vi.fn(async () => ({ width: 100, height: 100 })),
     readPixelDensity: vi.fn(async () => undefined),
-    openDensityScope: async () => ({
-      run: async (task) => await task(),
-      measured: () => undefined,
-    }),
     isPermissionPackage: vi.fn(async () => false),
   } satisfies AndroidObservationAdapter;
 

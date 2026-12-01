@@ -117,6 +117,11 @@ async function runGestureInteraction(
   consumedCapture: GestureCapture,
 ): Promise<GestureInteractionResult> {
   const input = readGesturePayload(params.req.input);
+  // A fling distance is whole pixels. The reader accepts a fraction only because a dp distance is
+  // rounded at the coordinate boundary before it gets here.
+  if (input.kind === 'fling' && input.distance !== undefined && !Number.isInteger(input.distance)) {
+    throw new AppError('INVALID_ARGS', 'Expected distance to be an integer.');
+  }
   const gesture = prepareGestureCommandInput(input, session, readiness);
   if (gesture.intent === 'pan' && params.req.internal?.gestureExecutionProfile) {
     gesture.executionProfile = params.req.internal.gestureExecutionProfile;

@@ -6,6 +6,7 @@ import { refuseRetiredCommonInput } from './common-input-fields.ts';
 import { readMetadataCommandFlags } from './command-flags.ts';
 import { listCommandFamilyDaemonWriters } from './family/registry.ts';
 import { AppError } from '@agent-device/kernel/errors';
+import { readOptionalInteger } from '@agent-device/contracts/command';
 
 export type { AgentDeviceClient, AgentDeviceCommandClient } from './client-port.ts';
 export type { CommandMetadata, JsonSchema } from './command-contract.ts';
@@ -54,6 +55,7 @@ async function prepareBatchDaemonCommandRequest(
   input: CommandInput,
   stepNumber: number,
   host: HostEnvironment,
+  coordinateUnit: CommandInput['coordinateUnit'],
 ): Promise<DaemonCommandRequest> {
   const writer = (daemonWriters as Readonly<Record<string, AnyDaemonWriter>>)[command];
   if (!writer) {
@@ -64,12 +66,11 @@ async function prepareBatchDaemonCommandRequest(
     throw new Error(`Missing command metadata for batch command: ${command}`);
   }
   try {
-    return await prepareRequestWithMetadataFlags(
-      writer,
-      metadata,
-      metadata.readInput(input) as CommandInput,
-      host,
-    );
+    const stepInput = metadata.readInput(input) as CommandInput;
+    // Only a dp batch lets a pixel amount carry a fraction; a native one refuses it here, before
+    // any step reaches the daemon, as it always did.
+    if (coordinateUnit !== 'dp') assertWholePixelAmounts(stepInput as Record<string, unknown>);
+    return await prepareRequestWithMetadataFlags(writer, metadata, stepInput, host);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new AppError(
@@ -79,6 +80,10 @@ async function prepareBatchDaemonCommandRequest(
       error,
     );
   }
+}
+
+function assertWholePixelAmounts(input: Record<string, unknown>): void {
+  for (const key of ['jitterPx', 'pixels', 'distance']) readOptionalInteger(input, key, { min: 0 });
 }
 
 /** Projects client options; `AgentDeviceClient` owns each command's option contract. */

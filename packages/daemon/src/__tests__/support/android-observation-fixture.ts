@@ -52,7 +52,6 @@ export const androidObservationFixture: AndroidObservationAdapter = Object.freez
   },
   readScreenSize: async (device) => await getAndroidScreenSize(device),
   readPixelDensity: async () => undefined,
-  openDensityScope: async () => ({ run: async (task) => await task(), measured: () => undefined }),
   isPermissionPackage: async (packageName) => isAndroidPermissionPackage(packageName),
 });
 
@@ -67,6 +66,5 @@ export const clearAndroidObservationFixture = Object.freeze({
   openApp: async () => undefined,
   readScreenSize: async () => ({ width: 1080, height: 1920 }),
   readPixelDensity: async () => undefined,
-  openDensityScope: async () => ({ run: async (task) => await task(), measured: () => undefined }),
   isPermissionPackage: async (packageName) => isAndroidPermissionPackage(packageName),
 } satisfies AndroidObservationAdapter);

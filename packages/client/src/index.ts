@@ -195,7 +195,14 @@ export function createAgentDeviceClient(
     command: DaemonCommandName,
     options: InternalRequestOptions = {},
   ): Promise<T> => {
-    const request = await prepareDaemonCommandRequest(command, options, host);
+    // The configured unit decides, before the send, whether a batch step's pixel amounts may
+    // carry a fraction.
+    const coordinateUnit = mergeClientOptions(config, options).coordinateUnit;
+    const request = await prepareDaemonCommandRequest(
+      command,
+      coordinateUnit === undefined ? options : { ...options, coordinateUnit },
+      host,
+    );
     return (await execute(
       request.command,
       request.positionals,

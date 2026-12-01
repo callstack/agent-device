@@ -92,7 +92,6 @@ import {
   createAndroidSnapshotCapture,
   type AndroidSnapshotCapture,
 } from './snapshot-capture.ts';
-import { recordAndroidDisplayDensity } from './display-density.ts';
 
 const HELPER_INSTALL_TIMEOUT_MS = 30_000;
 /**
@@ -622,8 +621,10 @@ async function captureAndroidHelperContentAttempt(params: {
     };
   }
 
-  // Every parsed reply measured the display, even one whose tree is about to be rejected.
-  recordAndroidDisplayDensity(params.device, helperCapture.metadata.pixelDensity);
+  // Every parsed reply measured the display, even one whose tree is about to be rejected. Loaded
+  // here, on the capture path, to keep the module out of this package's eager import closure.
+  const { recordDisplayDensity } = await import('@agent-device/host-kit/display-density-scope');
+  recordDisplayDensity(params.device.id, helperCapture.metadata.pixelDensity);
   const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
     foregroundAppPackage: options.appBundleId,
   });

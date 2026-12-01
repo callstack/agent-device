@@ -48,6 +48,10 @@
       "types": "./src/diagnostics.ts",
       "default": "./src/diagnostics.ts"
     },
+    "./display-density-scope": {
+      "types": "./src/display-density-scope.ts",
+      "default": "./src/display-density-scope.ts"
+    },
     "./doctor-lines": {
       "types": "./src/doctor-lines.ts",
       "default": "./src/doctor-lines.ts"

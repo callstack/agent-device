@@ -37,9 +37,6 @@ export function createAndroidObservationAdapter(
     openApp: async (...args) => await (await load()).openApp(...args),
     readScreenSize: async (...args) => await (await load()).readScreenSize(...args),
     readPixelDensity: async (...args) => await (await load()).readPixelDensity(...args),
-    // The scope lives in a module with no dependencies, so opening one loads no observation code.
-    openDensityScope: async () =>
-      (await import('./display-density.ts')).createAndroidDensityScope(),
     isPermissionPackage: async (...args) => await (await load()).isPermissionPackage(...args),
   });
 }
