@@ -7,7 +7,12 @@ export type VegaDevice = Pick<DeviceInfo, 'id'>;
 
 export const VEGA_DEVICE_COMMAND_TIMEOUT_MS = 30_000;
 
-type ToolkitReply = { result?: unknown; error?: { message?: unknown } };
+// why: a refusal sends `error` and no `result` key, and a stale element id answers `"result": null`, so a missing
+// reply is told from an answered one by whether the `result` key was sent
+type ToolkitReply = Readonly<{
+  result?: unknown;
+  error?: { message?: unknown } | null;
+}>;
 
 export async function callVegaToolkit(
   device: VegaDevice,
@@ -25,11 +30,22 @@ export async function callVegaToolkit(
     deviceId: device.id,
   });
   const reply = parseToolkitReply(result.stdout, method, device.id);
-  if (reply.error !== undefined) {
+  if (reply.error !== undefined && reply.error !== null) {
     throw new AppError('COMMAND_FAILED', `The Vega Automation Toolkit refused ${method}`, {
       deviceId: device.id,
-      reason: typeof reply.error.message === 'string' ? reply.error.message : undefined,
+      reason:
+        typeof reply.error === 'object' &&
+        typeof (reply.error as { message?: unknown }).message === 'string'
+          ? (reply.error as { message: string }).message
+          : undefined,
     });
+  }
+  if (!Object.hasOwn(reply, 'result')) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `The Vega Automation Toolkit answered ${method} with neither a result nor an error`,
+      { deviceId: device.id, method },
+    );
   }
   return reply.result;
 }
@@ -46,11 +62,12 @@ function parseToolkitReply(stdout: string, method: string, deviceId: string): To
   }
   try {
     return JSON.parse(stdout.slice(start)) as ToolkitReply;
-  } catch (error) {
+  } catch {
+    // why: JSON.parse quotes the slice it choked on, and that slice is page-source or typed text from the
+    // device; the caller needs to know the reply was unreadable, not what was in it
     throw new AppError('COMMAND_FAILED', 'The Vega Automation Toolkit answered invalid JSON', {
       deviceId,
       method,
-      cause: error instanceof Error ? error.message : String(error),
     });
   }
 }

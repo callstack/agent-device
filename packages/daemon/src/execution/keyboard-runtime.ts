@@ -203,7 +203,6 @@ async function executeKeyboardDismiss(
     return {
       platform,
       action: 'dismiss',
-      wasVisible: result.wasVisible,
       dismissed: result.dismissed,
       ...successText(result.dismissed ? 'Keyboard dismissed' : 'No keyboard was open'),
     };

@@ -35,7 +35,14 @@ const FORM = `<root><app appName="com.example.app"><window x="0" y="0" width="19
 
 const CLOSED = `${FORM}</root>`;
 const KEYBOARD_OPEN = `${FORM}<app appName="com.example.keyboard"><window x="500" y="200" width="900" height="600">
+<child x="1000" y="700" width="400" height="80" id="99" focusable="true" test_id="key_Done"/>
+<child x="900" y="800" width="180" height="90" id="98" clickable="true" focusable="true" test_id="key_Clear"/></window></app></root>`;
+const KEYBOARD_WITHOUT_CLEAR = `${FORM}<app appName="com.example.keyboard"><window x="500" y="200" width="900" height="600">
 <child x="1000" y="700" width="400" height="80" id="99" focusable="true" test_id="key_Done"/></window></app></root>`;
+
+/** The middle of `key_Clear` as it is placed in KEYBOARD_OPEN. */
+const CLEAR_KEY_TOUCH = 'inputd-cli touch 990 845';
+const DELETE_BURST = /^for i in \$\(seq 1 \d+\); do inputd-cli button_press KEY_DELETE; done$/;
 
 const answer = (result: unknown) => ({
   stdout: JSON.stringify({ id: 1, jsonrpc: '2.0', result }),
@@ -121,14 +128,41 @@ test.each([
   assert.deepEqual(actions(), expected);
 });
 
-test('fill focuses the innermost field under the point, then types once its keyboard is up', async () => {
+test('fill clears the field it focuses, since send_text appends to what is there', async () => {
   const { adapter, actions } = scriptedDevice([CLOSED, KEYBOARD_OPEN]);
 
   await onDevice(adapter, () => fillVegaPoint(VVD, { x: 400.4, y: 450.6 }, 'hi', 0));
 
   const [focus, ...rest] = actions();
   assert.match(focus!, /"method":"setFocus","params":\{"id":7\}/);
-  assert.deepEqual(rest, ["inputd-cli send_text 'hi'"]);
+  assert.deepEqual(rest, [CLEAR_KEY_TOUCH, "inputd-cli send_text 'hi'"]);
+});
+
+test('fill with no text is the clear primitive: it clears and types nothing', async () => {
+  const { adapter, actions } = scriptedDevice([CLOSED, KEYBOARD_OPEN]);
+
+  await onDevice(adapter, () => fillVegaPoint(VVD, { x: 400, y: 450 }, '', 0));
+
+  const [focus, ...rest] = actions();
+  assert.match(focus!, /"method":"setFocus","params":\{"id":7\}/);
+  assert.deepEqual(rest, [CLEAR_KEY_TOUCH]);
+});
+
+test('fill falls back to one delete burst for a keyboard with no Clear key', async () => {
+  const { adapter, actions } = scriptedDevice([CLOSED, KEYBOARD_WITHOUT_CLEAR]);
+
+  await onDevice(adapter, () => fillVegaPoint(VVD, { x: 400, y: 450 }, 'hi', 0));
+
+  assert.equal(
+    actions().filter((action) => DELETE_BURST.test(action)).length,
+    1,
+    `the whole burst is one device command: ${JSON.stringify(actions())}`,
+  );
+  assert.ok(
+    !actions().some((action) => action.startsWith('inputd-cli touch')),
+    'no Clear key was touched',
+  );
+  assert.equal(actions().at(-1), "inputd-cli send_text 'hi'");
 });
 
 test('fill waits for a field at the point, so a read still showing the previous screen focuses no button there', async () => {
@@ -154,7 +188,7 @@ test('fill with a resolved field waits until that field is at the point, matchin
   );
 
   assert.match(actions()[0]!, /"method":"setFocus","params":\{"id":7\}/);
-  assert.deepEqual(actions().slice(1), ["inputd-cli send_text 'hi'"]);
+  assert.deepEqual(actions().slice(1), [CLEAR_KEY_TOUCH, "inputd-cli send_text 'hi'"]);
 });
 
 test('fill refuses, typing nothing, when a different field stays at the point', async () => {
@@ -167,7 +201,8 @@ test('fill refuses, typing nothing, when a different field stays at the point', 
     (error: unknown) =>
       error instanceof AppError &&
       error.details?.reason === 'vega_fill_target_moved' &&
-      error.details?.foundIdentifier === 'other-field',
+      error.details?.foundIdentifier === 'other-field' &&
+      error.details?.dispatched === 'no',
   );
 
   assert.deepEqual(actions(), []);
@@ -182,6 +217,7 @@ test('fill opens the keyboard with Select when focus does not open it', async ()
 
   assert.deepEqual(actions().slice(1), [
     'inputd-cli button_press KEY_ENTER --holdDuration 350',
+    CLEAR_KEY_TOUCH,
     "inputd-cli send_text 'hi'",
   ]);
 });
@@ -196,17 +232,22 @@ test('fill first closes a keyboard left open, so the text reaches the field unde
 
   assert.equal(actions()[0], 'inputd-cli button_press KEY_BACK --holdDuration 40');
   assert.match(actions()[1]!, /"method":"setFocus"/);
+  assert.deepEqual(actions().slice(2), [CLEAR_KEY_TOUCH, "inputd-cli send_text 'hi'"]);
 });
 
-test('closing the keyboard presses Back only while it is open', async () => {
+test('closing the keyboard presses Back only while it is open, and says whether it did', async () => {
   const closed = scriptedDevice([CLOSED]);
-  await onDevice(closed.adapter, () => closeVegaKeyboard(VVD));
+  await onDevice(closed.adapter, async () =>
+    assert.equal(await closeVegaKeyboard(VVD), false, 'nothing was open to close'),
+  );
   assert.deepEqual(closed.actions(), []);
 
   const open = scriptedDevice([], (actionsSoFar) =>
     actionsSoFar.some((action) => action.includes('KEY_BACK')) ? CLOSED : KEYBOARD_OPEN,
   );
-  await onDevice(open.adapter, () => closeVegaKeyboard(VVD));
+  await onDevice(open.adapter, async () =>
+    assert.equal(await closeVegaKeyboard(VVD), true, 'an open keyboard was closed'),
+  );
   assert.deepEqual(open.actions(), ['inputd-cli button_press KEY_BACK --holdDuration 40']);
 });
 

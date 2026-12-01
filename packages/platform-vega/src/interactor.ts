@@ -58,7 +58,7 @@ export function createVegaInteractor(device: DeviceInfo, runnerContext: RunnerCo
       fillVegaPoint(device, { x, y }, text, delayMs ?? 0, options?.target, signal),
     keyboardDismiss: async () => {
       const dismissed = await closeVegaKeyboard(device, signal);
-      return { kind: 'vega-back', wasVisible: dismissed, dismissed };
+      return { kind: 'vega-back', dismissed };
     },
     snapshot: async (options) =>
       // why: the toolkit tree reaches the daemon unscoped, which is what the `linux-atspi` channel expects

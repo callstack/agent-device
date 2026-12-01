@@ -145,7 +145,7 @@ const VEGA_INTERACTOR_OPERATIONS: readonly InteractorOperationDefinition<Platfor
 
 const screenshotUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'screenshot is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  'screenshot is not supported on Vega OS: it exposes an element tree, not an image.',
 );
 
 const snapshotCustomActionsUnavailable = unavailableFact(
@@ -155,20 +155,20 @@ const snapshotCustomActionsUnavailable = unavailableFact(
 
 const focusUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'focus is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  'focus is not supported on Vega OS: focus moves with the remote keys, not on request.',
 );
 const touchUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'Only a single tap is supported on Vega OS; use tv-remote to navigate.',
+  'Only tap and fill are supported on Vega OS; use tv-remote to navigate.',
 );
 
 const gestureUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'Gestures are not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  'Gestures are not supported on Vega OS: a point is tapped, never dragged.',
 );
 const scrollUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'scroll is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  'scroll is not supported on Vega OS: a page moves with the remote keys, not with a scroll.',
 );
 /**
  * The two tiers the retired admission refused BY NAME on a non-Android, non-Apple platform, in its
@@ -182,9 +182,7 @@ const targetAuthoredDragUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   TARGET_AUTHORED_DRAG_UNSUPPORTED_HINT,
 );
-// `orientation` and every keyboard action never carried a Vega capability bucket at all; `back`,
-// `home`, and `tv-remote` did (the retired `vegaPlugin` closure), gated by the same VVD cell
-// their lifecycle open/close already require.
+// `orientation` never carried a Vega capability bucket at all.
 const orientationUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'orientation is not supported on Vega OS.',
@@ -238,10 +236,9 @@ function vegaFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> 
     screenshot: screenshotUnavailable,
     snapshot: tvOnly('snapshot'),
     viewport: unsupportedPlatformLeaf,
-    // Vega exposes remote navigation only; it never carried a `focus` capability bucket.
+    // `focus` never carried a vega capability bucket.
     focus: focusUnavailable,
-    // Vega exposes remote navigation only; `gesture`, `scroll` and `swipe` never carried a vega
-    // capability bucket, so no gesture-family cell was ever admitted here.
+    // `gesture`, `scroll` and `swipe` never carried a vega capability bucket.
     gesture: gestureUnavailable,
     scroll: scrollUnavailable,
     typeText: tvOnly('type'),

@@ -1,4 +1,4 @@
-import { runCmd, type ExecResult } from '@agent-device/host-kit/command';
+import { requireExecSuccess, runCmd, type ExecResult } from '@agent-device/host-kit/command';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { createRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { VegaCliAdapter } from './tool-provider.ts';
@@ -26,6 +26,7 @@ const VEGA_VDA_FALLBACK_REASONS = {
   deviceNotListed: { reason: 'vega-vda-device-not-listed' },
   // No single listed `vda` device reports the hostname the Vega CLI reports for this device.
   noMatchingHostname: { reason: 'vega-vda-no-matching-hostname' },
+  hostnameUnreadable: { reason: 'vega-vda-hostname-unreadable' },
   // A lookup threw; `error` carries its message.
   lookupFailed: { reason: 'vega-vda-lookup-failed' },
 } as const satisfies ReasonTable<'Vega vda route'>;
@@ -58,13 +59,14 @@ export function createVdaTargetResolver(
     if (serials.includes(deviceId)) return { vda, serial: deviceId };
     if (serials.length === 0) return { reason: VEGA_VDA_FALLBACK_REASONS.deviceNotListed.reason };
     const lookupOptions = { allowFailure: true, timeoutMs: LOOKUP_TIMEOUT_MS } as const;
-    const hostname = hostnameIn(
-      await run(
-        ['device', 'run-cmd', '--device', deviceId, '--command', 'uname -n'],
-        lookupOptions,
-      ),
+    const deviceHostname = await run(
+      ['device', 'run-cmd', '--device', deviceId, '--command', 'uname -n'],
+      lookupOptions,
     );
-    if (!hostname) return { reason: VEGA_VDA_FALLBACK_REASONS.noMatchingHostname.reason };
+    const hostname = hostnameIn(deviceHostname);
+    if (!hostname) {
+      return { reason: VEGA_VDA_FALLBACK_REASONS.hostnameUnreadable.reason };
+    }
     const hostnames = await Promise.all(
       serials.map(async (serial) =>
         hostnameIn(
@@ -123,12 +125,10 @@ async function untilAborted<T>(answer: Promise<T>, signal: AbortSignal | undefin
   });
 }
 
+// A lookup that timed out or could not spawn throws: "no vda" and "could not ask" are different facts.
 async function resolveVdaExecutable(run: VegaCliAdapter['run']): Promise<string | undefined> {
-  const result = await run(['which', 'vda'], {
-    allowFailure: true,
-    timeoutMs: LOOKUP_TIMEOUT_MS,
-  }).catch(() => undefined);
-  if (result?.exitCode !== 0) return undefined;
+  const result = await run(['which', 'vda'], { allowFailure: true, timeoutMs: LOOKUP_TIMEOUT_MS });
+  if (result.exitCode !== 0) return undefined;
   return lastLine(result.stdout);
 }
 
@@ -138,7 +138,7 @@ async function listVdaSerials(vda: string, env: NodeJS.ProcessEnv | undefined): 
     timeoutMs: LOOKUP_TIMEOUT_MS,
     ...(env ? { env } : {}),
   });
-  if (result.exitCode !== 0) return [];
+  requireExecSuccess(result, 'Failed to list devices over vda');
   return result.stdout
     .split(/\r?\n/)
     .map((line) => /^(\S+)\s+device$/.exec(line.trim())?.[1])

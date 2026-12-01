@@ -17,15 +17,16 @@ type LegacyLifecycleCell = Readonly<{
   portReverse: boolean;
 }>;
 
+/** Each operation's facts key paired with the name the TV-only refusal uses for it. */
 const SERVED_ON_VEGA_TV = [
-  'captureSnapshot',
-  'typeText',
-  'fillPoint',
-  'tapPoint',
-  'keyboardDismiss',
-  'back',
-  'home',
-  'tvRemote',
+  { operation: 'captureSnapshot', label: 'snapshot' },
+  { operation: 'typeText', label: 'type' },
+  { operation: 'fillPoint', label: 'fill' },
+  { operation: 'tapPoint', label: 'tap' },
+  { operation: 'keyboardDismiss', label: 'keyboard dismiss' },
+  { operation: 'back', label: 'back' },
+  { operation: 'home', label: 'home' },
+  { operation: 'tvRemote', label: 'tv-remote' },
 ] as const;
 
 test.each([
@@ -146,10 +147,19 @@ test.each([
     expect(binding.facts.operations.listApps).toMatchObject({ available: false });
     const isVegaTv =
       device.target === 'tv' && (device.kind === 'emulator' || device.kind === 'device');
-    for (const operation of SERVED_ON_VEGA_TV) {
+    for (const { operation, label } of SERVED_ON_VEGA_TV) {
       expect(binding.facts.operations[operation].available, operation).toBe(isVegaTv);
       expect(typeof binding.operations[operation], operation).toBe(
         isVegaTv ? 'function' : 'undefined',
+      );
+      expect(binding.facts.operations[operation], operation).toMatchObject(
+        isVegaTv
+          ? { available: true }
+          : {
+              available: false,
+              reason: 'unsupported-device-kind',
+              hint: `${label} currently supports only Vega TV devices.`,
+            },
       );
     }
     expect(binding.facts.operations.captureSnapshotWithCustomActions).toMatchObject({
@@ -159,7 +169,7 @@ test.each([
     expect(binding.facts.operations.focusPoint).toMatchObject({
       available: false,
       reason: 'unsupported-platform-leaf',
-      hint: expect.stringContaining('remote navigation only'),
+      hint: 'focus is not supported on Vega OS: focus moves with the remote keys, not on request.',
     });
     expect(binding.facts.operations.longPressPoint.available).toBe(false);
     expect(binding.operations.longPressPoint).toBeUndefined();
@@ -169,7 +179,7 @@ test.each([
     expect(binding.facts.operations.setViewport).toMatchObject({ available: false });
     expect(binding.facts.operations.captureScreenshot).toMatchObject({
       available: false,
-      hint: 'screenshot is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+      hint: 'screenshot is not supported on Vega OS: it exposes an element tree, not an image.',
     });
     expect(binding.operations.captureScreenshot).toBeUndefined();
     expect(binding.operations.setViewport).toBeUndefined();
@@ -301,7 +311,7 @@ test('declares every Vega gesture and scroll cell unavailable', async () => {
   ] as const) {
     expect(facts.operations[operation]).toMatchObject({
       available: false,
-      hint: expect.stringContaining('remote navigation only'),
+      hint: 'Gestures are not supported on Vega OS: a point is tapped, never dragged.',
     });
   }
   // Two tiers keep the retired closures' own wording instead of this owner's: two-contact
@@ -317,6 +327,6 @@ test('declares every Vega gesture and scroll cell unavailable', async () => {
   });
   expect(facts.operations.scrollDirection).toMatchObject({
     available: false,
-    hint: expect.stringContaining('remote navigation only'),
+    hint: 'scroll is not supported on Vega OS: a page moves with the remote keys, not with a scroll.',
   });
 });
