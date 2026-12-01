@@ -498,11 +498,11 @@ export const DURABLE_RESOURCE_REASONS = {
 
 /** Refusals that identify the live trace or native perf capture without trusting an output path. */
 export const CAPTURE_IDENTITY_REASONS = {
-  // A capture already runs for this session; the response names its live capture ID when present.
+  // A capture already runs for this session; the response names its live capture ID when one was minted.
   alreadyActive: { reason: 'capture-already-active' },
-  // The requested capture ID differs from the live capture ID, so the stop is refused.
+  // The daemon refuses a stop with the wrong capture ID. The client also refuses a pathless stop after a start reports a foreign live ID.
   mismatch: { reason: 'capture-identity-mismatch' },
-  // A local capture record cannot be trusted, so no remote capture command is sent.
+  // The local capture destination record is unreadable or malformed, so no remote capture command is sent.
   recordInvalid: { reason: 'capture-record-invalid' },
 } as const satisfies ReasonTable<'capture identity'>;
 
