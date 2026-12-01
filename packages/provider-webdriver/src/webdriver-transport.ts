@@ -1,7 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AppError, type DispatchDisclosure, type ReasonTable } from '@agent-device/kernel/errors';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
-import { basicAuthHeader, trimLeadingSlash, withTrailingSlash } from './webdriver-utils.ts';
+import {
+  basicAuthHeader,
+  readProviderTextBody,
+  trimLeadingSlash,
+  withTrailingSlash,
+} from './webdriver-utils.ts';
 
 /** Why a WebDriver request failed at the transport. */
 const WEBDRIVER_TRANSPORT_REASONS = {
@@ -261,8 +266,20 @@ export class WebDriverTransport {
       throw classifyWebDriverFetchFailure(error, failure, 'request');
     }
     try {
-      return { ok: response.ok, status: response.status, text: await response.text() };
+      return {
+        ok: response.ok,
+        status: response.status,
+        text: await readProviderTextBody(response),
+      };
     } catch (error) {
+      if (error instanceof AppError) {
+        throw new AppError(
+          error.code,
+          error.message,
+          { ...error.details, ...dispatchDisclosure('unknown') },
+          error,
+        );
+      }
       throw classifyWebDriverFetchFailure(error, failure, 'response');
     }
   }

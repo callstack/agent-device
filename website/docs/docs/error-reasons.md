@@ -904,6 +904,12 @@ These reasons can come from more than one command.
 | `exit-timeout` | SIGKILL was sent and nothing proved the process exited within the budget it was given. |
 | `identity-unverified` | Nothing confirmed the pid names the recorded process, so signalling it was refused. |
 
+### Provider response
+
+| Reason | Meaning |
+| --- | --- |
+| `provider_response_too_large` | A provider answered with more bytes than the response budget allows. |
+
 ### Proxy RPC ingress
 
 | Reason | Meaning |

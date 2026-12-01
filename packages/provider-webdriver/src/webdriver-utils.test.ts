@@ -63,6 +63,11 @@ test('the hub upload helper posts with credentials and returns the vendor refere
   assert.equal(await postHubAppUpload(form, hub), 'hub://APP1');
 });
 
+test('the hub upload helper parses a response with a UTF-8 byte-order mark', async () => {
+  globalThis.fetch = async () => new Response('\ufeff{"ref":"hub://APP1"}');
+  assert.equal(await postHubAppUpload(new FormData(), hub), 'hub://APP1');
+});
+
 test('the hub upload helper fails typed with the status on an error page or a missing reference', async () => {
   for (const response of [
     new Response('<html>502 Bad Gateway</html>', { status: 502 }),

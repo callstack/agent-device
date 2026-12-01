@@ -1,4 +1,5 @@
 import { limrunRunnerError } from './limrun-ios-runner-errors.ts';
+import { readLimrunControlJson } from './limrun-http-response.ts';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import {
   runnerListenerEnv,
@@ -305,7 +306,7 @@ export async function uploadLimrunRunnerProducts(
           },
         );
       }
-      return (await response.json()) as { ok?: boolean; needFull?: string[] };
+      return await readLimrunControlJson<{ ok?: boolean; needFull?: string[] }>(response);
     } finally {
       stream.destroy();
       await compression;

@@ -9,6 +9,7 @@ import type {
 } from '@agent-device/contracts/device';
 import {
   PROVIDER_DEVICE_ORIENTATIONS,
+  PROVIDER_RESPONSE_REASONS,
   type ProviderDeviceOrientation,
 } from '@agent-device/contracts/remote';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
@@ -73,6 +74,32 @@ export function withTrailingSlash(url: URL): URL {
 }
 
 type HubCredentials = { username: string; accessKey: string };
+
+const MAX_PROVIDER_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+/** Bound provider answers even when a peer omits or lies about Content-Length. */
+export async function readProviderTextBody(response: Response): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return new TextDecoder().decode(Buffer.concat(chunks, bytes));
+      bytes += value.byteLength;
+      if (bytes > MAX_PROVIDER_RESPONSE_BYTES) {
+        throw new AppError('COMMAND_FAILED', 'Provider response exceeds the size limit.', {
+          reason: PROVIDER_RESPONSE_REASONS.tooLarge.reason,
+          limitBytes: MAX_PROVIDER_RESPONSE_BYTES,
+        });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
 
 /**
  * A multipart form carrying the local app file under the hub's field name. Upload APIs take one
@@ -142,6 +169,7 @@ export async function postHubAppUpload(
     json = await readProviderJsonBody(response);
   } catch (error) {
     if (signal?.aborted) throw error;
+    if (error instanceof AppError) throw error;
     const timedOut = timeoutSignal.aborted;
     throw new AppError(
       'COMMAND_FAILED',
@@ -325,6 +353,7 @@ export async function fetchProviderSessionDetails(
     });
     json = await readProviderJsonBody(response);
   } catch (error) {
+    if (error instanceof AppError) throw error;
     throw new AppError(
       'COMMAND_FAILED',
       `${options.service} session details lookup failed.`,
@@ -347,7 +376,7 @@ export async function fetchProviderSessionDetails(
 
 /** A provider response body parsed as JSON, or `undefined` when it is empty or not JSON (a gateway error page). */
 async function readProviderJsonBody(response: Response): Promise<unknown> {
-  const text = await response.text();
+  const text = await readProviderTextBody(response);
   if (text.length === 0) return undefined;
   try {
     return JSON.parse(text) as unknown;
