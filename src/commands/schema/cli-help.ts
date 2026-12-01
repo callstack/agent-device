@@ -880,11 +880,7 @@ function renderFlagSection(title: string, definitions: FlagDefinition[]): string
   );
 }
 
-// Cap the alignment column so one long outlier label (for example a
-// combined tv-remote usage string) does not force padding whitespace onto
-// every other row. Rows whose label exceeds the cap fall back to a plain
-// two-space gap; they still read fine and every regex in the test suite
-// only requires \s{2,}, never an exact column width.
+// Cap padding from long labels. Outliers use a two-space gap.
 const ALIGN_CAP = 26;
 
 function renderAlignedSection(
@@ -997,10 +993,7 @@ const RELATED_HELP_LINES = [
   { topic: 'workflow', line: 'agent-device help workflow    full automation reference' },
 ] as const;
 
-// Every topic body's first line is authored as `agent-device help <topicId>`. Swapping in the
-// installed version here (instead of hand-editing every topic string) gives the skill router a
-// single, reliable header to read the CLI version from without a separate --version call: a
-// missing/old header on `help workflow` means an old CLI that predates this format.
+// Insert the installed version so the skill router can read it from the topic header.
 function withVersionHeader(topicId: string, body: string, coreVersion: string): string {
   const legacyHeader = `agent-device help ${topicId}`;
   if (!body.startsWith(legacyHeader)) return body;
