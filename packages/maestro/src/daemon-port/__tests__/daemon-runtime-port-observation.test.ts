@@ -297,7 +297,7 @@ test('does not report notVisible when the final regex observation is indetermina
   });
 });
 
-test('recaptures an indeterminate scroll target before scrolling', async () => {
+test('scrolls past an indeterminate snapshot to a confirmed target', async () => {
   const clock = { value: 0 };
   let captures = 0;
   let scrolls = 0;
@@ -315,18 +315,21 @@ test('recaptures an indeterminate scroll target before scrolling', async () => {
     direction: 'down',
     timeoutMs: MAESTRO_OBSERVATION_POLL_MS,
     context: { generation: 0, env: {} },
-    snapshot: async () => makeSnapshot(captures++ === 0 ? [root, header] : [root, header, ready]),
-    scroll: async (_remaining, snapshot) => {
+    snapshot: async () => {
+      captures += 1;
+      return makeSnapshot([root, header]);
+    },
+    scroll: async () => {
       scrolls += 1;
-      return snapshot;
+      return makeSnapshot([root, header, ready]);
     },
     dependencies: makeDependencies(clock),
     platform: 'android',
   });
 
   expect(match).toMatchObject({ matched: true, visible: true, ref: 'e3' });
-  expect(captures).toBe(2);
-  expect(scrolls).toBe(0);
+  expect(captures).toBe(1);
+  expect(scrolls).toBe(1);
 });
 
 test('reports iOS Maestro evidence refs in semantic snapshot space after earlier suppression', async () => {

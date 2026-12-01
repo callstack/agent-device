@@ -2,7 +2,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
 import type { MaestroLeafSelector, MaestroRelationalSelectorFields } from './program-ir.ts';
-import { matchesMaestroRegex, requiresExactMaestroRegexMatch } from './selector-regex.ts';
+import { matchesMaestroRegex } from './selector-regex.ts';
 import { extractNodeText } from './shared.ts';
 import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
@@ -46,30 +46,6 @@ export function matchesMaestroTypedSelector(
   const uncertain = textTerms.find((term): term is AppError => term instanceof AppError);
   if (uncertain) throw uncertain;
   return true;
-}
-
-export function assertLongMaestroSelectorsHaveExactCandidates(
-  nodes: readonly SnapshotNode[],
-  selector: MaestroFlatSelector,
-): void {
-  const { id, text } = selector;
-  const longPattern = [id, text].find(
-    (pattern) => pattern !== undefined && requiresExactMaestroRegexMatch(pattern),
-  );
-  if (!longPattern) return;
-  const exactCandidate = nodes.some((node) => {
-    try {
-      return matchesMaestroTypedSelector(node, selector);
-    } catch (error) {
-      if (
-        error instanceof AppError &&
-        error.details?.reason === 'maestro_selector_regex_indeterminate'
-      )
-        return false;
-      throw error;
-    }
-  });
-  if (!exactCandidate) matchesMaestroRegex('', longPattern);
 }
 
 export function filterVisibleMaestroMatches(params: {

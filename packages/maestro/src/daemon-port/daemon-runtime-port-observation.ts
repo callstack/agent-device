@@ -230,22 +230,9 @@ export async function scrollUntilTypedMaestroTarget(params: {
     ) {
       return lastMatch;
     }
-    if (params.dependencies.now() >= deadline) break;
-
-    if (lastIndeterminate) {
-      await sleepWithinDeadline(
-        params.dependencies,
-        deadline,
-        MAESTRO_OBSERVATION_POLL_MS,
-        params.context.signal,
-      );
-      continue;
-    }
-
     const remaining = deadline - params.dependencies.now();
-    if (remaining > 0) {
-      settledSnapshot = await params.scroll(remaining, snapshot);
-    }
+    if (remaining <= 0) break;
+    settledSnapshot = await params.scroll(remaining, snapshot);
   }
 
   throwIfAborted(params.context.signal);

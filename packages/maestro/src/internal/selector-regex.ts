@@ -15,7 +15,6 @@ const MAX_COUNTED_REPETITION = 10_000;
 const MAX_CACHED_PATTERNS = 128;
 const MAX_PATTERN_PATHS = 32;
 const MAX_MULTILINE_VALUE_LENGTH = 16_384;
-const MAX_MULTILINE_WORK = 131_072;
 const MAX_ORDERED_WORK = 1_000_000;
 const parser = new RegExpParser();
 type RegexElement = AST.Alternative['elements'][number];
@@ -53,10 +52,7 @@ export function matchesMaestroRegex(
   if (normalizeText(value) === normalizeText(pattern)) return true;
   if ('runs' in matcher) return matchesOrderedRuns(value, pattern, matcher.runs);
   if (!hasLineTerminator(value)) return matcher.regex.test(value);
-  // A whole-value match has one anchored start. The work budget below limits how many
-  // line-boundary starts the multiline engine may try, not this bounded single start.
-  if (value.length <= MAX_MULTILINE_VALUE_LENGTH && matcher.regex.test(value)) return true;
-  if (boundedMultilineWork(value)) return matcher.multilineRegex.test(value);
+  if (value.length <= MAX_MULTILINE_VALUE_LENGTH) return matcher.multilineRegex.test(value);
   if (matchesAnyLine(value, matcher.regex)) return true;
   if (matcher.canSpanLines) indeterminateMaestroRegex();
   return false;
@@ -112,16 +108,6 @@ function isLineTerminator(character: string | undefined): boolean {
 
 function hasLineTerminator(value: string): boolean {
   return /[\n\r\u2028\u2029]/.test(value);
-}
-
-function boundedMultilineWork(value: string): boolean {
-  if (value.length > MAX_MULTILINE_VALUE_LENGTH) return false;
-  let boundaries = 1;
-  for (const character of value) {
-    if (isLineTerminator(character)) boundaries += 1;
-    if (boundaries * value.length > MAX_MULTILINE_WORK) return false;
-  }
-  return true;
 }
 
 function matchesAnyLine(value: string, regex: RegExp): boolean {

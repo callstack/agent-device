@@ -77,6 +77,19 @@ test('a nonmatching multiline node does not prevent a later confirmed selector m
   expect(resolver.resolve({ text: '.*Sign in.*' }).matches.map((node) => node.index)).toEqual([1]);
 });
 
+test('action resolution ignores an unrelated multiline value within the regex length limit', () => {
+  const terms = 'Please read the terms and conditions before continuing to checkout.\n';
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, label: terms.repeat(45) },
+      { index: 1, label: 'Sign in' },
+    ]),
+  );
+
+  const match = resolver.resolve({ text: 'Sign (in|up).*' });
+  expect(match.matches.map((node) => node.index)).toEqual([1]);
+});
+
 test('an exact long selector checks every candidate before refusing regex execution', () => {
   const pattern = `Total: 12.5 ${'x'.repeat(300)}`;
   const resolver = createMaestroSnapshotResolver(
@@ -102,6 +115,27 @@ test('a long pattern requires one candidate to satisfy every selector field', ()
     ]),
   );
   expect(() => resolver.resolve({ text: pattern, enabled: true })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
+});
+
+test('a long pattern requires an exact match within the selected parent', () => {
+  const pattern = `Total: 12.5 ${'x'.repeat(300)}`;
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, identifier: 'summary' },
+      { index: 1, label: pattern, parentIndex: 0 },
+      { index: 2, identifier: 'details' },
+      { index: 3, label: `${pattern} extra`, parentIndex: 2 },
+    ]),
+  );
+
+  expect(
+    resolver.resolve({ text: pattern, childOf: { id: 'summary' } }).matches.map((node) => node.index),
+  ).toEqual([1]);
+  expect(() => resolver.resolve({ text: pattern, childOf: { id: 'details' } })).toThrow(
     expect.objectContaining({
       details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
     }),

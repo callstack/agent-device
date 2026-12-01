@@ -11,10 +11,8 @@ import {
   selectMaestroPositionMatches,
   type MaestroPositionRelation,
 } from './runtime-target-position.ts';
-import {
-  assertLongMaestroSelectorsHaveExactCandidates,
-  matchesMaestroTypedSelector,
-} from './runtime-target-policy.ts';
+import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
+import { matchesMaestroRegex, requiresExactMaestroRegexMatch } from './selector-regex.ts';
 
 export type MaestroSelectorResolution = {
   /** Relation-composed matches in snapshot order, before this selector's own index. */
@@ -184,7 +182,6 @@ function resolveWithoutOwnIndex(
   let uncertain: AppError | undefined;
   let matches: SnapshotNode[];
   if (hasMaestroLeafSelectorFields(leaf)) {
-    assertLongMaestroSelectorsHaveExactCandidates(snapshot.nodes, leaf);
     matches = snapshot.nodes.filter((node) => {
       try {
         return matchesMaestroTypedSelector(node, leaf);
@@ -227,6 +224,12 @@ function resolveWithoutOwnIndex(
   for (const [relation, anchor] of positionalSelectors(selector)) {
     const relatedIndexes = resolvePositionIndexes(relation, anchor);
     matches = matches.filter((node) => relatedIndexes.has(node.index));
+  }
+  if (matches.length === 0) {
+    const longPattern = [leaf.id, leaf.text].find(
+      (pattern) => pattern !== undefined && requiresExactMaestroRegexMatch(pattern),
+    );
+    if (longPattern !== undefined) matchesMaestroRegex('', longPattern);
   }
   if (uncertain && (!confirmedUnindexedExistence || matches.length === 0)) throw uncertain;
   return { matches, ...(uncertain ? { uncertain } : {}) };
