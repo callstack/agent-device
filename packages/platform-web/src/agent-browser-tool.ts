@@ -101,7 +101,10 @@ export async function runManagedAgentBrowser(
         options,
         proxy.url,
       );
-      if (result.exitCode !== 0 || !proof.observed()) throw unconfinedBrowserError();
+      const routeProofObserved = proof.observed();
+      if (result.exitCode !== 0 || !routeProofObserved) {
+        throw unconfinedBrowserError({ routeProofExitCode: result.exitCode, routeProofObserved });
+      }
     }
     return await spawnManagedAgentBrowser(status, args, options, proxy?.url);
   } catch (error) {
@@ -122,13 +125,17 @@ export function assertManagedAgentBrowserNetworkPolicy(
     throw unconfinedBrowserError();
 }
 
-function unconfinedBrowserError(): AppError {
+function unconfinedBrowserError(proof?: {
+  routeProofExitCode: number;
+  routeProofObserved: boolean;
+}): AppError {
   return new AppError(
     'UNSUPPORTED_OPERATION',
     'Remote web browser network access is unavailable.',
     {
       reason: AGENT_BROWSER_REFUSAL_REASONS.remoteNetworkUnenforced.reason,
       retriable: false,
+      ...proof,
     },
   );
 }

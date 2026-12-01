@@ -185,7 +185,10 @@ test('confined open refuses when the browser does not reach its owned proxy', as
             timeoutMs: 1_000,
           }),
           (error: unknown) =>
-            error instanceof AppError && error.details?.reason === 'remote_web_browser_unconfined',
+            error instanceof AppError &&
+            error.details?.reason === 'remote_web_browser_unconfined' &&
+            error.details.routeProofExitCode === 0 &&
+            error.details.routeProofObserved === false,
         );
       },
     );

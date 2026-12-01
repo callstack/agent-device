@@ -6,7 +6,7 @@ const resolver = vi.hoisted(() => ({
   calls: 0,
   forceDeadline: false,
   answerQueue: [] as { address: string; family: number }[][],
-  finish: undefined as undefined | ((answers: { address: string; family: number }[]) => void),
+  pending: [] as ((answers: { address: string; family: number }[]) => void)[],
 }));
 
 vi.mock('@agent-device/host-kit/settle-within', async (importOriginal) => {
@@ -26,7 +26,7 @@ vi.mock('node:dns/promises', () => ({
     const answers = resolver.answerQueue.shift();
     if (answers) return Promise.resolve(answers);
     return new Promise<{ address: string; family: number }[]>((resolve) => {
-      resolver.finish = resolve;
+      resolver.pending.push(resolve);
     });
   },
 }));
@@ -52,23 +52,28 @@ test('one socket cannot pipeline admissions while its first DNS lookup stalls', 
     assert.equal(timedOut, false, 'pipelined socket must close before the watchdog');
     assert.equal(resolver.calls, 1);
   } finally {
-    resolver.finish?.([{ address: '8.8.8.8', family: 4 }]);
+    resolver.pending.shift()?.([]);
     socket.destroy();
     await proxy.close();
   }
 });
 
-test('a timed-out lookup releases its admission slot even when DNS never settles', async () => {
+test('a timed-out lookup holds its admission slot until DNS settles', async () => {
   resolver.calls = 0;
   resolver.forceDeadline = true;
   const proxy = await startPublicNetworkProxy({ currentHostInterfaces: () => ({}) });
   try {
-    for (let index = 0; index < 65; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       const answer = await rawRequest(proxy.url);
       assert.match(answer, /x-agent-device-refusal: upstream_unavailable/iu);
     }
-    assert.equal(resolver.calls, 65);
+    assert.match(await rawRequest(proxy.url), /x-agent-device-refusal: capacity_exceeded/iu);
+    assert.equal(resolver.calls, 8);
+    resolver.pending.shift()?.([]);
+    assert.match(await rawRequest(proxy.url), /x-agent-device-refusal: upstream_unavailable/iu);
+    assert.equal(resolver.calls, 9);
   } finally {
+    for (const resolve of resolver.pending.splice(0)) resolve([]);
     resolver.forceDeadline = false;
     await proxy.close();
   }
@@ -85,7 +90,7 @@ test('a later DNS answer that rebinds to loopback is refused', async () => {
     first.write('GET http://public.test/ HTTP/1.1\r\nHost: public.test\r\n\r\n');
     await vi.waitFor(() => assert.equal(resolver.calls, 1));
     first.destroy();
-    resolver.finish?.([{ address: '8.8.8.8', family: 4 }]);
+    resolver.pending.shift()?.([{ address: '8.8.8.8', family: 4 }]);
     resolver.answerQueue.push([{ address: '127.0.0.1', family: 4 }]);
     const answer = await rawRequest(proxy.url);
     assert.match(answer, /^HTTP\/1\.1 403 /u);

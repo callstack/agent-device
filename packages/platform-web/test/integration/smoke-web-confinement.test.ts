@@ -120,7 +120,10 @@ test(
       await schedulePageNavigation(host, stateDir, 'remote-confined', privateUrl, true);
       await delay(750);
       assert.equal(arrivals, 0, 'confined public page must not navigate to the host listener');
-      await assert.rejects(() => confined.open(privateUrl));
+      await assert.rejects(
+        () => confined.open(privateUrl),
+        (error: unknown) => error instanceof AppError && error.code === 'COMMAND_FAILED',
+      );
       assert.equal(arrivals, 0, 'confined Chromium must not reach the host-local listener');
 
       await confined.open('https://example.com');

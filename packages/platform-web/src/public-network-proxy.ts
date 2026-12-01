@@ -531,22 +531,21 @@ async function admit(hostname: string, admission: Admission) {
         return { ok: false as const, reason: 'capacity_exceeded' as const };
       }
       admission.pendingResolutions += 1;
-      try {
-        const outcome = await settleWithin(
-          () => dns.lookup(hostname, { all: true, family: 4, verbatim: true }),
-          ADMISSION_TIMEOUT_MS,
-        );
-        if (outcome.kind === 'deadline') {
-          return { ok: false as const, reason: 'upstream_unavailable' as const };
+      const outcome = await settleWithin(async () => {
+        try {
+          return await dns.lookup(hostname, { all: true, family: 4, verbatim: true });
+        } finally {
+          admission.pendingResolutions -= 1;
         }
-        const records = outcome.value;
-        if (records.some((record) => record.family !== 4 && record.family !== 6)) {
-          return { ok: false as const, reason: 'invalid_destination' as const };
-        }
-        answers = records as ResolvedAddress[];
-      } finally {
-        admission.pendingResolutions -= 1;
+      }, ADMISSION_TIMEOUT_MS);
+      if (outcome.kind === 'deadline') {
+        return { ok: false as const, reason: 'upstream_unavailable' as const };
       }
+      const records = outcome.value;
+      if (records.some((record) => record.family !== 4 && record.family !== 6)) {
+        return { ok: false as const, reason: 'invalid_destination' as const };
+      }
+      answers = records as ResolvedAddress[];
     }
     return admission.admitPublicDestinationAddress(
       hostname,
