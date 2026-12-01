@@ -31,7 +31,7 @@ function rpcRefusalResponse(code: number, message: string): Response {
 }
 
 /** An `/rpc` failure in the JSON-RPC envelope the client reads its error code and message from. */
-export function rpcErrorResponse(rpcId: unknown, error: unknown): Response {
+export function rpcErrorResponse(rpcId: string | number | null, error: unknown): Response {
   const normalized = normalizeError(error);
   const invalidArgs = normalized.code === 'INVALID_ARGS';
   const capacityExceeded = normalized.details?.reason === 'PROXY_RPC_BODY_CAPACITY_EXCEEDED';

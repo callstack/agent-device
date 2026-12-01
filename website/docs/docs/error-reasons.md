@@ -603,7 +603,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `RPC_PREAUTH_DEADLINE_EXCEEDED` | The RPC body did not complete before its preauthorization deadline, so nothing was dispatched. |
+| `RPC_PREAUTH_DEADLINE_EXCEEDED` | The RPC body or authentication did not finish before its preauthorization deadline, so nothing was dispatched. |
 
 ### Daemon lifecycle
 

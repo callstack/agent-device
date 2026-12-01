@@ -1,7 +1,15 @@
 import http from 'node:http';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, vi } from 'vitest';
-import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
+import {
+  closeLoopbackServer,
+  listenOnLoopback,
+  mkdtempForTestSync,
+  skipWhenLoopbackUnavailable,
+} from '@agent-device/test-kit';
+import { createDaemonHttpServer } from './http-server.ts';
 import { postRpcCommand, startRpcServer } from '../__tests__/http-server-rpc.fixtures.ts';
 
 test('preauthorization body deadline answers with a typed reason before dispatch', async (t) => {
@@ -50,6 +58,39 @@ test('preauthorization body deadline answers with a typed reason before dispatch
   }
 });
 
+test('authentication timeout preserves the completed RPC request id', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const root = mkdtempForTestSync('rpc-preauth-id-');
+  const hookPath = path.join(root, 'auth-hook.mjs');
+  fs.writeFileSync(
+    hookPath,
+    'export default function authHook() { return new Promise(() => {}); }\n',
+  );
+  const server = await createDaemonHttpServer({
+    token: 'budget-token',
+    env: { ...process.env, AGENT_DEVICE_HTTP_AUTH_HOOK: hookPath },
+    cwd: process.cwd(),
+    handleRequest: async () => ({ ok: true, data: {} }),
+  });
+  const port = await listenOnLoopback(server);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const bodyReceived = new Promise<void>((resolve) => {
+    server.once('request', (req) => req.once('end', resolve));
+  });
+  try {
+    const response = postRpcCommand(port, 'budget-token', 'known-request');
+    await bodyReceived;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const answered = await response;
+    assert.equal(answered.status, 408);
+    assert.equal(answered.body.id, 'known-request');
+    assert.equal(answered.body.error?.data?.details?.reason, 'RPC_PREAUTH_DEADLINE_EXCEEDED');
+  } finally {
+    vi.useRealTimers();
+    await closeLoopbackServer(server);
+  }
+});
+
 test('unfinished unauthenticated RPC bodies do not block authenticated dispatch', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   let dispatched = 0;
@@ -83,10 +124,11 @@ test('unfinished unauthenticated RPC bodies do not block authenticated dispatch'
     const admitted = await postRpcCommand(port, 'budget-token', 'admitted');
     assert.equal(admitted.status, 200);
     assert.equal(dispatched, 1);
-  } finally {
     for (const request of held) request.destroy();
     const afterDisconnect = await postRpcCommand(port, 'budget-token', 'after-disconnect');
     assert.equal(afterDisconnect.status, 200);
+  } finally {
+    for (const request of held) request.destroy();
     await closeLoopbackServer(server);
   }
 });

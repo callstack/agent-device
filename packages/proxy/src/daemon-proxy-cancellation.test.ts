@@ -121,13 +121,40 @@ test('an RPC authentication that never settles reaches the ingress deadline', as
     await vi.advanceTimersByTimeAsync(5_001);
     const response = await pending;
     const body = (await response.json()) as {
+      id?: unknown;
       error?: { data?: { details?: { reason?: string; dispatched?: string } } };
     };
     expect(response.status).toBe(408);
+    expect(body.id).toBe(1);
     expect(body.error?.data?.details).toMatchObject({
       reason: 'PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED',
       dispatched: 'no',
     });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each([
+  ['object', { nested: 'untrusted' }],
+  ['oversized string', 'x'.repeat(4_096)],
+])('RPC authentication timeout drops an %s request id', async (_label, id) => {
+  vi.useFakeTimers();
+  try {
+    const proxy = createDaemonProxy({
+      upstreamBaseUrl: 'http://daemon.internal:4310',
+      upstreamToken: 'daemon-secret',
+      upstreamFetch: async () => Response.json({ ok: true }),
+      authenticate: () => new Promise<never>(() => {}),
+    });
+    const pending = proxy.handle(
+      rpcRequest({ jsonrpc: '2.0', id, method: 'agent-device.command' }),
+    );
+    await vi.advanceTimersByTimeAsync(5_001);
+    const response = await pending;
+    const body = (await response.json()) as { id?: unknown };
+    expect(response.status).toBe(408);
+    expect(body.id).toBeNull();
   } finally {
     vi.useRealTimers();
   }

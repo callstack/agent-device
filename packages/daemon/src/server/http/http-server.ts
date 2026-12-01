@@ -98,7 +98,7 @@ import {
 const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
 const DAEMON_RPC_INGRESS_REASONS = {
-  // The RPC body did not complete before its preauthorization deadline, so nothing was dispatched.
+  // The RPC body or authentication did not finish before its preauthorization deadline, so nothing was dispatched.
   preauthDeadlineExceeded: { reason: 'RPC_PREAUTH_DEADLINE_EXCEEDED' },
 } as const satisfies ReasonTable<'daemon RPC ingress'>;
 type RpcBodyBudget = { bytes: number };
@@ -330,7 +330,16 @@ function readRpcRequestBody(
           dispatched: 'no',
         }),
       );
-      sendRpcRefusal(res, rpcRefusal(null, -32000, error.message, 408, error));
+      sendRpcRefusal(
+        res,
+        rpcRefusal(
+          bodyComplete ? readCompletedRpcId(body) : null,
+          -32000,
+          error.message,
+          408,
+          error,
+        ),
+      );
     } else {
       req.destroy();
     }
@@ -382,6 +391,19 @@ function readRpcRequestBody(
       onBody(body, release, preauth.signal, finishPreauth);
     }),
   );
+}
+
+function readCompletedRpcId(body: string): string | number | null {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!isRecord(parsed)) return null;
+    const id = parsed.id;
+    if (typeof id === 'string') return id.length <= 128 ? id : null;
+    if (typeof id === 'number') return Number.isFinite(id) ? id : null;
+  } catch {
+    // An incomplete or malformed body has no request id to preserve.
+  }
+  return null;
 }
 
 // The `/rpc` flow, in the order it runs: the envelope decides whether this body is a

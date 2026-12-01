@@ -860,14 +860,18 @@ function readJsonRpcMethod(body: string | undefined): string | undefined {
   }
 }
 
-function readJsonRpcId(body: string | undefined): unknown {
+function readJsonRpcId(body: string | undefined): string | number | null {
   if (!body) return null;
   try {
-    const parsed = JSON.parse(body) as { id?: unknown };
-    return parsed.id ?? null;
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const id = (parsed as { id?: unknown }).id;
+    if (typeof id === 'string') return id.length <= 128 ? id : null;
+    if (typeof id === 'number') return Number.isFinite(id) ? id : null;
   } catch {
-    return null;
+    // A malformed body has no request id to preserve.
   }
+  return null;
 }
 
 function resolveRequestId(request: Request): string {
