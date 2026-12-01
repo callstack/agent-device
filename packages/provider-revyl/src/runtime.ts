@@ -23,8 +23,16 @@ import {
   revylSessionIdForLease,
   type RevylPlatform,
 } from './device.ts';
-import { createRevylClient, isRevylSessionGone, type RevylClient } from './revyl-client.ts';
 import {
+  createRevylActionClient,
+  createRevylClient,
+  isRevylSessionGone,
+  type RevylActionClient,
+  type RevylAttachedRoute,
+  type RevylClient,
+} from './revyl-client.ts';
+import {
+  attachRevylSession,
   keepRevylSessionAlive,
   REVYL_ALLOCATION_TIMEOUT_MS,
   revylCallerGaveUp,
@@ -61,18 +69,39 @@ type RevylLeaseRequest = Readonly<{
   rental?: LeaseLifecycleContext['rental'];
 }>;
 
-export type RevylRuntimeOptions = Readonly<{
-  apiKey: string;
-  /** Overrides the Revyl backend origin; unset uses the public backend. */
-  backendUrl?: string;
-  /** Sent in `User-Agent` so Revyl can attribute a session to the CLI that started it. */
-  clientVersion: string;
-  /**
-   * The device model and OS version to request, from the connect profile. Revyl picks a device from
-   * them when they are set and from its own default pool when they are not.
-   */
-  deviceModel?: string;
-  osVersion?: string;
+export type RevylRuntimeOptions = Readonly<
+  {
+    /** Sent in `User-Agent` so Revyl can attribute a session to the CLI that started it. */
+    clientVersion: string;
+    /**
+     * The device model and OS version to request, from the connect profile. Revyl picks a device from
+     * them when they are set and from its own default pool when they are not.
+     */
+    deviceModel?: string;
+    osVersion?: string;
+  } & (
+    | {
+        apiKey: string;
+        /** Overrides the Revyl backend origin; unset uses the public backend. */
+        backendUrl?: string;
+        attached?: undefined;
+      }
+    | {
+        /**
+         * Attached mode: a session that another owner started and ends. The runtime binds the lease
+         * to it and sends only device actions, on the session's own route.
+         */
+        attached: RevylAttachedSession;
+      }
+  )
+>;
+
+/** A session another owner started: its id, its route and token, and when the token ends. */
+export type RevylAttachedSession = Readonly<{
+  sessionId: string;
+  route: RevylAttachedRoute;
+  /** Epoch ms; the idle-clock refresh runs until then. */
+  endsAt: number;
 }>;
 
 export type RevylRuntimeRegistration = Readonly<{
@@ -107,9 +136,12 @@ export function createRevylRuntime(options: RevylRuntimeOptions): RevylRuntimeRe
 
 class RevylRuntimeImplementation implements ProviderDeviceRuntime {
   private readonly options: RevylRuntimeOptions;
-  private readonly client: RevylClient;
+  /** The renting client; an attached runtime has none, so it can never start or stop a session. */
+  private readonly client: RevylClient | undefined;
   /** Every lease this runtime rents a device for, until Revyl confirms that device's `/stop`. */
   private readonly leases: ProviderLeaseTable<RevylSession, RevylRentedSession, RevylLeaseRequest>;
+  /** Ends an attached session's idle-clock refresh; a no-op for a runtime that rents. */
+  private readonly endAttachment: () => void = () => {};
   readonly provider = REVYL_PROVIDER;
   readonly rentalRecoveryPrincipal: string;
 
@@ -117,6 +149,8 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
     allocate: (lease, context) => this.allocate(lease, context),
     recoverRental: async (lease, { reconciliationKey, instanceId }) => {
       requireRevylLease(lease, 'recover');
+      // An attached runtime rents nothing: the session's own owner ends it.
+      if (this.client === undefined) return true;
       const sessionId = instanceId ?? reconciliationKey;
       if (!sessionId) return false;
       try {
@@ -153,17 +187,33 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
   };
 
   constructor(options: RevylRuntimeOptions) {
+    this.options = options;
+    if (options.attached !== undefined) {
+      const { route, sessionId, endsAt } = options.attached;
+      this.client = undefined;
+      this.rentalRecoveryPrincipal = resolveRevylRuntimeInstance({
+        attachedRoute: route.proxyBaseUrl,
+      });
+      const attached = createAttachedRevylLeaseDriver(
+        createRevylActionClient(route, options.clientVersion),
+        sessionId,
+        endsAt,
+      );
+      this.leases = createProviderLeaseTable(attached.driver);
+      this.endAttachment = attached.end;
+      return;
+    }
     if (!options.apiKey.trim()) {
       throw new TypeError('Revyl runtime requires an apiKey');
     }
-    this.options = options;
-    this.client = createRevylClient({
+    const client = createRevylClient({
       apiKey: options.apiKey,
       ...(options.backendUrl === undefined ? {} : { backendUrl: options.backendUrl }),
       clientVersion: options.clientVersion,
     });
+    this.client = client;
     this.rentalRecoveryPrincipal = resolveRevylRuntimeInstance(options);
-    this.leases = createProviderLeaseTable(createRevylLeaseDriver(this.client));
+    this.leases = createProviderLeaseTable(createRevylLeaseDriver(client));
   }
 
   ownsDevice(device: DeviceInfo): boolean {
@@ -195,6 +245,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
 
   async shutdown(): Promise<void> {
     await this.leases.shutdown();
+    this.endAttachment();
   }
 
   private async allocate(
@@ -341,6 +392,101 @@ function createRevylLeaseDriver(
       ),
   };
 }
+
+/**
+ * The lease driver of an attached runtime. A start binds the lease to a session another owner
+ * started, and a stop only frees the session for the next lease. One lease holds it at a time.
+ *
+ * The idle-clock refresh belongs to the attachment, not to a lease: a local lease ends after a few
+ * idle minutes, and Revyl would end the device after its own idle limit, before the session's end.
+ * So the refresh starts at the first attach and runs until `endsAt` or `end`.
+ */
+function createAttachedRevylLeaseDriver(
+  client: RevylActionClient,
+  sessionId: string,
+  endsAt: number,
+): {
+  driver: ProviderLeaseDriver<RevylSession, RevylRentedSession, RevylLeaseRequest>;
+  end: () => void;
+} {
+  const handle: RevylRentedSession = {
+    runId: sessionId,
+    sessionId: sessionId,
+    state: 'confirmed',
+  };
+  let holder: { leaseId: string } | undefined;
+  let keepAlive: (() => void) | undefined;
+  let ended = false;
+  const end = () => {
+    ended = true;
+    keepAlive?.();
+    keepAlive = undefined;
+  };
+  const keepAttachmentAlive = () => {
+    if (keepAlive !== undefined || ended) return;
+    const remainingMs = endsAt - Date.now();
+    if (remainingMs <= 0) return;
+    const stopRefresh = keepRevylSessionAlive(client, sessionId);
+    const deadline = setTimeout(end, remainingMs);
+    deadline.unref();
+    keepAlive = () => {
+      clearTimeout(deadline);
+      stopRefresh();
+    };
+  };
+  const driver: ProviderLeaseDriver<RevylSession, RevylRentedSession, RevylLeaseRequest> = {
+    startTimeoutMs: ATTACH_TIMEOUT_MS,
+    handleKey: (rented) => rented.sessionId,
+    shuttingDown: (lease) => shuttingDownDuring(lease.leaseId, 'allocate'),
+    releasing: (lease) =>
+      new AppError('COMMAND_FAILED', `Revyl lease ${lease.leaseId} is being released.`, {
+        reason: REVYL_RUNTIME_REASONS.leaseReleasing.reason,
+        leaseId: lease.leaseId,
+        hint: 'Run the command again; it binds a new lease to the same session.',
+      }),
+    gaveUp: (lease, caller, budgetMs) =>
+      revylCallerGaveUp(revylLeasePlatform(lease), caller, budgetMs, sessionId),
+    // A stop only frees the session, so it never leaves a rental unconfirmed.
+    cleanupPending: (unconfirmed, scope, cause) =>
+      revylCleanupPending(
+        unconfirmed.map((stop) => ({ ...handle, failure: errorMessage(stop.cause) })),
+        revylCleanupDetails(scope),
+        cause,
+      ),
+    start: async (lease, { selection }, control) => {
+      if (holder !== undefined && holder.leaseId !== lease.leaseId) {
+        return {
+          status: 'failed',
+          error: new AppError('DEVICE_IN_USE', 'Another lease holds this attached Revyl session.', {
+            leaseId: lease.leaseId,
+          }),
+        };
+      }
+      // Held before the read, so a concurrent start for another lease is refused rather than racing.
+      const claim = { leaseId: lease.leaseId };
+      holder = claim;
+      const started = await attachRevylSession(client, lease, {
+        platform: selection.platform,
+        sessionId,
+        signal: control.signal,
+      });
+      if (started.status === 'failed') {
+        if (holder === claim) holder = undefined;
+        return started;
+      }
+      keepAttachmentAlive();
+      return { status: 'ready', session: started.session, handle };
+    },
+    stop: async () => {
+      holder = undefined;
+    },
+    findByLease: async () => handle,
+  };
+  return { driver, end };
+}
+
+/** One `health` read binds an attached session, so its start needs no rental budget. */
+const ATTACH_TIMEOUT_MS = 60_000;
 
 /** Which lease or drain a cleanup report belongs to; a failed start's report names its session only. */
 function revylCleanupDetails(scope: ProviderLeaseCleanupScope): Record<string, unknown> {
