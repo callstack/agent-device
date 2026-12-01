@@ -291,7 +291,7 @@ try {
   step(`Verified the dependency closure: ${[...importedBy.keys()].sort().join(', ')}.`);
   // R11 permits a workspace runtime dependency to be absent from the root manifest only when
   // tsdown bundles it. The notices plugin attributes only modules rendered into the artifact.
-  // Check that proof for every such dependency in the installed tarball, not only today's regexpp.
+  // Check attribution for every bundled external dependency declared in the workspace.
   const bundled = new Set<string>(bundledDependencyNames);
   const bundledWorkspaceDependencies = bundledWorkspaceDependencyNames(
     new Map(
@@ -311,7 +311,7 @@ try {
     importedBy,
   );
   step(
-    `Confirmed ${bundledWorkspaceDependencies.size} workspace runtime dependencies are bundled.`,
+    `Confirmed ${bundledWorkspaceDependencies.size} bundled workspace dependencies are attributed.`,
   );
   importEveryExport(manifest);
   smokeTestBin(installedRoot, manifest);

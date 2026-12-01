@@ -79,7 +79,7 @@ export function bundledWorkspaceDependencyNames(
   return names;
 }
 
-/** Prove that a workspace runtime dependency omitted from the root manifest is in the packed code. */
+/** Prove that bundled workspace dependencies are attributed in the packed code. */
 export function assertBundledWorkspaceDependencies(
   names: ReadonlySet<string>,
   attributionLabels: ReadonlySet<string>,

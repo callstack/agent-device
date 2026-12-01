@@ -56,6 +56,14 @@ function regexBypassViolations(source: string, filePath: string): string[] {
     return undefined;
   }
   function isRegexReference(node: Node | undefined, scope: Scope): boolean {
+    if (node?.type === 'MemberExpression') {
+      return (
+        node.object?.type === 'Identifier' &&
+        node.object.name === 'globalThis' &&
+        binding(scope, 'globalThis') === undefined &&
+        calledName(node) === 'RegExp'
+      );
+    }
     if (node?.type !== 'Identifier' || !node.name) return false;
     return binding(scope, node.name) ?? node.name === 'RegExp';
   }
@@ -149,6 +157,7 @@ function regexBypassViolations(source: string, filePath: string): string[] {
     const declaration = node.type === 'ForStatement' ? node.init : node.left;
     if (declaration?.type === 'VariableDeclaration') {
       for (const item of declaration.declarations ?? []) bindPattern(item.id, scope);
+      bindRegexAliases(declaration, scope);
     }
     return scope;
   }
@@ -192,8 +201,11 @@ test('Maestro regex guard catches direct and implicit construction', () => {
     'Reflect.construct(RegExp, [query])',
     'RegExp.call(null, query)',
     'RegExp.apply(null, [query])',
+    'for (const R = RegExp; ; ) new R(query)',
+    'globalThis.RegExp(query)',
+    "new globalThis['RegExp'](query)",
   ].join(';');
-  assert.equal(regexBypassViolations(source, 'fixture.ts').length, 10);
+  assert.equal(regexBypassViolations(source, 'fixture.ts').length, 13);
   assert.deepEqual(regexBypassViolations('value.matchAll(/fixed/g)', 'fixture.ts'), []);
   assert.deepEqual(
     regexBypassViolations('const R = RegExp; function use(R) { new R(query) }', 'fixture.ts'),
@@ -208,6 +220,10 @@ test('Maestro regex guard catches direct and implicit construction', () => {
   );
   assert.deepEqual(
     regexBypassViolations('const R = RegExp; for (const R of values) new R(query)', 'fixture.ts'),
+    [],
+  );
+  assert.deepEqual(
+    regexBypassViolations('function use(globalThis) { globalThis.RegExp(query) }', 'fixture.ts'),
     [],
   );
 });

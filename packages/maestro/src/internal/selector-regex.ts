@@ -5,7 +5,7 @@ import { normalizeText } from './shared.ts';
 export const MAESTRO_SELECTOR_REGEX_REASONS = {
   // The selector pattern uses constructs that the bounded matcher cannot safely execute.
   unsafe: { reason: 'maestro_selector_regex_unsafe' },
-  // A multiline value might match across partial lines, so absence cannot be confirmed safely.
+  // A multiline value might match across partial lines, so neither absence nor the chosen target can be decided safely.
   indeterminate: { reason: 'maestro_selector_regex_indeterminate' },
 } as const satisfies ReasonTable<'maestro selector regex'>;
 

@@ -93,6 +93,21 @@ test('an exact long selector checks every candidate before refusing regex execut
   );
 });
 
+test('a long pattern requires one candidate to satisfy every selector field', () => {
+  const pattern = `Total: 12.5 ${'x'.repeat(300)}`;
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, label: pattern, enabled: false },
+      { index: 1, label: `${pattern} extra`, enabled: true },
+    ]),
+  );
+  expect(() => resolver.resolve({ text: pattern, enabled: true })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
+});
+
 test('a confirmed unindexed match wins over uncertainty but an index still refuses', () => {
   const snapshot = makeSnapshot([
     { index: 0, label: 'Header\n'.repeat(10_000) },

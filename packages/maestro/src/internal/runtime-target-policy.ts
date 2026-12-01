@@ -53,22 +53,23 @@ export function assertLongMaestroSelectorsHaveExactCandidates(
   selector: MaestroFlatSelector,
 ): void {
   const { id, text } = selector;
-  if (
-    id !== undefined &&
-    requiresExactMaestroRegexMatch(id) &&
-    !nodes.some((node) => matchesMaestroRegex(node.identifier ?? '', id, true))
-  ) {
-    matchesMaestroRegex('', id);
-  }
-  if (
-    text !== undefined &&
-    requiresExactMaestroRegexMatch(text) &&
-    !nodes.some((node) =>
-      visibleTextValues(node).some((value) => matchesMaestroRegex(value, text, true)),
-    )
-  ) {
-    matchesMaestroRegex('', text);
-  }
+  const longPattern = [id, text].find(
+    (pattern) => pattern !== undefined && requiresExactMaestroRegexMatch(pattern),
+  );
+  if (!longPattern) return;
+  const exactCandidate = nodes.some((node) => {
+    try {
+      return matchesMaestroTypedSelector(node, selector);
+    } catch (error) {
+      if (
+        error instanceof AppError &&
+        error.details?.reason === 'maestro_selector_regex_indeterminate'
+      )
+        return false;
+      throw error;
+    }
+  });
+  if (!exactCandidate) matchesMaestroRegex('', longPattern);
 }
 
 export function filterVisibleMaestroMatches(params: {
