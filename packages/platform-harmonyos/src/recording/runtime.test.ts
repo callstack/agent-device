@@ -276,11 +276,16 @@ test('stops staging when the initial staging removal times out', async () => {
 });
 
 test('reports unconfirmed completed-artifact cleanup without clobbering finalizer warnings', async () => {
+  const complete = vi.fn(async () => ({ warning: 'finalizer warning.' }));
+  const removeMedia = vi.fn(async () => false);
+  const remove = vi.fn(async () => true);
+  const stop = vi.fn(async () => success());
   const operations = createHarmonyScreenRecordingOperations({
     host: harmonyHost({
-      remove: async () => false,
-      removeMedia: async () => false,
-      complete: async () => ({ warning: 'finalizer warning.' }),
+      remove,
+      removeMedia,
+      complete,
+      stop,
     }),
     device,
     owner: localRuntimeOwner('harmonyos'),
@@ -288,7 +293,8 @@ test('reports unconfirmed completed-artifact cleanup without clobbering finalize
   });
   const started = await operations.screenRecordingStart(input());
 
-  await expect(started.pendingHandle.transfer().finish()).resolves.toMatchObject({
+  const handle = started.pendingHandle.transfer();
+  await expect(handle.finish()).resolves.toMatchObject({
     status: 'completed',
     result: {
       stopObservation: { recorder: 'confirmed' },
@@ -296,9 +302,18 @@ test('reports unconfirmed completed-artifact cleanup without clobbering finalize
       // disposal rather than forbidden from one.
       nativePathDisposition: 'retirable',
       warning:
-        'finalizer warning. HarmonyOS recording completed, but cleanup was not confirmed for the staging artifact and media-library artifact.',
+        'finalizer warning. HarmonyOS recording completed, but cleanup was not confirmed for the media-library artifact.',
     },
   });
+  remove.mockClear();
+  removeMedia.mockResolvedValueOnce(true);
+  await expect(handle.finish()).resolves.toMatchObject({
+    result: { nativePathDisposition: 'retired', warning: 'finalizer warning.' },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(complete).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledTimes(2);
 });
 
 test('compensates finalizer failure without stopping the native recorder twice', async () => {

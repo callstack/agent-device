@@ -136,6 +136,24 @@ test('a disposal retry replaces transport failure metadata with its completed ex
     },
   });
 
+  start.finish.mockResolvedValueOnce({
+    status: 'completed',
+    result: completion,
+    pendingCleanup: { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' },
+  });
+  await expect(finish()).rejects.toMatchObject({ details: { reason: 'cleanup-unconfirmed' } });
+  expect(context.binding.read()?.handle).toBe(start.handle);
+  expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
+    envelope: {
+      lifecycle: 'open',
+      metadata: {
+        phase: 'cleanup-pending',
+        cleanupPendingReason: 'cleanup-unconfirmed',
+        completion,
+      },
+    },
+  });
+
   await expect(finish()).resolves.toEqual(completion);
   expect(start.forceCleanup).toHaveBeenCalledOnce();
   expect(context.binding.read()).toBeUndefined();
