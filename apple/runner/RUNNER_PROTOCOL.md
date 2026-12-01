@@ -167,7 +167,10 @@ non-empty title, the pop could not be confirmed, so nothing is tapped and the ru
 (`found=unprovable`). After the tap the runner reads that state again with a 0.05 s pause between
 reads. Only these changes from the state read before the tap answer `ok`: the number of bars, the
 number of `BackButton` buttons (such as none at the root), a `BackButton` label, or, for an
-unlabeled button, a bar title.
+unlabeled button, a bar title. Each read takes the `BackButton` buttons first. When the candidates'
+labels before the tap are not a subsequence of every `BackButton` label in tree order, no bars can
+keep them, so the read answers `ok` without a bar query, and a bar read that would fail or hang
+cannot turn that answer into `BACK_SWIPE_UNVERIFIED`.
 Frames are left out after the tap, because a tap that navigates nowhere can still move the button
 (a large-title collapse, a bar button that appears). A pop that keeps the same `BackButton` labels
 and bar count, such as one between two screens whose back buttons have the same title, answers
@@ -258,7 +261,8 @@ Each iOS back whose window context resolved logs one `AGENT_DEVICE_RUNNER_BACK_N
 line on every exit of the button path, a thrown tap included, with `found` (`skipped`,
 `unreadable`, `hung`, `moving`, `no`, `ambiguous`, `unprovable`, or `yes`), `pressed`, `confirmed` (`yes`, `no`,
 `hung`, or `-` before a tap), `lookupMs` (`0` when the read was
-skipped), and `confirmMs`. Each swipe logs one runner line, `AGENT_DEVICE_RUNNER_BACK_SWIPE_VERIFICATION`, on every exit, with its
+skipped), `confirmMs`, and `poppedBy` (`buttons` when the back buttons alone confirmed the pop, `bars`
+when the bar state confirmed it, or `-` when no pop was confirmed). Each swipe logs one runner line, `AGENT_DEVICE_RUNNER_BACK_SWIPE_VERIFICATION`, on every exit, with its
 `outcome` (`performed`, `refused`, `unconfirmed`, or `error` for a thrown failure), `code`, `changed`, `stableMs`, `justBeforeToAfterMs`, `gestureMs`, `maxCaptureMs`,
 `settleSamples`, and `settled`.
 

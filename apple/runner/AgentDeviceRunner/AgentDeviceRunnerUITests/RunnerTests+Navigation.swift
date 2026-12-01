@@ -265,7 +265,9 @@ extension RunnerTests {
     trace.confirmMs = currentUptimeMs() - tapped
     trace.confirmed = confirmation.logToken
     switch confirmation {
-    case .changed: return .performed
+    case .changed(let evidence):
+      trace.poppedBy = evidence
+      return .performed
     case .unchanged: return .unconfirmed(Self.navigationBarBackUnverified)
     case .hung: return .unconfirmed(Self.navigationBarBackHungConfirmation)
     }
@@ -280,6 +282,8 @@ extension RunnerTests {
     var pressed = false
     /// `yes`, `no`, or `hung`; nil until a tap was delivered.
     var confirmed: String?
+    /// What showed the pop; nil unless one was confirmed.
+    var poppedBy: NavigationBarBackPopEvidence?
     var lookupMs = 0.0
     var confirmMs: Double?
 
@@ -291,6 +295,7 @@ extension RunnerTests {
         "confirmed=\(confirmed ?? "-")",
         "lookupMs=\(ms(lookupMs))",
         "confirmMs=\(ms(confirmMs))",
+        "poppedBy=\(poppedBy?.rawValue ?? "-")",
       ].joined(separator: " ")
     }
   }
@@ -385,7 +390,7 @@ extension RunnerTests {
     while true {
       let sample: NavigationBarBackSample
       switch readNavigationBarBack(
-        app: app, phase: .lookup, deadlineMs: deadlineMs, windowHeight: windowHeight, knownBars: barsRead?.bars
+        app: app, deadlineMs: deadlineMs, windowHeight: windowHeight, knownBars: barsRead?.bars
       ) {
       case .hung: return .hung
       case .unreadable: return .notFound("unreadable")
@@ -435,8 +440,9 @@ extension RunnerTests {
     deadlineMs: Double
   ) -> NavigationBarBackRead<NavigationBarBackLive> {
     heldNavigationBarRead(.lookup) {
-      let bars = sample.roots.flatMap { $0.descendants(matching: .navigationBar).allElementsBoundByIndex }
-      guard let snapshots = barSnapshots(bars, deadlineMs: deadlineMs) else { return nil }
+      guard let snapshots = navigationBarSnapshots(under: sample.roots, phase: .lookup, deadlineMs: deadlineMs) else {
+        return nil
+      }
       let candidates = sample.candidates(by: snapshots)
       let hittable = candidates.filter { sample.buttons[$0].isHittable }
       if hittable.isEmpty { return .absent("no") }
@@ -463,8 +469,20 @@ extension RunnerTests {
     }
   }
 
+  /// What showed a pop after the tap: the back buttons alone, or the state with the bars read.
+  enum NavigationBarBackPopEvidence: String {
+    case backButtons = "buttons"
+    case bars
+  }
+
+  /// What one read after the tap found.
+  enum NavigationBarBackPopRead {
+    case popped(NavigationBarBackPopEvidence)
+    case notPopped
+  }
+
   enum NavigationBarBackConfirmation {
-    case changed
+    case changed(NavigationBarBackPopEvidence)
     case unchanged
     case hung
 
@@ -493,16 +511,12 @@ extension RunnerTests {
       let isFinalRead = currentUptimeMs() >= deadlineMs
       let readDeadlineMs = isFinalRead ? Double.infinity : deadlineMs
       let phase: NavigationBarBackReadPhase = isFinalRead ? .finalConfirmation : .confirmation
-      switch readNavigationBarBack(
-        app: app, phase: phase, deadlineMs: readDeadlineMs, windowHeight: windowHeight, knownBars: nil
+      switch readNavigationBarBackPop(
+        app: app, from: before, phase: phase, deadlineMs: readDeadlineMs, windowHeight: windowHeight
       ) {
-      case .read(let after)
-      where Self.navigationBarBackPopped(
-        from: before, to: after.state(of: after.candidates(by: after.bars), bars: after.bars)
-      ):
-        return .changed
+      case .read(.popped(let evidence)): return .changed(evidence)
       case .hung: return .hung
-      case .read, .unreadable: break
+      case .read(.notPopped), .unreadable: break
       }
       if isFinalRead { return .unchanged }
       sleepFor(min(Self.navigationBarBackReadInterval, max(0, deadlineMs - currentUptimeMs()) / 1000))
@@ -578,42 +592,100 @@ extension RunnerTests {
     }
   }
 
-  /// One walk of the app's windows, then one query for the back buttons and one snapshot per button,
-  /// so a read stays well inside the read budget. The bars are read too unless `knownBars` gives them:
-  /// the rounds that wait for a still state read them once, and the live read reads them again.
+  /// One read of the still check: the back buttons, then the bars unless `knownBars` gives them. The
+  /// rounds that wait for a still state read the bars once, and the live read reads them again.
   /// Unreadable when the tree did not answer or the read budget ran out before a snapshot.
   @MainActor
   private func readNavigationBarBack(
     app: XCUIApplication,
-    phase: NavigationBarBackReadPhase,
     deadlineMs: Double,
     windowHeight: CGFloat,
     knownBars: [NavigationBarSnapshot]?
   ) -> NavigationBarBackRead<NavigationBarBackSample> {
     guard currentUptimeMs() < deadlineMs else { return .unreadable }
-    return heldNavigationBarRead(phase) {
-      guard let roots = try? elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID) else { return nil }
-      let buttons = roots.flatMap {
-        $0.descendants(matching: .button).matching(identifier: Self.navigationBarBackButtonIdentifier).allElementsBoundByIndex
-      }
-      var labels: [String] = []
-      var frames: [CGRect] = []
-      for button in buttons {
-        guard currentUptimeMs() < deadlineMs, let snapshot = try? button.snapshot() else { return nil }
-        labels.append(snapshot.label)
-        frames.append(snapshot.frame)
-      }
-      var bars = knownBars
-      if bars == nil {
-        let elements = roots.flatMap { $0.descendants(matching: .navigationBar).allElementsBoundByIndex }
-        bars = barSnapshots(elements, deadlineMs: deadlineMs)
-      }
-      guard let bars else { return nil }
+    return heldNavigationBarRead(.lookup) {
+      guard let read = readBackButtons(app: app, deadlineMs: deadlineMs),
+        let bars = knownBars ?? navigationBarSnapshots(under: read.roots, phase: .lookup, deadlineMs: deadlineMs)
+      else { return nil }
       return NavigationBarBackSample(
-        buttons: buttons, labels: labels, frames: frames, roots: roots, bars: bars,
+        buttons: read.buttons, labels: read.labels, frames: read.frames, roots: read.roots, bars: bars,
         barsWereRead: knownBars == nil, windowHeight: windowHeight
       )
     }
+  }
+
+  /// One read after the tap: whether it shows a pop from `before`, and what showed it. The back
+  /// buttons come first. The candidates are some of them in tree order, so when `before`'s labels
+  /// are not a subsequence of theirs, the candidates' labels differ from `before` whatever bars they
+  /// are judged by: the read answers the pop and sends no bar query, so a bar read that would fail or
+  /// hang cannot turn it unverified. Otherwise the bars are read and the whole state is compared.
+  @MainActor
+  private func readNavigationBarBackPop(
+    app: XCUIApplication,
+    from before: NavigationBarBackState,
+    phase: NavigationBarBackReadPhase,
+    deadlineMs: Double,
+    windowHeight: CGFloat
+  ) -> NavigationBarBackRead<NavigationBarBackPopRead> {
+    heldNavigationBarRead(phase) {
+      guard let read = readBackButtons(app: app, deadlineMs: deadlineMs) else { return nil }
+      if !Self.backButtonLabels(read.labels, canHold: before.backButtonLabels) { return .popped(.backButtons) }
+      guard let bars = navigationBarSnapshots(under: read.roots, phase: phase, deadlineMs: deadlineMs) else { return nil }
+      let after = NavigationBarBackSample(
+        buttons: read.buttons, labels: read.labels, frames: read.frames, roots: read.roots, bars: bars,
+        barsWereRead: true, windowHeight: windowHeight
+      )
+      let popped = Self.navigationBarBackPopped(from: before, to: after.state(of: after.candidates(by: bars), bars: bars))
+      return popped ? .popped(.bars) : .notPopped
+    }
+  }
+
+  /// Whether candidates drawn from `labels`, every back button's label in tree order, can carry
+  /// `before`'s labels: only when those are a subsequence of `labels`.
+  static func backButtonLabels(_ labels: [String], canHold before: [String]) -> Bool {
+    var unmatched = before[...]
+    for label in labels where label == unmatched.first {
+      unmatched.removeFirst()
+    }
+    return unmatched.isEmpty
+  }
+
+  /// One walk of the app's windows, then one query for the back buttons and one snapshot per button,
+  /// so a read stays well inside the read budget. Nil when the tree did not answer or the read budget
+  /// ran out before a snapshot.
+  @MainActor
+  func readBackButtons(
+    app: XCUIApplication,
+    deadlineMs: Double
+  ) -> (roots: [XCUIElement], buttons: [XCUIElement], labels: [String], frames: [CGRect])? {
+    guard let roots = try? elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID) else { return nil }
+    let buttons = roots.flatMap {
+      $0.descendants(matching: .button).matching(identifier: Self.navigationBarBackButtonIdentifier).allElementsBoundByIndex
+    }
+    var labels: [String] = []
+    var frames: [CGRect] = []
+    for button in buttons {
+      guard currentUptimeMs() < deadlineMs, let snapshot = try? button.snapshot() else { return nil }
+      labels.append(snapshot.label)
+      frames.append(snapshot.frame)
+    }
+    return (roots, buttons, labels, frames)
+  }
+
+  /// One snapshot per navigation bar under `roots`, for a read of `phase`. Nil when the read budget ran
+  /// out before one or one failed.
+  @MainActor
+  private func navigationBarSnapshots(
+    under roots: [XCUIElement],
+    phase: NavigationBarBackReadPhase,
+    deadlineMs: Double
+  ) -> [NavigationBarSnapshot]? {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+    if let description = navigationBarQueryForTesting?(phase) {
+      record(XCTIssue(type: .assertionFailure, compactDescription: description))
+    }
+#endif
+    return barSnapshots(roots.flatMap { $0.descendants(matching: .navigationBar).allElementsBoundByIndex }, deadlineMs: deadlineMs)
   }
 
   /// Whether a back button is by a navigation bar, both frames in one coordinate space: inside it, as
