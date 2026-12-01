@@ -60,14 +60,14 @@ Use `snapshot -i` to confirm the target. If the driver does not support the `/el
 
 ## Retrieve artifacts after close
 
-After `close`, run `agent-device artifacts --json` to check for the artifacts your provider makes available (see [Compare providers](#compare-providers)). To look up an earlier session, pass its provider session ID:
+Before `close`, save the lease ID and run ID from the connection you used. After `close`, pass both IDs to `agent-device artifacts --json` to list retained daemon artifacts. For provider-hosted artifacts, also pass `--provider <provider>` (see [Compare providers](#compare-providers)). If `close --json` returns a provider session ID, you can look it up directly:
 
 ```bash
 agent-device artifacts <provider-session-id> --provider <provider> --run-id <run-id> --json
 ```
 
 Providers finalize video and log URLs after the session ends. If the lookup reports artifacts as pending right after `close`, retry it a little later.
-To list daemon or provider artifacts for a lease without a provider session ID, pass that lease's `--lease-id` and `--run-id`. To look up a provider session directly, pass its provider session ID and run ID as shown above.
+Use the tenant that owned the producing lease and the run ID from the original connection.
 
 ## NoMac
 

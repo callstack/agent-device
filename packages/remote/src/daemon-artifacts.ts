@@ -11,10 +11,11 @@ import path from 'node:path';
 import {
   buildRemoteTempArtifactDirPath,
   buildRemoteTempArtifactPath,
+  normalizeTenantId,
 } from '@agent-device/contracts/daemon-http';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
-import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
+import { leaseScopeFromRequest, normalizeLeaseId } from '@agent-device/contracts/lease-scope';
 import {
   appendRecordingExtensionWhenMissing,
   recordingExtensionForPlatform,
@@ -601,11 +602,26 @@ async function downloadOneArtifact(
     dropped.push({ field: artifact.field, reason: 'artifact_name_invalid' });
     return;
   }
+  const scope = leaseScopeFromRequest(req);
+  const downloadScope = artifact.downloadScope;
+  const leaseId =
+    typeof downloadScope?.leaseId === 'string'
+      ? normalizeLeaseId(downloadScope.leaseId)
+      : undefined;
+  const tenantId =
+    leaseId && typeof downloadScope?.tenantId === 'string'
+      ? normalizeTenantId(downloadScope.tenantId)
+      : undefined;
   const materializedPath = await downloadRemoteArtifact({
     ...endpoint,
     artifactId: artifact.artifactId,
     destinationPath: destination.path,
-    requestScope: req.meta,
+    requestScope: {
+      ...req.meta,
+      tenantId: tenantId ?? scope.tenantId,
+      leaseId: leaseId ?? scope.leaseId,
+      runId: scope.runId,
+    },
     // #2246: `test-artifacts` is the one directory-shaped artifact type today — known from the
     // response, before any bytes arrive, so cleanup-on-error can be decided up front instead of
     // racing the response headers (a directory destination must never be `rm`'d wholesale; see

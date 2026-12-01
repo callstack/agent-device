@@ -33,20 +33,32 @@ test('a completed manifest with no surviving video serves nothing', async () => 
   await completeRecording(harness);
   fs.rmSync(harness.videoPath);
 
-  expect(resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE })).toEqual(
-    { kind: 'none' },
-  );
+  expect(
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner: {} }),
+  ).toEqual({ kind: 'none' });
 });
 
 test('a completed manifest hands back the whole stop response it stored', async () => {
   const harness = makeHarness();
   const completion = fullCompletion(harness.videoPath);
   fs.writeFileSync(harness.videoPath, 'mp4');
-  writeManifest(harness, encodeScreenRecordingCompletionMetadata(completion));
+  const owner = { tenantId: 'tenant', leaseId: 'producing-lease' };
+  writeManifest(harness, {
+    ...encodeScreenRecordingCompletionMetadata(completion),
+    remoteCaptureTenantId: owner.tenantId,
+    remoteCaptureLeaseId: owner.leaseId,
+  });
 
-  expect(resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE })).toEqual(
-    { kind: 'completed', completion },
-  );
+  expect(
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner }),
+  ).toEqual({ kind: 'completed', completion });
+  expect(() =>
+    resolveScreenRecordingStopRecovery({
+      ...harness.params,
+      device: SESSION_DEVICE,
+      owner: { ...owner, leaseId: 'other-lease' },
+    }),
+  ).toThrowError(expect.objectContaining({ code: 'UNAUTHORIZED' }));
   expect(screenRecordingManifestIsTerminal(harness.params)).toBe(true);
 });
 
@@ -70,7 +82,7 @@ test('a completed manifest whose stored response is damaged serves nothing', asy
   for (const damaged of damages) {
     writeManifest(harness, withStoredCompletion(stored, damaged));
     expect(
-      resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE }),
+      resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner: {} }),
     ).toEqual({ kind: 'none' });
   }
 });
@@ -80,9 +92,9 @@ test('a completed manifest with no completion metadata serves nothing', async ()
   await completeRecording(harness);
   writeManifest(harness, { phase: 'completed' });
 
-  expect(resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE })).toEqual(
-    { kind: 'none' },
-  );
+  expect(
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner: {} }),
+  ).toEqual({ kind: 'none' });
 });
 
 test('a completed manifest owned by another session is refused', async () => {
@@ -91,7 +103,7 @@ test('a completed manifest owned by another session is refused', async () => {
   writeManifest(harness, undefined, { sessionId: 'other-session' });
 
   expect(() =>
-    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE }),
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner: {} }),
   ).toThrowError(expect.objectContaining({ details: { reason: 'runtime-contract-invalid' } }));
 });
 
@@ -103,7 +115,7 @@ test('a completed manifest bound to another device is refused', async () => {
   });
 
   expect(() =>
-    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE }),
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner: {} }),
   ).toThrowError(expect.objectContaining({ details: { reason: 'runtime-contract-invalid' } }));
 });
 
@@ -111,18 +123,18 @@ test('an open manifest stays available for exact-owner recovery', async () => {
   const harness = makeHarness();
   writeManifest(harness, { phase: 'active' }, { lifecycle: 'open' });
 
-  expect(resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE })).toEqual(
-    { kind: 'open', resourcePath: manifestPath(harness.sessionStore) },
-  );
+  expect(
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner: {} }),
+  ).toEqual({ kind: 'open', resourcePath: manifestPath(harness.sessionStore) });
   expect(screenRecordingManifestIsTerminal(harness.params)).toBe(false);
 });
 
 test('a session with no recording manifest has nothing to recover', () => {
   const harness = makeHarness();
 
-  expect(resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE })).toEqual(
-    { kind: 'none' },
-  );
+  expect(
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE, owner: {} }),
+  ).toEqual({ kind: 'none' });
   expect(screenRecordingManifestIsTerminal(harness.params)).toBe(false);
 });
 

@@ -224,6 +224,7 @@ export type DaemonArtifact = {
   // `DaemonArtifactType | undefined` form so artifact owners must decide.
   artifactType?: DaemonArtifactType;
   artifactId?: string;
+  downloadScope?: { leaseId: string; tenantId?: string };
   fileName?: string;
   localPath?: string;
   path?: string;

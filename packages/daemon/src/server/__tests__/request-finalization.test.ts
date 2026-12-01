@@ -209,7 +209,7 @@ test('finalizeDaemonResponse binds session output to the admitted lease', () => 
   };
   const tracked: DownloadableArtifactRegistration[] = [];
 
-  finalizeDaemonResponse(
+  const response = finalizeDaemonResponse(
     req,
     {
       ok: true,
@@ -227,6 +227,10 @@ test('finalizeDaemonResponse binds session output to the admitted lease', () => 
   );
 
   expect(tracked[0]?.leaseId).toBe(lease.leaseId);
+  expect(response.ok && response.data?.artifacts?.[0]?.downloadScope).toEqual({
+    leaseId: lease.leaseId,
+    tenantId: lease.tenantId,
+  });
 });
 
 test('finalizeDaemonResponse leaves unrelated local-path artifacts unregistered', () => {

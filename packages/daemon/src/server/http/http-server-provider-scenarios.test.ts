@@ -176,6 +176,9 @@ test('Provider-backed integration daemon HTTP server maps RPC methods, auth, and
         session: 'bootstrap',
         requestId: 'req-release',
         materializationId: 'materialized-1',
+        tenantId: 'Tenant A',
+        leaseId: '0123456789abcdef0123456789abcdef',
+        runId: 'run-1',
       },
     });
     assert.equal(release.status, 200);
@@ -228,6 +231,9 @@ test('Provider-backed integration daemon HTTP server maps RPC methods, auth, and
       (req) => req.command === 'release_materialized_paths',
     );
     assert.equal(releaseRequest?.meta?.materializationId, 'materialized-1');
+    assert.equal(releaseRequest?.meta?.tenantId, 'Tenant A');
+    assert.equal(releaseRequest?.meta?.leaseId, '0123456789abcdef0123456789abcdef');
+    assert.equal(releaseRequest?.meta?.runId, 'run-1');
   } finally {
     await closeLoopbackServer(server);
   }

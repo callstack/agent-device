@@ -165,6 +165,7 @@ function toInstallFromSourceDaemonRequest(
     flags: { platform },
     meta: {
       requestId: readStringParam(params, 'requestId'),
+      ...readDeploymentLeaseScope(params),
       installSource: parseInstallSource(params),
       retainMaterializedPaths: readBooleanParam(params, 'retainPaths'),
       materializedPathRetentionMs:
@@ -190,8 +191,21 @@ function toReleaseMaterializedPathsDaemonRequest(
     positionals: [],
     meta: {
       requestId: readStringParam(params, 'requestId'),
+      ...readDeploymentLeaseScope(params),
       materializationId,
     },
+  };
+}
+
+function readDeploymentLeaseScope(params: Record<string, unknown>): DaemonRequest['meta'] {
+  return {
+    tenantId: readStringParam(params, 'tenantId'),
+    runId: readStringParam(params, 'runId'),
+    leaseId: readStringParam(params, 'leaseId'),
+    leaseBackend: readStringParam(params, 'leaseBackend') as LeaseBackend | undefined,
+    leaseProvider: readStringParam(params, 'leaseProvider'),
+    deviceKey: readStringParam(params, 'deviceKey'),
+    clientId: readStringParam(params, 'clientId'),
   };
 }
 

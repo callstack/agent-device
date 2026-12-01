@@ -139,7 +139,6 @@ test.each([false, true])(
           authorization: 'Bearer capture-token',
           'x-tenant': 'tenant-b',
           'x-agent-device-lease-id': lease.leaseId,
-          'x-agent-device-run-id': lease.runId,
         },
       });
       expect(otherTenant.status).toBe(401);
@@ -148,7 +147,6 @@ test.each([false, true])(
           authorization: 'Bearer capture-token',
           'x-tenant': tenantId,
           'x-agent-device-lease-id': lease.leaseId,
-          'x-agent-device-run-id': lease.runId,
         },
       });
       expect(ownTenant.status).toBe(200);

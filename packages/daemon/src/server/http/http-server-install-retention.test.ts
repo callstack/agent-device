@@ -156,7 +156,6 @@ test('HTTP leased resumable upload remains readable by install dispatch', async 
       authorization: 'Bearer test-token',
       'x-agent-device-tenant': 'tenant-a',
       'x-agent-device-lease-id': lease.leaseId,
-      'x-agent-device-run-id': 'run-a',
     };
     const wrongRun = await fetch(`${base}/upload/preflight`, {
       method: 'POST',

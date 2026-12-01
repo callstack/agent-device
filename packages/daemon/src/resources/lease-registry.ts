@@ -343,11 +343,18 @@ export class LeaseRegistry {
     assertLeaseScopeMatch(this.getActiveLease(scope.leaseId), scope);
   }
 
-  /** Uploads prove the active lease's tenant and run; provider/device details stay on lease RPCs. */
-  assertUploadLeaseAdmission(request: { leaseId: string; tenantId: string; runId: string }): void {
+  /** Uploads match the active lease's tenant and any supplied run. */
+  assertUploadLeaseAdmission(request: { leaseId: string; tenantId: string; runId?: string }): void {
     this.cleanupExpiredLeases();
     const lease = this.getActiveLease(normalizeRequiredLeaseId(request.leaseId));
-    assertLeaseScopeMatch(lease, request);
+    if (
+      lease.tenantId !== request.tenantId ||
+      (request.runId !== undefined && lease.runId !== request.runId.trim())
+    ) {
+      throw new AppError('UNAUTHORIZED', 'Lease does not match tenant/run scope', {
+        reason: LEASE_REASONS.scopeMismatch.reason,
+      });
+    }
   }
 
   /** Retained artifacts can be read by their original owner after lease release. */
@@ -362,9 +369,8 @@ export class LeaseRegistry {
     if (
       !owner ||
       !request.tenantId ||
-      !request.runId ||
       owner.tenantId !== request.tenantId ||
-      owner.runId !== request.runId ||
+      (request.runId !== undefined && owner.runId !== request.runId.trim()) ||
       (owner.retainedUntil !== undefined && owner.retainedUntil <= this.now())
     ) {
       throw new AppError('UNAUTHORIZED', 'Lease is not owned by the artifact request', {

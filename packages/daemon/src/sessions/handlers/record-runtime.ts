@@ -42,6 +42,7 @@ import {
   screenRecordingManifestDevice,
   screenRecordingManifestIsTerminal,
 } from '@agent-device/capture-kit/screen-recording-stop-recovery';
+import { resolveRequestOrSessionLeaseScope } from '../../core/lease-context.ts';
 import { resolveSessionScope } from '../session-routing.ts';
 import type { SessionStore } from '../../core/session-store.ts';
 import type {
@@ -276,7 +277,7 @@ async function startRecording(
   const started = await runtime.operations.screenRecordingStart(
     screenRecordingStartInput(params, session, prepared, fence, outputPaths),
   );
-  const tenantId = session.lease?.tenantId ?? params.req.meta?.tenantId;
+  const { tenantId, leaseId } = resolveRecordingOwner(params.req, session);
   await adoptStartedScreenRecording({
     admissionLedger: params.admissionLedger,
     binding,
@@ -285,13 +286,14 @@ async function startRecording(
     fence,
     ...started,
     envelope:
-      params.req.internal?.publicNetworkOnly || tenantId
+      params.req.internal?.publicNetworkOnly || tenantId || leaseId
         ? {
             ...started.envelope,
             metadata: {
               ...started.envelope.metadata,
               ...(params.req.internal?.publicNetworkOnly ? { remoteCaptureOutput: true } : {}),
               ...(tenantId ? { remoteCaptureTenantId: tenantId } : {}),
+              ...(leaseId ? { remoteCaptureLeaseId: leaseId } : {}),
             },
           }
         : started.envelope,
@@ -510,6 +512,7 @@ async function finishRecovered(
     sessionName: params.sessionName,
     sessionStore: params.sessionStore,
     device: session.device,
+    owner: resolveRecordingOwner(params.req, session),
   });
   if (recovery.kind === 'completed') {
     return { completion: recovery.completion, recordsSessionAction: false };
@@ -523,6 +526,10 @@ async function finishRecovered(
     acquireControl: exactRecoveryControl(params, session.device, needsReadiness),
   });
   return { completion, recordsSessionAction: true };
+}
+
+function resolveRecordingOwner(req: DaemonRequest, session: SessionState) {
+  return req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(req, session);
 }
 
 /**

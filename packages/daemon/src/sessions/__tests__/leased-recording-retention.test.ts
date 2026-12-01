@@ -141,7 +141,12 @@ function publishRecordingSession(
     fence: { token: 'recording-fence', generation: 1 },
     lifecycle: 'open',
     descriptor: { version: 1, body: { recordingId: 'checkout-flow' } },
-    metadata: { phase: 'active' },
+    metadata: {
+      phase: 'active',
+      ...(options.leased !== false
+        ? { remoteCaptureTenantId: TENANT, remoteCaptureLeaseId: LEASE_ID }
+        : {}),
+    },
   });
   session.screenRecording = { handle, envelope };
   screenRecordingResourceStore.write(
@@ -208,20 +213,15 @@ test('a retained recording is deleted once its tenant downloads it', async (t) =
   });
   const port = await listenOnLoopback(server);
   try {
-    for (const runId of [undefined, 'run-2']) {
-      for (const route of ['/artifacts', `/artifacts/${video!.id}`]) {
-        const denied = await fetch(`http://127.0.0.1:${port}${route}`, {
-          headers: {
-            [DAEMON_HTTP_LEASE_HEADER]: LEASE_ID,
-            ...(runId ? { [DAEMON_HTTP_RUN_HEADER]: runId } : {}),
-          },
-        });
-        expect(denied.status).not.toBe(200);
-        expect(fs.existsSync(recordingExport.outPath)).toBe(true);
-      }
+    for (const route of ['/artifacts', `/artifacts/${video!.id}`]) {
+      const denied = await fetch(`http://127.0.0.1:${port}${route}`, {
+        headers: { [DAEMON_HTTP_LEASE_HEADER]: LEASE_ID, [DAEMON_HTTP_RUN_HEADER]: 'run-2' },
+      });
+      expect(denied.status).toBe(401);
+      expect(fs.existsSync(recordingExport.outPath)).toBe(true);
     }
     const response = await fetch(`http://127.0.0.1:${port}/artifacts/${video!.id}`, {
-      headers: { [DAEMON_HTTP_LEASE_HEADER]: LEASE_ID, [DAEMON_HTTP_RUN_HEADER]: 'run-1' },
+      headers: { [DAEMON_HTTP_LEASE_HEADER]: LEASE_ID },
     });
 
     expect(await response.text()).toBe('video');
@@ -284,6 +284,7 @@ test('a record stop replay after a leased teardown serves the artifacts teardown
     sessionName: ADDRESS,
     sessionStore,
     device: IOS_SIMULATOR,
+    owner: { tenantId: TENANT, leaseId: LEASE_ID },
   });
   if (recovery.kind !== 'completed') throw new Error(`expected a replay, got ${recovery.kind}`);
   const replayed = finalizeDaemonResponse(

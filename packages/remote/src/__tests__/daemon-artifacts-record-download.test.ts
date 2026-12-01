@@ -18,6 +18,7 @@ async function withRecordingServer(
     cwd: string,
     stop: ReturnType<typeof recordStop>,
     artifactRequests: string[],
+    requestHeaders: http.IncomingHttpHeaders[],
   ) => Promise<void>,
 ): Promise<void> {
   if (await skipWhenLoopbackUnavailable(t, 'remote recording download')) return;
@@ -25,9 +26,11 @@ async function withRecordingServer(
   const cwd = path.join(root, 'cwd');
   fs.mkdirSync(cwd);
   const artifactRequests: string[] = [];
+  const requestHeaders: http.IncomingHttpHeaders[] = [];
   // Each artifact's bytes are its own id, served as binary so the body is never read as HTML.
   const server = http.createServer((req, res) => {
     artifactRequests.push(req.url ?? '');
+    requestHeaders.push(req.headers);
     res.writeHead(200, { 'content-type': 'application/octet-stream' });
     res.end(path.basename(req.url ?? ''));
   });
@@ -37,6 +40,7 @@ async function withRecordingServer(
       cwd,
       recordStop(`http://127.0.0.1:${port}`, cwd, path.join(root, 'state')),
       artifactRequests,
+      requestHeaders,
     );
   } finally {
     await closeLoopbackServer(server);
@@ -72,9 +76,14 @@ const video = {
 } satisfies DaemonArtifact;
 
 test('record stop ignores the daemon localPath and warns about the cwd download', async (t) => {
-  await withRecordingServer(t, async (cwd, stop) => {
+  await withRecordingServer(t, async (cwd, stop, _requests, requestHeaders) => {
     const hostile = path.resolve(cwd, '../hostile.mp4');
-    const data = await stop([{ ...video, localPath: hostile }]);
+    const downloadScope = { leaseId: '0123456789abcdef0123456789abcdef', tenantId: 'tenant-a' };
+    const data = await stop([{ ...video, localPath: hostile, downloadScope }]);
+    expect(requestHeaders[0]).toMatchObject({
+      'x-agent-device-lease-id': downloadScope.leaseId,
+      'x-agent-device-tenant': downloadScope.tenantId,
+    });
     const fallback = path.join(cwd, 'clip.mp4');
     expect(fs.existsSync(hostile)).toBe(false);
     expect(fs.readFileSync(fallback, 'utf8')).toBe('video');

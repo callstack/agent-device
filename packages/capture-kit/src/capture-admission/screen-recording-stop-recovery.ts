@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import type { JsonObject } from '@agent-device/contracts/client';
 import { isRecordingScope, type RecordingAppIdentity } from '@agent-device/contracts/recording';
 import { isNativePathDisposition } from '@agent-device/contracts/recording-native-path';
@@ -50,11 +51,23 @@ type ScreenRecordingManifestParams = Readonly<{
 }>;
 
 export function resolveScreenRecordingStopRecovery(
-  params: ScreenRecordingManifestParams & Readonly<{ device: DeviceInfo }>,
+  params: ScreenRecordingManifestParams &
+    Readonly<{
+      device: DeviceInfo;
+      owner: Readonly<{ tenantId?: string; leaseId?: string }>;
+    }>,
 ): ScreenRecordingStopRecovery {
   const { resourcePath, record } = readSessionManifest(params);
   if (record.status !== 'decoded') return { kind: 'none' };
   assertManifestBelongsToRequest(params, record.envelope);
+  if (
+    record.envelope.metadata?.remoteCaptureTenantId !== params.owner.tenantId ||
+    record.envelope.metadata?.remoteCaptureLeaseId !== params.owner.leaseId
+  ) {
+    throw new AppError('UNAUTHORIZED', 'Screen recording belongs to a different tenant or lease', {
+      reason: LEASE_REASONS.scopeMismatch.reason,
+    });
+  }
   if (record.envelope.lifecycle !== 'completed') return { kind: 'open', resourcePath };
   const completion = readReplayableStoredCompletion(record.envelope.metadata);
   if (completion === undefined) {

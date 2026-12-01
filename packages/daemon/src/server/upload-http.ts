@@ -23,7 +23,7 @@ import { normalizeRequiredLeaseId } from '../resources/lease-registry-scope.ts';
 const DIRECT_UPLOAD_PATH_PREFIX = '/upload/direct/';
 
 const UPLOAD_LEASE_REASONS = {
-  // A leased upload needs an authenticated tenant and a named run and lease registry.
+  // A leased upload needs a tenant and lease registry.
   admissionRequired: { reason: 'UPLOAD_LEASE_ADMISSION_REQUIRED' },
 } as const satisfies ReasonTable<'uploads'>;
 
@@ -155,19 +155,18 @@ function admitUploadLease(
   if (
     typeof header !== 'string' ||
     !header.trim() ||
-    typeof runId !== 'string' ||
-    !runId.trim() ||
+    (runId !== undefined && typeof runId !== 'string') ||
     !tenantId ||
     !leaseRegistry
   ) {
     throw new AppError(
       'UNAUTHORIZED',
-      'Upload lease requires an admitted tenant, run and lease registry',
+      'Upload lease requires an admitted tenant and lease registry',
       { reason: UPLOAD_LEASE_REASONS.admissionRequired.reason },
     );
   }
   const leaseId = normalizeRequiredLeaseId(header);
-  leaseRegistry.assertUploadLeaseAdmission({ leaseId, tenantId, runId: runId.trim() });
+  leaseRegistry.assertUploadLeaseAdmission({ leaseId, tenantId, runId });
   return leaseId;
 }
 

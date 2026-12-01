@@ -108,23 +108,29 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
       const providerSessionId = readFlagString(req.flags, 'providerSessionId');
-      if (
-        !leaseScope.leaseId &&
-        !providerSessionId &&
-        args.sessionStore.get(args.sessionName)?.lease
-      ) {
+      const session = args.sessionStore.get(args.sessionName);
+      if (!leaseScope.leaseId && !providerSessionId && session?.lease) {
         throw new AppError('INVALID_ARGS', 'Leased session artifacts require --lease-id', {
           reason: LEASE_HANDLER_REASONS.artifactLeaseIdRequired.reason,
           hint: 'Pass --lease-id and --run-id for the lease that produced the artifacts.',
         });
       }
+      const sessionScope = resolveRequestOrSessionLeaseScope(req, session);
+      const sessionLease = session?.lease ?? session?.deviceLease;
+      const matchingProviderSession =
+        providerSessionId &&
+        sessionLease &&
+        leaseRegistry.resolveProviderSession({
+          provider: sessionScope.leaseProvider,
+          providerSessionId,
+          tenantId: leaseScope.tenantId,
+          runId: leaseScope.runId,
+        })?.leaseId === sessionLease.leaseId;
       return {
         ok: true,
         data: (await listArtifactsForRequest(
           req,
-          providerSessionId
-            ? resolveRequestOrSessionLeaseScope(req, args.sessionStore.get(args.sessionName))
-            : leaseScope,
+          matchingProviderSession ? sessionScope : leaseScope,
           leaseRegistry,
           cloudArtifactProvider,
           args.host.env,
@@ -534,6 +540,12 @@ async function listArtifactsForRequest(
 ): Promise<AgentArtifactsResult> {
   const providerSessionId = readFlagString(req.flags, 'providerSessionId');
   if (shouldListDaemonArtifacts(leaseScope, providerSessionId)) {
+    if (leaseScope.leaseId) {
+      leaseRegistry.assertArtifactLeaseReadAdmission({
+        ...leaseScope,
+        leaseId: leaseScope.leaseId,
+      });
+    }
     return await listDaemonArtifacts(leaseScope.tenantId, leaseScope.leaseId, hostEnv);
   }
 
@@ -626,7 +638,8 @@ function resolveProviderSession(
   providerSessionId: string | undefined,
 ): ReturnType<LeaseRegistry['resolveProviderSession']> {
   if (!providerSessionId) return undefined;
-  if (!leaseScope.runId) {
+  const runId = leaseScope.runId?.trim();
+  if (!runId) {
     throw new AppError('INVALID_ARGS', 'Provider session requires the request run', {
       reason: LEASE_HANDLER_REASONS.providerSessionRunRequired.reason,
       hint: 'Pass --run-id for the run that owns this provider session.',
@@ -636,7 +649,7 @@ function resolveProviderSession(
     provider: leaseScope.leaseProvider,
     providerSessionId,
     tenantId: leaseScope.tenantId,
-    runId: leaseScope.runId,
+    runId,
   });
   if (providerSession) return providerSession;
   throw new AppError('UNAUTHORIZED', 'Provider session is not owned by the request tenant', {

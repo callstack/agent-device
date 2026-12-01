@@ -579,7 +579,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `artifact_size_mismatch` | The artifact stream ended at a different size than the daemon recorded; `details` gives both sizes. |
-| `ARTIFACT_LEASE_ADMISSION_REQUIRED` | A leased artifact request needs a named run and lease registry. |
+| `ARTIFACT_LEASE_ADMISSION_REQUIRED` | A leased artifact request needs a tenant and lease registry. |
 
 ### Artifact extraction
 
@@ -1079,7 +1079,7 @@ These reasons can come from more than one command.
 | `UPLOAD_FINALIZE_CLEANUP_FAILED` | Finalizing the upload failed, and removing its staged files failed too; `details.originalError` holds the first failure. |
 | `UPLOAD_CAPACITY_EXCEEDED` | A new upload would exceed the active upload count or reserved byte budget. |
 | `RESUMABLE_UPLOAD_LEASE_MISMATCH` | A staged upload belongs to another lease of the same tenant. |
-| `UPLOAD_LEASE_ADMISSION_REQUIRED` | A leased upload needs an authenticated tenant and a named run and lease registry. |
+| `UPLOAD_LEASE_ADMISSION_REQUIRED` | A leased upload needs a tenant and lease registry. |
 | `transfer_ingress_deadline_exceeded` | The upload request exceeded its aggregate deadline (`details.timeoutMs`), which also covers processing after the body arrived. |
 | `upload_canceled` | The client disconnected or canceled before the upload finished. |
 

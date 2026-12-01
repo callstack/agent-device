@@ -100,6 +100,11 @@ function registerDownloadableArtifacts(
   const register = (artifact: PendingArtifact): DaemonArtifact => {
     const artifactPath = artifact.path as string;
     const delivered = daemonDeliveredArtifact(artifact);
+    const admittedLease = req.internal?.admittedLease;
+    const leaseId = admittedLease?.leaseId ?? resolveLeaseScope(req).leaseId;
+    const tenantId = delivered
+      ? delivered.tenantId
+      : (captureOutputTenantId(data) ?? admittedLease?.tenantId ?? req.meta?.tenantId);
     return {
       field: artifact.field,
       // Omitted (not null/undefined-valued) when untyped, matching the
@@ -107,10 +112,8 @@ function registerDownloadableArtifacts(
       ...(artifact.artifactType !== undefined ? { artifactType: artifact.artifactType } : {}),
       artifactId: trackArtifact({
         artifactPath,
-        tenantId: delivered
-          ? delivered.tenantId
-          : (captureOutputTenantId(data) ?? req.meta?.tenantId),
-        leaseId: req.internal?.admittedLease?.leaseId ?? resolveLeaseScope(req).leaseId,
+        tenantId,
+        leaseId,
         artifactType: artifact.artifactType,
         fileName: artifact.fileName,
         ...(artifact.deleteAfterDownload === false ? { deleteAfterDownload: false } : {}),
@@ -118,6 +121,7 @@ function registerDownloadableArtifacts(
           ? { displayRotation: artifact.displayRotation }
           : {}),
       }),
+      ...(leaseId ? { downloadScope: { leaseId, tenantId } } : {}),
       fileName: artifact.fileName,
       localPath: artifact.localPath,
       scriptPublicationId: artifact.scriptPublicationId,
