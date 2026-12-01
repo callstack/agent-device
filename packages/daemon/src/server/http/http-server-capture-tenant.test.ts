@@ -80,6 +80,7 @@ test.each([false, true])(
     const server = await createDaemonHttpServer({
       token: 'capture-token',
       handleRequest,
+      leaseRegistry,
       env: { AGENT_DEVICE_HTTP_AUTH_HOOK: hookPath },
       cwd: root,
     });
@@ -122,8 +123,11 @@ test.each([false, true])(
       const artifactId = stopped.data?.artifacts?.[0]?.artifactId;
       expect(artifactId).toBeTypeOf('string');
       expect(await listDownloadableArtifacts('tenant-b', {})).toEqual([]);
+      expect(await listDownloadableArtifacts(tenantId, {})).toEqual([]);
       expect(
-        (await listDownloadableArtifacts(tenantId, {})).some(({ id }) => id === artifactId),
+        (await listDownloadableArtifacts(tenantId, {}, lease.leaseId)).some(
+          ({ id }) => id === artifactId,
+        ),
       ).toBe(true);
 
       const recovered = await stop();
@@ -131,11 +135,21 @@ test.each([false, true])(
       if (recovered.ok) expect(recovered.data?.artifacts?.[0]?.artifactId).toBe(artifactId);
 
       const otherTenant = await fetch(`${base}/artifacts/${artifactId}`, {
-        headers: { authorization: 'Bearer capture-token', 'x-tenant': 'tenant-b' },
+        headers: {
+          authorization: 'Bearer capture-token',
+          'x-tenant': 'tenant-b',
+          'x-agent-device-lease-id': lease.leaseId,
+          'x-agent-device-run-id': lease.runId,
+        },
       });
       expect(otherTenant.status).toBe(401);
       const ownTenant = await fetch(`${base}/artifacts/${artifactId}`, {
-        headers: { authorization: 'Bearer capture-token', 'x-tenant': tenantId },
+        headers: {
+          authorization: 'Bearer capture-token',
+          'x-tenant': tenantId,
+          'x-agent-device-lease-id': lease.leaseId,
+          'x-agent-device-run-id': lease.runId,
+        },
       });
       expect(ownTenant.status).toBe(200);
       expect(await ownTenant.text()).toBe('private-recording');
