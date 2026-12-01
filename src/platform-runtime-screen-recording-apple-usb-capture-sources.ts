@@ -177,13 +177,18 @@ function readRecordOrNone(file: string): CaptureSourceRecord | undefined {
   }
 }
 
-/** Reads one record without following a link. A missing, oversized or malformed file holds none. */
+/**
+ * Reads one record without following a link. A missing, oversized or malformed file holds none, and
+ * so does a file that another user owns or can write: a store directory that was once open to others
+ * can still hold files they planted, and admitting the directory does not remove them.
+ */
 function readRecord(file: string, deviceKey?: string): CaptureSourceRecord | undefined {
   const descriptor = openVerifiedFileForRead(file);
   if (descriptor === undefined) return undefined;
   let text: string;
   try {
-    if (fs.fstatSync(descriptor).size > MAX_RECORD_BYTES) return undefined;
+    const stats = fs.fstatSync(descriptor);
+    if (!isOwnPrivateFile(stats) || stats.size > MAX_RECORD_BYTES) return undefined;
     text = fs.readFileSync(descriptor, 'utf8');
   } finally {
     fs.closeSync(descriptor);
@@ -197,6 +202,11 @@ function readRecord(file: string, deviceKey?: string): CaptureSourceRecord | und
   const record = asRecord(value);
   if (!record || (deviceKey !== undefined && record.deviceKey !== deviceKey)) return undefined;
   return record;
+}
+
+function isOwnPrivateFile(stats: fs.Stats): boolean {
+  const uid = process.getuid?.();
+  return (uid === undefined || stats.uid === uid) && (stats.mode & 0o022) === 0;
 }
 
 function asRecord(value: unknown): CaptureSourceRecord | undefined {

@@ -493,3 +493,38 @@ test('a device with a namesake that learned no source still falls back to the ru
     1,
   );
 });
+
+test.each([
+  ['another user owns', 'owner'],
+  ['another user can write', 'mode'],
+] as const)('a record that %s is ignored, and the next start learns over it', async (_case, exposure) => {
+  const cabled = iphone(exposure === 'owner' ? '00008130-000000000000A10E' : '00008130-000000000000A11E');
+  const inventory = async () => [cabled];
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(cabled, inventory);
+  const store = path.join(home, '.agent-device', 'ios-usb-capture-sources');
+  const [name] = fs.readdirSync(store);
+  const record = path.join(store, name!);
+  fs.writeFileSync(record, fs.readFileSync(record, 'utf8').replace(SOURCE_A, SOURCE_B));
+
+  const realFstat = fs.fstatSync;
+  if (exposure === 'owner') {
+    vi.spyOn(fs, 'fstatSync').mockImplementation(((descriptor: number) => {
+      const stats = realFstat(descriptor);
+      return Object.assign(Object.create(Object.getPrototypeOf(stats) as object), stats, {
+        uid: stats.uid + 1,
+      });
+    }) as typeof fs.fstatSync);
+  } else {
+    fs.chmodSync(record, 0o620);
+  }
+  try {
+    recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+    await startIn(cabled, inventory);
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(helperArgs(1)).not.toContain('--device-uid');
+  expect(fs.readFileSync(record, 'utf8')).toContain(SOURCE_A);
+  expect(fs.statSync(record).mode & 0o777).toBe(0o600);
+});
