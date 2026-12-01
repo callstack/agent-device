@@ -16,10 +16,18 @@ const MAX_CACHED_PATTERNS = 128;
 const MAX_PATTERN_PATHS = 32;
 const MAX_MULTILINE_VALUE_LENGTH = 16_384;
 const MAX_MULTILINE_WORK = 131_072;
+const MAX_ORDERED_WORK = 1_000_000;
 const parser = new RegExpParser();
 type RegexElement = AST.Alternative['elements'][number];
 type LiteralMatcher = { literal: string; wholeOnly: boolean; lineRegex?: RegExp };
-type Matcher = LiteralMatcher | { regex: RegExp; multilineRegex: RegExp; canSpanLines: boolean };
+type Matcher =
+  | LiteralMatcher
+  | { runs: RegExp[] }
+  | {
+      regex: RegExp;
+      multilineRegex: RegExp;
+      canSpanLines: boolean;
+    };
 const matcherCache = new Map<string, Matcher>();
 
 export function requiresExactMaestroRegexMatch(pattern: string): boolean {
@@ -39,6 +47,7 @@ export function matchesMaestroRegex(
   const matcher = matcherForPattern(pattern);
   if ('literal' in matcher) return matchesLiteral(value, matcher);
   if (normalizeText(value) === normalizeText(pattern)) return true;
+  if ('runs' in matcher) return matchesOrderedRuns(value, pattern, matcher.runs);
   if (!hasLineTerminator(value)) return matcher.regex.test(value);
   // A whole-value match has one anchored start. The work budget below limits how many
   // line-boundary starts the multiline engine may try, not this bounded single start.
@@ -121,6 +130,39 @@ function matchesAnyLine(value: string, regex: RegExp): boolean {
   return regex.test(value.slice(start));
 }
 
+function matchesOrderedRuns(value: string, pattern: string, runs: RegExp[]): boolean {
+  let cursor = 0;
+  let work = 0;
+  for (const [index, run] of runs.entries()) {
+    let start = cursor;
+    for (; start <= value.length; start += 1) {
+      if ((work += 1 + run.source.length) > MAX_ORDERED_WORK) indeterminateMaestroRegex();
+      if (
+        index === 0 &&
+        !pattern.startsWith('.*') &&
+        start > 0 &&
+        !isLineTerminator(value[start - 1])
+      )
+        continue;
+      run.lastIndex = start;
+      if (!run.test(value)) continue;
+      const end = run.lastIndex;
+      if (
+        index === runs.length - 1 &&
+        !pattern.endsWith('.*') &&
+        end !== value.length &&
+        !isLineTerminator(value[end])
+      ) {
+        continue;
+      }
+      cursor = end;
+      break;
+    }
+    if (start > value.length) return false;
+  }
+  return true;
+}
+
 function matcherForPattern(pattern: string): Matcher {
   const cached = matcherCache.get(pattern);
   if (cached) return cached;
@@ -136,13 +178,16 @@ function matcherForPattern(pattern: string): Matcher {
     matcher = { literal, wholeOnly };
   } else {
     if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
-    const canSpanLines = assertBoundedMaestroPattern(pattern);
+    const bounded = assertBoundedMaestroPattern(pattern);
     try {
-      matcher = {
-        regex: new RegExp(`^(?:${pattern})$`, 'is'),
-        multilineRegex: new RegExp(`^(?:${pattern})$`, 'ims'),
-        canSpanLines,
-      };
+      matcher =
+        typeof bounded === 'boolean'
+          ? {
+              regex: new RegExp(`^(?:${pattern})$`, 'is'),
+              multilineRegex: new RegExp(`^(?:${pattern})$`, 'ims'),
+              canSpanLines: bounded,
+            }
+          : { runs: bounded };
     } catch {
       unsafeMaestroRegex();
     }
@@ -154,7 +199,7 @@ function matcherForPattern(pattern: string): Matcher {
   return matcher;
 }
 
-function assertBoundedMaestroPattern(pattern: string): boolean {
+function assertBoundedMaestroPattern(pattern: string): boolean | RegExp[] {
   let parsed: AST.Pattern;
   try {
     parsed = parser.parsePattern(pattern);
@@ -194,10 +239,32 @@ function assertBoundedMaestroPattern(pattern: string): boolean {
       });
     },
   });
+  const ordered = orderedLiteralRuns(parsed);
+  if (ordered) return ordered;
   for (const alternative of parsed.alternatives) {
     for (const path of expandedPaths(alternative.elements)) assertDisjointQuantifiers(path);
   }
   return parsed.alternatives.some((alternative) => alternative.elements.some(elementCanSpanLines));
+}
+
+function orderedLiteralRuns(pattern: AST.Pattern): RegExp[] | undefined {
+  if (pattern.alternatives.length !== 1) return undefined;
+  const elements = pattern.alternatives[0]!.elements;
+  const wildcard = (element: RegexElement): boolean =>
+    element.type === 'Quantifier' &&
+    element.element.type === 'CharacterSet' &&
+    element.element.kind === 'any' &&
+    element.min === 0 &&
+    element.max === Infinity &&
+    element.greedy;
+  if (elements.filter(wildcard).length < 2) return undefined;
+  if (elements.some((element) => element.type !== 'Character' && !wildcard(element))) {
+    return undefined;
+  }
+  return pattern.raw
+    .split('.*')
+    .filter(Boolean)
+    .map((source) => new RegExp(source, 'iy'));
 }
 
 function elementCanSpanLines(element: RegexElement): boolean {

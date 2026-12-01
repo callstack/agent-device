@@ -28,9 +28,6 @@ test.each([
   '(?:(?:a|ab)(?:c|bc))*',
   'a*a*',
   'a*b*a*',
-  '.*a.*b',
-  '.*x.*y.*z',
-  '.*a.*a.*a.*b',
   '(a*)(a*)b',
   '(?:aa)+a+b',
   'a{10001}',
@@ -60,15 +57,50 @@ test('refuses a nullable separator before matching a maximum-length node value',
   );
 });
 
-test('refuses overlapping wildcard and grouped repetitions before a long node value runs', () => {
+test('refuses overlapping grouped repetitions before a long node value runs', () => {
   const value = `${'a\n'.repeat(4096)}X`;
-  for (const pattern of ['.*a.*b', '.*a.*a.*a.*b', '(a*)(a*)b']) {
-    expect(() => matchesMaestroRegex(value, pattern)).toThrow(
-      expect.objectContaining({
-        details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
-      }),
-    );
+  expect(() => matchesMaestroRegex(value, '(a*)(a*)b')).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
+});
+
+test('ordered wildcard literals retain Maestro full and multiline matching', () => {
+  for (const [value, pattern, expected] of [
+    ['xxaYYb', '.*a.*b', true],
+    ['a\nZZ', '.*a.*b', false],
+    ['a\nb', '.*a.*b', true],
+    ['Order\nconfirmed', '.*Order.*confirmed.*', true],
+    ['xYyZz', '.*x.*y.*z', true],
+    ['Å\nβ', '.*å.*β', true],
+    ['a\r\nb', '.*a.*b', true],
+    ['a\u2028b', '.*a.*b', true],
+    ['ababa', '.*aba', true],
+    ['aababa', '.*a.*aba', true],
+    ['a.b\nc', String.raw`.*a\.b.*c`, true],
+    ['aX\nbYc', 'a.*b.*c', true],
+    ['xaX\nbYc', 'a.*b.*c', false],
+    ['a\nbX', '.*a.*b', false],
+    ['a'.repeat(8192) + 'b', '.*a.*b', true],
+    ['a'.repeat(8192) + 'X', '.*a.*b', false],
+  ] as const) {
+    expect(matchesMaestroRegex(value, pattern)).toBe(expected);
   }
+});
+
+test('ordered wildcard work exhaustion remains indeterminate', () => {
+  const pattern = `.*${'a'.repeat(99)}b.*c`;
+  expect(() => matchesMaestroRegex('a'.repeat(11_000), pattern)).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+  expect(() => matchesMaestroRegex('x'.repeat(1_000_001), 'a.*b.*c')).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
 });
 
 test('extracts only patterns that are exact literals', () => {
