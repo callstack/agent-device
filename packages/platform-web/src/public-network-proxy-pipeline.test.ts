@@ -79,6 +79,38 @@ test('a timed-out lookup holds its admission slot until DNS settles', async () =
   }
 });
 
+test('timed-out DNS work counts across proxy lifetimes until the lookups settle', async () => {
+  resolver.calls = 0;
+  resolver.forceDeadline = true;
+  const proxies = [];
+  try {
+    for (let index = 0; index < 3; index += 1) {
+      proxies.push(await startPublicNetworkProxy({ currentHostInterfaces: () => ({}) }));
+    }
+    const [first, second, replacement] = proxies;
+    assert.ok(first && second && replacement);
+    for (const proxy of [first, second]) {
+      const answers = await Promise.all(Array.from({ length: 8 }, () => rawRequest(proxy.url)));
+      for (const answer of answers) {
+        assert.match(answer, /x-agent-device-refusal: upstream_unavailable/iu);
+      }
+      await proxy.close();
+    }
+    assert.match(await rawRequest(replacement.url), /x-agent-device-refusal: capacity_exceeded/iu);
+    assert.equal(resolver.calls, 16);
+    resolver.pending.shift()?.([]);
+    assert.match(
+      await rawRequest(replacement.url),
+      /x-agent-device-refusal: upstream_unavailable/iu,
+    );
+    assert.equal(resolver.calls, 17);
+  } finally {
+    for (const resolve of resolver.pending.splice(0)) resolve([]);
+    resolver.forceDeadline = false;
+    await Promise.all(proxies.map((proxy) => proxy.close()));
+  }
+});
+
 test('a later DNS answer that rebinds to loopback is refused', async () => {
   resolver.calls = 0;
   const proxy = await startPublicNetworkProxy({ currentHostInterfaces: () => ({}) });

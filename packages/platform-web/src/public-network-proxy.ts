@@ -10,10 +10,12 @@ const MAX_HEADERS_BYTES = 16 * 1024;
 const MAX_CONNECTIONS_PER_PROXY = 32;
 const MAX_CONNECTIONS_TOTAL = 64;
 const MAX_PENDING_RESOLUTIONS_PER_PROXY = 8;
+const MAX_PENDING_RESOLUTIONS_TOTAL = 16;
 const MAX_TUNNEL_BYTES_EACH_WAY = 64 * 1024 * 1024;
 const ADMISSION_TIMEOUT_MS = 5_000;
 const IDLE_TIMEOUT_MS = 30_000;
 let activeConnections = 0;
+let pendingResolutionsTotal = 0;
 
 export type PublicNetworkProxy = Readonly<{
   url: string;
@@ -38,6 +40,7 @@ type Refusal =
   | 'capacity_exceeded'
   | 'upstream_unavailable';
 type Destination = Readonly<{ hostname: string; port: number; host: string; path?: string }>;
+type Connection = ReturnType<typeof ownConnection>;
 
 /** A bounded loopback proxy owned by one confined managed browser session. */
 export async function startPublicNetworkProxy(
@@ -45,7 +48,7 @@ export async function startPublicNetworkProxy(
 ): Promise<PublicNetworkProxy> {
   const { admitPublicDestinationAddress } = await import('./public-network-addresses.ts');
   let routeProof: { url: string; observed: boolean } | undefined;
-  const sockets = new Set<net.Socket>();
+  const connections = new Map<net.Socket, Connection>();
   const usedHttpSockets = new WeakSet<net.Socket>();
   const admission: Admission = {
     currentHostInterfaces: options.currentHostInterfaces,
@@ -73,7 +76,9 @@ export async function startPublicNetworkProxy(
       response.end('<!doctype html><title>Managed proxy route</title>');
       return;
     }
-    void forwardHttp(request, response, admission).catch(() => {
+    const connection = connections.get(request.socket);
+    if (!connection) return;
+    void forwardHttp(request, response, admission, connection).catch(() => {
       if (!response.headersSent) refuseResponse(response, 502, 'upstream_unavailable');
       else response.destroy();
     });
@@ -84,30 +89,38 @@ export async function startPublicNetworkProxy(
   server.keepAliveTimeout = 1_000;
   server.setTimeout(IDLE_TIMEOUT_MS, (socket) => socket.destroy());
   server.on('connection', (socket) => {
-    if (sockets.size >= MAX_CONNECTIONS_PER_PROXY || activeConnections >= MAX_CONNECTIONS_TOTAL) {
+    if (
+      connections.size >= MAX_CONNECTIONS_PER_PROXY ||
+      activeConnections >= MAX_CONNECTIONS_TOTAL
+    ) {
       socket.destroy();
       return;
     }
-    sockets.add(socket);
     activeConnections += 1;
-    socket.once('close', () => {
-      sockets.delete(socket);
-      activeConnections -= 1;
-    });
+    connections.set(
+      socket,
+      ownConnection(socket, () => {
+        connections.delete(socket);
+        activeConnections -= 1;
+      }),
+    );
   });
   server.on('clientError', (_error, socket) => socket.destroy());
-  server.on('upgrade', (request, socket, head) => {
-    socket.pause();
-    void forwardWebSocket(request, socket as net.Socket, head, admission).catch(() => {
-      refuseSocket(socket as net.Socket, 502, 'upstream_unavailable');
+  for (const [event, forward] of [
+    ['upgrade', forwardWebSocket],
+    ['connect', forwardConnect],
+  ] as const) {
+    server.on(event, (request, stream, head) => {
+      const client = request.socket;
+      const connection = connections.get(client);
+      if (!connection || client.destroyed) return;
+      if (stream !== client) stream.on('error', () => client.destroy());
+      connection.takeOver();
+      void forward(request, connection, head, admission).catch(() => {
+        refuseSocket(client, 502, 'upstream_unavailable');
+      });
     });
-  });
-  server.on('connect', (request, client, head) => {
-    client.pause();
-    void forwardConnect(request, client as net.Socket, head, admission).catch(() => {
-      refuseSocket(client as net.Socket, 502, 'upstream_unavailable');
-    });
-  });
+  }
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -132,21 +145,65 @@ export async function startPublicNetworkProxy(
       return { url: current.url, observed: () => current.observed };
     },
     close() {
-      closing ??= new Promise<void>((resolve) => {
-        for (const socket of sockets) socket.destroy();
-        server.close(() => resolve());
-      });
+      closing ??= Promise.all([
+        new Promise<void>((resolve) => server.close(() => resolve())),
+        ...Array.from(connections.values(), (connection) => {
+          connection.client.destroy();
+          return connection.closed;
+        }),
+      ]).then(() => undefined);
       return closing;
+    },
+  };
+}
+
+function ownConnection(client: net.Socket, release: () => void) {
+  const upstreams = new Set<net.Socket>();
+  const { promise: closed, resolve } = Promise.withResolvers<void>();
+  let clientClosed = false;
+  const releaseIfClosed = () => {
+    if (!clientClosed || upstreams.size) return;
+    release();
+    resolve();
+  };
+  const destroyClient = () => client.destroy();
+  client.once('close', () => {
+    clientClosed = true;
+    for (const upstream of upstreams) upstream.destroy();
+    releaseIfClosed();
+  });
+  return {
+    client,
+    closed,
+    takeOver() {
+      client.on('error', destroyClient);
+      client.once('end', destroyClient);
+      client.setTimeout(IDLE_TIMEOUT_MS, destroyClient);
+      client.pause();
+      // Observe a disconnect during admission without consuming buffered tunnel data.
+      client.read(0);
+    },
+    track(upstream: net.Socket) {
+      upstreams.add(upstream);
+      upstream.once('close', () => {
+        upstreams.delete(upstream);
+        releaseIfClosed();
+      });
+      return upstream;
+    },
+    startTunnel() {
+      client.off('end', destroyClient);
     },
   };
 }
 
 async function forwardConnect(
   request: http.IncomingMessage,
-  client: net.Socket,
+  connection: Connection,
   head: Buffer,
   admission: Admission,
 ): Promise<void> {
+  const { client } = connection;
   const target = connectDestination(request);
   if (target === undefined || head.length !== 0) {
     refuseSocket(client, 400, 'invalid_destination');
@@ -154,36 +211,29 @@ async function forwardConnect(
   }
   const admitted = await admitSocketDestination(target, client, admission);
   if (!admitted) return;
-  let upstream: net.Socket;
-  try {
-    upstream = await dial(admitted.address, admitted.family, target.port);
-  } catch {
-    refuseSocket(client, 502, 'upstream_unavailable');
-    return;
-  }
+  const upstream = await dial(connection, admitted.address, admitted.family, target.port);
   if (client.destroyed) {
     upstream.destroy();
     return;
   }
   client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-  bridgeSockets(client, upstream);
+  bridgeSockets(connection, upstream);
 }
 
 function bridgeSockets(
-  client: net.Socket,
+  connection: Connection,
   upstream: net.Socket,
   head?: Buffer,
   upstreamHead?: Buffer,
 ): void {
+  const { client } = connection;
+  connection.startTunnel();
   const closeBoth = () => {
     client.destroy();
     upstream.destroy();
   };
-  client.once('error', closeBoth);
   upstream.once('error', closeBoth);
-  client.once('close', () => upstream.destroy());
   upstream.once('close', () => client.destroy());
-  client.setTimeout(IDLE_TIMEOUT_MS, closeBoth);
   upstream.setTimeout(IDLE_TIMEOUT_MS, closeBoth);
   let toUpstream = 0;
   let toClient = 0;
@@ -217,10 +267,11 @@ async function admitSocketDestination(
 
 async function forwardWebSocket(
   request: http.IncomingMessage,
-  client: net.Socket,
+  connection: Connection,
   head: Buffer,
   admission: Admission,
 ): Promise<void> {
+  const { client } = connection;
   const target = webSocketDestination(request);
   if (!target || head.length > MAX_HEADERS_BYTES) {
     refuseSocket(client, 400, 'invalid_destination');
@@ -232,19 +283,17 @@ async function forwardWebSocket(
   for (const name of ['proxy-authorization', 'proxy-connection', 'proxy-authenticate']) {
     delete headers[name];
   }
-  const upstream = http.request({
+  const upstream = requestUpstream(connection, {
     host: admitted.address,
     family: admitted.family,
     port: target.port,
     method: 'GET',
     path: target.path,
     headers,
-    agent: false,
     maxHeaderSize: MAX_HEADERS_BYTES,
     timeout: ADMISSION_TIMEOUT_MS,
   });
   const fail = () => refuseSocket(client, 502, 'upstream_unavailable');
-  client.once('close', () => upstream.destroy());
   upstream.once('error', fail);
   upstream.once('timeout', () => upstream.destroy());
   upstream.once('response', () => {
@@ -252,6 +301,10 @@ async function forwardWebSocket(
     fail();
   });
   upstream.once('upgrade', (answer, socket, upstreamHead) => {
+    if (client.destroyed) {
+      socket.destroy();
+      return;
+    }
     const accept = answer.headers['sec-websocket-accept'];
     if (typeof accept !== 'string' || answer.statusCode !== 101) {
       socket.destroy();
@@ -269,7 +322,7 @@ async function forwardWebSocket(
       if (typeof value === 'string') responseHeaders.push(`${name}: ${value}`);
     }
     client.write(`${responseHeaders.join('\r\n')}\r\n\r\n`);
-    bridgeSockets(client, socket, head, upstreamHead);
+    bridgeSockets(connection, socket, head, upstreamHead);
   });
   upstream.end();
 }
@@ -278,6 +331,7 @@ async function forwardHttp(
   request: http.IncomingMessage,
   response: http.ServerResponse,
   admission: Admission,
+  connection: Connection,
 ): Promise<void> {
   const target = httpDestination(request);
   if (target === undefined) {
@@ -305,14 +359,13 @@ async function forwardHttp(
   ]) {
     delete headers[name];
   }
-  const upstream = http.request({
+  const upstream = requestUpstream(connection, {
     host: admitted.address,
     family: admitted.family,
     port: target.port,
     method: request.method,
     path: target.path,
     headers,
-    agent: false,
     maxHeaderSize: MAX_HEADERS_BYTES,
     timeout: IDLE_TIMEOUT_MS,
   });
@@ -357,6 +410,19 @@ async function forwardHttp(
     }
   });
   request.pipe(upstream);
+}
+
+function requestUpstream(
+  connection: Connection,
+  options: http.RequestOptions & { host: string; family: 4 | 6 },
+): http.ClientRequest {
+  return http.request({
+    ...options,
+    createConnection: ({ port }) =>
+      connection.track(
+        net.createConnection({ host: options.host, family: options.family, port: Number(port) }),
+      ),
+  });
 }
 
 function connectDestination(request: http.IncomingMessage): Destination | undefined {
@@ -528,15 +594,20 @@ async function admit(hostname: string, admission: Admission) {
   try {
     let answers: readonly ResolvedAddress[] = [];
     if (!net.isIP(hostname)) {
-      if (admission.pendingResolutions >= MAX_PENDING_RESOLUTIONS_PER_PROXY) {
+      if (
+        admission.pendingResolutions >= MAX_PENDING_RESOLUTIONS_PER_PROXY ||
+        pendingResolutionsTotal >= MAX_PENDING_RESOLUTIONS_TOTAL
+      ) {
         return { ok: false as const, reason: 'capacity_exceeded' as const };
       }
       admission.pendingResolutions += 1;
+      pendingResolutionsTotal += 1;
       const outcome = await settleWithin(async () => {
         try {
           return await dns.lookup(hostname, { all: true, family: 4, verbatim: true });
         } finally {
           admission.pendingResolutions -= 1;
+          pendingResolutionsTotal -= 1;
         }
       }, ADMISSION_TIMEOUT_MS);
       if (outcome.kind === 'deadline') {
@@ -558,9 +629,14 @@ async function admit(hostname: string, admission: Admission) {
   }
 }
 
-async function dial(address: string, family: 4 | 6, port: number): Promise<net.Socket> {
+async function dial(
+  connection: Connection,
+  address: string,
+  family: 4 | 6,
+  port: number,
+): Promise<net.Socket> {
   return await new Promise<net.Socket>((resolve, reject) => {
-    const socket = net.connect({ host: address, family, port });
+    const socket = connection.track(net.connect({ host: address, family, port }));
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error('Public network connection timed out.'));
@@ -572,6 +648,10 @@ async function dial(address: string, family: 4 | 6, port: number): Promise<net.S
     socket.once('error', (error) => {
       clearTimeout(timer);
       reject(error);
+    });
+    socket.once('close', () => {
+      clearTimeout(timer);
+      reject(new Error('Public network connection closed.'));
     });
   });
 }
@@ -587,12 +667,15 @@ function refuseResponse(response: http.ServerResponse, status: number, reason: R
 }
 
 function refuseSocket(socket: net.Socket, status: number, reason: Refusal): void {
-  if (socket.destroyed) return;
+  if (socket.destroyed || socket.writableEnded) return;
+  const timer = setTimeout(() => socket.destroy(), ADMISSION_TIMEOUT_MS);
+  socket.once('close', () => clearTimeout(timer));
   socket.end(
     'HTTP/1.1 ' +
       status +
       ' Refused\r\nConnection: close\r\nContent-Length: 0\r\nx-agent-device-refusal: ' +
       reason +
       '\r\n\r\n',
+    () => socket.destroy(),
   );
 }
