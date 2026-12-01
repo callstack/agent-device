@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { DaemonTransport } from '@agent-device/daemon-client';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { HOSTED_ATTACHMENT_PROVIDER_VARIABLE } from '@agent-device/contracts/provider-plugin-catalog';
+import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
+import { publishFileSync } from '@agent-device/host-kit/file';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type {
   CloudSessionBinding,
@@ -12,13 +13,14 @@ import type {
 } from '@agent-device/remote/remote-connection-state';
 import type { HostedConnectionLease } from '../commands/connection-lease-policy.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
+import { hostedPluginDaemonDir, requireHostedPlugin } from './cloud-plugin-attachment.ts';
 import {
-  attachedPluginEnv,
-  clearedPluginEnv,
-  hostedPluginDaemonDir,
-  requireHostedPlugin,
-} from './cloud-plugin-attachment.ts';
-import { parseCloudAttachment, type CloudAttachment } from './cloud-attachment-schema.ts';
+  attachmentInput,
+  parseCloudAttachment,
+  type CloudAttachment,
+  type PluginCloudAttachment,
+} from './cloud-attachment-schema.ts';
+import { asCloudRecord } from '../cloud-response.ts';
 import {
   admitCloudCredentialDirectory,
   CLOUD_CONNECTION_REASONS,
@@ -32,32 +34,86 @@ import {
   type ConnectionLocation,
 } from './cloud-connection-record.ts';
 
-const CLOUD_ATTACHMENT_REASONS = {
+const SAVED_ATTACHMENT_REASONS = {
   // The saved session attachment is missing, invalid, or for a different transport.
   unavailable: { reason: 'cloud_attachment_unavailable' },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
+/**
+ * A plugin attachment as the client saves it: bound to one generation, with a revision that every
+ * renewal raises. Only the private sidecar holds it.
+ */
+type SavedPluginAttachment = {
+  generation: string;
+  revision: number;
+  attach: PluginCloudAttachment;
+};
+
 export function writeCloudAttachment(
   location: ConnectionLocation,
   attachment: CloudAttachment,
+  generation: string,
 ): void {
   // The pending record makes a partial write unreadable to commands. Write directly so recovery
   // has only one credential file to remove, even if the writer dies mid-write.
   admitCloudCredentialDirectory(location, true);
-  fs.writeFileSync(cloudAttachmentPath(location), JSON.stringify(attachment), {
+  const saved =
+    attachment.kind === 'plugin'
+      ? ({ generation, revision: 1, attach: attachment } satisfies SavedPluginAttachment)
+      : attachment;
+  fs.writeFileSync(cloudAttachmentPath(location), JSON.stringify(saved), {
     flag: 'wx',
     mode: 0o600,
   });
 }
 
-function resolveCloudAttachment(
+/** Atomically replaces the saved plugin attachment of a generation with its next revision. */
+export function replacePluginAttachment(
+  location: ConnectionLocation,
+  generation: string,
+  attachment: PluginCloudAttachment,
+  revision: number,
+): void {
+  if (!admitCloudCredentialDirectory(location, true)) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason);
+  }
+  publishFileSync({
+    destination: cloudAttachmentPath(location),
+    contents: JSON.stringify({ generation, revision, attach: attachment }),
+    mode: 0o600,
+  });
+}
+
+function parseSavedAttachment(
+  value: unknown,
+  session: CloudSessionBinding,
+): { attachment: CloudAttachment; revision?: number } | undefined {
+  if (session.transport === 'agent-device-daemon') {
+    const attachment = parseCloudAttachment(value);
+    return attachment?.kind === 'agent-device-daemon' ? { attachment } : undefined;
+  }
+  const saved = asCloudRecord(value);
+  const attachment = parseCloudAttachment(saved?.attach);
+  if (
+    attachment?.kind !== 'plugin' ||
+    attachment.plugin !== session.plugin ||
+    saved?.generation !== session.generation ||
+    !Number.isSafeInteger(saved.revision) ||
+    (saved.revision as number) < 1
+  )
+    return undefined;
+  return { attachment, revision: saved.revision as number };
+}
+
+/** The saved attachment of a generation; only call it after matching the record to the session. */
+export function readSavedCloudAttachment(
   location: ConnectionLocation,
   session: CloudSessionBinding,
-): CloudAttachment {
-  let attachment: CloudAttachment | undefined;
+): { attachment: CloudAttachment; revision?: number } {
+  let saved: ReturnType<typeof parseSavedAttachment>;
   try {
     if (admitCloudCredentialDirectory(location)) {
-      attachment = parseCloudAttachment(readCloudCredentialJson(cloudAttachmentPath(location)));
+      saved = parseSavedAttachment(readCloudCredentialJson(cloudAttachmentPath(location)), session);
     }
   } catch (error) {
     if (
@@ -67,20 +123,27 @@ function resolveCloudAttachment(
       throw error;
     // Handle a missing or invalid attachment with the same recovery command.
   }
-  if (attachment?.kind !== session.transport) {
+  if (!saved) {
     throw new AppError('COMMAND_FAILED', 'Cloud session attachment is unavailable.', {
-      reason: CLOUD_ATTACHMENT_REASONS.unavailable.reason,
+      reason: SAVED_ATTACHMENT_REASONS.unavailable.reason,
       hint: 'Run agent-device disconnect in this session, then reconnect.',
     });
   }
+  return saved;
+}
+
+function resolveCloudAttachment(
+  location: ConnectionLocation,
+  session: CloudSessionBinding,
+): CloudAttachment {
+  const { attachment } = readSavedCloudAttachment(location, session);
   if (attachment.kind === 'agent-device-daemon') {
     registerDiagnosticSensitiveValue(attachment.daemonAuthToken);
     registerDiagnosticSensitiveValue(attachment.daemonBaseUrl);
   } else {
     registerDiagnosticSensitiveValue(attachment.token);
-    registerDiagnosticSensitiveValue(attachment.apiUrl);
-    if (attachment.platform === 'android') {
-      registerDiagnosticSensitiveValue(attachment.adbWebSocketUrl);
+    for (const value of [attachment.proxyPath, ...Object.values(attachment.data)]) {
+      if (typeof value === 'string' && URL.canParse(value)) registerDiagnosticSensitiveValue(value);
     }
   }
   return attachment;
@@ -95,9 +158,9 @@ type CloudAttachmentOptions = {
 
 export async function bindCloudAttachment(options: CloudAttachmentOptions) {
   const { location, session } = options;
-  await requireSessionPlugin(options);
+  const credentialVariables = await requireSessionPlugin(options);
   return await withCloudConnectionOwner(location, session.generation, () =>
-    bindAttachmentFlags(options, false),
+    bindAttachmentFlags(options, false, credentialVariables),
   );
 }
 
@@ -106,13 +169,16 @@ export async function bindCloudAttachment(options: CloudAttachmentOptions) {
  * generation of its readiness check, or the committed one it revalidates.
  */
 export async function bindOwnedCloudAttachment(options: CloudAttachmentOptions) {
-  await requireSessionPlugin(options);
-  return bindAttachmentFlags(options, true);
+  return bindAttachmentFlags(options, true, await requireSessionPlugin(options));
 }
 
-async function requireSessionPlugin({ host, session }: CloudAttachmentOptions): Promise<void> {
-  if (session.transport !== 'agent-device-daemon')
-    await requireHostedPlugin(session.transport, host.env);
+/** The credential variables of the session's plugin, which none of its commands may carry. */
+async function requireSessionPlugin({
+  host,
+  session,
+}: CloudAttachmentOptions): Promise<readonly string[]> {
+  if (session.plugin === undefined) return [];
+  return (await requireHostedPlugin(session.plugin, host.env)).credentialVariables;
 }
 
 export type BoundCloudAttachment = ReturnType<typeof bindAttachmentFlags>;
@@ -124,6 +190,7 @@ function readOwnedGeneration(location: ConnectionLocation, generation: string, o
 function bindAttachmentFlags(
   options: CloudAttachmentOptions,
   owner: boolean,
+  credentialVariables: readonly string[],
 ): {
   host: HostEnvironment;
   flags: CliFlags;
@@ -134,13 +201,13 @@ function bindAttachmentFlags(
   proxyFront: boolean;
 } {
   const { location, session } = options;
+  const { record, state: scope } = readOwnedGeneration(location, session.generation, owner);
   const attachment = resolveCloudAttachment(location, session);
   const env = { ...options.host.env };
   delete env.AGENT_DEVICE_DAEMON_BASE_URL;
   delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
   delete env.AGENT_DEVICE_DAEMON_TRANSPORT;
   delete env.AGENT_DEVICE_DAEMON_SERVER_MODE;
-  const { record, state: scope } = readOwnedGeneration(location, session.generation, owner);
   const proxyFront =
     attachment.kind === 'agent-device-daemon' && attachment.leasing === 'proxy-front';
   // A proxy front committed before connect named its lease keeps the lease the front issued.
@@ -149,17 +216,16 @@ function bindAttachmentFlags(
   const hostedLease = namesLease
     ? hostedLeaseFor(location, session.generation, record, owner)
     : undefined;
-  if (attachment.kind !== 'agent-device-daemon') {
+  if (attachment.kind === 'plugin') {
     delete env.AGENT_DEVICE_CLOUD_API_KEY;
     delete env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN;
+    // The attached daemon holds no account credential of the provider, only the attachment.
+    for (const name of credentialVariables) delete env[name];
     return {
       host: {
         ...options.host,
         env: {
           ...env,
-          ...clearedPluginEnv(attachment.kind),
-          LIMRUN_HOSTED_ATTACHMENT_DEADLINE: undefined,
-          [HOSTED_ATTACHMENT_PROVIDER_VARIABLE]: undefined,
           AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({
             ...location,
             generation: session.generation,
@@ -277,28 +343,29 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
     state: scope,
     binding,
   } = readCurrentCloudConnection(location, generation, 'staged');
-  if (!record.hostedLeaseId || !scope.leaseBackend || binding.transport === 'agent-device-daemon')
+  if (
+    !record.hostedLeaseId ||
+    !scope.leaseBackend ||
+    binding.plugin === undefined ||
+    (scope.platform !== 'ios' && scope.platform !== 'android')
+  )
     throw refuse();
   const attachment = resolveCloudAttachment(location, binding);
-  if (attachment.kind === 'agent-device-daemon') throw refuse();
+  if (attachment.kind !== 'plugin') throw refuse();
+  const input = attachmentInput(attachment, { ...binding, platform: scope.platform });
+  if (!input) throw refuse();
   const assertCurrent = () => {
     const current = readCurrentCloudConnection(location, generation, 'staged').record.hostedLeaseId;
     if (!current) throw refuse();
+    // No request reaches the provider once the scoped credential expired.
+    if (Date.parse(input.expiresAt) <= Date.now()) throw attachmentTokenExpired();
     return current;
   };
   assertCurrent();
+  const hostedAttachment: HostedPluginAttachment = { plugin: attachment.plugin, input };
   return {
-    host: {
-      ...host,
-      env: {
-        ...host.env,
-        ...attachedPluginEnv(attachment),
-        AGENT_DEVICE_HOSTED_ATTACHMENT: undefined,
-        [HOSTED_ATTACHMENT_PROVIDER_VARIABLE]: attachment.kind,
-        LIMRUN_HOSTED_ATTACHMENT_DEADLINE:
-          attachment.kind === 'limrun' ? binding.deadlineAt : undefined,
-      },
-    },
+    host: { ...host, env: { ...host.env, AGENT_DEVICE_HOSTED_ATTACHMENT: undefined } },
+    hostedAttachment,
     assertCurrent,
     session,
     generation,
@@ -312,6 +379,13 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
       clientId: scope.clientId,
     },
   };
+}
+
+function attachmentTokenExpired(): AppError {
+  return new AppError('COMMAND_FAILED', 'The cloud session credential expired.', {
+    reason: CLOUD_ATTACHMENT_REASONS.tokenRejected.reason,
+    hint: 'Run agent-device connect again with the same options to renew it.',
+  });
 }
 
 export async function protectConnectionTransport(

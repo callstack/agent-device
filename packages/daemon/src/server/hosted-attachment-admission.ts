@@ -1,6 +1,8 @@
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type { HostedDaemonAttachmentIdentity } from '@agent-device/daemon-contracts/daemon-resolution';
+import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
 import { AppError } from '@agent-device/kernel/errors';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import { resolveSessionlessLeaseAdmissionExemption } from '../core/daemon-command-registry.ts';
 import { tenantScopedSessionName } from '../core/session-tenant-scope.ts';
@@ -15,6 +17,12 @@ import {
 export type HostedAttachmentScope = HostedDaemonAttachmentIdentity & {
   lease: SessionLease & { tenantId: string };
   assertCurrent(): string;
+};
+
+/** What a detached attachment daemon binds once it owns its registration. */
+export type HostedAttachmentBinding = HostedAttachmentScope & {
+  host: HostEnvironment;
+  hostedAttachment: HostedPluginAttachment;
 };
 
 export type HostedAuxiliaryAdmission = (request: {

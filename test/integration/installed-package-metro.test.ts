@@ -112,12 +112,12 @@ async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<v
 import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
 import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selectors';
-import type { AgentDevicePlugin, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
+import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
 void [plugins, createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
-type PublicTypes = [AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
+type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };
 `,
   );

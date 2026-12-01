@@ -1,5 +1,6 @@
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
+import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
 import type { PluginDormancy } from '@agent-device/contracts/plugin-inventory';
 import type {
   ConnectionProviderCapabilities,
@@ -121,6 +122,27 @@ export type PluginRuntimeSetup = Readonly<{
 /** Keeps the provider claim when a prerequisite is absent, without starting a runtime. */
 export type PluginDormantSetup = Readonly<{ dormant: PluginDormancy }>;
 
+/**
+ * How a provider drives a session that a cloud service booked. Core validates the booking and passes
+ * the same {@link AttachmentInput} to both members. The registry calls `bind` instead of `setup`.
+ */
+export type HostedAttachmentSupport = Readonly<{
+  /**
+   * Validates the input without I/O and returns the profile facts core cannot read from the
+   * booking. Throw a typed error for input this provider cannot drive.
+   */
+  inspect(input: AttachmentInput): Readonly<{ target: 'mobile' | 'tv' }>;
+  /**
+   * Builds the runtime for the booked device from the input alone: no ambient credentials, no
+   * network I/O, and no device allocation. The runtime never starts or ends a rental. The registry
+   * owns `runtime.shutdown()` and `dispose()`.
+   */
+  bind(
+    host: ProviderPluginHost,
+    input: AttachmentInput,
+  ): Promise<PluginRuntimeSetup> | PluginRuntimeSetup;
+}>;
+
 /** A `provider` contribution declares an id and builds a runtime with a provider host. */
 export type ProviderContribution = Readonly<{
   kind: 'provider';
@@ -128,6 +150,8 @@ export type ProviderContribution = Readonly<{
   provider: string;
   credentials: PluginCredentials;
   connection?: PluginConnection;
+  /** Lets core drive a cloud-booked session through this provider. */
+  hostedAttachment?: HostedAttachmentSupport;
   /** Builds the runtime or reports an absent prerequisite. Keep it free of network I/O and device allocation. */
   setup(
     host: ProviderPluginHost,

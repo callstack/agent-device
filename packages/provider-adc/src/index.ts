@@ -1,7 +1,7 @@
 import { PROVIDER_CREDENTIAL_REASONS } from '@agent-device/kernel/errors';
 import type { DeviceProviderPluginHost } from 'agent-device/plugins/device-host';
 import type { ProviderAgentDevicePlugin } from 'agent-device/plugins';
-import { adcClient, credentials } from './client.ts';
+import { adcClient, credentials, hostedAttachment } from './client.ts';
 import { formFactor } from './target.ts';
 
 function adc(): ProviderAgentDevicePlugin {
@@ -24,7 +24,6 @@ function adc(): ProviderAgentDevicePlugin {
             supportsDirectPortReverse: false,
             usesCloudWebDriverLease: false,
             holdsCloudDevice: true,
-            acceptsHostedAttachment: true,
           },
           resolve({ flags, env }) {
             credentials(env);
@@ -54,6 +53,16 @@ function adc(): ProviderAgentDevicePlugin {
               },
               app: { status: 'missing', message: 'Install an Android build after connecting.' },
             };
+          },
+        },
+        hostedAttachment: {
+          inspect: (input) => ({ target: hostedAttachment(input).target }),
+          async bind(host: DeviceProviderPluginHost, input) {
+            const { credentials: attached } = hostedAttachment(input);
+            if (!host.loadAndroid) throw new Error('ADC requires the Android plugin host.');
+            const android = await host.loadAndroid();
+            const { createRegistration } = await import('./runtime.ts');
+            return createRegistration(attached, host.env, android);
           },
         },
         async setup(host: DeviceProviderPluginHost) {

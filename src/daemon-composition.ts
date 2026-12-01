@@ -100,6 +100,7 @@ export async function composeDaemonRuntimeDeps(
 > {
   const {
     host,
+    hostedAttachment,
     baseDir,
     sessionsDir,
     assertShutdownAllowed,
@@ -120,7 +121,7 @@ export async function composeDaemonRuntimeDeps(
   });
   const providerComposition =
     providerCandidates === undefined
-      ? await createDaemonProviderRuntimeComposition(host, platformHost)
+      ? await createDaemonProviderRuntimeComposition(host, platformHost, hostedAttachment)
       : await createEmbeddedProviderRuntimeComposition(host, providerCandidates, platformHost);
   // The registry has set up every plugin. Until this function returns, nothing else owns its
   // cleanup, so any later failure closes it here; success transfers ownership to the daemon.

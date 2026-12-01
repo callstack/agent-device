@@ -25,24 +25,42 @@ test('a daemon attachment with an unknown leasing value is refused', () => {
   expect(parseCloudAttachment({ ...daemon, leasing: '' })).toBeUndefined();
 });
 
-const adc = {
-  kind: 'adc',
-  platform: 'android',
-  target: 'tv',
-  apiUrl: 'https://api.adc.example',
-  adbWebSocketUrl: 'wss://api.adc.example/v2/leases/lease/adb',
+const plugin = {
+  kind: 'plugin',
+  plugin: '@fixture/provider',
   token: 'scoped-lease-token',
+  expiresAt: '2030-01-01T00:00:00.000Z',
+  proxyPath: '/v1/sessions/session-1/adb',
+  data: { target: 'tv', nested: { ports: [1, 2], on: true, none: null } },
 };
 
-test('an ADC attachment keeps its form factor and scoped access', () => {
-  expect(parseCloudAttachment(adc)).toEqual(adc);
+test('a plugin attachment keeps its package, expiry, route and opaque data', () => {
+  expect(parseCloudAttachment(plugin)).toEqual(plugin);
+  expect(parseCloudAttachment(plugin, 'plugin')).toEqual(plugin);
+});
+
+test('a plugin attachment parses without a proxy path', () => {
+  const { proxyPath: _omitted, ...direct } = plugin;
+  expect(parseCloudAttachment(direct)).toEqual(direct);
 });
 
 test.each([
-  { platform: 'ios' },
-  { target: 'desktop' },
+  { plugin: 'Fixture' },
+  { plugin: '@x/y@1' },
+  { plugin: './local' },
+  { expiresAt: undefined },
+  { expiresAt: 'tomorrow' },
   { token: ' ' },
-  { adbWebSocketUrl: 'wss://other.example/v2/leases/lease/adb' },
-])('an ADC attachment with %o is refused', (invalid) => {
-  expect(parseCloudAttachment({ ...adc, ...invalid })).toBeUndefined();
+  { data: undefined },
+  { data: 'text' },
+  { data: ['list'] },
+  { data: { value: Number.POSITIVE_INFINITY } },
+  { data: { blob: 'x'.repeat(64 * 1024) } },
+])('a plugin attachment with %o is refused', (invalid) => {
+  expect(parseCloudAttachment({ ...plugin, ...invalid })).toBeUndefined();
+});
+
+test('an attachment whose kind differs from the answer transport is refused', () => {
+  expect(parseCloudAttachment(plugin, 'agent-device-daemon')).toBeUndefined();
+  expect(parseCloudAttachment(daemon, 'plugin')).toBeUndefined();
 });

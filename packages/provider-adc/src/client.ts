@@ -58,6 +58,32 @@ export function credentials(env: Env): Credentials {
   return { kind: 'direct', origin, key: bearer(env.ADC_API_KEY) };
 }
 
+/**
+ * The attachment of a cloud-booked ADC lease: an Android phone or TV, an API origin, and the lease's
+ * WebSocket endpoint on that origin. Account credentials never apply to it.
+ */
+export function hostedAttachment(input: {
+  platform: string;
+  token: string;
+  data: Readonly<Record<string, unknown>>;
+}): { target: 'mobile' | 'tv'; credentials: Extract<Credentials, { kind: 'attached' }> } {
+  const { target, apiUrl, adbWebSocketUrl, ...unused } = input.data;
+  if (
+    input.platform !== 'android' ||
+    (target !== 'mobile' && target !== 'tv') ||
+    typeof apiUrl !== 'string' ||
+    typeof adbWebSocketUrl !== 'string' ||
+    Object.keys(unused).length > 0
+  )
+    throw new AppError('COMMAND_FAILED', 'Invalid ADC attachment.');
+  const origin = endpoint(apiUrl, 'https:');
+  if (origin.pathname !== '/') throw new AppError('COMMAND_FAILED', 'Invalid ADC attachment.');
+  return {
+    target,
+    credentials: { kind: 'attached', access: attach(origin, adbWebSocketUrl, input.token) },
+  };
+}
+
 export function adcClient(config: Extract<Credentials, { kind: 'direct' }>) {
   async function request(
     method: string,

@@ -155,7 +155,8 @@ const CLOUD_SESSION = {
   id: 'cloud-session-1',
   baseUrl: 'https://cloud.example',
   vendor: 'vendor-a',
-  transport: 'limrun' as const,
+  transport: 'plugin' as const,
+  plugin: '@agent-device/limrun',
   deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
   generation: CLOUD_GENERATION,
 };

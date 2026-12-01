@@ -220,15 +220,16 @@ test.each([
   ['a missing attachment file', (file: string) => fs.rmSync(file)],
   ['an attachment file that is not JSON', (file: string) => fs.writeFileSync(file, '{not json')],
   [
-    'an attachment file for another vendor',
+    'an attachment file for another transport',
     (file: string) =>
       fs.writeFileSync(
         file,
         JSON.stringify({
-          kind: 'limrun',
-          platform: 'ios',
-          apiUrl: 'https://x.example',
+          kind: 'plugin',
+          plugin: '@agent-device/limrun',
           token: 't',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          data: { apiUrl: 'https://x.example' },
         }),
       ),
   ],

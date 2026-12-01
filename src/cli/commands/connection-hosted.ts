@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { createAgentDeviceClient } from '@agent-device/client';
@@ -21,14 +21,16 @@ import {
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from '../connection/cloud-session-api.ts';
+import { reattachCloudSession } from '../connection/cloud-session-reattach.ts';
 import {
   bindOwnedCloudAttachment,
+  readSavedCloudAttachment,
+  replacePluginAttachment,
   writeCloudAttachment,
   type BoundCloudAttachment,
 } from '../connection/cloud-attachment.ts';
 import {
   installedHostedPlugins,
-  requireHostedPlugin,
   stopHostedPluginDaemon,
 } from '../connection/cloud-plugin-attachment.ts';
 import {
@@ -39,6 +41,7 @@ import {
   readProxyFrontAttachment,
   refuseContendedConnection,
   withConnectionLock,
+  writeCloudConnection,
   type CloudConnectionRecord,
   type ConnectionLocation,
 } from '../connection/cloud-connection-record.ts';
@@ -133,9 +136,7 @@ export async function connectHostedCloud(
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
   requireConnectionTarget(flags, 'mobile');
   // Refuse invalid options before sign-in.
-  const { vendor } = readCloudSessionRequest(flags);
-  // A named ADC booking needs its plugin before the cloud API can start a device.
-  if (vendor === 'adc') await requireHostedPlugin('adc', host.env);
+  readCloudSessionRequest(flags);
   // Sign-in time is outside the budget: the clock starts once a credential is in hand.
   const access = await resolveHostedCloudAccess({
     env: host.env,
@@ -164,9 +165,14 @@ export async function connectHostedCloud(
         await cleanUncommittedGeneration(params, location, access);
         const previous = readRemoteConnectionState(location);
         const record = readCloudConnection(location);
+        // The service offers only what this client can drive: the remote daemon and the installed
+        // plugins that support hosted attachments.
         const request = readCloudSessionRequest(flags, [
           'agent-device-daemon',
-          ...(await installedHostedPlugins(host.env)),
+          ...(await installedHostedPlugins(host.env)).map((plugin) => ({
+            kind: 'plugin' as const,
+            plugin,
+          })),
         ]);
         const connection = { location, record, state: previous, host };
         if (record && !flags.force) {
@@ -175,7 +181,10 @@ export async function connectHostedCloud(
               ? options.activeConnectionConflict(previous)
               : cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
           }
-          return await revalidateHostedConnection(params, connection, budget, options);
+          return await revalidateHostedConnection(params, connection, budget, {
+            ...options,
+            access,
+          });
         }
         // A forced hosted replacement ends the previous allocation before it creates the next one.
         if (record || previous?.cloudSession) {
@@ -330,7 +339,7 @@ async function publishHostedGeneration(options: {
 }): Promise<{ state: RemoteConnectionState; readiness: HostedReadiness }> {
   const { params, location, opened, candidate, budget } = options;
   const { record, session } = opened;
-  writeCloudAttachment(location, session.attachment);
+  writeCloudAttachment(location, session.attachment, session.binding.generation);
   writeRemoteConnectionState({ stateDir: location.stateDir, state: candidate });
   const bound = await bindOwnedCloudAttachment({
     host: params.host,
@@ -379,7 +388,7 @@ async function releaseLease(
     }
   }
   const transport = state?.cloudSession?.transport;
-  if (record && transport && transport !== 'agent-device-daemon') {
+  if (record && transport === 'plugin') {
     await stopHostedPluginDaemon(location, record.generation, params.host);
   }
 }
@@ -526,22 +535,40 @@ async function revalidateHostedConnection(
   params: ConnectionCommandParams,
   connection: CloudConnection & { record: CloudConnectionRecord | null },
   budget: ConnectBudget,
-  options: { writeRevalidated: WriteRevalidated },
+  options: { writeRevalidated: WriteRevalidated; access: HostedCloudAccess },
 ): Promise<boolean> {
   const { location, state, record } = connection;
   const binding = state?.cloudSession;
-  if (!state || !binding) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  if (!state || !binding || !record)
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(binding.deadlineAt) - Date.now()));
-  const bound = await bindOwnedCloudAttachment({
-    host: params.host,
-    flags: params.flags,
-    location,
-    session: binding,
-  });
-  const observed = await observeBoundGuest(params, bound, state, budget, {
-    expectedId: record?.target?.id,
-  });
-  if (record?.target?.id !== undefined && observed.target.id !== record.target.id) {
+  const renewal = { location, record, state, binding, access: options.access, params };
+  let renewed = false;
+  if (binding.transport === 'plugin' && needsRenewal(renewal)) {
+    await renewPluginAttachment(renewal);
+    renewed = true;
+  }
+  const observe = async () => {
+    const bound = await bindOwnedCloudAttachment({
+      host: params.host,
+      flags: params.flags,
+      location,
+      session: binding,
+    });
+    return await observeBoundGuest(params, bound, state, budget, {
+      expectedId: record.target?.id,
+    });
+  };
+  let observed: Awaited<ReturnType<typeof observe>>;
+  try {
+    observed = await observe();
+  } catch (error) {
+    // At most one renewal per connect, and only on the typed rejection of the scoped credential.
+    if (renewed || binding.transport !== 'plugin' || !isTokenRejection(error)) throw error;
+    await renewPluginAttachment(renewal);
+    observed = await observe();
+  }
+  if (record.target?.id !== undefined && observed.target.id !== record.target.id) {
     throw new AppError('COMMAND_FAILED', 'The hosted device changed after connect.', {
       reason: HOSTED_READINESS_REASONS.targetMismatch.reason,
       stage: 'probe',
@@ -554,4 +581,75 @@ async function revalidateHostedConnection(
   return await options.writeRevalidated(params, observed.state, {
     elapsedMs: budget.elapsedMs(),
   });
+}
+
+type PluginRenewal = {
+  location: ConnectionLocation;
+  record: CloudConnectionRecord;
+  state: RemoteConnectionState;
+  binding: CloudSessionBinding;
+  access: HostedCloudAccess;
+  params: ConnectionCommandParams;
+};
+
+function isTokenRejection(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === CLOUD_ATTACHMENT_REASONS.tokenRejected.reason
+  );
+}
+
+/** An interrupted renewal, or a scoped credential that expired before the booking deadline. */
+function needsRenewal({ location, record, binding }: PluginRenewal): boolean {
+  if (record.attachmentRefresh) return true;
+  const { attachment } = readSavedCloudAttachment(location, binding);
+  return attachment.kind === 'plugin' && Date.parse(attachment.expiresAt) <= Date.now();
+}
+
+/**
+ * Renews the scoped credential of a plugin attachment by booking id, under the connection lock.
+ * The marker fences every command first and the generation's daemon stops, so no request uses the
+ * old credential once the service rotates it. After issuance the old credential is never trusted
+ * again: a lost answer leaves the marker, and the next connect renews again.
+ */
+async function renewPluginAttachment({
+  location,
+  state,
+  binding,
+  access,
+  params,
+}: PluginRenewal): Promise<void> {
+  const platform = state.platform;
+  // The readiness check may have saved a lease id since the connect began.
+  const record = readCloudConnection(location);
+  if (
+    record?.generation !== binding.generation ||
+    binding.plugin === undefined ||
+    (platform !== 'ios' && platform !== 'android')
+  )
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  const saved = readSavedCloudAttachment(location, binding);
+  const current = saved.revision ?? 1;
+  const next = record.attachmentRefresh?.revision ?? current + 1;
+  // The saved revision already equals the marker: the replacement was written before a stop.
+  if (current >= next) {
+    writeCloudConnection(location, withoutRefresh(record));
+    return;
+  }
+  const fenced = { ...record, attachmentRefresh: { revision: next } };
+  writeCloudConnection(location, fenced);
+  await stopHostedPluginDaemon(location, record.generation, params.host);
+  const attachment = await reattachCloudSession(access, {
+    id: binding.id,
+    platform,
+    plugin: binding.plugin,
+    deadlineAt: binding.deadlineAt,
+  });
+  replacePluginAttachment(location, record.generation, attachment, next);
+  writeCloudConnection(location, withoutRefresh(fenced));
+}
+
+function withoutRefresh(record: CloudConnectionRecord): CloudConnectionRecord {
+  const { attachmentRefresh: _done, ...rest } = record;
+  return rest;
 }

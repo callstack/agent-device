@@ -942,6 +942,16 @@ export const PROVIDER_CREDENTIAL_REASONS = {
   missing: { reason: 'missing_provider_credentials' },
 } as const satisfies ReasonTable<'provider credentials'>;
 
+/** Reasons a cloud-booked session that an installed plugin drives answers with. */
+export const CLOUD_ATTACHMENT_REASONS = {
+  // The installed plugin package that the cloud session names is missing, inactive, or incompatible.
+  pluginRequired: { reason: 'cloud_plugin_required', commands: ['connect'] },
+  // The scoped session credential expired or its issuer rejected it; connect again to renew it.
+  tokenRejected: { reason: 'cloud_attachment_token_rejected', commands: ['connect'] },
+  // The cloud session ended or its deadline passed; disconnect to clear it.
+  sessionEnded: { reason: 'cloud_session_ended', commands: ['connect', 'disconnect'] },
+} as const satisfies ReasonTable<'cloud sessions'>;
+
 export const PLUGIN_INSTALLATION_REASONS = {
   // A command requires a plugin that is absent.
   notInstalled: { reason: 'plugin-not-installed', commands: ['connect', 'replay', 'test'] },

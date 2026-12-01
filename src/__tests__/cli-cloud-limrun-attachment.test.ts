@@ -52,15 +52,24 @@ afterEach(() => {
   stop.mockReset();
 });
 
-test.each([undefined, 'old', 'alias'] as const)(
-  'skips Limrun offers when plugin version is %s',
-  async (version) => {
+test.each([
+  { version: undefined, accepts: ['agent-device-daemon'] },
+  { version: 'old', accepts: ['agent-device-daemon'] },
+  {
+    version: 'current',
+    accepts: ['agent-device-daemon', { kind: 'plugin', plugin: '@agent-device/limrun' }],
+  },
+  {
+    version: 'alias',
+    accepts: ['agent-device-daemon', { kind: 'plugin', plugin: 'other-provider' }],
+  },
+] as const)(
+  'offers the installed packages that declare hosted attachment when plugin version is $version',
+  async ({ version, accepts }) => {
     const mock = stubCloudApi();
     const result = await runCliCapture(args('ios'), { env: limrunEnv(version) });
     expect(result.code, result.stderr || result.stdout).toBeNull();
-    expect(JSON.parse(String(mock.mock.calls[0]?.[1].body)).accepts).toEqual([
-      'agent-device-daemon',
-    ]);
+    expect(JSON.parse(String(mock.mock.calls[0]?.[1].body)).accepts).toEqual(accepts);
   },
 );
 
