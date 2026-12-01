@@ -3,6 +3,7 @@ import path from 'node:path';
 import { test, expect } from 'vitest';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
+import { AppError } from '@agent-device/kernel/errors';
 import {
   confirmedCaptureStopRequest,
   sendRemoteCapture,
@@ -179,6 +180,50 @@ test.each(['trace', 'perf'] as const)(
   },
 );
 
+test.each(['trace', 'perf'] as const)(
+  '%s HTTP refusal of a repeat start preserves the confirmed destination and original error',
+  async (family) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    let activeId: string | undefined;
+    await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/first.trace', { family }),
+      stateDir,
+      async (req) => {
+        activeId = req.meta?.captureId;
+        return confirmed(req);
+      },
+    );
+    const refusal = new AppError('INVALID_ARGS', 'capture already active', {
+      reason: 'capture-already-active',
+      clientCaptureId: activeId,
+    });
+    await expect(
+      sendRemoteCapture(
+        endpoint,
+        request('start', '/client/second.trace', { family }),
+        stateDir,
+        async () => {
+          throw refusal;
+        },
+      ),
+    ).rejects.toBe(refusal);
+    await sendRemoteCapture(
+      endpoint,
+      request('stop', undefined, { family }),
+      stateDir,
+      async (req) => {
+        expect(req.meta?.captureId).toBe(activeId);
+        const answer = confirmed(req);
+        expect(
+          (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+        ).toBe('/client/first.trace');
+        return answer;
+      },
+    );
+  },
+);
+
 test('a concurrent rejected start does not discard a newly confirmed start', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
   let releaseFirst!: () => void;
@@ -303,6 +348,126 @@ test('a different client can reuse the session name without authorizing the old 
     expect(req.meta?.captureId).toBeUndefined();
     expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
     return success;
+  });
+});
+
+test.each(['trace', 'perf'] as const)(
+  '%s HTTP identity mismatch retires only the rejected capture',
+  async (family) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/stale.trace', { family }),
+      stateDir,
+      async (req) => confirmed(req),
+    );
+    const refusal = new AppError('INVALID_ARGS', 'capture identity changed', {
+      reason: 'capture-identity-mismatch',
+    });
+    await expect(
+      sendRemoteCapture(endpoint, request('stop', undefined, { family }), stateDir, async (req) => {
+        expect(req.meta?.captureId).toBeTypeOf('string');
+        throw refusal;
+      }),
+    ).rejects.toBe(refusal);
+    await sendRemoteCapture(
+      endpoint,
+      request('stop', undefined, { family }),
+      stateDir,
+      async (req) => {
+        expect(req.meta?.captureId).toBeUndefined();
+        expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+        return success;
+      },
+    );
+  },
+);
+
+test('a later confirmed start clears an earlier uncertain start', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/failed.trace'),
+    stateDir,
+    async () => ({ ok: false, error: { code: 'SESSION_NOT_FOUND', message: 'not open' } }),
+  );
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/current.trace'),
+    stateDir,
+    async (req) => confirmed(req),
+  );
+  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    const answer = confirmed(req);
+    expect(
+      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+    ).toBe('/client/current.trace');
+    return answer;
+  });
+});
+
+test('a late failed start cannot make a newer confirmed destination uncertain', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  let firstSent!: () => void;
+  const firstReachedDaemon = new Promise<void>((resolve) => (firstSent = resolve));
+  let failFirst!: () => void;
+  const firstCanFail = new Promise<void>((resolve) => (failFirst = resolve));
+  const first = sendRemoteCapture(
+    endpoint,
+    request('start', '/client/old.trace'),
+    stateDir,
+    async () => {
+      firstSent();
+      await firstCanFail;
+      return { ok: false, error: { code: 'COMMAND_FAILED', message: 'uncertain' } };
+    },
+  );
+  await firstReachedDaemon;
+  await sendRemoteCapture(endpoint, request('start', '/client/new.trace'), stateDir, async (req) =>
+    confirmed(req),
+  );
+  failFirst();
+  await first;
+  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    const answer = confirmed(req);
+    expect(
+      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+    ).toBe('/client/new.trace');
+    return answer;
+  });
+});
+
+test('a delayed close does not retire a capture confirmed after the close was sent', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  await sendRemoteCapture(endpoint, request('start', '/client/old.trace'), stateDir, async (req) =>
+    confirmed(req),
+  );
+  let releaseClose!: () => void;
+  const closeCanFinish = new Promise<void>((resolve) => (releaseClose = resolve));
+  let closeReachedDaemon!: () => void;
+  const closeWasSent = new Promise<void>((resolve) => (closeReachedDaemon = resolve));
+  const close = sendRemoteCapture(
+    endpoint,
+    { ...request('stop'), command: 'close', positionals: [] },
+    stateDir,
+    async () => {
+      closeReachedDaemon();
+      await closeCanFinish;
+      return success;
+    },
+  );
+  await closeWasSent;
+  await sendRemoteCapture(endpoint, request('start', '/client/new.trace'), stateDir, async (req) =>
+    confirmed(req),
+  );
+  releaseClose();
+  await close;
+  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    const answer = confirmed(req);
+    expect(
+      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+    ).toBe('/client/new.trace');
+    return answer;
   });
 });
 

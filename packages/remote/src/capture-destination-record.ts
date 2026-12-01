@@ -5,7 +5,7 @@ import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import { parsePerfRuntimeRequest } from '@agent-device/capture-kit/perf-runtime-plan';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { CAPTURE_IDENTITY_REASONS } from '@agent-device/kernel/errors';
+import { AppError, CAPTURE_IDENTITY_REASONS } from '@agent-device/kernel/errors';
 import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
@@ -117,11 +117,9 @@ function settleRecord(file: string, record: RecordState): void {
   else writeRecord(file, record);
 }
 
-function isActiveCaptureRefusal(response: DaemonResponse | undefined): boolean {
-  return (
-    response?.ok === false &&
-    response.error.details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason
-  );
+function refusalDetails(response: DaemonResponse | undefined, failure: unknown) {
+  if (response?.ok === false) return response.error.details;
+  return failure instanceof AppError ? failure.details : undefined;
 }
 
 function confirmedStartDestination(
@@ -140,6 +138,7 @@ function confirmedStartDestination(
 function activeAfterStart(
   current: RecordState,
   response: DaemonResponse | undefined,
+  failure: unknown,
   generation: string,
   destination: string | undefined,
   order: number,
@@ -148,23 +147,32 @@ function activeAfterStart(
   if (order < (active?.order ?? 0)) return active;
   if (response?.ok === true)
     return confirmedStartDestination(response, generation, destination, order);
-  if (response?.ok === false && isActiveCaptureRefusal(response))
-    return response.error.details?.clientCaptureId === active?.generation ? active : undefined;
+  const details = refusalDetails(response, failure);
+  if (details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason)
+    return details.clientCaptureId === active?.generation ? active : undefined;
   return active;
 }
 
 function recordAfterStart(
   current: RecordState,
   response: DaemonResponse | undefined,
+  failure: unknown,
   generation: string,
   destination: string | undefined,
   order: number,
 ): RecordState {
-  const active = activeAfterStart(current, response, generation, destination, order);
+  const active = activeAfterStart(current, response, failure, generation, destination, order);
+  const details = refusalDetails(response, failure);
+  const confirmed = response?.ok === true && response.data?.clientCaptureId === generation;
+  const olderThanActive = order < (current.active?.order ?? 0);
   return {
     ...(active ? { active } : {}),
     pending: current.pending.filter((candidate) => candidate.generation !== generation),
-    uncertain: current.uncertain || (response?.ok !== true && !isActiveCaptureRefusal(response)),
+    uncertain: olderThanActive
+      ? current.uncertain
+      : confirmed
+        ? false
+        : current.uncertain || details?.reason !== CAPTURE_IDENTITY_REASONS.alreadyActive.reason,
     nextOrder: current.nextOrder,
   };
 }
@@ -193,9 +201,10 @@ export async function sendRemoteCapture(
 ): Promise<DaemonResponse> {
   const capture = captureOf(req);
   if (!capture) {
+    const closedRecords =
+      req.command === 'close' ? await snapshotSessionCaptures(baseUrl, req, stateDir) : undefined;
     const response = await send(req);
-    if (response.ok && req.command === 'close')
-      await retireClosedSessionCaptures(baseUrl, req, stateDir);
+    if (response.ok && closedRecords) await retireClosedSessionCaptures(closedRecords);
     return response;
   }
   const file = recordFile(stateDir, baseUrl, req, capture.family);
@@ -210,8 +219,15 @@ export async function sendRemoteCapture(
       ? req
       : { ...req, meta: { ...req.meta, captureId: active.generation } };
     stopGenerations.set(sent, { file, generation: active.generation });
-    const response = await send(sent);
-    if (!response.ok && response.error.details?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
+    let response: DaemonResponse;
+    try {
+      response = await send(sent);
+    } catch (error) {
+      if (refusalDetails(undefined, error)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
+        await retireSuccessfulCaptureStop(sent);
+      throw error;
+    }
+    if (refusalDetails(response, undefined)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
       await retireSuccessfulCaptureStop(sent);
     return response;
   }
@@ -241,7 +257,10 @@ export async function sendRemoteCapture(
   await withRecordLock(file, async () => {
     const current = readRecord(file);
     if (!current?.pending.some((pending) => pending.generation === generation)) return;
-    settleRecord(file, recordAfterStart(current, response, generation, destination, order));
+    settleRecord(
+      file,
+      recordAfterStart(current, response, failure, generation, destination, order),
+    );
   });
   if (threw) throw failure;
   if (!response) throw new TypeError('Capture start settled without a response');
@@ -289,22 +308,35 @@ export async function confirmedCaptureStopRequest(
   };
 }
 
-async function retireClosedSessionCaptures(
+async function snapshotSessionCaptures(
   baseUrl: string,
   req: DaemonWireRequest,
   stateDir: string,
-): Promise<void> {
-  if (req.command !== 'close') return;
+): Promise<Map<string, string>> {
   const dir = sessionRecordDir(stateDir, baseUrl, req);
   let entries: string[];
   try {
     entries = fs.readdirSync(dir).filter((entry) => entry.endsWith('.json'));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
     throw error;
   }
+  const records = new Map<string, string>();
   for (const entry of entries) {
     const file = path.join(dir, entry);
-    await withRecordLock(file, async () => fs.rmSync(file, { force: true }));
+    await withRecordLock(file, async () => {
+      const current = readRecord(file);
+      if (current) records.set(file, JSON.stringify(current));
+    });
+  }
+  return records;
+}
+
+async function retireClosedSessionCaptures(records: ReadonlyMap<string, string>): Promise<void> {
+  for (const [file, beforeClose] of records) {
+    await withRecordLock(file, async () => {
+      const current = readRecord(file);
+      if (current && JSON.stringify(current) === beforeClose) fs.rmSync(file, { force: true });
+    });
   }
 }
