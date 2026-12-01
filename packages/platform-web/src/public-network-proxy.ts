@@ -64,7 +64,11 @@ export async function startPublicNetworkProxy(
       request.headers.host === 'agent-device-proxy-proof.invalid'
     ) {
       routeProof.observed = true;
-      response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
+      response.writeHead(200, {
+        connection: 'close',
+        'content-type': 'text/html',
+        'cache-control': 'no-store',
+      });
       response.end('<!doctype html><title>Managed proxy route</title>');
       return;
     }

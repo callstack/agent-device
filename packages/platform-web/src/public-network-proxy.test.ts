@@ -14,9 +14,10 @@ test('only the current nonce route proves browser traffic reached this proxy', a
     assert.equal(second.observed(), false);
     const answer = await rawRequest(
       proxy.url,
-      `GET ${second.url} HTTP/1.1\r\nHost: agent-device-proxy-proof.invalid\r\nConnection: close\r\n\r\n`,
+      `GET ${second.url} HTTP/1.1\r\nHost: agent-device-proxy-proof.invalid\r\n\r\n`,
     );
     assert.match(answer, /^HTTP\/1\.1 200 /u);
+    assert.match(answer, /\r\nconnection: close\r\n/iu);
     assert.equal(second.observed(), true);
   } finally {
     await proxy.close();
