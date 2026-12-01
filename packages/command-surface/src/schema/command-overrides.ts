@@ -132,15 +132,15 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Configure remote or provider state',
       description:
-        'List cloud offerings or start a hosted session with a CLI login or AGENT_DEVICE_CLOUD_API_KEY. For a custom cloud API, set AGENT_DEVICE_CLOUD_API_KEY_ORIGIN to the same origin as AGENT_DEVICE_CLOUD_BASE_URL. Use AGENT_DEVICE_DAEMON_AUTH_TOKEN for direct remote daemon connections. Direct providers validate credentials and resources before saving state and print any preparation needed before open.',
+        'Pick a device: filter connect cloud list with --platform, --form, --os, or --device. Compare price, typical connect time, and isolation, then book with connect cloud --platform <platform> --device <id> --os <name>. Filtered JSON retains matching rows and narrows their devices and models arrays; without filters it returns the original rows. Start a hosted session with a CLI login or AGENT_DEVICE_CLOUD_API_KEY. For a custom cloud API, set AGENT_DEVICE_CLOUD_API_KEY_ORIGIN to the same origin as AGENT_DEVICE_CLOUD_BASE_URL. Use AGENT_DEVICE_DAEMON_AUTH_TOKEN for direct remote daemon connections. Direct providers validate credentials and resources before saving state and print any preparation needed before open.',
     },
     usageOverride:
-      'connect [cloud] list [--live] [--json] | connect cloud --platform ios|android [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]',
+      'connect [cloud] list [--platform <platform>] [--form <form>] [--os <name>] [--device <id>] [--live] [--json] | connect cloud --platform ios|android [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]',
     usageFlags: [],
     listUsageOverride: 'connect',
     positionalArgs: ['provider?|list'],
     allowedFlags: CONNECT_ALLOWED_FLAGS,
-    supportedFlags: [...CONNECT_SUPPORTED_FLAGS, 'live'],
+    supportedFlags: [...CONNECT_SUPPORTED_FLAGS, 'live', 'form'],
     explicitOnlyFlags: ['target'],
   },
   connection: {

@@ -166,3 +166,57 @@ test('text rows keep the legacy shape and add the minimum and live availability 
     }),
   ).toMatch(/ {2}availability: available$/);
 });
+
+test('device offers group across vendors and filters retain matching model data', async () => {
+  const { filterCatalog, formatCatalog } = await import('./cloud-catalog-devices.ts');
+  const phone = { id: 'phone-1', name: 'Phone One', form: 'phone', os: [{ name: 'Android 15' }] };
+  const tablet = {
+    id: 'tablet-1',
+    name: 'Tablet One',
+    form: 'tablet',
+    os: [{ name: 'Android 14' }],
+  };
+  const rows = [
+    {
+      ...legacyRow,
+      devices: [phone, tablet],
+      stats: { connectSecondsP50: 12 },
+      traits: { isolation: 'dedicated' },
+      usdPerMinute: 0.0123,
+    },
+    { ...legacyRow, vendor: 'provider-c', models: [phone], minMinutes: 5 },
+  ];
+  stubVendors(rows);
+  const catalog = await listCloudVendors(baseUrl, 'example-key');
+  expect(filterCatalog(catalog, {})).toEqual(rows);
+  const text = formatCatalog(catalog);
+  expect(text.match(/Phone One \(phone-1, phone\)/g)).toHaveLength(1);
+  expect(text).toContain('OS: Android 15');
+  expect(text).toContain('provider-b  $0.0123/min  typical connect: 12 s  isolation: dedicated');
+  expect(text).toContain('provider-c  $0.04/min  minimum: 5 min');
+  expect(filterCatalog(catalog, { platform: 'ios' })).toEqual([]);
+  expect(filterCatalog(catalog, { form: 'tablet' })).toEqual([{ ...rows[0], devices: [tablet] }]);
+  expect(filterCatalog(catalog, { device: 'phone-1' })).toHaveLength(2);
+  expect(filterCatalog(catalog, { os: '15' })).toHaveLength(2);
+  expect(
+    filterCatalog(catalog, {
+      platform: 'android',
+      form: 'phone',
+      device: 'phone-1',
+      os: 'Android 15',
+    }),
+  ).toEqual([{ ...rows[0], devices: [phone] }, rows[1]]);
+  expect(formatCatalog([legacyRow])).toBe(formatCloudVendorRow(legacyRow));
+});
+
+test.each([
+  { devices: [{ id: 'x', name: 'X', form: 'laptop' }] },
+  { models: [{ id: 'x', name: 'X', form: 'phone', os: [null] }] },
+  { stats: { connectSecondsP50: 'fast' } },
+  { traits: { isolation: 42 } },
+])('rejects malformed optional catalog details', async (details) => {
+  stubVendors([{ ...legacyRow, ...details }]);
+  await expect(listCloudVendors(baseUrl, 'example-key')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+  });
+});

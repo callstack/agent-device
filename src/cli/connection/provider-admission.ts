@@ -24,6 +24,12 @@ export async function preflightConnect(
     await primeProviderConnection(provider, host.env);
     if (!isConnectProviderName(provider, host.env)) return parsed;
   }
+  if (parsed.providedFlags.some(({ key }) => key === 'form')) {
+    throw new AppError(
+      'INVALID_ARGS',
+      '--form requires a catalog listing. Use connect cloud list.',
+    );
+  }
   if (parsed.providedFlags.some(({ key }) => key === 'live')) {
     throw new AppError(
       'INVALID_ARGS',

@@ -506,6 +506,16 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'form',
+    names: ['--form'],
+    type: 'enum',
+    enumValues: ['phone', 'tablet', 'watch', 'tv', 'headset'],
+    usageLabel: '--form <phone|tablet|watch|tv|headset>',
+    usageDescription: 'Connect list: filter by device form',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'live',
     names: ['--live'],
     type: 'boolean',

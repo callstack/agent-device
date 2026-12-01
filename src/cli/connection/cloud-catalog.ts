@@ -11,6 +11,12 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 import { writeCommandOutput } from '../commands/shared.ts';
 import { resolveCloudCatalogAccess } from './cloud-catalog-access.ts';
 import { readMicroUsd } from './cloud-session-api.ts';
+import {
+  filterCatalog,
+  formatCatalog,
+  isCatalogDetails,
+  type CatalogDetails,
+} from './cloud-catalog-devices.ts';
 
 const AVAILABILITY_STATES = ['available', 'unavailable', 'unknown'] as const;
 const AVAILABILITY_REASONS = [
@@ -29,7 +35,7 @@ export type CloudVendorAvailability = {
   scope: 'broker_vendor';
 };
 
-export type CloudVendorRow = {
+export type CloudVendorRow = CatalogDetails & {
   vendor: string;
   platform: string;
   usdPerMinute: number;
@@ -48,6 +54,10 @@ export async function runCloudCatalog(options: {
   env: EnvMap;
   live?: boolean;
   json: boolean;
+  platform?: string;
+  form?: string;
+  device?: string;
+  os?: string;
 }): Promise<void> {
   const { stateDir, env, live, json } = options;
   const { accessToken, cloudBaseUrl, catalogCredentials } = await resolveCloudCatalogAccess({
@@ -58,10 +68,9 @@ export async function runCloudCatalog(options: {
     live,
     catalogCredentials,
   });
-  await writeCommandOutput({ json }, vendors, () =>
-    vendors.length === 0
-      ? 'No cloud vendors listed.'
-      : vendors.map(formatCloudVendorRow).join('\n'),
+  const filtered = filterCatalog(vendors, options);
+  await writeCommandOutput({ json }, filtered, () =>
+    filtered.length === 0 ? 'No cloud vendors listed.' : formatCatalog(filtered),
   );
 }
 
@@ -122,7 +131,8 @@ function isCloudVendorRow(value: unknown): value is CloudVendorRow {
     typeof row.available === 'boolean' &&
     isOptional(row.usdMicrosPerMinute, isMicros) &&
     isOptional(row.minMinutes, isPositiveInteger) &&
-    isOptional(row.availability, isAvailability)
+    isOptional(row.availability, isAvailability) &&
+    isCatalogDetails(row)
   );
 }
 
@@ -154,11 +164,4 @@ function isMember(set: readonly string[], value: unknown): boolean {
   return typeof value === 'string' && set.includes(value);
 }
 
-export function formatCloudVendorRow(row: CloudVendorRow): string {
-  const minimum = row.minMinutes === undefined ? '' : `  minimum: ${row.minMinutes} min`;
-  const { availability } = row;
-  const live = availability
-    ? `  availability: ${availability.state}${availability.reason ? ` (${availability.reason})` : ''}`
-    : '';
-  return `${row.vendor} ${row.platform}  $${row.usdPerMinute}/min${minimum}  capabilities: ${row.capabilities.join(', ') || 'none'}  live view: ${row.viewer ? 'yes' : 'no'}  available: ${row.available ? 'yes' : 'no'}${live}`;
-}
+export { formatCloudVendorRow } from './cloud-catalog-devices.ts';

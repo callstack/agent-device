@@ -197,7 +197,7 @@ test('lists authenticated cloud vendors in text and JSON without a named session
     expect(init.method).toBe('GET');
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer cloud-api-test-key');
   }
-  const invalid = await runCliCapture(['connect', 'list', '--os', '26'], options);
+  const invalid = await runCliCapture(['connect', 'list', '--form', 'laptop'], options);
   expect(invalid.code).toBe(1);
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
@@ -243,7 +243,7 @@ test('connect list --live asks for fresh availability and renders it with an API
   const human = await runCliCapture(['connect', 'list', '--live'], options);
   expect(human.code, human.stderr || human.stdout).toBeNull();
   expect(human.stdout.trim().split('\n')).toEqual([
-    'provider-a ios  $0.1/min  minimum: 5 min  capabilities: viewer  live view: yes  available: yes  availability: unavailable (sessions_paused)',
+    'provider-a ios  $0.10/min  minimum: 5 min  capabilities: viewer  live view: yes  available: yes  availability: unavailable (sessions_paused)',
     expect.stringMatching(
       /^provider-b android {2}\$0\.04\/min {2}capabilities: adb {2}live view: no {2}available: yes {2}availability: unknown \(live_availability_unsupported\)$/,
     ),
