@@ -128,6 +128,8 @@ test('invalid regex syntax uses whole-value literal equality', () => {
 
 test('CR and LF each provide a multiline anchor boundary', () => {
   expect(matchesMaestroRegex('one\r\ntwo', '^$')).toBe(true);
+  expect(matchesMaestroRegex('one\rtwo', '^two$')).toBe(true);
+  expect(matchesMaestroRegex('one\ntwo', '^two$')).toBe(true);
 });
 
 test('escaped brackets and braces match literal node text', () => {
