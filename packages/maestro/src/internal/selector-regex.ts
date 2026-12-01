@@ -20,14 +20,8 @@ const MAX_ORDERED_WORK = 1_000_000;
 const parser = new RegExpParser();
 type RegexElement = AST.Alternative['elements'][number];
 type LiteralMatcher = { literal: string; wholeOnly: boolean; lineRegex?: RegExp };
-type Matcher =
-  | LiteralMatcher
-  | { runs: RegExp[] }
-  | {
-      regex: RegExp;
-      multilineRegex: RegExp;
-      canSpanLines: boolean;
-    };
+type GenericMatcher = { regex: RegExp; multilineRegex: RegExp; canSpanLines: boolean };
+type Matcher = LiteralMatcher | { runs: RegExp[] } | GenericMatcher;
 const matcherCache = new Map<string, Matcher>();
 
 export function requiresExactMaestroRegexMatch(pattern: string): boolean {
@@ -52,6 +46,10 @@ export function matchesMaestroRegex(
   if ('literal' in matcher) return matchesLiteral(value, matcher);
   if (normalizeText(value) === normalizeText(pattern)) return true;
   if ('runs' in matcher) return matchesOrderedRuns(value, pattern, matcher.runs);
+  return matchesGenericRegex(value, matcher);
+}
+
+function matchesGenericRegex(value: string, matcher: GenericMatcher): boolean {
   if (!hasLineTerminator(value)) return matcher.regex.test(value);
   if (value.length <= MAX_MULTILINE_VALUE_LENGTH) {
     if (!matcher.canSpanLines || withinMultilineWorkLimit(value)) {
