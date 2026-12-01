@@ -4,7 +4,6 @@ import type { JsonObject } from '@agent-device/contracts/client';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { screenRecordingDurableResource } from '@agent-device/capture-kit/screen-recording-session-resource';
-import { SCREEN_RECORDING_OUTPUT_REASONS } from '@agent-device/contracts/screen-recording-runtime';
 
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -389,13 +388,6 @@ test.each([
       host: harmonyHost({
         stop,
         complete,
-        sniff: async () => {
-          if (fs.readFileSync(outputPath, 'utf8') !== 'recording') {
-            throw new AppError('COMMAND_FAILED', 'Unreadable video', {
-              reason: SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason,
-            });
-          }
-        },
         prepare: async () => fs.rmSync(outputPath, { force: true }),
         findMedia: async () => (libraryPresent ? mediaUri : undefined),
         stageMedia: async () => {

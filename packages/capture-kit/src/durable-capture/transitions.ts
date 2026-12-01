@@ -125,9 +125,7 @@ export async function finishDurableCaptureHandle<
       }
       transitionFinishOutcome(definition, lease, finishOutcome);
       const finishError = cleanupPendingError(definition, finishOutcome);
-      if (!definition.resumeFinish?.(lease.envelope)) {
-        await respondToFailedFinish(definition, lease, params, finishError, params.intent);
-      }
+      await respondToFailedFinish(definition, lease, params, finishError, params.intent);
       throw finishError;
     },
   });
@@ -140,7 +138,10 @@ async function respondToFailedFinish<K extends string, H extends LiveResourceHan
   finishError: unknown,
   intent: DurableCaptureFinishIntent,
 ): Promise<void> {
-  if (intent === 'capture' && definition.failedFinishPolicy === 'preserve-retry-material') {
+  if (
+    definition.resumeFinish?.(lease.envelope) ||
+    (intent === 'capture' && definition.failedFinishPolicy === 'preserve-retry-material')
+  ) {
     emitFailedFinishPreservedDiagnostic(definition, params, finishError);
     return;
   }

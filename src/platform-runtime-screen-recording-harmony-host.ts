@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -38,6 +38,7 @@ export function createHarmonyScreenRecordingHost(): ScreenRecordingRuntimeHost['
       if (uri?.endsWith(`/${fileName}`) && !result.stderr.trim()) return uri;
       if (result.stdout.trim() === 'find 0 result' && !result.stderr.trim()) return undefined;
       throw new AppError('COMMAND_FAILED', 'Unrecognized HarmonyOS recording media query result', {
+        reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
         stdout: result.stdout,
         stderr: result.stderr,
       });

@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
@@ -20,7 +21,6 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import {
-  SCREEN_RECORDING_OUTPUT_REASONS,
   type ScreenRecordingLiveSnapshot,
   type ScreenRecordingRuntimeOperations,
   type ScreenRecordingStartInput,
@@ -204,12 +204,15 @@ function harmonyRecordingHandle(
         const { transportFailed, manualRecoveryRequired, cleanupUnconfirmed } =
           DURABLE_RESOURCE_REASONS;
         const reason = error instanceof AppError ? error.details?.reason : undefined;
+        if (
+          reason !== transportFailed.reason &&
+          reason !== manualRecoveryRequired.reason &&
+          reason !== cleanupUnconfirmed.reason
+        )
+          throw error;
         return {
           status: 'cleanup-pending',
-          reason:
-            reason === transportFailed.reason || reason === manualRecoveryRequired.reason
-              ? reason
-              : cleanupUnconfirmed.reason,
+          reason,
           message: error instanceof Error ? error.message : 'HarmonyOS recording could not finish',
         };
       }
@@ -254,27 +257,27 @@ async function resumeHarmonyExport(
   progress: DurableCaptureProgress,
 ) {
   const saved = readReplayableStoredCompletion(progress.learned);
-  if (saved?.outPath === snapshot.outPath) {
-    try {
-      await host.screenRecording.finalize.sniff({ outputPath: saved.outPath });
-      return harmonyExportDisposal(
-        host,
-        device,
-        descriptor,
-        undefined,
-        { status: 'completed', result: { ...saved, nativePathDisposition: 'retired' } },
-        progress.learned?.harmonyStagingRemoved === true,
-      );
-    } catch (error) {
-      if (
-        !(error instanceof AppError) ||
-        error.details?.reason !== SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason
-      ) {
-        throw error;
-      }
-    }
+  if (
+    saved?.outPath === snapshot.outPath &&
+    typeof progress.learned?.harmonyExportSha256 === 'string' &&
+    (await exportSha256(saved.outPath)) === progress.learned.harmonyExportSha256
+  ) {
+    return harmonyExportDisposal(
+      host,
+      device,
+      descriptor,
+      undefined,
+      { status: 'completed', result: { ...saved, nativePathDisposition: 'retired' } },
+      progress.learned?.harmonyStagingRemoved === true,
+    );
   }
   return await exportHarmonyRecording(host, device, snapshot, descriptor, progress);
+}
+
+async function exportSha256(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 async function prepareHarmonyExport(
@@ -350,6 +353,7 @@ async function exportHarmonyRecording(
       gestureEvents: snapshot.gestureEvents,
       targetLabel: 'HarmonyOS recording',
     });
+    if (progress) progress.record({ harmonyExportSha256: await exportSha256(snapshot.outPath) });
     const completion = createScreenRecordingCompletion(snapshot, finalization, {
       stopObservation: { recorder: 'confirmed' },
       nativePathDisposition: 'retired',
