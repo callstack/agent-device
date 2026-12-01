@@ -81,7 +81,10 @@ export function filterVisibleMaestroMatches(params: {
   );
 }
 
-function tryMatchMaestroSelectorValue(value: string | undefined, query: string): boolean | AppError {
+function tryMatchMaestroSelectorValue(
+  value: string | undefined,
+  query: string,
+): boolean | AppError {
   try {
     return matchesMaestroRegex(value ?? '', query, true);
   } catch (error) {
@@ -96,8 +99,8 @@ function tryMatchMaestroSelectorValue(value: string | undefined, query: string):
 }
 
 function visibleTextValues(node: SnapshotNode): string[] {
-  return [node.label, extractNodeText(node), node.identifier].filter(
-    (value): value is string => Boolean(value),
+  return [node.label, extractNodeText(node), node.identifier].filter((value): value is string =>
+    Boolean(value),
   );
 }
 

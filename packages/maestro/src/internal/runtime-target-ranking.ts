@@ -44,7 +44,12 @@ export function rankMaestroCandidates(
   confirmedUnindexedExistence = false,
 ): MaestroRankedCandidates {
   const clickability = resolveMaestroClickability(snapshot, platform);
-  const resolver = createMaestroResolver(snapshot, clickability, probe, confirmedUnindexedExistence);
+  const resolver = createMaestroResolver(
+    snapshot,
+    clickability,
+    probe,
+    confirmedUnindexedExistence,
+  );
   const scoped = matchMaestroCandidatesWithResolver(selector, resolver);
   const visible = filterVisibleMaestroMatches({
     visibility: resolver.visibility,

@@ -43,6 +43,8 @@ type MaestroInteractivePresentation = {
   presentedIndexesBySourceIndex: ReadonlyMap<number, readonly number[]>;
 };
 
+type PresentedNodeLookup = ReturnType<typeof createPresentedNodeLookup>;
+
 export type MaestroTargetResolution =
   | {
       ok: true;
@@ -73,20 +75,13 @@ export function resolveMaestroTargetFromSnapshot(
     platform === 'ios' && options.presentation
       ? createPresentedNodeLookup(options.presentation)
       : undefined;
-  const candidates = presentedNodes
-    ? rankPresentedMaestroCandidates(
-        snapshot,
-        query,
-        presentedNodes,
-        options.confirmedUnindexedExistence,
-      )
-    : rankMaestroCandidates(
-        snapshot,
-        query.selector,
-        platform,
-        {},
-        options.confirmedUnindexedExistence,
-      );
+  const candidates = rankTargetCandidates(
+    snapshot,
+    query,
+    platform,
+    presentedNodes,
+    options.confirmedUnindexedExistence,
+  );
   if (!candidates.parentMatched) {
     return {
       ok: false,
@@ -126,15 +121,53 @@ export function resolveMaestroTargetFromSnapshot(
     node: target,
     rect,
     matches: rankedMatches.length,
-    dispatchCandidates:
-      platform === 'ios' &&
-      query.allowAtomicSelectorDispatch &&
-      !hasMaestroRecursiveRelations(query.selector) &&
-      presentedNodes
-        ? countInteractionDispatchCandidates(semanticRect, rankedMatches, presentedTarget)
-        : 0,
+    dispatchCandidates: atomicDispatchCandidates(
+      platform,
+      query,
+      presentedNodes,
+      semanticRect,
+      rankedMatches,
+      presentedTarget,
+    ),
     evidence,
   };
+}
+
+function rankTargetCandidates(
+  snapshot: SnapshotState,
+  query: MaestroSnapshotTargetQuery,
+  platform: MaestroRuntimePlatform,
+  presentedNodes: PresentedNodeLookup | undefined,
+  confirmedUnindexedExistence: boolean | undefined,
+): MaestroRankedCandidates {
+  if (presentedNodes) {
+    return rankPresentedMaestroCandidates(
+      snapshot,
+      query,
+      presentedNodes,
+      confirmedUnindexedExistence,
+    );
+  }
+  return rankMaestroCandidates(snapshot, query.selector, platform, {}, confirmedUnindexedExistence);
+}
+
+function atomicDispatchCandidates(
+  platform: MaestroRuntimePlatform,
+  query: MaestroSnapshotTargetQuery,
+  presentedNodes: PresentedNodeLookup | undefined,
+  semanticRect: Rect | undefined,
+  rankedMatches: SnapshotNode[],
+  presentedTarget: { node: SnapshotNode; rect: Rect } | null,
+): number {
+  if (
+    platform !== 'ios' ||
+    !query.allowAtomicSelectorDispatch ||
+    hasMaestroRecursiveRelations(query.selector) ||
+    !presentedNodes
+  ) {
+    return 0;
+  }
+  return countInteractionDispatchCandidates(semanticRect, rankedMatches, presentedTarget);
 }
 
 export const hasMaestroRecursiveRelations = hasRecursiveRelations;
