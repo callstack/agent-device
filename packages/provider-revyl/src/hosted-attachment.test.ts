@@ -155,6 +155,10 @@ test.each([
   },
   { proxyBaseUrl: `https://service.example/v1/sessions/${SESSION}/limrun` },
   { data: { apiUrl: 'https://elsewhere.example' } },
+  { proxyBaseUrl: `https://user:pass@service.example${ROUTE}` },
+  { proxyBaseUrl: `https://service.example${ROUTE}?token=x` },
+  { proxyBaseUrl: `https://service.example${ROUTE}#x` },
+  { sessionId: 'a b', proxyBaseUrl: 'https://service.example/v1/sessions/a%20b/revyl' },
   { platform: 'tvos' as never },
 ])('inspect refuses %o', (change) => {
   assert.throws(() => hosted.inspect(attachmentInput('https://service.example', change)));
@@ -301,15 +305,12 @@ test('a second lease cannot take a session another lease holds', async () => {
   assert.deepEqual(route.paths(), [`GET ${ROUTE}/health`]);
 });
 
-test.each([`http://service.example${ROUTE}`, `https://user:pass@service.example${ROUTE}`])(
-  'bind refuses the route %s',
-  async (proxyBaseUrl) => {
-    await assert.rejects(
-      async () => await attachedRuntime('', { proxyBaseUrl }),
-      (error: unknown) => refusal(error).reason === 'invalid_provider_url',
-    );
-  },
-);
+test.each([`http://service.example${ROUTE}`])('bind refuses the route %s', async (proxyBaseUrl) => {
+  await assert.rejects(
+    async () => await attachedRuntime('', { proxyBaseUrl }),
+    (error: unknown) => refusal(error).reason === 'invalid_provider_url',
+  );
+});
 
 test('two leases that start at once cannot both take the session', async () => {
   const route = await fakeRoute();
@@ -333,4 +334,25 @@ test('a session whose device is not connected is not bound', async () => {
     async () => await runtime.leaseLifecycle?.allocate?.(revylLease('android')),
     (error: unknown) => refusal(error).reason === 'provider-not-ready',
   );
+});
+
+test.each([
+  { status: 409, body: { error: 'session_not_running' } },
+  { status: 401, body: { error: 'unauthorized' } },
+])('the idle-clock refresh stops after a $status from the route', async (answer) => {
+  const route = await fakeRoute({ [`GET ${ROUTE}/appearance`]: answer });
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const { runtime } = await attachedRuntime(route.origin);
+    await liveDevice(runtime);
+
+    vi.advanceTimersByTime(60_000);
+    await untilSeen(route, `GET ${ROUTE}/appearance`, 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    vi.advanceTimersByTime(180_000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(route.paths().filter((entry) => entry.endsWith('/appearance')).length, 1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

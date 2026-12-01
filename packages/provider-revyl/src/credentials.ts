@@ -45,8 +45,18 @@ export function inspectRevylAttachment(input: AttachmentInput): {
 } {
   if (input.platform !== 'ios' && input.platform !== 'android') throw invalidAttachment();
   if (Object.keys(input.data).length > 0) throw invalidAttachment();
+  // The same shape the client admits, so no input passes here and fails only at bind.
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.sessionId)) throw invalidAttachment();
   const route = input.proxyBaseUrl === undefined ? undefined : URL.parse(input.proxyBaseUrl);
-  if (!route || route.pathname !== attachedRoutePath(input.sessionId)) throw invalidAttachment();
+  if (
+    !route ||
+    route.username ||
+    route.password ||
+    route.search ||
+    route.hash ||
+    route.pathname !== attachedRoutePath(input.sessionId)
+  )
+    throw invalidAttachment();
   return { target: 'mobile', assignment: route.href };
 }
 

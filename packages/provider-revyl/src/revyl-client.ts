@@ -526,7 +526,7 @@ function assertAttachedRouteSuccess(request: RevylRequest, response: RevylRespon
   throw new AppError(failure.code, failure.message, {
     reason: failure.reason,
     path: request.path,
-    status: response.status,
+    providerStatus: response.status,
     hint: failure.hint,
   });
 }

@@ -1,4 +1,9 @@
-import { AppError, REQUEST_CANCELED_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  CLOUD_ATTACHMENT_REASONS,
+  REQUEST_CANCELED_REASONS,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -583,7 +588,7 @@ export function keepRevylSessionAlive(client: RevylActionClient, runId: string):
     void client
       .workerAction(runId, 'appearance')
       .catch((error: unknown) => {
-        if (isRevylSessionGone(error)) clearInterval(timer);
+        if (endsRevylSession(error)) clearInterval(timer);
       })
       .finally(() => {
         refreshing = false;
@@ -591,6 +596,19 @@ export function keepRevylSessionAlive(client: RevylActionClient, runId: string):
   }, REVYL_KEEP_ALIVE_INTERVAL_MS);
   timer.unref();
   return () => clearInterval(timer);
+}
+
+/**
+ * Whether no later read can refresh the session: Revyl no longer has it, an attached session ended,
+ * or its token was refused (a renewal starts a new runtime with the next one).
+ */
+function endsRevylSession(error: unknown): boolean {
+  if (isRevylSessionGone(error)) return true;
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  return (
+    reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason ||
+    reason === CLOUD_ATTACHMENT_REASONS.tokenRejected.reason
+  );
 }
 
 /**
