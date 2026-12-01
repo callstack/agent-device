@@ -156,7 +156,11 @@ test('HTTP leased resumable upload remains readable by install dispatch', async 
     assert.equal(wrongRun.status, 401);
     const preflight = await fetch(`${base}/upload/preflight`, {
       method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
+      headers: {
+        ...headers,
+        'x-agent-device-lease-id': lease.leaseId.toUpperCase(),
+        'content-type': 'application/json',
+      },
       body: JSON.stringify({
         uploadAttemptId: randomUUID(),
         sha256: createHash('sha256').update('leased-apk').digest('hex'),

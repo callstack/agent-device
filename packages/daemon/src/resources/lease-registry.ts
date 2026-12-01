@@ -345,7 +345,11 @@ export class LeaseRegistry {
   }
 
   /** Retained artifacts can be read by their original owner after lease release. */
-  assertArtifactLeaseReadAdmission(request: HeartbeatLeaseRequest): void {
+  assertArtifactLeaseReadAdmission(request: {
+    leaseId: string;
+    tenantId?: string;
+    runId?: string;
+  }): void {
     const leaseId = normalizeRequiredLeaseId(request.leaseId);
     this.cleanupExpiredLeases();
     const owner = this.artifactLeaseOwners.get(leaseId);

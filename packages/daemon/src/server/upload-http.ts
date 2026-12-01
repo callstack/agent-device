@@ -18,6 +18,7 @@ import {
   DAEMON_HTTP_RUN_HEADER,
 } from '@agent-device/contracts/daemon-http';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
+import { normalizeRequiredLeaseId } from '../resources/lease-registry-scope.ts';
 
 const DIRECT_UPLOAD_PATH_PREFIX = '/upload/direct/';
 
@@ -159,7 +160,7 @@ function admitUploadLease(
       'Upload lease requires an admitted tenant, run and lease registry',
     );
   }
-  const leaseId = header.trim();
+  const leaseId = normalizeRequiredLeaseId(header);
   leaseRegistry.assertLeaseReadAdmission({ leaseId, tenantId, runId: runId.trim() });
   return leaseId;
 }

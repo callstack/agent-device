@@ -932,11 +932,21 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         expect(path.dirname(secondPath)).toBe(
           path.join(sessionStore.resolveSessionDir('tenant-b:capture'), 'test-artifacts'),
         );
+        const inventory = await fetch(`${baseUrl}/artifacts`, {
+          headers: {
+            authorization: 'Bearer test-token',
+            'x-tenant': 'tenant-b',
+            'x-agent-device-lease-id': leases.get('tenant-b')!.leaseId.toUpperCase(),
+            'x-agent-device-run-id': 'tenant-b',
+          },
+        });
+        expect(inventory.status).toBe(200);
+        expect(JSON.stringify(await inventory.json())).toContain(second.artifactId);
         const download = await fetch(`${baseUrl}/artifacts/${second.artifactId}`, {
           headers: {
             authorization: 'Bearer test-token',
             'x-tenant': 'tenant-b',
-            'x-agent-device-lease-id': leases.get('tenant-b')!.leaseId,
+            'x-agent-device-lease-id': leases.get('tenant-b')!.leaseId.toUpperCase(),
             'x-agent-device-run-id': 'tenant-b',
           },
         });

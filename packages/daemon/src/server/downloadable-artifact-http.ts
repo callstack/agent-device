@@ -17,6 +17,7 @@ import {
   DAEMON_HTTP_RUN_HEADER,
 } from '@agent-device/contracts/daemon-http';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
+import { normalizeRequiredLeaseId } from '../resources/lease-registry-scope.ts';
 
 const ARTIFACT_DOWNLOAD_REASONS = {
   // The artifact stream ended at a different size than the daemon recorded; `details` gives both
@@ -215,7 +216,7 @@ function admitArtifactLease(
   ) {
     throw new AppError('UNAUTHORIZED', 'Artifact lease requires an admitted tenant and run');
   }
-  const leaseId = value.trim();
+  const leaseId = normalizeRequiredLeaseId(value);
   leaseRegistry.assertArtifactLeaseReadAdmission({ leaseId, tenantId, runId: runId.trim() });
   return leaseId;
 }

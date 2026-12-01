@@ -85,7 +85,6 @@ const artifactTracking = (): ArtifactTrackingState =>
       for (const entry of state.uploads.values()) {
         clearTimeout(entry.timer);
         removeBestEffort(entry.tempDir);
-        entry.releaseReservation?.();
       }
     },
   );
@@ -527,7 +526,6 @@ type UploadEntry = {
   tempDir: string;
   tenantId?: string;
   leaseId?: string;
-  releaseReservation?: () => void;
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -536,7 +534,6 @@ export function trackUploadedArtifact(params: {
   tempDir: string;
   tenantId?: string;
   leaseId?: string;
-  releaseReservation?: () => void;
 }): string {
   const uploadId = crypto.randomUUID();
   const timer = setTimeout(() => {
@@ -548,7 +545,6 @@ export function trackUploadedArtifact(params: {
     tempDir: params.tempDir,
     tenantId: params.tenantId,
     leaseId: params.leaseId,
-    releaseReservation: params.releaseReservation,
     timer,
   });
   return uploadId;
@@ -578,5 +574,4 @@ export function cleanupUploadedArtifact(uploadId: string): void {
   clearTimeout(entry.timer);
   pendingUploads().delete(uploadId);
   fs.rmSync(entry.tempDir, { recursive: true, force: true });
-  entry.releaseReservation?.();
 }

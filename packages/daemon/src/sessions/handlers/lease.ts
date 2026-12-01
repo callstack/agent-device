@@ -65,6 +65,8 @@ const LEASE_HANDLER_REASONS = {
   providerSessionNotOwned: { reason: 'PROVIDER_SESSION_NOT_OWNED' },
   // Provider-session artifact lookup needs the run that owns the session.
   providerSessionRunRequired: { reason: 'PROVIDER_SESSION_RUN_REQUIRED' },
+  // A leased daemon artifact lookup must name the lease that produced it.
+  artifactLeaseIdRequired: { reason: 'ARTIFACT_LEASE_ID_REQUIRED' },
   // The requested cloud artifact lease is outside the caller's ownership scope.
   artifactLeaseNotOwned: { reason: 'ARTIFACT_LEASE_NOT_OWNED' },
   // Only the host administrator releases a `macos-app` lease.
@@ -101,8 +103,13 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
-      if (!leaseScope.leaseId && args.sessionStore.get(args.sessionName)?.lease) {
+      if (
+        !leaseScope.leaseId &&
+        !readFlagString(req.flags, 'providerSessionId') &&
+        args.sessionStore.get(args.sessionName)?.lease
+      ) {
         throw new AppError('INVALID_ARGS', 'Leased session artifacts require --lease-id', {
+          reason: LEASE_HANDLER_REASONS.artifactLeaseIdRequired.reason,
           hint: 'Pass --lease-id and --run-id for the lease that produced the artifacts.',
         });
       }

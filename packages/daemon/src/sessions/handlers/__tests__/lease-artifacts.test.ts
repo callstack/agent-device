@@ -35,7 +35,7 @@ test('session name alone gives a typed error for leased artifact inventory', asy
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message.includes('--lease-id'),
+      error.details?.reason === 'ARTIFACT_LEASE_ID_REQUIRED',
   );
   assert.deepEqual(world.providerCalls, []);
 });
@@ -174,6 +174,18 @@ test('artifacts admits a released cloud lease without a provider session ID', as
 test('artifacts lists an owned active and recently released provider session', async () => {
   const world = createWorld();
   const lease = await allocateLease(world, 'tenant-a', 'run-a');
+  world.sessionStore.publish(
+    'artifact-test',
+    makeAndroidSession('artifact-test', {
+      lease: {
+        leaseId: lease.leaseId,
+        tenantId: lease.tenantId,
+        runId: lease.runId,
+        leaseBackend: lease.backend,
+        leaseProvider: lease.leaseProvider,
+      },
+    }),
+  );
 
   const active = await listArtifacts(world, {
     tenantId: 'tenant-a',

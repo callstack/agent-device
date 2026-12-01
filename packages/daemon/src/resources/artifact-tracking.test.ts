@@ -584,11 +584,10 @@ test('disposing a runtime removes the temporary files it still tracks', () => {
   expect(fs.existsSync(artifactPath)).toBe(false);
 });
 
-test('uploads stay bound to their producing lease and release capacity on cleanup', () => {
+test('uploads stay bound to their producing lease', () => {
   const root = mkdtempForTestSync('agent-device-upload-lease-');
   const artifactPath = path.join(root, 'payload');
   fs.writeFileSync(artifactPath, 'payload');
-  const releaseReservation = vi.fn();
   const runtime = createRuntimeStateHandle();
   const id = runtime.run(() =>
     trackUploadedArtifact({
@@ -596,7 +595,6 @@ test('uploads stay bound to their producing lease and release capacity on cleanu
       tempDir: root,
       tenantId: 'tenant-a',
       leaseId: 'lease-a',
-      releaseReservation,
     }),
   );
 
@@ -605,10 +603,8 @@ test('uploads stay bound to their producing lease and release capacity on cleanu
       /different lease/,
     );
   }
-  expect(releaseReservation).not.toHaveBeenCalled();
   expect(runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', 'lease-a'))).toBe(artifactPath);
   runtime.run(() => cleanupUploadedArtifact(id));
-  expect(releaseReservation).toHaveBeenCalledOnce();
   runtime.dispose();
 });
 
