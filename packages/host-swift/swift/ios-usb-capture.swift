@@ -5,13 +5,17 @@ import Foundation
 /// Records the screen of an iPhone or iPad connected by USB cable to an H.264 MP4, through the
 /// CoreMediaIO screen-capture device macOS exposes for it (the source QuickTime Player records).
 ///
-/// Usage: `ios-usb-capture --device-name <name> --output <path> --start-lock-path <path>
-/// [--device-timeout-ms <n>] [--first-frame-timeout-ms <n>] [--start-lock-timeout-ms <n>]`.
+/// Usage: `ios-usb-capture --device-name <name> [--device-uid <uniqueID>] --output <path>
+/// --start-lock-path <path> [--device-timeout-ms <n>] [--first-frame-timeout-ms <n>]
+/// [--start-lock-timeout-ms <n>]`.
 ///
 /// The writer creates the output file when the first frame arrives and appends that frame at once. A
 /// writer that refuses the first frame exits 8, so a file and a live helper are the readiness signal.
-/// A capture device names only the device name, never its UDID, so the caller passes the name it
-/// resolved and a name two connected devices share is refused rather than guessed.
+/// A capture device names only the device name, never its UDID. Without `--device-uid`, the helper
+/// opens the one capture device with the device name, and refuses a name that two devices share
+/// rather than guess. With `--device-uid`, it opens only the capture device with that `uniqueID`,
+/// whatever its name. Before the capture session starts, so before the first frame, the helper
+/// prints `capture-source-uid <uniqueID>` on stdout for the capture device that it opened.
 ///
 /// Two helpers that discover and open capture devices at the same time can each receive the other
 /// device's frames. With two iPhones connected, 4 of 6 simultaneous starts recorded the wrong phone
@@ -23,7 +27,8 @@ import Foundation
 /// SIGINT or SIGTERM ends the helper by that signal. Exit codes:
 /// - 0: SIGINT or SIGTERM arrived after recording began; the file is finished.
 /// - 2: invalid arguments.
-/// - 3: no capture device with that name appeared within the device timeout.
+/// - 3: no capture device with that name, or with that `uniqueID` when `--device-uid` is given,
+///   appeared within the device timeout.
 /// - 4: more than one capture device has that name.
 /// - 5: no frame was written within the first-frame timeout or before SIGINT or SIGTERM; no file is usable.
 /// - 6: macOS camera access is not authorized for the process that launched the recorder. The helper
@@ -57,6 +62,7 @@ enum FinishOutcome {
 
 struct CaptureOptions {
   let deviceName: String
+  let deviceUid: String?
   let outputURL: URL
   let startLockPath: String
   let deviceTimeout: TimeInterval
@@ -92,6 +98,8 @@ func parseOptions(_ arguments: [String]) -> CaptureOptions {
   else {
     fail(.invalidArguments, "--device-name, --output and an absolute --start-lock-path are required")
   }
+  let uid = values["--device-uid"]
+  if let uid, uid.isEmpty { fail(.invalidArguments, "invalid --device-uid") }
   func milliseconds(_ key: String, _ fallback: Double) -> TimeInterval {
     guard let text = values[key] else { return fallback / 1000 }
     guard let value = Double(text), value > 0 else { fail(.invalidArguments, "invalid \(key)") }
@@ -99,6 +107,7 @@ func parseOptions(_ arguments: [String]) -> CaptureOptions {
   }
   return CaptureOptions(
     deviceName: name,
+    deviceUid: uid,
     outputURL: URL(fileURLWithPath: output),
     startLockPath: lockPath,
     deviceTimeout: milliseconds("--device-timeout-ms", 10_000),
@@ -199,18 +208,26 @@ func ensureCameraAccess() {
   }
 }
 
-func findCaptureDevice(named name: String, within timeout: TimeInterval) -> AVCaptureDevice {
-  let deadline = Date().addingTimeInterval(timeout)
+func findCaptureDevice(_ options: CaptureOptions) -> AVCaptureDevice {
+  let deadline = Date().addingTimeInterval(options.deviceTimeout)
   while true {
-    let matches = AVCaptureDevice.DiscoverySession(
+    let devices = AVCaptureDevice.DiscoverySession(
       deviceTypes: [.external], mediaType: .muxed, position: .unspecified
-    ).devices.filter { $0.localizedName == name }
-    if matches.count > 1 {
-      fail(.deviceAmbiguous, "\(matches.count) USB capture devices are named \(name)")
+    ).devices
+    if let uid = options.deviceUid {
+      if let device = devices.first(where: { $0.uniqueID == uid }) { return device }
+    } else {
+      let matches = devices.filter { $0.localizedName == options.deviceName }
+      if matches.count > 1 {
+        fail(.deviceAmbiguous, "\(matches.count) USB capture devices are named \(options.deviceName)")
+      }
+      if let device = matches.first { return device }
     }
-    if let device = matches.first { return device }
     if Date() >= deadline {
-      fail(.deviceNotFound, "no USB capture device named \(name) appeared")
+      if let uid = options.deviceUid {
+        fail(.deviceNotFound, "no USB capture device with uniqueID \(uid) appeared")
+      }
+      fail(.deviceNotFound, "no USB capture device named \(options.deviceName) appeared")
     }
     RunLoop.current.run(until: Date().addingTimeInterval(0.25))
   }
@@ -320,7 +337,7 @@ ensureCameraAccess()
 let startLock = StartLock()
 startLock.acquire(at: options.startLockPath, within: options.startLockTimeout)
 allowScreenCaptureDevices()
-let device = findCaptureDevice(named: options.deviceName, within: options.deviceTimeout)
+let device = findCaptureDevice(options)
 
 let session = AVCaptureSession()
 let deviceInput: AVCaptureDeviceInput
@@ -371,6 +388,7 @@ let interruptions = [
   }
 }
 
+print("capture-source-uid \(device.uniqueID)")
 session.startRunning()
 DispatchQueue.main.asyncAfter(deadline: .now() + options.firstFrameTimeout) {
   if !captureWriter.queue.sync(execute: { captureWriter.hasRecorded }) {
@@ -378,5 +396,4 @@ DispatchQueue.main.asyncAfter(deadline: .now() + options.firstFrameTimeout) {
     fail(.noFrames, "no frame from the USB capture device was written; wake and unlock the device")
   }
 }
-print("capturing \(options.deviceName)")
 withExtendedLifetime((stopSources, interruptions)) { dispatchMain() }

@@ -313,7 +313,7 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         label: 'Screen recording',
         commands: ['record'],
         link: docs('commands', 'media-and-logs'),
-        note: 'A cabled iPhone or iPad records its USB screen-capture source near 60 fps when the app that runs the daemon has macOS camera access and no other Apple device has its name, and falls back to runner screenshots before its first frame otherwise: no audio, the screen must be awake and unlocked, and frames are dropped while the screen is turned away from the orientation it started in. Otherwise an iOS physical device records runner screenshots, not a native video stream: no audio, and dropped frames are expected. An Android clip covers 180 seconds, and a longer recording arrives as chunks.',
+        note: 'A cabled iPhone or iPad records its USB screen-capture source near 60 fps when the app that runs the daemon has macOS camera access and its capture source is known: agent-device learns the source on the first recording while no other Apple device has the device name, and later recordings use it whatever the device names are. It falls back to runner screenshots before its first frame otherwise: no audio, the screen must be awake and unlocked, and frames are dropped while the screen is turned away from the orientation it started in. Otherwise an iOS physical device records runner screenshots, not a native video stream: no audio, and dropped frames are expected. An Android clip covers 180 seconds, and a longer recording arrives as chunks.',
       },
       {
         id: 'logs',

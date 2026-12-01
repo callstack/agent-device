@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   deviceNameIsUnique,
   selectApplePhysicalDeviceRecorder,
@@ -14,16 +16,25 @@ import {
 } from './platform-runtime-screen-recording-apple-usb-capture-host.ts';
 
 const hostRecorder = vi.hoisted(() => ({ startAppleHostRecorder: vi.fn() }));
+const swiftHelper = vi.hoisted(() => ({ startSwiftHelper: vi.fn() }));
 vi.mock('./platform-runtime-screen-recording-apple-host-recorder.ts', () => hostRecorder);
 vi.mock('@agent-device/host-swift/swift-cache', () => ({
   compileSwiftSources: async () => '/cache/ios-usb-capture',
-  startSwiftHelper: async () => {
-    throw new Error('the host recorder is faked');
-  },
+  startSwiftHelper: swiftHelper.startSwiftHelper,
 }));
+
+let home: string;
 
 beforeEach(() => {
   hostRecorder.startAppleHostRecorder.mockReset();
+  swiftHelper.startSwiftHelper.mockReset();
+  // The capture source store lives under the home directory.
+  home = mkdtempForTestSync('usb-capture-sources-');
+  vi.stubEnv('HOME', home);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 const HELPER_SOURCE = path.resolve(
@@ -231,4 +242,156 @@ test('two capture sources with the device name fall back to the runner without t
     status: 'unavailable',
     reason: 'ios_usb_capture_device_name_shared',
   });
+});
+
+const SOURCE_A = '5F5AED56-0000-4000-8000-00000000000A';
+
+/** A helper whose stdout carries `stdout`, as the Swift helper prints it before its first frame. */
+function helperPrinting(stdout: string) {
+  const stream = new PassThrough();
+  stream.end(stdout);
+  return { child: { pid: 4242, kill: vi.fn(), stdout: stream }, wait: new Promise(() => {}) };
+}
+
+/** A recording process whose helper exits only when it is terminated. */
+function liveRecording() {
+  let exit = () => {};
+  const wait = new Promise((resolve) => {
+    exit = () => resolve({ stdout: '', stderr: '', exitCode: 0 });
+  });
+  return { markers: [], wait, terminate: vi.fn(async () => exit()) };
+}
+
+/** The next host recorder start launches the helper, which prints `stdout`, then records. */
+function recordsPrinting(stdout: string) {
+  const process = liveRecording();
+  swiftHelper.startSwiftHelper.mockResolvedValueOnce(helperPrinting(stdout));
+  hostRecorder.startAppleHostRecorder.mockImplementationOnce(
+    async ({ start }: { start: () => Promise<unknown> }) => {
+      await start();
+      return process;
+    },
+  );
+  return process;
+}
+
+/** The next host recorder start launches the helper, which exits 3 before its first frame. */
+function findsNoSource() {
+  swiftHelper.startSwiftHelper.mockResolvedValueOnce(helperPrinting(''));
+  hostRecorder.startAppleHostRecorder.mockImplementationOnce(
+    async ({
+      start,
+      startError,
+    }: {
+      start: () => Promise<unknown>;
+      startError: typeof usbCaptureStartError;
+    }) => {
+      await start();
+      throw startError({
+        kind: 'exited',
+        result: { stdout: '', stderr: 'no USB capture device appeared', exitCode: 3 },
+      });
+    },
+  );
+}
+
+function helperArgs(call: number): readonly string[] {
+  return swiftHelper.startSwiftHelper.mock.calls[call]![2] as readonly string[];
+}
+
+async function startIn(target: DeviceInfo, inventory: () => Promise<readonly DeviceInfo[]>) {
+  return await withTestDeviceInventory(
+    { local: inventory },
+    async () =>
+      await startAppleUsbCaptureRecording({ env: {}, cwd: '/' }, target, '/tmp/usb-capture.mp4'),
+  );
+}
+
+test('an exact name match learns its source, and the next start opens that source without the inventory', async () => {
+  const cabled = iphone('00008130-000000000000A01E');
+  const inventory = vi.fn(async () => [cabled]);
+
+  const learning = recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await expect(startIn(cabled, inventory)).resolves.toEqual({
+    status: 'recording',
+    process: learning,
+  });
+  expect(helperArgs(0)).not.toContain('--device-uid');
+  expect(inventory).toHaveBeenCalledOnce();
+  const store = path.join(home, '.agent-device', 'ios-usb-capture-sources');
+  const [record] = fs.readdirSync(store);
+  expect(fs.statSync(store).mode & 0o777).toBe(0o700);
+  expect(fs.statSync(path.join(store, record!)).mode & 0o777).toBe(0o600);
+
+  const known = recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await expect(startIn(cabled, inventory)).resolves.toEqual({ status: 'recording', process: known });
+  expect(helperArgs(1)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
+  expect(inventory).toHaveBeenCalledOnce();
+});
+
+test('a name match whose helper reports no source keeps the recording and learns nothing', async () => {
+  const cabled = iphone('00008130-000000000000A02E');
+  const inventory = async () => [cabled];
+  const kept = recordsPrinting('');
+  await expect(startIn(cabled, inventory)).resolves.toEqual({ status: 'recording', process: kept });
+
+  recordsPrinting('');
+  await startIn(cabled, inventory);
+  expect(helperArgs(1)).not.toContain('--device-uid');
+});
+
+test('a recorded source that does not appear is forgotten, and the next start matches by name', async () => {
+  const cabled = iphone('00008130-000000000000A03E');
+  const inventory = async () => [cabled];
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(cabled, inventory);
+
+  findsNoSource();
+  await expect(startIn(cabled, inventory)).resolves.toMatchObject({
+    status: 'unavailable',
+    reason: 'ios_usb_capture_device_not_found',
+    message: expect.stringContaining('recorded for this device did not appear'),
+  });
+  expect(helperArgs(1)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
+
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(cabled, inventory);
+  expect(helperArgs(2)).not.toContain('--device-uid');
+});
+
+test('a name match onto a source recorded for another device is discarded so the runner records', async () => {
+  const learned = iphone('00008130-000000000000A04E');
+  const other = iphone('00008110-000000000000A04E');
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(learned, async () => [learned]);
+
+  // The learned phone is cabled but missing from the inventory, so the other phone's name looks unique.
+  const wrong = recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await expect(startIn(other, async () => [other])).resolves.toMatchObject({
+    status: 'unavailable',
+    reason: 'ios_usb_capture_source_of_another_device',
+  });
+  expect(wrong.terminate).toHaveBeenCalledOnce();
+  expect(fs.readdirSync(path.join(home, '.agent-device', 'ios-usb-capture-sources'))).toHaveLength(
+    1,
+  );
+
+  recordsPrinting('');
+  await startIn(learned, async () => [learned]);
+  expect(helperArgs(2)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
+});
+
+test('a capture source store that cannot be written keeps the recording', async () => {
+  const cabled = iphone('00008130-000000000000A05E');
+  // A file where the store directory's parent belongs refuses every write.
+  fs.writeFileSync(path.join(home, '.agent-device'), '');
+  const kept = recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await expect(startIn(cabled, async () => [cabled])).resolves.toEqual({
+    status: 'recording',
+    process: kept,
+  });
+
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(cabled, async () => [cabled]);
+  expect(helperArgs(1)).not.toContain('--device-uid');
 });

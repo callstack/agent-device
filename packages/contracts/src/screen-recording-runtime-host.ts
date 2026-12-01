@@ -53,7 +53,7 @@ export type ApplePhysicalDeviceRecorder = 'runner' | 'usb-capture';
  * records instead, and the recording result names the reason.
  */
 export const IOS_USB_CAPTURE_FALLBACK_REASONS = {
-  // No USB screen-capture source with the device name appeared on the host.
+  // No USB screen-capture source with the device name, or with the source ID recorded for the device, appeared on the host.
   deviceNotFound: { reason: 'ios_usb_capture_device_not_found' },
   // The capture source opened but sent no frame before the first-frame timeout.
   noFrames: { reason: 'ios_usb_capture_no_frames' },
@@ -61,8 +61,10 @@ export const IOS_USB_CAPTURE_FALLBACK_REASONS = {
   cameraAccessNotAuthorized: { reason: 'ios_usb_capture_camera_access_not_authorized' },
   // Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout.
   startBusy: { reason: 'ios_usb_capture_start_busy' },
-  // Another Apple device in the daemon's inventory, cabled or wireless, has the device name.
+  // No capture source is recorded for the device yet, and another Apple device in the daemon's inventory, cabled or wireless, has the device name.
   deviceNameShared: { reason: 'ios_usb_capture_device_name_shared' },
+  // The capture source that matched the device name is recorded for another Apple device.
+  sourceOfAnotherDevice: { reason: 'ios_usb_capture_source_of_another_device' },
 } as const satisfies ReasonTable<'record'>;
 
 export type IosUsbCaptureFallbackReason =
