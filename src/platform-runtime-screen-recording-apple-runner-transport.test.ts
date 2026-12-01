@@ -1,5 +1,4 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import { runAppleRecordingRunner } from './platform-runtime-screen-recording-apple-runner-host.ts';
 import {
   resolveAppleRunnerScreenRecordingTransport,
@@ -228,16 +227,11 @@ test('local retirement answers only what the runner said about the exact file in
   await expect(retire()).rejects.toThrow('without the file state');
 });
 
-test('a file missing from a runner the record cannot place in a container proves nothing', async () => {
-  runner.run.mockResolvedValueOnce({ recordingFile: 'absent', runnerContainer });
-  runner.run.mockResolvedValueOnce({ recordingFile: 'removed', runnerContainer });
-
+test('a record that cannot name its runner container is never sent a removal', async () => {
   await expect(retire({ runnerContainer: undefined })).resolves.toEqual({
     retirement: 'container-unproven',
   });
-  await expect(retire({ runnerContainer: undefined })).resolves.toEqual({
-    retirement: 'removed',
-  });
+  expect(runner.run).not.toHaveBeenCalled();
 });
 
 test('only a canonical runner recording path reaches the runner', async () => {
@@ -253,11 +247,14 @@ test('only a canonical runner recording path reaches the runner', async () => {
 test('a runner that cannot decode the removal command needs an update; other refusals stay errors', async () => {
   const message = 'runner command payload is invalid';
   runner.run.mockRejectedValueOnce(
-    new AppError('INVALID_ARGS', message, { runnerErrorCode: 'INVALID_ARGS' }),
+    Object.assign(new Error(message), {
+      code: 'INVALID_ARGS',
+      details: { runnerErrorCode: 'INVALID_ARGS' },
+    }),
   );
   await expect(retire()).resolves.toEqual({ retirement: 'runner-update-required' });
 
-  const sameText = new AppError('COMMAND_FAILED', message);
+  const sameText = Object.assign(new Error(message), { code: 'COMMAND_FAILED', details: {} });
   runner.run.mockRejectedValueOnce(sameText);
   await expect(retire()).rejects.toBe(sameText);
 });
@@ -284,6 +281,7 @@ test('retirement is refused across runner authorities and needs an update from a
       runAppleRecordingRunner(device, {
         kind: 'retire',
         remotePath,
+        runnerContainer,
         runnerAuthority: 'scoped-provider',
       }),
     ).resolves.toEqual({ retirement: 'runner-update-required' });

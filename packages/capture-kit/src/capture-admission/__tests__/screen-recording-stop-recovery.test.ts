@@ -50,6 +50,33 @@ test('a completed manifest hands back the whole stop response it stored', async 
   expect(screenRecordingManifestIsTerminal(harness.params)).toBe(true);
 });
 
+test.each(['retirable', 'pending'] as const)(
+  'a completed manifest whose recorder path is still %s is refused, and its export kept',
+  (nativePathDisposition) => {
+    const harness = makeHarness();
+    fs.writeFileSync(harness.videoPath, 'mp4');
+    writeManifest(
+      harness,
+      encodeScreenRecordingCompletionMetadata({
+        ...fullCompletion(harness.videoPath),
+        nativePathDisposition,
+      }),
+    );
+
+    expect(() =>
+      resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE }),
+    ).toThrow(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          reason: 'cleanup-unconfirmed',
+          cleanupStatus: 'cleanup-pending',
+        }),
+      }),
+    );
+    expect(fs.existsSync(harness.videoPath)).toBe(true);
+  },
+);
+
 test('a completed manifest whose stored response is damaged serves nothing', async () => {
   const harness = makeHarness();
   const stored = encodeScreenRecordingCompletionMetadata(fullCompletion(harness.videoPath));
@@ -134,7 +161,7 @@ function fullCompletion(outPath: string): ScreenRecordingCompletion {
     completedAt: 4,
     capturedDurationMs: 3,
     stopObservation: { recorder: 'lost', why: 'owner-session-lost' },
-    nativePathDisposition: 'pending',
+    nativePathDisposition: 'retired',
     scope: 'app',
     showTouches: true,
     recordOnlySession: false,

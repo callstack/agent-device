@@ -190,22 +190,23 @@ extension RunnerTests {
 
   /// Removes the one recording file `name` denotes in the runner's temporary directory: the only name
   /// accepted is the one the daemon starts a device recording under, so no request can reach a
-  /// directory, a pattern or another file. A request that names the app container the recording was
-  /// written in is refused by a runner in another container, which removes nothing. "absent" is said
-  /// only after this read found no file, and a file a recording still writes is refused rather than
-  /// removed. Every answer names this runner's own container.
+  /// directory, a pattern or another file. The request names the app container the recording was
+  /// written in, and a runner in another container removes nothing. "absent" is said only after this
+  /// read found no file, and a file a recording still writes is refused rather than removed. Every
+  /// answer names this runner's own container.
   func discardRecordingFile(named name: String?, in container: String?) -> Response {
     guard
       let name,
-      name.range(of: #"^agent-device-recording-[0-9]+\.mp4$"#, options: .regularExpression) != nil
+      name.range(of: #"^agent-device-recording-[0-9]+\.mp4$"#, options: .regularExpression) != nil,
+      let container
     else {
       return Response(
         ok: false,
-        error: ErrorPayload(message: "recordDiscard requires a runner recording file name")
+        error: ErrorPayload(message: "recordDiscard requires a runner recording file name and container")
       )
     }
     let ownContainer = Bundle.main.bundleIdentifier
-    if let container, container != ownContainer {
+    if container != ownContainer {
       return Response(
         ok: true,
         data: DataPayload(recordingFile: "other-container", runnerContainer: ownContainer)

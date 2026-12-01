@@ -309,8 +309,8 @@ export async function retireRunnerRecordingFile(
         status: 'cleanup-pending',
         reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
         message:
-          `The recording record names no runner container, and ${descriptor.remotePath} is not in ` +
-          "the current runner's, so its removal cannot be confirmed.",
+          `The recording record names no runner container for ${descriptor.remotePath}, so no ` +
+          'runner can confirm its removal.',
       };
     case 'runner-update-required':
       return {

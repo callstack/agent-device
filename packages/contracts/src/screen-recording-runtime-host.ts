@@ -32,8 +32,9 @@ export type AppleScreenRecordingRunnerRequest =
     }>
   /**
    * Removes the runner's recording file at exactly `remotePath`, through whichever runner session now
-   * serves the device under `runnerAuthority`, and only in `runnerContainer` when the recording's
-   * record names it. A missing runner session or an acknowledged stop proves nothing about the file.
+   * serves the device under `runnerAuthority`, and only in `runnerContainer`. A record that names no
+   * container is never sent a removal. A missing runner session or an acknowledged stop proves
+   * nothing about the file.
    */
   | Readonly<{
       kind: 'retire';
@@ -56,7 +57,7 @@ export type AppleScreenRecordingRunnerResult = Readonly<{
 /**
  * What a request to remove the runner's recording file established. `removed` and `absent` are the
  * runner's own answer for the recording's container. `container-unproven`: the record names no
- * container and the file was not in the current runner's, which proves nothing. `ownership-lost`: the
+ * container, so no removal was sent. `ownership-lost`: the
  * runner authority, or the container, the recording was written under no longer serves this device,
  * so nothing was removed. `runner-update-required`: the runner, or the provider transport that hosts
  * it, has no removal operation.

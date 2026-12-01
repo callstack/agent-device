@@ -49,7 +49,7 @@ extension RunnerTests {
     XCTAssertTrue(FileManager.default.fileExists(atPath: neighbour))
   }
 
-  func testRecordDiscardRemovesNothingForAnotherContainerOrADirectory() throws {
+  func testRecordDiscardRemovesNothingWithoutItsContainerOrForADirectory() throws {
     activeRecording = nil
     let fileName = uniqueRecordingName()
     let filePath = (NSTemporaryDirectory() as NSString).appendingPathComponent(fileName)
@@ -61,6 +61,10 @@ extension RunnerTests {
       try? FileManager.default.removeItem(atPath: filePath)
       try? FileManager.default.removeItem(atPath: directoryPath)
     }
+
+    let unnamed = try discard(fileName, in: nil)
+    XCTAssertFalse(unnamed.ok)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: filePath))
 
     let foreign = try discard(fileName, in: "com.example.other-runner.xctrunner")
     XCTAssertTrue(foreign.ok)

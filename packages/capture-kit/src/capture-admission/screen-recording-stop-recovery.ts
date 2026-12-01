@@ -9,7 +9,11 @@ import type {
 } from '@agent-device/contracts/screen-recording-runtime';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import { deviceIdentity, sameDeviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, RUNTIME_CONTRACT_REASONS } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  DURABLE_RESOURCE_REASONS,
+  RUNTIME_CONTRACT_REASONS,
+} from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { ResourceEndedCause } from '@agent-device/contracts/durable-resource';
@@ -78,10 +82,10 @@ export function resolveScreenRecordingStopRecovery(
   if (record.envelope.lifecycle !== 'completed')
     return { kind: 'open', resourcePath, envelope: record.envelope };
   const { metadata } = record.envelope;
+  const stored = readStoredCompletion(metadata);
+  if (stored !== undefined && !settledNativePath(stored)) throw unsettledNativePathError(stored);
   const completion =
-    metadata?.remoteCaptureOutput === true
-      ? readStoredCompletion(metadata)
-      : readReplayableStoredCompletion(metadata);
+    metadata?.remoteCaptureOutput === true ? stored : readReplayableStoredCompletion(metadata);
   const cause =
     completion === undefined ? readDurableCaptureEndedCause(record.envelope) : undefined;
   if (cause !== undefined) return { kind: 'ended', cause, envelope: record.envelope };
@@ -94,6 +98,33 @@ export function resolveScreenRecordingStopRecovery(
     return { kind: 'none' };
   }
   return { kind: 'completed', completion, envelope: record.envelope };
+}
+
+/**
+ * Whether a stored completion's recorder left nothing owed. A record committed before a removal had
+ * to be confirmed can name a recorder path still owed one; it is never replayed as a settled stop,
+ * because nothing confirmed that path is gone, and only a fenced reconciliation can settle it.
+ */
+function settledNativePath(completion: ScreenRecordingCompletion): boolean {
+  return (
+    completion.nativePathDisposition === undefined || completion.nativePathDisposition === 'retired'
+  );
+}
+
+function unsettledNativePathError(completion: ScreenRecordingCompletion): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    `The recording was exported to ${completion.clientOutPath ?? completion.outPath}, but its ` +
+      "recorder's own file was never confirmed removed.",
+    {
+      reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+      cleanupStatus: 'cleanup-pending',
+      retriable: false,
+      hint:
+        'Use the export at that path. Its record predates confirmed removal, so the recorder file ' +
+        'stays until it is reconciled; record stop cannot settle it.',
+    },
+  );
 }
 
 /** Whether the session's manifest recorded a terminal recording, even one with no serveable file. */
@@ -147,7 +178,9 @@ export function readReplayableStoredCompletion(
   metadata: JsonObject | undefined,
 ): ScreenRecordingCompletion | undefined {
   const completion = readStoredCompletion(metadata);
-  return completion && fs.existsSync(completion.outPath) ? completion : undefined;
+  return completion && settledNativePath(completion) && fs.existsSync(completion.outPath)
+    ? completion
+    : undefined;
 }
 
 export function readStoredCompletion(

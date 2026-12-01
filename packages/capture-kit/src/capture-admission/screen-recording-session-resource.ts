@@ -163,8 +163,9 @@ async function finishRecordingExport(
           exportPath && !liveExportProofs.has(handle)
             ? readExportProof(exportPath, finalization ?? {})
             : undefined;
-        progress.record(fact);
-        // A failed checkpoint can cause retry to produce a new export.
+        // The proof is journaled with the export it proves, so a stop that completes after a restart
+        // publishes it too. A failed checkpoint can cause retry to produce a new export.
+        progress.record(proof ? { ...fact, remoteCaptureExport: proof } : fact);
         if (proof !== undefined) liveExportProofs.set(handle, proof);
       },
     },

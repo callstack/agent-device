@@ -3,7 +3,6 @@ import type { ManagedProcessOwnership } from '@agent-device/contracts/platform-r
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createScopedProvider } from '@agent-device/kernel/scoped-provider';
 import { isProcessAlive } from '@agent-device/host-kit/process';
-import { AppError } from '@agent-device/kernel/errors';
 
 /** Where a physical iOS runner writes recordings, relative to its app data container. */
 const RUNNER_RECORDING_DIRECTORY = 'tmp/';
@@ -41,15 +40,15 @@ export type AppleRunnerScreenRecordingTransport = Readonly<{
   ): Promise<void>;
   /**
    * Removes the runner's recording file at exactly `remotePath` (`tmp/<recording file>` in the
-   * runner's app container) and answers what the runner found. Given `runnerContainer`, a runner in
-   * another container removes nothing and answers `other-container`. A provider transport without
+   * runner's app container) and answers what the runner found. A runner in another container than
+   * `runnerContainer` removes nothing and answers `other-container`. A provider transport without
    * this operation cannot remove recording files.
    */
   retire?(
     request: Readonly<{
       device: DeviceInfo;
       remotePath: string;
-      runnerContainer?: string;
+      runnerContainer: string;
       signal?: AbortSignal;
     }>,
   ): Promise<'removed' | 'absent' | 'other-container' | 'runner-update-required'>;
@@ -88,14 +87,14 @@ async function retireLocalRunnerRecording({
       {
         command: 'recordDiscard',
         outPath: remotePath.slice(RUNNER_RECORDING_DIRECTORY.length),
-        ...(runnerContainer === undefined ? {} : { runnerContainer }),
+        runnerContainer,
       },
       { signal },
     );
   } catch (error) {
     // The runner answers INVALID_ARGS only for a request it cannot decode, and this request is valid,
     // so the runner build predates the command.
-    if (error instanceof AppError && error.details?.runnerErrorCode === 'INVALID_ARGS') {
+    if (runnerErrorCode(error) === 'INVALID_ARGS') {
       return 'runner-update-required' as const;
     }
     throw error;
@@ -224,4 +223,13 @@ async function inspectLocalRunner(
   return (await verifyLeaseRunnerPidIdentity(lease, lease.runnerPid))
     ? 'owned-alive'
     : 'ownership-lost';
+}
+
+/** The runner's own wire code on a failed exchange, read from the error's typed details. */
+function runnerErrorCode(error: unknown): unknown {
+  if (!(error instanceof Error) || !('details' in error)) return undefined;
+  const { details } = error;
+  return typeof details === 'object' && details !== null && 'runnerErrorCode' in details
+    ? details.runnerErrorCode
+    : undefined;
 }

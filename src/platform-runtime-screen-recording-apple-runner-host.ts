@@ -91,24 +91,18 @@ async function retireAppleRunnerRecording(
     throw new TypeError('Apple runner recording path is not a canonical runner recording path');
   }
   if (transport.authority !== request.runnerAuthority) return 'ownership-lost';
+  // Recording names can repeat across hosts, so a record that cannot name the container it was
+  // written in is never sent a removal: another container's file could go while the original stays.
+  if (request.runnerContainer === undefined) return 'container-unproven';
   // A provider transport without the removal operation cannot remove the file, whatever its runner.
   if (!transport.retire) return 'runner-update-required';
   const answer = await transport.retire({
     device,
     remotePath: request.remotePath,
-    ...(request.runnerContainer === undefined ? {} : { runnerContainer: request.runnerContainer }),
+    runnerContainer: request.runnerContainer,
     signal,
   });
-  switch (answer) {
-    case 'other-container':
-      return 'ownership-lost';
-    case 'absent':
-      // A file missing from the current runner's container is gone only if the recording was
-      // written there.
-      return request.runnerContainer === undefined ? 'container-unproven' : 'absent';
-    default:
-      return answer;
-  }
+  return answer === 'other-container' ? 'ownership-lost' : answer;
 }
 
 export async function captureAppleClockAnchor(
