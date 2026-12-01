@@ -17,7 +17,6 @@ import {
 } from './platform-runtime-screen-recording-apple-host-recorder.ts';
 import {
   captureSourceDeviceKey,
-  forgetCaptureSourceUid,
   isCaptureSourceUid,
   recallCaptureSourceUid,
   recallOtherDeviceSources,
@@ -97,16 +96,16 @@ const EXIT_MEANINGS: Readonly<Record<number, ExitMeaning>> = {
  * for a reason the runner recorder does not share answers `unavailable`, so the runner can record instead.
  *
  * A capture source carries only the device name and a `uniqueID` that macOS assigns once per device
- * per Mac. A device whose source was learned before opens that source by its `uniqueID`, whatever its
- * name, and the inventory is not read. A recorded source that does not appear is forgotten, and the
- * runner records this start.
+ * per Mac. A device whose source was learned before opens that source while it has the device name,
+ * and the inventory is not read. When the learned source does not appear, or has another name, the
+ * helper matches by name instead, and the record stays until a newer exact match replaces it.
  *
- * Any other device matches its source by name, among the sources not learned for another device. The
- * recording is kept only when every other Apple device in the daemon's inventory, cabled or wireless,
- * with that name has a learned source: the one unlearned source with the name is then this device's.
- * The inventory read takes about 2 s, so it runs while the helper starts, and only a helper that
- * recorded waits for it. A kept name match learns the `uniqueID` of its source, unless another device
- * learned that source meanwhile: then the capture is discarded, and the runner records instead.
+ * A name match looks only at the sources not learned for another device. It is exact when every other
+ * Apple device in the daemon's inventory, cabled or wireless, with that name has a learned source:
+ * the one unlearned source with the name is then this device's. Only an exact match keeps the
+ * recording and learns its `uniqueID`, unless another device learned that source meanwhile. Otherwise
+ * the capture is discarded, and the runner records instead. The inventory read takes about 2 s, so a
+ * device with no learned source runs it while the helper starts.
  */
 export async function startAppleUsbCaptureRecording(
   host: HostEnvironment,
@@ -114,26 +113,20 @@ export async function startAppleUsbCaptureRecording(
   outputPath: string,
   signal?: AbortSignal,
 ): Promise<IosUsbCaptureStart> {
-  const recordedUid = await recallCaptureSourceUid(device);
-  if (recordedUid !== undefined) {
-    return await startRecordedSource(host, device, outputPath, recordedUid, signal);
-  }
-  const otherSources = await recallOtherDeviceSources(device);
-  // An inventory that cannot be read proves no match exact.
-  const nameIsUnique = inventoryNamesakes(device)
-    .then(async (namesakes) => {
-      if (namesakes === undefined) return false;
-      const keys = await Promise.all(namesakes.map(captureSourceDeviceKey));
-      return keys.every((key) => otherSources.has(key));
-    })
-    .catch(() => false);
+  const [learnedUid, otherSources] = await Promise.all([
+    recallCaptureSourceUid(device),
+    recallOtherDeviceSources(device),
+  ]);
+  let exactness: Promise<boolean> | undefined;
+  const nameMatchIsExact = () => (exactness ??= namesakesAllLearned(device, otherSources));
+  if (learnedUid === undefined) void nameMatchIsExact();
   const helperReport: { reader?: SourceUidReport } = {};
   // A helper that failed or could not record answers at once: only a recording needs the name check.
   const started = await startUsbCaptureHelper(
     host,
     device,
     outputPath,
-    { kind: 'name', excludedUids: [...new Set(otherSources.values())] },
+    { learnedUid, excludedUids: [...new Set(otherSources.values())] },
     signal,
     (helper) => {
       helperReport.reader = readReportedSourceUid(helper.child.stdout);
@@ -143,23 +136,34 @@ export async function startAppleUsbCaptureRecording(
   const reader = helperReport.reader;
   if (started.status === 'unavailable') {
     reader?.stop();
-    return started;
-  }
-  if (!(await nameIsUnique)) {
-    reader?.stop();
-    return await discardCapture(started, outputPath, {
-      reason: IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNameShared.reason,
-      message: `Another Apple device of this daemon with no learned USB screen-capture source is also named ${device.name}, or the device inventory could not be read`,
-    });
+    if (
+      learnedUid === undefined ||
+      started.reason !== IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNotFound.reason
+    ) {
+      return started;
+    }
+    return {
+      ...started,
+      message:
+        'Neither the USB screen-capture source learned for this device nor another source with the device name appeared; the learned source is kept for the next start',
+    };
   }
   const report = await settleWithin(
     () => reader?.uid ?? Promise.resolve(undefined),
     SOURCE_UID_REPORT_TIMEOUT_MS,
   );
   reader?.stop();
-  // A helper that reported no source keeps its recording and teaches nothing.
-  if (report.kind === 'deadline' || report.value === undefined) return started;
-  const uid = report.value;
+  const uid = report.kind === 'settled' ? report.value : undefined;
+  // The helper opened the learned source only while it had the device name.
+  if (learnedUid !== undefined && uid === learnedUid) return started;
+  if (!(await nameMatchIsExact())) {
+    return await discardCapture(started, outputPath, {
+      reason: IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNameShared.reason,
+      message: `Another Apple device of this daemon with no learned USB screen-capture source is also named ${device.name}, or the device inventory could not be read`,
+    });
+  }
+  // A helper that reported no source keeps its exact match and teaches nothing.
+  if (uid === undefined) return started;
   const learnedElsewhere = await recallOtherDeviceSources(device);
   if ([...learnedElsewhere.values()].includes(uid)) {
     return await discardCapture(started, outputPath, {
@@ -171,33 +175,20 @@ export async function startAppleUsbCaptureRecording(
   return started;
 }
 
-async function startRecordedSource(
-  host: HostEnvironment,
+/** Whether every other Apple device in the inventory with the name of `device` has a learned source. */
+async function namesakesAllLearned(
   device: DeviceInfo,
-  outputPath: string,
-  uid: string,
-  signal?: AbortSignal,
-): Promise<IosUsbCaptureStart> {
-  const started = await startUsbCaptureHelper(
-    host,
-    device,
-    outputPath,
-    { kind: 'uid', uid },
-    signal,
-  );
-  if (
-    started.status !== 'unavailable' ||
-    started.reason !== IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNotFound.reason
-  ) {
-    return started;
+  otherSources: ReadonlyMap<string, string>,
+): Promise<boolean> {
+  try {
+    const namesakes = await inventoryNamesakes(device);
+    if (namesakes === undefined) return false;
+    const keys = await Promise.all(namesakes.map(captureSourceDeviceKey));
+    return keys.every((key) => otherSources.has(key));
+  } catch {
+    // An inventory that cannot be read proves no match exact.
+    return false;
   }
-  const forgotten = await forgetCaptureSourceUid(device, uid);
-  return {
-    ...started,
-    message: forgotten
-      ? 'The USB screen-capture source recorded for this device did not appear, so the record is forgotten; the next start matches the source by the device name'
-      : 'The USB screen-capture source recorded for this device did not appear, and its record could not be removed',
-  };
 }
 
 async function discardCapture(
@@ -269,12 +260,10 @@ export async function inventoryNamesakes(
 }
 
 /**
- * How the helper picks the capture source: by the device name among the sources not excluded, or by
- * a recorded `uniqueID`.
+ * How the helper picks the capture source: the learned `uniqueID` while it has the device name, and
+ * otherwise the device name among the sources not excluded.
  */
-type SourceMatch =
-  | Readonly<{ kind: 'name'; excludedUids: readonly string[] }>
-  | Readonly<{ kind: 'uid'; uid: string }>;
+type SourceMatch = Readonly<{ learnedUid: string | undefined; excludedUids: readonly string[] }>;
 
 async function startUsbCaptureHelper(
   host: HostEnvironment,
@@ -309,9 +298,8 @@ async function startUsbCaptureHelper(
             [
               '--device-name',
               device.name,
-              ...(match.kind === 'uid'
-                ? ['--device-uid', match.uid]
-                : match.excludedUids.flatMap((uid) => ['--exclude-device-uid', uid])),
+              ...(match.learnedUid === undefined ? [] : ['--device-uid', match.learnedUid]),
+              ...match.excludedUids.flatMap((uid) => ['--exclude-device-uid', uid]),
               '--output',
               outputPath,
               '--start-lock-path',

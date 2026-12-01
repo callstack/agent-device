@@ -53,7 +53,7 @@ export type ApplePhysicalDeviceRecorder = 'runner' | 'usb-capture';
  * records instead, and the recording result names the reason.
  */
 export const IOS_USB_CAPTURE_FALLBACK_REASONS = {
-  // No USB screen-capture source with the device name, or with the source ID recorded for the device, appeared on the host.
+  // Neither the USB screen-capture source learned for the device nor another source with the device name appeared on the host.
   deviceNotFound: { reason: 'ios_usb_capture_device_not_found' },
   // The capture source opened but sent no frame before the first-frame timeout.
   noFrames: { reason: 'ios_usb_capture_no_frames' },

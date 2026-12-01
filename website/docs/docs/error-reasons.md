@@ -291,7 +291,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `contact_sheet_threshold_invalid` | The change threshold is not a finite share between 0 and 1. |
 | `video_validator_compile_timeout` | The Swift compile is still running past the caller's wait; try the stop again. |
 | `video_validator_unavailable` | The validator could not be built or run at all, so playability stays unverified. |
-| `ios_usb_capture_device_not_found` | No USB screen-capture source with the device name, or with the source ID recorded for the device, appeared on the host. |
+| `ios_usb_capture_device_not_found` | Neither the USB screen-capture source learned for the device nor another source with the device name appeared on the host. |
 | `ios_usb_capture_no_frames` | The capture source opened but sent no frame before the first-frame timeout. |
 | `ios_usb_capture_camera_access_not_authorized` | macOS camera access is not authorized for the app that launched the daemon. Nothing prompts for it. |
 | `ios_usb_capture_start_busy` | Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout. |

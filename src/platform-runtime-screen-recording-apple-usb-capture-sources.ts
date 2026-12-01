@@ -69,26 +69,7 @@ export async function rememberCaptureSourceUid(
       destination: recordPath(deviceKey),
       contents: `${JSON.stringify(record)}\n`,
       mode: 0o600,
-      exactMode: true,
     });
-  });
-}
-
-/**
- * Removes the record of `device` when it still holds `captureUid`, and answers whether the device now
- * has no record of that source.
- */
-export async function forgetCaptureSourceUid(
-  device: DeviceInfo,
-  captureUid: string,
-): Promise<boolean> {
-  return await hint('forget', false, async () => {
-    const deviceKey = await deviceKeyOf(device);
-    if (!admitStore('repair')) return false;
-    const file = recordPath(deviceKey);
-    if (readRecord(file, deviceKey)?.captureUid !== captureUid) return true;
-    fs.rmSync(file, { force: true });
-    return true;
   });
 }
 

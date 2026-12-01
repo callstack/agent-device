@@ -102,8 +102,6 @@ export function publishDurableFileSync(options: {
   contents: string;
   mode?: number;
   publish?: DurableFilePublishMode;
-  /** The mode is set exactly on the temporary file, instead of narrowed by the umask. */
-  exactMode?: boolean;
 }): void {
   const directory = path.dirname(options.destination);
   withAtomicPublishTempPathSync(options.destination, (temporaryPath) => {
@@ -113,7 +111,6 @@ export function publishDurableFileSync(options: {
     try {
       assertSafeDestination(options.destination);
       descriptor = fs.openSync(temporaryPath, 'wx', options.mode ?? 0o600);
-      if (options.exactMode) fs.fchmodSync(descriptor, options.mode ?? 0o600);
       fs.writeFileSync(descriptor, options.contents, 'utf8');
       fs.fsyncSync(descriptor);
       fs.closeSync(descriptor);

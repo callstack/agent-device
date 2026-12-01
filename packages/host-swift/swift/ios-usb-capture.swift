@@ -11,12 +11,14 @@ import Foundation
 ///
 /// The writer creates the output file when the first frame arrives and appends that frame at once. A
 /// writer that refuses the first frame exits 8, so a file and a live helper are the readiness signal.
-/// A capture device names only the device name, never its UDID. Without `--device-uid`, the helper
-/// opens the one capture device with the device name that no `--exclude-device-uid` names, and
-/// refuses a name that two such devices share rather than guess. The caller excludes the sources it
-/// knows belong to other devices. With `--device-uid`, it opens only the capture device with that `uniqueID`,
-/// whatever its name. Before the capture session starts, so before the first frame, the helper
-/// prints `capture-source-uid <uniqueID>` on stdout for the capture device that it opened.
+/// A capture device names only the device name, never its UDID. A name match opens the one capture
+/// device with the device name that no `--exclude-device-uid` names, and refuses a name that two such
+/// devices share rather than guess. The caller excludes the sources it knows belong to other devices.
+/// With `--device-uid`, the helper waits for the capture device with that `uniqueID` and opens it
+/// only while it has the device name. When that device has another name, or does not appear within
+/// the device timeout, the helper tries a name match instead. Before the capture session starts, so
+/// before the first frame, the helper prints `capture-source-uid <uniqueID>` on stdout for the
+/// capture device that it opened.
 ///
 /// Two helpers that discover and open capture devices at the same time can each receive the other
 /// device's frames. With two iPhones connected, 4 of 6 simultaneous starts recorded the wrong phone
@@ -28,9 +30,9 @@ import Foundation
 /// SIGINT or SIGTERM ends the helper by that signal. Exit codes:
 /// - 0: SIGINT or SIGTERM arrived after recording began; the file is finished.
 /// - 2: invalid arguments.
-/// - 3: no capture device with that name, or with that `uniqueID` when `--device-uid` is given,
-///   appeared within the device timeout.
-/// - 4: more than one capture device that is not excluded has that name.
+/// - 3: no capture device with that `uniqueID` and name, and none that a name match finds, appeared
+///   within the device timeout.
+/// - 4: a name match found more than one capture device that is not excluded with that name.
 /// - 5: no frame was written within the first-frame timeout or before SIGINT or SIGTERM; no file is usable.
 /// - 6: macOS camera access is not authorized for the process that launched the recorder. The helper
 ///   checks before anything else and never asks for access.
@@ -218,13 +220,18 @@ func ensureCameraAccess() {
 
 func findCaptureDevice(_ options: CaptureOptions) -> AVCaptureDevice {
   let deadline = Date().addingTimeInterval(options.deviceTimeout)
+  var learnedUid = options.deviceUid
   while true {
     let devices = AVCaptureDevice.DiscoverySession(
       deviceTypes: [.external], mediaType: .muxed, position: .unspecified
     ).devices
-    if let uid = options.deviceUid {
-      if let device = devices.first(where: { $0.uniqueID == uid }) { return device }
-    } else {
+    if let uid = learnedUid, let learned = devices.first(where: { $0.uniqueID == uid }) {
+      if learned.localizedName == options.deviceName { return learned }
+      report("the USB capture device \(uid) is named \(learned.localizedName); matching by name")
+      learnedUid = nil
+    }
+    let timedOut = Date() >= deadline
+    if learnedUid == nil || timedOut {
       let matches = devices.filter {
         $0.localizedName == options.deviceName && !options.excludedUids.contains($0.uniqueID)
       }
@@ -233,11 +240,8 @@ func findCaptureDevice(_ options: CaptureOptions) -> AVCaptureDevice {
       }
       if let device = matches.first { return device }
     }
-    if Date() >= deadline {
-      if let uid = options.deviceUid {
-        fail(.deviceNotFound, "no USB capture device with uniqueID \(uid) appeared")
-      }
-      fail(.deviceNotFound, "no USB capture device named \(options.deviceName) appeared")
+    if timedOut {
+      fail(.deviceNotFound, "no USB capture device for \(options.deviceName) appeared")
     }
     RunLoop.current.run(until: Date().addingTimeInterval(0.25))
   }

@@ -344,9 +344,9 @@ test('a name match whose helper reports no source keeps the recording and learns
   expect(helperArgs(1)).not.toContain('--device-uid');
 });
 
-test('a recorded source that does not appear is forgotten, and the next start matches by name', async () => {
+test('a learned source that does not appear keeps its record for the next start', async () => {
   const cabled = iphone('00008130-000000000000A03E');
-  const inventory = async () => [cabled];
+  const inventory = vi.fn(async () => [cabled]);
   recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
   await startIn(cabled, inventory);
 
@@ -354,14 +354,59 @@ test('a recorded source that does not appear is forgotten, and the next start ma
   await expect(startIn(cabled, inventory)).resolves.toMatchObject({
     status: 'unavailable',
     reason: 'ios_usb_capture_device_not_found',
-    message: expect.stringContaining('recorded for this device did not appear'),
+    message: expect.stringContaining('the learned source is kept'),
   });
   expect(helperArgs(1)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
 
   recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
   await startIn(cabled, inventory);
-  expect(helperArgs(2)).not.toContain('--device-uid');
+  expect(helperArgs(2)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
+  expect(inventory).toHaveBeenCalledOnce();
 });
+
+test('a known device whose helper matched another source by name keeps its record when the match is not exact', async () => {
+  const cabled = iphone('00008130-000000000000A12E');
+  const unlearned = iphone('00008110-000000000000A12E');
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(cabled, async () => [cabled]);
+
+  const discarded = recordsPrinting(`capture-source-uid ${SOURCE_B}\n`);
+  await expect(startIn(cabled, async () => [cabled, unlearned])).resolves.toMatchObject({
+    status: 'unavailable',
+    reason: 'ios_usb_capture_device_name_shared',
+  });
+  expect(discarded.terminate).toHaveBeenCalledOnce();
+  expect(storedUids()).toEqual([SOURCE_A]);
+});
+
+test('a known device whose helper matched another source by name replaces its record when the match is exact', async () => {
+  const cabled = iphone('00008130-000000000000A13E');
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(cabled, async () => [cabled]);
+
+  const replaced = recordsPrinting(`capture-source-uid ${SOURCE_B}\n`);
+  await expect(startIn(cabled, async () => [cabled])).resolves.toEqual({
+    status: 'recording',
+    process: replaced,
+  });
+  expect(helperArgs(1)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
+
+  recordsPrinting('');
+  await startIn(cabled, async () => [cabled]);
+  expect(helperArgs(2)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_B]));
+});
+
+/** The capture source `uniqueID` of every record in the store. */
+function storedUids(): string[] {
+  const store = path.join(home, '.agent-device', 'ios-usb-capture-sources');
+  return fs
+    .readdirSync(store)
+    .map(
+      (name) =>
+        (JSON.parse(fs.readFileSync(path.join(store, name), 'utf8')) as { captureUid: string })
+          .captureUid,
+    );
+}
 
 test('a name match onto a source another device learned during the start is discarded so the runner records', async () => {
   const learned = iphone('00008130-000000000000A04E');
@@ -409,28 +454,6 @@ test('a capture source store that cannot be written keeps the recording', async 
   recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
   await startIn(cabled, async () => [cabled]);
   expect(helperArgs(1)).not.toContain('--device-uid');
-});
-
-test('a recorded source whose record cannot be removed says so and is tried again', async () => {
-  const cabled = iphone('00008130-000000000000A06E');
-  const inventory = async () => [cabled];
-  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
-  await startIn(cabled, inventory);
-  const store = path.join(home, '.agent-device', 'ios-usb-capture-sources');
-  fs.chmodSync(store, 0o500);
-  try {
-    findsNoSource();
-    await expect(startIn(cabled, inventory)).resolves.toMatchObject({
-      status: 'unavailable',
-      reason: 'ios_usb_capture_device_not_found',
-      message: expect.stringContaining('could not be removed'),
-    });
-  } finally {
-    fs.chmodSync(store, 0o700);
-  }
-  recordsPrinting('');
-  await startIn(cabled, inventory);
-  expect(helperArgs(2)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
 });
 
 test('a helper that never reports its source keeps the recording and loses the stdout reader', async () => {
