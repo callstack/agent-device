@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { test, expect, vi } from 'vitest';
+import { test, expect } from 'vitest';
 import {
   closeLoopbackServer,
   createTestHostEnvironment,
@@ -9,116 +9,16 @@ import {
   mkdtempForTestSync,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
-import { acquireProcessLock } from '@agent-device/host-kit/file';
-import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
-import type { DaemonWireRequest } from '@agent-device/contracts/command';
-import {
-  AppError,
-  createRequestCanceledError,
-  REQUEST_CANCELED_REASONS,
-} from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import { sendRemoteCapture, settleCaptureStop } from '../capture-destination-record.ts';
 import { materializeRemoteArtifacts } from '../daemon-artifacts.ts';
-
-const endpoint = 'https://capture.example.test/api';
-const success = { ok: true as const, data: {} };
-const confirmed = (req: DaemonWireRequest) => ({
-  ok: true as const,
-  data: { clientCaptureId: req.meta?.captureId },
-});
-
-function request(
-  action: 'start' | 'stop',
-  outPath?: string,
-  options: {
-    family?: 'trace' | 'perf';
-    perfKind?: 'perfetto' | 'xctrace';
-    tenantId?: string;
-    runId?: string;
-    leaseId?: string;
-    session?: string;
-    sessionIsolation?: 'tenant' | 'none';
-    token?: string;
-  } = {},
-): DaemonWireRequest {
-  return {
-    token: options.token ?? 'test',
-    command: options.family ?? 'trace',
-    session: options.session ?? 'device-a',
-    positionals:
-      options.family === 'perf' ? ['trace', action, options.perfKind ?? 'perfetto'] : [action],
-    meta: {
-      tenantId: options.tenantId ?? 'tenant-a',
-      runId: options.runId ?? 'run-a',
-      leaseId: options.leaseId ?? 'lease-a',
-      sessionIsolation: options.sessionIsolation,
-      ...(outPath ? { clientArtifactPaths: { outPath } } : {}),
-    },
-  };
-}
-
-function captureRecordPath(stateDir: string): string {
-  const root = path.join(stateDir, 'remote-connections', 'capture-destinations');
-  const [scope] = fs.readdirSync(root);
-  if (!scope) throw new Error('Missing capture session record directory');
-  const recordName = fs
-    .readdirSync(path.join(root, scope))
-    .find((entry) => entry.endsWith('.json'));
-  if (!recordName) throw new Error('Missing capture record');
-  return path.join(root, scope, recordName);
-}
-
-test('cancels a stop while another request owns the capture record lock', async () => {
-  const stateDir = mkdtempForTestSync('capture-destination-');
-  await sendRemoteCapture(endpoint, request('start'), stateDir, async (req) => confirmed(req));
-  const release = await acquireProcessLock({
-    lockDirPath: captureRecordPath(stateDir) + '.lock',
-    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
-  });
-  const controller = new AbortController();
-  try {
-    const stop = sendRemoteCapture(
-      endpoint,
-      request('stop'),
-      stateDir,
-      async () => {
-        throw new Error('stop should not be sent');
-      },
-      controller.signal,
-    );
-    controller.abort();
-    await expect(stop).rejects.toMatchObject({
-      details: { reason: REQUEST_CANCELED_REASONS.canceled.reason },
-    });
-  } finally {
-    await release();
-  }
-});
-
-test('a canceled start reports cancellation while the record cleanup is contended', async () => {
-  const stateDir = mkdtempForTestSync('capture-destination-');
-  const canceled = createRequestCanceledError();
-  let release: (() => Promise<void>) | undefined;
-  const start = sendRemoteCapture(endpoint, request('start'), stateDir, async () => {
-    release = await acquireProcessLock({
-      lockDirPath: captureRecordPath(stateDir) + '.lock',
-      owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
-    });
-    throw canceled;
-  });
-  try {
-    await expect(start).rejects.toBe(canceled);
-  } finally {
-    await release?.();
-  }
-  const record = captureRecordPath(stateDir);
-  await vi.waitFor(() => {
-    expect(JSON.parse(fs.readFileSync(record, 'utf8'))).toMatchObject({
-      pending: [],
-      certainty: 'unknown',
-    });
-  });
-});
+import {
+  captureRecordPath,
+  confirmed,
+  endpoint,
+  request,
+  success,
+} from './capture-destination-fixture.ts';
 
 test.for(['trace', 'perf'] as const)(
   '%s stop downloads to its own start path and retires it',
@@ -525,58 +425,6 @@ test.each(['trace', 'perf'] as const)(
     );
   },
 );
-
-test('a malformed capture record refuses start and stop before dispatch', async () => {
-  const stateDir = mkdtempForTestSync('capture-destination-');
-  await sendRemoteCapture(
-    endpoint,
-    request('start', '/client/owned.trace'),
-    stateDir,
-    async (req) => confirmed(req),
-  );
-  const file = captureRecordPath(stateDir);
-  fs.writeFileSync(file, '{invalid');
-  let dispatched = false;
-  const send = async () => {
-    dispatched = true;
-    return success;
-  };
-  await expect(sendRemoteCapture(endpoint, request('stop'), stateDir, send)).rejects.toMatchObject({
-    details: { reason: 'capture-record-invalid' },
-  });
-  await expect(sendRemoteCapture(endpoint, request('start'), stateDir, send)).rejects.toMatchObject(
-    {
-      details: { reason: 'capture-record-invalid' },
-    },
-  );
-  expect(dispatched).toBe(false);
-  expect(fs.readFileSync(file, 'utf8')).toBe('{invalid');
-});
-
-test('an unreadable capture record refuses start and stop before dispatch', async () => {
-  const stateDir = mkdtempForTestSync('capture-destination-');
-  await sendRemoteCapture(
-    endpoint,
-    request('start', '/client/owned.trace'),
-    stateDir,
-    async (req) => confirmed(req),
-  );
-  const file = captureRecordPath(stateDir);
-  fs.rmSync(file);
-  fs.mkdirSync(file);
-  let dispatched = false;
-  const send = async () => {
-    dispatched = true;
-    return success;
-  };
-  await expect(sendRemoteCapture(endpoint, request('stop'), stateDir, send)).rejects.toMatchObject({
-    details: { reason: 'capture-record-invalid' },
-  });
-  await expect(sendRemoteCapture(endpoint, request('start'), stateDir, send)).rejects.toMatchObject(
-    { details: { reason: 'capture-record-invalid' } },
-  );
-  expect(dispatched).toBe(false);
-});
 
 test('a concurrent rejected start does not discard a newly confirmed start', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
