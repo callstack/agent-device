@@ -115,12 +115,15 @@ test('a value the app renders late still verifies, as long as it lands before th
     textForCapture: (captureIndex) => (captureIndex <= 6 ? 'Key echo' : 'chips'),
   });
 
-  const verification = await withFillHelperProvider(
-    session.provider,
+  const verification = await underFakeTimers(
     async () =>
-      await verifyAndroidFilledTextWithDeadline(device, 10, 10, 'chips', sampleBudget(10), {
-        helperSessionScope: 'daemon-session',
-      }),
+      await withFillHelperProvider(
+        session.provider,
+        async () =>
+          await verifyAndroidFilledTextWithDeadline(device, 10, 10, 'chips', sampleBudget(10), {
+            helperSessionScope: 'daemon-session',
+          }),
+      ),
   );
 
   assert.equal(verification.ok, true);
@@ -145,6 +148,7 @@ test('a value that never lands is a mismatch read from the last sample', async (
   assert.equal(verification.ok, false);
   assert.equal(verification.reason, 'text_mismatch');
   assert.equal(verification.actual, `Key echo ${session.captureCount()}`);
+  assert.ok(session.captureCount() >= 10, 'verification polls through the full sample budget');
 });
 
 test('default verification uses a 1500 ms deadline', async () => {
