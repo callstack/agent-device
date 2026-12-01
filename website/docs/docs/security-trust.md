@@ -33,6 +33,8 @@ When a hook is configured, it must attest a `tenantId` on every request it wants
 
 A tenant can read only artifacts registered to that tenant. Artifacts produced by local work without a tenant remain available to local callers without a tenant. Cloud artifact lookup by lease ID requires an active lease whose tenant, run, and provider match the request. The daemon and proxy each limit accumulated RPC request bodies to 128 MiB. A body and its authentication must finish within five seconds. Buffered body bytes remain reserved through dispatch. When the aggregate byte limit is reached, the daemon closes the request and the proxy returns 503 with reason `PROXY_RPC_BODY_CAPACITY_EXCEEDED`.
 
+The daemon allows up to 128 RPC requests to receive a body or wait for authentication at once. When all slots are occupied, it returns a retriable HTTP 503 with reason `RPC_PREAUTH_CAPACITY_EXCEEDED` before dispatch.
+
 ## Remote access
 
 The supported remote setup keeps the daemon and proxy HTTP listeners on `127.0.0.1` and reaches them through an encrypted channel:
