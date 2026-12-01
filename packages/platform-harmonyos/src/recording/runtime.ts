@@ -198,13 +198,15 @@ function harmonyExportDisposal(
   return {
     retireArtifacts: async () => {
       const failures: string[] = [];
-      let reason: 'transport-failed' | 'cleanup-unconfirmed' = 'cleanup-unconfirmed';
+      const { transportFailed, cleanupUnconfirmed } = DURABLE_RESOURCE_REASONS;
+      let reason: typeof transportFailed.reason | typeof cleanupUnconfirmed.reason =
+        cleanupUnconfirmed.reason;
       const remove = async (label: string, operation: () => Promise<boolean>) => {
         try {
           if (await operation()) return true;
         } catch (error) {
-          if (error instanceof AppError && error.details?.reason === 'transport-failed') {
-            reason = 'transport-failed';
+          if (error instanceof AppError && error.details?.reason === transportFailed.reason) {
+            reason = transportFailed.reason;
           }
         }
         failures.push(label);
