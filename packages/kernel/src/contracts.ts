@@ -181,6 +181,8 @@ export type DaemonRequestMeta = {
   sessionIsolation?: SessionIsolationMode;
   uploadedArtifactId?: string;
   clientArtifactPaths?: Record<string, string>;
+  /** Opaque caller capture identity; older daemons may ignore it. */
+  captureId?: string;
   /** The ID a remote client minted for its `open --save-script`; each script version carries it. */
   scriptPublicationId?: string;
   installSource?: DaemonInstallSource;

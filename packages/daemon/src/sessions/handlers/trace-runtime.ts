@@ -3,11 +3,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  parseTraceAction,
-  TRACE_ACTION_REQUIRED_MESSAGE,
-  type TraceCommandResult,
-} from '@agent-device/contracts/recording';
+import { parseTraceAction, TRACE_ACTION_REQUIRED_MESSAGE } from '@agent-device/contracts/recording';
 import type { SessionStore } from '../../core/session-store.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { requestCwd } from '../../core/context.ts';
@@ -15,6 +11,8 @@ import type { SessionRef } from '../../core/session-state.ts';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { withCaptureOutputOwnership } from '../../core/capture-output-ownership.ts';
+import { captureIdentityRefusal } from '../../core/capture-identity-refusal.ts';
+import type { TraceCommandResult } from '@agent-device/contracts/recording';
 
 export function handleTraceCommand(params: {
   host: HostEnvironment;
@@ -38,7 +36,8 @@ function startTrace(
   ref: SessionRef,
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
-  if (session.trace) return errorResponse('INVALID_ARGS', 'trace already in progress');
+  if (session.trace)
+    return captureIdentityRefusal('trace', 'already-active', session.trace.clientCaptureId);
   const outPath = expandSessionPath(
     req.positionals?.[1] ?? sessionStore.defaultTracePath(session),
     requestCwd(req, host),
@@ -47,6 +46,7 @@ function startTrace(
   fs.appendFileSync(outPath, '');
   session.trace = {
     outPath,
+    clientCaptureId: req.meta?.captureId,
     startedAt: Date.now(),
     clientOutPath: req.meta?.clientArtifactPaths?.outPath,
     ...(req.internal?.publicNetworkOnly ? { remoteCaptureOutputPath: outPath } : {}),
@@ -55,7 +55,11 @@ function startTrace(
   recordSessionAction(sessionStore, ref, req, req.command, { action: 'start', outPath });
   return {
     ok: true,
-    data: { trace: 'started', outPath } satisfies TraceCommandResult,
+    data: {
+      trace: 'started',
+      outPath,
+      ...(req.meta?.captureId ? { clientCaptureId: req.meta.captureId } : {}),
+    } satisfies TraceCommandResult,
   };
 }
 
@@ -67,6 +71,9 @@ function stopTrace(
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
   if (!session.trace) return errorResponse('INVALID_ARGS', 'no active trace');
+  if (req.meta?.captureId && req.meta.captureId !== session.trace.clientCaptureId)
+    return captureIdentityRefusal('trace', 'mismatch');
+  const clientCaptureId = session.trace.clientCaptureId;
   const outPath = relocateTraceOutput(
     requestCwd(req, host),
     session.trace.outPath,
@@ -86,6 +93,7 @@ function stopTrace(
       {
         trace: 'stopped',
         outPath,
+        ...(clientCaptureId ? { clientCaptureId } : {}),
         artifacts: [
           {
             field: 'outPath',

@@ -492,6 +492,14 @@ export async function sendRemoteScriptOpen(
   return await scripts.sendRemoteScriptOpen(...args);
 }
 
+/** Keeps one remote capture's caller destination across separate client requests. */
+export async function sendRemoteCapture(
+  ...args: Parameters<typeof import('./capture-destination-record.ts').sendRemoteCapture>
+): Promise<DaemonResponse> {
+  const captures = await import('./capture-destination-record.ts');
+  return await captures.sendRemoteCapture(...args);
+}
+
 /**
  * Settles the batch delivery receipt a FAILED remote response names (ADR 0016, #4595): a batch that
  * stopped mid-plan still delivers what its completed steps wrote. The destination owner loads only
@@ -526,10 +534,13 @@ export async function materializeRemoteArtifacts(
   stateDir: string,
 ): Promise<DaemonResponse> {
   if (!info.baseUrl) return response;
+  const captures = await import('./capture-destination-record.ts');
+  const downloadRequest = await captures.confirmedCaptureStopRequest(req, response);
+  await captures.retireSuccessfulCaptureStop(req);
   const endpoint = { baseUrl: info.baseUrl, token: info.token };
   const artifacts = Array.isArray(response.data?.artifacts) ? response.data.artifacts : [];
   const download = (scripts?: SessionScriptDelivery) =>
-    downloadResponseArtifacts(endpoint, req, response, host, scripts);
+    downloadResponseArtifacts(endpoint, downloadRequest, response, host, scripts);
   // A receipt is a delivery instruction of its own: a batch answer may carry one while naming no
   // publication and no script artifact of its own (#4595).
   if (
@@ -604,11 +615,13 @@ async function downloadOneArtifact(
     artifactId: artifact.artifactId,
     destinationPath: destination.path,
     requestScope: req.meta,
-    // #2246: `test-artifacts` is the one directory-shaped artifact type today — known from the
-    // response, before any bytes arrive, so cleanup-on-error can be decided up front instead of
-    // racing the response headers (a directory destination must never be `rm`'d wholesale; see
-    // `downloadRemoteArtifact`).
-    isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
+    // #2246: Only a test request's artifactsDir may select directory extraction. Decide before
+    // bytes arrive so cleanup-on-error cannot remove a directory destination wholesale.
+    isDirectory:
+      recording === undefined &&
+      req.command === 'test' &&
+      artifact.field === 'artifactsDir' &&
+      artifact.artifactType === 'test-artifacts',
     stagedFile: recording !== undefined,
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);
@@ -722,29 +735,12 @@ function withoutScriptFieldOwner(
   return kept;
 }
 
-/**
- * Whether this request finishes a trace or perf capture whose destination the daemon echoes
- * from an earlier request. The finishing actions mirror `request-finalization.ts`.
- */
-function finishesEarlierClientCapture(req: DaemonWireRequest): boolean {
-  const [first, second, third] = (req.positionals ?? []).map((value) => value.toLowerCase());
-  switch (req.command) {
-    case 'trace':
-      return first === 'stop';
-    case 'perf':
-      return third === 'stop' || third === 'report' || (first === 'trace' && second === 'stop');
-    default:
-      return false;
-  }
-}
-
 function isRecordStop(req: DaemonWireRequest): boolean {
   return req.command === 'record' && req.positionals?.[0]?.toLowerCase() === 'stop';
 }
 
 /**
- * A path from this request wins. A record stop without one can use only a plain name in cwd.
- * Trace and perf stop or report can still use an echoed destination from an earlier request.
+ * A path from this request wins. Every unnamed artifact gets a unique client file in cwd.
  * A NUL in a response file name cannot provide a fallback destination.
  */
 function resolveMaterializedArtifactPath(
@@ -761,13 +757,33 @@ function resolveMaterializedArtifactPath(
     }
     if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
     const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
-    return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
-  }
-  if (hasNonEmptyString(artifact.localPath) && finishesEarlierClientCapture(req)) {
-    return { path: artifact.localPath, fallback: false };
+    return {
+      path: uniqueClientArtifactPath(path.resolve(req.meta?.cwd ?? host.cwd, fileName)),
+      fallback: true,
+    };
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
-  return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
+  return fallbackPath
+    ? { path: uniqueClientArtifactPath(fallbackPath), fallback: false }
+    : undefined;
+}
+
+function uniqueClientArtifactPath(candidate: string): string {
+  const rawExtension = path.extname(candidate);
+  const keepExtension = Buffer.byteLength(rawExtension) <= 64;
+  const extension = keepExtension ? rawExtension : '';
+  const suffix = `-${crypto.randomUUID()}${extension}`;
+  const stemBudget = 255 - Buffer.byteLength(suffix);
+  let stem = '';
+  let stemBytes = 0;
+  const rawStem = keepExtension ? path.basename(candidate, rawExtension) : path.basename(candidate);
+  for (const character of rawStem) {
+    const nextBytes = Buffer.byteLength(character);
+    if (stemBytes + nextBytes > stemBudget) break;
+    stem += character;
+    stemBytes += nextBytes;
+  }
+  return path.join(path.dirname(candidate), `${stem || 'artifact'}${suffix}`);
 }
 
 function resolveOrdinaryArtifactFallbackPath(
@@ -782,7 +798,7 @@ function resolveOrdinaryArtifactFallbackPath(
     responseName && responseName !== '.' && responseName !== '..'
       ? responseName
       : `${pathRules.basename(artifact.field)}-${Date.now()}`;
-  if (pathRules === path.win32 && /^[a-z]:/i.test(fileName)) return undefined;
+  if (pathRules === path.win32 && fileName.includes(':')) return undefined;
   return pathRules.resolve(cwd, fileName);
 }
 

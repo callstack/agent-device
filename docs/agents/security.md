@@ -2,7 +2,10 @@
 
 The CLI client trusts its caller to choose local destinations.
 The client trusts a remote daemon for data and validated identifiers.
-Scripts and remote record stop reject daemon paths (#4518). Trace and perf take them.
+Scripts and remote record stop reject daemon paths (#4518).
+For pathless remote trace and perf stops, reuse a saved caller path only when the daemon confirms its capture ID.
+Give unnamed remote artifacts unique names in the client working directory.
+If the saved capture ID identifies a foreign live capture, refuse a pathless stop.
 The daemon admits its state directory. Nobody trusts the network or other local users.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.
 ADR 0041 owns credential transport.

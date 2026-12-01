@@ -599,6 +599,14 @@ These reasons can come from more than one command.
 | `ARCHIVE_UNSAFE_ENTRY` | The archive holds a link, a special file, or an encrypted entry. |
 | `ARCHIVE_UNSAFE_PATH` | An archive entry's name is absolute, escaping, or otherwise not one relative path. |
 
+### Capture identity
+
+| Reason | Meaning |
+| --- | --- |
+| `capture-already-active` | A capture already runs for this session; the response names its live capture ID when one was minted. |
+| `capture-identity-mismatch` | The daemon refuses a stop with the wrong capture ID. The client also refuses a pathless stop when a settled record identifies a foreign live capture. An explicit caller path can still stop it. |
+| `capture-record-invalid` | The local capture destination record is unreadable or malformed, so no remote capture command is sent. |
+
 ### Command flags
 
 | Reason | Meaning |

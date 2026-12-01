@@ -149,6 +149,7 @@ Diagnostics and traces:
     agent-device press 'id="load-diagnostics"'
     agent-device trace stop ./traces/diagnostics.trace
   The trace path is positional. Do not use --path for trace start or trace stop.
+  For a remote capture, a stop without a path reuses the start destination saved in this client's state directory when the endpoint, session, lease, and capture kind match.
   Use perf xctrace only for Apple native CPU/profile or Animation Hitches artifacts:
     agent-device perf cpu profile start --kind xctrace --template "Time Profiler" --out ./artifacts/app.trace
     agent-device perf cpu profile stop --kind xctrace --out ./artifacts/app.trace

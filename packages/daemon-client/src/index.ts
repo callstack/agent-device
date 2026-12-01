@@ -19,6 +19,7 @@ import { resolveCommandTimeoutPolicy } from '@agent-device/command-registry/regi
 import { resolveCommandRequestTimeoutMs } from '@agent-device/command-registry/timeout-policy';
 import {
   prepareRemoteRequestArtifacts,
+  sendRemoteCapture,
   sendRemoteScriptOpen,
   type PreparedRemoteRequest,
 } from '@agent-device/remote/daemon-artifacts';
@@ -186,9 +187,10 @@ async function sendToDaemonOnHost(
                 ...(options.leaseCheckedByAdmission ? { leaseCheckedByAdmission: true } : {}),
               },
             );
-          if (!info.baseUrl || !request.meta?.clientArtifactPaths?.savedScript)
-            return await send(request);
-          return await sendRemoteScriptOpen(info, request, settings.paths.baseDir, send);
+          if (!info.baseUrl) return await send(request);
+          if (request.meta?.clientArtifactPaths?.savedScript)
+            return await sendRemoteScriptOpen(info, request, settings.paths.baseDir, send);
+          return await sendRemoteCapture(info.baseUrl, request, settings.paths.baseDir, send);
         },
         { requestId, command: req.command },
       );

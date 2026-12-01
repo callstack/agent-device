@@ -213,10 +213,11 @@ test('perf native capture is adopted durably and stop uses the live handle witho
       command: 'perf',
       positionals: ['trace', 'start', 'xctrace'],
       flags: { out: '/tmp/app.trace' },
-      meta: { clientArtifactPaths: { outPath: '/client/app.trace' } },
+      meta: { clientArtifactPaths: { outPath: '/client/app.trace' }, captureId: 'capture-b' },
     },
   });
   assert.equal(startResponse?.ok, true, JSON.stringify(startResponse));
+  assert.equal(startResponse?.data?.clientCaptureId, 'capture-b');
   assert.ok(sessionStore.get('android')?.perfCapture);
   assert.deepEqual(
     sessionStore.get('android')?.actions.map(({ command }) => command),
@@ -245,6 +246,23 @@ test('perf native capture is adopted durably and stop uses the live handle witho
   assert.ok(sessionStore.get('android')?.perfCapture);
   assert.equal(sessionStore.get('android')?.actions.length, 1);
 
+  const staleStop = await handleSessionObservabilityCommands({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    ...common,
+    req: {
+      token: 't',
+      session: 'android',
+      command: 'perf',
+      positionals: ['trace', 'stop', 'xctrace'],
+      meta: { captureId: 'capture-a' },
+    },
+  });
+  assert.equal(staleStop?.ok, false);
+  if (staleStop && !staleStop.ok)
+    assert.equal(staleStop.error.details?.reason, 'capture-identity-mismatch');
+  assert.equal(finish.mock.calls.length, 0);
+
   const stopResponse = await handleSessionObservabilityCommands({
     host: createTestHostEnvironment(),
     platformServices: daemonPlatformServicesFixture(),
@@ -254,10 +272,12 @@ test('perf native capture is adopted durably and stop uses the live handle witho
       session: 'android',
       command: 'perf',
       positionals: ['trace', 'stop', 'xctrace'],
+      meta: { captureId: 'capture-b' },
     },
   });
   assert.equal(stopResponse?.ok, true, JSON.stringify(stopResponse));
   if (stopResponse?.ok) assert.equal(stopResponse.data?.clientOutPath, '/client/app.trace');
+  if (stopResponse?.ok) assert.equal(stopResponse.data?.clientCaptureId, 'capture-b');
   assert.equal(finish.mock.calls.length, 1);
   assert.deepEqual(runtime.uses, [['perfNativeCaptureStart']]);
   assert.equal(sessionStore.get('android')?.perfCapture, undefined);

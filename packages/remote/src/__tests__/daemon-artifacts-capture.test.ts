@@ -81,8 +81,10 @@ type MaterializationCase = {
   localPath: string;
   field?: string;
   fileName?: string;
+  artifactType?: string;
   expected?: string;
   generatedName?: RegExp;
+  protectedPath?: string;
 };
 
 const posixNameCases: MaterializationCase[] = [
@@ -91,7 +93,7 @@ const posixNameCases: MaterializationCase[] = [
     command: 'snapshot',
     localPath: 'outside/shot.png',
     fileName: 'C:shot.png',
-    expected: 'cwd/C:shot.png',
+    generatedName: /^C:shot-[0-9a-f-]{36}\.png$/,
   },
   {
     name: 'POSIX keeps a colon in the generated basename',
@@ -99,7 +101,7 @@ const posixNameCases: MaterializationCase[] = [
     localPath: 'outside/shot.png',
     field: 'subdir/c:path',
     fileName: '',
-    generatedName: /^c:path-\d+$/,
+    generatedName: /^c:path-\d+-[0-9a-f-]{36}$/,
   },
 ];
 
@@ -113,11 +115,34 @@ test.for<MaterializationCase>([
     expected: 'client/shot.png',
   },
   {
-    name: 'an unregistered response localPath and file name stay in cwd',
+    name: 'an unregistered response name cannot replace an existing cwd file',
     command: 'snapshot',
     localPath: 'outside/x',
     fileName: '../../x',
-    expected: 'cwd/x',
+    generatedName: /^x-[0-9a-f-]{36}$/,
+    protectedPath: 'cwd/x',
+  },
+  {
+    name: 'a long response name leaves room for the client suffix',
+    command: 'snapshot',
+    localPath: 'outside/long.mp4',
+    fileName: `${'a'.repeat(220)}.mp4`,
+    generatedName: /^a+-[0-9a-f-]{36}\.mp4$/,
+  },
+  {
+    name: 'a long extension stays in the truncated response name',
+    command: 'snapshot',
+    localPath: 'outside/long',
+    fileName: `a.${'b'.repeat(230)}`,
+    generatedName: /^a\.b+-[0-9a-f-]{36}$/,
+  },
+  {
+    name: 'a snapshot response cannot select directory extraction',
+    command: 'snapshot',
+    localPath: 'outside/archive.tar',
+    fileName: 'archive.tar',
+    artifactType: 'test-artifacts',
+    generatedName: /^archive-[0-9a-f-]{36}\.tar$/,
   },
   {
     name: 'an omitted file name generates a destination in cwd',
@@ -129,7 +154,7 @@ test.for<MaterializationCase>([
     command: 'close',
     localPath: 'outside/shot.png',
     fileName: 'shot.png',
-    expected: 'cwd/shot.png',
+    generatedName: /^shot-[0-9a-f-]{36}\.png$/,
   },
   {
     name: 'a record start refuses a response localPath',
@@ -137,21 +162,35 @@ test.for<MaterializationCase>([
     positionals: ['start'],
     localPath: 'outside/clip.mp4',
     fileName: 'clip.mp4',
-    expected: 'cwd/clip.mp4',
+    generatedName: /^clip-[0-9a-f-]{36}\.mp4$/,
   },
   {
-    name: 'a perf cpu profile stop accepts the echo of its start destination',
+    name: 'a perf cpu profile stop ignores the daemon echo of its start destination',
     command: 'perf',
     positionals: ['cpu', 'profile', 'stop'],
     localPath: 'client/cpu.trace',
     fileName: 'cpu.trace',
-    expected: 'client/cpu.trace',
+    generatedName: /^cpu-[0-9a-f-]{36}\.trace$/,
+    protectedPath: 'cwd/cpu.trace',
+  },
+  {
+    name: 'a trace stop ignores a daemon-selected client path',
+    command: 'trace',
+    positionals: ['stop'],
+    localPath: 'cwd/private.log',
+    fileName: 'trace.log',
+    generatedName: /^trace-[0-9a-f-]{36}\.log$/,
+    protectedPath: 'cwd/private.log',
   },
   ...(process.platform === 'win32' ? [] : posixNameCases),
 ])('remote artifact materialization: $name', async (c, t) => {
   if (await skipWhenLoopbackUnavailable(t, 'remote artifact download')) return;
   const root = mkdtempForTestSync('agent-device-remote-artifact-path-');
   const inRoot = (relative: string) => path.join(root, relative);
+  if (c.protectedPath) {
+    fs.mkdirSync(path.dirname(inRoot(c.protectedPath)), { recursive: true });
+    fs.writeFileSync(inRoot(c.protectedPath), 'protected');
+  }
   const field = c.field ?? 'path';
   const server = http.createServer((_req, res) => res.end('artifact-bytes'));
   try {
@@ -175,7 +214,7 @@ test.for<MaterializationCase>([
             {
               artifactId: 'a1',
               field,
-              artifactType: 'screenshot',
+              artifactType: c.artifactType ?? 'screenshot',
               path: '/daemon/x',
               localPath: inRoot(c.localPath),
               ...(c.fileName === undefined ? {} : { fileName: c.fileName }),
@@ -190,9 +229,11 @@ test.for<MaterializationCase>([
     expect(saved).toEqual(c.expected ? inRoot(c.expected) : expect.any(String));
     if (!c.expected) {
       expect(path.dirname(String(saved))).toBe(inRoot('cwd'));
-      expect(path.basename(String(saved))).toMatch(c.generatedName ?? /^path-\d+$/);
+      expect(path.basename(String(saved))).toMatch(c.generatedName ?? /^path-\d+-[0-9a-f-]{36}$/);
+      expect(Buffer.byteLength(path.basename(String(saved)))).toBeLessThanOrEqual(255);
     }
     expect(fs.readFileSync(String(saved), 'utf8')).toBe('artifact-bytes');
+    if (c.protectedPath) expect(fs.readFileSync(inRoot(c.protectedPath), 'utf8')).toBe('protected');
     expect(fs.existsSync(inRoot('outside'))).toBe(false);
   } finally {
     await closeLoopbackServer(server);
@@ -219,6 +260,18 @@ test.for<InvalidNameCase>([
   {
     name: 'a Windows drive prefix on the generated basename',
     field: 'subdir/c:path',
+    fileName: '',
+    platform: 'win32',
+  },
+  {
+    name: 'a Windows alternate data stream in the response basename',
+    field: 'path',
+    fileName: 'report.txt:trace.log',
+    platform: 'win32',
+  },
+  {
+    name: 'a Windows alternate data stream in the generated basename',
+    field: 'report.txt:trace.log',
     fileName: '',
     platform: 'win32',
   },
