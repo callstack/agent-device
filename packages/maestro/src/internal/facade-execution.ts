@@ -318,7 +318,7 @@ function suggestionBasis(
   if (
     selector.text !== undefined &&
     matchesMaestroTypedSelector(
-      { ...node, label: undefined, value: undefined },
+      { ...node, label: undefined, value: undefined, textClipped: undefined },
       { text: selector.text },
     )
   ) {

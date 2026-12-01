@@ -281,14 +281,24 @@ test('polls an indeterminate relational selector until its parent appears', asyn
   expect(captures).toBe(2);
 });
 
-test('does not report notVisible when the final regex observation is indeterminate', async () => {
+test.each([
+  {
+    name: 'oversized multiline label',
+    selector: { text: '.*Ready' },
+    node: { index: 0, type: 'Text', label: 'Header\n'.repeat(10_000) },
+  },
+  {
+    name: 'clipped field in a complete snapshot',
+    selector: { text: 'Order is ready' },
+    node: { index: 0, type: 'EditText', label: 'Order is', value: 'Order is', textClipped: true },
+  },
+])('does not report notVisible with a $name', async ({ selector, node }) => {
   await expect(
     observeTypedMaestroCondition({
-      condition: { kind: 'notVisible', selector: { text: '.*Ready' } },
+      condition: { kind: 'notVisible', selector },
       timeoutMs: 0,
       context: { generation: 0, env: {} },
-      snapshot: async () =>
-        makeSnapshot([{ index: 0, type: 'Text', label: 'Header\n'.repeat(10_000) }]),
+      snapshot: async () => ({ ...makeSnapshot([node]), truncated: false }),
       dependencies: makeDependencies(),
       platform: 'android',
     }),

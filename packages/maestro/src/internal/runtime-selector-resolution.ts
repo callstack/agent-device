@@ -12,7 +12,11 @@ import {
   type MaestroPositionRelation,
 } from './runtime-target-position.ts';
 import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
-import { matchesMaestroRegex, requiresExactMaestroRegexMatch } from './selector-regex.ts';
+import {
+  MAESTRO_SELECTOR_REGEX_REASONS,
+  matchesMaestroRegex,
+  requiresExactMaestroRegexMatch,
+} from './selector-regex.ts';
 
 export type MaestroSelectorResolution = {
   /** Relation-composed matches in snapshot order, before this selector's own index. */
@@ -179,30 +183,10 @@ function resolveWithoutOwnIndex(
     containsDescendants,
     ...leaf
   } = selector;
-  let uncertain: AppError | undefined;
-  let matches: SnapshotNode[];
-  if (hasMaestroLeafSelectorFields(leaf)) {
-    matches = snapshot.nodes.filter((node) => {
-      try {
-        return matchesMaestroTypedSelector(node, leaf);
-      } catch (error) {
-        if (
-          error instanceof AppError &&
-          error.details?.reason === 'maestro_selector_regex_indeterminate'
-        ) {
-          uncertain ??= error;
-          return false;
-        }
-        throw error;
-      }
-    });
-  } else {
-    matches = [...snapshot.nodes];
-  }
-
+  let scope: readonly SnapshotNode[] = snapshot.nodes;
   if (childOf) {
     const parentIndexes = new Set(resolve(childOf).indexed.map((node) => node.index));
-    matches = matches.filter((node) => setsIntersect(ancestorIndexes(node), parentIndexes));
+    scope = scope.filter((node) => setsIntersect(ancestorIndexes(node), parentIndexes));
   }
   if (containsChild) {
     const matchedParentIndexes = new Set(
@@ -211,20 +195,38 @@ function resolveWithoutOwnIndex(
         .filter((node): node is SnapshotNode => node !== undefined)
         .map((node) => node.index),
     );
-    matches = matches.filter((node) => matchedParentIndexes.has(node.index));
+    scope = scope.filter((node) => matchedParentIndexes.has(node.index));
   }
   if (containsDescendants) {
     const containingAncestorSets = containsDescendants.map((nested) =>
       collectContainingAncestorIndexes(resolve(nested).indexed, ancestorIndexes),
     );
-    matches = matches.filter((node) =>
+    scope = scope.filter((node) =>
       containingAncestorSets.every((indexes) => indexes.has(node.index)),
     );
   }
   for (const [relation, anchor] of positionalSelectors(selector)) {
     const relatedIndexes = resolvePositionIndexes(relation, anchor);
-    matches = matches.filter((node) => relatedIndexes.has(node.index));
+    scope = scope.filter((node) => relatedIndexes.has(node.index));
   }
+  if (scope.length === 0 || !hasMaestroLeafSelectorFields(leaf)) {
+    return { matches: [...scope] };
+  }
+  let uncertain: AppError | undefined;
+  const matches = scope.filter((node) => {
+    try {
+      return matchesMaestroTypedSelector(node, leaf);
+    } catch (error) {
+      if (
+        error instanceof AppError &&
+        error.details?.reason === MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason
+      ) {
+        uncertain ??= error;
+        return false;
+      }
+      throw error;
+    }
+  });
   if (matches.length === 0) {
     const longPattern = [leaf.id, leaf.text].find(
       (pattern) => pattern !== undefined && requiresExactMaestroRegexMatch(pattern),

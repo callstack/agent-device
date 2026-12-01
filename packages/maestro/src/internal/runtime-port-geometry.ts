@@ -25,6 +25,7 @@ import {
 } from './runtime-target-policy.ts';
 import { createMaestroResolver } from './runtime-target-ranking.ts';
 import { resolveMaestroClickability } from './runtime-clickability.ts';
+import { MAESTRO_SELECTOR_REGEX_REASONS } from './selector-regex.ts';
 import type { MaestroResolutionProbe } from './runtime-selector-resolution.ts';
 import type {
   MaestroRuntimeOperations,
@@ -96,10 +97,19 @@ function selectMaestroScrollableViewport(
   const candidateByIndex = new Map(
     candidates.map((candidate) => [candidate.node.index, candidate]),
   );
-  for (const target of resolver.resolve(selector).indexed) {
-    const container = findScrollContainer(target, visibility.nodeByIndex);
-    const candidate = container ? candidateByIndex.get(container.index) : undefined;
-    if (candidate) return candidate.viewport;
+  try {
+    for (const target of resolver.resolve(selector).indexed) {
+      const container = findScrollContainer(target, visibility.nodeByIndex);
+      const candidate = container ? candidateByIndex.get(container.index) : undefined;
+      if (candidate) return candidate.viewport;
+    }
+  } catch (error) {
+    if (
+      !(error instanceof AppError) ||
+      error.details?.reason !== MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason
+    ) {
+      throw error;
+    }
   }
   return candidates.sort(compareViewportAreaDescending)[0]?.viewport;
 }

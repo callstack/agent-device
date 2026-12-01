@@ -5,7 +5,7 @@ import { normalizeText } from './shared.ts';
 export const MAESTRO_SELECTOR_REGEX_REASONS = {
   // The selector pattern uses constructs that the bounded matcher cannot safely execute.
   unsafe: { reason: 'maestro_selector_regex_unsafe' },
-  // A multiline value might match across partial lines, so neither absence nor the chosen target can be decided safely.
+  // Incomplete snapshot text or the matching work limit prevents a definite selector result.
   indeterminate: { reason: 'maestro_selector_regex_indeterminate' },
 } as const satisfies ReasonTable<'maestro selector regex'>;
 
@@ -15,6 +15,7 @@ const MAX_COUNTED_REPETITION = 10_000;
 const MAX_CACHED_PATTERNS = 128;
 const MAX_PATTERN_PATHS = 32;
 const MAX_MULTILINE_VALUE_LENGTH = 16_384;
+const MAX_MULTILINE_WORK = 4_000_000;
 const MAX_ORDERED_WORK = 1_000_000;
 const parser = new RegExpParser();
 type RegexElement = AST.Alternative['elements'][number];
@@ -52,9 +53,14 @@ export function matchesMaestroRegex(
   if (normalizeText(value) === normalizeText(pattern)) return true;
   if ('runs' in matcher) return matchesOrderedRuns(value, pattern, matcher.runs);
   if (!hasLineTerminator(value)) return matcher.regex.test(value);
-  if (value.length <= MAX_MULTILINE_VALUE_LENGTH) return matcher.multilineRegex.test(value);
+  if (value.length <= MAX_MULTILINE_VALUE_LENGTH) {
+    if (!matcher.canSpanLines || withinMultilineWorkLimit(value)) {
+      return matcher.multilineRegex.test(value);
+    }
+    if (matcher.regex.test(value)) return true;
+  }
   if (matchesAnyLine(value, matcher.regex)) return true;
-  if (matcher.canSpanLines) indeterminateMaestroRegex();
+  if (matcher.canSpanLines) throw createMaestroSelectorIndeterminateError();
   return false;
 }
 
@@ -110,6 +116,17 @@ function hasLineTerminator(value: string): boolean {
   return /[\n\r\u2028\u2029]/.test(value);
 }
 
+function withinMultilineWorkLimit(value: string): boolean {
+  // With the multiline start anchor, each line boundary can restart a scan of the remaining suffix.
+  let work = value.length;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!isLineTerminator(value[index])) continue;
+    work += value.length - index - 1;
+    if (work > MAX_MULTILINE_WORK) return false;
+  }
+  return true;
+}
+
 function matchesAnyLine(value: string, regex: RegExp): boolean {
   let start = 0;
   for (let index = 0; index < value.length; index += 1) {
@@ -128,7 +145,9 @@ function matchesOrderedRuns(value: string, pattern: string, runs: RegExp[]): boo
     const needsLineEnd = index === runs.length - 1 && !pattern.endsWith('.*');
     let start = cursor;
     for (; start <= value.length; start += 1) {
-      if ((work += 1 + run.source.length) > MAX_ORDERED_WORK) indeterminateMaestroRegex();
+      if ((work += 1 + run.source.length) > MAX_ORDERED_WORK) {
+        throw createMaestroSelectorIndeterminateError();
+      }
       const end = orderedRunEnd(value, run, start, needsLineStart, needsLineEnd);
       if (end === undefined) continue;
       cursor = end;
@@ -373,15 +392,11 @@ function unsafeMaestroRegex(): never {
   });
 }
 
-function indeterminateMaestroRegex(): never {
-  throw new AppError(
-    'UNSUPPORTED_OPERATION',
-    'Maestro selector cannot safely decide a multiline match.',
-    {
-      reason: MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason,
-      retriable: false,
-    },
-  );
+export function createMaestroSelectorIndeterminateError(): AppError {
+  return new AppError('UNSUPPORTED_OPERATION', 'Maestro could not decide the selector match.', {
+    reason: MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason,
+    retriable: false,
+  });
 }
 
 export function literalFromMaestroRegex(pattern: string): string | undefined {

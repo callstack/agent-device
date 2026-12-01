@@ -158,6 +158,16 @@ test('invalid regex syntax uses whole-value literal equality', () => {
   expect(matchesMaestroRegex('prefix\n[\nsuffix', '[')).toBe(false);
 });
 
+test('dense multiline values retain complete-line matches when span search exceeds its work limit', () => {
+  const entries = 'Log\n'.repeat(1_500);
+  expect(matchesMaestroRegex(`${entries}Order ready`, 'Order.*ready')).toBe(true);
+  expect(() => matchesMaestroRegex(`${entries}Order\nready`, 'Order.*ready')).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+});
+
 test('CR and LF each provide a multiline anchor boundary', () => {
   expect(matchesMaestroRegex('one\r\ntwo', '^$')).toBe(true);
   expect(matchesMaestroRegex('one\rtwo', '^two$')).toBe(true);

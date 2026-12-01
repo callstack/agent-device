@@ -129,6 +129,7 @@ test('a long pattern requires an exact match within the selected parent', () => 
       { index: 1, label: pattern, parentIndex: 0 },
       { index: 2, identifier: 'details' },
       { index: 3, label: `${pattern} extra`, parentIndex: 2 },
+      { index: 4, identifier: 'empty' },
     ]),
   );
 
@@ -137,11 +138,41 @@ test('a long pattern requires an exact match within the selected parent', () => 
       .resolve({ text: pattern, childOf: { id: 'summary' } })
       .matches.map((node) => node.index),
   ).toEqual([1]);
+  expect(resolver.resolve({ text: pattern, childOf: { id: 'empty' } }).matches).toEqual([]);
   expect(() => resolver.resolve({ text: pattern, childOf: { id: 'details' } })).toThrow(
     expect.objectContaining({
       details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
     }),
   );
+});
+
+test('clipped field text leaves matching uncertain while complete fields still decide', () => {
+  const resolver = createMaestroSnapshotResolver({
+    ...makeSnapshot([
+      {
+        index: 0,
+        label: 'Order is',
+        value: 'Order is',
+        identifier: 'order-status',
+        contentDescription: 'Order status',
+        textClipped: true,
+        enabled: false,
+      },
+    ]),
+    truncated: false,
+  });
+
+  for (const text of ['Order is ready', 'Order is']) {
+    expect(() => resolver.resolve({ text })).toThrow(
+      expect.objectContaining({
+        details: { reason: 'maestro_selector_regex_indeterminate', retriable: false },
+      }),
+    );
+  }
+  expect(resolver.resolve({ text: 'Order status' }).matches.map((node) => node.index)).toEqual([0]);
+  expect(resolver.resolve({ text: 'order-status' }).matches.map((node) => node.index)).toEqual([0]);
+  expect(resolver.resolve({ id: 'order-status' }).matches.map((node) => node.index)).toEqual([0]);
+  expect(resolver.resolve({ text: 'Order is ready', enabled: true }).matches).toEqual([]);
 });
 
 test('a confirmed unindexed match wins over uncertainty but an index still refuses', () => {

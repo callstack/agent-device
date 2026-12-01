@@ -886,7 +886,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `maestro_selector_regex_unsafe` | The selector pattern uses constructs that the bounded matcher cannot safely execute. |
-| `maestro_selector_regex_indeterminate` | A multiline value might match across partial lines, so neither absence nor the chosen target can be decided safely. |
+| `maestro_selector_regex_indeterminate` | Incomplete snapshot text or the matching work limit prevents a definite selector result. |
 
 ### Metro reload
 

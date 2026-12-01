@@ -2,7 +2,11 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
 import type { MaestroLeafSelector, MaestroRelationalSelectorFields } from './program-ir.ts';
-import { matchesMaestroRegex } from './selector-regex.ts';
+import {
+  createMaestroSelectorIndeterminateError,
+  MAESTRO_SELECTOR_REGEX_REASONS,
+  matchesMaestroRegex,
+} from './selector-regex.ts';
 import { extractNodeText } from './shared.ts';
 import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
@@ -67,7 +71,7 @@ function tryMatchMaestroSelectorValue(
   } catch (error) {
     if (
       error instanceof AppError &&
-      error.details?.reason === 'maestro_selector_regex_indeterminate'
+      error.details?.reason === MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason
     ) {
       return error;
     }
@@ -75,18 +79,21 @@ function tryMatchMaestroSelectorValue(
   }
 }
 
-function visibleTextValues(node: SnapshotNode): string[] {
-  return [node.label, extractNodeText(node), node.identifier].filter((value): value is string =>
-    Boolean(value),
-  );
-}
-
 function matchesMaestroVisibleText(node: SnapshotNode, query: string): boolean | AppError {
+  const values = node.textClipped
+    ? [node.contentDescription ?? (node.text === '' ? node.label : undefined), node.identifier]
+    : [node.label, extractNodeText(node), node.identifier];
   let uncertain: AppError | undefined;
-  for (const value of visibleTextValues(node)) {
+  for (const value of new Set(values)) {
+    if (!value) continue;
     const result = tryMatchMaestroSelectorValue(value, query);
     if (result === true) return true;
     if (result instanceof AppError) uncertain ??= result;
+  }
+  if (node.textClipped) {
+    // Validate the pattern even when the clipped prefix is the only available text.
+    matchesMaestroRegex('', query, true);
+    return uncertain ?? createMaestroSelectorIndeterminateError();
   }
   return uncertain ?? false;
 }
