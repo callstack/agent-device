@@ -519,8 +519,11 @@ export function runCmdDetachedMonitored(
   });
   child.unref();
   // A detached monitored child is joined through `exited`, never through its IPC channel, so the
-  // channel must not hold this process's event loop either.
-  child.channel?.unref();
+  // channel must not hold this process's event loop either. Bun's `ChildProcess.channel` exposes
+  // no `unref` method (oven-sh/bun#33593), and the `?.` above only guards a missing channel — a
+  // throw here would abandon a daemon that has already started, leaving it holding the
+  // registration lock (#5314).
+  if (typeof child.channel?.unref === 'function') child.channel.unref();
   const channel: ExecDetachedChannel | undefined = child.channel
     ? Object.freeze({
         onMessage(listener: (message: unknown) => void): void {
