@@ -33,11 +33,7 @@ import {
   resolveReplayFormat,
   type ReplayFormat,
 } from '@agent-device/ad-script';
-import {
-  assertReplaySourceBundleCount,
-  assertReplaySourceFileCount,
-  loadReplayScriptSourceBundle,
-} from '@agent-device/replay-port/script-source-bundle';
+import { loadReplayScriptSourceBundle } from '@agent-device/replay-port/script-source-bundle';
 import { discoverReplaySourcePaths } from '@agent-device/replay-port/source-discovery';
 
 const REPLAY_COMMAND_NAME = 'replay';
@@ -249,7 +245,7 @@ export const testCliReader: CliReader = (positionals, flags) => ({
   testIme: flags.testIme,
 });
 
-export const replayDaemonWriter: AsyncDaemonWriter = async (input, host, context) => {
+export const replayDaemonWriter: AsyncDaemonWriter = async (input, host) => {
   const inputPath = requiredDaemonString(input.path, 'replay requires path');
   const replayBackend = readReplayBackend(input);
   const replayShellEnv = collectReplayClientShellEnv(host.env);
@@ -263,9 +259,6 @@ export const replayDaemonWriter: AsyncDaemonWriter = async (input, host, context
       resolveReplayFormat(inputPath, replayBackend),
     ),
   });
-  if (context?.remoteSourceLimits) {
-    assertReplaySourceFileCount(Object.keys(replayScriptSource.files).length);
-  }
   return request(REPLAY_COMMAND_NAME, [inputPath], {
     ...input,
     replayUpdate: input.update,
@@ -283,13 +276,12 @@ export const replayDaemonWriter: AsyncDaemonWriter = async (input, host, context
   });
 };
 
-export const testDaemonWriter: AsyncDaemonWriter = async (input, host, context) => {
+export const testDaemonWriter: AsyncDaemonWriter = async (input, host) => {
   const inputs = input.paths ?? [];
   const replayBackend = readReplayBackend(input);
   const cwd = readReplayClientCwd(input, host.cwd);
   const replayShellEnv = collectReplayClientShellEnv(host.env);
   const paths = discoverReplaySourcePaths({ inputs, cwd, replayBackend });
-  if (context?.remoteSourceLimits) assertReplaySourceBundleCount(paths.length);
   const sources = await Promise.all(
     paths.map(
       async (inputPath) =>
@@ -305,11 +297,6 @@ export const testDaemonWriter: AsyncDaemonWriter = async (input, host, context) 
         }),
     ),
   );
-  if (context?.remoteSourceLimits) {
-    assertReplaySourceFileCount(
-      sources.reduce((count, source) => count + Object.keys(source.files).length, 0),
-    );
-  }
   return request(TEST_COMMAND_NAME, inputs, {
     ...stripReplayTestPresentationInput(input),
     replayUpdate: input.update,

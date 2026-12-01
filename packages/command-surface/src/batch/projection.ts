@@ -27,7 +27,6 @@ type PrepareDaemonCommandRequest = (
   input: CommandInput,
   stepNumber: number,
   host: HostEnvironment,
-  context: { remoteSourceLimits?: boolean } | undefined,
 ) => Promise<DaemonCommandRequest>;
 
 type PrepareBatchStep = (
@@ -39,11 +38,11 @@ type PrepareBatchStep = (
 export function createBatchDaemonWriter(
   prepareDaemonCommandRequest: PrepareDaemonCommandRequest,
 ): AsyncDaemonWriter {
-  return async (input, host, context) =>
+  return async (input, host) =>
     request(PUBLIC_COMMANDS.batch, [], {
       ...input,
       batchSteps: await readBatchDaemonSteps(input.steps, (command, input, stepNumber) =>
-        prepareDaemonCommandRequest(command, input, stepNumber, host, context),
+        prepareDaemonCommandRequest(command, input, stepNumber, host),
       ),
       batchOnError: input.onError,
       batchMaxSteps: input.maxSteps,
