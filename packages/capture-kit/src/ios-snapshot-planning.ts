@@ -51,7 +51,7 @@ export function iosSnapshotComparisonIdentityKey(identity: IosSnapshotComparison
 }
 
 /** A quiet pair can compare captures on the same target without proving its process generation. */
-export function iosSnapshotQuietComparisonKey(
+function iosSnapshotQuietComparisonKey(
   identity: IosSnapshotComparisonIdentity,
 ): string | undefined {
   if (!identity.residue.some((residue) => residue.kind === 'unknown-generation')) return undefined;
