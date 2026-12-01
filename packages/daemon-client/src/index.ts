@@ -131,7 +131,6 @@ async function sendToDaemonOnHost(
   const info = daemon.info;
   // Read from the `/health` gate this request already passed, so the check adds no round trip.
   if (options.leaseCheckedByAdmission) assertLeaseAdmissionCapability(info.capabilities);
-  if (req.meta?.coordinateUnit === 'dp') assertDpCoordinatesCapability(info.capabilities);
   const preparedRemoteRequest = await cancellation.guard(
     async () =>
       await protectArtifactUploadWithLeaseBeats(
@@ -167,6 +166,8 @@ async function sendToDaemonOnHost(
     daemon,
     settings,
     async () => {
+      // Inside the cleanup-managed send, so a one-shot daemon still retires when this refuses.
+      if (req.meta?.coordinateUnit === 'dp') assertDpCoordinatesCapability(info.capabilities);
       const response = await withDiagnosticTimer(
         'daemon_request',
         async () => {

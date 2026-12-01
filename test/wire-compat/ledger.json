@@ -267,7 +267,8 @@
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#isJsonRpcAnswer": "sha256:ecbf4226264fe3d3b551f89a075729df477e5c3b183dc2a761123c7229f4fe99",
     "packages/kernel/src/contracts.ts#COORDINATE_UNITS": "sha256:b1321d7e074af4e2774cc9667e013462beb2de636168c85fd1ec58128e1bb82f",
     "packages/kernel/src/contracts.ts#CoordinateUnit": "sha256:f4d20c9b4bbe0822e59d47f79678de7c75ffbcf8457c0bc2025f9da3d11faad8",
-    "packages/kernel/src/contracts.ts#ResponseCoordinates": "sha256:9fb9e4defb36120b2d8d3ce658be2aeba9980ef541fe72c03744d7eefd172e1d"
+    "packages/kernel/src/contracts.ts#ResponseCoordinates": "sha256:9fb9e4defb36120b2d8d3ce658be2aeba9980ef541fe72c03744d7eefd172e1d",
+    "packages/kernel/src/contracts.ts#readResponseCoordinates": "sha256:7ec3ce8ce888c5ab832628b49c31a6b714e0052312d2a27480ddad558acb88c2"
   },
   "compatibleChanges": [
     {

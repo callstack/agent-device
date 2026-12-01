@@ -156,7 +156,7 @@ async function openFrame(
 /** Why a dp request is refused before dispatch. */
 const COORDINATE_UNIT_REASONS = {
   // No density is known before dispatch: no `wm density` read answered and no `coordinateDensity`
-  // came with the request, so the dp points it carries cannot be converted.
+  // came with the request, so its dp geometry cannot be converted. Nothing was dispatched.
   densityUnknown: { reason: 'coordinate_unit_density_unknown' },
 } as const satisfies ReasonTable<'coordinate units'>;
 

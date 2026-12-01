@@ -356,6 +356,7 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
         'DaemonResponseData',
         'ResponseCost',
         'ResponseCoordinates',
+        'readResponseCoordinates',
         'DaemonArtifact',
         'DaemonArtifactType',
         'DaemonArtifactKnownType',

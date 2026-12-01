@@ -148,7 +148,10 @@ export type CaptureScreenshotOptions = AgentDeviceRequestOverrides & {
 
 export type CaptureScreenshotResult = ScreenshotResultData & {
   path: string;
-  /** The unit of the overlay rects, present when the call asked for `dp`. */
+  /**
+   * The unit of each overlay ref's node `rect`, present when the call asked for `dp`. An overlay's
+   * `overlayRect` and `center` stay in screenshot image pixels.
+   */
   coordinates?: ResponseCoordinates;
   /**
    * ADR 0016 (#4564): a remote recording's script version this capture recorded was not delivered.

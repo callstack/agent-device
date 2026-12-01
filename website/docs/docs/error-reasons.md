@@ -593,7 +593,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `coordinate_unit_density_unknown` | No density is known before dispatch: no `wm density` read answered and no `coordinateDensity` came with the request, so the dp points it carries cannot be converted. |
+| `coordinate_unit_density_unknown` | No density is known before dispatch: no `wm density` read answered and no `coordinateDensity` came with the request, so its dp geometry cannot be converted. Nothing was dispatched. |
 
 ### Daemon lifecycle
 
@@ -623,7 +623,7 @@ These reasons can come from more than one command.
 | `relative_state_dir_without_cwd` | The state dir is a relative path and the caller gave no working directory to resolve it from. |
 | `remote_script_artifacts_unsupported` | The remote daemon reports no script-artifacts capability, so it would record to its own disk. |
 | `lease_admission_unsupported` | The daemon reports no lease-admission capability, so it cannot check a lease no heartbeat checked. |
-| `dp_coordinates_unsupported` | The daemon reports no android-dp-coordinates capability, so it would read dp points as pixels. |
+| `dp_coordinates_unsupported` | The daemon reports no android-dp-coordinates capability, so the client refuses the dp request before sending it; nothing reached the daemon. |
 | `daemon-busy` | The daemon still holds work, so it refused to leave; `details` counts that work. |
 | `daemon-instance-mismatch` | The request names a different daemon instance than the one answering it. |
 | `daemon-owner-embedded` | A live host process owns this daemon and ends it through its own `close()`. |

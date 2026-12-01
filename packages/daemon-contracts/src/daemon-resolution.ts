@@ -97,7 +97,8 @@ const DAEMON_CAPABILITY_REFUSAL_REASONS = {
   scriptArtifactsUnsupported: { reason: 'remote_script_artifacts_unsupported' },
   // The daemon reports no lease-admission capability, so it cannot check a lease no heartbeat checked.
   leaseAdmissionUnsupported: { reason: 'lease_admission_unsupported' },
-  // The daemon reports no android-dp-coordinates capability, so it would read dp points as pixels.
+  // The daemon reports no android-dp-coordinates capability, so the client refuses the dp request
+  // before sending it; nothing reached the daemon.
   dpCoordinatesUnsupported: { reason: 'dp_coordinates_unsupported' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 

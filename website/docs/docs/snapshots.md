@@ -359,7 +359,7 @@ node field or expansion selector.
 
 ## Android node metadata
 
-Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
+By default, Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
 `press`, `fill`, and the gesture commands take. `androidSnapshot.pixelDensity` on a helper capture
 is the display's physical pixels per density-independent pixel (a 420 dpi phone reports `2.625`,
 including any `wm density` override). An older helper omits it. To work in dp, set the Node.js
