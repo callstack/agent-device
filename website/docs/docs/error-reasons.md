@@ -364,6 +364,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `ios_usb_capture_source_of_another_device` | Another Apple device learned the capture source that matched the device name while this start ran. |
 | `android_screenrecord_startup_failed` | Android `screenrecord` exited before it began writing; its startup output says why. |
 | `recording-output-unplayable` | The recording's file is not a playable video, which only a recorder still finalizing it can undo. |
+| `recording-output-not-published` | The recording was settled while the daemon restarted, so it was never published for remote download; its export stays on the daemon host. |
 | `native_recovery_evidence_unavailable` | The marker exists but the device could not be read, so it cannot be classified. |
 | `native_recovery_evidence_unreadable` | The marker exists but does not decode, so nothing about it can be verified. |
 | `native_recovery_evidence_transport_mismatch` | The marker was written by the other adb transport, so this one must not retire it. |

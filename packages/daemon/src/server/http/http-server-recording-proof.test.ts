@@ -378,3 +378,68 @@ test('a recovered stop that finishes a journaled export publishes it to the orig
     },
   );
 });
+
+test('a stop for an export recovery settled before any stop names where it is on the daemon host', async () => {
+  const harness = makeRecordRuntimeHarness('recording-proof-startup-settled-');
+  const start = harness.runtime.start.getMockImplementation()!;
+  harness.runtime.start.mockImplementation(async (input) => {
+    fs.writeFileSync(input.outputPath, 'producer-video');
+    return await start(input);
+  });
+  const finish = harness.runtime.finish.getMockImplementation()!;
+  harness.runtime.finish.mockImplementation(async (progress) => {
+    const { result } = await finish();
+    await stopAndExportScreenRecording({
+      snapshot: { ...result, gestureEvents: [] },
+      progress,
+      steps: {
+        stop: async () => ({ observation: { recorder: 'confirmed' } }),
+        collect: async () => {},
+        finalize: async () => ({ nativePathDisposition: 'retirable' as const }),
+        discard: async () => {},
+      },
+    });
+    return { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as const;
+  });
+  await withHttp(
+    (request) => harness.run(request.positionals, request.meta, request.flags, request.internal),
+    async (post, base) => {
+      successfulData(await post(START));
+      const capturePath = harness.runtime.start.mock.calls[0]![0].outputPath;
+      expect((await post(STOP)).error?.data?.details).toMatchObject({
+        cleanupStatus: 'cleanup-pending',
+      });
+      // Startup recovery settled the record with its journaled proof while the daemon restarted,
+      // and published nothing.
+      const manifest = screenRecordingResourceStore.resolvePath(
+        harness.sessionStore.resolveSessionDir(harness.sessionName),
+      );
+      const open = screenRecordingResourceStore.read(manifest);
+      if (open.status !== 'decoded') throw new Error('Expected the open recording record');
+      const { result } = await finish();
+      screenRecordingResourceStore.write(manifest, {
+        ...open.envelope,
+        lifecycle: 'completed',
+        metadata: {
+          ...open.envelope.metadata,
+          phase: 'completed',
+          cleanupStatus: 'cleaned',
+          completion: { ...result, scope: 'app', nativePathDisposition: 'retired' },
+        },
+      });
+      const ref = harness.sessionStore.lookup(harness.sessionName)!;
+      harness.sessionStore.update(ref, { screenRecording: undefined });
+
+      const refused = await post(STOP);
+      expect(refused.error?.data?.details).toMatchObject({
+        reason: 'recording-output-not-published',
+        outPath: capturePath,
+      });
+      expect(refused.error?.data?.hint).toContain(capturePath);
+      expect(await (await fetch(`${base}/artifacts`, { headers: HEADERS })).json()).toMatchObject({
+        artifacts: [],
+      });
+      expect(fs.readFileSync(capturePath, 'utf8')).toBe('producer-video');
+    },
+  );
+});

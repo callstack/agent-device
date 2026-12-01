@@ -16,6 +16,9 @@ export const SCREEN_RECORDING_RESOURCE_KIND = 'screen-recording' as const;
 export const SCREEN_RECORDING_OUTPUT_REASONS = {
   // The recording's file is not a playable video, which only a recorder still finalizing it can undo.
   unplayable: { reason: 'recording-output-unplayable' },
+  // The recording was settled while the daemon restarted, so it was never published for remote
+  // download; its export stays on the daemon host.
+  notPublished: { reason: 'recording-output-not-published' },
 } as const satisfies ReasonTable<'record'>;
 
 type RecordingTelemetryBase = Readonly<{
