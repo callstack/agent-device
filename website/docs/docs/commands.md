@@ -2699,12 +2699,12 @@ agent-device disconnect --remote-config ./agent-device.remote.json
 
 Use `connect cloud list` to pick a device. It prints each device, its OS versions, and the offers for each OS. The cloud service decides the groups, labels, and order. Use `connect cloud list` for the catalog when a provider owns the name `list`.
 
-Each offer row ends with a `book` hint. Pass those flags to `connect cloud` to book that offer:
+Each offer row ends with a `book` hint. Pass those flags to `connect cloud`, with a session name, to book that offer:
 
 ```bash
 agent-device connect cloud list --platform ios
 agent-device connect cloud list --device iphone-17e --os "iOS 27"
-agent-device connect cloud <book flags>
+agent-device connect cloud --session <name> <book flags>
 ```
 
 Authenticate with the selected cloud's CLI login or `AGENT_DEVICE_CLOUD_API_KEY`. A custom origin also requires the key's origin in `AGENT_DEVICE_CLOUD_API_KEY_ORIGIN`.
