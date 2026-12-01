@@ -47,10 +47,6 @@ export type TenantSessionNamespace = {
   partitioned: boolean;
 };
 
-export function tenantScopedSessionName(tenant: string, session: string): string {
-  return isTenantOwnedSessionName(tenant, session) ? session : `${tenant}:${session}`;
-}
-
 /** The tenant-relative name that addresses this session under tenant scoping. */
 export function tenantPublicSessionName(tenant: string, session: string): string {
   return isTenantOwnedSessionName(tenant, session) ? session.slice(tenant.length + 1) : session;

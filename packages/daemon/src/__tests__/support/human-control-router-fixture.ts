@@ -10,7 +10,7 @@ import { buildSessionLeaseFromRequest } from '../../core/lease-context.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { createRequestHandler } from '../../server/request-router.ts';
 import { providerCredentialsFixture } from './provider-credentials-fixture.ts';
-import { tenantScopedSessionName } from '../../core/session-tenant-scope.ts';
+import { tenantScopedSessionName } from '@agent-device/contracts/daemon-http';
 import { lifecycleDeviceRuntimeGateway } from './test-device-runtime-gateway.ts';
 import { HUMAN_CONTROL_LEASE_REQUEST, humanControlRequest } from './human-control-fixtures.ts';
 import { fakeCreateCommandSurface } from './command-surface-fake.ts';

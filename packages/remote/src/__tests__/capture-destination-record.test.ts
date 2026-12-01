@@ -37,6 +37,7 @@ function request(
     runId?: string;
     leaseId?: string;
     session?: string;
+    sessionIsolation?: 'tenant' | 'none';
     token?: string;
   } = {},
 ): DaemonWireRequest {
@@ -50,6 +51,7 @@ function request(
       tenantId: options.tenantId ?? 'tenant-a',
       runId: options.runId ?? 'run-a',
       leaseId: options.leaseId ?? 'lease-a',
+      sessionIsolation: options.sessionIsolation,
       ...(outPath ? { clientArtifactPaths: { outPath } } : {}),
     },
   };
@@ -625,23 +627,67 @@ test('a concurrent rejected start does not discard a newly confirmed start', asy
   });
 });
 
-test('successful close retires destinations before the same session address is reused', async () => {
+test('successful close through a tenant session alias retires its capture destination', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
-  await sendRemoteCapture(endpoint, request('start', '/client/old.trace'), stateDir, async (req) =>
-    confirmed(req),
-  );
+  const sessionScope = { session: 'device-a', sessionIsolation: 'tenant' } as const;
   await sendRemoteCapture(
     endpoint,
-    { ...request('stop'), command: 'close', positionals: [] },
+    request('start', '/client/old.trace', sessionScope),
     stateDir,
     async (req) => confirmed(req),
   );
-  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
-    expect(req.meta?.captureId).toBeUndefined();
-    expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
-    return success;
-  });
+  await sendRemoteCapture(
+    endpoint,
+    {
+      ...request('stop', undefined, { ...sessionScope, session: 'tenant-a:device-a' }),
+      command: 'close',
+      positionals: [],
+    },
+    stateDir,
+    async (req) => confirmed(req),
+  );
+  await sendRemoteCapture(
+    endpoint,
+    request('stop', undefined, sessionScope),
+    stateDir,
+    async (req) => {
+      expect(req.meta?.captureId).toBeUndefined();
+      expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+      return success;
+    },
+  );
 });
+
+test.each(['tenant', 'none'] as const)(
+  'capture stops share tenant session aliases only under tenant isolation (%s)',
+  async (sessionIsolation) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    const destination = path.join(stateDir, 'owned.trace');
+    let captureId: string | undefined;
+    await sendRemoteCapture(
+      endpoint,
+      request('start', destination, { sessionIsolation }),
+      stateDir,
+      async (req) => {
+        captureId = req.meta?.captureId;
+        return confirmed(req);
+      },
+    );
+    await sendRemoteCapture(
+      endpoint,
+      request('stop', undefined, { sessionIsolation, session: 'tenant-a:device-a' }),
+      stateDir,
+      async (req) => {
+        expect(req.meta?.captureId).toBe(sessionIsolation === 'tenant' ? captureId : undefined);
+        const answer = { ok: true as const, data: { clientCaptureId: captureId } };
+        expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+          sessionIsolation === 'tenant' ? destination : undefined,
+        );
+        return answer;
+      },
+    );
+  },
+);
 
 test('failed close leaves the confirmed destination for a retry', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
@@ -881,7 +927,7 @@ test.each(['returned', 'thrown'] as const)(
   },
 );
 
-test('a late successful start cannot replace a newer confirmed destination', async () => {
+test('a later capture can stop while an older start is still unsettled', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
   let releaseFirst!: () => void;
   const firstStarted = new Promise<void>((resolve) => (releaseFirst = resolve));
@@ -908,15 +954,22 @@ test('a late successful start cannot replace a newer confirmed destination', asy
       return confirmed(req);
     },
   );
-  finishFirst();
-  await first;
+  try {
+    await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+      expect(req.meta?.captureId).toBe(newerCaptureId);
+      const answer = confirmed(req);
+      expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+        '/client/new.trace',
+      );
+      return answer;
+    });
+  } finally {
+    finishFirst();
+    await first;
+  }
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
-    expect(req.meta?.captureId).toBe(newerCaptureId);
-    const answer = confirmed(req);
-    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
-      '/client/new.trace',
-    );
-    return answer;
+    expect(req.meta?.captureId).toBeUndefined();
+    return success;
   });
 });
 

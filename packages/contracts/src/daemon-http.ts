@@ -108,6 +108,12 @@ export function isTenantOwnedSessionName(tenant: string, sessionName: string): b
   return sessionName.startsWith(`${tenant}:`);
 }
 
+/** The canonical address of a session under tenant isolation. */
+export function tenantScopedSessionName(tenant: string, sessionName: string | undefined): string {
+  const requested = sessionName || 'default';
+  return isTenantOwnedSessionName(tenant, requested) ? requested : `${tenant}:${requested}`;
+}
+
 export function buildDaemonHttpTenantHeaders(tenantId: string | undefined): Record<string, string> {
   const normalizedTenantId = tenantId?.trim();
   if (!normalizedTenantId) return {};

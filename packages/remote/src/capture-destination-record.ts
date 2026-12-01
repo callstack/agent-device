@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
+import { normalizeTenantId, tenantScopedSessionName } from '@agent-device/contracts/daemon-http';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import { parsePerfRuntimeRequest } from '@agent-device/capture-kit/perf-runtime-plan';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
@@ -48,6 +49,10 @@ function captureOf(req: DaemonWireRequest): Capture | undefined {
 
 function sessionRecordDir(stateDir: string, baseUrl: string, req: DaemonWireRequest): string {
   const scope = leaseScopeFromRequest(req);
+  const isolation = req.meta?.sessionIsolation ?? req.flags?.sessionIsolation;
+  // A tenant label alone does not establish that the daemon scopes session names.
+  const tenant = isolation === 'tenant' ? normalizeTenantId(scope.tenantId) : undefined;
+  const session = tenant ? tenantScopedSessionName(tenant, req.session) : req.session;
   const key = crypto
     .createHash('sha256')
     .update(
@@ -56,7 +61,7 @@ function sessionRecordDir(stateDir: string, baseUrl: string, req: DaemonWireRequ
         scope.tenantId ?? null,
         scope.runId ?? null,
         scope.leaseId ?? null,
-        req.session ?? null,
+        session ?? null,
         req.token,
       ]),
     )
@@ -182,7 +187,13 @@ function recordAfterStart(
   const uncertain = current.certainty === 'foreign' ? 'foreign' : 'unknown';
   if (response?.ok === true) {
     const active = confirmedStartCapture(response, generation, destination, order);
-    return { ...next, active, certainty: active ? 'settled' : uncertain };
+    if (!active) return { ...next, active: undefined, certainty: uncertain };
+    return {
+      ...next,
+      active,
+      pending: pending.filter((candidate) => candidate.order > order),
+      certainty: 'settled',
+    };
   }
   const details = refusalDetails(response, failure);
   if (details?.reason !== CAPTURE_IDENTITY_REASONS.alreadyActive.reason)

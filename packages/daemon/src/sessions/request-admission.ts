@@ -1,8 +1,7 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { isTenantOwnedSessionName, normalizeTenantId } from '@agent-device/contracts/daemon-http';
+import { normalizeTenantId, tenantScopedSessionName } from '@agent-device/contracts/daemon-http';
 import { resolveSessionIsolationMode } from '../core/config.ts';
-import { tenantScopedSessionName } from '../core/session-tenant-scope.ts';
 import {
   isAppLeaseAllowed,
   isLeaseAdmissionExempt,
@@ -52,20 +51,9 @@ export function scopeRequestSession(req: DaemonRequest): DaemonRequest {
       'session isolation mode tenant requires --tenant (or meta.tenantId).',
     );
   }
-  const requestedSession = req.session || 'default';
-  if (isTenantOwnedSessionName(tenant, requestedSession)) {
-    return {
-      ...req,
-      meta: {
-        ...req.meta,
-        tenantId: tenant,
-        sessionIsolation: isolation,
-      },
-    };
-  }
   return {
     ...req,
-    session: tenantScopedSessionName(tenant, requestedSession),
+    session: tenantScopedSessionName(tenant, req.session),
     meta: {
       ...req.meta,
       tenantId: tenant,

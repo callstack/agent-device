@@ -15,7 +15,7 @@ import { createDaemonHttpServer } from './http-server.ts';
 import { createRequestHandler } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { screenshotCommandSurface } from '../../__tests__/support/screenshot-command-surface-fake.ts';
 import { makeRecordRuntimeHarness } from '../../sessions/handlers/__tests__/record-runtime.fixtures.ts';
-import { tenantScopedSessionName } from '../../core/session-tenant-scope.ts';
+import { tenantScopedSessionName } from '@agent-device/contracts/daemon-http';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   listDownloadableArtifacts,

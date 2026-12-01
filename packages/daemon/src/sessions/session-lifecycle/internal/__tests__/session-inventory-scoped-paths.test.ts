@@ -8,7 +8,7 @@ import type { DaemonRequest } from '../../../../core/daemon-request.ts';
 import type { SessionState } from '../../../../core/session-state.ts';
 import { IOS_SIMULATOR, createTestHostEnvironment } from '@agent-device/test-kit';
 import { resolveImplicitSessionScope } from '../../../session-routing.ts';
-import { tenantScopedSessionName } from '../../../../core/session-tenant-scope.ts';
+import { tenantScopedSessionName } from '@agent-device/contracts/daemon-http';
 
 // A session opened without an explicit --session is NAMED `default` and STORED under
 // `cwd:<hash>:default`. `session list` resolved its paths from the name, so it answered with
