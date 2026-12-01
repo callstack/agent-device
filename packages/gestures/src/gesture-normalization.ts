@@ -1,6 +1,7 @@
 import type { Point } from '@agent-device/kernel/snapshot';
 import { AppError } from '@agent-device/kernel/errors';
 import type { GESTURE_KINDS, GesturePayload } from '@agent-device/contracts/gesture-input';
+import { readOptionalInteger } from '@agent-device/contracts/input-validation';
 import { readGesturePayload } from './gesture-payload-reader.ts';
 import type {
   GestureCommandInput,
@@ -300,12 +301,16 @@ export function gesturePayloadFromPositionals(
     }
     case 'fling': {
       assertGestureArity('gesture fling', args);
-      return readGesturePayload({
+      const fling = {
         kind,
         direction: args[0],
         origin: { x: Number(args[1]), y: Number(args[2]) },
         distance: optionalPositionNumber(args[3]),
-      });
+      };
+      // Positional input is native, so its distance is whole pixels; only a structured dp request
+      // may send a fraction, which the daemon rounds after converting it.
+      readOptionalInteger(fling, 'distance', { min: 0 });
+      return readGesturePayload(fling);
     }
     case 'swipe': {
       assertGestureArity('gesture swipe', args);

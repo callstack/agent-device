@@ -52,7 +52,23 @@ export async function runInCoordinateUnit(
   scope: LockedRequestScope,
   dispatch: (scope: LockedRequestScope) => Promise<DaemonResponse>,
 ): Promise<DaemonResponse> {
-  const unit = scope.req.meta?.coordinateUnit;
+  const invalid = invalidUnitRequest(scope.req);
+  if (invalid) return invalid;
+  const densities = openDisplayDensityScope();
+  const dispatchInScope: Dispatch = async (routed) =>
+    await densities.run(async () => await dispatch(routed));
+  if (scope.req.command === 'batch') return await dispatchBatch(scope, dispatchInScope);
+  if (scope.req.meta?.coordinateUnit !== 'dp' || !commandCarriesScreenGeometry(scope.req.command)) {
+    return await dispatchInScope(scope);
+  }
+  return await dispatchInDp(scope, densities, dispatchInScope);
+}
+
+type Dispatch = (scope: LockedRequestScope) => Promise<DaemonResponse>;
+
+/** A unit or caller density the daemon cannot use, refused before anything is dispatched. */
+function invalidUnitRequest(req: DaemonRequest): DaemonResponse | undefined {
+  const unit = req.meta?.coordinateUnit;
   if (unit !== undefined && unit !== 'native' && unit !== 'dp') {
     return errorResponse(
       'INVALID_ARGS',
@@ -60,24 +76,33 @@ export async function runInCoordinateUnit(
       { dispatched: 'no' },
     );
   }
-  const callerDensity = scope.req.meta?.coordinateDensity;
+  const callerDensity = req.meta?.coordinateDensity;
   if (callerDensity !== undefined && usableDensity(callerDensity) === undefined) {
     return errorResponse('INVALID_ARGS', 'coordinateDensity must be a positive number.', {
       dispatched: 'no',
     });
   }
-  const densities = openDisplayDensityScope();
-  const dispatchInScope = async (routed: LockedRequestScope) =>
-    await densities.run(async () => await dispatch(routed));
-  if (scope.req.command === 'batch') {
-    const preflight = await preflightDpBatch(scope);
-    if ('refusal' in preflight) return preflight.refusal;
-    return preflight.carried === undefined
-      ? await dispatchInScope(scope)
-      : await batchDensities.run(preflight.carried, async () => await dispatchInScope(scope));
-  }
-  if (!commandCarriesScreenGeometry(scope.req.command)) return await dispatchInScope(scope);
-  if (unit !== 'dp') return await dispatchInScope(scope);
+  return undefined;
+}
+
+/** A batch runs its steps with the density its dp preflight read, or is refused before step 1. */
+async function dispatchBatch(
+  scope: LockedRequestScope,
+  dispatchInScope: Dispatch,
+): Promise<DaemonResponse> {
+  const preflight = await preflightDpBatch(scope);
+  if ('refusal' in preflight) return preflight.refusal;
+  return preflight.carried === undefined
+    ? await dispatchInScope(scope)
+    : await batchDensities.run(preflight.carried, async () => await dispatchInScope(scope));
+}
+
+/** Converts a dp request's geometry in, dispatches it, and labels the response or error in dp. */
+async function dispatchInDp(
+  scope: LockedRequestScope,
+  densities: DisplayDensityScope,
+  dispatchInScope: Dispatch,
+): Promise<DaemonResponse> {
   const frame = await openFrame(scope, densities);
   if ('refusal' in frame) return frame.refusal;
   let response: DaemonResponse;
