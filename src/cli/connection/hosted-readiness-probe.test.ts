@@ -278,12 +278,12 @@ test('a provider that declares no text-size read proves readiness with an unreco
     platform: 'ios',
     scope,
     budget,
-    leasedId: 'revyl:ios:lease-1',
+    leasedId: 'fixture:ios:lease-1',
   });
-  expect(target).toEqual({ platform: 'ios', id: 'revyl:ios:lease-1' });
+  expect(target).toEqual({ platform: 'ios', id: 'fixture:ios:lease-1' });
   expect(update).toHaveBeenCalledTimes(1);
   expect(snapshot).toHaveBeenCalledWith(
-    expect.objectContaining({ platform: 'ios', udid: 'revyl:ios:lease-1', noRecord: true }),
+    expect.objectContaining({ platform: 'ios', udid: 'fixture:ios:lease-1', noRecord: true }),
   );
   budget.dispose();
 });
