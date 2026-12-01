@@ -48,7 +48,12 @@ export async function connectToDaemon(
     // An attach client replaced nothing anyway; the refusal still has to name the sandbox rather than
     // read as "no daemon is running".
     case 'connectDenied':
-      throw daemonConnectDeniedError({ info, denial: decision.denial, stateDir });
+      throw daemonConnectDeniedError({
+        info,
+        denial: decision.denial,
+        stateDir,
+        env: settings.host.env,
+      });
     case 'refuseNewer':
       throw await daemonIncompatibleError({ info, mismatch: 'newer', stateDir });
     case 'replace':

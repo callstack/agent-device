@@ -1,3 +1,4 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_TRANSPORT_REASONS } from './daemon-client-transport-reasons.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -25,6 +26,7 @@ export async function handleRequestTimeout(
   params: Readonly<{
     info: DaemonInfo;
     statePaths: DaemonPaths;
+    env: Readonly<EnvMap>;
     remote: boolean;
     /**
      * Whether this caller may retire a daemon that answers nothing. An attach client never may: the
@@ -242,6 +244,7 @@ async function timeoutFailure(
     const denied = daemonConnectDeniedError({
       info: request.info,
       denial: liveness.denial,
+      env: request.env,
       stateDir: statePaths.baseDir,
     });
     // A refusal found AFTER the request left this process replaces the timeout's REASON, not the

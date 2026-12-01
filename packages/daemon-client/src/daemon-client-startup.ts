@@ -44,7 +44,7 @@ import {
 } from './daemon-client-transport.ts';
 import type { DaemonProbeVerdict, LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
 import {
-  DAEMON_LOOPBACK_DENIED_HINT,
+  resolveDaemonLoopbackDeniedHint,
   DAEMON_UNAVAILABLE_REASONS,
   daemonContendedError,
   daemonIncompatibleError,
@@ -192,6 +192,7 @@ export async function readReusableLocalDaemon(
     throw daemonConnectDeniedError({
       info: existing,
       denial: decision.denial,
+      env: settings.host.env,
       stateDir: settings.paths.baseDir,
     });
   // Ordered before the newer-daemon refusal on purpose: a client that may not retire a contender
@@ -407,7 +408,7 @@ export async function startLocalDaemon(settings: DaemonClientSettings): Promise<
     ...(phases ? { phases: describeStartupPhaseTimings(phases) } : {}),
     ...(daemonLogTail ? { daemonLogTail } : {}),
     metadataState: state,
-    hint: resolveStartupFailureHint(effectiveReason, startupTimeoutMs, () =>
+    hint: resolveStartupFailureHint(effectiveReason, startupTimeoutMs, settings.host.env, () =>
       resolveDaemonStartupHint(state, settings.paths),
     ),
   });
@@ -416,11 +417,12 @@ export async function startLocalDaemon(settings: DaemonClientSettings): Promise<
 function resolveStartupFailureHint(
   reason: DaemonStartupFailureReason,
   ceilingMs: number,
+  env: Readonly<EnvMap>,
   exitedHint: () => string,
 ): string {
   switch (reason) {
     case DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason:
-      return DAEMON_LOOPBACK_DENIED_HINT;
+      return resolveDaemonLoopbackDeniedHint(env);
     case DAEMON_UNAVAILABLE_REASONS.startupStalled.reason:
     case DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason:
       return resolveStartupProgressHint(reason, ceilingMs);
@@ -733,6 +735,7 @@ async function readReadyLaunchedDaemon(
     throw daemonConnectDeniedError({
       info,
       denial: probe.denial,
+      env: settings.host.env,
       stateDir: settings.paths.baseDir,
     });
   }

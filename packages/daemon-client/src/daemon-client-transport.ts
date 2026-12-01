@@ -446,6 +446,7 @@ async function recoverFromTimeout(
   if (typeof expiredBudget !== 'number') return error;
   return await handleRequestTimeout({
     info,
+    env: options.host.env,
     statePaths,
     remote: isRemoteDaemon(info),
     retireUnresponsive: options.timeoutRecovery !== 'none',
