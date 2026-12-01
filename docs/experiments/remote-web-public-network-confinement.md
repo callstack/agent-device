@@ -8,9 +8,10 @@ evidence.
 
 ## Security invariant
 
-A browser that belongs to a request with `internal.publicNetworkOnly` must not create a network
-connection to an address that is not globally reachable. This rule applies to every browser-created
-connection for the session. It is not limited to the URL supplied to `open`.
+A browser that belongs to a request with `internal.publicNetworkOnly` must not create an external
+network connection to an address that is not globally reachable. The authenticated, daemon-owned
+proxy hop is the sole local exception. This rule applies to every browser-created connection for
+the session, not only the URL supplied to `open`.
 
 The enforcement point must select and connect the destination IP address. A URL check, a DNS check
 followed by a browser connection, or inspection after a request cannot enforce the invariant.
@@ -23,19 +24,25 @@ the browser with a fixed proxy and no direct fallback.
 
 The proxy must apply these rules:
 
-1. Accept connections only on a loopback listener. Apply global and per-session connection limits,
-   because another local user can discover and use a TCP listener.
+1. Accept connections only on a loopback listener. Authenticate the browser to a per-session proxy
+   endpoint or use an equivalent OS-protected socket. Apply global and per-session connection limits.
+   Proxy loss revokes the confinement lease and terminates the browser before any replacement proxy
+   can accept its connections. Another local user can discover and replace an unprotected listener.
 2. Accept only HTTP proxy requests and HTTP `CONNECT` requests.
 3. Parse the authority once. Reject user information, malformed ports, IP zone identifiers, and
    non-canonical or ambiguous IP address forms.
-4. Permit only `http`, `https`, `ws`, and `wss` browser traffic. Treat every other external protocol
-   as denied unless a later design names its enforcement path.
+4. Permit only absolute-form `http` and `ws` requests. A `CONNECT` tunnel is opaque after admission:
+   enforce its destination address at the proxy and restrict browser transports at launch. Treat any
+   external transport that can bypass the proxy as denied until its enforcement path is proven.
 5. Resolve a hostname for each new upstream connection. Never reuse a browser-supplied resolution.
 6. Classify every resolved address. Reject the request when any answer is unspecified, loopback,
    link-local, private, carrier-grade NAT, documentation, benchmarking, multicast, reserved, or
-   otherwise non-unicast. Also reject every address assigned to a current daemon-host network
-   interface, including a publicly routed address. Apply IPv4 classification and local-interface
-   comparison to IPv4-mapped IPv6 addresses. Reject IPv4-embedded IPv6 answers, including DNS64
+   otherwise non-unicast. Deny `2001::/23` by default. Admit a more-specific assignment only when
+   the current [IANA IPv6 Special-Purpose Address Registry](https://www.iana.org/assignments/iana-ipv6-special-registry)
+   marks it globally reachable and no other exclusion applies. Also reject every address assigned
+   to a current daemon-host network interface, including a publicly routed address. Apply IPv4
+   classification and local-interface comparison to IPv4-mapped IPv6 addresses. Reject
+   IPv4-embedded IPv6 answers, including DNS64
    synthesis under a network-specific Pref64, unless the proxy can prove the embedded IPv4
    destination is public and the translated peer is not on a local interface. If the prefix cannot
    be identified and checked, refuse the answer set.
@@ -179,7 +186,8 @@ refusal only in the final phase.
    Add routing tests that prove nested batch and replay requests cannot clear the fact.
 2. Add a private `@agent-device/platform-web` public-destination classifier. Cover every IPv4 and
    IPv6 range, IPv4-mapped IPv6, DNS64/NAT64 synthesis, mixed DNS answers, and current host-interface
-   addresses. Do not export it as a general URL validator.
+   addresses. Pin `2001::/23` exceptions to IANA registry entries in tests. Do not export it as a
+   general URL validator.
 3. Add the bounded loopback forward proxy. Use Node's HTTP parser for absolute-form HTTP and
    `CONNECT`. Resolve all answers, reject the complete set when one answer is denied, and connect
    with the admitted numeric address. Add framing, header, timeout, backpressure, cancellation, and
@@ -194,8 +202,8 @@ refusal only in the final phase.
    proxy policy before navigation. Record proxy ownership beside the managed browser process record.
    Close both resources together.
 5. Add real Chromium integration evidence for every row in the coverage table. Observe attempted
-   egress outside the proxy process. Include public positive controls and proxy-death fail-closed
-   behavior on macOS, Linux, and Windows.
+   egress outside the proxy process. Include public positive controls, a local listener replacement
+   attempt after proxy death, and fail-closed behavior on macOS, Linux, and Windows.
 6. Replace `remote_web_public_network_unenforced` admission with a check for a live, matching
    confinement lease. Keep `close` independent of that check. Update help and security docs in the
    same change.
