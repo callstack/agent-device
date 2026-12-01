@@ -92,7 +92,6 @@ export type CliReader = (positionals: string[], flags: CliFlags) => CliInput;
 export type DaemonWriter = (
   input: CommandInput,
   host?: HostEnvironment,
-  context?: { remoteSourceLimits?: boolean },
 ) => DaemonCommandRequest;
 
 /**
@@ -104,7 +103,6 @@ export type DaemonWriter = (
 export type AsyncDaemonWriter = (
   input: CommandInput,
   host: HostEnvironment,
-  context?: { remoteSourceLimits?: boolean },
 ) => Promise<DaemonCommandRequest>;
 
 export type AnyDaemonWriter = DaemonWriter | AsyncDaemonWriter;
