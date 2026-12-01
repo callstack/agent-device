@@ -40,6 +40,10 @@ import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionState } from '../../../core/session-state.ts';
 import { handleInstallFromSourceDeploymentCommand } from '../session-app-source-deployment.ts';
 import { cleanupRetainedMaterializedPaths } from '../../materialized-path-registry.ts';
+import {
+  cleanupUploadedArtifact,
+  trackUploadedArtifact,
+} from '../../../resources/artifact-tracking.ts';
 
 type SourceRuntimeOptions = Readonly<{
   materializationAvailable?: boolean;
@@ -122,10 +126,13 @@ test('install_source materializes and deploys through the admitted ready runtime
   expect(deploy).toHaveBeenCalledOnce();
 });
 
-test('install_source retains output under an existing session lease', async () => {
+test('install_source consumes a leased upload and retains output under the same lease', async () => {
   const root = mkdtempForTestSync('agent-device-leased-source-');
   const appPath = path.join(root, 'app.apk');
+  const uploadDir = mkdtempForTestSync('agent-device-leased-upload-');
+  const uploadPath = path.join(uploadDir, 'uploaded.apk');
   writeFileSync(appPath, 'app');
+  writeFileSync(uploadPath, 'uploaded app');
   const store = makeStore();
   const session = makeSession({
     platform: 'android',
@@ -137,13 +144,23 @@ test('install_source retains output under an existing session lease', async () =
   const leaseId = 'abcdef0123456789abcdef0123456789';
   session.lease = { leaseId, tenantId: 'tenant-a', runId: 'run-a' };
   store.publish(session.name, session);
-  const runtime = createSourceRuntime(
-    session.device,
-    async () => ({ installablePath: appPath, cleanup: async () => {} }),
-    async () => ({ packageName: 'com.example.app' }),
-  );
-  const req = makeRequest({ kind: 'url', url: 'https://example.com/app.zip', headers: {} });
-  req.meta = { ...req.meta, tenantId: 'tenant-a', retainMaterializedPaths: true };
+  const uploadedArtifactId = trackUploadedArtifact({
+    artifactPath: uploadPath,
+    tempDir: uploadDir,
+    tenantId: 'tenant-a',
+    leaseId,
+  });
+  const materialize = vi.fn(async () => ({ installablePath: appPath, cleanup: async () => {} }));
+  const runtime = createSourceRuntime(session.device, materialize, async () => ({
+    packageName: 'com.example.app',
+  }));
+  const req = makeRequest({ kind: 'path', path: 'app.apk' }, { leaseId });
+  req.meta = {
+    ...req.meta,
+    tenantId: 'tenant-a',
+    retainMaterializedPaths: true,
+    uploadedArtifactId,
+  };
   try {
     const response = await handleInstallFromSourceDeploymentCommand({
       platformServices: daemonPlatformServicesFixture(),
@@ -155,6 +172,9 @@ test('install_source retains output under an existing session lease', async () =
     });
     expect(response.ok).toBe(true);
     if (!response.ok) return;
+    expect(materialize).toHaveBeenCalledWith(
+      expect.objectContaining({ source: { kind: 'path', path: uploadPath } }),
+    );
     const materializationId = response.data?.materializationId as string;
     await expect(
       cleanupRetainedMaterializedPaths(materializationId, 'tenant-a'),
@@ -163,6 +183,7 @@ test('install_source retains output under an existing session lease', async () =
     });
     await cleanupRetainedMaterializedPaths(materializationId, 'tenant-a', leaseId);
   } finally {
+    cleanupUploadedArtifact(uploadedArtifactId);
     rmSync(root, { recursive: true, force: true });
   }
 });

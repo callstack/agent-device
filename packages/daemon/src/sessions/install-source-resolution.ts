@@ -36,7 +36,10 @@ function requireInstallSource(req: DaemonRequest): DaemonInstallSource {
   }
 }
 
-export function resolveInstallSource(req: DaemonRequest): {
+export function resolveInstallSource(
+  req: DaemonRequest,
+  leaseId?: string,
+): {
   source: DaemonInstallSource;
   cleanup: () => void;
 } {
@@ -48,7 +51,7 @@ export function resolveInstallSource(req: DaemonRequest): {
   return {
     source: {
       kind: 'path',
-      path: prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId, req.meta?.leaseId),
+      path: prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId, leaseId),
     },
     cleanup: () => {
       cleanupUploadedArtifact(uploadedArtifactId);

@@ -72,7 +72,7 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
   let retained: RetainedMaterializedPaths | undefined;
   try {
     const retention = resolveRetention(req);
-    resolvedSource = resolveInstallSource(req);
+    resolvedSource = resolveInstallSource(req, leaseId);
     let device = await resolveInstallDevice(
       session,
       req,

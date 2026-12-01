@@ -67,7 +67,7 @@ agent-device artifacts <provider-session-id> --provider <provider> --run-id <run
 ```
 
 Providers finalize video and log URLs after the session ends. If the lookup reports artifacts as pending right after `close`, retry it a little later.
-For daemon artifacts produced by a lease, pass that lease's `--lease-id` and `--run-id` explicitly. The provider-session lookup above uses its provider session ID and run ID. A session name alone does not grant access to daemon artifacts.
+To list daemon or provider artifacts for a lease without a provider session ID, pass that lease's `--lease-id` and `--run-id`. To look up a provider session directly, pass its provider session ID and run ID as shown above.
 
 ## NoMac
 
