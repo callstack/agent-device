@@ -76,6 +76,22 @@ test('request provider context preserves an explicitly empty request id', async 
   assert.equal(context?.device.id, IOS_SIMULATOR.id);
 });
 
+test('request provider context carries only the daemon-owned network policy', async () => {
+  const local = await resolvePlatformProviderRequestContext({
+    req: request('snapshot'),
+    existingSession: makeIosSession('ios-session'),
+    env: process.env,
+  });
+  const remote = await resolvePlatformProviderRequestContext({
+    req: { ...request('snapshot'), internal: { publicNetworkOnly: true } },
+    existingSession: makeIosSession('ios-session'),
+    env: process.env,
+  });
+
+  assert.equal(local?.publicNetworkOnly, undefined);
+  assert.equal(remote?.publicNetworkOnly, true);
+});
+
 function request(command: string): DaemonRequest {
   return {
     token: 'test-token',

@@ -30,6 +30,7 @@ import {
 import type { WebProvider, WebSnapshotOptions, WebSnapshotResult } from './provider.ts';
 import {
   AGENT_BROWSER_REFUSAL_REASONS,
+  assertManagedAgentBrowserNetworkPolicy,
   getManagedAgentBrowserStatus,
   mapManagedAgentBrowserError,
   runManagedAgentBrowser,
@@ -58,9 +59,10 @@ type AgentBrowserProviderOptions = {
   /** The backend keys of the published web sessions. */
   openWebSessionNames?: () => readonly string[];
   ownedProcessRecords?: OwnedProcessRecordStore;
+  publicNetworkOnly?: true;
 };
 
-/** How one backend call is executed: cancellation, plus the work it reads from stdin (`batch`). */
+/** Cancellation and stdin work for one backend call. */
 type AgentBrowserRunOptions = {
   signal?: AbortSignal;
   stdin?: string;
@@ -72,9 +74,8 @@ type AgentBrowserRunOptions = {
 };
 
 export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptions): WebProvider {
-  const { session } = options;
   const runJson = async (args: string[], run?: AgentBrowserRunOptions): Promise<unknown> =>
-    await runAgentBrowserJson(args, { session, options, ...run });
+    await runAgentBrowserJson(args, { session: options.session, options, ...run });
 
   return {
     async open(target) {
@@ -568,15 +569,7 @@ async function runAgentBrowserJson(
 }
 
 /** Detail keys that hold what an executed backend command printed. */
-const BACKEND_OUTPUT_DETAIL_KEYS: ReadonlySet<string> = new Set([
-  'stdout',
-  'stderr',
-  'agentBrowserError',
-]);
-
-function hasBackendOutput(error: AppError): boolean {
-  return Object.keys(error.details ?? {}).some((key) => BACKEND_OUTPUT_DETAIL_KEYS.has(key));
-}
+const BACKEND_OUTPUT_DETAIL_KEYS = new Set(['stdout', 'stderr', 'agentBrowserError']);
 
 function detailsWithoutBackendOutput(error: AppError): Record<string, unknown> {
   return Object.fromEntries(
@@ -600,7 +593,11 @@ function withoutBackendAnswer(error: unknown, label: string): unknown {
  * ran (the backend missing, a cancellation) carries no output and passes through unchanged.
  */
 function withoutBackendOutput(error: unknown): unknown {
-  if (!(error instanceof AppError) || !hasBackendOutput(error)) return error;
+  if (
+    !(error instanceof AppError) ||
+    !Object.keys(error.details ?? {}).some((key) => BACKEND_OUTPUT_DETAIL_KEYS.has(key))
+  )
+    return error;
   return new AppError(error.code, error.message, detailsWithoutBackendOutput(error));
 }
 
@@ -610,6 +607,7 @@ async function runAgentBrowserCommand(
   interpret: (result: { stdout: string; stderr: string; exitCode: number }) => unknown,
   run: AgentBrowserRunOptions,
 ): Promise<unknown> {
+  assertManagedAgentBrowserNetworkPolicy(cliArgs, options.publicNetworkOnly);
   let stdout = '';
   let stderr = '';
   let exitCode = 0;
@@ -627,6 +625,7 @@ async function runAgentBrowserCommand(
       stateDir: options.stateDir,
       allowFailure: true,
       timeoutMs: AGENT_BROWSER_TIMEOUT_MS,
+      ...(options.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
       signal: run.signal,
       stdin: run.stdin,
     });

@@ -1062,6 +1062,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `remote_web_browser_unconfined` | A remote tenant's browser cannot run before its public-network proxy is enforced. |
 | `text-entry-result-unusable` | The batch call for a text entry answered with something other than its one echoed entry. |
 | `text-entry-failed` | The backend ran the fill or type entry and the page refused it. |
 | `snapshot-refs-unmeasurable` | Every snapshot ref failed to measure, so the capture's refs belong to no live nodes. |
