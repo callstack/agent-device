@@ -50,8 +50,18 @@ test('a completed manifest hands back the whole stop response it stored', async 
   expect(screenRecordingManifestIsTerminal(harness.params)).toBe(true);
 });
 
+/** The descriptor a physical iOS runner recording writes: it names the file left on the device. */
+const RUNNER_DESCRIPTOR_BODY = {
+  backend: 'runner',
+  outputPath: '/tmp/capture.mp4',
+  appBundleId: 'dev.example.app',
+  runnerSessionId: 'runner-session',
+  runnerAuthority: 'local-lease',
+  remotePath: 'tmp/agent-device-recording-1.mp4',
+};
+
 test.each(['retirable', 'pending'] as const)(
-  'a completed manifest whose recorder path is still %s is refused, and its export kept',
+  'a completed runner manifest whose device file is still %s is refused, and its export kept',
   (nativePathDisposition) => {
     const harness = makeHarness();
     fs.writeFileSync(harness.videoPath, 'mp4');
@@ -61,6 +71,7 @@ test.each(['retirable', 'pending'] as const)(
         ...fullCompletion(harness.videoPath),
         nativePathDisposition,
       }),
+      { descriptorBody: RUNNER_DESCRIPTOR_BODY },
     );
 
     expect(() =>
@@ -76,6 +87,20 @@ test.each(['retirable', 'pending'] as const)(
     expect(fs.existsSync(harness.videoPath)).toBe(true);
   },
 );
+
+test('a completed manifest from another backend still replays a retirable recorder path', () => {
+  const harness = makeHarness();
+  fs.writeFileSync(harness.videoPath, 'mp4');
+  const completion = {
+    ...fullCompletion(harness.videoPath),
+    nativePathDisposition: 'retirable' as const,
+  };
+  writeManifest(harness, encodeScreenRecordingCompletionMetadata(completion));
+
+  expect(
+    resolveScreenRecordingStopRecovery({ ...harness.params, device: SESSION_DEVICE }),
+  ).toMatchObject({ kind: 'completed', completion });
+});
 
 test('a completed manifest whose stored response is damaged serves nothing', async () => {
   const harness = makeHarness();
@@ -229,6 +254,7 @@ function writeManifest(
     sessionId?: string;
     device?: ReturnType<typeof deviceIdentity>;
     lifecycle?: 'open' | 'completed';
+    descriptorBody?: JsonObject;
   } = {},
 ): void {
   screenRecordingResourceStore.write(
@@ -240,7 +266,7 @@ function writeManifest(
       owner: localRuntimeOwner(SESSION_DEVICE.platform),
       fence: { token: 'screen-recording-fence', generation: 1 },
       lifecycle: overrides.lifecycle ?? 'completed',
-      descriptor: { version: 1, body: { recordingId: 'recording-id' } },
+      descriptor: { version: 1, body: overrides.descriptorBody ?? { recordingId: 'recording-id' } },
       ...(metadata === undefined ? {} : { metadata }),
     }),
   );

@@ -88,6 +88,7 @@ import { resolveRequestTargetDevice } from '../../core/request-device-resolution
  */
 type ScreenRecordingStop = Readonly<{
   envelope: DurableResourceEnvelope<'screen-recording'>;
+  /** Whether this stop finished the record, rather than replaying one already committed. */
   recordsSessionAction: boolean;
 }>;
 
@@ -468,10 +469,13 @@ async function stopRecording(
   }
   const remote =
     isRemoteRecordingRequest(params) || envelope.metadata?.remoteCaptureOutput === true;
+  // An authorized stop that finished the record publishes its verified outputs, live or recovered:
+  // nothing published them before. A replay of a record something else committed only serves IDs
+  // this daemon still holds (ADR 0024).
   const artifacts = remote
     ? (await import('../recording-outputs.ts')).commitRecordingOutputs(
         envelope,
-        kind === 'stop-live',
+        kind === 'stop-live' || stopped.recordsSessionAction,
       )
     : undefined;
   const response = buildRecordingStopResponse(completion, artifacts, remote);

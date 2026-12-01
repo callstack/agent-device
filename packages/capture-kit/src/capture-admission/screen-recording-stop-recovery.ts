@@ -83,9 +83,13 @@ export function resolveScreenRecordingStopRecovery(
     return { kind: 'open', resourcePath, envelope: record.envelope };
   const { metadata } = record.envelope;
   const stored = readStoredCompletion(metadata);
-  if (stored !== undefined && !settledNativePath(stored)) throw unsettledNativePathError(stored);
+  if (stored !== undefined && owesRunnerDeviceFile(record.envelope, stored)) {
+    throw unsettledNativePathError(stored);
+  }
   const completion =
-    metadata?.remoteCaptureOutput === true ? stored : readReplayableStoredCompletion(metadata);
+    metadata?.remoteCaptureOutput === true
+      ? stored
+      : readReplayableStoredCompletion(metadata, record.envelope);
   const cause =
     completion === undefined ? readDurableCaptureEndedCause(record.envelope) : undefined;
   if (cause !== undefined) return { kind: 'ended', cause, envelope: record.envelope };
@@ -101,13 +105,22 @@ export function resolveScreenRecordingStopRecovery(
 }
 
 /**
- * Whether a stored completion's recorder left nothing owed. A record committed before a removal had
- * to be confirmed can name a recorder path still owed one; it is never replayed as a settled stop,
- * because nothing confirmed that path is gone, and only a fenced reconciliation can settle it.
+ * Whether a stored completion still owes the removal of a recording file a runner wrote on the
+ * device. A record committed before that removal had to be confirmed can name one; it is never
+ * replayed as a settled stop, because nothing confirmed the file is gone, and only a fenced
+ * reconciliation can settle it. Other backends' completions replay as they were committed.
  */
-function settledNativePath(completion: ScreenRecordingCompletion): boolean {
+function owesRunnerDeviceFile(
+  envelope: DurableResourceEnvelope<'screen-recording'>,
+  completion: ScreenRecordingCompletion,
+): boolean {
+  const body = envelope.descriptor.body;
   return (
-    completion.nativePathDisposition === undefined || completion.nativePathDisposition === 'retired'
+    isRecord(body) &&
+    body.backend === 'runner' &&
+    typeof body.remotePath === 'string' &&
+    completion.nativePathDisposition !== undefined &&
+    completion.nativePathDisposition !== 'retired'
   );
 }
 
@@ -176,9 +189,12 @@ function assertManifestBelongsToRequest(
  */
 export function readReplayableStoredCompletion(
   metadata: JsonObject | undefined,
+  envelope: DurableResourceEnvelope<'screen-recording'>,
 ): ScreenRecordingCompletion | undefined {
   const completion = readStoredCompletion(metadata);
-  return completion && settledNativePath(completion) && fs.existsSync(completion.outPath)
+  return completion &&
+    !owesRunnerDeviceFile(envelope, completion) &&
+    fs.existsSync(completion.outPath)
     ? completion
     : undefined;
 }

@@ -320,11 +320,12 @@ Session teardown, failed-start rollback, and recovery of a dead owner dispose th
 They do this only after the manifest records that no recoverable export is lost.
 
 A remote recording reserves a daemon path and records its producing lifetime, tenant, and lease.
-A live producer records the file identities in the same manifest write as the completed recording.
+A live producer records the file identities in the same manifest write as the export checkpoint.
 Startup recovery can settle a completed native recording without granting download access.
 If teardown cannot record file identities, it completes the recording and leaves the files on the host.
 
 The daemon registers verified outputs when an authorized stop or teardown finishes.
+A recovered stop that finishes an open record registers them as a live stop does.
 Only a request with the producing lease ID can list or download leased output (ADR 0007).
 The artifact registry owns expiry and download consumption.
 A stop retry can return the IDs that the current daemon still holds.

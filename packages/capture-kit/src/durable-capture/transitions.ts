@@ -121,7 +121,7 @@ export async function finishDurableCaptureHandle<
         });
         if (params.intent === 'disposal') throw cleanupPendingError(definition, cleanup);
       }
-      const replayed = await definition.completionFromMetadata?.(envelope.metadata);
+      const replayed = await definition.completionFromMetadata?.(envelope.metadata, envelope);
       if (replayed !== undefined) return replayed;
       if (!isConfirmedCleanup(cleanup)) throw cleanupPendingError(definition, cleanup);
       throw completedDurableCaptureError(definition.store);

@@ -322,3 +322,59 @@ test.each(['EMFILE', 'EACCES', 'EIO'])(
     });
   },
 );
+
+test('a recovered stop that finishes a journaled export publishes it to the original caller', async () => {
+  const harness = makeRecordRuntimeHarness('recording-proof-recovered-', {
+    runtime: { reattachActive: true },
+  });
+  const start = harness.runtime.start.getMockImplementation()!;
+  harness.runtime.start.mockImplementation(async (input) => {
+    fs.writeFileSync(input.outputPath, 'producer-video');
+    return await start(input);
+  });
+  const finish = harness.runtime.finish.getMockImplementation()!;
+  harness.runtime.finish.mockImplementation(async (progress) => {
+    const { result } = await finish();
+    const outcome = await stopAndExportScreenRecording({
+      snapshot: { ...result, gestureEvents: [] },
+      progress,
+      steps: {
+        stop: async () => ({ observation: { recorder: 'confirmed' } }),
+        collect: async () => {},
+        finalize: async () => ({ nativePathDisposition: 'retirable' as const }),
+        discard: async () => {},
+      },
+    });
+    // The first stop exported and journaled its proof, but the recorder's file was not removed.
+    if (harness.runtime.finish.mock.calls.length === 1)
+      return { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as const;
+    return {
+      ...outcome,
+      result: { ...result, ...outcome.result, scope: 'app', nativePathDisposition: 'retired' },
+    };
+  });
+  await withHttp(
+    (request) => harness.run(request.positionals, request.meta, request.flags, request.internal),
+    async (post, base) => {
+      successfulData(await post(START));
+      expect((await post(STOP)).error?.data?.details).toMatchObject({
+        cleanupStatus: 'cleanup-pending',
+      });
+      // The daemon lost the live handle; the next stop finishes the record through recovery.
+      const ref = harness.sessionStore.lookup(harness.sessionName)!;
+      harness.sessionStore.update(ref, { screenRecording: undefined });
+
+      const { artifacts } = successfulData(await post(STOP));
+      expect(harness.runtime.reattach).toHaveBeenCalledOnce();
+      const id = artifacts?.[0]?.artifactId;
+      expect(id).toBeTypeOf('string');
+      try {
+        const download = await fetch(`${base}/artifacts/${id}`, { headers: HEADERS });
+        expect(download.status).toBe(200);
+        expect(await download.text()).toBe('producer-video');
+      } finally {
+        if (id) cleanupDownloadableArtifact(id);
+      }
+    },
+  );
+});

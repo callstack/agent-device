@@ -80,7 +80,10 @@ export type DurableCaptureRecordDefinition<K extends string, C> = Readonly<{
    * Optional because a kind whose stored metadata cannot carry its whole outcome has nothing honest to
    * replay; its callers then get the terminal refusal.
    */
-  completionFromMetadata?(metadata: JsonObject | undefined): C | undefined | Promise<C | undefined>;
+  completionFromMetadata?(
+    metadata: JsonObject | undefined,
+    envelope: DurableResourceEnvelope<K>,
+  ): C | undefined | Promise<C | undefined>;
   failedFinishPolicy: DurableCaptureFailedFinishPolicy;
   /**
    * Whether a record this kind wrote journals output a dead owner's recovery must finish and commit
