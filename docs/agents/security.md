@@ -13,6 +13,7 @@ ADR 0041 owns credential transport.
 
 ADR 0016 judges caller-named script destinations on POSIX against the writing process's uid.
 Both script publishers commit in the judged directory.
+Remote script delivery caps in-memory bytes and error answers.
 
 ## Proposed in #4669
 
