@@ -85,6 +85,7 @@ function hooksFor(
 ): PostGestureStabilityHooks<Surface, readonly string[]> {
   let calls = 0;
   const same = (a: readonly string[], b: readonly string[]) => a.join() === b.join();
+  const identity = (entry: string) => entry.split('@')[0];
   return {
     capture: async () => {
       const surface = surfaces[calls];
@@ -102,6 +103,10 @@ function hooksFor(
     signaturesStable: same,
     classifyBaselineEvidence: (baseline, quiet) =>
       same(baseline.signature, quiet.signature) ? 'unchanged' : 'changed',
+    hasNewIdentifiedContent: (baseline, current) => {
+      const before = new Set(baseline.map(identity));
+      return current.some((entry) => !before.has(identity(entry)));
+    },
     surfacesIdentical: same,
     summarizeDivergence: () => ({}),
     showsFirstScreen: (value) => value.firstScreen ?? true,
@@ -241,7 +246,7 @@ test('a live change lets a quiet return to the original surface settle', async (
     backend: 'bridge',
     orderedAcquisition: true,
   } as const;
-  const refreshing = { ...before, signature: ['refreshing'] };
+  const refreshing = { ...before, signature: ['before', 'Refreshing…'] };
 
   const outcome = await runPostGestureStabilityLoop({
     pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
@@ -255,24 +260,19 @@ test('a live change lets a quiet return to the original surface settle', async (
   assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 0);
 });
 
-test.each([
-  { reading: 'a narrower supplied initial tree', firstSignature: ['button', 'text'] },
-  { reading: 'a narrower first capture after a supplied initial tree', firstSignature: ['text'] },
-])('$reading cannot establish an observed post-action change', async ({ firstSignature }) => {
+test('an edge bounce that shifts the same identities still reports no-effect', async () => {
   const clock = fakeClock();
   const before = {
-    signature: ['button', 'text'],
+    signature: ['row1@100', 'row2@150'],
     costMs: 0,
     backend: 'bridge',
     orderedAcquisition: true,
   } as const;
-  const initial = { ...before, signature: ['button'] };
-  const first = { ...before, signature: firstSignature };
+  const midBounce = { ...before, signature: ['row1@130', 'row2@180'] };
 
   const outcome = await runPostGestureStabilityLoop({
     pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
-    initial,
-    hooks: hooksFor(clock, [first, ...Array<Surface>(20).fill(before)]),
+    hooks: hooksFor(clock, [midBounce, ...Array<Surface>(20).fill(before)]),
     clock,
   });
 

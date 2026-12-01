@@ -17,8 +17,8 @@ import { observeUntil, type ObservationClock, type ObservationSchedule } from '.
 
 /**
  * Cadence and budget for the quiet-window loop: poll every 200ms, allow 1.5s
- * before an unsettled surface times out, and always complete two observations
- * (an `initial` counts) so a quiet pair can form even under a tight budget.
+ * before an unsettled surface times out, and always complete two captures so a
+ * quiet pair can form even under a tight budget.
  */
 const POST_GESTURE_STABILITY_SCHEDULE: ObservationSchedule = {
   intervalMs: 200,
@@ -122,6 +122,8 @@ export type PostGestureStabilityHooks<T, S extends readonly unknown[]> = {
     baseline: PostGestureSurfaceReading<S>,
     quiet: PostGestureSurfaceReading<S>,
   ) => BaselineSurfaceEvidence;
+  /** A capture contains identified content absent from the comparable baseline. */
+  hasNewIdentifiedContent: (baseline: S, current: S) => boolean;
   /** Full-surface both-direction agreement — the no-effect corroboration bar. */
   surfacesIdentical: (baseline: S, current: S) => boolean;
   /** Why `surfacesIdentical` said no, for the veto diagnostic. */
@@ -205,7 +207,7 @@ function observedPostActionChangeKey<S extends readonly unknown[]>(
   baseline: PostGestureBaseline<S> | undefined,
   current: PostGestureSurfaceReading<S>,
   orderedKey: string | undefined,
-  classifyBaselineEvidence: PostGestureStabilityHooks<unknown, S>['classifyBaselineEvidence'],
+  hasNewIdentifiedContent: PostGestureStabilityHooks<unknown, S>['hasNewIdentifiedContent'],
 ): string | undefined {
   if (
     orderedKey === undefined ||
@@ -215,7 +217,7 @@ function observedPostActionChangeKey<S extends readonly unknown[]>(
   ) {
     return undefined;
   }
-  return classifyBaselineEvidence(baseline, current) === 'changed' ? orderedKey : undefined;
+  return hasNewIdentifiedContent(baseline.signature, current.signature) ? orderedKey : undefined;
 }
 
 function quietPairAgrees<S extends readonly unknown[]>(
@@ -250,30 +252,19 @@ function needsPostActionBaseline<S>(
     : !sameQuietCaptureStream(baseline, current);
 }
 
-function canRecordPostActionChange<S>(
-  polls: number,
-  hasInitial: boolean,
-  previous: PostGestureSurfaceReading<S> | undefined,
-  current: PostGestureSurfaceReading<S>,
-): boolean {
-  if (polls === 1) return !hasInitial;
-  return polls > 1 && previous !== undefined && sameQuietCaptureStream(previous, current);
-}
-
 /**
  * The quiet-window stability verdict over the shared observation engine: keep
  * polling until two consecutive captures agree and the decision accepts the
  * agreement, or the (possibly distrust-extended) budget expires. An observed
- * change to an ordered surface survives a return to the baseline on that same
+ * arrival of identified content survives a return to the baseline on the same ordered
  * surface. The caller owns the pending record's lifecycle and clears it when this returns.
  */
 export async function runPostGestureStabilityLoop<T, S extends readonly unknown[]>(params: {
   pending: PostGestureStabilityPending<S>;
-  initial?: T;
   hooks: PostGestureStabilityHooks<T, S>;
   clock?: ObservationClock;
 }): Promise<PostGestureStabilityOutcome<T>> {
-  const { pending, hooks, clock, initial } = params;
+  const { pending, hooks, clock } = params;
   const now = () => clock?.now() ?? Date.now();
   const startedAt = now();
   let attempts = 0;
@@ -292,11 +283,10 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
   };
 
   const observed = await observeUntil<T, PostGestureStabilityOutcome<T>>({
-    ...(initial !== undefined ? { initial } : {}),
     capture: () => hooks.capture(),
     schedule: firstScreen ? FIRST_SCREEN_SCHEDULE : POST_GESTURE_STABILITY_SCHEDULE,
     ...(clock ? { clock } : {}),
-    verdict: (latest, previousValue, polls) => {
+    verdict: (latest, previousValue) => {
       attempts += 1;
       const current = surfaceOf(latest);
       const previous = previousValue === undefined ? undefined : surfaceOf(previousValue);
@@ -304,12 +294,12 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
       if (observedChangeKey !== orderedKey) observedChangeKey = undefined;
       lastPairAgreed = quietPairAgrees(previous, current, hooks.signaturesStable);
       if (!lastPairAgreed) {
-        if (canRecordPostActionChange(polls, initial !== undefined, previous, current)) {
+        if (previous === undefined || sameQuietCaptureStream(previous, current)) {
           observedChangeKey ??= observedPostActionChangeKey(
             baseline,
             current,
             orderedKey,
-            hooks.classifyBaselineEvidence,
+            hooks.hasNewIdentifiedContent,
           );
         }
         return { kind: 'continue' };

@@ -7,6 +7,8 @@ import type {
   IosSnapshotRequest,
   IosSnapshotRequestInput,
 } from '@agent-device/contracts/ios-snapshot';
+import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
+import { snapshotProducerFacts } from '@agent-device/contracts/snapshot-producers';
 
 export function createIosSnapshotRequest(input: IosSnapshotRequestInput = {}): IosSnapshotRequest {
   return Object.freeze({
@@ -54,6 +56,20 @@ export function iosSnapshotQuietComparisonKey(
 ): string | undefined {
   if (!identity.residue.some((residue) => residue.kind === 'unknown-generation')) return undefined;
   return iosSnapshotIdentityKey(identity, false);
+}
+
+export function iosSnapshotComparisonFacts(
+  identity: IosSnapshotComparisonIdentity | undefined,
+): Pick<SnapshotState, 'comparisonKey' | 'quietComparisonKey' | 'orderedAcquisition'> {
+  if (!identity) return {};
+  const quietComparisonKey = iosSnapshotQuietComparisonKey(identity);
+  return {
+    comparisonKey: iosSnapshotComparisonIdentityKey(identity),
+    ...(quietComparisonKey === undefined ? {} : { quietComparisonKey }),
+    ...(snapshotProducerFacts(identity.producer)?.orderedAcquisition
+      ? { orderedAcquisition: true }
+      : {}),
+  };
 }
 
 function iosSnapshotIdentityKey(
