@@ -361,9 +361,23 @@ test('a recovered stop that finishes a journaled export publishes it to the orig
       expect((await post(STOP)).error?.data?.details).toMatchObject({
         cleanupStatus: 'cleanup-pending',
       });
-      // The daemon lost the live handle; the next stop finishes the record through recovery.
+      // The daemon lost the live handle, and the cleanup kept the record open past the download
+      // window the export proof started: the window starts when the stop first registers it.
       const ref = harness.sessionStore.lookup(harness.sessionName)!;
       harness.sessionStore.update(ref, { screenRecording: undefined });
+      const manifest = screenRecordingResourceStore.resolvePath(
+        harness.sessionStore.resolveSessionDir(harness.sessionName),
+      );
+      const open = screenRecordingResourceStore.read(manifest);
+      if (open.status !== 'decoded') throw new Error('Expected the open recording record');
+      const proof = open.envelope.metadata?.remoteCaptureExport as { completedAt: number };
+      screenRecordingResourceStore.write(manifest, {
+        ...open.envelope,
+        metadata: {
+          ...open.envelope.metadata,
+          remoteCaptureExport: { ...proof, completedAt: Date.now() - 16 * 60 * 1000 },
+        },
+      });
 
       const { artifacts } = successfulData(await post(STOP));
       expect(harness.runtime.reattach).toHaveBeenCalledOnce();
@@ -443,17 +457,8 @@ test('a stop for an export recovery settled before any stop names where it is on
       });
       expect(fs.readFileSync(capturePath, 'utf8')).toBe('producer-video');
 
-      // An export past its download window is expired, not unpublished, whatever settled it.
-      const settled = screenRecordingResourceStore.read(manifest);
-      if (settled.status !== 'decoded') throw new Error('Expected the settled recording record');
-      const proof = settled.envelope.metadata?.remoteCaptureExport as { completedAt: number };
-      screenRecordingResourceStore.write(manifest, {
-        ...settled.envelope,
-        metadata: {
-          ...settled.envelope.metadata,
-          remoteCaptureExport: { ...proof, completedAt: Date.now() - 16 * 60 * 1000 },
-        },
-      });
+      // An export that is no longer the proven file was delivered or replaced, not left unpublished.
+      fs.rmSync(capturePath);
       expect((await post(STOP)).error?.data?.details).toMatchObject({ reason: 'RESOURCE_EXPIRED' });
     },
   );

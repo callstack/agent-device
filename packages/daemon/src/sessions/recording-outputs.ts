@@ -103,7 +103,7 @@ export function commitRecordingOutputs(envelope: RecordingEnvelope, publish: boo
   // A record settled while the daemon restarted was never published, and this daemon does not
   // publish it from the record alone (ADR 0024). Its export is still the verified file on the host,
   // so the caller is told where it is. An expired or delivered output keeps its expiry answer.
-  if (!publish && recordingFilesNeverPublished(recording.files, recording.completedAt)) {
+  if (!publish && recordingFilesNeverPublished(recording.files)) {
     throw unpublishedRecordingRefusal(recording.completion.outPath);
   }
   return publishVerifiedRecording(envelope, recording, publish);

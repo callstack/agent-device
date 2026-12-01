@@ -327,7 +327,11 @@ export function reserveFileOutput(
 
 type RecordingFile = DaemonArtifact & { path: string; artifactId: string; sourceIdentity: string };
 
-/** Registers the producer's identities. A replay can only reference entries this daemon retains. */
+/**
+ * Registers the producer's identities. A replay can only reference entries this daemon retains. The
+ * download window starts when an authorized stop first registers the files, which can be long after
+ * the producer proved them when a cleanup kept the record open; `completedAt` stays the proof's.
+ */
 export function commitRecordingFileOutputs(
   files: readonly RecordingFile[],
   producer: FileOutputProducer,
@@ -340,7 +344,7 @@ export function commitRecordingFileOutputs(
   for (const { artifactId, path: artifactPath, sourceIdentity } of files) {
     const entry = artifacts.get(artifactId);
     if (
-      expired ||
+      (expired && !(publish && !entry)) ||
       entry?.cleanupRequested ||
       (!publish && !entry) ||
       (entry && (entry.artifactPath !== artifactPath || entry.output !== sourceIdentity)) ||
@@ -365,7 +369,6 @@ export function commitRecordingFileOutputs(
         sourceIdentity,
         { remainingEntries: 1, deleteAfterDownload: true },
         { lifetimeId: producer.lifetimeId },
-        completedAt,
       );
     }
     return { ...delivery, artifactId };
@@ -374,20 +377,15 @@ export function commitRecordingFileOutputs(
 
 /**
  * Whether verified recording files were never published by this daemon: no entry is held for any of
- * them, the outputs are within their download window, and each file is still the one the producer
- * proved. An expired, delivered, or replaced output is not this case.
+ * them, and each file is still the one the producer proved. A published output's window starts at
+ * its registration and ends by deleting the file, so an expired, delivered, or replaced output is not
+ * this case.
  */
-export function recordingFilesNeverPublished(
-  files: readonly RecordingFile[],
-  completedAt: number,
-): boolean {
+export function recordingFilesNeverPublished(files: readonly RecordingFile[]): boolean {
   const artifacts = pendingArtifacts();
-  return (
-    completedAt + ARTIFACT_CLEANUP_TIMEOUT_MS > Date.now() &&
-    files.every(
-      ({ artifactId, path: artifactPath, sourceIdentity }) =>
-        !artifacts.has(artifactId) && readOutputIdentity(artifactPath, true) === sourceIdentity,
-    )
+  return files.every(
+    ({ artifactId, path: artifactPath, sourceIdentity }) =>
+      !artifacts.has(artifactId) && readOutputIdentity(artifactPath, true) === sourceIdentity,
   );
 }
 
