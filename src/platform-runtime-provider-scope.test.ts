@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
+import { webSessionDevice } from '@agent-device/kernel/device';
+import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import type {
   PlatformProviderRequestContext,
   RequestPlatformProviderScope,
@@ -9,6 +12,8 @@ import {
   IOS_SIMULATOR,
   MACOS_DEVICE,
   WEB_DESKTOP_DEVICE,
+  bindTestCommandHost,
+  createTestHostEnvironment,
 } from '@agent-device/test-kit';
 import { createLocalAppleToolProvider, runXcrun } from '@agent-device/platform-apple/tool-provider';
 import { buildSimctlArgsForDevice } from '@agent-device/platform-apple/simctl';
@@ -22,6 +27,8 @@ import {
   createRequestPlatformProviders,
   type PlatformProviderResolvers,
 } from './platform-runtime.ts';
+
+bindTestCommandHost();
 
 const OTHER_IOS_SIMULATOR = {
   platform: 'apple',
@@ -174,6 +181,40 @@ test('web provider scope uses the context device', async () => {
   );
 
   assert.deepEqual(calls, ['web-session:agent-browser-chrome', 'open:https://example.test']);
+});
+
+test('default web provider carries remote confinement through composition before browser work', async () => {
+  const browserCalls: string[] = [];
+  const providers = createRequestPlatformProviders({
+    defaultWebProvider: {
+      host: createTestHostEnvironment(),
+      openWebSessionNames: () => [],
+    },
+  });
+  const device = webSessionDevice(WEB_DESKTOP_DEVICE, { name: 'remote-web' });
+  await withCommandExecutorOverride(
+    async (cmd) => {
+      browserCalls.push(cmd);
+      throw new Error('confined browser must refuse before command execution');
+    },
+    async () => {
+      await assert.rejects(
+        providers.run(
+          {
+            ...context(device, 'remote-web'),
+            useDefaultWebProvider: true,
+            publicNetworkOnly: true,
+          },
+          async () => await (await scopedWebProvider()).open('https://example.test'),
+        ),
+        (error: unknown) =>
+          error instanceof AppError &&
+          error.code === 'UNSUPPORTED_OPERATION' &&
+          error.details?.reason === 'remote_web_browser_unconfined',
+      );
+    },
+  );
+  assert.deepEqual(browserCalls, []);
 });
 
 test('generic Apple runner provider cannot borrow local recording authority', async () => {

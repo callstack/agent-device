@@ -24,6 +24,8 @@ export type PlatformProviderRequestContext = Readonly<{
   requestId?: string;
   /** Daemon policy says that the root may construct its managed Web provider for this request. */
   useDefaultWebProvider?: boolean;
+  /** The daemon's trusted remote-tenant policy for this request. */
+  publicNetworkOnly?: true;
 }>;
 
 /** The only request-scoped platform value currently consumed by daemon handlers.

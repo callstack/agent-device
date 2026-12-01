@@ -46,6 +46,7 @@ export async function resolvePlatformProviderRequestContext(params: {
         }
       : {}),
     ...(params.useDefaultWebProvider ? { useDefaultWebProvider: true } : {}),
+    ...(params.req.internal?.publicNetworkOnly === true ? { publicNetworkOnly: true } : {}),
   };
 }
 
