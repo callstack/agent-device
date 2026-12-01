@@ -1,14 +1,22 @@
 import { expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES } from '../../script-source-bundle.ts';
+import {
+  REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES,
+  REPLAY_SCRIPT_SOURCE_MAX_BUNDLES as CLIENT_SOURCE_MAX_BUNDLES,
+  REPLAY_SCRIPT_SOURCE_MAX_FILES as CLIENT_SOURCE_MAX_FILES,
+} from '../../script-source-bundle.ts';
 import {
   assertReplayScriptSourcesWithinLimit,
   readReplayScriptSourceFile,
   REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+  REPLAY_SCRIPT_SOURCE_MAX_BUNDLES,
+  REPLAY_SCRIPT_SOURCE_MAX_FILES,
 } from '../script-source.ts';
 
-test('client and daemon enforce the same replay source byte ceiling', () => {
+test('client and daemon enforce the same replay source ceilings', () => {
   expect(REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES).toBe(CLIENT_SOURCE_MAX_BYTES);
+  expect(REPLAY_SCRIPT_SOURCE_MAX_BUNDLES).toBe(CLIENT_SOURCE_MAX_BUNDLES);
+  expect(REPLAY_SCRIPT_SOURCE_MAX_FILES).toBe(CLIENT_SOURCE_MAX_FILES);
 });
 
 test('reading a file the bundle does not carry names the file and the entry', () => {
@@ -59,6 +67,55 @@ test('an oversized replay source path reports the path byte limit', () => {
       details: expect.objectContaining({
         limitBytes: 64 * 1024,
         totalBytes: 64 * 1024 + 2 * entry.length,
+      }),
+    }),
+  );
+});
+
+test('empty replay source names are refused before suite discovery', () => {
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSource: { entry: '', files: { '': '' } } }),
+  ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({
+      replayScriptSource: { entry: 'flow.ad', files: { '': '', 'flow.ad': '' } },
+    }),
+  ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+});
+
+test('an empty source list passes source admission', () => {
+  expect(() => assertReplayScriptSourcesWithinLimit({ replayScriptSources: [] })).not.toThrow();
+});
+
+test('empty replay source text cannot evade bundle or file counts', () => {
+  const source = { entry: 'flow.ad', files: { 'flow.ad': '' } };
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSources: Array(256).fill(source) }),
+  ).not.toThrow();
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSources: Array(257).fill(source) }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({
+        limitCount: 256,
+        totalCount: 257,
+        hint: expect.stringContaining('Split the suite'),
+      }),
+    }),
+  );
+  const files = Object.fromEntries(
+    Array.from({ length: 2_049 }, (_, index) => [`file-${index}`, '']),
+  );
+  expect(() =>
+    assertReplayScriptSourcesWithinLimit({ replayScriptSource: { entry: 'file-0', files } }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({
+        limitCount: 2_048,
+        totalCount: 2_049,
+        hint: expect.stringContaining('Split the suite'),
       }),
     }),
   );
