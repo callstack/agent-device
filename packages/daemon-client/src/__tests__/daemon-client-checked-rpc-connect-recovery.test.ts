@@ -7,6 +7,7 @@ import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { afterEach, test, vi } from 'vitest';
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
+import { DAEMON_RPC_PROTOCOL_VERSION } from '@agent-device/contracts/daemon-http';
 import { sendToDaemon } from '../index.ts';
 
 type Call = { method: string; path: string; at: number };
@@ -24,7 +25,10 @@ function fakeResponse(): EventEmitter {
  * The first checked POST hangs before its socket connects. `/health` answers with `healthStatus`
  * (and an instance ID, so a usable answer is cached); every other request answers.
  */
-function firstCheckedConnectHangs(healthStatus = 200, healthProtocol = 3): Call[] {
+function firstCheckedConnectHangs(
+  healthStatus = 200,
+  healthProtocol = DAEMON_RPC_PROTOCOL_VERSION,
+): Call[] {
   const calls: Call[] = [];
   vi.spyOn(http, 'request').mockImplementation(((
     options: { method?: string; path?: string },
