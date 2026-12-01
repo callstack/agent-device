@@ -40,7 +40,7 @@ import type { SessionRef, SessionState } from '../core/session-state.ts';
 type SnapshotCaptureOptions = Pick<NonNullable<CaptureSnapshotInput['options']>, 'includeRects'>;
 
 export type SnapshotRuntimeRecord =
-  | { kind: 'snapshot'; nodes: number; truncated: boolean | undefined }
+  | { kind: 'snapshot'; nodeCount: number; truncated: boolean | undefined }
   | {
       kind: 'diff';
       mode: 'snapshot';
@@ -342,7 +342,7 @@ function assertSnapshotSessionRecord(
 
 function toRecordedSnapshotRuntimeResult(record: SnapshotRuntimeRecord): Record<string, unknown> {
   if (record.kind === 'snapshot') {
-    return { nodes: record.nodes, truncated: record.truncated };
+    return { nodeCount: record.nodeCount, truncated: record.truncated };
   }
   return {
     mode: record.mode,
