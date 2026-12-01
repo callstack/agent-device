@@ -37,7 +37,9 @@ test('rejects an oversized provider answer before accepting its body', async () 
   await assert.rejects(
     client.verifyCredentials(),
     (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'provider-response-invalid',
+      error instanceof AppError &&
+      error.details?.reason === 'provider_response_too_large' &&
+      error.details?.limitBytes === 32 * 1024 * 1024,
   );
 });
 

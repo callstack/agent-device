@@ -6,6 +6,7 @@ import {
 } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
+import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/remote';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -408,7 +409,7 @@ async function readRevylResponseBody(response: Response): Promise<Uint8Array> {
       bytes += value.byteLength;
       if (bytes > MAX_REVYL_RESPONSE_BYTES) {
         throw new AppError('COMMAND_FAILED', 'Revyl response exceeds the size limit.', {
-          reason: REVYL_OUTCOME_REASONS.responseInvalid.reason,
+          reason: PROVIDER_RESPONSE_REASONS.tooLarge.reason,
           limitBytes: MAX_REVYL_RESPONSE_BYTES,
         });
       }
