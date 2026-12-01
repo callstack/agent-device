@@ -11,6 +11,7 @@ public final class AccessibilityTreeXmlTest {
     assertLongClickable(true, " long-clickable=\"true\"");
     assertLongClickable(false, " long-clickable=\"false\"");
     assertAppAttributeBoundsEscapedOutput();
+    assertClippedDescriptionIsOmitted();
     assertTextAttributeAdmitsMaximumFill();
     assertDocumentLimitedTextMarksClip();
     assertUnmarkedPartialTextIsOmitted();
@@ -28,6 +29,15 @@ public final class AccessibilityTreeXmlTest {
     }
     if (stats.truncated || !xml.toString().endsWith(" text-clipped=\"true\"")) {
       throw new AssertionError("Clipped value must stay distinct from missing nodes and stay well formed");
+    }
+  }
+
+  private static void assertClippedDescriptionIsOmitted() {
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.Stats stats = new AccessibilityTreeXml.Stats();
+    AccessibilityTreeXml.appendAppAttribute(xml, "content-desc", "x".repeat(70 * 1024), stats);
+    if (!stats.truncated || xml.length() != 0) {
+      throw new AssertionError("Clipped descriptions must not look complete to the host");
     }
   }
 

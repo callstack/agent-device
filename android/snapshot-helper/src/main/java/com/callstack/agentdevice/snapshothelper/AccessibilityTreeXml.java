@@ -232,6 +232,11 @@ final class AccessibilityTreeXml {
     }
     xml.append('"');
     if (consumed < value.length()) {
+      if (!name.equals("text")) {
+        xml.setLength(attributeStart);
+        stats.truncated = true;
+        return;
+      }
       boolean markerFits = xml.length() + clippedMarker.length() <= maxXmlChars;
       if (markerFits) {
         xml.append(clippedMarker);
