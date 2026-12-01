@@ -80,6 +80,9 @@ importers:
       '@agent-device/host-kit':
         specifier: workspace:*
         version: link:packages/host-kit
+      '@agent-device/host-swift':
+        specifier: workspace:*
+        version: link:packages/host-swift
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:packages/kernel
