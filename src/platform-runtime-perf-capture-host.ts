@@ -211,9 +211,14 @@ function createAndroidCaptureHandle(
           : await android.stopAndroidPerfettoTrace(device, capture, outPath);
       return compactAndroidCapture(result);
     },
-    cleanup: async () => {
+    // After a collected stop the profiler's exit is already proven, so the teardown only removes
+    // the device artifact and never signals a pid the device may have handed to another process.
+    cleanup: async (stopped) => {
       const android = await loadAndroidPerf();
-      await android.cleanupAndroidNativePerfSession(device, capture);
+      await android.cleanupAndroidNativePerfSession(
+        device,
+        stopped ? { ...capture, state: 'stopped' } : capture,
+      );
     },
   });
 }
@@ -223,14 +228,16 @@ function createCaptureHandle(
     initialOutPath: string;
     inspect(): PerfNativeCaptureSnapshot;
     finish(outPath: string): Promise<PerfNativeCaptureSnapshot>;
-    cleanup(): Promise<void>;
+    /** `stopped` is set once a stop collected the capture, which proved the profiler gone. */
+    cleanup(stopped: boolean): Promise<void>;
   }>,
 ): PerfNativeCaptureLiveHandle {
   let outPath = steps.initialOutPath;
   let collected: Promise<PerfNativeCaptureSnapshot> | undefined;
+  let stopped = false;
   const cleanup = createRetryableCleanup(
     async (): Promise<CleanupOutcome> =>
-      await steps.cleanup().then(() => ({ status: 'cleaned' }) as const, cleanupPending),
+      await steps.cleanup(stopped).then(() => ({ status: 'cleaned' }) as const, cleanupPending),
     assertCleanup,
   );
   return Object.freeze({
@@ -246,6 +253,7 @@ function createCaptureHandle(
         throw error;
       });
       const result = await collected;
+      stopped = true;
       // The checked teardown confirms the profiler and its device artifact are gone; until it does,
       // the pulled capture is kept and the next stop repeats only the teardown.
       const teardown = await cleanup.forceCleanup();

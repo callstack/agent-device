@@ -220,6 +220,7 @@ async function startAppleHostRecording(
   // The exit stays in scope because it is the one thing that explains an unreadable file: naming it
   // turns a permanent condition into a way out instead of a retry loop on the same bytes.
   let recorderExit: string | undefined;
+  let exported = false;
   let recorderResult: HostCommandResult | undefined;
   const stopHostRecorder = async (): Promise<RecorderStop> => {
     // An exited recorder is an observation about the recorder, not about the export: it wrote
@@ -283,18 +284,15 @@ async function startAppleHostRecording(
             await host.screenRecording.outputs.remove(collectedPath);
           },
         },
-      }).then(async (result) =>
-        completeOnceRetired(result, await removeHostRecorderFile(host, nativePath)),
-      ),
+      }).then(async (result) => {
+        exported = true;
+        return completeOnceRetired(result, await removeHostRecorderFile(host, nativePath));
+      }),
     cleanup: async () => {
       const result = await cleanupHostRecorderProcess(nativeProcess);
-      if (result.status === 'cleaned' || result.status === 'already-missing') {
-        host.screenRecording.ownedProcesses.clear({
-          kind: 'session',
-          sessionId: input.sessionId,
-        });
-      }
-      return result;
+      if (!isConfirmedCleanup(result)) return result;
+      host.screenRecording.ownedProcesses.clear({ kind: 'session', sessionId: input.sessionId });
+      return await retireExportedRecorderFile(host, nativePath, exported, result);
     },
   });
 }
@@ -318,6 +316,7 @@ function hostRecorderExportHandle(
     restored: { backend, recording, nativePath, cleanup },
   } = params;
   const { label } = HOST_RECORDERS[backend];
+  let exported = false;
   const snapshot: ScreenRecordingLiveSnapshot = Object.freeze({
     ...recording,
     backend: label,
@@ -356,10 +355,16 @@ function hostRecorderExportHandle(
             await host.screenRecording.outputs.remove(collectedPath);
           },
         },
-      }).then(async (result) =>
-        completeOnceRetired(result, await removeHostRecorderFile(host, nativePath)),
-      ),
-    forceCleanup: async () => await cleanup(),
+      }).then(async (result) => {
+        exported = true;
+        return completeOnceRetired(result, await removeHostRecorderFile(host, nativePath));
+      }),
+    forceCleanup: async () => {
+      const result = await cleanup();
+      return isConfirmedCleanup(result)
+        ? await retireExportedRecorderFile(host, nativePath, exported, result)
+        : result;
+    },
   });
 }
 
@@ -479,6 +484,19 @@ function completeOnceRetired(
   return isConfirmedCleanup(cleanup)
     ? { status: 'completed', result: { ...result, nativePathDisposition: 'retired' }, cleanup }
     : cleanup;
+}
+
+/**
+ * Once the export is journaled the recorder's own file is owed a removal before the record may settle.
+ * Before that it is the only copy of the video, so a process-only cleanup leaves it in place.
+ */
+async function retireExportedRecorderFile(
+  host: AppleScreenRecordingOperationHost,
+  nativePath: string,
+  exported: boolean,
+  processCleanup: CleanupOutcome,
+): Promise<CleanupOutcome> {
+  return exported ? await removeHostRecorderFile(host, nativePath) : processCleanup;
 }
 
 async function removeHostRecorderFile(

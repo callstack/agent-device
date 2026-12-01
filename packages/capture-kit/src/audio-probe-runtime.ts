@@ -128,6 +128,14 @@ function createHostAudioProbeLiveHandle(
     },
   );
   let result: AudioProbeCompletion | undefined;
+  // A confirmed termination stays confirmed for finish and cleanup alike; an unconfirmed one is asked
+  // again by whichever comes next.
+  let released: Promise<CleanupOutcome> | undefined;
+  const release = () =>
+    (released ??= terminateForCleanup(process).then((outcome) => {
+      if (!isConfirmedCleanup(outcome)) released = undefined;
+      return outcome;
+    }));
   const finishProbe = () =>
     (finish ??= (async (): Promise<FinishOutcome<AudioProbeCompletion>> => {
       if (result === undefined) {
@@ -136,7 +144,7 @@ function createHostAudioProbeLiveHandle(
         result = finalizeStatus(snapshot, beforeStop, 'stopped');
       }
       // The capture is read before the helper is stopped, so a retry only stops it again.
-      const cleanup = await terminateForCleanup(process);
+      const cleanup = await release();
       if (!isConfirmedCleanup(cleanup)) {
         finish = undefined;
         return cleanup;
@@ -146,11 +154,10 @@ function createHostAudioProbeLiveHandle(
   const clean = () =>
     finish
       ? finish.then(
-          async (outcome) =>
-            outcome.status === 'completed' ? outcome.cleanup : await terminateForCleanup(process),
-          async () => await terminateForCleanup(process),
+          async (outcome) => (outcome.status === 'completed' ? outcome.cleanup : await release()),
+          async () => await release(),
         )
-      : terminateForCleanup(process);
+      : release();
   return Object.freeze({
     inspect: () => snapshot,
     status: async () => {

@@ -1,7 +1,7 @@
 import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import { cleanupChunks, nativeChunksDisposition, stopOwnedChunks } from './chunks.ts';
+import { cleanupChunks, stopOwnedChunks } from './chunks.ts';
 import type { NativeChunk, NativeManifest } from './manifest.ts';
 import { removeNativeManifest } from './manifest-store.ts';
 import { observeRecordedRecorders } from './recorder-status.ts';
@@ -32,11 +32,21 @@ export async function cleanupVerifiedAndroidEvidence(
     ]);
     await requireReleasedArtifacts(transport, groups.retired);
     await cleanupChunks(transport, evidence.chunks);
-    // A removal the device acknowledged is confirmed only once the device stops showing the chunk.
-    if ((await nativeChunksDisposition(transport, evidence.chunks)) !== 'retired')
-      throw new Error('Android recording chunks are still on the device after removal');
     if (pendingPath !== undefined && !(await transport.remove(pendingPath)))
       throw new Error(`failed to remove Android recording artifact: ${pendingPath}`);
+    // A removal the device acknowledged is confirmed only once the device stops showing the file.
+    const removed = [
+      ...evidence.chunks.map(({ remotePath }) => remotePath),
+      ...(pendingPath === undefined ? [] : [pendingPath]),
+    ];
+    for (const remotePath of removed) {
+      if ((await transport.exists(remotePath)) !== false)
+        return {
+          status: 'cleanup-pending',
+          reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+          message: `Android recording artifact is still on the device after removal: ${remotePath}`,
+        };
+    }
     await removeNativeManifest(transport, manifestPath);
     return { status: 'cleaned' };
   } catch (error) {

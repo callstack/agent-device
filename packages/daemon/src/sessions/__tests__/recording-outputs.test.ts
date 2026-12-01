@@ -104,17 +104,16 @@ function publishRecordingSession(
     recordOnlySession: false,
   };
   const finish = vi.fn(async () => {
-    if (options.finishFails) {
-      return {
-        status: 'cleanup-pending',
-        reason: 'transport-failed',
-        message: 'failed to stop recording',
-      } as const;
-    }
+    // A failed capture throws; a returned pending answer is an export still owed a removal.
+    if (options.finishFails) throw new Error('failed to stop recording');
     createdPaths.push(recordingExport.outPath, recordingExport.telemetryPath);
     fs.writeFileSync(recordingExport.outPath, 'video');
     if (!options.omitTelemetry) fs.writeFileSync(recordingExport.telemetryPath, '{"events":[]}');
-    return { status: 'completed', result: completion } as const;
+    return {
+      status: 'completed',
+      result: completion,
+      cleanup: { status: 'cleaned' as const },
+    } as const;
   });
   const forceCleanup = vi.fn(async () => ({ status: 'cleaned' }) as const);
   const handle: ScreenRecordingLiveHandle = {

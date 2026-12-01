@@ -356,6 +356,7 @@ test('a failed export under a preserving kind stays retryable through the same f
   start.finish.mockImplementationOnce(async () => ({
     status: 'completed',
     result: { outputPath: '/tmp/capture', completedAt: 3 },
+    cleanup: { status: 'cleaned' as const },
   }));
   await expect(
     finishLiveDurableCapture(

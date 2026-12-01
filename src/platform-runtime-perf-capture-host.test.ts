@@ -245,6 +245,12 @@ test('a teardown that fails after the pull keeps the capture and retries only th
   });
   expect(androidNative.stopAndroidPerfettoTrace).toHaveBeenCalledOnce();
   expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(2);
+  // The stop proved the profiler gone, so the teardown only removes the artifact and never signals
+  // a pid the device may have reused.
+  expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenLastCalledWith(
+    device,
+    expect.objectContaining({ state: 'stopped' }),
+  );
 });
 
 test('retries a failed Perfetto pull without cleaning the device trace', async () => {

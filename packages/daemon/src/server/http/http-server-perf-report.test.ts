@@ -136,7 +136,7 @@ function fixtureCapture(device: DeviceInfo): PerfRuntimeOperations['perfNativeCa
           fs.mkdirSync(outPath, { recursive: true });
           fs.writeFileSync(path.join(outPath, 'sample'), 'fixture');
         }
-        return { status: 'completed', result: snapshot() };
+        return { status: 'completed', result: snapshot(), cleanup: { status: 'cleaned' as const } };
       },
       forceCleanup: async () => ({ status: 'cleaned' }),
       [Symbol.asyncDispose]: async () => {},

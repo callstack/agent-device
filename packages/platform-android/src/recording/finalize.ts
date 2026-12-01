@@ -186,6 +186,8 @@ export async function finishFromJournal(
     startedAtMs: number;
     chunkCount: number;
     progress?: DurableCaptureProgress;
+    /** Cancels only the read-only device probes, never the export. */
+    signal?: AbortSignal;
   }>,
 ): Promise<FinishOutcome<ScreenRecordingCompletion>> {
   const { host, recording, chunkCount } = params;
@@ -212,7 +214,11 @@ export async function finishFromJournal(
       discard: (collectedPath) => discardCollectedChunks(host, collectedPath, chunkCount),
     },
   });
-  if (!Array.isArray(remotePaths) || !remotePaths.every((path) => typeof path === 'string')) {
+  if (
+    !Array.isArray(remotePaths) ||
+    remotePaths.length !== chunkCount ||
+    !remotePaths.every((path) => typeof path === 'string')
+  ) {
     return {
       status: 'cleanup-pending',
       reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
@@ -221,7 +227,9 @@ export async function finishFromJournal(
     };
   }
   for (const remotePath of remotePaths) {
-    const exists = await params.transport.exists(remotePath).catch(() => 'uncertain' as const);
+    const exists = await params.transport
+      .exists(remotePath, params.signal)
+      .catch(() => 'uncertain' as const);
     if (exists === false) continue;
     return {
       status: 'cleanup-pending',
@@ -370,11 +378,14 @@ async function recordCompletionAndDisposeChunks(
     manifestPath,
     createCompletedNativeManifest(evidence, result),
   );
-  await cleanupChunks(transport, evidence.chunks);
-  // Disposal is over once the device stops showing the chunks. A removal the device reported but did
-  // not perform stays owed instead of being declared done by the call's return value, and the next
-  // stop replays the journaled export and removes them again.
-  if ((await nativeChunksDisposition(transport, evidence.chunks)) !== 'retired') {
+  // Disposal is over once the device stops showing the chunks. A removal the device refused, or one it
+  // reported but did not perform, stays owed instead of failing the export, and the next stop replays
+  // the journaled export and removes them again.
+  const disposition = await cleanupChunks(transport, evidence.chunks).then(
+    async () => await nativeChunksDisposition(transport, evidence.chunks),
+    () => 'retirable' as const,
+  );
+  if (disposition !== 'retired') {
     return {
       status: 'cleanup-pending',
       reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,

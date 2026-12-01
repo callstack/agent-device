@@ -10,13 +10,15 @@ const completion: AppLogCompletion = {
 };
 
 test('a finish whose cleanup is pending is asked again, and a settled one answers its receipt', async () => {
+  const pending = {
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+    message: 'log stream still open',
+  } as const;
   const finish = vi
     .fn<() => Promise<FinishOutcome<AppLogCompletion>>>()
-    .mockResolvedValueOnce({
-      status: 'cleanup-pending',
-      reason: 'transport-failed',
-      message: 'log stream still open',
-    })
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(pending)
     .mockResolvedValue({
       status: 'completed',
       result: completion,
@@ -28,8 +30,13 @@ test('a finish whose cleanup is pending is asked again, and a settled one answer
   });
 
   await expect(handle.finish()).resolves.toMatchObject({ status: 'cleanup-pending' });
+  // Forced cleanup asks the finish transaction too, and answers its pending result as pending.
+  await expect(handle.forceCleanup()).resolves.toEqual({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+    message: 'log stream still open',
+  });
   await expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
   await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
-  // Forced cleanup asks the finish transaction again, and confirms what its settled answer carries.
-  expect(finish).toHaveBeenCalledTimes(3);
+  expect(finish).toHaveBeenCalledTimes(4);
 });

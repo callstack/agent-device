@@ -385,6 +385,7 @@ function createRecordingGateway(): {
       showTouches: false,
       recordOnlySession: true,
     },
+    cleanup: { status: 'cleaned' as const },
   }));
   const appLogFinish = vi.fn(async () => ({
     status: 'completed' as const,
@@ -393,6 +394,7 @@ function createRecordingGateway(): {
       outputPath: '/tmp/app.log',
       completedAt: 2,
     },
+    cleanup: { status: 'cleaned' as const },
   }));
   const captureOperations = {
     screenRecordingStart: async (
@@ -514,7 +516,11 @@ function createAudioProbeHandle(): AudioProbeLiveHandle {
     status: async () => status(stopped ? 'stopped' : 'running'),
     finish: async () => {
       stopped = true;
-      return { status: 'completed' as const, result: status('stopped') };
+      return {
+        status: 'completed' as const,
+        result: status('stopped'),
+        cleanup: { status: 'cleaned' as const },
+      };
     },
     forceCleanup: async () => ({ status: 'cleaned' }) as const,
     [Symbol.asyncDispose]: async () => {},

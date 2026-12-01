@@ -180,6 +180,24 @@ test('keeps the export and stays pending while the device still shows its chunks
   expect(files.exists('/tmp/capture.mp4')).toBe(true);
 });
 
+test('keeps the export and stays pending when the device refuses to remove its chunks', async () => {
+  const files = recordingFileStore();
+  const host = recordingHost({ files, remove: async () => false });
+  const transport = await host.screenRecording.android.resolve(androidRecordingDevice);
+
+  const outcome = await finalizeAndroidRecording({
+    host,
+    transport,
+    evidence: evidenceFor([REMOTE_CHUNK]),
+    manifestPath: '/sdcard/agent-device-recording-active.json',
+    recording: snapshot(recordingInput(), 1),
+    startedAtMs: 1,
+  });
+
+  expect(outcome).toMatchObject({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' });
+  expect(files.exists('/tmp/capture.mp4')).toBe(true);
+});
+
 test('discloses the finalizer, the platform limit, and the split in one answer', async () => {
   const host = recordingHost({
     finalize: {

@@ -388,6 +388,7 @@ function createRuntimeHarness(
       outputPath: '/tmp/app.log',
       completedAt: Date.now(),
     },
+    cleanup: { status: 'cleaned' as const },
   }));
   const forceCleanup = vi.fn<() => Promise<CleanupOutcome>>(async () => ({
     status: 'cleaned',
@@ -541,6 +542,7 @@ test('logs clear --restart leaves successor files intact after finish outlives i
     return {
       status: 'completed',
       result: { backend: 'ios-simulator', outputPath: logPath, completedAt: Date.now() },
+      cleanup: { status: 'cleaned' as const },
     };
   });
   const response = await runLogs(

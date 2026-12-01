@@ -150,27 +150,24 @@ function makeIosSimulatorRecordingSession(
   );
   session.appBundleId = 'com.example.app';
   const outPath = path.join(mkdtempForTestSync('test'), name + '.mp4');
-  const finish = vi.fn(async () =>
-    options.recorderExitCode
-      ? ({
-          status: 'cleanup-pending',
-          reason: 'transport-failed',
-          message: 'failed to stop recording',
-        } as const)
-      : ({
-          status: 'completed',
-          result: {
-            backend: 'simctl recordVideo',
-            outPath,
-            startedAt: Date.now() - 5_000,
-            completedAt: Date.now(),
-            scope: 'app',
-            showTouches: false,
-            recordOnlySession: false,
-          },
-          cleanup: { status: 'cleaned' as const },
-        } as const),
-  );
+  // A recorder that exited fails its capture, which the backend throws; a returned pending answer
+  // is an exported result still owed a removal.
+  const finish = vi.fn(async () => {
+    if (options.recorderExitCode) throw new Error('failed to stop recording');
+    return {
+      status: 'completed',
+      result: {
+        backend: 'simctl recordVideo',
+        outPath,
+        startedAt: Date.now() - 5_000,
+        completedAt: Date.now(),
+        scope: 'app',
+        showTouches: false,
+        recordOnlySession: false,
+      },
+      cleanup: { status: 'cleaned' as const },
+    } as const;
+  });
   const forceCleanup = vi.fn(async () =>
     options.cleanupConfirmed === false
       ? ({

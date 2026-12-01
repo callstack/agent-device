@@ -221,6 +221,33 @@ test('an export whose device artifacts were not removed stays pending and retrie
   expect(removeMedia).toHaveBeenCalledOnce();
 });
 
+test('a retry whose export is no longer readable keeps the recording on the device', async () => {
+  const removeMedia = vi.fn(async () => false);
+  let exportReadable = true;
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({
+      remove: async () => false,
+      removeMedia,
+      sniff: async () => {
+        if (!exportReadable) throw new Error('no video at the export path');
+      },
+    }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
+
+  await expect(handle.finish()).resolves.toMatchObject({ status: 'cleanup-pending' });
+  expect(removeMedia).toHaveBeenCalledOnce();
+  exportReadable = false;
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'manual-recovery-required',
+  });
+  expect(removeMedia).toHaveBeenCalledOnce();
+});
+
 test('compensates finalizer failure without stopping the native recorder twice', async () => {
   const stop = vi.fn(async () => success());
   const removeMedia = vi.fn(async () => true);

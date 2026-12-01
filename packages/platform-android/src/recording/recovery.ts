@@ -304,10 +304,11 @@ function reattachJournal(params: {
     );
   const recording = inputFromDescriptor(input.envelope.sessionId, input.envelope.fence, descriptor);
   const handle = createScreenRecordingLiveHandle(snapshot(recording, startedAt), {
-    finish: async (current, progress) =>
+    finish: async (current, progress, signal) =>
       await finishFromJournal({
         host,
         transport,
+        signal,
         recording: current,
         startedAtMs: startedAt,
         chunkCount,

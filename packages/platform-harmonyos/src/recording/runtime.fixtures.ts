@@ -40,6 +40,7 @@ export function harmonyCommandSuccess() {
 export function harmonyRecordingHost(
   overrides: Partial<HarmonyScreenRecorder> & {
     complete?: ScreenRecordingRuntimeHost['finalize']['complete'];
+    sniff?: ScreenRecordingRuntimeHost['finalize']['sniff'];
     prepare?: ScreenRecordingRuntimeHost['outputs']['prepare'];
   } = {},
 ): HarmonyScreenRecordingOperationHost {
@@ -49,7 +50,10 @@ export function harmonyRecordingHost(
         ...recordingFileStore().outputs,
         prepare: overrides.prepare ?? (async () => {}),
       },
-      finalize: { sniff: async () => {}, complete: overrides.complete ?? (async () => ({})) },
+      finalize: {
+        sniff: overrides.sniff ?? (async () => {}),
+        complete: overrides.complete ?? (async () => ({})),
+      },
     },
     clock: { now: () => 0, sleep: async () => {} },
     recorder: harmonyRecordingRecorder(overrides),

@@ -119,6 +119,7 @@ function fakeCaptureRuntime(device: DeviceInfo, status: AudioProbeResult) {
       return {
         status: 'completed' as const,
         result: { ...status, state: 'stopped' as const, active: false, reason: 'stopped' },
+        cleanup: { status: 'cleaned' as const },
       };
     },
     forceCleanup: async () => ({ status: 'cleaned' }) as const,

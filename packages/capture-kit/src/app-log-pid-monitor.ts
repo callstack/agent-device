@@ -189,9 +189,7 @@ async function disposeAdoptedProcess(
   input: PidScopedProcessMonitor,
   process: AppLogBackgroundProcess,
 ): Promise<void> {
-  try {
-    await process[Symbol.asyncDispose]();
-  } finally {
-    input.setActive(undefined);
-  }
+  // A process whose disposal failed stays the active one, so the owner's teardown retries it.
+  await process[Symbol.asyncDispose]();
+  input.setActive(undefined);
 }

@@ -82,7 +82,11 @@ test('a recovered stop removes nothing from a record that committed while author
   });
 });
 
-function missingControl(reattached: { status: 'missing'; cause?: 'boot-ended' }) {
+function missingControl(
+  reattached:
+    | { status: 'missing' }
+    | { status: 'missing'; cause: 'boot-ended'; cleanup: { status: 'cleaned' } },
+) {
   return {
     reattach: async () => reattached,
     cleanup: vi.fn(async () => ({ status: 'cleaned' }) as const),
@@ -93,7 +97,11 @@ function missingControl(reattached: { status: 'missing'; cause?: 'boot-ended' })
 test('a recovered stop settles a record only when the device proved its owner ended', async () => {
   const proven = makeDurableCaptureContext();
   writeOpenRecord(proven.resourcePath, proven);
-  const provenControl = missingControl({ status: 'missing', cause: 'boot-ended' });
+  const provenControl = missingControl({
+    status: 'missing',
+    cause: 'boot-ended',
+    cleanup: { status: 'cleaned' },
+  });
 
   await expect(
     finishRecoveredDurableCapture(testCaptureDefinition, {

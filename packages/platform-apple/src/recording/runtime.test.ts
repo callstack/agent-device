@@ -313,6 +313,9 @@ test('a simulator recorder file the host keeps holds the stop pending, and the r
     reason: 'cleanup-unconfirmed',
   });
   expect(files.exists(exportPath)).toBe(true);
+  // Disposal after the export retires the recorder's file too, so a process-only cleanup cannot
+  // settle the record while that file is still there.
+  await expect(handle.forceCleanup()).resolves.toMatchObject({ status: 'cleanup-pending' });
 
   hostKeepsNative = false;
   await expect(handle.finish(progress)).resolves.toMatchObject({

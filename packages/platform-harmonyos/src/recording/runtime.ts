@@ -154,7 +154,7 @@ async function startHarmonyRecording(params: {
         exported = undefined;
         throw error;
       });
-      return await completeHarmonyRecording(await exported);
+      return await completeHarmonyRecording(host, await exported);
     },
     forceCleanup: async () =>
       await cleanupLiveHarmonyDescriptor(recorder, device, descriptor, stopRecorder),
@@ -220,11 +220,24 @@ async function exportHarmonyRecording(
   }
 }
 
-/** Completes an exported recording only once the device confirmed every artifact's removal. */
-async function completeHarmonyRecording({
-  result,
-  removals,
-}: HarmonyRecordingExport): Promise<FinishOutcome<ScreenRecordingCompletion>> {
+/**
+ * Completes an exported recording only once the device confirmed every artifact's removal. The device
+ * media is removed only while the export on the host is still readable, so a lost export never
+ * takes the only remaining copy with it.
+ */
+async function completeHarmonyRecording(
+  host: HarmonyScreenRecordingOperationHost,
+  { result, removals }: HarmonyRecordingExport,
+): Promise<FinishOutcome<ScreenRecordingCompletion>> {
+  try {
+    await host.screenRecording.finalize.sniff({ outputPath: result.outPath });
+  } catch {
+    return {
+      status: 'cleanup-pending',
+      reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
+      message: `The HarmonyOS export at ${result.outPath} is no longer readable, so the recording on the device is kept.`,
+    };
+  }
   for (const [artifact, remove] of removals) {
     if (await confirmedRemoval(remove)) removals.delete(artifact);
   }

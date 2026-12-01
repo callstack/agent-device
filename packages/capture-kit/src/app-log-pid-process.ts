@@ -97,6 +97,11 @@ export async function createPidScopedAppLogProcess(
       await active?.terminate();
     },
     async () => await monitor,
+    // The monitor leaves a process whose disposal failed as the active one.
+    async () => {
+      await active?.[Symbol.asyncDispose]();
+      active = undefined;
+    },
     async () => await output[Symbol.asyncDispose](),
   ]);
   let finishPromise: ReturnType<typeof finishPidScopedProcess> | undefined;

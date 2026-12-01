@@ -91,7 +91,7 @@ test('finish failure remains primary when cleanup and cleanup-pending persistenc
   expect(context.sessions.get(context.sessionName)?.capture?.handle).toBe(start.handle);
 });
 
-test('an uncertain finish preserves its error after confirmed compensating cleanup', async () => {
+test('an explicit pending finish keeps its record open and runs no compensating cleanup', async () => {
   const context = makeDurableCaptureContext();
   const start = makeDurableCaptureStartResult(context, {
     finish: { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' },
@@ -114,11 +114,12 @@ test('an uncertain finish preserves its error after confirmed compensating clean
       context.resourcePath,
     ),
   ).rejects.toMatchObject({ details: { reason: 'cleanup-unconfirmed' } });
-  expect(start.forceCleanup).toHaveBeenCalledOnce();
-  expect(context.sessions.get(context.sessionName)?.capture).toBeUndefined();
+  // A pending answer is an exported result still owed a removal: a cleanup-only commit would drop it.
+  expect(start.forceCleanup).not.toHaveBeenCalled();
+  expect(context.sessions.get(context.sessionName)?.capture?.handle).toBe(start.handle);
   expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
     status: 'decoded',
-    envelope: { lifecycle: 'completed', metadata: { phase: 'completed' } },
+    envelope: { lifecycle: 'open', metadata: { cleanupStatus: 'cleanup-pending' } },
   });
 });
 
@@ -312,7 +313,11 @@ test.each(['rebuild', 'retire', 'handle', 'token', 'generation'] as const)(
     start.finish.mockImplementationOnce(async () => {
       enter();
       await resumed;
-      return { status: 'completed', result: { outputPath: '/tmp/capture', completedAt: 2 } };
+      return {
+        status: 'completed',
+        result: { outputPath: '/tmp/capture', completedAt: 2 },
+        cleanup: { status: 'cleaned' as const },
+      };
     });
     await adoptStartedDurableCapture(
       testCaptureDefinition,

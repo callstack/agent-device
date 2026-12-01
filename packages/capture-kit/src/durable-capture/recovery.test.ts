@@ -12,7 +12,7 @@ import {
 import { recoverDurableCaptureResourcesAfterDaemonLock } from './recovery.ts';
 import { readDurableCaptureSettledByRecovery } from './transitions.ts';
 
-test('generic recovery terminalizes missing native authority through one exact control', async () => {
+test('generic recovery settles missing native authority through the exact owner cleanup', async () => {
   const context = makeDurableCaptureContext();
   testCaptureStore.write(
     context.resourcePath,
@@ -50,7 +50,8 @@ test('generic recovery terminalizes missing native authority through one exact c
     status: 'decoded',
     envelope: {
       lifecycle: 'completed',
-      metadata: { phase: 'completed', recoveryStatus: 'already-missing' },
+      // A missing answer without a cause proves no disposal; the owner's cleanup confirmed it.
+      metadata: { phase: 'completed', cleanupStatus: 'already-missing' },
     },
   });
 });
@@ -392,7 +393,14 @@ test.each([
   const context = makeDurableCaptureContext();
   writeOpenRecord(context);
   const completion = { outputPath: '/tmp/exported.mp4', completedAt: 7 };
-  const finish = vi.fn(async () => ({ status: 'completed', result: completion }) as const);
+  const finish = vi.fn(
+    async () =>
+      ({
+        status: 'completed',
+        result: completion,
+        cleanup: { status: 'cleaned' as const },
+      }) as const,
+  );
   const forceCleanup = vi.fn(async () => ({ status: 'cleaned' }) as const);
   const definition = { ...testCaptureDefinition, resumesBeforeDisposal: () => resumes };
 
@@ -458,7 +466,12 @@ test('a recovery canceled before its journaled finish starts keeps the record op
   writeOpenRecord(context);
   const canceled = new AbortController();
   const finish = vi.fn(
-    async () => ({ status: 'completed', result: { outputPath: '/x', completedAt: 1 } }) as const,
+    async () =>
+      ({
+        status: 'completed',
+        result: { outputPath: '/x', completedAt: 1 },
+        cleanup: { status: 'cleaned' as const },
+      }) as const,
   );
   const definition = {
     ...testCaptureDefinition,

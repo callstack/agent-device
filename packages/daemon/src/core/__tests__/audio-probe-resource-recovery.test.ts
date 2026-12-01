@@ -155,7 +155,8 @@ test('recovery never finalizes a running checkpoint from a dead helper as comple
     status: 'decoded',
     envelope: {
       lifecycle: 'completed',
-      metadata: { phase: 'completed', recoveryStatus: 'already-missing' },
+      // The owner's cleanup confirmed the dead helper is gone, so the record settles with that receipt.
+      metadata: { phase: 'completed', cleanupStatus: 'already-missing' },
     },
   });
   if (record.status === 'decoded') {

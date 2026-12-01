@@ -123,6 +123,7 @@ test('close stops the app log of a cwd-scoped session by store address', async (
     finish: async () => ({
       status: 'completed' as const,
       result: { backend: 'ios-simulator', outputPath, completedAt: Date.now() },
+      cleanup: { status: 'cleaned' as const },
     }),
     forceCleanup,
     [Symbol.asyncDispose]: async () => {},
@@ -187,7 +188,11 @@ test('close finishes the audio probe of a cwd-scoped session by store address', 
     rmsDbfs: [] as number[],
     peakDbfs: [] as number[],
   };
-  const finish = vi.fn(async () => ({ status: 'completed' as const, result: stopped }));
+  const finish = vi.fn(async () => ({
+    status: 'completed' as const,
+    result: stopped,
+    cleanup: { status: 'cleaned' as const },
+  }));
   const handle: AudioProbeLiveHandle = {
     inspect: () => ({
       source: 'system-audio' as const,
@@ -248,7 +253,8 @@ test('close stops the perf capture of a cwd-scoped session by store address', as
       mode: 'trace',
       state: 'stopped',
       outPath: path.join(sessionDir, 'app.trace'),
-    } as const,
+    },
+    cleanup: { status: 'cleaned' as const } as const,
   }));
   const handle: PerfNativeCaptureLiveHandle = {
     inspect: () => ({ kind: 'xctrace', mode: 'trace', state: 'running' }),

@@ -34,6 +34,8 @@ type RuntimeOptions = {
   /** The device proved a reboot ended the recorder before any export. */
   reattachEnded?: boolean;
   finishError?: Error;
+  /** How many finishes export and then answer that the native removal is still pending. */
+  pendingFinishes?: number;
   cleanup?: CleanupOutcome;
   screenRecordingStartFact?: RuntimeOperationUnavailability;
 };
@@ -157,6 +159,13 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
     invalidate: () => {},
     finish: vi.fn(async (_progress?: DurableCaptureProgress) => {
       if (options.finishError) throw options.finishError;
+      if (handle.finish.mock.calls.length <= (options.pendingFinishes ?? 0)) {
+        return {
+          status: 'cleanup-pending' as const,
+          reason: 'cleanup-unconfirmed' as const,
+          message: 'The recording was exported, but its device file is still there.',
+        };
+      }
       return {
         status: 'completed' as const,
         result: {

@@ -219,7 +219,7 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
         return isConfirmedCleanup(cleanup);
       }
       case 'completed':
-        return await transitionTerminalDurableCapture(params.definition.store, {
+        await transitionTerminalDurableCapture(params.definition.store, {
           resourcePath,
           envelope,
           metadata: {
@@ -228,17 +228,19 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
           },
           cleanup: authority.reattached.cleanup,
         });
+        return true;
       case 'missing': {
         const missing = authority.reattached;
-        const settled = await transitionTerminalDurableCapture(params.definition.store, {
+        // A missing answer without a cause proves no disposal: the exact owner's descriptor cleanup is
+        // what confirms the record settled, or keeps it pending.
+        if (missing.cause === undefined) return await cleanupDescriptor();
+        await transitionTerminalDurableCapture(params.definition.store, {
           resourcePath,
           envelope,
           metadata: missingOutcomeMetadata(missing.cause),
-          cleanup: missing.cause === undefined ? undefined : missing.cleanup,
+          cleanup: missing.cleanup,
         });
-        // A missing answer without proof cannot resolve a pending cleanup; the exact owner's
-        // descriptor cleanup is what confirms it, or keeps it pending.
-        return settled || (await cleanupDescriptor());
+        return true;
       }
       case 'unreattachable': {
         if (!allowsDurableCaptureDescriptorCleanup(authority.reattached.reason)) {

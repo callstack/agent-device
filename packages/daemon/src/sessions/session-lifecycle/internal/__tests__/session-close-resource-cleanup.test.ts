@@ -96,7 +96,11 @@ test('close stops active host audio probe before deleting session', async () => 
     rmsDbfs: [] as number[],
     peakDbfs: [] as number[],
   };
-  const finish = vi.fn(async () => ({ status: 'completed' as const, result: stoppedResult }));
+  const finish = vi.fn(async () => ({
+    status: 'completed' as const,
+    result: stoppedResult,
+    cleanup: { status: 'cleaned' as const },
+  }));
   const handle: AudioProbeLiveHandle = {
     inspect: () => ({
       source: 'system-audio' as const,

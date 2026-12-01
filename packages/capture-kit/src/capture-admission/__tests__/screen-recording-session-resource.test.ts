@@ -57,6 +57,7 @@ test('screen recording persists durable truth before adopting only handle and en
       showTouches: true,
       recordOnlySession: false,
     },
+    cleanup: { status: 'cleaned' as const },
   }));
   const handle: ScreenRecordingLiveHandle = {
     inspect: () => ({
@@ -322,7 +323,7 @@ test('a reserved export proven by the live stop is still published when a recove
           },
         });
         return removalConfirmed
-          ? exported
+          ? ({ status: 'completed', result: exported, cleanup: { status: 'cleaned' } } as const)
           : ({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as const);
       },
       forceCleanup: async () => ({ status: 'cleaned' }),

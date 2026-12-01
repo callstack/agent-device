@@ -550,7 +550,11 @@ test.each([
                       kind === 'xctrace' ? path.join(output, 'capture.bin') : output,
                       'generated-capture',
                     );
-                    return { status: 'completed', result: snapshot(true) };
+                    return {
+                      status: 'completed',
+                      result: snapshot(true),
+                      cleanup: { status: 'cleaned' as const },
+                    };
                   },
                   forceCleanup: async () => ({ status: 'cleaned' }),
                   [Symbol.asyncDispose]: async () => {},

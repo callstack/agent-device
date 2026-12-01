@@ -467,6 +467,35 @@ test('record stop keeps a finish failure primary and preserves the recording for
   expect(harness.runtime.finish).toHaveBeenCalledTimes(2);
 });
 
+test('record stop whose native removal is pending keeps the recording and completes on retry', async () => {
+  const harness = makeRecordRuntimeHarness('record-runtime-pending-live-stop-', {
+    runtime: { pendingFinishes: 1 },
+  });
+  const outPath = path.join(mkdtempForTestSync('record-runtime-pending-output-'), 'capture.mp4');
+  await harness.run(['start', outPath]);
+
+  await expect(harness.run(['stop'])).resolves.toMatchObject({
+    ok: false,
+    error: { details: { reason: 'cleanup-unconfirmed', cleanupStatus: 'cleanup-pending' } },
+  });
+  expect(harness.runtime.forceCleanup).not.toHaveBeenCalled();
+  expect(harness.sessionStore.get(harness.sessionName)?.screenRecording).toBeDefined();
+  expect(
+    screenRecordingResourceStore.read(
+      recordingResourcePath(harness.sessionStore, harness.sessionName),
+    ),
+  ).toMatchObject({
+    envelope: { lifecycle: 'open', metadata: { cleanupStatus: 'cleanup-pending' } },
+  });
+
+  await expect(harness.run(['stop'])).resolves.toMatchObject({
+    ok: true,
+    data: { recording: 'stopped', outPath },
+  });
+  expect(harness.runtime.finish).toHaveBeenCalledTimes(2);
+  expect(harness.sessionStore.get(harness.sessionName)?.screenRecording).toBeUndefined();
+});
+
 test('record stop after daemon-state loss reattaches only through the persisted exact owner', async () => {
   const harness = makeRecordRuntimeHarness('record-runtime-recovered-stop-', {
     runtime: { reattachActive: true },

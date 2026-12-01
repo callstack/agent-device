@@ -159,6 +159,8 @@ test('a stop whose helper will not terminate stays pending and keeps the capture
 
     const pending = await handle.finish();
     assert.equal(pending.status, 'cleanup-pending');
+    // A cleanup that confirms the helper's termination is kept: the next finish does not stop it again.
+    assert.deepEqual(await handle.forceCleanup(), { status: 'cleaned' });
     // The capture was read before the helper was asked to stop, so a status file the helper
     // rewrites afterwards does not change the result the retry serves.
     await fs.writeFile(statusPath, JSON.stringify({ state: 'running', rmsDbfs: [], peakDbfs: [] }));

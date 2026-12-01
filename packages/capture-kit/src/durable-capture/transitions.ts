@@ -154,10 +154,10 @@ export async function finishDurableCaptureHandle<
       );
       if (outcome.status === 'completed') return outcome.result;
       if (outcome.status === 'ended') return { status: 'ended', cause: outcome.cause };
-      const finishError = cleanupPendingError(definition, outcome);
-      settleIfMissing(lease);
-      await respondToFailedFinish(definition, lease, params, finishError, params.intent);
-      throw finishError;
+      // A pending answer is an exported result still owed a removal, not a failed capture: the record
+      // stays open with its journal, and the next finish repeats only the removal before it commits
+      // the result and its receipt together. A cleanup-only commit here would drop the result.
+      throw cleanupPendingError(definition, outcome);
     },
   });
 }
@@ -347,34 +347,22 @@ export function transitionCleanupOutcome<K extends string>(
 }
 
 /**
- * The metadata every commit writes. Only a confirmed cleanup resolves one an earlier attempt journaled
- * as pending: its fields go, and the record never states both. A commit without a receipt is allowed
- * only for a record that owes no cleanup.
+ * The metadata every commit writes. A commit needs the confirmed cleanup that settles the record, so a
+ * cleanup an earlier attempt journaled as pending is resolved by it: its fields go, and the record
+ * never states both.
  */
 function committedMetadata(
   current: JsonObject | undefined,
   facts: JsonObject,
-  cleanup: ConfirmedCleanupOutcome | undefined,
+  cleanup: ConfirmedCleanupOutcome,
 ): JsonObject {
-  if (cleanup === undefined && holdsPendingCleanup(current)) {
-    throw new TypeError('A record whose cleanup is pending is settled only by a confirmed cleanup');
-  }
   const {
     cleanupPendingReason: _reason,
     cleanupPendingMessage: _message,
     ...settled
   } = current ?? {};
   if (settled.cleanupStatus === 'cleanup-pending') delete settled.cleanupStatus;
-  return {
-    ...settled,
-    ...facts,
-    ...(cleanup === undefined ? {} : { cleanupStatus: cleanup.status }),
-    phase: 'completed',
-  };
-}
-
-function holdsPendingCleanup(metadata: JsonObject | undefined): boolean {
-  return metadata?.cleanupStatus === 'cleanup-pending';
+  return { ...settled, ...facts, cleanupStatus: cleanup.status, phase: 'completed' };
 }
 
 /**
@@ -443,10 +431,9 @@ export function readDurableCaptureSettledByRecovery(
 }
 
 /**
- * Commits a record that recovery settled from what its owner answered, and answers whether the record
- * is now settled. Whoever committed the record first decides its facts: a caller is served those, and
- * this write does not overwrite them. Without `cleanup`, a record whose cleanup is pending is left
- * open, because nothing confirmed that its owed disposal happened.
+ * Commits a record that recovery settled from what its owner answered, with the confirmed cleanup
+ * that answer carried. Whoever committed the record first decides its facts: a caller is served
+ * those, and this write does not overwrite them.
  */
 export async function transitionTerminalDurableCapture<K extends string>(
   store: DurableCaptureRecordDefinition<K, unknown>['store'],
@@ -454,21 +441,18 @@ export async function transitionTerminalDurableCapture<K extends string>(
     resourcePath: string;
     envelope: DurableResourceEnvelope<K>;
     metadata: JsonObject;
-    cleanup: ConfirmedCleanupOutcome | undefined;
+    cleanup: ConfirmedCleanupOutcome;
   }>,
-): Promise<boolean> {
-  return await withDurableCaptureResourceFence({
+): Promise<void> {
+  await withDurableCaptureResourceFence({
     store,
     resourcePath: params.resourcePath,
     expected: params.envelope.fence,
-    onCompleted: () => true,
+    onCompleted: () => undefined,
     run: async (lease) => {
-      if (params.cleanup === undefined && holdsPendingCleanup(lease.envelope.metadata))
-        return false;
       lease.transition('completed', {
         metadata: committedMetadata(lease.envelope.metadata, params.metadata, params.cleanup),
       });
-      return true;
     },
   });
 }

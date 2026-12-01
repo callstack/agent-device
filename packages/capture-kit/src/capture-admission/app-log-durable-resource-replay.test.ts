@@ -56,7 +56,11 @@ function makeHandle(finishImpl?: () => Promise<void>) {
     inspect: () => ({ backend: 'android', state: 'active' as const, startedAt: 1 }),
     finish: vi.fn(async () => {
       await finishImpl?.();
-      return { status: 'completed' as const, result: completion };
+      return {
+        status: 'completed' as const,
+        result: completion,
+        cleanup: { status: 'cleaned' as const },
+      };
     }),
     forceCleanup: vi.fn(async () => ({ status: 'cleaned' as const })),
     [Symbol.asyncDispose]: async () => {},

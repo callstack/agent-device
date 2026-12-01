@@ -53,6 +53,7 @@ test('a failed live perf capture finish remains adopted for a later retry', asyn
     return {
       status: 'completed' as const,
       result: { ...capture, state: 'stopped' as const },
+      cleanup: { status: 'cleaned' as const },
     };
   });
   const forceCleanup = vi.fn(async () => ({ status: 'cleaned' as const }));
