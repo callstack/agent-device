@@ -221,7 +221,16 @@ test.each(['accountId', 'id'] as const)(
 
 test.each([
   { kind: 'agent-device-daemon', attach: { daemonAuthToken: hostedDevice.id } },
-  { kind: 'limrun', attach: { token: hostedDevice.id } },
+  {
+    kind: 'plugin',
+    attach: {
+      kind: 'plugin',
+      plugin: '@agent-device/limrun',
+      token: hostedDevice.id,
+      expiresAt: hostedDevice.deadlineAt,
+      data: { apiUrl: 'https://instance.example' },
+    },
+  },
 ])(
   'disconnect rejects a lookup ID that echoes the $kind attachment credential',
   async ({ kind, attach }) => {

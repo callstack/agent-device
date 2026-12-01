@@ -47,19 +47,36 @@ function providerWithCapabilities(capabilities: unknown) {
   };
 }
 
-test.each([undefined, true])(
-  'loads a local provider with hosted capability %s',
-  (acceptsHostedAttachment) => {
+test('loads a local provider that declares holdsCloudDevice and forgetsEndedConnectionLease', () => {
+  expect(
+    validateAgentDevicePlugin(
+      providerWithCapabilities({
+        ...localConnection,
+        holdsCloudDevice: true,
+        forgetsEndedConnectionLease: true,
+      }),
+    ),
+  ).toHaveLength(1);
+});
+
+function providerWithHostedAttachment(hostedAttachment: unknown) {
+  const plugin = providerWithCapabilities(localConnection);
+  return { ...plugin, contributes: [{ ...plugin.contributes[0], hostedAttachment }] };
+}
+
+test('loads a provider whose hostedAttachment provides inspect and bind', () => {
+  expect(
+    validateAgentDevicePlugin(providerWithHostedAttachment({ inspect() {}, bind() {} })),
+  ).toHaveLength(1);
+});
+
+test.each([null, {}, { inspect() {} }, { bind() {} }, { inspect: 1, bind() {} }])(
+  'refuses a hostedAttachment without inspect and bind %j',
+  (hostedAttachment) => {
     expect(
-      validateAgentDevicePlugin(
-        providerWithCapabilities({
-          ...localConnection,
-          acceptsHostedAttachment,
-          holdsCloudDevice: true,
-          forgetsEndedConnectionLease: true,
-        }),
-      ),
-    ).toHaveLength(1);
+      appError(() => validateAgentDevicePlugin(providerWithHostedAttachment(hostedAttachment)))
+        .details?.reason,
+    ).toBe('invalid_plugin');
   },
 );
 
@@ -71,7 +88,6 @@ test.each([
   { ...localConnection, supportsDirectPortReverse: 'true' },
   { ...localConnection, holdsCloudDevice: 'true' },
   { ...localConnection, forgetsEndedConnectionLease: 'true' },
-  { ...localConnection, acceptsHostedAttachment: false },
 ])('refuses invalid local provider capabilities %j', (capabilities) => {
   expect(
     appError(() => validateAgentDevicePlugin(providerWithCapabilities(capabilities))).details
