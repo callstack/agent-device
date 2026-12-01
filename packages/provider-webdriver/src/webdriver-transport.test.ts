@@ -26,6 +26,28 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
+test('WebDriver stops reading a response after its byte limit', async () => {
+  const transport = new WebDriverTransport({
+    clientVersion: '0.0.0-test',
+    endpoint: 'https://cloud-webdriver.test/wd/hub/',
+  });
+  globalThis.fetch = async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(32 * 1024 * 1024 + 1));
+        },
+      }),
+    );
+  await assert.rejects(
+    transport.requestValue('GET', '/session/x/source'),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'provider_response_too_large' &&
+      error.details?.dispatched === 'unknown',
+  );
+});
+
 // The transport's own deadline must surface as a machine-readable reason, not
 // as fetch's `AbortError`/`TimeoutError` DOMException name: the session manager
 // keys its "the provider may still be creating a billed session" branch on

@@ -22,6 +22,27 @@ test('uses the public Revyl backend when no URL is configured', () => {
   assert.equal(client.backendUrl, REVYL_DEFAULT_BACKEND_URL);
 });
 
+test('rejects an oversized provider answer before accepting its body', async () => {
+  const client = clientResponding(
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(32 * 1024 * 1024 + 1));
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  );
+  await assert.rejects(
+    client.verifyCredentials(),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'provider_response_too_large' &&
+      error.details?.limitBytes === 32 * 1024 * 1024,
+  );
+});
+
 test('keeps plain HTTP only on loopback', () => {
   assert.equal(resolveRevylBackendUrl('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
   assert.equal(resolveRevylBackendUrl('http://localhost:8787'), 'http://localhost:8787');

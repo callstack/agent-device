@@ -6,6 +6,7 @@ import {
 } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
+import { PROVIDER_RESPONSE_REASONS } from '@agent-device/contracts/remote';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -30,6 +31,8 @@ export const REVYL_DEFAULT_BACKEND_URL = 'https://backend.revyl.ai';
 const REVYL_ATTRIBUTION = 'agent-device';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MAX_REVYL_RESPONSE_BYTES = 32 * 1024 * 1024;
+
 /** How long `start_device` may take to answer: Revyl assigns a worker and boots the device in it. */
 export const REVYL_START_DEVICE_TIMEOUT_MS = 120_000;
 const RETRY_DELAYS_MS = [500, 1_500] as const;
@@ -379,9 +382,10 @@ async function sendOnce(
     return Object.freeze({
       status: response.status,
       contentType: response.headers.get('content-type') ?? undefined,
-      body: new Uint8Array(await response.arrayBuffer()),
+      body: await readRevylResponseBody(response),
     });
   } catch (error) {
+    if (error instanceof AppError) return error;
     if (request.signal?.aborted) return requestCanceled(request, error);
     if (timeout.aborted) return requestTimedOut(request, error);
     return new AppError(
@@ -390,6 +394,29 @@ async function sendOnce(
       { reason: REVYL_HTTP_REASONS.unreachable.reason, path: request.path },
       error,
     );
+  }
+}
+
+async function readRevylResponseBody(response: Response): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return new Uint8Array(Buffer.concat(chunks, bytes));
+      bytes += value.byteLength;
+      if (bytes > MAX_REVYL_RESPONSE_BYTES) {
+        throw new AppError('COMMAND_FAILED', 'Revyl response exceeds the size limit.', {
+          reason: PROVIDER_RESPONSE_REASONS.tooLarge.reason,
+          limitBytes: MAX_REVYL_RESPONSE_BYTES,
+        });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
   }
 }
 

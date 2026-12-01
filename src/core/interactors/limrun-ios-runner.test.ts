@@ -136,16 +136,16 @@ test('an admitted XCTest stream survives its launch deadline', async () => {
 
 test('a stalled rejection body respects the launch deadline and does not claim the occupied slot', async () => {
   const timeout = new AbortController();
-  let markReadStarted!: () => void;
-  const readStarted = new Promise<void>((resolve) => {
-    markReadStarted = resolve;
+  let markBodyRead!: () => void;
+  const bodyRead = new Promise<void>((resolve) => {
+    markBodyRead = resolve;
   });
-  const readText = Response.prototype.text;
+  const getBody = Object.getOwnPropertyDescriptor(Response.prototype, 'body')!.get!;
   const responseBody = vi
-    .spyOn(Response.prototype, 'text')
+    .spyOn(Response.prototype, 'body', 'get')
     .mockImplementation(function (this: Response) {
-      if (this.status === 409) markReadStarted();
-      return readText.call(this);
+      if (this.status === 409) markBodyRead();
+      return getBody.call(this);
     });
   const realTimeout = AbortSignal.timeout.bind(AbortSignal);
   const timer = vi
@@ -163,7 +163,7 @@ test('a stalled rejection body respects the launch deadline and does not claim t
         { healthCheck: false },
       );
     const failed = expect(prepare()).rejects.toMatchObject({ details: { status: 409 } });
-    await readStarted;
+    await bodyRead;
     timeout.abort(new DOMException('Admission expired', 'TimeoutError'));
     await failed;
     timer.mockRestore();
@@ -240,13 +240,12 @@ test.each([
   const conflict = new Promise<void>((resolve) => {
     conflictRead = resolve;
   });
-  const originalText = Response.prototype.text;
+  const getBody = Object.getOwnPropertyDescriptor(Response.prototype, 'body')!.get!;
   const responseBody = vi
-    .spyOn(Response.prototype, 'text')
-    .mockImplementation(async function (this: Response) {
-      const body = await originalText.call(this);
+    .spyOn(Response.prototype, 'body', 'get')
+    .mockImplementation(function (this: Response) {
       if (this.status === 409) conflictRead();
-      return body;
+      return getBody.call(this);
     });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   try {
