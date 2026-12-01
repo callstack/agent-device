@@ -372,7 +372,7 @@ test('a forced hosted replacement whose device fails ends both allocations and k
   const replaced = await runCliCapture([...connectArgs, '--force'], {
     env,
     sendToDaemon: async (req) =>
-      req.command === 'settings'
+      req.command === 'settings' || req.command === 'snapshot'
         ? { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'no' } }
         : hostedReadinessReply(req)!,
   });
