@@ -12,7 +12,6 @@ import {
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { postRpcCommand, startRpcServer } from './http-server-rpc.fixtures.ts';
-import { getRequestSignal } from '@agent-device/host-kit/request';
 
 const DAEMON_TOKEN = 'admission-daemon-secret';
 const HOOK_CALLS_ENV = 'AGENT_DEVICE_TEST_HOOK_CALLS';
@@ -104,9 +103,19 @@ test('a disconnected rpc caller cancels a nonresolving auth hook and releases re
     __rpcAuthHookSignal?: AbortSignal;
   };
   const previousHook = process.env.AGENT_DEVICE_HTTP_AUTH_HOOK;
+  let dispatches = 0;
   const { port, server } = await startWithAuthHook(
-    'export default ({ signal }) => { globalThis.__rpcAuthHookSignal = signal; return new Promise(() => {}); };',
-    async () => ({ ok: true, data: {} }),
+    `let first = true;
+      export default ({ signal }) => {
+        if (!first) return { tenantId: 'tenant-admitted' };
+        first = false;
+        globalThis.__rpcAuthHookSignal = signal;
+        return new Promise(() => {});
+      };`,
+    async () => {
+      dispatches++;
+      return { ok: true, data: {} };
+    },
   );
   try {
     const request = http.request({
@@ -134,9 +143,9 @@ test('a disconnected rpc caller cancels a nonresolving auth hook and releases re
     assert.ok(signal);
     request.destroy();
     await vi.waitFor(() => assert.equal(signal.aborted, true), { timeout: 1_000 });
-    await vi.waitFor(() => assert.equal(getRequestSignal('stalled-auth-hook'), undefined), {
-      timeout: 1_000,
-    });
+    const next = await postRpcCommand(port, DAEMON_TOKEN, 'stalled-auth-hook');
+    assert.equal(next.status, 200);
+    assert.equal(dispatches, 1);
   } finally {
     delete state.__rpcAuthHookSignal;
     restoreEnv('AGENT_DEVICE_HTTP_AUTH_HOOK', previousHook);

@@ -23,6 +23,7 @@ export async function serveProxyRequest(
   const response = await proxy.handle(toWebRequest(url, req, res));
   res.statusCode = response.status;
   for (const [name, value] of response.headers) res.setHeader(name, value);
+  if (!req.complete) res.setHeader('connection', 'close');
   if (!response.body) {
     res.end();
     return;
@@ -43,13 +44,17 @@ function requestUrl(req: IncomingMessage): URL | null {
 function toWebRequest(url: URL, req: IncomingMessage, res: ServerResponse): Request {
   const method = req.method ?? 'GET';
   const hasBody = method !== 'GET' && method !== 'HEAD';
+  // The HTTP response owns the socket. Canceling a body read must leave it open to answer.
+  const body = hasBody
+    ? (
+        Readable.toWeb(req, { strategy: { highWaterMark: 0 } }) as ReadableStream<Uint8Array>
+      ).pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { preventCancel: true })
+    : undefined;
   return new Request(url, {
     method,
     headers: toWebHeaders(req),
     signal: clientGoneSignal(req, res),
-    ...(hasBody
-      ? { body: Readable.toWeb(req) as ReadableStream<Uint8Array>, duplex: 'half' as const }
-      : {}),
+    ...(body ? { body, duplex: 'half' as const } : {}),
   });
 }
 
