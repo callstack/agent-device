@@ -63,7 +63,25 @@ export type RecordingStopCommandResult = {
   }>;
 };
 
-export type RecordingCommandResult = RecordingStartCommandResult | RecordingStopCommandResult;
+/**
+ * A stop for a recording that an Android device reboot ended before any export. The device proved the
+ * recorder gone, so the stop succeeds without a video; a repeated stop returns the same result.
+ * It shares `recording: 'stopped'` with an exported stop, so a caller that reads `outPath` narrows on
+ * `artifactStatus` or `reason` first.
+ */
+export type RecordingEndedStopCommandResult = {
+  recording: 'stopped';
+  reason: 'boot-ended';
+  recorder: 'confirmed';
+  artifactStatus: 'unavailable';
+  artifacts: [];
+  warning: string;
+};
+
+export type RecordingCommandResult =
+  | RecordingStartCommandResult
+  | RecordingStopCommandResult
+  | RecordingEndedStopCommandResult;
 
 export type TraceCommandResult =
   | {

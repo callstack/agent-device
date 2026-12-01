@@ -24,6 +24,7 @@ import type { RecordingAppIdentity } from '@agent-device/contracts/recording';
 import type { StopObservation } from '@agent-device/contracts/recording-stop-observation';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type {
+  DurableCaptureEnded,
   DurableCaptureRecoveryControl,
   DurableCaptureSessionBinding,
 } from '../durable-capture/index.ts';
@@ -58,10 +59,19 @@ export const screenRecordingDurableResource = createDurableCaptureResource<
   // ADR 0024 rule 6: the next stop re-collects the native artifact a failed export left behind, and
   // forced cleanup would delete exactly that. Disposal belongs to teardown and start rollback.
   failedFinishPolicy: 'preserve-retry-material',
+  // A collected set or an export a stop journaled is a video, so a dead owner's recovery finishes
+  // it before any disposal (ADR 0024 2.5).
+  resumesBeforeDisposal: async (metadata) =>
+    (await import('../recording/stop-checkpoints.ts')).journalsRecordingVideo(metadata),
   messages: {
     noActive: 'no active recording',
     cleanupPendingHint:
       'Keep screen-recording.resource.json and retry stop through its exact runtime owner.',
+    missingHint:
+      'Nothing of this recording is left on the device to recover. Close this session if this ' +
+      'daemon still holds it, then run record start on this device from a different session to ' +
+      'clear its record: with --scope device where the backend records the whole screen, or ' +
+      'from a different app session opened with open <app>.',
   },
 });
 
@@ -82,8 +92,10 @@ export function finishLiveScreenRecording(params: {
   binding: DurableCaptureSessionBinding<'screen-recording', ScreenRecordingLiveHandle>;
   intent: DurableCaptureFinishIntent;
   confirmedMissing?: () => boolean;
-}): Promise<ScreenRecordingCompletion> {
-  return screenRecordingDurableResource.finishLive(params);
+  /** The stop request's signal; it cancels only the reboot proof, never the export. */
+  signal?: AbortSignal;
+}): Promise<ScreenRecordingCompletion | DurableCaptureEnded> {
+  return screenRecordingDurableResource.finishLiveOrEnded(params);
 }
 
 type RecordingExportProof = Readonly<{ completedAt: number; identities: string[] }>;
@@ -95,9 +107,10 @@ const liveExportProofs = new WeakMap<
 async function finishRecordingExport(
   handle: LiveResourceHandle<ScreenRecordingCompletion>,
   progress: DurableCaptureProgress,
+  signal?: AbortSignal,
 ) {
   const reservedPath = progress.learned?.remoteCapturePath;
-  if (typeof reservedPath !== 'string') return { outcome: await handle.finish(progress) };
+  if (typeof reservedPath !== 'string') return { outcome: await handle.finish(progress, signal) };
   const [{ chunkPathAt }, { deriveRecordingTelemetryPath }, { readStopCheckpoints }] =
     await Promise.all([
       import('../recording/output-path.ts'),
@@ -145,19 +158,22 @@ async function finishRecordingExport(
       return null;
     }
   };
-  const outcome = await handle.finish({
-    ...progress,
-    record: (fact) => {
-      const { exportPath, finalization } = readStopCheckpoints(fact);
-      const proof =
-        exportPath && !liveExportProofs.has(handle)
-          ? readExportProof(exportPath, finalization ?? {})
-          : undefined;
-      progress.record(fact);
-      // A failed checkpoint can cause retry to produce a new export.
-      if (proof !== undefined) liveExportProofs.set(handle, proof);
+  const outcome = await handle.finish(
+    {
+      ...progress,
+      record: (fact) => {
+        const { exportPath, finalization } = readStopCheckpoints(fact);
+        const proof =
+          exportPath && !liveExportProofs.has(handle)
+            ? readExportProof(exportPath, finalization ?? {})
+            : undefined;
+        progress.record(fact);
+        // A failed checkpoint can cause retry to produce a new export.
+        if (proof !== undefined) liveExportProofs.set(handle, proof);
+      },
     },
-  });
+    signal,
+  );
   if (outcome.status !== 'completed' || outcome.alreadyCompleted) return { outcome };
   if (!liveExportProofs.has(handle)) {
     liveExportProofs.set(handle, readExportProof(outcome.result.outPath, outcome.result));
@@ -237,6 +253,6 @@ export function finishRecoveredScreenRecording(params: {
     >
   >;
   deadlineMs?: number;
-}): Promise<ScreenRecordingCompletion> {
+}): Promise<ScreenRecordingCompletion | DurableCaptureEnded> {
   return screenRecordingDurableResource.finishRecovered(params);
 }
