@@ -2,6 +2,7 @@ import type { DaemonArtifact, DaemonResponse } from '@agent-device/kernel/contra
 import path from 'node:path';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import type { RecordingCommandResult } from '@agent-device/contracts/recording';
+import type { ResourceEndedCause } from '@agent-device/contracts/durable-resource';
 import type {
   ScreenRecordingCompletion,
   ScreenRecordingLiveSnapshot,
@@ -113,6 +114,22 @@ export function buildRecordingStopResponse(
         index: chunk.index,
         path: chunk.clientOutPath ?? (remote ? path.basename(chunk.path) : chunk.path),
       })),
+    } satisfies RecordingCommandResult,
+  };
+}
+
+/** The stop result for a recording that the device's own reboot ended before any export. */
+export function buildRecordingEndedStopResponse(cause: ResourceEndedCause): DaemonResponse {
+  return {
+    ok: true,
+    data: {
+      recording: 'stopped',
+      reason: cause,
+      recorder: 'confirmed',
+      artifactStatus: 'unavailable',
+      artifacts: [],
+      warning:
+        'The Android device rebooted and ended the recording. No video was exported. Start a new recording if you still need video.',
     } satisfies RecordingCommandResult,
   };
 }

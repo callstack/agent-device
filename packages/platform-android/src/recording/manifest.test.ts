@@ -70,7 +70,7 @@ test('accepts only a durable Android manifest path in the descriptor', () => {
   ).toMatchObject({ status: 'invalid' });
 });
 
-test('reads when the recorder was seen running only from a number', () => {
+test('reads the boot the recorder ran on only from a non-empty boot id', () => {
   const body = {
     backend: 'adb-screenrecord',
     manifestPath: '/sdcard/agent-device-recording-active.json',
@@ -81,12 +81,12 @@ test('reads when the recorder was seen running only from a number', () => {
     transportMode: 'local',
   };
   expect(
-    androidScreenRecordingDescriptorCodec.decode({ ...body, recorderLiveAtMs: 1_700 }),
-  ).toMatchObject({ status: 'decoded', descriptor: { recorderLiveAtMs: 1_700 } });
-  for (const recorderLiveAtMs of ['1700', null]) {
-    expect(
-      androidScreenRecordingDescriptorCodec.decode({ ...body, recorderLiveAtMs }),
-    ).toMatchObject({ status: 'invalid' });
+    androidScreenRecordingDescriptorCodec.decode({ ...body, recorderBootId: 'boot-1' }),
+  ).toMatchObject({ status: 'decoded', descriptor: { recorderBootId: 'boot-1' } });
+  for (const recorderBootId of [1_700, null, '']) {
+    expect(androidScreenRecordingDescriptorCodec.decode({ ...body, recorderBootId })).toMatchObject(
+      { status: 'invalid' },
+    );
   }
 });
 
