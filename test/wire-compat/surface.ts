@@ -471,6 +471,8 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
         'isStringRecord',
         'requestUploadPreflight',
         'requestUploadControl',
+        'uploadControlHeaders',
+        'uploadScopeHeaders',
         'uploadDirectArtifact',
         'tryDirectUploadWithResume',
         'shouldRetryDirectUpload',
