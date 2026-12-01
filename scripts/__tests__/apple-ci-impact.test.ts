@@ -105,7 +105,7 @@ test('the macOS runner build finishes before the source checks and host smoke st
 test('the tvOS/visionOS/watchOS runner build job compiles only on runner-owning PRs', () => {
   const { jobs } = appleWorkflow();
   const selector = jobs['select-runner-build']!;
-  expect(selector['runs-on']).toBe('ubuntu-latest');
+  expect(selector['runs-on']).toBe('blacksmith-2vcpu-ubuntu-2404');
   expect(selector.if).toBe(
     "${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}",
   );
