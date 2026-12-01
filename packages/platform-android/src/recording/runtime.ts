@@ -20,13 +20,19 @@ import {
   recordingRequestFields,
   type NativeChunk,
 } from './manifest.ts';
-import { AndroidScreenRecordingStopClaimed, rollbackChunks, stopChunk } from './chunks.ts';
+import {
+  AndroidScreenRecordingStopClaimed,
+  lostOnlyChunk,
+  rollbackChunks,
+  stopChunk,
+} from './chunks.ts';
 import { startInitialTransaction, startPendingChunk } from './launch.ts';
 import { persistNativeManifest } from './manifest-store.ts';
 import { snapshot } from './live-snapshot.ts';
 import { finalizeAndroidRecording } from './finalize.ts';
 import { cleanupVerifiedAndroidEvidence } from './cleanup.ts';
 import { cleanupAndroidRecording, reattachAndroidRecording, readLiveEvidence } from './recovery.ts';
+import { endFinishByBootOrThrow } from './boot-proof.ts';
 
 const ROTATE_AFTER_MS = 170_000;
 
@@ -52,7 +58,7 @@ export async function bindAndroidScreenRecordingRuntime(params: {
     screenRecordingReattach: async (input) =>
       await reattachAndroidRecording({ host, transport, device, input, signal }),
     screenRecordingCleanup: async (input) =>
-      await cleanupAndroidRecording({ transport, device, input }),
+      await cleanupAndroidRecording({ transport, device, input, signal }),
   } satisfies ScreenRecordingRuntimeOperations);
 }
 
@@ -66,6 +72,11 @@ async function startAndroidRecording(params: {
 }) {
   const { host, transport, device, owner, input, signal } = params;
   signal.throwIfAborted();
+  // The boot is read on both sides of the launch: only a boot that holds from before the recorder
+  // was launched until after it was seen running is the boot it runs on. A reboot in between, or a
+  // boot either read cannot name, saves none, and the recording then stays retryable instead of
+  // settling on a reboot.
+  const bootBefore = await transport.observeBootTimeMs(signal);
   const startedAt = Date.now();
   const initial = await startInitialTransaction({
     transport,
@@ -76,7 +87,11 @@ async function startAndroidRecording(params: {
     prepareOutput: async () => await host.screenRecording.outputs.prepare(input.outputPath),
   });
   // The initial transaction returns only after it saw the recorder running and committed it.
-  const recorderLiveAtMs = Date.now();
+  const bootAfter = await transport.observeBootTimeMs(signal);
+  const recorderBootId =
+    bootBefore.observed && bootAfter.observed && bootBefore.bootId === bootAfter.bootId
+      ? bootAfter.bootId
+      : undefined;
   const manifestPath = initial.manifestPath;
   let chunks: NativeChunk[] = [initial.chunk];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -254,10 +269,30 @@ async function startAndroidRecording(params: {
   };
   schedule();
   const handle = createScreenRecordingLiveHandle(snapshot(input, startedAt), {
-    finish: async (current, progress) => {
+    finish: async (current, progress, finishSignal) => {
       claimStop();
       await rotation;
-      if (rotationFailure) throw rotationFailure;
+      if (rotationFailure) {
+        // A reboot during a rotation latches its failure here. It settles only by the shared
+        // discard rule: a one-chunk recording whose file the device proves holds no video. A chunk
+        // a fallback stopped cleanly is a video, so its failure stands with every piece of evidence.
+        // A recording with no saved boot can never settle, so its device is not probed for a loss.
+        const lostRemotePath =
+          recorderBootId === undefined
+            ? undefined
+            : await lostOnlyChunk(transport, activeEvidence(chunks), finishSignal);
+        const ended = await endFinishByBootOrThrow(rotationFailure, {
+          transport,
+          evidence: activeEvidence(chunks),
+          manifestPath,
+          recorderBootId,
+          learned: progress?.learned,
+          lostRemotePath,
+          signal: finishSignal,
+        });
+        confirmNativeCleanup();
+        return ended;
+      }
       const outcome = await finalizeAndroidRecording({
         host,
         transport,
@@ -267,6 +302,8 @@ async function startAndroidRecording(params: {
         startedAtMs: initial.startedAtMs,
         progress,
         activeRecorderRetired: retiredActiveRecorder,
+        recorderBootId,
+        signal: finishSignal,
       });
       confirmNativeCleanup();
       return outcome;
@@ -305,7 +342,8 @@ async function startAndroidRecording(params: {
         manifestPath,
         ...recordingRequestFields(input),
         transportMode: transport.mode,
-        recorderLiveAtMs,
+        ...(recorderBootId === undefined ? {} : { recorderBootId }),
+        startedAt,
       }),
     }),
   });

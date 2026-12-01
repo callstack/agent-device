@@ -34,6 +34,7 @@ import {
   finishRecoveredScreenRecording,
   screenRecordingDurableResource,
 } from '@agent-device/capture-kit/screen-recording-session-resource';
+import { readDurableCaptureEndedCause } from '@agent-device/capture-kit/durable-capture';
 import {
   resolveScreenRecordingStopRecovery,
   readStoredCompletion,
@@ -72,6 +73,7 @@ import { isRemoteTempArtifactPath, normalizeTenantId } from '@agent-device/contr
 import { randomUUID } from 'node:crypto';
 import {
   buildRecordingStartResponse,
+  buildRecordingEndedStopResponse,
   buildRecordingStartedAction,
   buildRecordingStopResponse,
   buildRecordingUnsupportedResponse,
@@ -446,7 +448,7 @@ async function stopRecording(
   }
   const { envelope } = stopped;
   const completion = readStoredCompletion(envelope.metadata);
-  if (!completion) throw leasedOutputRefusal('Recording');
+  if (!completion) return endedRecordingStop(params, ref, stopped);
   if (stopped.recordsSessionAction) {
     recordSessionAction(params.sessionStore, ref, params.req, params.req.command, {
       action: 'stop',
@@ -486,6 +488,25 @@ async function stopRecording(
     : response;
 }
 
+/**
+ * A stop for a record the device's reboot settled: nothing was exported, so there is nothing to
+ * serve or lease. Any other completed record without a stored export stays refused.
+ */
+function endedRecordingStop(
+  params: RecordRuntimeHandlerParams,
+  ref: SessionRef | undefined,
+  stopped: ScreenRecordingStop,
+): DaemonResponse {
+  const cause = readDurableCaptureEndedCause(stopped.envelope);
+  if (!cause) throw leasedOutputRefusal('Recording');
+  if (stopped.recordsSessionAction)
+    recordSessionAction(params.sessionStore, ref, params.req, params.req.command, {
+      action: 'stop',
+    });
+  if (ref) retireRecordOnlySession(params.sessionStore, ref);
+  return buildRecordingEndedStopResponse(cause);
+}
+
 async function finishAuthorizedLiveRecording(
   params: RecordRuntimeHandlerParams,
   ref: SessionRef,
@@ -495,7 +516,11 @@ async function finishAuthorizedLiveRecording(
   const active = binding.read();
   if (!authorized || !active || !sameRecordingFence(active.envelope, authorized))
     throw leasedOutputRefusal('Recording');
-  await finishLiveScreenRecording({ intent: 'capture', binding });
+  await finishLiveScreenRecording({
+    intent: 'capture',
+    binding,
+    signal: params.requestScope.signal,
+  });
   return { envelope: requireFinishedEnvelope(params, authorized, ref), recordsSessionAction: true };
 }
 
@@ -615,7 +640,7 @@ async function finishRecovered(
     admittedEnvelope: authorized,
   });
   if (recovery.kind === 'none') throw new AppError('INVALID_ARGS', 'no active recording');
-  if (recovery.kind === 'completed')
+  if (recovery.kind === 'completed' || recovery.kind === 'ended')
     return { envelope: recovery.envelope, recordsSessionAction: false };
   const acquire = exactRecoveryControl(params, session.device, needsReadiness);
   await finishRecoveredScreenRecording({
