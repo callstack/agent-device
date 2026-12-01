@@ -207,14 +207,19 @@ function certaintyAfterStart(
   if (order < (current.active?.order ?? 0)) return current.certainty;
   if (response?.ok === true && response.data?.clientCaptureId === generation) return 'settled';
   const details = refusalDetails(response, failure);
-  if (details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason) {
-    if (current.active && details.clientCaptureId === current.active.generation)
-      return current.certainty;
-    if (current.pending.some((pending) => pending.generation === details.clientCaptureId))
-      return current.certainty === 'foreign' ? 'foreign' : 'unknown';
-    if (current.certainty === 'settled' && typeof details.clientCaptureId === 'string')
-      return 'foreign';
-  }
+  if (details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason)
+    return certaintyAfterAlreadyActive(current, details.clientCaptureId);
+  return current.certainty === 'foreign' ? 'foreign' : 'unknown';
+}
+
+function certaintyAfterAlreadyActive(
+  current: RecordState,
+  clientCaptureId: unknown,
+): CaptureCertainty {
+  if (current.active && clientCaptureId === current.active.generation) return current.certainty;
+  if (current.pending.some((pending) => pending.generation === clientCaptureId))
+    return current.certainty === 'foreign' ? 'foreign' : 'unknown';
+  if (current.certainty === 'settled' && typeof clientCaptureId === 'string') return 'foreign';
   return current.certainty === 'foreign' ? 'foreign' : 'unknown';
 }
 
