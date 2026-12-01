@@ -9,7 +9,8 @@
  *  1. `publint` — packaging metadata against the packed tarball (exports/bin/types conditions).
  *  2. `attw` — declaration resolution for the module systems this package supports.
  *  3. runtime dependency closure — every bare specifier the shipped files import is a Node builtin
- *     or a declared `dependencies` entry, and every declared entry is actually imported.
+ *     or a declared `dependencies` entry, every declared entry is imported, and every bundled
+ *     workspace dependency is attributed in the packed artifact without a runtime import.
  *  4. every `exports` subpath imports, and the `bin` runs, from outside the workspace.
  *  5. the installed tree carries no daemon source, which is what lets an installed
  *     client treat its version as the whole of its code identity (#2458).
@@ -28,11 +29,17 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   auditDependencyClosure,
+  assertBundledWorkspaceDependencies,
+  bundledWorkspaceDependencyNames,
   type PackedManifest as PackedDependencies,
 } from './lib/shipped-imports.ts';
 import { assertInstalledSnapshotBridge } from './size-report-install.mjs';
+import { readLicenseNotices } from './size-report-package-notices.mjs';
+import { bundledDependencyNames } from './bundled-dependency-names.ts';
+import { listTrackedPackageManifests } from './layering/tracked-sources.ts';
 import {
   assertBundledLicenseNotices,
+  BUNDLED_LICENSE_NOTICES_PATH,
   parseNpmPackOutput,
   type NpmPackEntry,
 } from './size-report-package.mjs';
@@ -282,6 +289,30 @@ try {
   ) as PackedManifest;
   const importedBy = auditDependencyClosure(installedRoot, manifest);
   step(`Verified the dependency closure: ${[...importedBy.keys()].sort().join(', ')}.`);
+  // R11 permits a workspace runtime dependency to be absent from the root manifest only when
+  // tsdown bundles it. The notices plugin attributes only modules rendered into the artifact.
+  // Check that proof for every such dependency in the installed tarball, not only today's regexpp.
+  const bundled = new Set<string>(bundledDependencyNames);
+  const bundledWorkspaceDependencies = bundledWorkspaceDependencyNames(
+    new Map(
+      listTrackedPackageManifests(repoRoot).map((file) => [
+        file,
+        fs.readFileSync(path.join(repoRoot, file), 'utf8'),
+      ]),
+    ),
+    bundled,
+  );
+  const notices = readLicenseNotices(
+    fs.readFileSync(path.join(installedRoot, BUNDLED_LICENSE_NOTICES_PATH), 'utf8'),
+  );
+  assertBundledWorkspaceDependencies(
+    bundledWorkspaceDependencies,
+    new Set(notices.attributions.map(({ label }) => label)),
+    importedBy,
+  );
+  step(
+    `Confirmed ${bundledWorkspaceDependencies.size} workspace runtime dependencies are bundled.`,
+  );
   importEveryExport(manifest);
   smokeTestBin(installedRoot, manifest);
 } catch (error) {

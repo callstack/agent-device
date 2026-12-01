@@ -75,7 +75,7 @@ export function collectNpmPack(root) {
  * The notices asset a packed tree ships, and the build output it comes from. One path keeps the
  * manifest check and the content check naming the same file.
  */
-const BUNDLED_LICENSE_NOTICES_PATH = 'dist/src/THIRD_PARTY_NOTICES.txt';
+export const BUNDLED_LICENSE_NOTICES_PATH = 'dist/src/THIRD_PARTY_NOTICES.txt';
 
 function describeUnresolvedAttribution(attribution) {
   return (

@@ -59,6 +59,42 @@ export type PackedManifest = {
   peerDependencies?: Record<string, string>;
 };
 
+/** Bundled external dependencies declared by tracked workspace package manifests. */
+export function bundledWorkspaceDependencyNames(
+  manifests: ReadonlyMap<string, string>,
+  bundledNames: ReadonlySet<string>,
+): Set<string> {
+  const names = new Set<string>();
+  for (const source of manifests.values()) {
+    const manifest = JSON.parse(source) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    for (const field of [manifest.dependencies, manifest.devDependencies]) {
+      for (const [name, range] of Object.entries(field ?? {})) {
+        if (bundledNames.has(name) && !range.startsWith('workspace:')) names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+/** Prove that a workspace runtime dependency omitted from the root manifest is in the packed code. */
+export function assertBundledWorkspaceDependencies(
+  names: ReadonlySet<string>,
+  attributionLabels: ReadonlySet<string>,
+  importedBy: ReadonlyMap<string, unknown>,
+): void {
+  for (const name of names) {
+    if (![...attributionLabels].some((label) => label.startsWith(`${name}@`))) {
+      throw new Error(`The packed bundle does not attribute rendered ${name} modules.`);
+    }
+    if (importedBy.has(name)) {
+      throw new Error(`The packed bundle still imports ${name} at runtime.`);
+    }
+  }
+}
+
 /** Every file extension the package ships that Node can resolve a specifier from. */
 const SHIPPED_SOURCE = /\.(?:m?js|cjs|d\.ts)$/;
 

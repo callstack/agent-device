@@ -17,7 +17,70 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'vitest';
-import { auditDependencyClosure, type PackedManifest } from '../lib/shipped-imports.ts';
+import {
+  auditDependencyClosure,
+  assertBundledWorkspaceDependencies,
+  bundledWorkspaceDependencyNames,
+  type PackedManifest,
+} from '../lib/shipped-imports.ts';
+
+test('bundled workspace proof includes package devDependencies', () => {
+  const names = bundledWorkspaceDependencyNames(
+    new Map([
+      [
+        'packages/maestro/package.json',
+        JSON.stringify({
+          dependencies: {
+            '@eslint-community/regexpp': '4.12.2',
+            '@agent-device/kernel': 'workspace:*',
+          },
+          devDependencies: {
+            '@limrun/api': '^0.69.1',
+            '@eslint-community/regexpp': 'workspace:*',
+            'test-only': '1.0.0',
+          },
+        }),
+      ],
+    ]),
+    new Set(['@eslint-community/regexpp', '@limrun/api', '@agent-device/kernel']),
+  );
+  assert.deepEqual([...names].sort(), ['@eslint-community/regexpp', '@limrun/api']);
+  assert.throws(
+    () =>
+      assertBundledWorkspaceDependencies(
+        names,
+        new Set(['@eslint-community/regexpp@4.12.2 (MIT)']),
+        new Map(),
+      ),
+    /does not attribute rendered @limrun\/api modules/,
+  );
+});
+
+test('a bundled workspace dependency needs rendered notice attribution', () => {
+  assert.throws(
+    () => assertBundledWorkspaceDependencies(new Set(['regexpp']), new Set(), new Map()),
+    /does not attribute rendered regexpp modules/,
+  );
+  assert.doesNotThrow(() =>
+    assertBundledWorkspaceDependencies(
+      new Set(['regexpp']),
+      new Set(['regexpp@4.12.2 (MIT)']),
+      new Map(),
+    ),
+  );
+});
+
+test('a bundled workspace dependency cannot retain a shipped runtime import', () => {
+  assert.throws(
+    () =>
+      assertBundledWorkspaceDependencies(
+        new Set(['regexpp']),
+        new Set(['regexpp@4.12.2 (MIT)']),
+        new Map([['regexpp', ['dist/cli.js']]]),
+      ),
+    /still imports regexpp at runtime/,
+  );
+});
 
 const tempRoots: string[] = [];
 
