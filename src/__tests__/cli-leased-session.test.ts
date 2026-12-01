@@ -1,5 +1,6 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempWorkspace } from '@agent-device/test-kit';
@@ -502,6 +503,132 @@ function writeLeasedProfile(workspace: Workspace): string {
   );
   return remoteConfig;
 }
+
+const COLLIDING_SESSIONS = ['\uD800', '\uD801'] as const;
+
+// UTF-8 writes both lone surrogates as U+FFFD, so a digest of the UTF-8 name gave both sessions one
+// client and run, and the second one the first one's lease.
+test.each(['a leased remote config', 'connect proxy'])(
+  'sessions whose names collide in UTF-8 get and release leases of their own through %s',
+  async (route) => {
+    const shared = workspace();
+    const profileArgs =
+      route === 'connect proxy' ? [] : ['--remote-config', writeLeasedProfile(shared)];
+    const opens = [];
+    for (const session of COLLIDING_SESSIONS) {
+      if (route === 'connect proxy') await connectProxy(shared, session);
+      const open = await runAgentCommand(shared, [
+        'open',
+        'com.example',
+        '--session',
+        session,
+        ...profileArgs,
+      ]);
+      assert.equal(open.code, null, open.stdout);
+      opens.push(allocationOf(open));
+    }
+    const [first, second] = opens;
+    assert.ok(first && second);
+    for (const key of ['runId', 'clientId', 'leaseId']) {
+      assert.notEqual(scopeOf(first, key), scopeOf(second, key), key);
+    }
+    const leases = await replayLeaseAllocationsOnRealDaemon([first, second]);
+    assert.deepEqual(
+      leases.map((lease) => lease.leaseId),
+      [scopeOf(first, 'leaseId'), scopeOf(second, 'leaseId')],
+    );
+
+    const disconnect = await runAgentCommand(shared, [
+      'disconnect',
+      '--session',
+      COLLIDING_SESSIONS[0],
+    ]);
+    assert.equal(disconnect.code, null, disconnect.stdout);
+    assert.deepEqual(
+      disconnect.calls
+        .filter((call) => call.command === 'lease_release')
+        .map((call) => [scopeOf(call, 'leaseId'), scopeOf(call, 'runId')]),
+      [[scopeOf(first, 'leaseId'), scopeOf(first, 'runId')]],
+    );
+    const kept = readRemoteConnectionState({
+      stateDir: shared.stateDir,
+      session: COLLIDING_SESSIONS[1],
+    });
+    assert.equal(kept?.leaseId, scopeOf(second, 'leaseId'));
+
+    fs.rmSync(shared.root, { recursive: true, force: true });
+  },
+);
+
+/** The digest earlier builds derived: the first 16 hex characters of SHA-256 over UTF-8. */
+function earlierDigest(identity: string): string {
+  return crypto.createHash('sha256').update(identity, 'utf8').digest('hex').slice(0, 16);
+}
+
+/** Rewrites a saved connection, and its generated profile if any, as an earlier build saved it. */
+function saveWithEarlierScope(workspace: Workspace, route: string, session: string) {
+  const location = { stateDir: workspace.stateDir, session };
+  const state = readRemoteConnectionState(location);
+  assert.ok(state?.clientId);
+  let earlier: RemoteConnectionState;
+  if (route === 'connect proxy') {
+    const clientId = earlierDigest([workspace.stateDir, PROXY_URL, session].join('\0'));
+    const profile = fs
+      .readFileSync(state.remoteConfigPath, 'utf8')
+      .replaceAll(state.clientId, clientId);
+    const remoteConfigPath = path.join(
+      path.dirname(state.remoteConfigPath),
+      'proxy-0123456789abcdef.json',
+    );
+    fs.writeFileSync(remoteConfigPath, profile);
+    earlier = {
+      ...state,
+      clientId,
+      runId: `proxy-${clientId}`,
+      remoteConfigPath,
+      remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
+    };
+  } else {
+    const digest = earlierDigest(session);
+    earlier = { ...state, clientId: `client-1.${digest}`, runId: `proxy-run.${digest}` };
+  }
+  writeRemoteConnectionState({ stateDir: workspace.stateDir, state: earlier });
+  return earlier;
+}
+
+test.each(['a leased remote config', 'connect proxy'])(
+  'a reconnect through %s keeps the scope its saved connection holds, and --force replaces it',
+  async (route) => {
+    const shared = workspace();
+    const session = COLLIDING_SESSIONS[0];
+    const remoteConfig = writeLeasedProfile(shared);
+    const connect = async (...extra: string[]) => {
+      const result = await runAgentCommand(shared, [
+        'connect',
+        ...(route === 'connect proxy'
+          ? ['proxy', '--daemon-base-url', PROXY_URL, '--platform', 'android']
+          : ['--remote-config', remoteConfig]),
+        '--session',
+        session,
+        ...extra,
+      ]);
+      assert.equal(result.code, null, result.stdout);
+      return readRemoteConnectionState({ stateDir: shared.stateDir, session });
+    };
+    await connect();
+    const earlier = saveWithEarlierScope(shared, route, session);
+
+    const reconnected = await connect();
+    assert.equal(reconnected?.clientId, earlier.clientId);
+    assert.equal(reconnected?.runId, earlier.runId);
+
+    const replaced = await connect('--force');
+    assert.notEqual(replaced?.clientId, earlier.clientId);
+    assert.notEqual(replaced?.runId, earlier.runId);
+
+    fs.rmSync(shared.root, { recursive: true, force: true });
+  },
+);
 
 // The same session in a fresh state dir has no saved lease id, so its CLI re-open allocates with a
 // fresh id under the same labels. The daemon refuses that as contention (#4909): the labels are not

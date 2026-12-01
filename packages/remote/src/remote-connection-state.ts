@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { resolveRemoteConfigPath, resolveRemoteConfigProfile } from './remote-config-core.ts';
 import type { RemoteConfigProfile } from './remote-config-schema.ts';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import {
   deviceIdentityFlag,
   isDeviceTarget,
@@ -16,7 +16,6 @@ import {
   type DeviceTarget,
   type PublicPlatform,
 } from '@agent-device/kernel/device';
-import { publishFileSync } from '@agent-device/host-kit/file';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { LeaseDevice, LeaseDeviceSpec } from '@agent-device/contracts/client';
@@ -35,6 +34,24 @@ import {
   parseLeaseDeviceKey,
   remoteSessionRequiredError,
 } from '@agent-device/contracts/lease-scope';
+import {
+  activeConnectionStatePath,
+  activeRecordOwner,
+  canonicalRemoteConnectionStatePath,
+  isActiveSessionPointer,
+  isMissingPathError,
+  isMovableLegacyRecord,
+  legacyRemoteConnectionFileName,
+  migrateLegacyRemoteConnectionState,
+  readRecordFile,
+  recordOwnerUnknownError,
+  remoteConnectionRecordsDir,
+  retireRecordAtActivePointer,
+  sessionMismatchError,
+  withRemoteConnectionRecords,
+  writeActiveSessionPointer,
+  writeJsonFile,
+} from './remote-connection-records.ts';
 
 export type CloudSessionBinding = {
   id: string;
@@ -239,17 +256,6 @@ type RemoteConnectionDefaults = {
   cloudSession?: CloudSessionBinding;
 };
 
-const REMOTE_CONNECTION_STATE_REASONS = {
-  // A saved connection file cannot be used for the session a command named: it names another session,
-  // a record from an older build cannot move to its session file because that file already exists, or
-  // the active-session pointer path holds a record whose owner is unproven. The refused file is kept,
-  // and so is the occupied session file.
-  sessionMismatch: { reason: 'connection_session_mismatch' },
-  // The session's own saved connection file, or the active-session pointer, could not be read or
-  // parsed, so no session is known to own it. It was neither replaced nor removed.
-  ownerUnknown: { reason: 'connection_record_owner_unknown' },
-} as const satisfies ReasonTable<'remote connections'>;
-
 /**
  * The saved connection `session` owns, read without a change to any file.
  *
@@ -262,9 +268,13 @@ export function readRemoteConnectionState(options: {
   stateDir: string;
   session: string;
 }): RemoteConnectionState | null {
-  const recordsDir = path.join(options.stateDir, 'remote-connections');
+  const recordsDir = remoteConnectionRecordsDir(options.stateDir);
   const canonical = canonicalRemoteConnectionStatePath(recordsDir, options.session);
-  const file = readRecordFile(canonical);
+  // The older path is read first. A move links the session's own path before it retires the older
+  // one, so reads in this order find a record that another process moves between them.
+  const legacyPath = path.join(recordsDir, legacyRemoteConnectionFileName(options.session));
+  const legacy = readRecordFile(legacyPath);
+  const file = legacyPath === canonical ? legacy : readRecordFile(canonical);
   if (file.kind === 'unknown') {
     throw recordOwnerUnknownError(options.session, canonical, file.cause);
   }
@@ -279,8 +289,6 @@ export function readRemoteConnectionState(options: {
     }
     return observedRemoteConnectionState(options.session, canonical, file.record);
   }
-  const legacyPath = path.join(recordsDir, legacyRemoteConnectionFileName(options.session));
-  const legacy = readRecordFile(legacyPath);
   return legacy.kind === 'owned' &&
     legacy.session === options.session &&
     isMovableLegacyRecord(recordsDir, legacyPath, legacy)
@@ -302,13 +310,22 @@ export function claimRemoteConnectionState(options: {
   session: string | undefined;
 }): RemoteConnectionState | null {
   const { stateDir, session } = options;
-  if (session !== undefined) return claimSessionRecord({ stateDir, session }).state;
-  const claimed = claimSessionRecord({ stateDir, session: 'default' }).state;
-  if (claimed) return claimed;
+  const sessions = session === undefined ? unnamedSessions(stateDir) : [session];
+  return withRemoteConnectionRecords(stateDir, sessions, () => {
+    if (session !== undefined) return claimSessionRecord({ stateDir, session }).state;
+    const claimed = claimSessionRecord({ stateDir, session: 'default' }).state;
+    if (claimed) return claimed;
+    const activeSession = activeRecordOwner(stateDir);
+    return activeSession === undefined
+      ? null
+      : claimSessionRecord({ stateDir, session: activeSession }).state;
+  });
+}
+
+/** The sessions an unnamed claim can reach: `default`, then the one the pointer names. */
+function unnamedSessions(stateDir: string): string[] {
   const activeSession = activeRecordOwner(stateDir);
-  return activeSession === undefined
-    ? null
-    : claimSessionRecord({ stateDir, session: activeSession }).state;
+  return activeSession === undefined ? ['default'] : ['default', activeSession];
 }
 
 /**
@@ -320,13 +337,13 @@ function claimSessionRecord(options: { stateDir: string; session: string }): {
   statePath: string;
   state: RemoteConnectionState | null;
 } {
-  const recordsDir = path.join(options.stateDir, 'remote-connections');
+  const recordsDir = remoteConnectionRecordsDir(options.stateDir);
   const statePath = canonicalRemoteConnectionStatePath(recordsDir, options.session);
   // A record at the name an older build wrote for this session moves to its owner's own path first.
   // That name can also open another session's record: it can be this session's own path, or a case
   // alias of the other session's older name. A hashed path is never a name an older build wrote.
   migrateLegacyRemoteConnectionState({
-    recordsDir,
+    stateDir: options.stateDir,
     source: path.join(recordsDir, legacyRemoteConnectionFileName(options.session)),
     session: options.session,
   });
@@ -373,25 +390,6 @@ function warnInvalidRecord(session: string, recordPath: string): void {
   });
 }
 
-function sessionMismatchError(session: string, recordPath: string, message: string): AppError {
-  return new AppError('COMMAND_FAILED', message, {
-    reason: REMOTE_CONNECTION_STATE_REASONS.sessionMismatch.reason,
-    session,
-    recordPath,
-    hint: `Remove ${recordPath} only if no session needs the connection it holds.`,
-  });
-}
-
-function recordOwnerUnknownError(session: string, recordPath: string, cause: unknown): AppError {
-  return new AppError('COMMAND_FAILED', 'The saved connection file could not be read.', {
-    reason: REMOTE_CONNECTION_STATE_REASONS.ownerUnknown.reason,
-    session,
-    recordPath,
-    cause: cause instanceof Error ? cause.message : String(cause),
-    hint: `Make ${recordPath} readable, or remove it if no session needs it.`,
-  });
-}
-
 export function writeRemoteConnectionState(options: {
   stateDir: string;
   state: RemoteConnectionState;
@@ -402,18 +400,18 @@ export function writeRemoteConnectionState(options: {
    */
   onSessionRecordCommitted?: () => void;
 }): void {
-  retireRecordAtActivePointer(options.stateDir, options.state.session);
-  const { statePath } = claimSessionRecord({
-    stateDir: options.stateDir,
-    session: options.state.session,
+  const { stateDir, state } = options;
+  fs.mkdirSync(remoteConnectionRecordsDir(stateDir), { recursive: true });
+  withRemoteConnectionRecords(stateDir, [state.session], () => {
+    retireRecordAtActivePointer(stateDir, state.session);
+    const { statePath } = claimSessionRecord({ stateDir, session: state.session });
+    writeJsonFile(statePath, {
+      ...state,
+      leaseProvider: canonicalLeaseProvider(state.leaseProvider),
+    });
+    options.onSessionRecordCommitted?.();
+    writeActiveSessionPointer(stateDir, state.session);
   });
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  writeJsonFile(statePath, {
-    ...options.state,
-    leaseProvider: canonicalLeaseProvider(options.state.leaseProvider),
-  });
-  options.onSessionRecordCommitted?.();
-  writeJsonFile(activeConnectionStatePath(options.stateDir), { session: options.state.session });
 }
 
 export function buildRemoteConnectionDaemonState(
@@ -430,7 +428,9 @@ export function buildRemoteConnectionDaemonState(
 }
 
 export function removeRemoteConnectionState(options: { stateDir: string; session: string }): void {
-  removeRemoteConnectionStateFile(options, claimSessionRecord(options).statePath);
+  withRemoteConnectionRecords(options.stateDir, [options.session], () => {
+    removeRemoteConnectionStateFile(options, claimSessionRecord(options).statePath);
+  });
 }
 
 function removeRemoteConnectionStateFile(
@@ -460,7 +460,7 @@ export function isRemoteConfigReferenced(options: {
   stateDir: string;
   remoteConfigPath: string;
 }): boolean {
-  const recordsDir = path.join(options.stateDir, 'remote-connections');
+  const recordsDir = remoteConnectionRecordsDir(options.stateDir);
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(recordsDir, { withFileTypes: true });
@@ -485,10 +485,6 @@ export function isRemoteConfigReferenced(options: {
     }
     return !isRemoteConnectionState(record) || record.remoteConfigPath === options.remoteConfigPath;
   });
-}
-
-function isMissingPathError(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
 }
 
 /** Reads the named connection, or the default session and then the active-session pointer. */
@@ -624,24 +620,52 @@ const MAX_RUN_ID_LENGTH = 128;
  * daemon reuses a lease for a matching run binding, so one session could take over, and release,
  * another's lease (#3931). Each session gets its own client and run, derived from its name, so the
  * same session finds its own lease again. A profile that names a lease the host issued keeps that
- * lease's scope.
+ * lease's scope. `stored` is the session's own saved connection: a client or run that an earlier
+ * build derived for this name is kept.
  */
 export function sessionLeaseScope(
   profile: Pick<RemoteConnectionState, 'leaseProvider' | 'leaseId' | 'clientId'> & {
     runId: string | undefined;
   },
   session: string,
+  stored?: Pick<RemoteConnectionState, 'runId' | 'clientId'>,
 ): { runId: string | undefined; clientId: string | undefined } {
   if (!isLeasedConnection(profile) || profile.leaseId !== undefined) {
     return { runId: profile.runId, clientId: profile.clientId };
   }
-  const suffix = crypto.createHash('sha256').update(session).digest('hex').slice(0, 16);
-  return {
+  const scoped = (suffix: string) => ({
     runId:
       profile.runId && `${profile.runId.slice(0, MAX_RUN_ID_LENGTH - suffix.length - 1)}.${suffix}`,
     clientId:
       profile.clientId === undefined ? suffix : `${profile.clientId.slice(0, 111)}.${suffix}`,
+  });
+  const digests = sessionIdentityDigests(session);
+  const current = scoped(digests.current);
+  const earlier = scoped(digests.earlier);
+  return {
+    runId: stored && stored.runId === earlier.runId ? earlier.runId : current.runId,
+    clientId: stored && stored.clientId === earlier.clientId ? earlier.clientId : current.clientId,
   };
+}
+
+/**
+ * The digests that stand for a session name inside a client or run ID.
+ *
+ * `current` is for a new scope and no two names share its input. UTF-8 names a string without loss
+ * unless it holds a lone surrogate, which UTF-8 writes as U+FFFD. Such a name, and a name that holds
+ * U+FFFD itself, hashes its UTF-16 code units behind a byte that UTF-8 never produces.
+ *
+ * `earlier` hashes the UTF-8 form of every name, as earlier builds did. Only a session whose own
+ * saved connection already holds it may keep it. For any other name the two are equal.
+ */
+export function sessionIdentityDigests(identity: string): { current: string; earlier: string } {
+  const utf8 = Buffer.from(identity, 'utf8');
+  const lossless = utf8.includes('\uFFFD')
+    ? Buffer.concat([Buffer.from([0xff]), Buffer.from(identity, 'utf16le')])
+    : utf8;
+  const digest = (bytes: Buffer) =>
+    crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  return { current: digest(lossless), earlier: digest(utf8) };
 }
 
 /**
@@ -703,155 +727,6 @@ export function hashRemoteConfigFile(configPath: string): string {
   }
 }
 
-/** The pointer to the machine-wide active session. It is not a session record and never names one. */
-const ACTIVE_SESSION_FILE_NAME = '.active-session.json';
-
-/** A session name that is a file name on its own. It cannot start with `.`, so it never names the pointer. */
-const PLAIN_SESSION_NAME = /^[a-z0-9_-][a-z0-9._-]*$/;
-
-/**
- * Where a session's saved connection lives. The name alone decides it, and no two sessions share it.
- *
- * A plain name is stored under itself. Any other name is stored under the SHA-256 of its UTF-16 code
- * units, so names that differ only in case, or in lone surrogates, get different files. Neither form
- * can be a case alias of another session's file or of the active-session pointer.
- */
-function canonicalRemoteConnectionStatePath(recordsDir: string, session: string): string {
-  if (PLAIN_SESSION_NAME.test(session)) return path.join(recordsDir, `${session}.json`);
-  const identity = crypto
-    .createHash('sha256')
-    .update(Buffer.from(session, 'utf16le'))
-    .digest('hex');
-  return path.join(recordsDir, `~${identity}.json`);
-}
-
-/**
- * The file name a build that sanitized session names wrote for `session`. On a case-insensitive
- * filesystem it also opens the file of any session whose name differs only in case.
- */
-function legacyRemoteConnectionFileName(session: string): string {
-  if (session === '') return 'default.json';
-  const safe = session.replaceAll(/[^a-zA-Z0-9._-]/g, '_');
-  if (safe === session) return `${safe}.json`;
-  const suffix = crypto.createHash('sha256').update(session).digest('hex').slice(0, 8);
-  return `${safe}-${suffix}.json`;
-}
-
-type RecordFile =
-  | { kind: 'absent' }
-  /** The file exists but could not be read or parsed, or names no session: its owner is unknown. */
-  | { kind: 'unknown'; cause: unknown }
-  | OwnedRecordFile;
-
-type OwnedRecordFile = { kind: 'owned'; session: string; record: Record<string, unknown> };
-
-/** What the file at `filePath` holds. Only `ENOENT` means absent. */
-function readRecordFile(filePath: string): RecordFile {
-  let text: string;
-  try {
-    text = fs.readFileSync(filePath, 'utf8');
-  } catch (error) {
-    return isMissingPathError(error) ? { kind: 'absent' } : { kind: 'unknown', cause: error };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    return { kind: 'unknown', cause: error };
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { kind: 'unknown', cause: 'The file holds no JSON object.' };
-  }
-  const record = parsed as Record<string, unknown>;
-  return typeof record.session === 'string'
-    ? { kind: 'owned', session: record.session, record }
-    : { kind: 'unknown', cause: 'The file names no session.' };
-}
-
-/** Whether a parsed file is an active-session pointer, which holds only the session it points at. */
-function isActiveSessionPointer(record: Record<string, unknown>): boolean {
-  return Object.keys(record).every((key) => key === 'session');
-}
-
-/**
- * Moves a record an older build left at `source` to its owner's own path, then removes `source`.
- *
- * The owner is the session the record names, and only when `source` is a name an older build wrote
- * for that session, compared case-insensitively. A file whose owner is unknown or unproven is left
- * in place. When the owner's own path is already taken by a different file, `source` is kept and the
- * command is refused: one of the two records would otherwise be lost.
- */
-function migrateLegacyRemoteConnectionState(options: {
-  recordsDir: string;
-  source: string;
-  session: string;
-}): boolean {
-  const file = readRecordFile(options.source);
-  if (file.kind !== 'owned' || !isMovableLegacyRecord(options.recordsDir, options.source, file)) {
-    return false;
-  }
-  const target = canonicalRemoteConnectionStatePath(options.recordsDir, file.session);
-  try {
-    fs.linkSync(options.source, target);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    if (!isSameFile(options.source, target)) {
-      throw sessionMismatchError(
-        options.session,
-        options.source,
-        'An older saved connection cannot move to its session file, because that file already exists.',
-      );
-    }
-  }
-  fs.rmSync(options.source, { force: true });
-  return true;
-}
-
-/**
- * Whether `file` is a record an older build left at `source` for the session it names: `source` is a
- * name an older build wrote for that session, compared case-insensitively, and not its own path. A
- * pointer at the active-session pointer path, or at a case alias of it, is no record.
- */
-function isMovableLegacyRecord(recordsDir: string, source: string, file: OwnedRecordFile): boolean {
-  const sourceName = path.basename(source).toLowerCase();
-  if (sourceName === ACTIVE_SESSION_FILE_NAME && isActiveSessionPointer(file.record)) return false;
-  // Canonical names hold no upper-case letters, so a name that folds onto the target IS the target.
-  if (path.basename(canonicalRemoteConnectionStatePath(recordsDir, file.session)) === sourceName) {
-    return false;
-  }
-  return legacyRemoteConnectionFileName(file.session).toLowerCase() === sourceName;
-}
-
-function isSameFile(left: string, right: string): boolean {
-  const a = fs.statSync(left);
-  const b = fs.statSync(right);
-  return a.dev === b.dev && a.ino === b.ino;
-}
-
-/**
- * Keeps a full record an older build wrote at the active-session pointer path, or at a case alias of
- * it, from being replaced by the next pointer write. A record whose owner is proven moves to that
- * owner's own path first. A file whose owner is unknown refuses the write.
- */
-function retireRecordAtActivePointer(stateDir: string, session: string): void {
-  const recordsDir = path.join(stateDir, 'remote-connections');
-  const activePath = activeConnectionStatePath(stateDir);
-  const file = readRecordFile(activePath);
-  if (file.kind === 'absent') return;
-  if (file.kind === 'unknown') throw recordOwnerUnknownError(session, activePath, file.cause);
-  if (isActiveSessionPointer(file.record)) return;
-  if (migrateLegacyRemoteConnectionState({ recordsDir, source: activePath, session })) return;
-  throw sessionMismatchError(
-    session,
-    activePath,
-    'The active-session pointer path holds a saved connection whose owner is unproven.',
-  );
-}
-
-function activeConnectionStatePath(stateDir: string): string {
-  return path.join(stateDir, 'remote-connections', ACTIVE_SESSION_FILE_NAME);
-}
-
 /**
  * The connection the active-session pointer names, read without a change to any file.
  *
@@ -865,20 +740,6 @@ export function readActiveConnectionState(options: {
   return session === undefined
     ? null
     : readRemoteConnectionState({ stateDir: options.stateDir, session });
-}
-
-/**
- * The session the active-session pointer names, or the owner of a full record an older build wrote at
- * the pointer path when that path is the older name of the session the record names.
- */
-function activeRecordOwner(stateDir: string): string | undefined {
-  const activePath = activeConnectionStatePath(stateDir);
-  const file = readRecordFile(activePath);
-  if (file.kind !== 'owned') return undefined;
-  const isPointer = isActiveSessionPointer(file.record);
-  return isPointer || isMovableLegacyRecord(path.dirname(activePath), activePath, file)
-    ? file.session
-    : undefined;
 }
 
 export function fingerprint(value: string | undefined): string | undefined {
@@ -907,14 +768,6 @@ function resolveConnectionProfile(
     }
     throw error;
   }
-}
-
-function writeJsonFile(filePath: string, value: unknown): void {
-  publishFileSync({
-    destination: filePath,
-    contents: `${JSON.stringify(value, null, 2)}\n`,
-    mode: 0o600,
-  });
 }
 
 function sanitizeDaemonBaseUrl(value: string | undefined): string | undefined {

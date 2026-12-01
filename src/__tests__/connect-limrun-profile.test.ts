@@ -276,7 +276,7 @@ test('connect limrun reconnects to the saved named session and profile', async (
   vi.stubEnv('LIMRUN_API_KEY', 'lim_test_key');
   vi.useFakeTimers({ toFake: ['Date'] });
   const session = 'limrun-repeat';
-  const savedRunId = `limrun-${buildConnectClientId('limrun', stateDir, session)}`;
+  const savedRunId = `limrun-${buildConnectClientId(['limrun', stateDir, session])}`;
   const connect = async (runId?: string) =>
     await captureConnectStdout(async () => {
       await connectCommand({

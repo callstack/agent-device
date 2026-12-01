@@ -19,7 +19,7 @@ import {
 import { withPluginConnection } from '@agent-device/plugins/load';
 import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection';
 import { readMetroProfileFields } from './profile-fields.ts';
-import { buildConnectClientId } from './client-id.ts';
+import { buildConnectClientId, buildSessionClientId } from './client-id.ts';
 import { persistAndResolveGeneratedProfile, requireConnectionTarget } from './generated-config.ts';
 import { inspectHostedAttachment } from './cloud-plugin-attachment.ts';
 import { attachmentInput, type PluginCloudAttachment } from './cloud-attachment-schema.ts';
@@ -116,7 +116,7 @@ export async function resolveCloudSessionProfile(
   session: CreatedCloudSession,
 ): Promise<ResolvedConnectProfile> {
   const { binding, attachment } = session;
-  const clientId = buildConnectClientId('cloud', binding.baseUrl, binding.id);
+  const clientId = buildConnectClientId(['cloud', binding.baseUrl, binding.id]);
   const flags = {
     ...context.flags,
     daemonBaseUrl: undefined,
@@ -240,7 +240,7 @@ export async function resolveConnectProviderProfile(options: {
 
 function resolveConfiguredDaemon(context: AdapterContext, daemonBaseUrl: string): ConnectProfile {
   const { flags } = context;
-  const clientId = buildConnectClientId(context.stateDir, daemonBaseUrl, flags.session);
+  const clientId = buildSessionClientId(context, [context.stateDir, daemonBaseUrl, flags.session]);
   return persistAndResolveGeneratedProfile({
     ...context,
     provider: 'daemon',
@@ -277,12 +277,12 @@ async function resolveProviderConnectionProfile(
       'INVALID_ARGS',
       `Provider connection profile must select its declared provider: ${provider}`,
     );
-  const clientId = buildConnectClientId(
+  const clientId = buildSessionClientId(context, [
     provider,
     context.stateDir,
     context.flags.session,
     resolved.profile.device,
-  );
+  ]);
   return persistAndResolveGeneratedProfile({
     ...context,
     ...resolved,

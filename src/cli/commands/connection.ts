@@ -139,6 +139,7 @@ async function saveConnectProfile(
   const cloud = publication?.cloud;
   const { flags: connectFlags, connection: connectionMetadata } = scopeConnectProfile(
     flags,
+    stateDir,
     resolved,
     host,
   );
@@ -454,6 +455,7 @@ async function cleanupForcedPreviousConnection(
  */
 function scopeConnectProfile(
   flags: CliFlags,
+  stateDir: string,
   resolved: { flags: CliFlags; remoteConfigPath: string },
   host: HostEnvironment,
 ): { flags: CliFlags; connection: RemoteConnectionRequestMetadata | undefined } {
@@ -467,9 +469,14 @@ function scopeConnectProfile(
   if (!flags.remoteConfig || flags.session === undefined) {
     return { flags: resolvedFlags, connection: buildRemoteConnectionRequestMetadata(profile) };
   }
+  // `--force` replaces the saved connection, so nothing of its scope carries over.
+  const stored = flags.force
+    ? null
+    : readRemoteConnectionState({ stateDir, session: flags.session });
   const scope = sessionLeaseScope(
     { ...profile, leaseId: resolvedFlags.leaseId, runId: profile.runId },
     flags.session,
+    stored ?? undefined,
   );
   return {
     flags:
