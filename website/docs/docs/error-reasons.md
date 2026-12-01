@@ -1165,6 +1165,7 @@ These reasons can come from more than one command.
 | `provider-request-failed` | Revyl refused a request it never routed, with a status that settles the failure. |
 | `request_timeout` | Revyl gave no response before the request's own deadline passed. |
 | `invalid_provider_url` | `REVYL_API_URL` is not an origin Revyl's API can be addressed at. |
+| `provider-request-too-large` | The request body is larger than the attached session's route accepts. |
 | `provider-session-identity-mismatch` | Revyl started a session under an identity agent-device did not issue for the lease. |
 | `provider-start-refused` | Revyl refused to start the device and named why in its start answer. |
 | `provider-start-failed` | Revyl's worker connection ended in a state that never serves the device. |
