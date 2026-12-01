@@ -7,6 +7,7 @@ import {
   REVYL_START_DEVICE_TIMEOUT_MS,
   isRevylSessionGone,
   revylFailureRefusedTheRequest,
+  type RevylActionClient,
   type RevylClient,
 } from './revyl-client.ts';
 import type {
@@ -73,7 +74,7 @@ export type RevylSession = Readonly<{
    */
   preciseOrientation: boolean;
   device: DeviceInfo;
-  client: RevylClient;
+  client: RevylActionClient;
   lease: DeviceLease;
   /**
    * The app this session last launched, which is the only one Revyl's `/kill_app` can end: that action
@@ -189,6 +190,39 @@ export async function startRevylSession(
     };
   } catch (error) {
     return { status: 'failed', error, rented: { runId, sessionId, state: 'confirmed' } };
+  }
+}
+
+/**
+ * Binds a lease to a session that another owner already started and connected, with one `health`
+ * read for what the session reports about its screen and gestures. It never sends `start_device`
+ * or the worker-connection poll, and the start rents nothing: the session's owner ends it.
+ */
+export async function attachRevylSession(
+  client: RevylActionClient,
+  lease: DeviceLease,
+  input: Readonly<{ platform: RevylPlatform; sessionId: string; signal?: AbortSignal }>,
+): Promise<RevylStart> {
+  const { platform, sessionId } = input;
+  try {
+    const health = await client.getWorkerHealth(sessionId, input.signal);
+    return {
+      status: 'ready',
+      session: {
+        platform,
+        runId: sessionId,
+        sessionId: sessionId,
+        screen: readRevylScreenSize(health),
+        dragDuration: health.supports_explicit_drag_duration === true,
+        preciseOrientation: health.supports_precise_orientation === true,
+        device: buildRevylDevice(platform, lease, sessionId),
+        client,
+        lease,
+        launchedApp: {},
+      },
+    };
+  } catch (error) {
+    return { status: 'failed', error };
   }
 }
 
@@ -532,7 +566,7 @@ async function sleepBefore(deadline: RevylDeadline, signal?: AbortSignal): Promi
  * timeout loses the device. A session Revyl reports gone stops the timer, since no later read can
  * refresh it. The timer never keeps the process alive.
  */
-export function keepRevylSessionAlive(client: RevylClient, runId: string): () => void {
+export function keepRevylSessionAlive(client: RevylActionClient, runId: string): () => void {
   let refreshing = false;
   const timer = setInterval(() => {
     if (refreshing) return;

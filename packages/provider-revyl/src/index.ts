@@ -2,6 +2,7 @@ import type { ProviderAgentDevicePlugin, ProviderPluginHost } from 'agent-device
 import { REVYL_PROVIDER } from './device.ts';
 import { REVYL_API_KEY_VARIABLE, REVYL_API_URL_VARIABLE } from './credentials.ts';
 import { setupRevylPlugin } from './plugin-setup.ts';
+import { bindRevylAttachment, inspectRevylAttachment } from './hosted-attachment.ts';
 
 export type RevylPluginOptions = {
   /** Used instead of `REVYL_API_KEY` when set. */
@@ -64,6 +65,10 @@ function revyl(options: RevylPluginOptions = {}): ProviderAgentDevicePlugin {
             )
               .createRevylConnection(withCredentials(context.host))
               .verify(context),
+        },
+        hostedAttachment: {
+          inspect: (input) => inspectRevylAttachment(input),
+          bind: async (host, input) => await bindRevylAttachment(host, input),
         },
         setup: async (host) => await setupRevylPlugin(withCredentials(host)),
       },

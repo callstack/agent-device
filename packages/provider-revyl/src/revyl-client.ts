@@ -1,5 +1,6 @@
 import {
   AppError,
+  CLOUD_ATTACHMENT_REASONS,
   REQUEST_CANCELED_REASONS,
   type AppErrorCode,
   type ReasonTable,
@@ -43,12 +44,25 @@ const DEVICE_PROXY_GET_ACTIONS = new Set([
   'appearance',
 ]);
 
+/**
+ * The route of an attached session: device actions go to `<proxyBaseUrl>/<action>` with `token`,
+ * which works only on that route for that one session.
+ */
+export type RevylAttachedRoute = Readonly<{ proxyBaseUrl: string; token: string }>;
+
 export type RevylClientOptions = Readonly<{
   apiKey: string;
   backendUrl?: string;
   clientVersion: string;
   fetch?: typeof fetch;
 }>;
+
+type RevylRouteOptions = Readonly<
+  { clientVersion: string; fetch?: typeof fetch } & (
+    | { apiKey: string; backendUrl?: string; attached?: undefined }
+    | { attached: RevylAttachedRoute }
+  )
+>;
 
 /**
  * Request outcomes the Revyl client, deployment and snapshot code all publish. With
@@ -83,9 +97,16 @@ const REVYL_HTTP_REASONS = {
   invalidProviderUrl: { reason: 'invalid_provider_url' },
 } as const satisfies ReasonTable<'revyl provider'>;
 
+/** What the route of an attached session answers instead of Revyl. */
+const REVYL_ATTACHED_REASONS = {
+  // The request body is larger than the attached session's route accepts.
+  requestTooLarge: { reason: 'provider-request-too-large' },
+} as const satisfies ReasonTable<'revyl provider'>;
+
 /** The `details.reason` spellings the Revyl client publishes: its HTTP rows and the shared outcomes. */
 type RevylProviderReason =
   | (typeof REVYL_HTTP_REASONS)[keyof typeof REVYL_HTTP_REASONS]['reason']
+  | (typeof REVYL_ATTACHED_REASONS)[keyof typeof REVYL_ATTACHED_REASONS]['reason']
   | (typeof REVYL_OUTCOME_REASONS)[keyof typeof REVYL_OUTCOME_REASONS]['reason'];
 
 /**
@@ -173,11 +194,43 @@ export type RevylClient = Readonly<{
   verifyCredentials(signal?: AbortSignal): Promise<void>;
 }>;
 
+/** The device actions of one session, without the calls that start, end or authenticate one. */
+export type RevylActionClient = Omit<
+  RevylClient,
+  'startDevice' | 'getWorkerConnection' | 'stopDeviceSession' | 'verifyCredentials'
+>;
+
 export function createRevylClient(options: RevylClientOptions): RevylClient {
-  const backendUrl = resolveRevylBackendUrl(options.backendUrl ?? REVYL_DEFAULT_BACKEND_URL);
+  return createRoutedClient(options);
+}
+
+/**
+ * The client of an attached session: only the device actions, sent to the session's own route with
+ * its scoped token. It has no call that starts, ends or authenticates a session.
+ */
+export function createRevylActionClient(
+  route: RevylAttachedRoute,
+  clientVersion: string,
+): RevylActionClient {
+  const client = createRoutedClient({ attached: route, clientVersion });
+  return Object.freeze({
+    backendUrl: client.backendUrl,
+    getWorkerHealth: client.getWorkerHealth,
+    getWorkerHierarchy: client.getWorkerHierarchy,
+    captureWorkerScreenshot: client.captureWorkerScreenshot,
+    workerAction: client.workerAction,
+    createSessionArtifactUpload: client.createSessionArtifactUpload,
+    uploadSessionArtifact: client.uploadSessionArtifact,
+    startInstall: client.startInstall,
+    getInstallStatus: client.getInstallStatus,
+  });
+}
+
+function createRoutedClient(options: RevylRouteOptions): RevylClient {
+  const { proxy, backendUrl, bearer } = resolveRevylRoute(options);
   const fetchImpl = options.fetch ?? fetch;
   const baseHeaders = {
-    Authorization: `Bearer ${options.apiKey}`,
+    Authorization: `Bearer ${bearer}`,
     Accept: 'application/json',
     'User-Agent': `agent-device/${options.clientVersion}`,
     'X-Revyl-Client': REVYL_ATTRIBUTION,
@@ -203,14 +256,14 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
   /** A successful call whose body is JSON, or the typed error its status names. */
   async function json<T>(request: RevylRequest): Promise<T> {
     const response = await send(request);
-    assertSuccess(request, response);
+    assertSuccess(request, response, proxy !== undefined);
     return parseJson<T>(request, response);
   }
 
   /** A successful call whose body is raw text or bytes; a binary action still reports errors as JSON. */
   async function body(request: RevylRequest): Promise<Uint8Array> {
     const response = await send(request);
-    assertSuccess(request, response);
+    assertSuccess(request, response, proxy !== undefined);
     return response.body;
   }
 
@@ -221,7 +274,8 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
   ): RevylRequest {
     return {
       method: DEVICE_PROXY_GET_ACTIONS.has(action) ? 'GET' : 'POST',
-      path: `/api/v1/execution/device-proxy/${encodeURIComponent(workflowRunId)}/${action}`,
+      // An attached session's route names its own session, so it carries no run id.
+      path: `${proxy?.path ?? `/api/v1/execution/device-proxy/${encodeURIComponent(workflowRunId)}`}/${action}`,
       workerAction: true,
       route: 'session',
       ...(signal === undefined ? {} : { signal }),
@@ -293,7 +347,10 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
     createSessionArtifactUpload(sessionId, fileSize, contentType, signal) {
       return json<RevylSessionArtifactUpload>({
         method: 'POST',
-        path: `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}/artifacts/upload-url`,
+        path:
+          proxy === undefined
+            ? `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}/artifacts/upload-url`
+            : `${proxy.path}/artifacts/upload-url`,
         body: { file_size: fileSize, content_type: contentType },
         route: 'session',
         ...(signal === undefined ? {} : { signal }),
@@ -434,8 +491,9 @@ function requestTimedOut(request: RevylRequest, cause: unknown): AppError {
 }
 
 /** A non-2xx answer becomes the typed error its status names, with Revyl's own detail attached. */
-function assertSuccess(request: RevylRequest, response: RevylResponse): void {
+function assertSuccess(request: RevylRequest, response: RevylResponse, proxied: boolean): void {
   if (response.status >= 200 && response.status < 300) return;
+  if (proxied) assertAttachedRouteSuccess(request, response);
   const detail = responseDetail(response);
   const failure = revylFailure(request.route ?? 'general', response.status);
   const details: Record<string, unknown> = {
@@ -454,6 +512,51 @@ function assertSuccess(request: RevylRequest, response: RevylResponse): void {
     }`,
     details,
   );
+}
+
+/**
+ * The route of an attached session answers some failures itself, with its own `error` code. A 401
+ * is always the route's, never Revyl's: the session token expired or was replaced. A 409
+ * `session_not_running` says the session ended.
+ */
+function assertAttachedRouteSuccess(request: RevylRequest, response: RevylResponse): void {
+  const code = parseJsonObject(response)?.error;
+  const failure = attachedRouteFailure(response.status, code);
+  if (failure === undefined) return;
+  throw new AppError(failure.code, failure.message, {
+    reason: failure.reason,
+    path: request.path,
+    status: response.status,
+    hint: failure.hint,
+  });
+}
+
+function attachedRouteFailure(status: number, code: unknown) {
+  if (status === 401) {
+    return {
+      code: 'UNAUTHORIZED' as const,
+      reason: CLOUD_ATTACHMENT_REASONS.tokenRejected.reason,
+      message: 'The token of this Revyl session expired or was replaced.',
+      hint: 'Run agent-device connect cloud again with the same options to renew it.',
+    };
+  }
+  if (status === 409 && code === 'session_not_running') {
+    return {
+      code: 'SESSION_NOT_FOUND' as const,
+      reason: CLOUD_ATTACHMENT_REASONS.sessionEnded.reason,
+      message: 'This Revyl session ended.',
+      hint: 'Run agent-device disconnect to clear it, then connect again for a new device.',
+    };
+  }
+  if (status === 413) {
+    return {
+      code: 'INVALID_ARGS' as const,
+      reason: REVYL_ATTACHED_REASONS.requestTooLarge.reason,
+      message: 'The request is larger than this Revyl session accepts.',
+      hint: 'Send less data in one command, such as shorter text.',
+    };
+  }
+  return undefined;
 }
 
 /**
@@ -677,6 +780,59 @@ export function revylFailureRefusedTheRequest(error: unknown): boolean {
 export function isRevylSessionGone(error: unknown): boolean {
   return (
     error instanceof AppError && error.details?.reason === REVYL_HTTP_REASONS.sessionGone.reason
+  );
+}
+
+/** Where the client sends requests, and the bearer it sends with each one. */
+function resolveRevylRoute(options: RevylRouteOptions): {
+  proxy: { origin: string; path: string } | undefined;
+  backendUrl: string;
+  bearer: string;
+} {
+  if (options.attached !== undefined) {
+    const proxy = resolveRevylAttachedRoute(options.attached.proxyBaseUrl);
+    return { proxy, backendUrl: proxy.origin, bearer: options.attached.token };
+  }
+  return {
+    proxy: undefined,
+    backendUrl: resolveRevylBackendUrl(options.backendUrl ?? REVYL_DEFAULT_BACKEND_URL),
+    bearer: options.apiKey,
+  };
+}
+
+/**
+ * The route of an attached session is exactly `/v1/sessions/<id>/revyl`: no dot segment, encoded
+ * character or second path can reach another route on that origin.
+ */
+export const REVYL_ATTACHED_PATH = /^\/v1\/sessions\/([A-Za-z0-9_-]{1,128})\/revyl$/;
+
+/** The origin and path of an attached session's route, under the backend URL's own rules. */
+export function resolveRevylAttachedRoute(raw: string): { origin: string; path: string } {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw invalidAttachedRoute();
+  }
+  const loopback = isLoopbackHostname(url.hostname);
+  if (
+    (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !REVYL_ATTACHED_PATH.test(url.pathname)
+  ) {
+    throw invalidAttachedRoute();
+  }
+  return { origin: url.origin, path: url.pathname };
+}
+
+function invalidAttachedRoute(): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    'A Revyl session route must be an HTTPS origin followed by /v1/sessions/<id>/revyl.',
+    { reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason },
   );
 }
 
