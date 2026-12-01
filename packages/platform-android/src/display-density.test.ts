@@ -61,3 +61,16 @@ test('a scope sees only the densities its own captures measured, even when scope
   expect(second.measured(device)).toBe(3);
   expect(createAndroidDensityScope().measured(device)).toBeUndefined();
 });
+
+test('a scope opened inside another keeps its captures from the outer scope', async () => {
+  const outer = createAndroidDensityScope();
+  const inner = createAndroidDensityScope();
+
+  await outer.run(async () => {
+    recordAndroidDisplayDensity(device, 2);
+    await inner.run(async () => recordAndroidDisplayDensity(device, 3));
+  });
+
+  expect(outer.measured(device)).toBe(2);
+  expect(inner.measured(device)).toBe(3);
+});

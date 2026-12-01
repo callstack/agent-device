@@ -514,6 +514,35 @@ test.each([
   expect(sent.scrolls.map(({ options }) => options.pixels)).toEqual(pixels);
 });
 
+test.each([
+  { name: 'a native press', req: request('press', { positionals: ['100', '200'] }, 'native') },
+  {
+    name: 'a request with no unit',
+    req: request('snapshot', { meta: { coordinateUnit: undefined } }),
+  },
+  { name: 'a dp press', req: request('press', { positionals: ['100', '200'] }) },
+])('$name dispatches inside a density scope of its own', async ({ req }) => {
+  const scopes: string[] = [];
+  const { handler } = makeHandler(ANDROID_EMULATOR, {
+    androidObservation: {
+      ...clearAndroidObservationFixture,
+      readPixelDensity: async () => 2.5,
+      openDensityScope: async () => ({
+        run: async (task) => {
+          scopes.push('entered');
+          return await task();
+        },
+        measured: () => undefined,
+      }),
+    },
+  });
+
+  const response = await handler(req);
+
+  expect(response).toMatchObject({ ok: true });
+  expect(scopes).toEqual(['entered']);
+});
+
 test('a result converts with the density its own capture measured, not the one the request read', async () => {
   const { handler } = makeHandler(ANDROID_EMULATOR, {
     androidObservation: {

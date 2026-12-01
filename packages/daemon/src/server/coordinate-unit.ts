@@ -39,9 +39,10 @@ type Scale = (value: number) => number;
  * unit, so only a fractional pixel amount is rounded. A request that stays native must send whole
  * pixel amounts.
  *
- * The density is never carried from one request to the next. Each request converts with the
- * density its own helper captures measured (`openDensityScope`), else with one `wm density` read
- * made for it. A request that sends geometry reads it before dispatch, and is refused when no density
+ * The density is never carried from one request to the next. Every routed request, native and
+ * nested ones included, dispatches inside its own density scope (`openDensityScope`), so a capture
+ * records only for the request that made it, never for the request around it. A dp request
+ * converts with the density its own captures measured, else with one `wm density` read made for it. A request that sends geometry reads it before dispatch, and is refused when no density
  * answers; the rest stay in pixels, labeled `px`.
  */
 export async function runInCoordinateUnit(
@@ -57,18 +58,21 @@ export async function runInCoordinateUnit(
       { dispatched: 'no' },
     );
   }
+  const densities = await androidObservation.openDensityScope();
+  const dispatchInScope = async (routed: LockedRequestScope) =>
+    await densities.run(async () => await dispatch(routed));
   if (scope.req.command === 'batch') {
-    return nativeBatchStepRefusal(scope) ?? (await dispatch(scope));
+    return nativeBatchStepRefusal(scope) ?? (await dispatchInScope(scope));
   }
-  if (!commandCarriesScreenGeometry(scope.req.command)) return await dispatch(scope);
+  if (!commandCarriesScreenGeometry(scope.req.command)) return await dispatchInScope(scope);
   if (unit !== 'dp') {
-    return wholePixelAmountRefusal(scope.req) ?? (await dispatch(scope));
+    return wholePixelAmountRefusal(scope.req) ?? (await dispatchInScope(scope));
   }
-  const frame = await openFrame(scope, androidObservation);
+  const frame = await openFrame(scope, androidObservation, densities);
   if ('refusal' in frame) return frame.refusal;
   let response: DaemonResponse;
   try {
-    response = await frame.densities.run(async () => await dispatch(frame.scope));
+    response = await dispatchInScope(frame.scope);
   } catch (error) {
     const failure = asAppError(error);
     const coordinates = await frame.coordinatesFor();
@@ -80,8 +84,6 @@ export async function runInCoordinateUnit(
 
 type Frame = Readonly<{
   scope: LockedRequestScope;
-  /** The densities the request's own captures measure; dispatch runs inside it. */
-  densities: AndroidDensityScope;
   /** The unit the response is published in; `undefined` when no device was bound. */
   coordinatesFor(): Promise<ResponseCoordinates | undefined>;
 }>;
@@ -93,8 +95,8 @@ type Frame = Readonly<{
 async function openFrame(
   scope: LockedRequestScope,
   androidObservation: AndroidObservationAdapter,
+  densities: AndroidDensityScope,
 ): Promise<Frame | Readonly<{ refusal: DaemonResponse }>> {
-  const densities = await androidObservation.openDensityScope();
   const toPixels = readRequestGeometry(scope.req);
   const sessionDevice = scope.existingSession?.device;
   const convertsInbound = toPixels !== undefined && sessionDevice?.platform === 'android';
@@ -117,7 +119,6 @@ async function openFrame(
   }
   let boundDevice: DeviceInfo | undefined;
   return {
-    densities,
     scope: {
       ...scope,
       req,
