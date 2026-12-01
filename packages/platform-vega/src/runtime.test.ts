@@ -29,6 +29,26 @@ const SERVED_ON_VEGA_TV = [
   { operation: 'tvRemote', label: 'tv-remote' },
 ] as const;
 
+type VegaBinding = Awaited<ReturnType<ReturnType<typeof createVegaPlatformRuntime>['bind']>>;
+
+function expectServedOnVegaTv(binding: VegaBinding, isVegaTv: boolean): void {
+  for (const { operation, label } of SERVED_ON_VEGA_TV) {
+    expect(binding.facts.operations[operation].available, operation).toBe(isVegaTv);
+    expect(typeof binding.operations[operation], operation).toBe(
+      isVegaTv ? 'function' : 'undefined',
+    );
+    expect(binding.facts.operations[operation], operation).toMatchObject(
+      isVegaTv
+        ? { available: true }
+        : {
+            available: false,
+            reason: 'unsupported-device-kind',
+            hint: `${label} currently supports only Vega TV devices.`,
+          },
+    );
+  }
+}
+
 test.each([
   {
     name: 'Vega Virtual Device TV',
@@ -147,21 +167,7 @@ test.each([
     expect(binding.facts.operations.listApps).toMatchObject({ available: false });
     const isVegaTv =
       device.target === 'tv' && (device.kind === 'emulator' || device.kind === 'device');
-    for (const { operation, label } of SERVED_ON_VEGA_TV) {
-      expect(binding.facts.operations[operation].available, operation).toBe(isVegaTv);
-      expect(typeof binding.operations[operation], operation).toBe(
-        isVegaTv ? 'function' : 'undefined',
-      );
-      expect(binding.facts.operations[operation], operation).toMatchObject(
-        isVegaTv
-          ? { available: true }
-          : {
-              available: false,
-              reason: 'unsupported-device-kind',
-              hint: `${label} currently supports only Vega TV devices.`,
-            },
-      );
-    }
+    expectServedOnVegaTv(binding, isVegaTv);
     expect(binding.facts.operations.captureSnapshotWithCustomActions).toMatchObject({
       available: false,
     });
