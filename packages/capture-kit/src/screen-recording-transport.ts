@@ -117,7 +117,7 @@ export async function startTransportScreenRecording<Collectible>(params: {
     throw error;
   }
   const handle = createScreenRecordingLiveHandle(
-    transportRecordingSnapshot(transport.backend, input),
+    createTransportRecordingSnapshot(transport.backend, input),
     {
       finish: async (current) => {
         const collectible = await stopOnce();
@@ -178,7 +178,7 @@ function memoizeStop<Collectible>(transport: ScreenRecordingTransport<Collectibl
     }));
 }
 
-function transportRecordingSnapshot(
+export function createTransportRecordingSnapshot(
   backend: string,
   input: ScreenRecordingStartInput,
 ): ScreenRecordingLiveSnapshot {

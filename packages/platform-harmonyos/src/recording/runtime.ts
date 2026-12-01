@@ -7,6 +7,7 @@ import {
   isRequestCanceledError,
 } from '@agent-device/kernel/errors';
 import { encodeScreenRecordingCompletionMetadata } from '@agent-device/capture-kit/screen-recording-session-resource';
+import { createTransportRecordingSnapshot } from '@agent-device/capture-kit/screen-recording-transport';
 import { readReplayableStoredCompletion } from '@agent-device/capture-kit/screen-recording-stop-recovery';
 import type {
   DurableCaptureProgress,
@@ -159,7 +160,13 @@ async function startHarmonyRecording(params: {
     await cleanupLiveHarmonyDescriptor(host, device, descriptor).catch(() => {});
     throw signal.reason;
   }
-  const handle = harmonyRecordingHandle(host, device, descriptor, snapshot(input), false);
+  const handle = harmonyRecordingHandle(
+    host,
+    device,
+    descriptor,
+    createTransportRecordingSnapshot('HarmonyOS ScreenRecorder', input),
+    false,
+  );
   return Object.freeze({
     pendingHandle: new PendingTransferGuard(handle),
     envelope: createHarmonyRecordingEnvelope({ device, owner, input, descriptor }),
@@ -184,21 +191,8 @@ function harmonyRecordingHandle(
   return createScreenRecordingLiveHandle(initial, {
     finish: async (current, progress) => {
       await stopRecorder();
-      progress?.record({
-        harmonyStoppedFile: descriptor.fileName,
-        outPath: current.outPath,
-        startedAt: current.startedAt,
-        scope: current.scope,
-        recordOnlySession: current.recordOnlySession,
-        ...(current.activeSessionApp
-          ? {
-              appBundleId: current.activeSessionApp.bundleId,
-              ...(current.activeSessionApp.name ? { appName: current.activeSessionApp.name } : {}),
-            }
-          : {}),
-        ...(current.clientOutPath ? { clientOutPath: current.clientOutPath } : {}),
-      });
       checkpointed ||= progress !== undefined;
+      progress?.record(stoppedRecordingCheckpoint(descriptor, current));
       try {
         const saved = readReplayableStoredCompletion(progress?.learned);
         if (progress?.learned?.completion !== undefined && saved?.outPath !== current.outPath) {
@@ -237,18 +231,24 @@ function harmonyRecordingHandle(
   });
 }
 
-function snapshot(input: ScreenRecordingStartInput): ScreenRecordingLiveSnapshot {
-  return Object.freeze({
-    backend: 'HarmonyOS ScreenRecorder',
-    outPath: input.outputPath,
-    ...(input.clientOutputPath === undefined ? {} : { clientOutPath: input.clientOutputPath }),
-    startedAt: Date.now(),
-    scope: input.scope,
-    showTouches: false,
-    recordOnlySession: input.recordOnlySession,
-    ...(input.activeSessionApp === undefined ? {} : { activeSessionApp: input.activeSessionApp }),
-    gestureEvents: [],
-  });
+function stoppedRecordingCheckpoint(
+  descriptor: HarmonyRecordingDescriptor,
+  current: ScreenRecordingLiveSnapshot,
+) {
+  return {
+    harmonyStoppedFile: descriptor.fileName,
+    outPath: current.outPath,
+    startedAt: current.startedAt,
+    scope: current.scope,
+    recordOnlySession: current.recordOnlySession,
+    ...(current.activeSessionApp
+      ? {
+          appBundleId: current.activeSessionApp.bundleId,
+          ...(current.activeSessionApp.name ? { appName: current.activeSessionApp.name } : {}),
+        }
+      : {}),
+    ...(current.clientOutPath ? { clientOutPath: current.clientOutPath } : {}),
+  };
 }
 
 async function exportHarmonyRecording(
