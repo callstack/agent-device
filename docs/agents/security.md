@@ -1,11 +1,11 @@
 # Security boundaries
 
-The CLI client trusts its caller to choose local destinations.
-The client trusts a remote daemon for data and validated identifiers.
+The CLI caller chooses local destinations.
+The client trusts daemon data and validated identifiers.
 Scripts and remote record stop reject daemon paths (#4518).
-Remote trace and perf stops reuse caller paths only after capture ID confirmation; they refuse foreign captures.
-Unnamed remote artifacts get unique client filenames.
-The daemon admits its state directory. Nobody trusts the network or other local users.
+For trace and perf stops, reuse caller paths only after capture ID confirmation.
+Give unnamed artifacts unique client filenames.
+The daemon admits its state directory; network and other users are untrusted.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.
 ADR 0041 owns credential transport.
 
@@ -13,7 +13,6 @@ ADR 0041 owns credential transport.
 
 ADR 0016 judges caller-named script destinations on POSIX against the writing process's uid.
 Both script publishers commit in the judged directory.
-Remote script delivery caps in-memory bytes and error answers.
 
 ## Proposed in #4669
 
