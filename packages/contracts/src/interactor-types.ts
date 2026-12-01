@@ -266,7 +266,9 @@ export type KeyboardDismissResult =
       mechanism?: string;
     }>
   | Readonly<{ kind: 'acknowledged' }>
-  | Readonly<{ kind: 'vega-back'; wasVisible: boolean; dismissed: boolean }>;
+  // Vega's Back either closes a keyboard that was open or finds none open, and a keyboard that stays
+  // open after Back throws rather than reporting a failed dismissal, so one boolean is the whole fact.
+  | Readonly<{ kind: 'vega-back'; dismissed: boolean }>;
 
 /**
  * Only the Apple runner echoes visibility around the return-key press; Android and HarmonyOS

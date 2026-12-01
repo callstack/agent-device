@@ -127,6 +127,47 @@ test('a host without vda keeps the Vega CLI route', async () => {
   assert.deepEqual(fallbacks(), [{ deviceId: 'VirtualDevice', reason: 'vega-vda-not-found' }]);
 });
 
+test('a vda probe that could not be answered is not reported as a host with no vda', async () => {
+  const { run } = vegaCli();
+  const targets = createVdaTargetResolver(async (args) => {
+    if (args[0] === 'which') throw new Error('vega CLI timed out');
+    return await run(args);
+  }, undefined);
+
+  assert.equal(await targets.resolve('VirtualDevice'), undefined);
+  assert.deepEqual(fallbacks(), [
+    { deviceId: 'VirtualDevice', reason: 'vega-vda-lookup-failed', error: 'vega CLI timed out' },
+  ]);
+});
+
+test('a vda listing that failed is not reported as a host that lists no device', async () => {
+  mockRunCmd.mockResolvedValue({ exitCode: 1, stdout: '', stderr: 'adb: no devices' });
+  const { run } = vegaCli();
+
+  assert.equal(await createVdaTargetResolver(run, undefined).resolve('VirtualDevice'), undefined);
+
+  const [fallback] = fallbacks();
+  assert.equal(fallback?.deviceId, 'VirtualDevice');
+  assert.equal(fallback?.reason, 'vega-vda-lookup-failed');
+  assert.match(String(fallback?.error), /Failed to list devices over vda/);
+});
+
+test('a device whose own hostname cannot be read names that reason, not an unmatched one', async () => {
+  const { run } = vegaCli();
+  const targets = createVdaTargetResolver(
+    async (args) =>
+      args[0] === 'device'
+        ? { exitCode: 1, stdout: '', stderr: 'error: device offline' }
+        : await run(args),
+    undefined,
+  );
+
+  assert.equal(await targets.resolve('VirtualDevice'), undefined);
+  assert.deepEqual(fallbacks(), [
+    { deviceId: 'VirtualDevice', reason: 'vega-vda-hostname-unreadable' },
+  ]);
+});
+
 test('an answer is kept until it is forgotten', async () => {
   const { run, calls } = vegaCli();
   const targets = createVdaTargetResolver(run, undefined);

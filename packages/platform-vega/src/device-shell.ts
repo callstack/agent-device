@@ -1,4 +1,5 @@
 import {
+  createCommandTimeoutError,
   runCmdBackground,
   type ExecOptions,
   type ExecResult,
@@ -9,6 +10,8 @@ import { createRequestCanceledError } from '@agent-device/kernel/errors';
  * One `vda -s <device> shell` kept open per device. A `vega device run-cmd` call starts the Vega CLI
  * each time, about 1.2 s; a command written to an open shell returns in a few milliseconds. The
  * device command's stderr is discarded; a result's stderr only ever names why the shell closed.
+ * A command whose caller cancels or whose `timeoutMs` passes rejects, as `runCmd` does; a shell that
+ * ends for another reason answers the closed exit code.
  */
 export type VegaDeviceShell = {
   run(command: string, options?: Pick<ExecOptions, 'signal' | 'timeoutMs'>): Promise<ExecResult>;
@@ -71,47 +74,105 @@ export function openVegaDeviceShell(
   pending.push({ settle: () => undefined });
   child.stdin?.write(`echo __AGENT_DEVICE_VEGA_END_${nextId++}__ 0\n`);
 
-  const runNow = (command: string, options?: Pick<ExecOptions, 'signal' | 'timeoutMs'>) =>
-    new Promise<ExecResult>((resolve, reject) => {
+  // why: partial output is left out because an interactive shell echoes the line it was given, which may be typed text
+  const timeoutError = (command: string, timeoutMs: number): Error =>
+    createCommandTimeoutError(
+      vdaExecutable,
+      command,
+      ['-s', deviceId, 'shell'],
+      timeoutMs,
+      CLOSED_SHELL_EXIT_CODE,
+      '',
+      '',
+    );
+
+  // why: cancellation and the deadline are watched from the call, not from when the queue releases it, because earlier work can outlive both
+  const run = (command: string, options?: Pick<ExecOptions, 'signal' | 'timeoutMs'>) => {
+    const running = new Promise<ExecResult>((resolve, reject) => {
+      let isWritten = false;
+      let isQueued = true;
+      let isSettled = false;
+      const entry: PendingCommand = {
+        // why: a command still queued when the shell ended never reached the device, so the output the
+        // shell had buffered belongs to an earlier command, not to this one
+        settle: (result) =>
+          settle(
+            isWritten
+              ? result
+              : { stdout: '', stderr: 'vda shell closed', exitCode: CLOSED_SHELL_EXIT_CODE },
+          ),
+      };
+      const removeFromQueue = (): void => {
+        isQueued = false;
+        const slot = pending.indexOf(entry);
+        if (slot >= 0) pending.splice(slot, 1);
+      };
+      const stopWatching = (): void => {
+        options?.signal?.removeEventListener('abort', onAbort);
+        if (deadline !== undefined) clearTimeout(deadline);
+      };
+      const settle = (result: ExecResult): void => {
+        if (isSettled) return;
+        isSettled = true;
+        if (isQueued) removeFromQueue();
+        stopWatching();
+        resolve(result);
+      };
+      const rejectWith = (error: Error, reason: string, wasWritten: boolean): void => {
+        if (isSettled) return;
+        isSettled = true;
+        if (isQueued) removeFromQueue();
+        stopWatching();
+        reject(error);
+        // why: a command cannot be cancelled inside the shell, so ending it ends the shell; the next
+        // call opens a new one. A command still queued never reached the device and needs no kill.
+        if (wasWritten) {
+          closeWith(reason);
+          child.kill();
+        }
+      };
+      function onAbort(): void {
+        rejectWith(createRequestCanceledError(), 'vda shell command aborted', isWritten);
+      }
+      const deadline =
+        options?.timeoutMs === undefined
+          ? undefined
+          : setTimeout(() => {
+              rejectWith(
+                timeoutError(command, options.timeoutMs!),
+                'vda shell command timed out',
+                isWritten,
+              );
+            }, options.timeoutMs);
+      options?.signal?.addEventListener('abort', onAbort, { once: true });
       if (options?.signal?.aborted) {
-        reject(createRequestCanceledError());
+        rejectWith(createRequestCanceledError(), 'vda shell command aborted', false);
         return;
       }
       if (isClosed) {
         resolve({ stdout: '', stderr: 'vda shell closed', exitCode: CLOSED_SHELL_EXIT_CODE });
         return;
       }
-      const id = nextId++;
-      // why: a command cannot be cancelled inside the shell, so ending it ends the shell; the next call opens a new one
-      const kill = (reason: string) => {
-        closeWith(reason);
-        child.kill();
-      };
-      const abort = () => {
-        reject(createRequestCanceledError());
-        kill('vda shell command aborted');
-      };
-      const timer =
-        options?.timeoutMs === undefined
-          ? undefined
-          : setTimeout(() => kill('vda shell command timed out'), options.timeoutMs);
-      options?.signal?.addEventListener('abort', abort, { once: true });
-      pending.push({
-        settle: (result) => {
-          if (timer) clearTimeout(timer);
-          options?.signal?.removeEventListener('abort', abort);
-          resolve(result);
-        },
+      pending.push(entry);
+      queue.then(() => {
+        if (!isQueued) return;
+        if (isClosed) {
+          settle({ stdout: '', stderr: 'vda shell closed', exitCode: CLOSED_SHELL_EXIT_CODE });
+          return;
+        }
+        isWritten = true;
+        const id = nextId++;
+        child.stdin?.write(`${command} 2>/dev/null; echo __AGENT_DEVICE_VEGA_END_${id}__ $?\n`);
       });
-      child.stdin?.write(`${command} 2>/dev/null; echo __AGENT_DEVICE_VEGA_END_${id}__ $?\n`);
     });
+    // why: the shell takes one command at a time, so the next waits for this one's answer, not merely
+    // for its write — two markers in flight would attribute one command's output to the other
+    queue = running.catch(() => undefined);
+    return running;
+  };
 
   return {
-    run: (command, options) => {
-      const result = queue.then(() => runNow(command, options));
-      queue = result.catch(() => undefined);
-      return result;
-    },
+    run,
     get isClosed() {
       return isClosed;
     },

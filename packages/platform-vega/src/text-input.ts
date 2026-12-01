@@ -32,8 +32,16 @@ const POLL_MS = 120;
 /** A key only the system keyboard dialog shows: the dialog is open while the toolkit can find it. */
 const KEYBOARD_KEY_TEST_ID = 'key_Done';
 
+const KEYBOARD_CLEAR_KEY_TEST_ID = 'key_Clear';
+
+// A delete on an empty field does nothing, so over-sending is safe; at about 0.3 s a press this bounds a fill near 19 s.
+const MAX_CLEAR_PRESSURES = 64;
+
+const DELETE_PRESSURE_MS = 300;
+
 type TextRun = { text: string; isUpperCase: boolean };
 type Point = Readonly<{ x: number; y: number }>;
+type VegaRect = Readonly<{ x: number; y: number; width: number; height: number }>;
 
 function splitByCase(text: string): TextRun[] {
   const runs: TextRun[] = [];
@@ -73,11 +81,7 @@ export async function typeVegaText(
   }
 }
 
-/**
- * Focuses the field under the point, opens its keyboard if focus did not, and types; the field's own text is kept.
- * The tree reads empty for a moment after a keyboard closes, so the field is looked for again; text never goes to
- * whatever field happens to have focus instead.
- */
+/** `fill` with empty text is the clear primitive, so the clear runs even then. */
 export async function fillVegaPoint(
   device: VegaDevice,
   point: Point,
@@ -100,7 +104,80 @@ export async function fillVegaPoint(
       });
     }
   }
-  await typeVegaText(device, text, delayMs, signal);
+  await clearFocusedField(device, signal);
+  if (text.length > 0) await typeVegaText(device, text, delayMs, signal);
+}
+
+/** `touch` reaches a keyboard key only by coordinates: the toolkit's `click` answers false for a key of another app's window. */
+async function clearFocusedField(
+  device: VegaDevice,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const clearKey = await findKeyboardKeyRect(device, KEYBOARD_CLEAR_KEY_TEST_ID, signal);
+  if (clearKey) {
+    requireDeviceSuccess(
+      await resolveVegaToolProvider().touch(
+        device.id,
+        {
+          x: Math.round(clearKey.x + clearKey.width / 2),
+          y: Math.round(clearKey.y + clearKey.height / 2),
+        },
+        deviceCommandOptions(signal),
+      ),
+      device,
+      'Failed to clear the Vega fill field',
+    );
+    return;
+  }
+  // The field's length cannot be read: the tree shows an empty field as its placeholder and truncates a long value.
+  await pressVegaDeleteBurst(device, MAX_CLEAR_PRESSURES, signal);
+}
+
+/** Toolkit element ids are reissued on every redraw, so only a key's coordinates are stable enough to touch. */
+async function findKeyboardKeyRect(
+  device: VegaDevice,
+  testId: string,
+  signal: AbortSignal | undefined,
+): Promise<VegaRect | undefined> {
+  const root = parseVegaPageSource(await readVegaPageSource(device, signal));
+  let found: VegaRect | undefined;
+  const visit = (element: XmlNode): void => {
+    if (found) return;
+    if (element.attributes.test_id === testId) {
+      found = rectOf(element.attributes);
+    }
+    for (const child of element.children) visit(child);
+  };
+  visit(root);
+  return found;
+}
+
+function rectOf(attributes: Record<string, string | undefined>): VegaRect | undefined {
+  const x = Number(attributes.x);
+  const y = Number(attributes.y);
+  const width = Number(attributes.width);
+  const height = Number(attributes.height);
+  return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0
+    ? { x, y, width, height }
+    : undefined;
+}
+
+/** The device rejects a repeat count on the key, so the burst is one shell loop: a command per press would spend it on round trips. */
+async function pressVegaDeleteBurst(
+  device: VegaDevice,
+  pressures: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (signal?.aborted) throw createRequestCanceledError();
+  requireDeviceSuccess(
+    await resolveVegaToolProvider().pressDelete(
+      device.id,
+      pressures,
+      deviceCommandOptions(signal, pressures * DELETE_PRESSURE_MS),
+    ),
+    device,
+    'Failed to delete the Vega fill field text',
+  );
 }
 
 /** Clicks the element under the point; a point on no element is touched. */
@@ -240,7 +317,7 @@ async function waitForFieldAt(
     throw discloseDispatch(
       new AppError(
         'COMMAND_FAILED',
-        `No ${identifier} covers (${point.x}, ${point.y}) before input`,
+        `The visible editable at (${point.x}, ${point.y}) is not ${identifier}, so nothing was typed`,
         {
           reason: VEGA_FILL_REASONS.fillTargetMoved.reason,
           deviceId: device.id,

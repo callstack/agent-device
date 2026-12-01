@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { beforeEach, test, vi } from 'vitest';
-import { isRequestCanceledError } from '@agent-device/kernel/errors';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
+import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 
 const { mockRunCmdBackground } = vi.hoisted(() => ({ mockRunCmdBackground: vi.fn() }));
 
@@ -88,24 +89,82 @@ test('a command whose caller cancels while it runs rejects and ends the shell', 
   assert.equal(written().length, writtenBefore);
 });
 
-test('a command that outlives its timeout ends the shell and answers the closed exit code', async () => {
+/**
+ * A timed-out command rejects with the same typed error `runCmd` raises, so a caller classifies a
+ * timed-out device command the same way whichever route it took, rather than reading the shell's
+ * partial output as a normal reply.
+ */
+test('a command that outlives its timeout rejects as a timeout and ends the shell', async () => {
   vi.useFakeTimers();
   try {
     const { vega, child } = openShell();
 
     const running = vega.run('loggingctl log -f', { timeoutMs: 1_000 });
+    running.catch(() => undefined);
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1_000);
 
-    assert.deepEqual(await running, {
-      stdout: '',
-      stderr: 'vda shell command timed out',
-      exitCode: CLOSED_EXIT_CODE,
-    });
+    await assert.rejects(
+      running,
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'COMMAND_FAILED' &&
+        error.details?.timeoutMs === 1_000 &&
+        /timed out after 1000ms/.test(error.message),
+    );
     assert.equal(child.kill.mock.calls.length, 1);
+    assert.equal(vega.isClosed, true);
   } finally {
     vi.useRealTimers();
   }
+});
+
+/**
+ * A queued command's deadline runs from the call, not from the moment the shell frees up: a request
+ * that has already timed out behind earlier work must not reach the device at all.
+ */
+test('a command whose timeout passed while it was queued never reaches the device', async () => {
+  vi.useFakeTimers();
+  try {
+    const { vega, written } = openShell();
+
+    const blocking = vega.run('loggingctl log -f');
+    blocking.catch(() => undefined);
+    const queued = vega.run('uname -n', { timeoutMs: 500 });
+    queued.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(500);
+
+    await assert.rejects(queued, (error: unknown) => isCommandTimeoutError(error));
+    assert.deepEqual(
+      written()
+        .slice(1)
+        .map((line) => line.split(' ')[0]),
+      ['loggingctl'],
+      'only the command already running was written',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a command canceled while it was queued never reaches the device', async () => {
+  const { vega, written } = openShell();
+  const controller = new AbortController();
+
+  const blocking = vega.run('loggingctl log -f');
+  blocking.catch(() => undefined);
+  const queued = vega.run('uname -n', { signal: controller.signal });
+  await flush();
+  controller.abort();
+
+  await assert.rejects(queued, isRequestCanceledError);
+  assert.deepEqual(
+    written()
+      .slice(1)
+      .map((line) => line.split(' ')[0]),
+    ['loggingctl'],
+    'only the command already running was written',
+  );
 });
 
 test('a command asked after the shell exited answers the closed exit code without writing', async () => {

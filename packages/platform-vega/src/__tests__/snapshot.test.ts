@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { afterEach, beforeEach, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { parseVegaPageSource, snapshotVega } from '../snapshot.ts';
 import type { SnapshotOptions } from '@agent-device/contracts/interactor-types';
 import {
@@ -140,6 +141,28 @@ test('siblings come out left to right on a row, whatever order the toolkit lists
   );
 });
 
+/**
+ * A full-height rail beside a two-by-two grid: reading order is the rail then the grid row by row. Chaining every
+ * sibling that starts above the rail's bottom into one row instead leaves x to decide, which reads column by
+ * column.
+ */
+const RAIL_BESIDE_GRID_PAGE_SOURCE = `<root><app appName="com.example.app"><window x="0" y="0" width="1920" height="1080">
+<child x="0" y="0" width="200" height="1080" id="30" test_id="rail"/>
+<child x="400" y="100" width="200" height="80" id="31" test_id="tile-a"/>
+<child x="700" y="100" width="200" height="80" id="32" test_id="tile-b"/>
+<child x="400" y="300" width="200" height="80" id="33" test_id="tile-c"/>
+<child x="700" y="300" width="200" height="80" id="34" test_id="tile-d"/>
+</window></app></root>`;
+
+test('a full-height sibling shares a row only with the siblings beside it, not with every sibling below', async () => {
+  const { nodes } = await snapshotOf(reply(RAIL_BESIDE_GRID_PAGE_SOURCE));
+
+  assert.deepEqual(
+    nodes.flatMap((node) => (node.identifier ? [node.identifier] : [])),
+    ['rail', 'tile-a', 'tile-b', 'tile-c', 'tile-d'],
+  );
+});
+
 const LABEL_BESIDE_ITEMS_PAGE_SOURCE = `<root><app appName="com.example.app"><window x="0" y="0" width="1920" height="1080">
 <child x="0" y="300" width="1920" height="400" id="20" test_id="items">
 <child x="400" y="320" width="200" height="340" id="21" test_id="item-b"/>
@@ -155,5 +178,67 @@ test('siblings whose heights overlap share a row, so a label under its item sort
   assert.deepEqual(
     nodes.flatMap((node) => (node.identifier ? [node.identifier] : [])),
     ['items', 'item-a', 'item-a-label', 'item-b', 'footer'],
+  );
+});
+
+/** The toolkit's answer for an app that is on screen but has not published a window yet. */
+const WINDOWLESS_APP = `<root><app appName="com.example.app"><traits><publisherRoot toolkitName="UIToolkit"/></traits></app></root>`;
+const WITH_WINDOW = reply(PAGE_SOURCE);
+
+/** Advances the fake clock through every retry the capture schedules. */
+async function capture<T>(running: Promise<T>): Promise<T> {
+  running.catch(() => undefined);
+  await vi.runAllTimersAsync();
+  return await running;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A device whose page source is `answers` in order, the last one repeating. */
+function answeringInOrder(answers: readonly string[]) {
+  let read = 0;
+  return {
+    isAvailable: async () => true,
+    run: async () => {
+      throw new Error('the page source is read on the device shell, not the Vega CLI');
+    },
+    runOnDevice: async () => ({
+      stdout: answers[Math.min(read++, answers.length - 1)]!,
+      stderr: '',
+      exitCode: 0,
+    }),
+  };
+}
+
+test('an app that publishes its window while the capture waits is captured, not reported empty', async () => {
+  const snapshot = await capture(
+    withVegaToolProvider(
+      createLocalVegaToolProvider(answeringInOrder([reply(WINDOWLESS_APP), WITH_WINDOW])),
+      () => snapshotVega(VVD),
+    ),
+  );
+
+  assert.ok(snapshot.nodes.length > 1, `the window was read: ${snapshot.nodes.length} nodes`);
+});
+
+test('an app that never publishes a window refuses rather than reporting the screen as empty', async () => {
+  await assert.rejects(
+    capture(
+      withVegaToolProvider(
+        createLocalVegaToolProvider(answeringInOrder([reply(WINDOWLESS_APP)])),
+        () => snapshotVega(VVD),
+      ),
+    ),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'COMMAND_FAILED' &&
+      /no window to read/.test(error.message) &&
+      error.details?.reason === 'vega-app-without-window',
   );
 });

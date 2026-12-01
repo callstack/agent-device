@@ -26,6 +26,11 @@ export type VegaToolProvider = {
     durationMs?: number,
     options?: ExecOptions,
   ): Promise<ExecResult>;
+  /**
+   * Deletes backwards from the caret, `repeat` times, in one device command. `KEY_DELETE` is a keyboard key, not
+   * a remote button, and this inputd build rejects the repeat count its own help lists, so the repeat is a loop.
+   */
+  pressDelete(deviceId: string, repeat: number, options?: ExecOptions): Promise<ExecResult>;
   /** Posts one JSON-RPC request to the device's Automation Toolkit; stdout carries its reply. */
   callToolkit(deviceId: string, request: string, options?: ExecOptions): Promise<ExecResult>;
   /** Types into the focused field; `send_text` types lower case unless Shift is held. */
@@ -63,6 +68,8 @@ export type VegaCliAdapter = {
 const VEGA_TEXT_ROUTE_REASONS = {
   // No `vda` shell reaches the device, and `vega device run-cmd` would put the text in a host process argument.
   textNeedsVdaShell: { reason: 'vega-text-needs-vda-shell' },
+  // The device refused the text. The command's own output is not reported: it echoes the text back.
+  textEntryFailed: { reason: 'vega-text-entry-failed' },
 } as const satisfies ReasonTable<'Vega text entry'>;
 
 function textNeedsVdaShellError(deviceId: string): AppError {
@@ -102,9 +109,19 @@ function quoteForDeviceShell(text: string): string {
   return `'${text.replaceAll("'", String.raw`'\''`)}'`;
 }
 
-/** The daemon builds an adapter per command, so targets and shells are shared per vega executable and adb server port. */
+// The daemon builds an adapter per command, so resolvers and shells are shared across adapters of one host.
 const sharedVdaTargetResolvers = new Map<string, VdaTargetResolver>();
 const sharedDeviceShells = new Map<string, VegaDeviceShell>();
+
+// `vda` is adb underneath, so the adb server selectors belong in the key beside the PATH that found `vda`.
+function toolchainKey(env: NodeJS.ProcessEnv | undefined): string {
+  return [
+    env?.['PATH'] ?? '',
+    env?.['ADB_SERVER_SOCKET'] ?? '',
+    env?.['ANDROID_ADB_SERVER_ADDRESS'] ?? '',
+    env?.['ANDROID_ADB_SERVER_PORT'] ?? '',
+  ].join('\0');
+}
 
 /**
  * Builds the local CLI adapter for one host. It resolves the vega executable through the one
@@ -123,7 +140,7 @@ export function createLocalVegaCliAdapter(host: HostEnvironment): VegaCliAdapter
   };
   const run: VegaCliAdapter['run'] = async (args, options) =>
     await runCmd((await resolveCliExecutable()) ?? 'vega', args, options);
-  const toolchain = `${host.env?.PATH ?? ''}\0${host.env?.ANDROID_ADB_SERVER_PORT ?? ''}`;
+  const toolchain = toolchainKey(host.env);
   const vdaTargetsFor = async (): Promise<VdaTargetResolver> => {
     const key = `${(await resolveCliExecutable()) ?? 'vega'}\0${toolchain}`;
     let resolver = sharedVdaTargetResolvers.get(key);
@@ -161,10 +178,19 @@ export function createLocalVegaCliAdapter(host: HostEnvironment): VegaCliAdapter
         );
       }
       const result = await shellFor(target).run(command, options);
-      const failure = carriesText
-        ? 'Vega text entry failed'
-        : `Vega device command failed: ${command}`;
-      return options.allowFailure === true ? result : requireExecSuccess(result, failure);
+      if (carriesText && result.exitCode !== 0) {
+        // why: an interactive shell echoes the line it was given, so a failed text command's stdout names the
+        // typed text; allowFailure cannot be honored here, because the caller that reports the failure puts
+        // stdout and stderr into the error details
+        throw new AppError('COMMAND_FAILED', 'Vega text entry failed', {
+          reason: VEGA_TEXT_ROUTE_REASONS.textEntryFailed.reason,
+          deviceId,
+          exitCode: result.exitCode,
+        });
+      }
+      return options.allowFailure === true
+        ? result
+        : requireExecSuccess(result, `Vega device command failed: ${command}`);
     },
     isAvailable: async () => Boolean(await resolveCliExecutable()),
   };
@@ -221,6 +247,12 @@ export function createLocalVegaToolProvider(adapter: VegaCliAdapter): VegaToolPr
       if (key === 'KEY_ENTER') noteSelectPressed(deviceId, { sentAt, releasedAt: Date.now() });
       return result;
     },
+    pressDelete: async (deviceId, repeat, options) =>
+      await adapter.runOnDevice(
+        deviceId,
+        `for i in $(seq 1 ${repeat}); do inputd-cli button_press KEY_DELETE; done`,
+        options,
+      ),
     callToolkit: async (deviceId, request, options) =>
       await adapter.runOnDevice(
         deviceId,

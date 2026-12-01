@@ -166,14 +166,17 @@ function inScreenOrder(children: readonly XmlNode[]): XmlNode[] {
       : [];
   });
   const rows: (typeof placed)[] = [];
-  let rowBottom = Number.NEGATIVE_INFINITY;
+  let sharedBandBottom = Number.NEGATIVE_INFINITY;
   for (const sibling of [...placed].sort((a, b) => a.y - b.y || a.slot - b.slot)) {
-    if (rows.length > 0 && sibling.y < rowBottom) {
+    if (rows.length > 0 && sibling.y < sharedBandBottom) {
       rows.at(-1)!.push(sibling);
-      rowBottom = Math.max(rowBottom, sibling.bottom);
+      // why: the band every member of the row still shares, not the deepest bottom seen: a full-height
+      // background would otherwise claim every sibling below it as one row, leaving x to decide and the
+      // tiles reading column by column
+      sharedBandBottom = Math.min(sharedBandBottom, sibling.bottom);
     } else {
       rows.push([sibling]);
-      rowBottom = sibling.bottom;
+      sharedBandBottom = sibling.bottom;
     }
   }
   const sorted = rows.flatMap((row) =>

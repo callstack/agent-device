@@ -45,6 +45,9 @@ test('Provider-backed Vega TV flow routes lifecycle and every remote control as 
       calls.push({ intent: 'pressRemote', deviceId, key, durationMs });
       return ok;
     },
+    pressDelete: async () => {
+      throw new Error('no delete expected');
+    },
     callToolkit: async () => {
       throw new Error('no toolkit call expected');
     },

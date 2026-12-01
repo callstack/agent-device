@@ -176,7 +176,6 @@ test.each([
 
   assert.deepEqual(await interactor.keyboardDismiss!(), {
     kind: 'vega-back',
-    wasVisible: closed,
     dismissed: closed,
   });
   assert.deepEqual(mockCloseVegaKeyboard.mock.calls, [[VEGA_VVD, signal]]);

@@ -479,6 +479,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `vega-text-needs-vda-shell` | No `vda` shell reaches the device, and `vega device run-cmd` would put the text in a host process argument. |
+| `vega-text-entry-failed` | The device refused the text. The command's own output is not reported: it echoes the text back. |
 
 ### Vega vda route
 
@@ -487,6 +488,7 @@ These reasons can come from more than one command.
 | `vega-vda-not-found` | The host has no `vda` on the Vega CLI's path. |
 | `vega-vda-device-not-listed` | `vda devices` listed no device. |
 | `vega-vda-no-matching-hostname` | No single listed `vda` device reports the hostname the Vega CLI reports for this device. |
+| `vega-vda-hostname-unreadable` | The device's own hostname could not be read, so nothing could be matched to it: the Vega CLI route failed, which is a different thing to fix than having no `vda` serial that answers for the device. |
 | `vega-vda-lookup-failed` | A lookup threw; `error` carries its message. |
 
 ### Android adb port reverse

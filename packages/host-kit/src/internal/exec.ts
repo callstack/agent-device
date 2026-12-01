@@ -18,7 +18,10 @@ import type {
   ExecDetachedProcess,
 } from './exec-types.ts';
 import { createExecTraceContext, type ExecSettlementReason } from './exec-trace.ts';
+import { createCommandTimeoutError } from './exec-timeout-error.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
+
+export { isCommandTimeoutError } from './exec-timeout-error.ts';
 
 export type {
   CommandExecutorOverride,
@@ -274,7 +277,17 @@ function runSpawnedCommand(
       if (!finish(finalReason)) return;
       const finalExitCode = code ?? 1;
       if (!abort.didAbort && didTimeout && timeoutMs) {
-        reject(createTimeoutError(executable, cmd, args, timeoutMs, finalExitCode, stdout, stderr));
+        reject(
+          createCommandTimeoutError(
+            executable,
+            cmd,
+            args,
+            timeoutMs,
+            finalExitCode,
+            stdout,
+            stderr,
+          ),
+        );
         return;
       }
       const failure = commandCloseFailure(
@@ -675,40 +688,6 @@ function createStdinError(
     `Failed to write stdin for ${executable}`,
     { cmd, args },
     cause instanceof Error ? cause : undefined,
-  );
-}
-
-function createTimeoutError(
-  executable: string,
-  cmd: string,
-  args: readonly string[],
-  timeoutMs: number,
-  exitCode: number,
-  stdout: string,
-  stderr: string,
-): AppError {
-  // exec-guard-allow: deliberately no processExitError — "timed out after Nms"
-  // beats whatever partial stderr the killed process left behind.
-  return new AppError('COMMAND_FAILED', `${executable} timed out after ${timeoutMs}ms`, {
-    cmd,
-    args,
-    stdout,
-    stderr,
-    exitCode,
-    timeoutMs,
-  });
-}
-
-/**
- * True only for the COMMAND_FAILED error this module raises when it kills a command at
- * its own `timeoutMs`. Callers classify with this rather than matching the message text,
- * so a command whose own output says "timed out" is not mistaken for one exec killed.
- */
-export function isCommandTimeoutError(error: unknown): error is AppError {
-  return (
-    error instanceof AppError &&
-    error.code === 'COMMAND_FAILED' &&
-    typeof error.details?.timeoutMs === 'number'
   );
 }
 

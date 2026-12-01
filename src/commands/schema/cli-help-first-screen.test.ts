@@ -64,7 +64,7 @@ const FIRST_SCREEN_RULES: Record<string, readonly string[]> = {
   tv: [
     'Use this when the target is Android TV (including Fire TV devices on Fire OS over ADB), Apple TV/tvOS, or an Amazon Vega OS TV app running in the Vega Virtual Device (VVD) or on Vega OS TV hardware in developer mode. TV surfaces are focus-first: move focus with remote/D-pad buttons, then activate the focused control',
     'Vega OS is driven through the SDK-matched Vega CLI and VDA, not ADB',
-    'The VVD and Vega OS TV hardware in developer mode',
+    'The VVD and Vega OS TV hardware in developer mode (for example a Fire TV running Vega OS) are both supported',
     'The VVD is never booted implicitly',
     'Screenshot, swipe/scroll, long press, focus-by-point, install, logs, and performance commands remain unsupported',
   ],

@@ -57,16 +57,23 @@ test('Vega doctor reports CLI version and connected-device readiness through sem
   });
 });
 
+/**
+ * Vega CLI lists a physical TV it cannot validate as an ordinary device, so the VVD gate stays false while the
+ * device itself is still named in the evidence.
+ */
 test('Vega doctor does not report an unvalidated physical TV as supported readiness', async () => {
   const check: DoctorCheck = await withVegaToolProvider(makeVegaProvider(), async () =>
     vegaToolchainCheck(
-      contextWith(async () => {
-        throw new AppError(
-          'DEVICE_NOT_FOUND',
-          'Vega CLI found devices, but no supported Vega Virtual Device is running.',
-          { listedSerials: ['G071R20720350DT6'] },
-        );
-      }),
+      contextWith(async () => [
+        {
+          platform: 'vega',
+          id: '192.168.0.178:5555',
+          name: 'Vega TV (G071R20720350DT6)',
+          kind: 'device',
+          target: 'tv',
+          booted: true,
+        },
+      ]),
       DOCTOR_HOST,
     ),
   );
@@ -75,8 +82,21 @@ test('Vega doctor does not report an unvalidated physical TV as supported readin
   assert.equal(check.hint, 'Start the Vega Virtual Device and retry doctor.');
   assert.deepEqual(check.evidence, {
     vegaVersion: 'Vega CLI 1.3.2',
-    deviceList: 'G071R20720350DT6',
+    deviceList: '192.168.0.178:5555',
   });
+});
+
+test('Vega doctor names no device when the inventory probe fails', async () => {
+  const check: DoctorCheck = await withVegaToolProvider(makeVegaProvider(), async () =>
+    vegaToolchainCheck(
+      contextWith(async () => {
+        throw new AppError('COMMAND_FAILED', 'Failed to list Vega devices');
+      }),
+      DOCTOR_HOST,
+    ),
+  );
+
+  assert.deepEqual(check.evidence, { vegaVersion: 'Vega CLI 1.3.2', deviceList: null });
 });
 
 test('Vega doctor propagates canonical request cancellation', async () => {
@@ -174,6 +194,7 @@ function makeVegaProvider(): VegaToolProvider {
     launchApp: unexpected,
     terminateApp: unexpected,
     pressRemote: unexpected,
+    pressDelete: unexpected,
     callToolkit: unexpected,
     sendText: unexpected,
     touch: unexpected,

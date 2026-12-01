@@ -103,3 +103,39 @@ test('a host without the vega executable refuses, and the refusal is not memoize
   // One PATH probe per call: the second miss on D re-probed instead of trusting a memo.
   assert.equal(mockWhichCmd.mock.calls.length, 3);
 });
+
+/**
+ * Two hosts whose PATH and adb port agree but whose adb `address` differs, so their `vda` processes talk to
+ * different adb servers. Asking both for the SAME device id distinguishes the two: one shared resolver answers
+ * the second host from the first host's cached lookup, so that host's commands would travel to a device the other
+ * host's adb server named. Each host must look it up against its own server.
+ */
+test('hosts differing only in the adb server address never share one vda resolver', async () => {
+  mockRunCmd.mockImplementation(async (executable: string, args: readonly string[] = []) => {
+    if (executable === 'vega' && args[0] === 'which') {
+      return { exitCode: 0, stdout: '/fake/vda\n', stderr: '' };
+    }
+    return { exitCode: 0, stdout: '', stderr: '' };
+  });
+  const base = {
+    PATH: path.join(scratch, 'empty-bin'),
+    HOME: path.join(scratch, 'shared-home'),
+    ANDROID_ADB_SERVER_PORT: '5037',
+  };
+  const hostLeft = {
+    env: { ...base, ANDROID_ADB_SERVER_ADDRESS: '10.0.0.1' },
+    cwd: scratch,
+  };
+  const hostRight = {
+    env: { ...base, ANDROID_ADB_SERVER_ADDRESS: '10.0.0.2' },
+    cwd: scratch,
+  };
+
+  await createLocalVegaCliAdapter(hostLeft).runOnDevice('10.0.0.1:5555', 'uname -n');
+  await createLocalVegaCliAdapter(hostRight).runOnDevice('10.0.0.1:5555', 'uname -n');
+
+  const listings = mockRunCmd.mock.calls.filter(
+    ([executable, args]) => executable === '/fake/vda' && args?.[0] === 'devices',
+  );
+  assert.equal(listings.length, 2, 'each host listed devices on its own adb server');
+});
