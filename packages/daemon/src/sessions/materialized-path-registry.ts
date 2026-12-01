@@ -1,6 +1,5 @@
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import { AppError } from '@agent-device/kernel/errors';
-import { normalizeLeaseId } from '@agent-device/contracts/lease-scope';
 import crypto from 'node:crypto';
 import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -74,6 +73,7 @@ export async function retainMaterializedPaths(params: {
     const retainedArchivePath = params.archivePath
       ? await copyPathInto(params.archivePath, path.join(rootPath, 'archive'))
       : undefined;
+    const leaseId = await canonicalLeaseId(params.leaseId);
     const materializationId = crypto.randomUUID();
     const expiresAt = Date.now() + ttlMs;
     const timer = setTimeout(() => {
@@ -84,7 +84,7 @@ export async function retainMaterializedPaths(params: {
       installablePath: retainedInstallablePath,
       archivePath: retainedArchivePath,
       tenantId: params.tenantId,
-      leaseId: normalizeLeaseId(params.leaseId) ?? params.leaseId,
+      leaseId,
       sessionName: params.sessionName,
       expiresAt,
       timer,
@@ -129,10 +129,16 @@ export async function cleanupRetainedMaterializedPaths(
     tenantId,
     MATERIALIZED_PATHS_RESOURCE,
   );
-  if (entry.leaseId !== (normalizeLeaseId(leaseId) ?? leaseId)) {
+  if (entry.leaseId !== (await canonicalLeaseId(leaseId))) {
     throw new AppError('UNAUTHORIZED', 'Materialized paths belong to a different lease');
   }
   await removeRetainedEntry(materializationId, entry);
+}
+
+async function canonicalLeaseId(leaseId: string | undefined): Promise<string | undefined> {
+  if (!leaseId) return leaseId;
+  const { normalizeLeaseId } = await import('@agent-device/contracts/lease-scope');
+  return normalizeLeaseId(leaseId) ?? leaseId;
 }
 
 export async function cleanupRetainedMaterializedPathsForSession(
