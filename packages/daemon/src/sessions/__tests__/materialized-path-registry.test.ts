@@ -130,13 +130,14 @@ test('cleanup of tenant-owned materialization rejects other tenants', async () =
 });
 
 test('same tenant cannot release materialized paths from another lease', async () => {
+  const leaseId = 'ABCDEF0123456789ABCDEF0123456789';
   const tempRoot = mkdtempForTestSync('agent-device-retained-lease-');
   const appPath = path.join(tempRoot, 'Sample.app');
   fs.mkdirSync(appPath, { recursive: true });
   const retained = await retainMaterializedPaths({
     installablePath: appPath,
     tenantId: 'tenant-a',
-    leaseId: 'lease-a',
+    leaseId,
   });
 
   for (const leaseId of [undefined, 'lease-b']) {
@@ -146,7 +147,11 @@ test('same tenant cannot release materialized paths from another lease', async (
     );
     assert.equal(fs.existsSync(retained.installablePath), true);
   }
-  await cleanupRetainedMaterializedPaths(retained.materializationId, 'tenant-a', 'lease-a');
+  await cleanupRetainedMaterializedPaths(
+    retained.materializationId,
+    'tenant-a',
+    leaseId.toLowerCase(),
+  );
   assert.equal(fs.existsSync(retained.installablePath), false);
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });

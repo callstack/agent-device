@@ -7,6 +7,7 @@ import { AppError, createRequestCanceledError } from '@agent-device/kernel/error
 import type { DaemonArtifactType } from '@agent-device/kernel/contracts';
 import type { DeviceRotation } from '@agent-device/contracts/device';
 import type { DaemonArtifactInventoryEntry } from '@agent-device/contracts/observability';
+import { normalizeLeaseId } from '@agent-device/contracts/lease-scope';
 import type { PackedGzipTar } from '@agent-device/host-kit/gzip-tar';
 import {
   expiredTenantOwnedEntryError,
@@ -126,7 +127,8 @@ export type OpenedDownloadableArtifact = PreparedDownloadableArtifact & {
  * download.
  */
 export function trackDownloadableArtifact(params: DownloadableArtifactRegistration): string {
-  const existingId = findTrackedArtifactId(params.artifactPath, params.tenantId, params.leaseId);
+  const leaseId = normalizeLeaseId(params.leaseId) ?? params.leaseId;
+  const existingId = findTrackedArtifactId(params.artifactPath, params.tenantId, leaseId);
   if (existingId) return existingId;
   const artifactId = crypto.randomUUID();
   const createdAt = Date.now();
@@ -143,7 +145,7 @@ export function trackDownloadableArtifact(params: DownloadableArtifactRegistrati
   pendingArtifacts().set(artifactId, {
     artifactPath: params.artifactPath,
     tenantId: params.tenantId,
-    leaseId: params.leaseId,
+    leaseId,
     artifactType: params.artifactType,
     fileName: params.fileName,
     ...(params.displayRotation !== undefined ? { displayRotation: params.displayRotation } : {}),
@@ -308,7 +310,7 @@ function readDownloadableArtifactEntry(
   if (entry.cleanupRequested) {
     throw expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
   }
-  if (entry.leaseId !== leaseId) {
+  if (entry.leaseId !== (normalizeLeaseId(leaseId) ?? leaseId)) {
     throw new AppError('UNAUTHORIZED', 'Artifact belongs to a different lease');
   }
   let stat: fs.Stats;
@@ -451,7 +453,11 @@ function canReadArtifact(
   tenantId: string | undefined,
   leaseId?: string,
 ): boolean {
-  return !entry.cleanupRequested && entry.tenantId === tenantId && entry.leaseId === leaseId;
+  return (
+    !entry.cleanupRequested &&
+    entry.tenantId === tenantId &&
+    entry.leaseId === (normalizeLeaseId(leaseId) ?? leaseId)
+  );
 }
 
 function safeArtifactFilename(fileName: string | undefined, fallback: string): string {
@@ -544,7 +550,7 @@ export function trackUploadedArtifact(params: {
     artifactPath: params.artifactPath,
     tempDir: params.tempDir,
     tenantId: params.tenantId,
-    leaseId: params.leaseId,
+    leaseId: normalizeLeaseId(params.leaseId) ?? params.leaseId,
     timer,
   });
   return uploadId;
@@ -561,7 +567,7 @@ export function prepareUploadedArtifact(
     tenantId,
     UPLOADED_ARTIFACT_RESOURCE,
   );
-  if (entry.leaseId !== leaseId) {
+  if (entry.leaseId !== (normalizeLeaseId(leaseId) ?? leaseId)) {
     throw new AppError('UNAUTHORIZED', 'Uploaded artifact belongs to a different lease');
   }
   clearTimeout(entry.timer);

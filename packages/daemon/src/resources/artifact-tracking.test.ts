@@ -585,6 +585,7 @@ test('disposing a runtime removes the temporary files it still tracks', () => {
 });
 
 test('uploads stay bound to their producing lease', () => {
+  const leaseId = 'ABCDEF0123456789ABCDEF0123456789';
   const root = mkdtempForTestSync('agent-device-upload-lease-');
   const artifactPath = path.join(root, 'payload');
   fs.writeFileSync(artifactPath, 'payload');
@@ -594,7 +595,7 @@ test('uploads stay bound to their producing lease', () => {
       artifactPath,
       tempDir: root,
       tenantId: 'tenant-a',
-      leaseId: 'lease-a',
+      leaseId,
     }),
   );
 
@@ -603,12 +604,15 @@ test('uploads stay bound to their producing lease', () => {
       /different lease/,
     );
   }
-  expect(runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', 'lease-a'))).toBe(artifactPath);
+  expect(runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', leaseId.toLowerCase()))).toBe(
+    artifactPath,
+  );
   runtime.run(() => cleanupUploadedArtifact(id));
   runtime.dispose();
 });
 
 test('a retained downloadable artifact requires its producing lease', async () => {
+  const leaseId = 'ABCDEF0123456789ABCDEF0123456789';
   const root = mkdtempForTestSync('agent-device-download-lease-');
   const artifactPath = path.join(root, 'recording.mp4');
   fs.writeFileSync(artifactPath, 'video');
@@ -617,7 +621,7 @@ test('a retained downloadable artifact requires its producing lease', async () =
     trackDownloadableArtifact({
       artifactPath,
       tenantId: 'tenant-a',
-      leaseId: 'lease-a',
+      leaseId,
       artifactType: 'screen-recording',
     }),
   );
@@ -626,7 +630,9 @@ test('a retained downloadable artifact requires its producing lease', async () =
       await runtime.run(() => listDownloadableArtifacts('tenant-a', process.env, 'lease-b')),
     ).toEqual([]);
     expect(
-      await runtime.run(() => listDownloadableArtifacts('tenant-a', process.env, 'lease-a')),
+      await runtime.run(() =>
+        listDownloadableArtifacts('tenant-a', process.env, leaseId.toLowerCase()),
+      ),
     ).toHaveLength(1);
     await expect(
       runtime.run(() =>
@@ -634,7 +640,7 @@ test('a retained downloadable artifact requires its producing lease', async () =
       ),
     ).rejects.toThrow(/different lease/);
     const opened = await runtime.run(() =>
-      openDownloadableArtifact(id, 'tenant-a', process.env, undefined, 'lease-a'),
+      openDownloadableArtifact(id, 'tenant-a', process.env, undefined, leaseId.toLowerCase()),
     );
     expect(await buffer(opened.stream)).toEqual(Buffer.from('video'));
     opened.release();

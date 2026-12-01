@@ -190,6 +190,7 @@ test('artifacts lists an owned active and recently released provider session', a
   const active = await listArtifacts(world, {
     tenantId: 'tenant-a',
     runId: 'run-a',
+    leaseId: lease.leaseId.toUpperCase(),
     providerSessionId: 'session-tenant-a',
   });
   assert.equal(active.ok, true);
