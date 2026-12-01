@@ -178,7 +178,13 @@ async function startRecordedSource(
   uid: string,
   signal?: AbortSignal,
 ): Promise<IosUsbCaptureStart> {
-  const started = await startUsbCaptureHelper(host, device, outputPath, { kind: 'uid', uid }, signal);
+  const started = await startUsbCaptureHelper(
+    host,
+    device,
+    outputPath,
+    { kind: 'uid', uid },
+    signal,
+  );
   if (
     started.status !== 'unavailable' ||
     started.reason !== IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNotFound.reason
