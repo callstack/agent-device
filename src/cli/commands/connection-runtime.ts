@@ -179,7 +179,8 @@ export async function materializeRemoteConnectionForCommand(options: {
   };
 }
 
-function reconcileHostedLease(
+/** The saved lease, kept only when it is the one the hosted generation names now. */
+export function reconcileHostedLease(
   state: RemoteConnectionState,
   flags: CliFlags,
   hostedLeaseId: string | undefined,

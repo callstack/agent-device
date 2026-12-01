@@ -49,21 +49,26 @@ const leaseToken = 'fixture-adc-lease-credential';
 const viewerCredential = 'fixture-adc-viewer-credential';
 const viewerUrl = `${apiUrl}/v2/leases/${lease}/viewer#${viewerCredential}`;
 const ambientKey = 'fixture-ambient-adc-key';
+const ADC_CREDENTIAL_VARIABLES = [
+  'ADC_API_KEY',
+  'ADC_API_URL',
+  'ADC_ADB_WEBSOCKET_URL',
+  'ADC_LEASE_TOKEN',
+];
 
 function adcSession(target: 'mobile' | 'tv') {
   return {
     ...hostedDevice,
     vendor: 'adc',
-    transport: 'adc',
+    transport: 'plugin',
     platform: 'android',
     viewerUrl,
     attach: {
-      kind: 'adc',
-      platform: 'android',
-      target,
-      apiUrl,
-      adbWebSocketUrl,
+      kind: 'plugin',
+      plugin: '@agent-device/adc',
       token: leaseToken,
+      expiresAt: hostedDevice.deadlineAt,
+      data: { target, apiUrl, adbWebSocketUrl },
     },
   };
 }
@@ -74,6 +79,9 @@ function adcEnv(plugin: 'installed' | 'missing') {
     AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-adc-home-'),
     TEST_HOSTED_ADC: plugin === 'installed' ? '1' : undefined,
     ADC_API_KEY: ambientKey,
+    ADC_API_URL: 'https://ambient.adc.example',
+    ADC_ADB_WEBSOCKET_URL: 'wss://ambient.adc.example/v2/leases/ambient/adb',
+    ADC_LEASE_TOKEN: 'fixture-ambient-lease-token',
   };
 }
 
@@ -86,22 +94,22 @@ function savedFiles(directory: string): string[] {
     .map((entry) => path.join(entry.parentPath, entry.name));
 }
 
-test('connect cloud --vendor adc without the plugin books nothing and names the tarball install', async () => {
+test('connect cloud --vendor adc offers no plugin without it and refuses a plugin session the service books anyway', async () => {
   const env = adcEnv('missing');
   const cloud = stubCloudApi();
+  cloud.mockResolvedValueOnce(Response.json(adcSession('mobile'), { status: 201 }));
 
   const result = await runCliCapture(connectAdc, { env });
 
   expect(result.code).toBe(1);
   const { error } = JSON.parse(result.stdout);
   expect(error.details).toMatchObject({
-    reason: 'cloud_adc_plugin_required',
-    package: '@agent-device/adc',
+    reason: 'cloud_transport_unsupported',
   });
-  expect(error.hint).toMatch(
-    /pnpm --filter @agent-device\/adc pack.*agent-device plugins add <tarball>, and retry\.$/,
-  );
-  expect(cloud).not.toHaveBeenCalled();
+  expect(JSON.parse(String(cloud.mock.calls[0]?.[1].body)).accepts).toEqual([
+    'agent-device-daemon',
+  ]);
+  expect(cloud.mock.calls.map(([, init]) => init.method)).toContain('DELETE');
   expect(readCloudConnection(locationOf(env))).toBeNull();
 });
 
@@ -115,7 +123,10 @@ test('automatic selection offers ADC only while the plugin is installed', async 
     offered.push(JSON.parse(String(cloud.mock.calls[0]?.[1].body)).accepts);
   }
 
-  expect(offered).toEqual([['agent-device-daemon'], ['agent-device-daemon', 'adc']]);
+  expect(offered).toEqual([
+    ['agent-device-daemon'],
+    ['agent-device-daemon', { kind: 'plugin', plugin: '@agent-device/adc' }],
+  ]);
 });
 
 test.each([
@@ -166,17 +177,20 @@ test.each([
       host: createTestHostEnvironment({ env }),
       flags: { help: false, json: true, version: false },
     });
-    expect(attached.host.env.ADC_API_KEY).toBeUndefined();
-    expect(attached.host.env.ADC_LEASE_TOKEN).toBeUndefined();
+    for (const name of ADC_CREDENTIAL_VARIABLES) expect(attached.host.env).not.toHaveProperty(name);
     const stateDir = resolveDaemonPaths(attached.daemonStateDir).baseDir;
     const host = createTestHostEnvironment({
       env: { ...attached.host.env, AGENT_DEVICE_STATE_DIR: stateDir },
     });
-    expect(bindHostedDaemon(host, stateDir).host.env).toMatchObject({
-      ADC_API_KEY: undefined,
-      ADC_API_URL: apiUrl,
-      ADC_ADB_WEBSOCKET_URL: adbWebSocketUrl,
-      ADC_LEASE_TOKEN: leaseToken,
+    const daemon = bindHostedDaemon(host, stateDir);
+    for (const name of ADC_CREDENTIAL_VARIABLES) expect(daemon.host.env).not.toHaveProperty(name);
+    expect(daemon.hostedAttachment).toMatchObject({
+      plugin: '@agent-device/adc',
+      input: {
+        platform: 'android',
+        token: leaseToken,
+        data: { target, apiUrl, adbWebSocketUrl },
+      },
     });
     let providers: readonly string[] | undefined;
     const runtime = await startDaemonRuntime({

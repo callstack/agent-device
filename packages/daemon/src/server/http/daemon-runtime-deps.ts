@@ -1,3 +1,4 @@
+import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
 import type { AppLogSessionArtifacts } from '@agent-device/contracts/app-log-runtime';
 import type {
   LeaseLifecycleProvider,
@@ -86,6 +87,8 @@ export type DaemonRuntimeDeps = Readonly<{
 export type DaemonRuntimeDepsInput = Readonly<{
   /** The environment and working directory this daemon runs with; nothing below reads the process's. */
   host: HostEnvironment;
+  /** The one installed plugin and validated input that this attachment daemon drives. */
+  hostedAttachment?: HostedPluginAttachment;
   /** The resolved state-dir root; the server resolves daemon paths and passes it down. */
   baseDir: string;
   sessionsDir: string;
