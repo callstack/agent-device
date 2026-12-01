@@ -117,7 +117,6 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 
 | Reason | Meaning |
 | --- | --- |
-| `android_text_clipped` | The Android helper returned only a prefix, and the live read did not supply the full value. |
 | `find_snapshot_unreadable` | The capture came back sparse, so no selector could be resolved against it. |
 
 ### `fold`

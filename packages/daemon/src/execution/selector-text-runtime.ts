@@ -21,7 +21,7 @@ export type ReadElementTextAtPoint = ElementTextRuntimeOperations['readTextAtPoi
 
 const SELECTOR_TEXT_READ_REASONS = {
   // The Android helper returned only a prefix, and the live read did not supply the full value.
-  clipped: { reason: 'android_text_clipped', commands: ['find'] },
+  clipped: { reason: 'android_text_clipped', commands: ['get'] },
 } as const satisfies ReasonTable<'get'>;
 
 export async function readTextForNode(params: {
