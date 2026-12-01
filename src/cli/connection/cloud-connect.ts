@@ -178,8 +178,15 @@ export function assertUncommittedGenerationAccess(
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
 ): void {
-  if (record.origin !== access.cloudBaseUrl || !sameHostedAccount(record, access))
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
+  // A confirmed cloud end needs no lookup, so only local cleanup remains.
+  if (record.brokerReleased) return;
+  // A record saved without an account binding matches any account, as elsewhere.
+  if (record.origin !== access.cloudBaseUrl) requireMatchingOrigin();
+  requireMatchingAccount(access, record);
+}
+
+function requireMatchingOrigin(): never {
+  throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
 }
 
 /**

@@ -112,10 +112,10 @@ async function composeProviderRuntime(
  */
 function hostedBindFailure(inventory: readonly PluginInventoryEntry[], provider: string): AppError {
   const entry = inventory.find((item) => item.provider === provider);
-  const reason = entry?.state === 'failed' ? entry.error.reason : undefined;
+  const error = entry?.state === 'failed' ? entry.error : undefined;
   return new AppError(
-    'COMMAND_FAILED',
+    error?.code ?? 'COMMAND_FAILED',
     'The installed plugin could not attach to the session.',
-    reason ? { reason } : {},
+    error?.reason ? { reason: error.reason } : {},
   );
 }

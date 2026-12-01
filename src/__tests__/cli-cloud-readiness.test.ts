@@ -277,6 +277,38 @@ test('a connect a crash left under another account is never looked up or replace
   expect(readCloudConnection(locationOf(env))).toEqual(leftover);
 });
 
+test.each([
+  {
+    shape: 'a confirmed release proof',
+    record: { phase: 'closing' as const, brokerReleased: true as const },
+    calls: ['POST /v1/sessions'],
+  },
+  {
+    shape: 'an unbound pending record',
+    record: { phase: 'pending' as const, fingerprint: 'f' },
+    calls: ['DELETE /v1/sessions/00000000-0000-4000-8000-0000000000aa', 'POST /v1/sessions'],
+  },
+])('a connect after $shape without an account binding proceeds', async ({ record, calls }) => {
+  const env = cloudEnv();
+  writeCloudConnection(locationOf(env), {
+    session: 'cloud-qa',
+    generation: 'crashed-generation',
+    origin: 'https://cloud.example',
+    id: '00000000-0000-4000-8000-0000000000aa',
+    ...record,
+  });
+  const broker = stubBroker();
+
+  const connected = await runCliCapture(connectArgs, { env });
+
+  expect(connected.code, connected.stdout).toBeNull();
+  expect(broker.methods().slice(0, calls.length)).toEqual(calls);
+  expect(readCloudConnection(locationOf(env))).toMatchObject({
+    phase: 'committed',
+    id: hostedDevice.id,
+  });
+});
+
 test('a direct connection refuses connect cloud before any allocation, even with --force', async () => {
   const env = cloudEnv();
   const broker = stubBroker();

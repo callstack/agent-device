@@ -79,6 +79,7 @@ function installFixturePlugin(home: string, records: string): void {
             return { target: input.data.form, assignment: input.data.device ?? 'fixture-device' };
           },
           bind: async (host, input) => {
+            if (input.data.reject) throw host.createError('UNAUTHORIZED', 'rejected', { reason: 'cloud_attachment_token_rejected' });
             fs.writeFileSync(path.join(records, 'bind.json'), JSON.stringify({ input, accountKey: host.env.FIXTURE_ACCOUNT_KEY ?? null }));
             return runtime();
           },
@@ -236,6 +237,40 @@ test('connects through an installed package the catalog never lists and keeps it
   expect(disconnected.code, disconnected.stdout).toBeNull();
   expect(cloud.at(-1)?.method).toBe('DELETE');
   expect(fs.existsSync(attachmentFile)).toBe(false);
+});
+
+test('a bind refusal reaches the daemon start with the plugin code and reason', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const state = readRemoteConnectionState(location)!;
+  const refused = { ...pluginSession().attach, data: { form: 'tv', reject: true } };
+  replacePluginAttachment(location, state.cloudSession!.generation, refused as never, 1);
+  const attached = await bindCloudAttachment({
+    location,
+    session: state.cloudSession!,
+    host: createTestHostEnvironment({ env }),
+    flags: { help: false, json: true, version: false },
+  });
+  const stateDir = resolveDaemonPaths(attached.daemonStateDir).baseDir;
+  const host = createTestHostEnvironment({
+    env: { ...attached.host.env, AGENT_DEVICE_STATE_DIR: stateDir },
+  });
+
+  await expect(
+    startDaemonRuntime({
+      host,
+      bindAttachment: async (directory) => bindHostedDaemon(host, directory),
+      ownership: 'embedded',
+      composeDeps: createDaemonRuntimeDeps,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    }),
+  ).rejects.toMatchObject({
+    code: 'UNAUTHORIZED',
+    details: { reason: 'cloud_attachment_token_rejected' },
+  });
 });
 
 test('a rejected scoped credential renews once by booking id and the retry uses the new revision', async () => {
