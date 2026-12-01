@@ -261,8 +261,8 @@ Each iOS back whose window context resolved logs one `AGENT_DEVICE_RUNNER_BACK_N
 line on every exit of the button path, a thrown tap included, with `found` (`skipped`,
 `unreadable`, `hung`, `moving`, `no`, `ambiguous`, `unprovable`, or `yes`), `pressed`, `confirmed` (`yes`, `no`,
 `hung`, or `-` before a tap), `lookupMs` (`0` when the read was
-skipped), `confirmMs`, and `poppedBy` (`buttons` when the back buttons alone showed the pop, `bars`
-when the bars were read, or `-` with no pop). Each swipe logs one runner line, `AGENT_DEVICE_RUNNER_BACK_SWIPE_VERIFICATION`, on every exit, with its
+skipped), `confirmMs`, and `poppedBy` (`buttons` when the back buttons alone confirmed the pop, `bars`
+when the bar state confirmed it, or `-` when no pop was confirmed). Each swipe logs one runner line, `AGENT_DEVICE_RUNNER_BACK_SWIPE_VERIFICATION`, on every exit, with its
 `outcome` (`performed`, `refused`, `unconfirmed`, or `error` for a thrown failure), `code`, `changed`, `stableMs`, `justBeforeToAfterMs`, `gestureMs`, `maxCaptureMs`,
 `settleSamples`, and `settled`.
 
