@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import { shellQuote, type ShellWord } from '@agent-device/kernel/device-shell';
@@ -53,8 +54,7 @@ export type HarmonyScreenRecorder = Readonly<{
  */
 export type HarmonyArtifactPresence = 'present' | 'absent' | 'unavailable';
 
-const ARTIFACT_PRESENT = 'agent-device-artifact-present';
-const ARTIFACT_ABSENT = 'agent-device-artifact-absent';
+const LIST_EXIT = 'agent-device-list-exit=';
 const MEDIA_QUERY_EXIT = 'agent-device-media-query-exit=';
 
 const SCREEN_RECORDER_ABILITY = 'com.huawei.hmos.screenrecorder';
@@ -115,17 +115,16 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
       (await hdcShell(device, ['rm', '-f', remotePath], signal)).exitCode === 0,
     removeMedia: async (device, mediaUri, signal) =>
       (await hdcShell(device, ['mediatool', 'delete', mediaUri], signal)).exitCode === 0,
+    // A failed existence test reads like a missing file, so absence is a successful listing of the
+    // staging directory, by the device's own exit status, that does not name the file.
     stagedPresence: async (device, remotePath, signal) => {
-      const script = `if [ -e ${shellQuote(remotePath)} ]; then echo ${ARTIFACT_PRESENT}; else echo ${ARTIFACT_ABSENT}; fi`;
+      const directory = path.posix.dirname(remotePath);
+      const script = `ls -1a ${shellQuote(directory)}; echo ${LIST_EXIT}$?`;
       const lines = (await hdcShell(device, ['sh', '-c', script], signal)).stdout
-        .trim()
-        .split(/\s+/);
-      const answer = lines.at(-1);
-      return answer === ARTIFACT_PRESENT
-        ? 'present'
-        : answer === ARTIFACT_ABSENT
-          ? 'absent'
-          : 'unavailable';
+        .split('\n')
+        .map((line) => line.trim());
+      if (!lines.includes(`${LIST_EXIT}0`)) return 'unavailable';
+      return lines.includes(path.posix.basename(remotePath)) ? 'present' : 'absent';
     },
     // The media tool's own exit status is printed by the device, so a lookup that failed is never
     // read as an empty answer.

@@ -34,7 +34,7 @@ test('daemon shutdown awaits durable recording finalization inside its extended 
       await new Promise<{
         status: 'completed';
         result: ScreenRecordingCompletion;
-        cleanup: { status: 'cleaned'; as; const };
+        cleanup: { status: 'cleaned' };
       }>((resolve) => {
         setTimeout(
           () =>

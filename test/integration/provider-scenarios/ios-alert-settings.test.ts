@@ -253,7 +253,7 @@ function createRecordingPlatformRuntimeGateway(params: {
                     outputPath: string;
                     completedAt: number;
                   };
-                  cleanup: { status: 'cleaned'; as; const };
+                  cleanup: { status: 'cleaned' };
                 }>
               | undefined;
             const finish = async () =>
