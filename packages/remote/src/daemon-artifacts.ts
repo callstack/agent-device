@@ -535,8 +535,7 @@ export async function materializeRemoteArtifacts(
 ): Promise<DaemonResponse> {
   if (!info.baseUrl) return response;
   const captures = await import('./capture-destination-record.ts');
-  const downloadRequest = await captures.confirmedCaptureStopRequest(req, response);
-  await captures.retireSuccessfulCaptureStop(req);
+  const downloadRequest = await captures.settleCaptureStop(req, response);
   const endpoint = { baseUrl: info.baseUrl, token: info.token };
   const artifacts = Array.isArray(response.data?.artifacts) ? response.data.artifacts : [];
   const download = (scripts?: SessionScriptDelivery) =>
@@ -740,8 +739,7 @@ function isRecordStop(req: DaemonWireRequest): boolean {
 }
 
 /**
- * A path from this request wins. Every unnamed artifact gets a unique client file in cwd.
- * A NUL in a response file name cannot provide a fallback destination.
+ * A path from this request wins. Accepted fallback names get a unique client file in cwd.
  */
 function resolveMaterializedArtifactPath(
   artifact: DaemonArtifact,

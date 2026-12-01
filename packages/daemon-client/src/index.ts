@@ -190,7 +190,13 @@ async function sendToDaemonOnHost(
           if (!info.baseUrl) return await send(request);
           if (request.meta?.clientArtifactPaths?.savedScript)
             return await sendRemoteScriptOpen(info, request, settings.paths.baseDir, send);
-          return await sendRemoteCapture(info.baseUrl, request, settings.paths.baseDir, send);
+          return await sendRemoteCapture(
+            info.baseUrl,
+            request,
+            settings.paths.baseDir,
+            send,
+            options.signal,
+          );
         },
         { requestId, command: req.command },
       );

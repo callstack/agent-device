@@ -785,9 +785,13 @@ test('remote perf memory output reaches the runtime only as a session artifact a
   });
 });
 
-test.each(['./capture.log', undefined])(
-  'remote trace start/stop retains only a client destination (%s)',
-  async (destination) => {
+test.each([
+  { destination: './capture.log', stopId: 'capture-a' },
+  { destination: './capture.log', stopId: undefined },
+  { destination: undefined, stopId: 'capture-a' },
+])(
+  'remote trace start/stop retains a client destination $destination only with ID $stopId',
+  async ({ destination, stopId }) => {
     const root = mkdtempForTestSync('remote-trace-client-');
     const clientRoot = path.join(root, 'client');
     const sessionStore = makeSessionStore('remote-trace-session-');
@@ -814,6 +818,7 @@ test.each(['./capture.log', undefined])(
         ...req,
         meta: {
           ...req.meta,
+          captureId: 'capture-a',
           ...(clientPath ? { clientArtifactPaths: { outPath: clientPath } } : {}),
         },
       });
@@ -825,13 +830,14 @@ test.each(['./capture.log', undefined])(
         command: 'trace',
         session: 'capture',
         positionals: ['stop'],
-        meta: { cwd: clientRoot },
+        meta: { cwd: clientRoot, captureId: stopId },
       };
       const stopped = await post(stopRequest);
       expect(stopped.result?.ok, JSON.stringify(stopped)).toBe(true);
       const artifact = stopped.result?.data?.artifacts?.[0];
-      expect(artifact?.localPath).toBe(clientPath);
-      expect(artifact?.fileName).toBe(path.basename(clientPath ?? output));
+      const expectedPath = stopId ? clientPath : undefined;
+      expect(artifact?.localPath).toBe(expectedPath);
+      expect(artifact?.fileName).toBe(path.basename(expectedPath ?? output));
       const download = await fetch(`${baseUrl}/artifacts/${artifact?.artifactId}`, {
         headers: { authorization: 'Bearer test-token' },
       });

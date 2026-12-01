@@ -1,14 +1,23 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
-import { test, expect } from 'vitest';
-import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
-import type { DaemonWireRequest } from '@agent-device/contracts/command';
-import { AppError } from '@agent-device/kernel/errors';
+import { test, expect, vi } from 'vitest';
 import {
-  confirmedCaptureStopRequest,
-  sendRemoteCapture,
-  retireSuccessfulCaptureStop,
-} from '../capture-destination-record.ts';
+  closeLoopbackServer,
+  createTestHostEnvironment,
+  listenOnLoopback,
+  mkdtempForTestSync,
+  skipWhenLoopbackUnavailable,
+} from '@agent-device/test-kit';
+import { acquireProcessLock } from '@agent-device/host-kit/file';
+import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
+import type { DaemonWireRequest } from '@agent-device/contracts/command';
+import {
+  AppError,
+  createRequestCanceledError,
+  REQUEST_CANCELED_REASONS,
+} from '@agent-device/kernel/errors';
+import { sendRemoteCapture, settleCaptureStop } from '../capture-destination-record.ts';
 import { materializeRemoteArtifacts } from '../daemon-artifacts.ts';
 
 const endpoint = 'https://capture.example.test/api';
@@ -28,10 +37,11 @@ function request(
     runId?: string;
     leaseId?: string;
     session?: string;
+    token?: string;
   } = {},
 ): DaemonWireRequest {
   return {
-    token: 'test',
+    token: options.token ?? 'test',
     command: options.family ?? 'trace',
     session: options.session ?? 'device-a',
     positionals:
@@ -49,56 +59,119 @@ function captureRecordPath(stateDir: string): string {
   const root = path.join(stateDir, 'remote-connections', 'capture-destinations');
   const [scope] = fs.readdirSync(root);
   if (!scope) throw new Error('Missing capture session record directory');
-  const [recordName] = fs.readdirSync(path.join(root, scope));
+  const recordName = fs
+    .readdirSync(path.join(root, scope))
+    .find((entry) => entry.endsWith('.json'));
   if (!recordName) throw new Error('Missing capture record');
   return path.join(root, scope, recordName);
 }
 
-test.each(['trace', 'perf'] as const)(
-  '%s stop replays its own start path and retires it',
-  async (family) => {
+test('cancels a stop while another request owns the capture record lock', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  await sendRemoteCapture(endpoint, request('start'), stateDir, async (req) => confirmed(req));
+  const release = await acquireProcessLock({
+    lockDirPath: captureRecordPath(stateDir) + '.lock',
+    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
+  });
+  const controller = new AbortController();
+  try {
+    const stop = sendRemoteCapture(
+      endpoint,
+      request('stop'),
+      stateDir,
+      async () => {
+        throw new Error('stop should not be sent');
+      },
+      controller.signal,
+    );
+    controller.abort();
+    await expect(stop).rejects.toMatchObject({
+      details: { reason: REQUEST_CANCELED_REASONS.canceled.reason },
+    });
+  } finally {
+    await release();
+  }
+});
+
+test('a canceled start reports cancellation while the record cleanup is contended', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  const canceled = createRequestCanceledError();
+  let release: (() => Promise<void>) | undefined;
+  const start = sendRemoteCapture(endpoint, request('start'), stateDir, async () => {
+    release = await acquireProcessLock({
+      lockDirPath: captureRecordPath(stateDir) + '.lock',
+      owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
+    });
+    throw canceled;
+  });
+  try {
+    await expect(start).rejects.toBe(canceled);
+  } finally {
+    await release?.();
+  }
+  const record = captureRecordPath(stateDir);
+  await vi.waitFor(() => {
+    expect(JSON.parse(fs.readFileSync(record, 'utf8'))).toMatchObject({
+      pending: [],
+      certainty: 'unknown',
+    });
+  });
+});
+
+test.for(['trace', 'perf'] as const)(
+  '%s stop downloads to its own start path and retires it',
+  async (family, context) => {
+    if (await skipWhenLoopbackUnavailable(context, 'remote capture download')) return;
     const stateDir = mkdtempForTestSync('capture-destination-');
-    const destination = '/client/captures/owned.trace';
-    await sendRemoteCapture(
-      endpoint,
-      request('start', destination, { family }),
-      stateDir,
-      async (req) => confirmed(req),
-    );
-    const sent: DaemonWireRequest[] = [];
-    await sendRemoteCapture(
-      endpoint,
-      request('stop', undefined, { family }),
-      stateDir,
-      async (req) => {
-        sent.push(req);
-        const answer = confirmed(req);
-        expect(
-          (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-        ).toBe(destination);
-        await materializeRemoteArtifacts(
-          { baseUrl: endpoint, token: 'test' },
-          req,
-          answer,
-          createTestHostEnvironment(),
-          stateDir,
-        );
-        return answer;
-      },
-    );
-    expect(sent[0]?.meta?.clientArtifactPaths?.outPath).toBeUndefined();
-    expect(sent[0]?.meta?.captureId).toBeTypeOf('string');
-    await sendRemoteCapture(
-      endpoint,
-      request('stop', undefined, { family }),
-      stateDir,
-      async (req) => {
-        sent.push(req);
-        return success;
-      },
-    );
-    expect(sent[1]?.meta?.clientArtifactPaths?.outPath).toBeUndefined();
-    expect(sent[1]?.meta?.captureId).toBeUndefined();
+    const destination = path.join(stateDir, 'owned.trace');
+    const server = http.createServer((_req, res) => res.end('capture bytes'));
+    try {
+      const port = await listenOnLoopback(server);
+      const baseUrl = `http://127.0.0.1:${port}`;
+      await sendRemoteCapture(
+        baseUrl,
+        request('start', destination, { family }),
+        stateDir,
+        async (req) => confirmed(req),
+      );
+      await sendRemoteCapture(
+        baseUrl,
+        request('stop', undefined, { family }),
+        stateDir,
+        async (req) => {
+          expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+          expect(req.meta?.captureId).toBeTypeOf('string');
+          const response = await materializeRemoteArtifacts(
+            { baseUrl, token: 'test' },
+            req,
+            {
+              ok: true,
+              data: {
+                clientCaptureId: req.meta?.captureId,
+                artifacts: [{ artifactId: 'capture', field: 'outPath', fileName: 'capture.trace' }],
+              },
+            },
+            createTestHostEnvironment({ cwd: stateDir }),
+            stateDir,
+          );
+          expect(response).toMatchObject({ ok: true, data: { outPath: destination } });
+          return response;
+        },
+      );
+      expect(fs.readFileSync(destination, 'utf8')).toBe('capture bytes');
+      await sendRemoteCapture(
+        baseUrl,
+        request('stop', undefined, { family }),
+        stateDir,
+        async (req) => {
+          expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+          expect(req.meta?.captureId).toBeUndefined();
+          return success;
+        },
+      );
+    } finally {
+      await closeLoopbackServer(server);
+    }
   },
 );
 
@@ -186,9 +259,9 @@ test.each(['trace', 'perf'] as const)(
       stateDir,
       async (req) => {
         const answer = confirmed(req);
-        expect(
-          (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-        ).toBe('/client/first.trace');
+        expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+          '/client/first.trace',
+        );
         return answer;
       },
     );
@@ -230,9 +303,9 @@ test.each(['trace', 'perf'] as const)(
       async (req) => {
         expect(req.meta?.captureId).toBe(activeId);
         const answer = confirmed(req);
-        expect(
-          (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-        ).toBe('/client/first.trace');
+        expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+          '/client/first.trace',
+        );
         return answer;
       },
     );
@@ -358,9 +431,9 @@ test('a late explicit-stop reply cannot clear a newer confirmed capture', async 
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
     expect(req.meta?.captureId).toBe(newerId);
     const answer = confirmed(req);
-    expect(
-      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-    ).toBe('/client/new.trace');
+    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+      '/client/new.trace',
+    );
     return answer;
   });
 });
@@ -443,7 +516,7 @@ test.each(['trace', 'perf'] as const)(
         expect(req.meta?.captureId).toBe(activeId);
         const answer = confirmed(req);
         expect(
-          (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+          (await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath,
         ).toBeUndefined();
         return answer;
       },
@@ -545,9 +618,9 @@ test('a concurrent rejected start does not discard a newly confirmed start', asy
   await first;
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
     const answer = confirmed(req);
-    expect(
-      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-    ).toBe('/client/first.trace');
+    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+      '/client/first.trace',
+    );
     return answer;
   });
 });
@@ -583,9 +656,9 @@ test('failed close leaves the confirmed destination for a retry', async () => {
   );
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
     const answer = confirmed(req);
-    expect(
-      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-    ).toBe('/client/old.trace');
+    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+      '/client/old.trace',
+    );
     return answer;
   });
 });
@@ -682,9 +755,9 @@ test('a later confirmed start clears an earlier uncertain start', async () => {
   );
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
     const answer = confirmed(req);
-    expect(
-      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-    ).toBe('/client/current.trace');
+    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+      '/client/current.trace',
+    );
     return answer;
   });
 });
@@ -713,9 +786,9 @@ test('a late failed start cannot make a newer confirmed destination uncertain', 
   await first;
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
     const answer = confirmed(req);
-    expect(
-      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-    ).toBe('/client/new.trace');
+    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+      '/client/new.trace',
+    );
     return answer;
   });
 });
@@ -747,32 +820,32 @@ test('a delayed close does not retire a capture confirmed after the close was se
   await close;
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
     const answer = confirmed(req);
-    expect(
-      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-    ).toBe('/client/new.trace');
+    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+      '/client/new.trace',
+    );
     return answer;
   });
 });
 
-test('missing or mismatched stop confirmation cannot select a saved path', async () => {
-  const stateDir = mkdtempForTestSync('capture-destination-');
-  await sendRemoteCapture(
-    endpoint,
-    request('start', '/client/owned.trace'),
-    stateDir,
-    async (req) => confirmed(req),
-  );
-  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
-    expect(
-      (await confirmedCaptureStopRequest(req, success)).meta?.clientArtifactPaths?.outPath,
-    ).toBeUndefined();
-    expect(
-      (await confirmedCaptureStopRequest(req, { ok: true, data: { clientCaptureId: 'other' } }))
-        .meta?.clientArtifactPaths?.outPath,
-    ).toBeUndefined();
-    return success;
-  });
-});
+test.each([undefined, 'other'])(
+  'stop confirmation %s cannot select a saved path',
+  async (clientCaptureId) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/owned.trace'),
+      stateDir,
+      async (req) => confirmed(req),
+    );
+    await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+      const response = { ok: true as const, data: { clientCaptureId } };
+      expect(
+        (await settleCaptureStop(req, response)).meta?.clientArtifactPaths?.outPath,
+      ).toBeUndefined();
+      return response;
+    });
+  },
+);
 
 test.each(['returned', 'thrown'] as const)(
   'repeated %s start failures keep one bounded fail-closed marker',
@@ -797,14 +870,7 @@ test.each(['returned', 'thrown'] as const)(
       if (failure === 'thrown') await expect(start).rejects.toThrow('transport uncertain');
       else expect((await start).ok).toBe(false);
     }
-    const root = path.join(stateDir, 'remote-connections', 'capture-destinations');
-    const [scope] = fs.readdirSync(root);
-    expect(scope).toBeDefined();
-    if (!scope) throw new Error('Missing capture session record directory');
-    const [recordName] = fs.readdirSync(path.join(root, scope));
-    expect(recordName).toBeDefined();
-    if (!recordName) throw new Error('Missing capture record');
-    const record = JSON.parse(fs.readFileSync(path.join(root, scope, recordName), 'utf8'));
+    const record = JSON.parse(fs.readFileSync(captureRecordPath(stateDir), 'utf8'));
     expect(record.pending).toEqual([]);
     expect(record.certainty).toBe('unknown');
     await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
@@ -847,9 +913,9 @@ test('a late successful start cannot replace a newer confirmed destination', asy
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
     expect(req.meta?.captureId).toBe(newerCaptureId);
     const answer = confirmed(req);
-    expect(
-      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-    ).toBe('/client/new.trace');
+    expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+      '/client/new.trace',
+    );
     return answer;
   });
 });
@@ -878,7 +944,7 @@ test('scope and explicit stop path cannot borrow or override another capture des
     stateDir,
     async (req) => {
       expect(req.meta?.clientArtifactPaths?.outPath).toBe('/client/explicit.trace');
-      await retireSuccessfulCaptureStop(req);
+      await settleCaptureStop(req);
       return success;
     },
   );
@@ -889,7 +955,7 @@ test('scope and explicit stop path cannot borrow or override another capture des
   });
 });
 
-test('endpoint, tenant, run, lease, session, and capture kind each isolate destinations', async () => {
+test('endpoint, credential, tenant, run, lease, session, and capture kind each isolate destinations', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
   await sendRemoteCapture(
     endpoint,
@@ -899,6 +965,7 @@ test('endpoint, tenant, run, lease, session, and capture kind each isolate desti
   );
   const variants = [
     { baseUrl: `${endpoint}/other`, options: { family: 'perf' as const } },
+    { baseUrl: endpoint, options: { family: 'perf' as const, token: 'other' } },
     { baseUrl: endpoint, options: { family: 'perf' as const, tenantId: 'tenant-b' } },
     { baseUrl: endpoint, options: { family: 'perf' as const, runId: 'run-b' } },
     { baseUrl: endpoint, options: { family: 'perf' as const, leaseId: 'lease-b' } },
@@ -919,9 +986,9 @@ test('endpoint, tenant, run, lease, session, and capture kind each isolate desti
     stateDir,
     async (req) => {
       const answer = confirmed(req);
-      expect(
-        (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
-      ).toBe('/client/owned.trace');
+      expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+        '/client/owned.trace',
+      );
       return answer;
     },
   );

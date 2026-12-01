@@ -232,8 +232,7 @@ export type SessionState = {
   };
   /** Native profiling mechanics stay behind one exact-owner durable handle. */
   perfCapture?: {
-    clientCaptureId?: string;
-    clientOutPath?: string;
+    captureIdentity?: { clientCaptureId: string; clientOutPath?: string };
     handle: PerfNativeCaptureLiveHandle;
     envelope: DurableResourceEnvelope<'perf-capture'>;
   };

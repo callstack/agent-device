@@ -38,14 +38,13 @@ export function bindSessionAudioProbe(sessionStore: SessionStore, ref: SessionRe
 export function bindSessionPerfCapture(
   sessionStore: SessionStore,
   ref: SessionRef,
-  clientOutPath?: string,
-  clientCaptureId?: string,
+  captureIdentity?: { clientCaptureId: string; clientOutPath?: string },
 ) {
   return bindSessionCapture(sessionStore, ref, {
     read: (session) => session.perfCapture,
     write: (perfCapture) => {
       sessionStore.update(ref, {
-        perfCapture: perfCapture ? { ...perfCapture, clientOutPath, clientCaptureId } : undefined,
+        perfCapture: perfCapture ? { ...perfCapture, captureIdentity } : undefined,
       });
     },
   });

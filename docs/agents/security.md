@@ -1,10 +1,9 @@
 # Security boundaries
 
-The CLI caller chooses local destinations.
-The client trusts daemon data and validated identifiers.
+The caller chooses local destinations.
 Scripts and remote record stop reject daemon paths (#4518).
-Trace and perf stops reuse caller paths only after capture ID confirmation.
-Give unnamed artifacts unique client filenames.
+Pathless trace and perf stops require a matching capture ID to reuse start paths.
+When the capture is foreign, specify a stop path.
 The daemon admits its state directory; network and other users are untrusted.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.
 ADR 0041 owns credential transport.

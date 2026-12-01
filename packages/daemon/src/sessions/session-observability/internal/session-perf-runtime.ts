@@ -220,7 +220,7 @@ async function startPerfCapture(
     return captureIdentityRefusal(
       'native perf',
       'already-active',
-      session.perfCapture.clientCaptureId,
+      session.perfCapture.captureIdentity?.clientCaptureId,
     );
   }
   if (!session.appBundleId) {
@@ -244,11 +244,13 @@ async function startPerfCapture(
     resourcePath,
     device: session.device,
   });
+  const clientCaptureId = params.req.meta?.captureId;
   const binding = bindSessionPerfCapture(
     params.sessionStore,
     params.ref,
-    params.req.meta?.clientArtifactPaths?.outPath,
-    params.req.meta?.captureId,
+    clientCaptureId
+      ? { clientCaptureId, clientOutPath: params.req.meta?.clientArtifactPaths?.outPath }
+      : undefined,
   );
   binding.assertAdoptable();
   const started = await runtime.operations
@@ -302,7 +304,7 @@ async function startPerfCapture(
     ok: true,
     data: {
       ...started.response,
-      ...(params.req.meta?.captureId ? { clientCaptureId: params.req.meta.captureId } : {}),
+      ...(clientCaptureId ? { clientCaptureId } : {}),
     },
   };
 }
@@ -323,7 +325,9 @@ async function stopPerfCapture(
 ): Promise<DaemonResponse> {
   const capture = session.perfCapture;
   if (!capture) return errorResponse('INVALID_ARGS', 'no active native perf capture');
-  if (params.req.meta?.captureId && params.req.meta.captureId !== capture.clientCaptureId)
+  const requestedCaptureId = params.req.meta?.captureId;
+  const clientCaptureId = capture.captureIdentity?.clientCaptureId;
+  if (requestedCaptureId && requestedCaptureId !== clientCaptureId)
     return captureIdentityRefusal('native perf', 'mismatch');
   const snapshot = capture.handle.inspect();
   const mismatchMessage = perfCaptureStopMismatch(snapshot, request);
@@ -341,7 +345,9 @@ async function stopPerfCapture(
     const profile = readProfileHandoff(completion);
     params.sessionStore.update(params.ref, { lastPerfProfile: profile });
   }
-  const clientOutPath = params.req.meta?.clientArtifactPaths?.outPath ?? capture.clientOutPath;
+  const clientOutPath =
+    params.req.meta?.clientArtifactPaths?.outPath ??
+    (requestedCaptureId ? capture.captureIdentity?.clientOutPath : undefined);
   const tenantId =
     typeof capture.envelope.metadata?.remoteCaptureTenantId === 'string'
       ? capture.envelope.metadata.remoteCaptureTenantId
@@ -352,7 +358,7 @@ async function stopPerfCapture(
       {
         ...completion,
         ...(clientOutPath ? { clientOutPath } : {}),
-        ...(capture.clientCaptureId ? { clientCaptureId: capture.clientCaptureId } : {}),
+        ...(clientCaptureId ? { clientCaptureId } : {}),
       },
       capture.envelope.metadata?.remoteCaptureOutputPath === completion.outPath
         ? 'daemon'

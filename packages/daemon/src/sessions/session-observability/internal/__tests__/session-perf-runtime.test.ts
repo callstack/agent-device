@@ -154,138 +154,144 @@ test('perf refuses from owner facts before binding', async () => {
   }
 });
 
-test('perf native capture is adopted durably and stop uses the live handle without rebinding', async () => {
-  const sessionStore = makeStore();
-  const device = sessionStore.get('android')!.device;
-  const finish = vi.fn(async () => ({
-    status: 'completed' as const,
-    result: {
-      kind: 'xctrace',
-      mode: 'trace',
-      state: 'stopped',
-      outPath: '/tmp/app.trace',
-    } as const,
-  }));
-  const handle: PerfNativeCaptureLiveHandle = {
-    inspect: () => ({ kind: 'xctrace', mode: 'trace', state: 'running' }),
-    setOutputPath: vi.fn(),
-    finish,
-    forceCleanup: async () => ({ status: 'cleaned' }),
-    [Symbol.asyncDispose]: async () => {},
-  };
-  const perfNativeCaptureStart = vi.fn(
-    async (input: Parameters<PerfRuntimeOperations['perfNativeCaptureStart']>[0]) => ({
-      pendingHandle: new PendingTransferGuard(handle),
-      envelope: createDurableResourceEnvelope({
-        resourceKind: 'perf-capture',
-        sessionId: input.sessionId,
-        device: deviceIdentity(device),
-        owner: localRuntimeOwner('android'),
-        fence: input.fence,
-        lifecycle: 'open',
-        descriptor: { version: 1, body: { kind: 'fixture' } },
-      }),
-      response: {
+test.each([
+  { captureId: 'capture-b', expectedClientOutPath: '/client/app.trace' },
+  { captureId: undefined, expectedClientOutPath: undefined },
+])(
+  'perf stop with capture ID $captureId uses the adopted handle',
+  async ({ captureId, expectedClientOutPath }) => {
+    const sessionStore = makeStore();
+    const device = sessionStore.get('android')!.device;
+    const finish = vi.fn(async () => ({
+      status: 'completed' as const,
+      result: {
         kind: 'xctrace',
         mode: 'trace',
-        state: 'running',
-        outPath: input.outPath,
+        state: 'stopped',
+        outPath: '/tmp/app.trace',
       } as const,
-    }),
-  );
-  const runtime = createPerfRuntime({ perfNativeCaptureStart });
-  const common = {
-    sessionName: 'android',
-    sessionStore,
-    inspectFacts: runtime.inspectFacts,
-    bindDevice: runtime.bindDevice,
-    perfCaptureAdmissionLedger: createPerfCaptureAdmissionLedger(),
-    throwIfCanceled: () => {},
-  };
-
-  const startResponse = await handleSessionObservabilityCommands({
-    host: createTestHostEnvironment(),
-    platformServices: daemonPlatformServicesFixture(),
-    ...common,
-    req: {
-      token: 't',
-      session: 'android',
-      command: 'perf',
-      positionals: ['trace', 'start', 'xctrace'],
-      flags: { out: '/tmp/app.trace' },
-      meta: { clientArtifactPaths: { outPath: '/client/app.trace' }, captureId: 'capture-b' },
-    },
-  });
-  assert.equal(startResponse?.ok, true, JSON.stringify(startResponse));
-  assert.equal(startResponse?.data?.clientCaptureId, 'capture-b');
-  assert.ok(sessionStore.get('android')?.perfCapture);
-  assert.deepEqual(
-    sessionStore.get('android')?.actions.map(({ command }) => command),
-    ['perf'],
-  );
-
-  const wrongModeResponse = await handleSessionObservabilityCommands({
-    host: createTestHostEnvironment(),
-    platformServices: daemonPlatformServicesFixture(),
-    ...common,
-    req: {
-      token: 't',
-      session: 'android',
-      command: 'perf',
-      positionals: ['cpu', 'profile', 'stop', 'xctrace'],
-    },
-  });
-  assert.equal(wrongModeResponse?.ok, false);
-  if (wrongModeResponse && !wrongModeResponse.ok) {
-    assert.equal(
-      wrongModeResponse.error.message,
-      'No xctrace cpu-profile is active for this session.',
+    }));
+    const handle: PerfNativeCaptureLiveHandle = {
+      inspect: () => ({ kind: 'xctrace', mode: 'trace', state: 'running' }),
+      setOutputPath: vi.fn(),
+      finish,
+      forceCleanup: async () => ({ status: 'cleaned' }),
+      [Symbol.asyncDispose]: async () => {},
+    };
+    const perfNativeCaptureStart = vi.fn(
+      async (input: Parameters<PerfRuntimeOperations['perfNativeCaptureStart']>[0]) => ({
+        pendingHandle: new PendingTransferGuard(handle),
+        envelope: createDurableResourceEnvelope({
+          resourceKind: 'perf-capture',
+          sessionId: input.sessionId,
+          device: deviceIdentity(device),
+          owner: localRuntimeOwner('android'),
+          fence: input.fence,
+          lifecycle: 'open',
+          descriptor: { version: 1, body: { kind: 'fixture' } },
+        }),
+        response: {
+          kind: 'xctrace',
+          mode: 'trace',
+          state: 'running',
+          outPath: input.outPath,
+        } as const,
+      }),
     );
-  }
-  assert.equal(finish.mock.calls.length, 0);
-  assert.ok(sessionStore.get('android')?.perfCapture);
-  assert.equal(sessionStore.get('android')?.actions.length, 1);
+    const runtime = createPerfRuntime({ perfNativeCaptureStart });
+    const common = {
+      sessionName: 'android',
+      sessionStore,
+      inspectFacts: runtime.inspectFacts,
+      bindDevice: runtime.bindDevice,
+      perfCaptureAdmissionLedger: createPerfCaptureAdmissionLedger(),
+      throwIfCanceled: () => {},
+    };
 
-  const staleStop = await handleSessionObservabilityCommands({
-    host: createTestHostEnvironment(),
-    platformServices: daemonPlatformServicesFixture(),
-    ...common,
-    req: {
-      token: 't',
-      session: 'android',
-      command: 'perf',
-      positionals: ['trace', 'stop', 'xctrace'],
-      meta: { captureId: 'capture-a' },
-    },
-  });
-  assert.equal(staleStop?.ok, false);
-  if (staleStop && !staleStop.ok)
-    assert.equal(staleStop.error.details?.reason, 'capture-identity-mismatch');
-  assert.equal(finish.mock.calls.length, 0);
+    const startResponse = await handleSessionObservabilityCommands({
+      host: createTestHostEnvironment(),
+      platformServices: daemonPlatformServicesFixture(),
+      ...common,
+      req: {
+        token: 't',
+        session: 'android',
+        command: 'perf',
+        positionals: ['trace', 'start', 'xctrace'],
+        flags: { out: '/tmp/app.trace' },
+        meta: { clientArtifactPaths: { outPath: '/client/app.trace' }, captureId: 'capture-b' },
+      },
+    });
+    assert.equal(startResponse?.ok, true, JSON.stringify(startResponse));
+    assert.equal(startResponse?.data?.clientCaptureId, 'capture-b');
+    assert.ok(sessionStore.get('android')?.perfCapture);
+    assert.deepEqual(
+      sessionStore.get('android')?.actions.map(({ command }) => command),
+      ['perf'],
+    );
 
-  const stopResponse = await handleSessionObservabilityCommands({
-    host: createTestHostEnvironment(),
-    platformServices: daemonPlatformServicesFixture(),
-    ...common,
-    req: {
-      token: 't',
-      session: 'android',
-      command: 'perf',
-      positionals: ['trace', 'stop', 'xctrace'],
-      meta: { captureId: 'capture-b' },
-    },
-  });
-  assert.equal(stopResponse?.ok, true, JSON.stringify(stopResponse));
-  if (stopResponse?.ok) assert.equal(stopResponse.data?.clientOutPath, '/client/app.trace');
-  if (stopResponse?.ok) assert.equal(stopResponse.data?.clientCaptureId, 'capture-b');
-  assert.equal(finish.mock.calls.length, 1);
-  assert.deepEqual(runtime.uses, [['perfNativeCaptureStart']]);
-  assert.equal(sessionStore.get('android')?.perfCapture, undefined);
-  assert.deepEqual(
-    sessionStore.get('android')?.actions.map(({ command }) => command),
-    ['perf', 'perf'],
-  );
-});
+    const wrongModeResponse = await handleSessionObservabilityCommands({
+      host: createTestHostEnvironment(),
+      platformServices: daemonPlatformServicesFixture(),
+      ...common,
+      req: {
+        token: 't',
+        session: 'android',
+        command: 'perf',
+        positionals: ['cpu', 'profile', 'stop', 'xctrace'],
+      },
+    });
+    assert.equal(wrongModeResponse?.ok, false);
+    if (wrongModeResponse && !wrongModeResponse.ok) {
+      assert.equal(
+        wrongModeResponse.error.message,
+        'No xctrace cpu-profile is active for this session.',
+      );
+    }
+    assert.equal(finish.mock.calls.length, 0);
+    assert.ok(sessionStore.get('android')?.perfCapture);
+    assert.equal(sessionStore.get('android')?.actions.length, 1);
+
+    const staleStop = await handleSessionObservabilityCommands({
+      host: createTestHostEnvironment(),
+      platformServices: daemonPlatformServicesFixture(),
+      ...common,
+      req: {
+        token: 't',
+        session: 'android',
+        command: 'perf',
+        positionals: ['trace', 'stop', 'xctrace'],
+        meta: { captureId: 'capture-a' },
+      },
+    });
+    assert.equal(staleStop?.ok, false);
+    if (staleStop && !staleStop.ok)
+      assert.equal(staleStop.error.details?.reason, 'capture-identity-mismatch');
+    assert.equal(finish.mock.calls.length, 0);
+
+    const stopResponse = await handleSessionObservabilityCommands({
+      host: createTestHostEnvironment(),
+      platformServices: daemonPlatformServicesFixture(),
+      ...common,
+      req: {
+        token: 't',
+        session: 'android',
+        command: 'perf',
+        positionals: ['trace', 'stop', 'xctrace'],
+        meta: { captureId },
+      },
+    });
+    assert.equal(stopResponse?.ok, true, JSON.stringify(stopResponse));
+    if (stopResponse?.ok) assert.equal(stopResponse.data?.clientOutPath, expectedClientOutPath);
+    if (stopResponse?.ok) assert.equal(stopResponse.data?.clientCaptureId, 'capture-b');
+    assert.equal(finish.mock.calls.length, 1);
+    assert.deepEqual(runtime.uses, [['perfNativeCaptureStart']]);
+    assert.equal(sessionStore.get('android')?.perfCapture, undefined);
+    assert.deepEqual(
+      sessionStore.get('android')?.actions.map(({ command }) => command),
+      ['perf', 'perf'],
+    );
+  },
+);
 
 test.each([
   { evidence: 'runtime descriptor', descriptor: { version: 1, body: { captureId: 'owned' } } },

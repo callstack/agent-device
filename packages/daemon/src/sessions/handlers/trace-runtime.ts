@@ -3,7 +3,11 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTraceAction, TRACE_ACTION_REQUIRED_MESSAGE } from '@agent-device/contracts/recording';
+import {
+  parseTraceAction,
+  TRACE_ACTION_REQUIRED_MESSAGE,
+  type TraceCommandResult,
+} from '@agent-device/contracts/recording';
 import type { SessionStore } from '../../core/session-store.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { requestCwd } from '../../core/context.ts';
@@ -12,7 +16,6 @@ import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { withCaptureOutputOwnership } from '../../core/capture-output-ownership.ts';
 import { captureIdentityRefusal } from '../../core/capture-identity-refusal.ts';
-import type { TraceCommandResult } from '@agent-device/contracts/recording';
 
 export function handleTraceCommand(params: {
   host: HostEnvironment;
@@ -48,7 +51,7 @@ function startTrace(
     outPath,
     clientCaptureId: req.meta?.captureId,
     startedAt: Date.now(),
-    clientOutPath: req.meta?.clientArtifactPaths?.outPath,
+    clientOutPath: req.meta?.captureId ? req.meta.clientArtifactPaths?.outPath : undefined,
     ...(req.internal?.publicNetworkOnly ? { remoteCaptureOutputPath: outPath } : {}),
     remoteCaptureTenantId: session.lease?.tenantId ?? req.meta?.tenantId,
   };
@@ -71,9 +74,10 @@ function stopTrace(
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
   if (!session.trace) return errorResponse('INVALID_ARGS', 'no active trace');
-  if (req.meta?.captureId && req.meta.captureId !== session.trace.clientCaptureId)
-    return captureIdentityRefusal('trace', 'mismatch');
+  const requestedCaptureId = req.meta?.captureId;
   const clientCaptureId = session.trace.clientCaptureId;
+  if (requestedCaptureId && requestedCaptureId !== clientCaptureId)
+    return captureIdentityRefusal('trace', 'mismatch');
   const outPath = relocateTraceOutput(
     requestCwd(req, host),
     session.trace.outPath,
@@ -83,7 +87,7 @@ function stopTrace(
   const tenantId = session.trace.remoteCaptureTenantId;
   const clientOutPath =
     req.meta?.clientArtifactPaths?.outPath ??
-    session.trace.clientOutPath ??
+    (requestedCaptureId ? session.trace.clientOutPath : undefined) ??
     (req.internal?.publicNetworkOnly ? undefined : outPath);
   session.trace = undefined;
   recordSessionAction(sessionStore, ref, req, req.command, { action: 'stop', outPath });

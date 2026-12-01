@@ -79,6 +79,16 @@ test('starts and stops one trace through the session-owned trace slot', () => {
 test('a stale client capture identity cannot stop a reopened trace', () => {
   const { session, sessionStore } = fixture();
   const host = createTestHostEnvironment();
+  for (const action of ['start', 'stop']) {
+    expect(
+      handleTraceCommand({
+        host,
+        req: request([action], undefined, 'capture-a'),
+        sessionName: session.name,
+        sessionStore,
+      }),
+    ).toMatchObject({ ok: true, data: { clientCaptureId: 'capture-a' } });
+  }
   const started = handleTraceCommand({
     host,
     req: request(['start'], undefined, 'capture-b'),
@@ -104,6 +114,32 @@ test('a stale client capture identity cannot stop a reopened trace', () => {
     sessionStore,
   });
   expect(stopped).toMatchObject({ ok: true, data: { clientCaptureId: 'capture-b' } });
+});
+
+test('a pathless stop without a capture ID omits the prior client destination', () => {
+  const { root, session, sessionStore } = fixture();
+  const host = createTestHostEnvironment();
+  const clientPath = path.join(root, 'client.trace');
+  const daemonPath = path.join(root, 'daemon.trace');
+  handleTraceCommand({
+    host,
+    req: request(['start', daemonPath], clientPath, 'capture-a'),
+    sessionName: session.name,
+    sessionStore,
+  });
+  const stopped = handleTraceCommand({
+    host,
+    req: request(['stop']),
+    sessionName: session.name,
+    sessionStore,
+  });
+  expect(stopped).toMatchObject({
+    ok: true,
+    data: {
+      clientCaptureId: 'capture-a',
+      artifacts: [{ localPath: daemonPath }],
+    },
+  });
 });
 
 test('relocates trace output and projects the client artifact path', () => {

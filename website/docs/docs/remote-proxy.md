@@ -99,10 +99,11 @@ request. Without one, it downloads to a unique file in the working directory wit
 The directory of a `record start` path does not carry over. Direct RPC callers receive artifact IDs
 and download each result with `GET /artifacts/<id>` using the same authentication.
 
-For an artifact without a destination on the current request, the client uses a recorded start path
-for a trace or performance stop when one exists. Otherwise, it appends a unique suffix to the
-artifact file name in its working directory. A daemon-provided name or path cannot select an
-existing client file.
+For a trace or native performance stop without a destination, the client reuses a saved start path
+only when the daemon confirms the same client capture ID. The saved path is scoped to the endpoint,
+credential, lease, session, and capture kind. If the credential changes, pass the desired destination
+to the stop request. Other downloads without a caller destination use unique filenames in the working
+directory. A malformed daemon name can cause the artifact to be skipped.
 
 By default, artifacts leave the inventory after download or after 15 minutes.
 `AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. Downloads already in progress
