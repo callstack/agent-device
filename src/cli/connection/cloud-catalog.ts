@@ -99,7 +99,7 @@ export function renderCloudCatalogView(nodes: readonly unknown[]): string {
 /** Server text never reaches the terminal as a control sequence. */
 function printable(text: string): string {
   // oxlint-disable-next-line no-control-regex -- the class removes control characters.
-  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+  return text.replaceAll(/[\u0000-\u001f\u007f-\u009f]/g, '');
 }
 
 function renderNodes(
