@@ -34,6 +34,10 @@ export function requiresExactMaestroRegexMatch(pattern: string): boolean {
   return pattern.length > MAX_PATTERN_LENGTH && hasRegexSyntax(pattern);
 }
 
+/**
+ * Returns a match or throws AppError with `maestro_selector_regex_unsafe` or
+ * `maestro_selector_regex_indeterminate`.
+ */
 export function matchesMaestroRegex(
   value: string,
   pattern: string,
