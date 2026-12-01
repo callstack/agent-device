@@ -1,5 +1,8 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { isCompletedDurableCaptureError } from '@agent-device/capture-kit/durable-capture';
+import {
+  isCompletedDurableCaptureError,
+  readDurableCaptureEndedCause,
+} from '@agent-device/capture-kit/durable-capture';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { cleanupRetainedMaterializedPathsForSession } from './materialized-path-registry.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
@@ -268,7 +271,8 @@ async function finishSessionScreenRecording(params: {
     record.envelope.lifecycle !== 'completed' ||
     record.envelope.sessionId !== recording.envelope.sessionId ||
     record.envelope.fence.token !== recording.envelope.fence.token ||
-    record.envelope.fence.generation !== recording.envelope.fence.generation
+    record.envelope.fence.generation !== recording.envelope.fence.generation ||
+    readDurableCaptureEndedCause(record.envelope) !== undefined
   )
     return;
   const { retainSessionRecording } = await import('./recording-outputs.ts');

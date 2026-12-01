@@ -31,6 +31,8 @@ import { handleRecordCommand } from '../record-runtime.ts';
 type RuntimeOptions = {
   reattachActive?: boolean;
   reattachUnreattachable?: boolean;
+  /** The device proved a reboot ended the recorder before any export. */
+  reattachEnded?: boolean;
   finishError?: Error;
   cleanup?: CleanupOutcome;
   screenRecordingStartFact?: RuntimeOperationUnavailability;
@@ -201,7 +203,9 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
         message: 'Live recording control cannot be reconstructed',
       } as const;
     }
-    return { status: 'missing' } as const;
+    return options.reattachEnded
+      ? ({ status: 'missing', cause: 'boot-ended' } as const)
+      : ({ status: 'missing' } as const);
   });
   const cleanup = vi.fn(async () => ({ status: 'cleaned' as const }));
   const operations = {

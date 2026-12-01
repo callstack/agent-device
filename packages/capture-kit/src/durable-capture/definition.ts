@@ -66,6 +66,7 @@ export type DurableCaptureRecordDefinition<K extends string, C> = Readonly<{
   finishLive?(
     handle: LiveResourceHandle<C>,
     progress: DurableCaptureProgress,
+    signal?: AbortSignal,
   ): Promise<{ outcome: FinishOutcome<C>; metadata?: JsonObject }>;
   /**
    * The completion this kind stored in a record that is already committed, or nothing it can serve.
@@ -81,9 +82,19 @@ export type DurableCaptureRecordDefinition<K extends string, C> = Readonly<{
    */
   completionFromMetadata?(metadata: JsonObject | undefined): C | undefined | Promise<C | undefined>;
   failedFinishPolicy: DurableCaptureFailedFinishPolicy;
+  /**
+   * Whether a record this kind wrote journals output a dead owner's recovery must finish and commit
+   * before it may dispose of the resource. Absent for a kind whose records never hold such output.
+   */
+  resumesBeforeDisposal?(metadata: JsonObject | undefined): boolean | Promise<boolean>;
   messages: Readonly<{
     noActive: string;
     cleanupPendingHint: string;
+    /**
+     * The next step for a record whose native resource is missing without a cause: the next start's
+     * recovery commits such a record as settled. Absent, such a stop gives `cleanupPendingHint`.
+     */
+    missingHint?: string;
   }>;
 }>;
 
