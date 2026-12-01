@@ -59,6 +59,26 @@ export type PackedManifest = {
   peerDependencies?: Record<string, string>;
 };
 
+/** Bundled external dependencies declared by tracked workspace package manifests. */
+export function bundledWorkspaceDependencyNames(
+  manifests: ReadonlyMap<string, string>,
+  bundledNames: ReadonlySet<string>,
+): Set<string> {
+  const names = new Set<string>();
+  for (const source of manifests.values()) {
+    const manifest = JSON.parse(source) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    for (const field of [manifest.dependencies, manifest.devDependencies]) {
+      for (const [name, range] of Object.entries(field ?? {})) {
+        if (bundledNames.has(name) && !range.startsWith('workspace:')) names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
 /** Prove that a workspace runtime dependency omitted from the root manifest is in the packed code. */
 export function assertBundledWorkspaceDependencies(
   names: ReadonlySet<string>,

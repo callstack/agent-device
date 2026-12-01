@@ -20,8 +20,41 @@ import { afterEach, test } from 'vitest';
 import {
   auditDependencyClosure,
   assertBundledWorkspaceDependencies,
+  bundledWorkspaceDependencyNames,
   type PackedManifest,
 } from '../lib/shipped-imports.ts';
+
+test('bundled workspace proof includes package devDependencies', () => {
+  const names = bundledWorkspaceDependencyNames(
+    new Map([
+      [
+        'packages/maestro/package.json',
+        JSON.stringify({
+          dependencies: {
+            '@eslint-community/regexpp': '4.12.2',
+            '@agent-device/kernel': 'workspace:*',
+          },
+          devDependencies: {
+            '@limrun/api': '^0.69.1',
+            '@eslint-community/regexpp': 'workspace:*',
+            'test-only': '1.0.0',
+          },
+        }),
+      ],
+    ]),
+    new Set(['@eslint-community/regexpp', '@limrun/api', '@agent-device/kernel']),
+  );
+  assert.deepEqual([...names].sort(), ['@eslint-community/regexpp', '@limrun/api']);
+  assert.throws(
+    () =>
+      assertBundledWorkspaceDependencies(
+        names,
+        new Set(['@eslint-community/regexpp@4.12.2 (MIT)']),
+        new Map(),
+      ),
+    /does not attribute rendered @limrun\/api modules/,
+  );
+});
 
 test('a bundled workspace dependency needs rendered notice attribution', () => {
   assert.throws(
