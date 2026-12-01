@@ -121,7 +121,17 @@ test('HTTP leased resumable upload remains readable by install dispatch', async 
   const env = { ...host.env };
   delete env.AGENT_DEVICE_HTTP_AUTH_HOOK;
   const leaseRegistry = new LeaseRegistry();
-  const lease = leaseRegistry.allocateLease({ tenantId: 'tenant-a', runId: 'run-a' });
+  const lease = leaseRegistry.allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-a',
+    leaseProvider: 'proxy',
+    deviceKey: 'android:emulator:example',
+    clientId: 'client-a',
+  });
+  assert.throws(
+    () => leaseRegistry.getLease({ leaseId: lease.leaseId, tenantId: 'tenant-a', runId: 'run-a' }),
+    { code: 'UNAUTHORIZED', details: { reason: 'LEASE_SCOPE_REQUIRED' } },
+  );
   let uploadedId: string | undefined;
   const server = await createDaemonHttpServer({
     token: 'test-token',
@@ -154,6 +164,16 @@ test('HTTP leased resumable upload remains readable by install dispatch', async 
       body: '{}',
     });
     assert.equal(wrongRun.status, 401);
+    const wrongTenant = await fetch(`${base}/upload/preflight`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'x-agent-device-tenant': 'tenant-b',
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    assert.equal(wrongTenant.status, 401);
     const preflight = await fetch(`${base}/upload/preflight`, {
       method: 'POST',
       headers: {

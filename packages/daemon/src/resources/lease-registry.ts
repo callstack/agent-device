@@ -336,11 +336,10 @@ export class LeaseRegistry {
     assertLeaseScopeMatch(this.getActiveLease(scope.leaseId), scope);
   }
 
-  /** Admit a scoped read without filling an omitted backend with an allocation default. */
-  assertLeaseReadAdmission(request: HeartbeatLeaseRequest): void {
+  /** Uploads prove the active lease's tenant and run; provider/device details stay on lease RPCs. */
+  assertUploadLeaseAdmission(request: { leaseId: string; tenantId: string; runId: string }): void {
     this.cleanupExpiredLeases();
     const lease = this.getActiveLease(normalizeRequiredLeaseId(request.leaseId));
-    assertLeaseOwnerScope(lease, request);
     assertLeaseScopeMatch(lease, request);
   }
 

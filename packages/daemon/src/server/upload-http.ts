@@ -161,7 +161,7 @@ function admitUploadLease(
     );
   }
   const leaseId = normalizeRequiredLeaseId(header);
-  leaseRegistry.assertLeaseReadAdmission({ leaseId, tenantId, runId: runId.trim() });
+  leaseRegistry.assertUploadLeaseAdmission({ leaseId, tenantId, runId: runId.trim() });
   return leaseId;
 }
 
