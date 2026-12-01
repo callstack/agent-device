@@ -184,6 +184,7 @@ function recordingHandle(outPath: string): ScreenRecordingLiveHandle {
         showTouches: true,
         recordOnlySession: true,
       },
+      cleanup: { status: 'cleaned' as const },
     }),
     forceCleanup: async () => ({ status: 'cleaned' }),
     [Symbol.asyncDispose]: async () => {},

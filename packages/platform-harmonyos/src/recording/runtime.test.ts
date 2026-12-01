@@ -131,16 +131,21 @@ test('stop failure keeps Harmony cleanup pending', async () => {
 });
 
 test.each([
-  ['staging artifact', false, true],
-  ['media artifact', true, false],
+  ['the staging artifact is still reported', 'present', 'absent'],
+  ['the staging lookup gives no answer', 'unavailable', 'absent'],
+  ['the media item is still reported', 'absent', 'present'],
+  ['the media lookup gives no answer', 'absent', 'unavailable'],
 ] as const)(
-  'keeps cleanup pending when %s deletion is not confirmed',
-  async (_label, removeStaging, removeMedia) => {
+  'keeps cleanup pending after removals HDC accepted when %s',
+  async (_label, stagedPresence, mediaPresence) => {
     const operations = createHarmonyScreenRecordingOperations({
       host: harmonyHost({
-        remove: async () => removeStaging,
+        // Every removal command exits zero; only the device's own lookups can confirm it.
+        remove: async () => true,
         findMedia: async () => 'file://media/video',
-        removeMedia: async () => removeMedia,
+        removeMedia: async () => true,
+        stagedPresence: async () => stagedPresence,
+        mediaPresence: async () => mediaPresence,
       }),
       device,
       owner: localRuntimeOwner('harmonyos'),
@@ -184,7 +189,7 @@ test('an export whose device artifacts were not removed stays pending and retrie
   const stop = vi.fn(async () => success());
   const pull = vi.fn(async () => success());
   let stagingRemoved = false;
-  const remove = vi.fn(async () => stagingRemoved);
+  const remove = vi.fn(async () => true);
   const removeMedia = vi.fn(async () => true);
   const operations = createHarmonyScreenRecordingOperations({
     host: harmonyHost({
@@ -192,6 +197,7 @@ test('an export whose device artifacts were not removed stays pending and retrie
       pull,
       remove,
       removeMedia,
+      stagedPresence: async () => (stagingRemoved ? 'absent' : 'present'),
       complete: async () => ({ warning: 'finalizer warning.' }),
     }),
     device,
@@ -222,12 +228,12 @@ test('an export whose device artifacts were not removed stays pending and retrie
 });
 
 test('a retry whose export is no longer readable keeps the recording on the device', async () => {
-  const removeMedia = vi.fn(async () => false);
+  const removeMedia = vi.fn(async () => true);
   let exportReadable = true;
   const operations = createHarmonyScreenRecordingOperations({
     host: harmonyHost({
-      remove: async () => false,
       removeMedia,
+      mediaPresence: async () => 'present',
       sniff: async () => {
         if (!exportReadable) throw new Error('no video at the export path');
       },

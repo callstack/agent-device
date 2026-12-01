@@ -1,4 +1,6 @@
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
+import type { FinishOutcome } from '@agent-device/contracts/durable-resource';
+import type { ScreenRecordingCompletion } from '@agent-device/contracts/screen-recording-runtime';
 import { createScreenRecordingAdmissionLedger } from '@agent-device/capture-kit/screen-recording-admission-ledger';
 import { handleRecordCommand } from '../record-runtime.ts';
 import { expect, test, vi } from 'vitest';
@@ -468,11 +470,16 @@ test('record stop keeps a finish failure primary and preserves the recording for
 });
 
 test('record stop whose native removal is pending keeps the recording and completes on retry', async () => {
-  const harness = makeRecordRuntimeHarness('record-runtime-pending-live-stop-', {
-    runtime: { pendingFinishes: 1 },
-  });
+  const harness = makeRecordRuntimeHarness('record-runtime-pending-live-stop-');
   const outPath = path.join(mkdtempForTestSync('record-runtime-pending-output-'), 'capture.mp4');
   await harness.run(['start', outPath]);
+  const pending: FinishOutcome<ScreenRecordingCompletion> = {
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
+    message: 'The recording was exported, but its device file is still there.',
+  };
+  // The fixture's finish is typed by its completed answer; this stop answers pending once.
+  harness.runtime.finish.mockImplementationOnce(async () => pending as never);
 
   await expect(harness.run(['stop'])).resolves.toMatchObject({
     ok: false,

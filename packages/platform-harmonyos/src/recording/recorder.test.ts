@@ -25,6 +25,46 @@ describe('the HarmonyOS screen recorder', () => {
     });
   });
 
+  test('reports staged presence only from the answer the device shell printed', async () => {
+    const hdc = createHarmonyHdcRunnerStub([
+      { stdout: 'agent-device-artifact-absent\n' },
+      { stdout: 'agent-device-artifact-present\n' },
+      // HDC exited zero but the device printed nothing: no answer, not absence.
+      { stdout: '' },
+    ]);
+    const recorder = createHarmonyScreenRecorder(hdc);
+    const remotePath = '/data/local/tmp/capture.mp4';
+
+    await expect(recorder.stagedPresence(device, remotePath)).resolves.toBe('absent');
+    await expect(recorder.stagedPresence(device, remotePath)).resolves.toBe('present');
+    await expect(recorder.stagedPresence(device, remotePath)).resolves.toBe('unavailable');
+    expect(hdc.calls[0]?.args).toEqual([
+      'sh',
+      '-c',
+      "if [ -e '/data/local/tmp/capture.mp4' ]; then echo agent-device-artifact-present; else echo agent-device-artifact-absent; fi",
+    ]);
+  });
+
+  test('reports media absence only when the media tool itself succeeded and listed nothing', async () => {
+    const hdc = createHarmonyHdcRunnerStub([
+      { stdout: 'agent-device-media-query-exit=0\n' },
+      { stdout: 'FileID: 12 file://media/Video/record.mp4\nagent-device-media-query-exit=0\n' },
+      { stdout: 'query failed\nagent-device-media-query-exit=1\n' },
+      { stdout: '' },
+    ]);
+    const recorder = createHarmonyScreenRecorder(hdc);
+
+    await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('absent');
+    await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('present');
+    await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('unavailable');
+    await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('unavailable');
+    expect(hdc.calls[0]?.args).toEqual([
+      'sh',
+      '-c',
+      "mediatool query 'record.mp4' -u; echo agent-device-media-query-exit=$?",
+    ]);
+  });
+
   test('reads the staged byte count from focused HDC stat output', async () => {
     const hdc = createHarmonyHdcRunnerStub([{ stdout: '12345\n' }]);
     const recorder = createHarmonyScreenRecorder(hdc);

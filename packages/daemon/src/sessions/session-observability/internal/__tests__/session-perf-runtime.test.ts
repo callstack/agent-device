@@ -164,8 +164,8 @@ test('perf native capture is adopted durably and stop uses the live handle witho
       mode: 'trace',
       state: 'stopped',
       outPath: '/tmp/app.trace',
-    },
-    cleanup: { status: 'cleaned' as const } as const,
+    } as const,
+    cleanup: { status: 'cleaned' as const },
   }));
   const handle: PerfNativeCaptureLiveHandle = {
     inspect: () => ({ kind: 'xctrace', mode: 'trace', state: 'running' }),

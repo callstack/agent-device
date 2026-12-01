@@ -25,7 +25,11 @@ import {
   createHarmonyRecordingEnvelope,
   type HarmonyRecordingDescriptor,
 } from './recovery.ts';
-import { createHarmonyScreenRecorder, type HarmonyScreenRecorder } from './recorder.ts';
+import {
+  createHarmonyScreenRecorder,
+  type HarmonyArtifactPresence,
+  type HarmonyScreenRecorder,
+} from './recorder.ts';
 import type { HarmonyToolbox } from '../toolbox.ts';
 
 const HARMONY_SCREEN_RECORDING_BACKEND = 'HarmonyOS ScreenRecorder';
@@ -167,8 +171,11 @@ async function startHarmonyRecording(params: {
 
 type HarmonyRecordingExport = Readonly<{
   result: ScreenRecordingCompletion;
-  /** The device artifacts still owed a removal, by name. Each leaves once its removal is confirmed. */
-  removals: Map<string, () => Promise<boolean>>;
+  /**
+   * The device artifacts still owed a removal, by name. Each leaves once the device itself reports it
+   * absent; a removal command's exit status proves nothing.
+   */
+  removals: Map<string, HarmonyArtifactRemoval>;
 }>;
 
 async function exportHarmonyRecording(
@@ -210,8 +217,20 @@ async function exportHarmonyRecording(
         showTouches: false,
       }),
       removals: new Map([
-        ['staging artifact', () => recorder.remove(device, descriptor.remotePath)],
-        ['media-library artifact', () => recorder.removeMedia(device, mediaUri)],
+        [
+          'staging artifact',
+          {
+            remove: () => recorder.remove(device, descriptor.remotePath),
+            presence: () => recorder.stagedPresence(device, descriptor.remotePath),
+          },
+        ],
+        [
+          'media-library artifact',
+          {
+            remove: () => recorder.removeMedia(device, mediaUri),
+            presence: () => recorder.mediaPresence(device, descriptor.fileName),
+          },
+        ],
       ]),
     };
   } catch (error) {
@@ -238,8 +257,8 @@ async function completeHarmonyRecording(
       message: `The HarmonyOS export at ${result.outPath} is no longer readable, so the recording on the device is kept.`,
     };
   }
-  for (const [artifact, remove] of removals) {
-    if (await confirmedRemoval(remove)) removals.delete(artifact);
+  for (const [artifact, removal] of removals) {
+    if (await removedAndAbsent(removal)) removals.delete(artifact);
   }
   if (removals.size > 0) {
     return {
@@ -257,9 +276,16 @@ async function completeHarmonyRecording(
   };
 }
 
-async function confirmedRemoval(remove: () => Promise<boolean>): Promise<boolean> {
+type HarmonyArtifactRemoval = Readonly<{
+  remove(): Promise<boolean>;
+  presence(): Promise<HarmonyArtifactPresence>;
+}>;
+
+/** Removes an artifact and answers whether the device then reported it absent. */
+async function removedAndAbsent(removal: HarmonyArtifactRemoval): Promise<boolean> {
   try {
-    return await remove();
+    await removal.remove();
+    return (await removal.presence()) === 'absent';
   } catch {
     return false;
   }
@@ -305,7 +331,8 @@ async function cleanupLiveHarmonyDescriptor(
         }),
     ),
     await cleanupFailure(async () => {
-      if (!(await recorder.remove(device, descriptor.remotePath))) {
+      await recorder.remove(device, descriptor.remotePath);
+      if ((await recorder.stagedPresence(device, descriptor.remotePath)) !== 'absent') {
         throw new Error('HarmonyOS recording staging artifact removal was not confirmed');
       }
     }),
@@ -330,7 +357,9 @@ async function removeHarmonyMedia(
   fileName: string,
 ): Promise<void> {
   const mediaUri = await recorder.findMedia(device, fileName);
-  if (mediaUri && !(await recorder.removeMedia(device, mediaUri))) {
+  if (mediaUri) await recorder.removeMedia(device, mediaUri);
+  // Only the media library's own answer that no item is left proves the removal.
+  if ((await recorder.mediaPresence(device, fileName)) !== 'absent') {
     throw new Error('HarmonyOS recording media removal was not confirmed');
   }
 }

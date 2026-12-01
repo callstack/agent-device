@@ -253,8 +253,8 @@ test('close stops the perf capture of a cwd-scoped session by store address', as
       mode: 'trace',
       state: 'stopped',
       outPath: path.join(sessionDir, 'app.trace'),
-    },
-    cleanup: { status: 'cleaned' as const } as const,
+    } as const,
+    cleanup: { status: 'cleaned' as const },
   }));
   const handle: PerfNativeCaptureLiveHandle = {
     inspect: () => ({ kind: 'xctrace', mode: 'trace', state: 'running' }),

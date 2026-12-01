@@ -63,7 +63,14 @@ function compileTimeAppLogHostPortProof(): void {
 void compileTimeAppLogHostPortProof;
 
 test('app-log live handle makes finish and forced async disposal idempotent', async () => {
-  const finish = vi.fn(async () => ({ status: 'completed', result: completion }) as const);
+  const finish = vi.fn(
+    async () =>
+      ({
+        status: 'completed',
+        result: completion,
+        cleanup: { status: 'cleaned' as const },
+      }) as const,
+  );
   const cleanup = vi.fn(async () => ({ status: 'cleaned' }) as const);
   const handle = createAppLogLiveHandle({
     inspect: () => ({ backend: 'android', state: 'active', startedAt: 12 }),
@@ -72,8 +79,16 @@ test('app-log live handle makes finish and forced async disposal idempotent', as
   });
 
   assert.deepEqual(handle.inspect(), { backend: 'android', state: 'active', startedAt: 12 });
-  assert.deepEqual(await handle.finish(), { status: 'completed', result: completion });
-  assert.deepEqual(await handle.finish(), { status: 'completed', result: completion });
+  assert.deepEqual(await handle.finish(), {
+    status: 'completed',
+    result: completion,
+    cleanup: { status: 'cleaned' as const },
+  });
+  assert.deepEqual(await handle.finish(), {
+    status: 'completed',
+    result: completion,
+    cleanup: { status: 'cleaned' as const },
+  });
   await handle[Symbol.asyncDispose]();
   await handle[Symbol.asyncDispose]();
 
@@ -84,7 +99,11 @@ test('app-log live handle makes finish and forced async disposal idempotent', as
 test('app-log async disposal rejects when forced cleanup remains unconfirmed', async () => {
   const handle = createAppLogLiveHandle({
     inspect: () => ({ backend: 'android', state: 'failed', startedAt: 12 }),
-    finish: async () => ({ status: 'completed', result: completion }),
+    finish: async () => ({
+      status: 'completed',
+      result: completion,
+      cleanup: { status: 'cleaned' as const },
+    }),
     forceCleanup: async () => ({
       status: 'cleanup-pending',
       reason: 'ownership-fence-lost',
@@ -106,7 +125,11 @@ test('app-log async disposal normalizes a rejected cleanup and keeps its cause',
     .mockResolvedValueOnce({ status: 'cleaned' });
   const handle = createAppLogLiveHandle({
     inspect: () => ({ backend: 'android', state: 'failed', startedAt: 12 }),
-    finish: async () => ({ status: 'completed', result: completion }),
+    finish: async () => ({
+      status: 'completed',
+      result: completion,
+      cleanup: { status: 'cleaned' as const },
+    }),
     forceCleanup: cleanup,
   });
 
@@ -126,7 +149,11 @@ test('app-log async disposal normalizes a rejected cleanup whose value has no st
   const rejection: unknown = Object.create(null);
   const handle = createAppLogLiveHandle({
     inspect: () => ({ backend: 'android', state: 'failed', startedAt: 12 }),
-    finish: async () => ({ status: 'completed', result: completion }),
+    finish: async () => ({
+      status: 'completed',
+      result: completion,
+      cleanup: { status: 'cleaned' as const },
+    }),
     forceCleanup: async () => {
       throw rejection;
     },
@@ -146,7 +173,11 @@ test('app-log start result retains pending ownership until explicit transfer', a
   let cleanupCount = 0;
   const handle = createAppLogLiveHandle({
     inspect: () => ({ backend: 'android', state: 'active', startedAt: 12 }),
-    finish: async () => ({ status: 'completed', result: completion }),
+    finish: async () => ({
+      status: 'completed',
+      result: completion,
+      cleanup: { status: 'cleaned' as const },
+    }),
     forceCleanup: async () => {
       cleanupCount += 1;
       return { status: 'cleaned' };

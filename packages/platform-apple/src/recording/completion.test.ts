@@ -105,7 +105,6 @@ test('a collected simulator copy hands the caller fps to the finalizer, and none
       targetLabel: 'iOS recording',
       collectedPath: '/tmp/capture.collected.mp4',
       exportPath: '/tmp/capture.mp4',
-      nativePath: '/tmp/capture.native.mp4',
     });
 
     expect(requests).toHaveLength(1);

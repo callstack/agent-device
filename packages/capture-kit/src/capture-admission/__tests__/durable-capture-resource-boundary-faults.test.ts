@@ -252,7 +252,11 @@ function makeStart(context: ReturnType<typeof makeContext>, cleanup: CleanupOutc
       gestureEvents: [],
     },
     {
-      finish: async () => ({ status: 'completed' as const, result: completion }),
+      finish: async () => ({
+        status: 'completed' as const,
+        result: completion,
+        cleanup: { status: 'cleaned' as const },
+      }),
       forceCleanup,
     },
   );

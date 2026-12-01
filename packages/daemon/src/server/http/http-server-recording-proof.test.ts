@@ -358,9 +358,10 @@ test('a recovered stop that finishes a journaled export publishes it to the orig
     if (harness.runtime.finish.mock.calls.length === 1)
       return { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as never;
     return {
-      ...outcome,
-      result: { ...result, ...outcome.result, scope: 'app', nativePathDisposition: 'retired' },
-    };
+      status: 'completed',
+      result: { ...result, ...outcome, scope: 'app', nativePathDisposition: 'retired' },
+      cleanup: { status: 'cleaned' },
+    } as const;
   });
   await withHttp(
     (request) => harness.run(request.positionals, request.meta, request.flags, request.internal),

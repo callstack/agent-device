@@ -247,6 +247,7 @@ test('test finalizes replay video exactly once when cancellation arrives after s
       showTouches: false,
       recordOnlySession: false,
     },
+    cleanup: { status: 'cleaned' as const },
   }));
   const recordingState: MockRecordingState = {
     recordingPath: '',

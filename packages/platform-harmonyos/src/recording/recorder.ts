@@ -1,6 +1,6 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
-import type { ShellWord } from '@agent-device/kernel/device-shell';
+import { shellQuote, type ShellWord } from '@agent-device/kernel/device-shell';
 import type { HarmonyHdcRunner } from '../hdc.ts';
 
 /**
@@ -33,7 +33,29 @@ export type HarmonyScreenRecorder = Readonly<{
   ): Promise<HostCommandResult>;
   remove(device: DeviceInfo, remotePath: string, signal?: AbortSignal): Promise<boolean>;
   removeMedia(device: DeviceInfo, mediaUri: string, signal?: AbortSignal): Promise<boolean>;
+  /** Whether the device itself reports the staged file at exactly `remotePath`. */
+  stagedPresence(
+    device: DeviceInfo,
+    remotePath: string,
+    signal?: AbortSignal,
+  ): Promise<HarmonyArtifactPresence>;
+  /** Whether the device's media library itself reports an item for exactly `fileName`. */
+  mediaPresence(
+    device: DeviceInfo,
+    fileName: string,
+    signal?: AbortSignal,
+  ): Promise<HarmonyArtifactPresence>;
 }>;
+
+/**
+ * What the device reported about one recording artifact. `unavailable`: no answer the device printed
+ * itself, so nothing is proven either way. An HDC exit status alone is never an answer.
+ */
+export type HarmonyArtifactPresence = 'present' | 'absent' | 'unavailable';
+
+const ARTIFACT_PRESENT = 'agent-device-artifact-present';
+const ARTIFACT_ABSENT = 'agent-device-artifact-absent';
+const MEDIA_QUERY_EXIT = 'agent-device-media-query-exit=';
 
 const SCREEN_RECORDER_ABILITY = 'com.huawei.hmos.screenrecorder';
 const SCREEN_RECORDER_SERVICE_ABILITY = 'com.huawei.hmos.screenrecorder.ServiceExtAbility';
@@ -93,5 +115,26 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
       (await hdcShell(device, ['rm', '-f', remotePath], signal)).exitCode === 0,
     removeMedia: async (device, mediaUri, signal) =>
       (await hdcShell(device, ['mediatool', 'delete', mediaUri], signal)).exitCode === 0,
+    stagedPresence: async (device, remotePath, signal) => {
+      const script = `if [ -e ${shellQuote(remotePath)} ]; then echo ${ARTIFACT_PRESENT}; else echo ${ARTIFACT_ABSENT}; fi`;
+      const lines = (await hdcShell(device, ['sh', '-c', script], signal)).stdout
+        .trim()
+        .split(/\s+/);
+      const answer = lines.at(-1);
+      return answer === ARTIFACT_PRESENT
+        ? 'present'
+        : answer === ARTIFACT_ABSENT
+          ? 'absent'
+          : 'unavailable';
+    },
+    // The media tool's own exit status is printed by the device, so a lookup that failed is never
+    // read as an empty answer.
+    mediaPresence: async (device, fileName, signal) => {
+      const script = `mediatool query ${shellQuote(fileName)} -u; echo ${MEDIA_QUERY_EXIT}$?`;
+      const { stdout } = await hdcShell(device, ['sh', '-c', script], signal);
+      const exit = stdout.match(/agent-device-media-query-exit=(\d+)/)?.[1];
+      if (exit !== '0') return 'unavailable';
+      return /file:\/\/[^\s"']+/.test(stdout) ? 'present' : 'absent';
+    },
   });
 }

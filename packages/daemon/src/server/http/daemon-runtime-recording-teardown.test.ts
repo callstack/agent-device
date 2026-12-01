@@ -31,8 +31,20 @@ test('daemon shutdown awaits durable recording finalization inside its extended 
   };
   const finish = vi.fn(
     async () =>
-      await new Promise<{ status: 'completed'; result: ScreenRecordingCompletion }>((resolve) => {
-        setTimeout(() => resolve({ status: 'completed', result: completion }), 10_000);
+      await new Promise<{
+        status: 'completed';
+        result: ScreenRecordingCompletion;
+        cleanup: { status: 'cleaned'; as; const };
+      }>((resolve) => {
+        setTimeout(
+          () =>
+            resolve({
+              status: 'completed',
+              result: completion,
+              cleanup: { status: 'cleaned' as const },
+            }),
+          10_000,
+        );
       }),
   );
   const session = makeRecordingSession({ name: 'shutdown-recording', sessionStore, finish });
@@ -74,6 +86,7 @@ test('daemon shutdown resolves durable recording resources through the effective
         showTouches: false,
         recordOnlySession: false,
       },
+      cleanup: { status: 'cleaned' as const },
     }),
   });
   session.name = 'default';

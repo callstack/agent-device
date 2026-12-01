@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import {
   countDiagnosticEventsByPhase,
   withDiagnosticsScope,
@@ -374,7 +374,7 @@ test('a finish whose cleanup is pending keeps the record open until a retry conf
   const context = makeDurableCaptureContext();
   const definition = createTestCaptureDefinition(testCaptureStore, 'preserve-retry-material');
   const start = makeDurableCaptureStartResult(context);
-  start.handle.finish
+  vi.mocked(start.handle.finish)
     .mockResolvedValueOnce({
       status: 'cleanup-pending',
       reason: 'cleanup-unconfirmed',

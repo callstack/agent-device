@@ -72,5 +72,7 @@ function harmonyRecordingRecorder(
     pull: overrides.pull ?? (async () => ({ stdout: '', stderr: '', exitCode: 0 })),
     remove: overrides.remove ?? (async () => true),
     removeMedia: overrides.removeMedia ?? (async () => true),
+    stagedPresence: overrides.stagedPresence ?? (async () => 'absent'),
+    mediaPresence: overrides.mediaPresence ?? (async () => 'absent'),
   };
 }

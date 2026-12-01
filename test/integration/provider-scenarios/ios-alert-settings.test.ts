@@ -253,6 +253,7 @@ function createRecordingPlatformRuntimeGateway(params: {
                     outputPath: string;
                     completedAt: number;
                   };
+                  cleanup: { status: 'cleaned'; as; const };
                 }>
               | undefined;
             const finish = async () =>
@@ -265,6 +266,7 @@ function createRecordingPlatformRuntimeGateway(params: {
                     outputPath: input.outputPath,
                     completedAt: Date.now(),
                   },
+                  cleanup: { status: 'cleaned' as const },
                 };
               })());
             const handle = createTestAppLogLiveHandle({

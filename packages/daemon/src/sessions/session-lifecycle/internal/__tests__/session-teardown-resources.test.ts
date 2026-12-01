@@ -259,8 +259,8 @@ function attachPerfCapture(
   session: SessionState,
   finish = vi.fn(async () => ({
     status: 'completed' as const,
-    result: { kind: 'xctrace', mode: 'cpu-profile', outPath: '/tmp/app.trace' },
-    cleanup: { status: 'cleaned' as const } as const,
+    result: { kind: 'xctrace', mode: 'cpu-profile', outPath: '/tmp/app.trace' } as const,
+    cleanup: { status: 'cleaned' as const },
   })),
 ) {
   session.perfCapture = {
