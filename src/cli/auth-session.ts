@@ -213,7 +213,7 @@ export async function loginWithDeviceAuth(options: {
     ? start.verificationUriComplete
     : start.verificationUri;
   if (authMode === 'local-browser') {
-    writeStderr(options.io, `Opening ${verificationUrl}...\n${describeUserCode(start.userCode)}`);
+    writeStderr(options.io, `Opening ${verificationUrl}\n${describeUserCode(start.userCode)}`);
     await openBrowser(verificationUrl, options.io);
   } else {
     const printableUrl = appendUserCode(start.verificationUri, start.userCode);
