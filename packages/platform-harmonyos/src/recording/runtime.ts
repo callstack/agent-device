@@ -259,7 +259,7 @@ async function resumeHarmonyExport(
   if (
     saved?.outPath === snapshot.outPath &&
     typeof progress.learned?.harmonyExportSha256 === 'string' &&
-    (await host.screenRecording.harmony.exportSha256(saved.outPath)) ===
+    (await host.screenRecording.harmony.exportSha256(saved.outPath).catch(() => undefined)) ===
       progress.learned.harmonyExportSha256
   ) {
     return harmonyExportDisposal(

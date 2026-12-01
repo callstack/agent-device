@@ -366,7 +366,8 @@ test('a fresh handle resumes acknowledged stop and then retires a checkpointed e
 
 test.each([
   { lostExport: 'missing', source: 'library' },
-  { lostExport: 'unreadable', source: 'staging' },
+  { lostExport: 'damaged', source: 'staging' },
+  { lostExport: 'permission denied', source: 'library' },
 ])(
   'recovers a $lostExport checkpointed export from $source before cleanup',
   async ({ lostExport, source }) => {
@@ -449,7 +450,8 @@ test.each([
     await expect(finishLive({ binding, intent: 'capture' })).rejects.toMatchObject({
       details: { reason: 'cleanup-unconfirmed' },
     });
-    if (lostExport === 'missing') fs.unlinkSync(outputPath);
+    if (lostExport === 'permission denied') fs.chmodSync(outputPath, 0);
+    else if (lostExport === 'missing') fs.unlinkSync(outputPath);
     else fs.writeFileSync(outputPath, 'unreadable');
     await expect(forceCleanupLive({ binding })).rejects.toMatchObject({
       details: { reason: 'cleanup-unconfirmed' },
