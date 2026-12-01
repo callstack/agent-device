@@ -47,6 +47,7 @@ export type ManagedAgentBrowserRunOptions = {
   timeoutMs: number;
   allowFailure?: boolean;
   signal?: AbortSignal;
+  publicNetworkOnly?: true;
   /** Written to the backend's stdin, for the command that reads its work from it (`batch`). */
   stdin?: string;
 };
@@ -60,9 +61,21 @@ export async function runManagedAgentBrowser(
   args: readonly string[],
   options: ManagedAgentBrowserRunOptions,
 ): Promise<ExecResult> {
+  assertManagedAgentBrowserNetworkPolicy(args, options.publicNetworkOnly);
   const status = getManagedAgentBrowserStatus({ host: options.host, stateDir: options.stateDir });
   if (!status.installed) throw missingManagedToolError(status);
   return await spawnManagedAgentBrowser(status, args, options);
+}
+
+export function assertManagedAgentBrowserNetworkPolicy(
+  args: readonly string[],
+  publicNetworkOnly: true | undefined,
+): void {
+  if (!publicNetworkOnly || args[0] === 'close') return;
+  throw new AppError('UNSUPPORTED_OPERATION', 'Remote web browser network access is unavailable.', {
+    reason: AGENT_BROWSER_REFUSAL_REASONS.remoteNetworkUnenforced.reason,
+    retriable: false,
+  });
 }
 
 export async function setupManagedAgentBrowser(options: {
@@ -317,10 +330,11 @@ export function mapManagedAgentBrowserError(error: unknown): AppError {
 
 /**
  * Why the managed `agent-browser` backend's answer cannot be trusted. The backend runs and prints
- * JSON; these rows are the shapes that JSON can have which prove the round trip went wrong, and
- * the text-entry refusals the entry's own verdict gives.
+ * JSON; these rows include invalid answers, text-entry refusals, and launch policy refusals.
  */
 export const AGENT_BROWSER_REFUSAL_REASONS = {
+  // A remote tenant's browser cannot run before its public-network proxy is enforced.
+  remoteNetworkUnenforced: { reason: 'remote_web_browser_unconfined' },
   // The batch call for a text entry answered with something other than its one echoed entry.
   textEntryResultUnusable: { reason: 'text-entry-result-unusable' },
   // The backend ran the fill or type entry and the page refused it.
