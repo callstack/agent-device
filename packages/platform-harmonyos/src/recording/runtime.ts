@@ -1,5 +1,4 @@
-import { createReadStream } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
@@ -260,7 +259,8 @@ async function resumeHarmonyExport(
   if (
     saved?.outPath === snapshot.outPath &&
     typeof progress.learned?.harmonyExportSha256 === 'string' &&
-    (await exportSha256(saved.outPath)) === progress.learned.harmonyExportSha256
+    (await host.screenRecording.harmony.exportSha256(saved.outPath)) ===
+      progress.learned.harmonyExportSha256
   ) {
     return harmonyExportDisposal(
       host,
@@ -272,12 +272,6 @@ async function resumeHarmonyExport(
     );
   }
   return await exportHarmonyRecording(host, device, snapshot, descriptor, progress);
-}
-
-async function exportSha256(path: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
 }
 
 async function prepareHarmonyExport(
@@ -353,7 +347,9 @@ async function exportHarmonyRecording(
       gestureEvents: snapshot.gestureEvents,
       targetLabel: 'HarmonyOS recording',
     });
-    if (progress) progress.record({ harmonyExportSha256: await exportSha256(snapshot.outPath) });
+    if (progress) {
+      progress.record({ harmonyExportSha256: await harmony.exportSha256(snapshot.outPath) });
+    }
     const completion = createScreenRecordingCompletion(snapshot, finalization, {
       stopObservation: { recorder: 'confirmed' },
       nativePathDisposition: 'retired',

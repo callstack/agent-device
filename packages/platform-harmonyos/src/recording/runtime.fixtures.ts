@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { ScreenRecordingStartInput } from '@agent-device/contracts/screen-recording-runtime';
@@ -47,6 +49,9 @@ export function harmonyRecordingHost(
     stageMedia: overrides.stageMedia ?? (async () => true),
     stagedFileSize: overrides.stagedFileSize ?? (async () => 12),
     pull: overrides.pull ?? (async () => ({ stdout: '', stderr: '', exitCode: 0 })),
+    exportSha256:
+      overrides.exportSha256 ??
+      (async (outputPath) => createHash('sha256').update(fs.readFileSync(outputPath)).digest('hex')),
     remove: overrides.remove ?? (async () => true),
     removeMedia: overrides.removeMedia ?? (async () => true),
   };

@@ -285,6 +285,7 @@ export type HarmonyScreenRecordingHost = Readonly<{
     input: Readonly<{ remotePath: string; outputPath: string }>,
     signal?: AbortSignal,
   ): Promise<HostCommandResult>;
+  exportSha256(outputPath: string): Promise<string>;
   remove(device: DeviceInfo, remotePath: string, signal?: AbortSignal): Promise<boolean>;
   removeMedia(device: DeviceInfo, mediaUri: string, signal?: AbortSignal): Promise<boolean>;
 }>;

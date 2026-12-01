@@ -115,6 +115,7 @@ function createLazyHarmonyHost(): ScreenRecordingRuntimeHost['harmony'] {
     stagedFileSize: async (device, remotePath, signal) =>
       await (await load()).stagedFileSize(device, remotePath, signal),
     pull: async (device, input, signal) => await (await load()).pull(device, input, signal),
+    exportSha256: async (outputPath) => await (await load()).exportSha256(outputPath),
     remove: async (device, remotePath, signal) =>
       await (await load()).remove(device, remotePath, signal),
     removeMedia: async (device, mediaUri, signal) =>

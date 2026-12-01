@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
@@ -54,6 +56,11 @@ export function createHarmonyScreenRecordingHost(): ScreenRecordingRuntimeHost['
     },
     pull: async (device, input, signal) =>
       await hdc(device, ['file', 'recv', input.remotePath, input.outputPath], signal),
+    exportSha256: async (outputPath) => {
+      const hash = createHash('sha256');
+      for await (const chunk of createReadStream(outputPath)) hash.update(chunk);
+      return hash.digest('hex');
+    },
     remove: async (device, remotePath, signal) =>
       (await hdcShell(device, ['rm', '-f', remotePath], signal)).exitCode === 0,
     removeMedia: async (device, mediaUri, signal) =>
