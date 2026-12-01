@@ -2,7 +2,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { RegExpParser, visitRegExpAST, type AST } from '@eslint-community/regexpp';
 import { normalizeText } from './shared.ts';
 
-const MAESTRO_SELECTOR_REGEX_REASONS = {
+export const MAESTRO_SELECTOR_REGEX_REASONS = {
   // The selector pattern uses constructs that the bounded matcher cannot safely execute.
   unsafe: { reason: 'maestro_selector_regex_unsafe' },
   // A multiline value might match across partial lines, so absence cannot be confirmed safely.
