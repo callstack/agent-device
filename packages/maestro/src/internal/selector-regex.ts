@@ -134,33 +134,30 @@ function matchesOrderedRuns(value: string, pattern: string, runs: RegExp[]): boo
   let cursor = 0;
   let work = 0;
   for (const [index, run] of runs.entries()) {
+    const needsLineStart = index === 0 && !pattern.startsWith('.*');
+    const needsLineEnd = index === runs.length - 1 && !pattern.endsWith('.*');
     let start = cursor;
     for (; start <= value.length; start += 1) {
       if ((work += 1 + run.source.length) > MAX_ORDERED_WORK) indeterminateMaestroRegex();
-      if (
-        index === 0 &&
-        !pattern.startsWith('.*') &&
-        start > 0 &&
-        !isLineTerminator(value[start - 1])
-      )
-        continue;
+      if (needsLineStart && !atLineStart(value, start)) continue;
       run.lastIndex = start;
       if (!run.test(value)) continue;
       const end = run.lastIndex;
-      if (
-        index === runs.length - 1 &&
-        !pattern.endsWith('.*') &&
-        end !== value.length &&
-        !isLineTerminator(value[end])
-      ) {
-        continue;
-      }
+      if (needsLineEnd && !atLineEnd(value, end)) continue;
       cursor = end;
       break;
     }
     if (start > value.length) return false;
   }
   return true;
+}
+
+function atLineStart(value: string, index: number): boolean {
+  return index === 0 || isLineTerminator(value[index - 1]);
+}
+
+function atLineEnd(value: string, index: number): boolean {
+  return index === value.length || isLineTerminator(value[index]);
 }
 
 function matcherForPattern(pattern: string): Matcher {
