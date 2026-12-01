@@ -114,7 +114,7 @@ test.each([
     const started = Promise.withResolvers<void>();
     const destroying = Promise.withResolvers<void>();
     const upstream = new net.Socket();
-    upstream.connecting = true;
+    Object.defineProperty(upstream, 'connecting', { value: true });
     const closed = once(upstream, 'close');
     const destroy = upstream._destroy.bind(upstream);
     let finishDestroy: (() => void) | undefined;
