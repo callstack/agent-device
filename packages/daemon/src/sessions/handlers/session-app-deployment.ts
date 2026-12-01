@@ -29,6 +29,7 @@ import type { SessionRef, SessionState } from '../../core/session-state.ts';
 import { resolveDeployResultTarget } from '@agent-device/contracts/deploy-result-target';
 import { withSuccessText } from '@agent-device/kernel/success-text';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
+import { resolveLeaseScope } from '../../core/lease-context.ts';
 import {
   requireSessionOrExplicitSelector,
   resolveCommandDevice,
@@ -77,7 +78,11 @@ export async function handleAppDeploymentCommand(params: {
   const uploadedArtifactId = req.meta?.uploadedArtifactId;
   // Acquire before the cleanup scope: a rejected foreign upload ID must not delete that upload.
   const appPath = uploadedArtifactId
-    ? prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId, req.meta?.leaseId)
+    ? prepareUploadedArtifact(
+        uploadedArtifactId,
+        req.meta?.tenantId,
+        req.internal?.admittedLease?.leaseId ?? resolveLeaseScope(req).leaseId,
+      )
     : expandSessionPath(target.appPathInput, requestCwd(req, params.host));
   try {
     if (!fs.existsSync(appPath)) {

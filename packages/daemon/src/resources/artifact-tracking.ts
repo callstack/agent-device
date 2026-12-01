@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { finished } from 'node:stream/promises';
-import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { DaemonArtifactType } from '@agent-device/kernel/contracts';
 import type { DeviceRotation } from '@agent-device/contracts/device';
 import type { DaemonArtifactInventoryEntry } from '@agent-device/contracts/observability';
@@ -19,6 +19,11 @@ import {
 
 const ARTIFACT_CLEANUP_TIMEOUT_MS = 15 * 60 * 1000;
 const ARTIFACT_DOWNLOAD_MAX_LIFETIME_MS = 15 * 60 * 1000;
+
+const ARTIFACT_TRACKING_REASONS = {
+  // The artifact belongs to another lease of the same tenant.
+  leaseMismatch: { reason: 'ARTIFACT_LEASE_MISMATCH' },
+} as const satisfies ReasonTable<'daemon resources'>;
 
 const DOWNLOADABLE_ARTIFACT_RESOURCE: TenantOwnedResourceKind = {
   label: 'Artifact',
@@ -122,7 +127,7 @@ export type OpenedDownloadableArtifact = PreparedDownloadableArtifact & {
 };
 
 /**
- * Registers one file for download and returns its id. A file the same tenant can already download
+ * Registers one file for download and returns its id. A file the same tenant and lease can already download
  * returns its existing entry unchanged: two ids for one file would each delete it after their own
  * download.
  */
@@ -311,7 +316,9 @@ function readDownloadableArtifactEntry(
     throw expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
   }
   if (entry.leaseId !== (normalizeLeaseId(leaseId) ?? leaseId)) {
-    throw new AppError('UNAUTHORIZED', 'Artifact belongs to a different lease');
+    throw new AppError('UNAUTHORIZED', 'Artifact belongs to a different lease', {
+      reason: ARTIFACT_TRACKING_REASONS.leaseMismatch.reason,
+    });
   }
   let stat: fs.Stats;
   try {
@@ -568,7 +575,9 @@ export function prepareUploadedArtifact(
     UPLOADED_ARTIFACT_RESOURCE,
   );
   if (entry.leaseId !== (normalizeLeaseId(leaseId) ?? leaseId)) {
-    throw new AppError('UNAUTHORIZED', 'Uploaded artifact belongs to a different lease');
+    throw new AppError('UNAUTHORIZED', 'Uploaded artifact belongs to a different lease', {
+      reason: ARTIFACT_TRACKING_REASONS.leaseMismatch.reason,
+    });
   }
   clearTimeout(entry.timer);
   return entry.artifactPath;

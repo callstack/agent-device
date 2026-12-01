@@ -579,6 +579,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `artifact_size_mismatch` | The artifact stream ended at a different size than the daemon recorded; `details` gives both sizes. |
+| `ARTIFACT_LEASE_ADMISSION_REQUIRED` | A leased artifact request needs a named run and lease registry. |
 
 ### Artifact extraction
 
@@ -656,6 +657,8 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `RESOURCE_EXPIRED` | The artifact, upload, or path id expired or never existed; the daemon cannot tell which. |
+| `ARTIFACT_LEASE_MISMATCH` | The artifact belongs to another lease of the same tenant. |
+| `MATERIALIZED_PATH_LEASE_MISMATCH` | Retained output belongs to another lease of the same tenant. |
 
 ### Daemon runtime
 
@@ -821,6 +824,7 @@ These reasons can come from more than one command.
 | `DEVICE_LEASE_BUSY` | Another lease, or this tenant run, already holds the device; retry after that lease is released or expires. |
 | `LEASE_ID_IN_USE` | The requested lease id already names a lease that this daemon issued. |
 | `LEASE_CAPACITY_EXCEEDED` | Every iOS simulator lease slot is taken; retry after another lease is released. |
+| `RETAINED_ARTIFACT_LEASE_NOT_OWNED` | The requested retained artifact lease belongs to another tenant or run. |
 | `MACOS_APP_LEASE_DENIED` | A `macos-app` lease does not cover this request; `details.rule` names the limit. |
 | `provider-not-registered` | The lease names a provider this daemon has not registered; `details.failedPlugins` lists plugins that failed to load. |
 | `provider-credentials-changed` | The running daemon holds different provider credentials than this shell; stop the daemon and rerun. |
@@ -1074,6 +1078,8 @@ These reasons can come from more than one command.
 | `UPLOAD_ROLLBACK_FAILED` | A failed chunk could not be rolled back, so the upload ticket was invalidated; start a new upload. |
 | `UPLOAD_FINALIZE_CLEANUP_FAILED` | Finalizing the upload failed, and removing its staged files failed too; `details.originalError` holds the first failure. |
 | `UPLOAD_CAPACITY_EXCEEDED` | A new upload would exceed the active upload count or reserved byte budget. |
+| `RESUMABLE_UPLOAD_LEASE_MISMATCH` | A staged upload belongs to another lease of the same tenant. |
+| `UPLOAD_LEASE_ADMISSION_REQUIRED` | A leased upload needs an authenticated tenant and a named run and lease registry. |
 | `transfer_ingress_deadline_exceeded` | The upload request exceeded its aggregate deadline (`details.timeoutMs`), which also covers processing after the body arrived. |
 | `upload_canceled` | The client disconnected or canceled before the upload finished. |
 

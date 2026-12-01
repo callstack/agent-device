@@ -30,7 +30,11 @@ import {
   normalizeRequiredLeaseId,
 } from '../../resources/lease-registry-scope.ts';
 import type { SessionStore } from '../../core/session-store.ts';
-import { isProxyLeaseScope, resolveLeaseScope } from '../../core/lease-context.ts';
+import {
+  isProxyLeaseScope,
+  resolveLeaseScope,
+  resolveRequestOrSessionLeaseScope,
+} from '../../core/lease-context.ts';
 import {
   isProviderInstanceEndedError,
   leaseDeviceKey,
@@ -103,9 +107,10 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
+      const providerSessionId = readFlagString(req.flags, 'providerSessionId');
       if (
         !leaseScope.leaseId &&
-        !readFlagString(req.flags, 'providerSessionId') &&
+        !providerSessionId &&
         args.sessionStore.get(args.sessionName)?.lease
       ) {
         throw new AppError('INVALID_ARGS', 'Leased session artifacts require --lease-id', {
@@ -117,7 +122,9 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
         ok: true,
         data: (await listArtifactsForRequest(
           req,
-          leaseScope,
+          providerSessionId
+            ? resolveRequestOrSessionLeaseScope(req, args.sessionStore.get(args.sessionName))
+            : leaseScope,
           leaseRegistry,
           cloudArtifactProvider,
           args.host.env,

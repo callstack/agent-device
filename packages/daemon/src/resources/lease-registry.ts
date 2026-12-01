@@ -48,6 +48,8 @@ const LEASE_REGISTRY_REASONS = {
   idInUse: { reason: 'LEASE_ID_IN_USE' },
   // Every iOS simulator lease slot is taken; retry after another lease is released.
   capacityExceeded: { reason: 'LEASE_CAPACITY_EXCEEDED' },
+  // The requested retained artifact lease belongs to another tenant or run.
+  artifactReadNotOwned: { reason: 'RETAINED_ARTIFACT_LEASE_NOT_OWNED' },
 } as const satisfies ReasonTable<'leases'>;
 
 type OwnedHumanControlHold = { hold: HumanControlHold; ownerLeaseId?: string };
@@ -137,6 +139,11 @@ export class LeaseRegistry {
       }
       this.hostTtlMsByLeaseId.set(id, leaseTtlMs);
       return this.refreshLease(existing, leaseTtlMs);
+    }
+    if (this.issuedLeaseIds.has(id)) {
+      throw new AppError('INVALID_ARGS', 'Lease id already names a lease this daemon issued.', {
+        reason: LEASE_REGISTRY_REASONS.idInUse.reason,
+      });
     }
     this.assertHumanControlAdmission(normalized);
     this.assertDeviceAvailable(normalized);
@@ -360,7 +367,9 @@ export class LeaseRegistry {
       owner.runId !== request.runId ||
       (owner.retainedUntil !== undefined && owner.retainedUntil <= this.now())
     ) {
-      throw new AppError('UNAUTHORIZED', 'Lease is not owned by the artifact request');
+      throw new AppError('UNAUTHORIZED', 'Lease is not owned by the artifact request', {
+        reason: LEASE_REGISTRY_REASONS.artifactReadNotOwned.reason,
+      });
     }
   }
 

@@ -923,6 +923,26 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         const first = await runSuite('tenant-a');
         const firstPath = registrations[0]!.path;
         fs.writeFileSync(path.join(firstPath, 'private-a.txt'), 'tenant-a-private-marker');
+        const otherRun = leaseRegistry.allocateLease({
+          tenantId: 'tenant-a',
+          runId: 'other-run',
+          leaseBackend: 'android-instance',
+        });
+        const otherRunHeaders = {
+          authorization: 'Bearer test-token',
+          'x-tenant': 'tenant-a',
+          'x-agent-device-lease-id': otherRun.leaseId,
+          'x-agent-device-run-id': 'other-run',
+        };
+        const otherRunInventory = await fetch(`${baseUrl}/artifacts`, {
+          headers: otherRunHeaders,
+        });
+        expect(otherRunInventory.status).toBe(200);
+        expect(JSON.stringify(await otherRunInventory.json())).not.toContain(first.artifactId);
+        const otherRunDownload = await fetch(`${baseUrl}/artifacts/${first.artifactId}`, {
+          headers: otherRunHeaders,
+        });
+        expect(otherRunDownload.status).toBe(401);
         const second = await runSuite('tenant-b');
         const secondPath = registrations[1]!.path;
         expect(secondPath).not.toBe(firstPath);

@@ -1,5 +1,5 @@
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import crypto from 'node:crypto';
 import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -12,6 +12,11 @@ import {
 
 const DEFAULT_MATERIALIZED_PATH_TTL_MS = 15 * 60 * 1000;
 const MAX_MATERIALIZED_PATH_TTL_MS = 2_147_483_647;
+
+const MATERIALIZED_PATH_REASONS = {
+  // Retained output belongs to another lease of the same tenant.
+  leaseMismatch: { reason: 'MATERIALIZED_PATH_LEASE_MISMATCH' },
+} as const satisfies ReasonTable<'daemon resources'>;
 
 const MATERIALIZED_PATHS_RESOURCE: TenantOwnedResourceKind = {
   label: 'Materialized paths',
@@ -130,7 +135,9 @@ export async function cleanupRetainedMaterializedPaths(
     MATERIALIZED_PATHS_RESOURCE,
   );
   if (entry.leaseId !== (await canonicalLeaseId(leaseId))) {
-    throw new AppError('UNAUTHORIZED', 'Materialized paths belong to a different lease');
+    throw new AppError('UNAUTHORIZED', 'Materialized paths belong to a different lease', {
+      reason: MATERIALIZED_PATH_REASONS.leaseMismatch.reason,
+    });
   }
   await removeRetainedEntry(materializationId, entry);
 }

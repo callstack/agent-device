@@ -23,6 +23,8 @@ const ARTIFACT_DOWNLOAD_REASONS = {
   // The artifact stream ended at a different size than the daemon recorded; `details` gives both
   // sizes.
   sizeMismatch: { reason: 'artifact_size_mismatch' },
+  // A leased artifact request needs a named run and lease registry.
+  leaseAdmissionRequired: { reason: 'ARTIFACT_LEASE_ADMISSION_REQUIRED' },
 } as const satisfies ReasonTable<'artifact downloads'>;
 
 type DownloadableArtifactHttpRoute =
@@ -211,10 +213,11 @@ function admitArtifactLease(
     !value.trim() ||
     typeof runId !== 'string' ||
     !runId.trim() ||
-    !tenantId ||
     !leaseRegistry
   ) {
-    throw new AppError('UNAUTHORIZED', 'Artifact lease requires an admitted tenant and run');
+    throw new AppError('UNAUTHORIZED', 'Artifact lease requires an admitted tenant and run', {
+      reason: ARTIFACT_DOWNLOAD_REASONS.leaseAdmissionRequired.reason,
+    });
   }
   const leaseId = normalizeRequiredLeaseId(value);
   leaseRegistry.assertArtifactLeaseReadAdmission({ leaseId, tenantId, runId: runId.trim() });

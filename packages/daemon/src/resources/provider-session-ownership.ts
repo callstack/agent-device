@@ -93,13 +93,14 @@ export class ProviderSessionOwnershipRegistry {
     const provider = params.provider?.trim();
     const providerSessionId = params.providerSessionId?.trim();
     const tenantId = params.tenantId?.trim();
+    const runId = params.runId?.trim();
     if (!provider || !providerSessionId || !tenantId) return undefined;
     this.prune();
     const record = this.records.get(this.key(provider, providerSessionId));
     if (
       !record ||
       record.tenantId !== tenantId ||
-      (params.runId && record.runId !== params.runId)
+      (runId && record.runId !== runId)
     ) {
       return undefined;
     }
@@ -112,12 +113,13 @@ export class ProviderSessionOwnershipRegistry {
     tenantId?: string;
     runId?: string;
   }): LeaseOwnershipRecord | undefined {
-    if (!params.provider || !params.tenantId || !params.runId) return undefined;
+    const provider = params.provider?.trim();
+    const tenantId = params.tenantId?.trim();
+    const runId = params.runId?.trim();
+    if (!provider || !tenantId || !runId) return undefined;
     this.prune();
     const record = this.leases.get(params.leaseId);
-    return record?.provider === params.provider &&
-      record.tenantId === params.tenantId &&
-      record.runId === params.runId
+    return record?.provider === provider && record.tenantId === tenantId && record.runId === runId
       ? { ...record }
       : undefined;
   }

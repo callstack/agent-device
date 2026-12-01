@@ -2,11 +2,13 @@
   "protocolVersion": 4,
   "declarations": {
     "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_BASE_PATH": "sha256:a1ada25c6f90d9c69c8c836538e8882547bf239559f7c1accacd0654355802dd",
+    "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_RUN_HEADER": "sha256:66a6ad6d4388872490417e4210dc5eae1581a7531695ca002e9b2ecf3ebc6700",
     "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_TENANT_HEADER": "sha256:ed49119d232500885f014ac73f6123d298d404c6c176abdae59cf324825927e5",
     "packages/contracts/src/daemon-http.ts#DaemonHealthPayload": "sha256:466c1c0bb01d3b61ef67695c835bac2ac20e10f4c7d11a5d0f54963e5e4f792c",
     "packages/contracts/src/daemon-http.ts#buildDaemonHealthPayload": "sha256:807a09e96c57595a5d903c07d35443e1e166496405ffd4787ff8450c15e3a890",
     "packages/contracts/src/daemon-http.ts#buildDaemonHttpAuthHeaders": "sha256:5548a44d6248ed858d19a0b2985ec4ae8a7181bae8294b85edf3c1b3b58e80d4",
     "packages/contracts/src/daemon-http.ts#buildDaemonHttpBaseUrl": "sha256:f92697208d9f42ec0dcfb006b6f2dce761bd5307db27ce2e52927fd7742e3a9a",
+    "packages/contracts/src/daemon-http.ts#buildDaemonHttpRunHeaders": "sha256:a635b2e3c2086e53f2e99c5b4d7bd143b9872dc95829029b3bace4b579b084f5",
     "packages/contracts/src/daemon-http.ts#buildDaemonHttpTenantHeaders": "sha256:e38a5f0b5ab07ee3a5fe3db229d0de750888660c55bf31692e100002be96de1d",
     "packages/contracts/src/daemon-http.ts#buildDaemonHttpUrl": "sha256:d38f1f8877588fbcb1fea8c52a5cb7dc205043e3fc698b3d78fdcf821fa80471",
     "packages/contracts/src/daemon-http.ts#isTenantOwnedSessionName": "sha256:c3cff883507d462548846554b89779cb815ceb265714575e57bee022b57c4bd1",

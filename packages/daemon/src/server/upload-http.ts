@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import { trackUploadedArtifact } from '../resources/artifact-tracking.ts';
 import {
@@ -21,6 +21,11 @@ import type { LeaseRegistry } from '../resources/lease-registry.ts';
 import { normalizeRequiredLeaseId } from '../resources/lease-registry-scope.ts';
 
 const DIRECT_UPLOAD_PATH_PREFIX = '/upload/direct/';
+
+const UPLOAD_LEASE_REASONS = {
+  // A leased upload needs an authenticated tenant and a named run and lease registry.
+  admissionRequired: { reason: 'UPLOAD_LEASE_ADMISSION_REQUIRED' },
+} as const satisfies ReasonTable<'uploads'>;
 
 type UploadHttpRoute =
   | { kind: 'upload' }
@@ -158,6 +163,7 @@ function admitUploadLease(
     throw new AppError(
       'UNAUTHORIZED',
       'Upload lease requires an admitted tenant, run and lease registry',
+      { reason: UPLOAD_LEASE_REASONS.admissionRequired.reason },
     );
   }
   const leaseId = normalizeRequiredLeaseId(header);

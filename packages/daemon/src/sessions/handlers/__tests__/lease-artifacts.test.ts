@@ -11,8 +11,40 @@ import { makeAndroidSession } from '../../../__tests__/support/session-factories
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { handleLeaseCommands } from '../lease.ts';
 import { LeaseRegistry } from '../../../resources/lease-registry.ts';
+import { ProviderSessionOwnershipRegistry } from '../../../resources/provider-session-ownership.ts';
 
 const CLOUD_PROVIDER = 'fake-cloud';
+
+test('provider ownership resolves normalized scope fields', () => {
+  const registry = new ProviderSessionOwnershipRegistry();
+  const lease = {
+    leaseId: '0123456789abcdef0123456789abcdef',
+    leaseProvider: CLOUD_PROVIDER,
+    tenantId: 'tenant-a',
+    runId: 'run-a',
+  };
+  registry.recordLease(lease);
+  registry.record(lease, 'session-a');
+
+  assert.equal(
+    registry.resolve({
+      provider: ` ${CLOUD_PROVIDER} `,
+      providerSessionId: ' session-a ',
+      tenantId: ' tenant-a ',
+      runId: ' run-a ',
+    })?.leaseId,
+    lease.leaseId,
+  );
+  assert.equal(
+    registry.resolveLease({
+      leaseId: lease.leaseId,
+      provider: ` ${CLOUD_PROVIDER} `,
+      tenantId: ' tenant-a ',
+      runId: ' run-a ',
+    })?.leaseId,
+    lease.leaseId,
+  );
+});
 
 test('session name alone gives a typed error for leased artifact inventory', async () => {
   const world = createWorld();
@@ -78,6 +110,32 @@ test('provider session lookup reports a missing run as invalid scope', async () 
     },
   );
   assert.deepEqual(world.providerCalls, []);
+});
+
+test('provider session lookup uses the matching local session lease', async () => {
+  const world = createWorld();
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+  world.sessionStore.publish(
+    'artifact-test',
+    makeAndroidSession('artifact-test', {
+      lease: {
+        leaseId: lease.leaseId,
+        tenantId: lease.tenantId,
+        runId: lease.runId,
+        leaseBackend: lease.backend,
+        leaseProvider: lease.leaseProvider,
+      },
+    }),
+  );
+
+  const response = await listArtifacts(world, {
+    tenantId: 'tenant-a',
+    providerSessionId: 'session-tenant-a',
+  });
+  assert.equal(response.ok, true);
+  assert.deepEqual(world.providerCalls, [
+    { provider: CLOUD_PROVIDER, leaseId: lease.leaseId, providerSessionId: 'session-tenant-a' },
+  ]);
 });
 
 test('artifacts admits an owned lease ID and refuses a foreign lease ID before cloud dispatch', async () => {

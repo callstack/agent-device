@@ -1,5 +1,5 @@
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import type {
@@ -39,6 +39,7 @@ import { SessionStore } from '../../../core/session-store.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionState } from '../../../core/session-state.ts';
 import { handleInstallFromSourceDeploymentCommand } from '../session-app-source-deployment.ts';
+import { cleanupRetainedMaterializedPaths } from '../../materialized-path-registry.ts';
 
 type SourceRuntimeOptions = Readonly<{
   materializationAvailable?: boolean;
@@ -119,6 +120,49 @@ test('install_source materializes and deploys through the admitted ready runtime
   expect(runtime.ensureReady).toHaveBeenCalledOnce();
   expect(materialize).toHaveBeenCalledOnce();
   expect(deploy).toHaveBeenCalledOnce();
+});
+
+test('install_source retains output under an existing session lease', async () => {
+  const root = mkdtempForTestSync('agent-device-leased-source-');
+  const appPath = path.join(root, 'app.apk');
+  writeFileSync(appPath, 'app');
+  const store = makeStore();
+  const session = makeSession({
+    platform: 'android',
+    id: 'emulator-5554',
+    name: 'Pixel',
+    kind: 'emulator',
+    booted: true,
+  });
+  const leaseId = 'abcdef0123456789abcdef0123456789';
+  session.lease = { leaseId, tenantId: 'tenant-a', runId: 'run-a' };
+  store.publish(session.name, session);
+  const runtime = createSourceRuntime(
+    session.device,
+    async () => ({ installablePath: appPath, cleanup: async () => {} }),
+    async () => ({ packageName: 'com.example.app' }),
+  );
+  const req = makeRequest({ kind: 'url', url: 'https://example.com/app.zip', headers: {} });
+  req.meta = { ...req.meta, tenantId: 'tenant-a', retainMaterializedPaths: true };
+  try {
+    const response = await handleInstallFromSourceDeploymentCommand({
+      platformServices: daemonPlatformServicesFixture(),
+      req,
+      sessionName: session.name,
+      sessionStore: store,
+      inspectFacts: runtime.inspectFacts,
+      bindDevice: runtime.bindDevice,
+    });
+    expect(response.ok).toBe(true);
+    if (!response.ok) return;
+    const materializationId = response.data?.materializationId as string;
+    await expect(cleanupRetainedMaterializedPaths(materializationId, 'tenant-a')).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+    });
+    await cleanupRetainedMaterializedPaths(materializationId, 'tenant-a', leaseId);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test.each(['emulator-5554', 'emulator-5556'])(

@@ -240,6 +240,8 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
         'buildDaemonHttpAuthHeaders',
         'DAEMON_HTTP_TENANT_HEADER',
         'buildDaemonHttpTenantHeaders',
+        'DAEMON_HTTP_RUN_HEADER',
+        'buildDaemonHttpRunHeaders',
         'isTenantOwnedSessionName',
       ),
       ...from(

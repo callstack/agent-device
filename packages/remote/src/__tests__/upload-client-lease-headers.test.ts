@@ -4,7 +4,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { test } from 'vitest';
-import { closeLoopbackServer, listenOnLoopback, mkdtempForTestSync } from '@agent-device/test-kit';
+import {
+  closeLoopbackServer,
+  listenOnLoopback,
+  mkdtempForTestSync,
+  skipWhenLoopbackUnavailable,
+} from '@agent-device/test-kit';
 import {
   DAEMON_HTTP_LEASE_HEADER,
   DAEMON_HTTP_RUN_HEADER,
@@ -19,7 +24,8 @@ test.each([
   { flow: 'direct', host: 'localhost', routes: DIRECT_ROUTES, unleased: 'PUT /upload/t' },
 ])(
   'upload forwards lease and run only to daemon-bound $flow routes for $host',
-  async ({ flow, host, routes, unleased }) => {
+  async ({ flow, host, routes, unleased }, t) => {
+    if (await skipWhenLoopbackUnavailable(t)) return;
     const directory = mkdtempForTestSync(`agent-device-upload-lease-${randomUUID()}-`);
     const localPath = path.join(directory, 'app.apk');
     fs.writeFileSync(localPath, `${flow}-payload`);

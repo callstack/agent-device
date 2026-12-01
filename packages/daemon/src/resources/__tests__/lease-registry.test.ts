@@ -156,6 +156,18 @@ test('a retried allocation of a host-pinned lease never outlives the host window
   assert.equal(retried.expiresAt, 15_000);
 });
 
+test('a host cannot reissue a released lease id to another artifact owner', () => {
+  const registry = new LeaseRegistry();
+  const leaseId = 'cccccccccccccccccccccccccccccccc';
+  registry.putHostLease(leaseId, { tenantId: 'tenant-a', runId: 'run-1' });
+  registry.releaseLease({ leaseId });
+
+  assert.throws(
+    () => registry.putHostLease(leaseId, { tenantId: 'tenant-b', runId: 'run-2' }),
+    isLeaseIdInUse,
+  );
+});
+
 test('an expired provider lease keeps its id and provider session from a caller-chosen reuse', () => {
   let now = 1_000;
   const registry = new LeaseRegistry({ now: () => now, defaultLeaseTtlMs: 10_000 });

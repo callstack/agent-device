@@ -599,9 +599,12 @@ test('uploads stay bound to their producing lease', () => {
     }),
   );
 
-  for (const leaseId of [undefined, 'lease-b']) {
-    expect(() => runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', leaseId))).toThrow(
-      /different lease/,
+  for (const leaseId of [undefined, '1234567890abcdef1234567890abcdef']) {
+    expect(() => runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', leaseId))).toThrowError(
+      expect.objectContaining({
+        code: 'UNAUTHORIZED',
+        details: expect.objectContaining({ reason: 'ARTIFACT_LEASE_MISMATCH' }),
+      }),
     );
   }
   expect(runtime.run(() => prepareUploadedArtifact(id, 'tenant-a', leaseId.toLowerCase()))).toBe(
@@ -627,7 +630,9 @@ test('a retained downloadable artifact requires its producing lease', async () =
   );
   try {
     expect(
-      await runtime.run(() => listDownloadableArtifacts('tenant-a', process.env, 'lease-b')),
+      await runtime.run(() =>
+        listDownloadableArtifacts('tenant-a', process.env, '1234567890abcdef1234567890abcdef'),
+      ),
     ).toEqual([]);
     expect(
       await runtime.run(() =>
@@ -636,9 +641,18 @@ test('a retained downloadable artifact requires its producing lease', async () =
     ).toHaveLength(1);
     await expect(
       runtime.run(() =>
-        openDownloadableArtifact(id, 'tenant-a', process.env, undefined, 'lease-b'),
+        openDownloadableArtifact(
+          id,
+          'tenant-a',
+          process.env,
+          undefined,
+          '1234567890abcdef1234567890abcdef',
+        ),
       ),
-    ).rejects.toThrow(/different lease/);
+    ).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      details: { reason: 'ARTIFACT_LEASE_MISMATCH' },
+    });
     const opened = await runtime.run(() =>
       openDownloadableArtifact(id, 'tenant-a', process.env, undefined, leaseId.toLowerCase()),
     );

@@ -35,6 +35,31 @@ test('finalizing an unknown upload reports expiry with a recovery hint', async (
   assert.equal(typeof appError.details?.hint, 'string');
 });
 
+test('resumable upload uses one lease identity across mixed-case retries', async () => {
+  const bytes = Buffer.from('leased-upload');
+  const leaseId = 'ABCDEF0123456789ABCDEF0123456789';
+  const options = { ...uploadOptions(bytes), tenantId: 'tenant-a', leaseId };
+  const uploadId = beginResumableUpload(options).uploadId;
+  assert.equal(beginResumableUpload({ ...options, leaseId: leaseId.toLowerCase() }).uploadId, uploadId);
+  await receiveResumableUploadChunk({
+    uploadId,
+    tenantId: 'tenant-a',
+    leaseId: leaseId.toLowerCase(),
+    req: request(bytes),
+  });
+  const finalized = await finalizeResumableUpload(
+    uploadId,
+    'tenant-a',
+    undefined,
+    leaseId.toLowerCase(),
+  );
+  try {
+    assert.equal(fs.readFileSync(finalized.artifactPath, 'utf8'), 'leased-upload');
+  } finally {
+    fs.rmSync(finalized.tempDir, { recursive: true, force: true });
+  }
+});
+
 test('oversized ranged chunks roll back atomically and can be retried and finalized', async () => {
   const bytes = Buffer.from('ABCDE');
   const uploadId = beginUpload(bytes).uploadId;

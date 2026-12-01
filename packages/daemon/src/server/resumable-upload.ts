@@ -18,6 +18,7 @@ import {
 } from './artifact-download.ts';
 import { computeUploadHash, receiveResumableTransfer } from './resumable-upload-transfer.ts';
 import { resolveIngressFailure, throwIfIngressAborted } from './upload-ingress.ts';
+import { normalizeLeaseId } from '@agent-device/contracts/lease-scope';
 
 const UPLOAD_FINALIZE_REASONS = {
   // Finalizing the upload failed, and removing its staged files failed too; `details.originalError`
@@ -25,6 +26,8 @@ const UPLOAD_FINALIZE_REASONS = {
   cleanupFailed: { reason: 'UPLOAD_FINALIZE_CLEANUP_FAILED' },
   // A new upload would exceed the active upload count or reserved byte budget.
   capacityExceeded: { reason: 'UPLOAD_CAPACITY_EXCEEDED' },
+  // A staged upload belongs to another lease of the same tenant.
+  leaseMismatch: { reason: 'RESUMABLE_UPLOAD_LEASE_MISMATCH' },
 } as const satisfies ReasonTable<'uploads'>;
 
 const RESUMABLE_UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000;
@@ -313,7 +316,7 @@ function createResumableUploadEntry(
     artifactType: options.artifactType,
     platform: options.platform,
     tenantId: options.tenantId,
-    leaseId: options.leaseId,
+    leaseId: canonicalLeaseId(options.leaseId),
     generation: 0,
     tail: Promise.resolve(),
     closed: false,
@@ -467,8 +470,10 @@ function requireResumableUpload(
     tenantId,
     RESUMABLE_UPLOAD_RESOURCE,
   );
-  if (entry.leaseId !== leaseId) {
-    throw new AppError('UNAUTHORIZED', 'Upload belongs to a different lease');
+  if (entry.leaseId !== canonicalLeaseId(leaseId)) {
+    throw new AppError('UNAUTHORIZED', 'Upload belongs to a different lease', {
+      reason: UPLOAD_FINALIZE_REASONS.leaseMismatch.reason,
+    });
   }
   return entry;
 }
@@ -490,7 +495,7 @@ function validateResumableUploadOptions(options: BeginResumableUploadOptions): v
 function buildResumableUploadKey(options: BeginResumableUploadOptions): string {
   return [
     options.tenantId ?? '',
-    options.leaseId ?? '',
+    canonicalLeaseId(options.leaseId) ?? '',
     options.uploadAttemptId,
     options.sha256.toLowerCase(),
     String(options.sizeBytes),
@@ -498,4 +503,8 @@ function buildResumableUploadKey(options: BeginResumableUploadOptions): string {
     options.artifactType,
     options.platform ?? '',
   ].join('\0');
+}
+
+function canonicalLeaseId(leaseId: string | undefined): string | undefined {
+  return leaseId === undefined ? undefined : (normalizeLeaseId(leaseId) ?? leaseId);
 }

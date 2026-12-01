@@ -10,6 +10,9 @@ test('artifacts CLI passes an explicit lease and run through to the daemon comma
   } as CliFlags);
   assert.equal(input.leaseId, 'lease-a');
   assert.equal(input.runId, 'run-a');
+  const request = artifactsCommandFacet.daemonWriter(input);
+  assert.equal(request.options.leaseId, 'lease-a');
+  assert.equal(request.options.runId, 'run-a');
   assert.deepEqual(artifactsCommandFacet.cliSchema.allowedFlags, [
     'provider',
     'providerSessionId',

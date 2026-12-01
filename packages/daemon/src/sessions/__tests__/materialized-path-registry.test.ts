@@ -140,10 +140,10 @@ test('same tenant cannot release materialized paths from another lease', async (
     leaseId,
   });
 
-  for (const leaseId of [undefined, 'lease-b']) {
+  for (const leaseId of [undefined, '1234567890abcdef1234567890abcdef']) {
     await assert.rejects(
       () => cleanupRetainedMaterializedPaths(retained.materializationId, 'tenant-a', leaseId),
-      { code: 'UNAUTHORIZED' },
+      { code: 'UNAUTHORIZED', details: { reason: 'MATERIALIZED_PATH_LEASE_MISMATCH' } },
     );
     assert.equal(fs.existsSync(retained.installablePath), true);
   }

@@ -5,6 +5,7 @@ import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { DaemonArtifactType, DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DownloadableArtifactRegistration } from '../../resources/artifact-tracking.ts';
 import { asDaemonDeliveredArtifact } from '../../core/capture-output-ownership.ts';
+import { LeaseRegistry } from '../../resources/lease-registry.ts';
 
 test('finalizeDaemonResponse preserves handler error hints from details', () => {
   const req: DaemonRequest = {
@@ -190,6 +191,42 @@ test('finalizeDaemonResponse registers an unexpected output artifact without a c
       ],
     },
   });
+});
+
+test('finalizeDaemonResponse binds session output to the admitted lease', () => {
+  const lease = new LeaseRegistry().allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-a',
+    leaseBackend: 'android-instance',
+  });
+  const req: DaemonRequest = {
+    token: 'token',
+    session: 'leased',
+    command: 'snapshot',
+    positionals: [],
+    meta: { tenantId: 'tenant-a' },
+    internal: { admittedLease: lease },
+  };
+  const tracked: DownloadableArtifactRegistration[] = [];
+
+  finalizeDaemonResponse(
+    req,
+    {
+      ok: true,
+      data: {
+        fallbackScreenshotPath: '/tmp/leased.png',
+        artifacts: [
+          { field: 'fallbackScreenshotPath', path: '/tmp/leased.png', artifactType: 'screenshot' },
+        ],
+      },
+    },
+    (registration) => {
+      tracked.push(registration);
+      return 'artifact-id';
+    },
+  );
+
+  expect(tracked[0]?.leaseId).toBe(lease.leaseId);
 });
 
 test('finalizeDaemonResponse leaves unrelated local-path artifacts unregistered', () => {

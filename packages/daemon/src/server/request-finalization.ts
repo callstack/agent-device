@@ -19,6 +19,7 @@ import {
   captureOutputTenantId,
   daemonDeliveredArtifact,
 } from '../core/capture-output-ownership.ts';
+import { resolveLeaseScope } from '../core/lease-context.ts';
 
 /** A response artifact plus the capture facts the inventory reports beside it. */
 type PendingArtifact = DaemonArtifact & {
@@ -109,7 +110,7 @@ function registerDownloadableArtifacts(
         tenantId: delivered
           ? delivered.tenantId
           : (captureOutputTenantId(data) ?? req.meta?.tenantId),
-        leaseId: req.meta?.leaseId,
+        leaseId: req.internal?.admittedLease?.leaseId ?? resolveLeaseScope(req).leaseId,
         artifactType: artifact.artifactType,
         fileName: artifact.fileName,
         ...(artifact.deleteAfterDownload === false ? { deleteAfterDownload: false } : {}),

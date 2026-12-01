@@ -34,6 +34,7 @@ import type { SessionState } from '../../core/session-state.ts';
 import { resolveInstallFromSourceResultTarget } from '@agent-device/contracts/deploy-result-target';
 import { withSuccessText } from '@agent-device/kernel/success-text';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
+import { resolveLeaseScope, resolveRequestOrSessionLeaseScope } from '../../core/lease-context.ts';
 import { resolveCommandDevice } from '../../resources/session-device-resolution.ts';
 import {
   requireRuntimeBinding,
@@ -64,6 +65,8 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
   const { req, sessionName, sessionStore } = params;
   const ref = sessionStore.lookup(sessionName);
   const session = ref?.session;
+  const leaseId =
+    req.internal?.admittedLease?.leaseId ?? resolveRequestOrSessionLeaseScope(req, session).leaseId;
   let resolvedSource: ReturnType<typeof resolveInstallSource> | undefined;
   let materialized: MaterializedAppSource | undefined;
   let retained: RetainedMaterializedPaths | undefined;
@@ -115,6 +118,7 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
       artifact: materialized,
       retention,
       req,
+      leaseId,
       session,
       sessionName,
     });
@@ -135,7 +139,7 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
       await cleanupRetainedMaterializedPaths(
         retained.materializationId,
         req.meta?.tenantId,
-        req.meta?.leaseId,
+        leaseId,
       ).catch(() => {});
     }
     return { ok: false, error: normalizeError(error) };
@@ -157,7 +161,7 @@ export async function handleReleaseMaterializedPathsCommand(params: {
     await cleanupRetainedMaterializedPaths(
       materializationId,
       req.meta?.tenantId,
-      req.meta?.leaseId,
+      req.internal?.admittedLease?.leaseId ?? resolveLeaseScope(req).leaseId,
     );
     return { ok: true, data: { released: true, materializationId } };
   } catch (error) {
@@ -219,6 +223,7 @@ async function retainIfRequested(params: {
   artifact: MaterializedAppSource;
   retention: Retention;
   req: DaemonRequest;
+  leaseId: string | undefined;
   session: SessionState | undefined;
   sessionName: string;
 }): Promise<RetainedMaterializedPaths | undefined> {
@@ -227,7 +232,7 @@ async function retainIfRequested(params: {
     archivePath: params.artifact.archivePath,
     installablePath: params.artifact.installablePath,
     tenantId: params.req.meta?.tenantId,
-    leaseId: params.req.meta?.leaseId,
+    leaseId: params.leaseId,
     sessionName: params.session ? params.sessionName : undefined,
     ttlMs: params.retention.ttlMs,
   });

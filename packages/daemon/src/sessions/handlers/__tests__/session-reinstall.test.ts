@@ -285,7 +285,13 @@ test('reinstall cleans an uploaded artifact after the request-scoped operation',
   const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
   const appPath = path.join(root, 'Sample.app');
   fs.writeFileSync(appPath, 'placeholder');
-  const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
+  const leaseId = 'abcdef0123456789abcdef0123456789';
+  const uploadedArtifactId = trackUploadedArtifact({
+    artifactPath: appPath,
+    tempDir: root,
+    tenantId: 'tenant-a',
+    leaseId,
+  });
   mockDeployAppRuntime.mockResolvedValue({ bundleId: 'com.example.app' });
   vi.mocked(resolveTargetDevice).mockResolvedValue(session.device);
 
@@ -298,8 +304,8 @@ test('reinstall cleans an uploaded artifact after the request-scoped operation',
       session: session.name,
       command: 'reinstall',
       positionals: ['com.example.app', '/Users/dev/Downloads/Sample.app'],
-      flags: {},
-      meta: { uploadedArtifactId },
+      flags: { leaseId },
+      meta: { uploadedArtifactId, tenantId: 'tenant-a' },
     },
     sessionName: session.name,
     logPath: '/tmp/daemon.log',
