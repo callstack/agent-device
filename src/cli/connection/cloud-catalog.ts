@@ -163,5 +163,3 @@ function isAvailability(value: unknown): boolean {
 function isMember(set: readonly string[], value: unknown): boolean {
   return typeof value === 'string' && set.includes(value);
 }
-
-export { formatCloudVendorRow } from './cloud-catalog-devices.ts';

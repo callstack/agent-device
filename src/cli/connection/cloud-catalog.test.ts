@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { formatCloudVendorRow, listCloudVendors } from './cloud-catalog.ts';
+import { listCloudVendors } from './cloud-catalog.ts';
+import { formatCloudVendorRow } from './cloud-catalog-devices.ts';
 
 const baseUrl = 'https://cloud.example';
 const legacyRow = {
@@ -199,6 +200,9 @@ test('device offers group across vendors and filters retain matching model data'
   expect(filterCatalog(catalog, { device: 'phone-1' })).toHaveLength(2);
   expect(filterCatalog(catalog, { os: '15' })).toHaveLength(2);
   expect(
+    filterCatalog([{ ...legacyRow, os: [{ name: 'Android 15.1' }] }], { os: '15.1' }),
+  ).toHaveLength(1);
+  expect(
     filterCatalog(catalog, {
       platform: 'android',
       form: 'phone',
@@ -210,13 +214,14 @@ test('device offers group across vendors and filters retain matching model data'
 });
 
 test.each([
-  { devices: [{ id: 'x', name: 'X', form: 'laptop' }] },
-  { models: [{ id: 'x', name: 'X', form: 'phone', os: [null] }] },
-  { stats: { connectSecondsP50: 'fast' } },
-  { traits: { isolation: 42 } },
-])('rejects malformed optional catalog details', async (details) => {
+  ['unknown form', { devices: [{ id: 'x', name: 'X', form: 'laptop' }] }],
+  ['null OS', { models: [{ id: 'x', name: 'X', form: 'phone', os: [null] }] }],
+  ['text connect time', { stats: { connectSecondsP50: 'fast' } }],
+  ['numeric isolation', { traits: { isolation: 42 } }],
+])('rejects %s as malformed optional catalog details', async (_name, details) => {
   stubVendors([{ ...legacyRow, ...details }]);
   await expect(listCloudVendors(baseUrl, 'example-key')).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
+    message: 'Cloud session API returned an invalid vendor list.',
   });
 });

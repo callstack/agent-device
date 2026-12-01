@@ -68,7 +68,8 @@ function matchesOs(name: string, query: string): boolean {
   return (
     a === b ||
     (a.startsWith(b) && /^[.\s]/.test(a.slice(b.length))) ||
-    (/^\d+$/.test(b) && new RegExp(`(?:^|\\s)${b}(?:\\.|$)`).test(a))
+    (/^\d+(?:\.\d+)*$/.test(b) &&
+      new RegExp(`(?:^|\\s)${b.replaceAll('.', String.raw`\.`)}(?:\\.|$)`).test(a))
   );
 }
 export function filterCatalog(rows: CloudVendorRow[], filters: Filters): CloudVendorRow[] {

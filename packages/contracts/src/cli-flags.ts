@@ -69,7 +69,7 @@ export type CliFlags = CloudProviderProfileFields &
     needs?: string;
     showViewer?: boolean;
     live?: boolean;
-    form?: string;
+    form?: 'phone' | 'tablet' | 'watch' | 'tv' | 'headset';
     kind?: string;
     perfTemplate?: string;
     sessionLock?: 'reject' | 'strip';

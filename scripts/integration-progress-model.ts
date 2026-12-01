@@ -275,8 +275,12 @@ function summarizeProviderScenarioFlagExclusions() {
         'needs',
         'showViewer',
         'live',
-        'form',
       ],
+    },
+    {
+      name: 'cloud catalog filtering',
+      owner: 'cloud catalog tests',
+      keys: ['form'],
     },
     {
       // The device spec is honoured by a backend in front of the daemon; the daemon only refuses it.
