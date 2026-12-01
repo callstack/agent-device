@@ -462,13 +462,18 @@ function createAttachedRevylLeaseDriver(
           }),
         };
       }
+      // Held before the read, so a concurrent start for another lease is refused rather than racing.
+      const claim = { leaseId: lease.leaseId };
+      holder = claim;
       const started = await attachRevylSession(client, lease, {
         platform: selection.platform,
         sessionId,
         signal: control.signal,
       });
-      if (started.status === 'failed') return started;
-      holder = { leaseId: lease.leaseId };
+      if (started.status === 'failed') {
+        if (holder === claim) holder = undefined;
+        return started;
+      }
       keepAttachmentAlive();
       return { status: 'ready', session: started.session, handle };
     },

@@ -309,3 +309,18 @@ test.each([`http://service.example${ROUTE}`, `https://user:pass@service.example$
     );
   },
 );
+
+test('two leases that start at once cannot both take the session', async () => {
+  const route = await fakeRoute();
+  const { runtime } = await attachedRuntime(route.origin);
+
+  const outcomes = await Promise.allSettled([
+    runtime.leaseLifecycle?.allocate?.(revylLease('android', 'lease-1')),
+    runtime.leaseLifecycle?.allocate?.(revylLease('android', 'lease-2')),
+  ]);
+  await runtime.shutdown();
+
+  assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
+  const refused = outcomes.find((outcome) => outcome.status === 'rejected');
+  assert.equal(refusal(refused?.reason).code, 'DEVICE_IN_USE');
+});
