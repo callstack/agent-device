@@ -133,7 +133,9 @@ test('a long pattern requires an exact match within the selected parent', () => 
   );
 
   expect(
-    resolver.resolve({ text: pattern, childOf: { id: 'summary' } }).matches.map((node) => node.index),
+    resolver
+      .resolve({ text: pattern, childOf: { id: 'summary' } })
+      .matches.map((node) => node.index),
   ).toEqual([1]);
   expect(() => resolver.resolve({ text: pattern, childOf: { id: 'details' } })).toThrow(
     expect.objectContaining({
