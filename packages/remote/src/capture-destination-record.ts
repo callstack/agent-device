@@ -11,7 +11,7 @@ import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
 type Capture = { action: 'start' | 'stop'; family: string };
 type Send = (req: DaemonWireRequest) => Promise<DaemonResponse>;
-type Active = { generation: string; destination: string; order: number };
+type Active = { generation: string; destination?: string; order: number };
 type Pending = { generation: string; order: number };
 type CaptureCertainty = 'settled' | 'unknown' | 'foreign';
 type RecordState = {
@@ -102,8 +102,8 @@ function isActive(value: unknown): value is Active {
   const active = value as Partial<Active>;
   return (
     typeof active.generation === 'string' &&
-    typeof active.destination === 'string' &&
-    path.isAbsolute(active.destination) &&
+    (active.destination === undefined ||
+      (typeof active.destination === 'string' && path.isAbsolute(active.destination))) &&
     Number.isSafeInteger(active.order) &&
     (active.order ?? 0) > 0
   );
@@ -149,17 +149,18 @@ function refusalDetails(response: DaemonResponse | undefined, failure: unknown) 
   return failure instanceof AppError ? failure.details : undefined;
 }
 
-function confirmedStartDestination(
+function confirmedStartCapture(
   response: Extract<DaemonResponse, { ok: true }>,
   generation: string,
   destination: string | undefined,
   order: number,
 ): Active | undefined {
-  return response.data?.clientCaptureId === generation &&
-    typeof destination === 'string' &&
-    path.isAbsolute(destination)
-    ? { generation, destination, order }
-    : undefined;
+  if (response.data?.clientCaptureId !== generation) return undefined;
+  return {
+    generation,
+    ...(typeof destination === 'string' && path.isAbsolute(destination) ? { destination } : {}),
+    order,
+  };
 }
 
 function activeAfterStart(
@@ -172,8 +173,7 @@ function activeAfterStart(
 ): Active | undefined {
   const active = current.active;
   if (order < (active?.order ?? 0)) return active;
-  if (response?.ok === true)
-    return confirmedStartDestination(response, generation, destination, order);
+  if (response?.ok === true) return confirmedStartCapture(response, generation, destination, order);
   const details = refusalDetails(response, failure);
   if (details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason)
     return details.clientCaptureId === active?.generation ? active : undefined;
@@ -210,7 +210,10 @@ function certaintyAfterStart(
   if (details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason) {
     if (current.active && details.clientCaptureId === current.active.generation)
       return current.certainty;
-    if (typeof details.clientCaptureId === 'string') return 'foreign';
+    if (current.pending.some((pending) => pending.generation === details.clientCaptureId))
+      return current.certainty === 'foreign' ? 'foreign' : 'unknown';
+    if (current.certainty === 'settled' && typeof details.clientCaptureId === 'string')
+      return 'foreign';
   }
   return current.certainty === 'foreign' ? 'foreign' : 'unknown';
 }
@@ -263,18 +266,26 @@ async function sendCaptureStop(
   req: DaemonWireRequest,
   send: Send,
 ): Promise<DaemonResponse> {
-  const active = await withRecordLock(file, async () => {
+  const hasExplicitPath = typeof req.meta?.clientArtifactPaths?.outPath === 'string';
+  const { active, foreignBeforeStop } = await withRecordLock(file, async () => {
     const current = readRecord(file);
-    if (current?.certainty === 'foreign')
+    if (current?.certainty === 'foreign' && !hasExplicitPath)
       throw new AppError('INVALID_ARGS', 'Remote capture identity changed', {
         reason: CAPTURE_IDENTITY_REASONS.mismatch.reason,
       });
-    return current?.pending.length === 0 && current.certainty === 'settled'
-      ? current.active
-      : undefined;
+    return {
+      active:
+        current?.pending.length === 0 && current.certainty === 'settled'
+          ? current.active
+          : undefined,
+      foreignBeforeStop: current?.certainty === 'foreign' ? JSON.stringify(current) : undefined,
+    };
   });
-  if (!active) return await send(req);
-  const hasExplicitPath = typeof req.meta?.clientArtifactPaths?.outPath === 'string';
+  if (!active) {
+    const response = await send(req);
+    if (response.ok && foreignBeforeStop) await clearForeignAfterStop(file, foreignBeforeStop);
+    return response;
+  }
   const sent = hasExplicitPath
     ? req
     : { ...req, meta: { ...req.meta, captureId: active.generation } };
@@ -290,6 +301,14 @@ async function sendCaptureStop(
   if (refusalDetails(response, undefined)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
     await retireSuccessfulCaptureStop(sent);
   return response;
+}
+
+async function clearForeignAfterStop(file: string, beforeStop: string): Promise<void> {
+  await withRecordLock(file, async () => {
+    const current = readRecord(file);
+    if (current?.certainty === 'foreign' && JSON.stringify(current) === beforeStop)
+      settleRecord(file, { ...current, certainty: 'settled' });
+  });
 }
 
 async function sendCaptureStart(
@@ -363,7 +382,8 @@ export async function confirmedCaptureStopRequest(
       ? current.active
       : undefined;
   });
-  if (!active || typeof req.meta?.clientArtifactPaths?.outPath === 'string') return req;
+  if (!active?.destination || typeof req.meta?.clientArtifactPaths?.outPath === 'string')
+    return req;
   return {
     ...req,
     meta: {

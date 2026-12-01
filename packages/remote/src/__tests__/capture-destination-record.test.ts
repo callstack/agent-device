@@ -102,12 +102,14 @@ test.each(['trace', 'perf'] as const)(
   },
 );
 
-test('a pathless new start invalidates an older destination before dispatch', async () => {
+test('a pathless new start replaces an older destination without reusing its path', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
   await sendRemoteCapture(endpoint, request('start', '/client/old.trace'), stateDir, async (req) =>
     confirmed(req),
   );
+  let newCaptureId: string | undefined;
   await sendRemoteCapture(endpoint, request('start'), stateDir, async (start) => {
+    newCaptureId = start.meta?.captureId;
     await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
       expect(req.meta?.captureId).toBeUndefined();
       expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
@@ -116,7 +118,7 @@ test('a pathless new start invalidates an older destination before dispatch', as
     return confirmed(start);
   });
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
-    expect(req.meta?.captureId).toBeUndefined();
+    expect(req.meta?.captureId).toBe(newCaptureId);
     expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
     return success;
   });
@@ -272,6 +274,180 @@ test.each(['trace', 'perf'] as const)(
       }),
     ).rejects.toMatchObject({ details: { reason: 'capture-identity-mismatch' } });
     expect(dispatched).toBe(false);
+    const failedExplicitStop = await sendRemoteCapture(
+      endpoint,
+      request('stop', '/client/explicit.trace', { family }),
+      stateDir,
+      async () => ({ ok: false, error: { code: 'COMMAND_FAILED', message: 'stop failed' } }),
+    );
+    expect(failedExplicitStop.ok).toBe(false);
+    await expect(
+      sendRemoteCapture(endpoint, request('stop', undefined, { family }), stateDir, async () => {
+        dispatched = true;
+        return success;
+      }),
+    ).rejects.toMatchObject({ details: { reason: 'capture-identity-mismatch' } });
+    expect(dispatched).toBe(false);
+    await sendRemoteCapture(
+      endpoint,
+      request('stop', '/client/explicit.trace', { family }),
+      stateDir,
+      async (req) => {
+        expect(req.meta?.captureId).toBeUndefined();
+        expect(req.meta?.clientArtifactPaths?.outPath).toBe('/client/explicit.trace');
+        return success;
+      },
+    );
+    await sendRemoteCapture(
+      endpoint,
+      request('stop', undefined, { family }),
+      stateDir,
+      async (req) => {
+        expect(req.meta?.captureId).toBeUndefined();
+        return success;
+      },
+    );
+  },
+);
+
+test('a late explicit-stop reply cannot clear a newer confirmed capture', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  await sendRemoteCapture(endpoint, request('start', '/client/old.trace'), stateDir, async (req) =>
+    confirmed(req),
+  );
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/retry.trace'),
+    stateDir,
+    async () => ({
+      ok: false,
+      error: {
+        code: 'INVALID_ARGS',
+        message: 'capture already active',
+        details: { reason: 'capture-already-active', clientCaptureId: 'foreign-capture' },
+      },
+    }),
+  );
+  let stopSent!: () => void;
+  const stopReachedDaemon = new Promise<void>((resolve) => (stopSent = resolve));
+  let finishStop!: () => void;
+  const stopCanFinish = new Promise<void>((resolve) => (finishStop = resolve));
+  const explicitStop = sendRemoteCapture(
+    endpoint,
+    request('stop', '/client/explicit.trace'),
+    stateDir,
+    async () => {
+      stopSent();
+      await stopCanFinish;
+      return success;
+    },
+  );
+  await stopReachedDaemon;
+  let newerId: string | undefined;
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/new.trace'),
+    stateDir,
+    async (req) => {
+      newerId = req.meta?.captureId;
+      return confirmed(req);
+    },
+  );
+  finishStop();
+  await explicitStop;
+  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    expect(req.meta?.captureId).toBe(newerId);
+    const answer = confirmed(req);
+    expect(
+      (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+    ).toBe('/client/new.trace');
+    return answer;
+  });
+});
+
+test.each(['trace', 'perf'] as const)(
+  '%s keeps a timed-out own start unknown when a retry names its ID',
+  async (family) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    let firstId: string | undefined;
+    await expect(
+      sendRemoteCapture(
+        endpoint,
+        request('start', '/client/owned.trace', { family }),
+        stateDir,
+        async (req) => {
+          firstId = req.meta?.captureId;
+          throw new Error('timeout after dispatch');
+        },
+      ),
+    ).rejects.toThrow('timeout after dispatch');
+    expect(firstId).toBeTypeOf('string');
+    await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/retry.trace', { family }),
+      stateDir,
+      async () => ({
+        ok: false,
+        error: {
+          code: 'INVALID_ARGS',
+          message: 'capture already active',
+          details: { reason: 'capture-already-active', clientCaptureId: firstId },
+        },
+      }),
+    );
+    await sendRemoteCapture(
+      endpoint,
+      request('stop', undefined, { family }),
+      stateDir,
+      async (req) => {
+        expect(req.meta?.captureId).toBeUndefined();
+        expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+        return success;
+      },
+    );
+  },
+);
+
+test.each(['trace', 'perf'] as const)(
+  '%s retains a confirmed unnamed capture ID across repeat-start refusal',
+  async (family) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    let activeId: string | undefined;
+    await sendRemoteCapture(
+      endpoint,
+      request('start', undefined, { family }),
+      stateDir,
+      async (req) => {
+        activeId = req.meta?.captureId;
+        return confirmed(req);
+      },
+    );
+    await sendRemoteCapture(
+      endpoint,
+      request('start', undefined, { family }),
+      stateDir,
+      async () => ({
+        ok: false,
+        error: {
+          code: 'INVALID_ARGS',
+          message: 'capture already active',
+          details: { reason: 'capture-already-active', clientCaptureId: activeId },
+        },
+      }),
+    );
+    await sendRemoteCapture(
+      endpoint,
+      request('stop', undefined, { family }),
+      stateDir,
+      async (req) => {
+        expect(req.meta?.captureId).toBe(activeId);
+        const answer = confirmed(req);
+        expect(
+          (await confirmedCaptureStopRequest(req, answer)).meta?.clientArtifactPaths?.outPath,
+        ).toBeUndefined();
+        return answer;
+      },
+    );
   },
 );
 
@@ -333,11 +509,13 @@ test('a concurrent rejected start does not discard a newly confirmed start', asy
   const firstReachedDaemon = new Promise<void>((resolve) => (releaseFirst = resolve));
   let finishFirst!: () => void;
   const firstCanFinish = new Promise<void>((resolve) => (finishFirst = resolve));
+  let firstId: string | undefined;
   const first = sendRemoteCapture(
     endpoint,
     request('start', '/client/first.trace'),
     stateDir,
     async (req) => {
+      firstId = req.meta?.captureId;
       releaseFirst();
       await firstCanFinish;
       return confirmed(req);
@@ -353,7 +531,7 @@ test('a concurrent rejected start does not discard a newly confirmed start', asy
       error: {
         code: 'INVALID_ARGS',
         message: 'capture already active',
-        details: { reason: 'capture-already-active' },
+        details: { reason: 'capture-already-active', clientCaptureId: firstId },
       },
     }),
   );

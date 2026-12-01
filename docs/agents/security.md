@@ -2,13 +2,14 @@
 
 Reject daemon-chosen paths in scripts and remote record stops (#4518).
 Use caller paths for trace/perf. Give unnamed captures unique cwd names.
-Key saved paths by endpoint, tenant, run, lease, session, and kind.
+Key paths by endpoint, tenant, run, lease, session, and kind.
 On start, mark ID pending.
 If start rejects the same ID, keep the saved path.
-If start names a foreign ID, refuse pathless stop before dispatch.
+If settled state names a foreign ID, refuse pathless stop.
 On pathless stop, send the client ID.
 If stop confirms the ID, use the saved path.
 If stop rejects the ID, retire the saved path and retry with a unique cwd name.
+If an explicit stop succeeds, clear unchanged foreign state.
 If the outcome is unclear, use a unique cwd name.
 After close or stop, retire the saved path.
 The daemon admits state; trust neither network nor other local users.

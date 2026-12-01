@@ -500,7 +500,9 @@ export const DURABLE_RESOURCE_REASONS = {
 export const CAPTURE_IDENTITY_REASONS = {
   // A capture already runs for this session; the response names its live capture ID when one was minted.
   alreadyActive: { reason: 'capture-already-active' },
-  // The daemon refuses a stop with the wrong capture ID. The client also refuses a pathless stop after a start reports a foreign live ID.
+  // The daemon refuses a stop with the wrong capture ID.
+  // The client also refuses a pathless stop when a settled record identifies a foreign live capture.
+  // An explicit caller path can still stop it.
   mismatch: { reason: 'capture-identity-mismatch' },
   // The local capture destination record is unreadable or malformed, so no remote capture command is sent.
   recordInvalid: { reason: 'capture-record-invalid' },
