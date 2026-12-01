@@ -11,13 +11,17 @@ import {
   selectMaestroPositionMatches,
   type MaestroPositionRelation,
 } from './runtime-target-position.ts';
-import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
+import {
+  assertLongMaestroSelectorsHaveExactCandidates,
+  matchesMaestroTypedSelector,
+} from './runtime-target-policy.ts';
 
 export type MaestroSelectorResolution = {
   /** Relation-composed matches in snapshot order, before this selector's own index. */
   readonly matches: SnapshotNode[];
   /** Matches after applying this selector's own index or no-index ordering policy. */
   readonly indexed: SnapshotNode[];
+  readonly uncertain?: AppError;
 };
 
 export type MaestroResolutionProbe = {
@@ -31,6 +35,7 @@ export type MaestroResolutionProbe = {
 
 export type MaestroResolutionOptions = {
   orderUnindexed?: (matches: readonly SnapshotNode[]) => SnapshotNode[];
+  confirmedUnindexedExistence?: boolean;
 };
 
 export type MaestroSnapshotResolver = {
@@ -54,6 +59,7 @@ export function createMaestroSnapshotResolver(
   probe.onVisibilityContextCreated?.();
   const selectorCache = new WeakMap<MaestroSelector, MaestroSelectorResolution>();
   const resolving = new WeakSet<MaestroSelector>();
+  let resolutionDepth = 0;
   const ancestorIndexesByNode = new WeakMap<SnapshotNode, ReadonlySet<number>>();
   const positionCaches = new Map<
     MaestroPositionRelation,
@@ -117,23 +123,31 @@ export function createMaestroSnapshotResolver(
       throw new AppError('INVALID_ARGS', 'Maestro selector relations cannot contain cycles.');
     }
     resolving.add(selector);
-    probe.onSelectorComputed?.(selector);
+    const confirmedUnindexedExistence =
+      resolutionDepth === 0 &&
+      options.confirmedUnindexedExistence === true &&
+      selector.index === undefined;
+    resolutionDepth += 1;
     try {
-      const matches = resolveWithoutOwnIndex(
+      probe.onSelectorComputed?.(selector);
+      const { matches, uncertain } = resolveWithoutOwnIndex(
         snapshot,
         selector,
         parentOf,
         ancestorIndexes,
         resolve,
         resolvePositionIndexes,
+        confirmedUnindexedExistence,
       );
       const resolution = {
         matches,
         indexed: selectMaestroIndexedMatches(matches, selector.index, options.orderUnindexed),
+        ...(uncertain ? { uncertain } : {}),
       };
       selectorCache.set(selector, resolution);
       return resolution;
     } finally {
+      resolutionDepth -= 1;
       resolving.delete(selector);
     }
   };
@@ -154,7 +168,8 @@ function resolveWithoutOwnIndex(
   ancestorIndexes: (node: SnapshotNode) => ReadonlySet<number>,
   resolve: ResolveSelector,
   resolvePositionIndexes: ResolvePositionIndexes,
-): SnapshotNode[] {
+  confirmedUnindexedExistence: boolean,
+): { matches: SnapshotNode[]; uncertain?: AppError } {
   const {
     index: _index,
     childOf,
@@ -166,9 +181,27 @@ function resolveWithoutOwnIndex(
     containsDescendants,
     ...leaf
   } = selector;
-  let matches = hasMaestroLeafSelectorFields(leaf)
-    ? snapshot.nodes.filter((node) => matchesMaestroTypedSelector(node, leaf))
-    : [...snapshot.nodes];
+  let uncertain: AppError | undefined;
+  let matches: SnapshotNode[];
+  if (hasMaestroLeafSelectorFields(leaf)) {
+    assertLongMaestroSelectorsHaveExactCandidates(snapshot.nodes, leaf);
+    matches = snapshot.nodes.filter((node) => {
+      try {
+        return matchesMaestroTypedSelector(node, leaf);
+      } catch (error) {
+        if (
+          error instanceof AppError &&
+          error.details?.reason === 'maestro_selector_regex_indeterminate'
+        ) {
+          uncertain ??= error;
+          return false;
+        }
+        throw error;
+      }
+    });
+  } else {
+    matches = [...snapshot.nodes];
+  }
 
   if (childOf) {
     const parentIndexes = new Set(resolve(childOf).indexed.map((node) => node.index));
@@ -195,7 +228,8 @@ function resolveWithoutOwnIndex(
     const relatedIndexes = resolvePositionIndexes(relation, anchor);
     matches = matches.filter((node) => relatedIndexes.has(node.index));
   }
-  return matches;
+  if (uncertain && (!confirmedUnindexedExistence || matches.length === 0)) throw uncertain;
+  return { matches, ...(uncertain ? { uncertain } : {}) };
 }
 
 function collectContainingAncestorIndexes(

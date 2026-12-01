@@ -24,6 +24,8 @@ test('matches Maestro regex as case-insensitive full patterns', () => {
 test.each([
   '(a+)+',
   '(a|aa)+',
+  '(?:(?:a|aa))*',
+  '(?:(?:a|ab)(?:c|bc))*',
   'a*a*',
   'a*b*a*',
   '.*a.*b',
@@ -103,17 +105,26 @@ test('multiline regex matches whole values and individual lines without retrying
   expect(matchesMaestroRegex('start\nmiddle\nend', 'start.*end')).toBe(true);
   expect(matchesMaestroRegex('before\nReady\nafter', 'Ready')).toBe(true);
   expect(matchesMaestroRegex('before\nReady\nafter', '.*Ready.*')).toBe(true);
+  expect(matchesMaestroRegex('prefix\nstart\nmiddle\nend\nsuffix', 'start.*end')).toBe(true);
+  for (const pattern of ['.*Sign in.*', 'Sign.*', 'Item .', String.raw`Hello\s+World`]) {
+    expect(matchesMaestroRegex('Welcome back\nPlease log in', pattern)).toBe(false);
+  }
+  expect(matchesMaestroRegex('x\nx', '[^x]+')).toBe(false);
   expect(matchesMaestroRegex('a\n'.repeat(192_000), 'a+Z')).toBe(false);
   expect(() => matchesMaestroRegex('a\n'.repeat(192_000), '.*Z')).toThrow(
     expect.objectContaining({
       details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
     }),
   );
-  expect(() => matchesMaestroRegex('prefix\nstart\nmiddle\nend\nsuffix', 'start.*end')).toThrow(
-    expect.objectContaining({
-      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
-    }),
-  );
+});
+
+test('invalid regex syntax uses whole-value literal equality', () => {
+  expect(matchesMaestroRegex('[', '[')).toBe(true);
+  expect(matchesMaestroRegex('prefix\n[\nsuffix', '[')).toBe(false);
+});
+
+test('CR and LF each provide a multiline anchor boundary', () => {
+  expect(matchesMaestroRegex('one\r\ntwo', '^$')).toBe(true);
 });
 
 test('escaped brackets and braces match literal node text', () => {

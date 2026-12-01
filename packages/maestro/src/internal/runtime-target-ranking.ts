@@ -1,4 +1,5 @@
 import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { AppError } from '@agent-device/kernel/errors';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import { normalizeType, type SnapshotVisibility } from '@agent-device/contracts/snapshot';
@@ -27,18 +28,23 @@ export type MaestroRankedCandidates = {
   readonly ranked: SnapshotNode[];
   readonly parentMatched: boolean;
   readonly clickability: MaestroClickabilityDecision;
+  readonly uncertain?: AppError;
 };
 
-export type MaestroCandidateMatches = Pick<MaestroRankedCandidates, 'matches' | 'parentMatched'>;
+export type MaestroCandidateMatches = Pick<
+  MaestroRankedCandidates,
+  'matches' | 'parentMatched' | 'uncertain'
+>;
 
 export function rankMaestroCandidates(
   snapshot: SnapshotState,
   selector: MaestroSelector,
   platform: MaestroRuntimePlatform,
   probe: MaestroResolutionProbe = {},
+  confirmedUnindexedExistence = false,
 ): MaestroRankedCandidates {
   const clickability = resolveMaestroClickability(snapshot, platform);
-  const resolver = createMaestroResolver(snapshot, clickability, probe);
+  const resolver = createMaestroResolver(snapshot, clickability, probe, confirmedUnindexedExistence);
   const scoped = matchMaestroCandidatesWithResolver(selector, resolver);
   const visible = filterVisibleMaestroMatches({
     visibility: resolver.visibility,
@@ -63,23 +69,27 @@ export function matchMaestroCandidatesWithResolver(
   selector: MaestroSelector,
   resolver: MaestroSnapshotResolver,
 ): MaestroCandidateMatches {
-  const matches = resolver.resolve(selector).matches;
+  const { matches, uncertain } = resolver.resolve(selector);
   const parentMatched =
     selector.childOf === undefined || resolver.resolve(selector.childOf).indexed.length > 0;
-  return { matches, parentMatched };
+  return { matches, parentMatched, ...(uncertain ? { uncertain } : {}) };
 }
 
 export function createMaestroResolver(
   snapshot: SnapshotState,
   clickability: MaestroClickabilityDecision | undefined,
   probe: MaestroResolutionProbe = {},
+  confirmedUnindexedExistence = false,
 ): MaestroSnapshotResolver {
   return createMaestroSnapshotResolver(
     snapshot,
     probe,
     clickability
-      ? { orderUnindexed: (matches) => orderMaestroClickableFirst(matches, clickability) }
-      : {},
+      ? {
+          orderUnindexed: (matches) => orderMaestroClickableFirst(matches, clickability),
+          confirmedUnindexedExistence,
+        }
+      : { confirmedUnindexedExistence },
   );
 }
 

@@ -55,14 +55,62 @@ test('rejects cyclic selector graphs explicitly', () => {
   expect(() => resolver.resolve(selector)).toThrow(/cannot contain cycles/);
 });
 
-test('refuses uncertain multiline regex candidates before ordered target selection', () => {
+test('matches a complete interior multiline span before ordered target selection', () => {
   const snapshot = makeSnapshot([
     { index: 0, label: 'prefix\nstart\nmiddle\nend\nsuffix' },
     { index: 1, label: 'start\nend' },
   ]);
   const resolver = createMaestroSnapshotResolver(snapshot);
 
-  expect(() => resolver.resolve({ text: 'start.*end', index: 0 })).toThrow(
+  expect(
+    resolver.resolve({ text: 'start.*end', index: 0 }).indexed.map((node) => node.index),
+  ).toEqual([0]);
+});
+
+test('a nonmatching multiline node does not prevent a later confirmed selector match', () => {
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, label: 'Welcome back\nPlease log in' },
+      { index: 1, label: 'Sign in' },
+    ]),
+  );
+  expect(resolver.resolve({ text: '.*Sign in.*' }).matches.map((node) => node.index)).toEqual([1]);
+});
+
+test('an exact long selector checks every candidate before refusing regex execution', () => {
+  const pattern = `Total: 12.5 ${'x'.repeat(300)}`;
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, label: `${pattern} extra` },
+      { index: 1, label: ` ${pattern} ` },
+    ]),
+  );
+  expect(resolver.resolve({ text: pattern }).matches.map((node) => node.index)).toEqual([1]);
+  expect(() => resolver.resolve({ text: `${pattern} missing` })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+    }),
+  );
+});
+
+test('a confirmed unindexed match wins over uncertainty but an index still refuses', () => {
+  const snapshot = makeSnapshot([
+    { index: 0, label: 'Header\n'.repeat(10_000) },
+    { index: 1, label: 'Ready' },
+    { index: 2, label: 'Header\n'.repeat(10_000), identifier: 'Ready' },
+  ]);
+  const resolver = createMaestroSnapshotResolver(
+    snapshot,
+    {},
+    { confirmedUnindexedExistence: true },
+  );
+  expect(resolver.resolve({ text: '.*Ready.*' }).matches.map((node) => node.index)).toEqual([1, 2]);
+  expect(() => resolver.resolve({ text: '.*Ready.*', index: 0 })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+  expect(() => createMaestroSnapshotResolver(snapshot).resolve({ text: '.*Ready.*' })).toThrow(
     expect.objectContaining({
       details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
     }),

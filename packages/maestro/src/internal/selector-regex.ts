@@ -14,25 +14,33 @@ const MAX_PATTERN_LENGTH = 256;
 const MAX_COUNTED_REPETITION = 10_000;
 const MAX_CACHED_PATTERNS = 128;
 const MAX_PATTERN_PATHS = 32;
+const MAX_MULTILINE_VALUE_LENGTH = 16_384;
+const MAX_MULTILINE_WORK = 131_072;
 const parser = new RegExpParser();
 type RegexElement = AST.Alternative['elements'][number];
-type LiteralMatcher = { literal: string; lineRegex?: RegExp };
-type Matcher = LiteralMatcher | { regex: RegExp; canSpanLines: boolean };
+type LiteralMatcher = { literal: string; wholeOnly: boolean; lineRegex?: RegExp };
+type Matcher = LiteralMatcher | { regex: RegExp; multilineRegex: RegExp; canSpanLines: boolean };
 const matcherCache = new Map<string, Matcher>();
 
-export function matchesMaestroRegex(value: string, pattern: string): boolean {
-  if (
-    pattern.length > MAX_PATTERN_LENGTH &&
-    hasRegexSyntax(pattern) &&
-    normalizeText(value) === normalizeText(pattern)
-  ) {
-    return true;
+export function requiresExactMaestroRegexMatch(pattern: string): boolean {
+  return pattern.length > MAX_PATTERN_LENGTH && hasRegexSyntax(pattern);
+}
+
+export function matchesMaestroRegex(
+  value: string,
+  pattern: string,
+  deferLongPatternRefusal = false,
+): boolean {
+  if (requiresExactMaestroRegexMatch(pattern)) {
+    if (normalizeText(value) === normalizeText(pattern)) return true;
+    if (deferLongPatternRefusal) return false;
+    unsafeMaestroRegex();
   }
   const matcher = matcherForPattern(pattern);
   if ('literal' in matcher) return matchesLiteral(value, matcher);
   if (normalizeText(value) === normalizeText(pattern)) return true;
-  if (matcher.regex.test(value)) return true;
-  if (!hasLineTerminator(value)) return false;
+  if (!hasLineTerminator(value)) return matcher.regex.test(value);
+  if (boundedMultilineWork(value)) return matcher.multilineRegex.test(value);
   if (matchesAnyLine(value, matcher.regex)) return true;
   if (matcher.canSpanLines) indeterminateMaestroRegex();
   return false;
@@ -40,6 +48,7 @@ export function matchesMaestroRegex(value: string, pattern: string): boolean {
 
 function matchesLiteral(value: string, matcher: LiteralMatcher): boolean {
   if (normalizeText(value) === normalizeText(matcher.literal)) return true;
+  if (matcher.wholeOnly) return false;
   if (matcher.literal.length > MAX_PATTERN_LENGTH) {
     return matchesLongLiteralLine(value, matcher.literal);
   }
@@ -89,12 +98,21 @@ function hasLineTerminator(value: string): boolean {
   return /[\n\r\u2028\u2029]/.test(value);
 }
 
+function boundedMultilineWork(value: string): boolean {
+  if (value.length > MAX_MULTILINE_VALUE_LENGTH) return false;
+  let boundaries = 1;
+  for (const character of value) {
+    if (isLineTerminator(character)) boundaries += 1;
+    if (boundaries * value.length > MAX_MULTILINE_WORK) return false;
+  }
+  return true;
+}
+
 function matchesAnyLine(value: string, regex: RegExp): boolean {
   let start = 0;
   for (let index = 0; index < value.length; index += 1) {
     if (!isLineTerminator(value[index])) continue;
     if (regex.test(value.slice(start, index))) return true;
-    if (value[index] === '\r' && value[index + 1] === '\n') index += 1;
     start = index + 1;
   }
   return regex.test(value.slice(start));
@@ -106,12 +124,22 @@ function matcherForPattern(pattern: string): Matcher {
   const literal = literalFromMaestroRegex(pattern);
   let matcher: Matcher;
   if (literal !== undefined) {
-    matcher = { literal };
+    let wholeOnly = false;
+    try {
+      new RegExp(pattern);
+    } catch {
+      wholeOnly = true;
+    }
+    matcher = { literal, wholeOnly };
   } else {
     if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
     const canSpanLines = assertBoundedMaestroPattern(pattern);
     try {
-      matcher = { regex: new RegExp(`^(?:${pattern})$`, 'is'), canSpanLines };
+      matcher = {
+        regex: new RegExp(`^(?:${pattern})$`, 'is'),
+        multilineRegex: new RegExp(`^(?:${pattern})$`, 'ims'),
+        canSpanLines,
+      };
     } catch {
       unsafeMaestroRegex();
     }
@@ -152,9 +180,15 @@ function assertBoundedMaestroPattern(pattern: string): boolean {
       ) {
         unsafeMaestroRegex();
       }
-      if (node.element.type !== 'Group' && node.element.type !== 'CapturingGroup') return;
-      if (node.element.alternatives.length > 1) unsafeMaestroRegex();
-      visitRegExpAST(node.element, { onQuantifierEnter: unsafeMaestroRegex });
+      visitRegExpAST(node.element, {
+        onGroupEnter(group) {
+          if (group.alternatives.length > 1) unsafeMaestroRegex();
+        },
+        onCapturingGroupEnter(group) {
+          if (group.alternatives.length > 1) unsafeMaestroRegex();
+        },
+        onQuantifierEnter: unsafeMaestroRegex,
+      });
     },
   });
   for (const alternative of parsed.alternatives) {

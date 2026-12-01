@@ -66,6 +66,7 @@ export function resolveMaestroTargetFromSnapshot(
   options: {
     interactiveBounds?: boolean;
     presentation?: MaestroInteractivePresentation;
+    confirmedUnindexedExistence?: boolean;
   } = {},
 ): MaestroTargetResolution {
   const presentedNodes =
@@ -73,8 +74,19 @@ export function resolveMaestroTargetFromSnapshot(
       ? createPresentedNodeLookup(options.presentation)
       : undefined;
   const candidates = presentedNodes
-    ? rankPresentedMaestroCandidates(snapshot, query, presentedNodes)
-    : rankMaestroCandidates(snapshot, query.selector, platform);
+    ? rankPresentedMaestroCandidates(
+        snapshot,
+        query,
+        presentedNodes,
+        options.confirmedUnindexedExistence,
+      )
+    : rankMaestroCandidates(
+        snapshot,
+        query.selector,
+        platform,
+        {},
+        options.confirmedUnindexedExistence,
+      );
   if (!candidates.parentMatched) {
     return {
       ok: false,
@@ -89,6 +101,7 @@ export function resolveMaestroTargetFromSnapshot(
     : selectMaestroSnapshotMatch(rankedMatches, query.selector.index)?.node;
   const evidence = buildMaestroTargetEvidence(query, matches, rankedMatches, target);
   if (!target) {
+    if (candidates.uncertain) throw candidates.uncertain;
     return failedTargetResolution(query, matches, rankedMatches, evidence);
   }
   const presentedTarget = presentedNodes
@@ -99,6 +112,7 @@ export function resolveMaestroTargetFromSnapshot(
     ? (presentedTarget?.rect ?? semanticRect)
     : (semanticRect ?? presentedTarget?.rect);
   if (!rect) {
+    if (candidates.uncertain) throw candidates.uncertain;
     return {
       ok: false,
       message: 'Maestro target did not provide usable geometry.',
@@ -156,12 +170,16 @@ function rankPresentedMaestroCandidates(
   snapshot: SnapshotState,
   query: MaestroSnapshotTargetQuery,
   presentedNodes: ReturnType<typeof createPresentedNodeLookup>,
+  confirmedUnindexedExistence = false,
 ): MaestroRankedCandidates {
   const clickability = resolveMaestroClickability(snapshot, 'ios');
   const resolver = createMaestroSnapshotResolver(
     snapshot,
     {},
-    { orderUnindexed: (matches) => orderMaestroClickableFirst(matches, clickability) },
+    {
+      orderUnindexed: (matches) => orderMaestroClickableFirst(matches, clickability),
+      confirmedUnindexedExistence,
+    },
   );
   const scoped = matchMaestroCandidatesWithResolver(query.selector, resolver);
   const visible = scoped.matches.filter(presentedNodes.isVisible);
