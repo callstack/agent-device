@@ -24,11 +24,9 @@ import { isRefusedInstrumentationStart } from '../instrumentation-helper.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import {
-  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-  trustedInstalledSnapshotHelperResult,
-} from './test-utils/android-snapshot-helper.ts';
-import {
+  ANDROID_HELPER_INSTALLED_VERSION_PROBE,
   createSessionProvider,
   androidHelperInstrumentationOutput,
   androidHelperRuntimeProbeResult,
@@ -108,8 +106,7 @@ function freshlyBootedHelper(
     provider: {
       exec: async (args) => {
         calls.push(args);
-        const installed = trustedInstalledSnapshotHelperResult(args);
-        if (installed) return installed;
+        if (args.includes('--show-versioncode')) return ANDROID_HELPER_INSTALLED_VERSION_PROBE;
         if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult();
         if (!isOneShotRun(args)) return { exitCode: 0, stdout: '', stderr: '' };
         const run = runs.shift() ?? CAPTURED_RUN;

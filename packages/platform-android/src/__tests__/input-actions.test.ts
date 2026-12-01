@@ -19,10 +19,7 @@ import { withFakeAdb } from './test-utils/fake-adb.ts';
 import { withAndroidAdbProvider } from '../adb-executor.ts';
 import type { AndroidTouchInjector } from '../adb-executor.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
-import {
-  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-  trustedInstalledSnapshotHelperResult,
-} from './test-utils/android-snapshot-helper.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_TOUCH_HELPER_MANIFEST as HELPER_MANIFEST,
   androidTouchHelperResultRecord as helperRecord,
@@ -69,11 +66,12 @@ function helperRouteAdb(window: {
   keyboard?: { x: number; y: number; width: number; height: number };
 }) {
   return (args: string[]) => {
-    const installedHelper = trustedInstalledSnapshotHelperResult(args, {
-      apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
-      manifest: HELPER_MANIFEST,
-    });
-    if (installedHelper) return installedHelper;
+    if (args.includes('--show-versioncode')) {
+      return {
+        stdout: `package:${HELPER_MANIFEST.packageName} versionCode:999999`,
+        stderr: '',
+      };
+    }
     if (args.includes('viewport')) {
       const { keyboard, ...app } = window;
       return {

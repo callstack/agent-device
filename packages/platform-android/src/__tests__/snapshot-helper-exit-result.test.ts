@@ -30,10 +30,7 @@ import {
   isAndroidHelperRuntimeProbe,
 } from './snapshot-helper-session.fixtures.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
-import {
-  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-  trustedInstalledSnapshotHelperResult,
-} from './test-utils/android-snapshot-helper.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 
 beforeEach(async () => {
   resetAndroidSnapshotHelperRetirements();
@@ -106,8 +103,13 @@ function encodedPayload(xml: string): string {
 
 function helperFailingWith(run: FailedRun): AndroidAdbExecutor {
   return async (args) => {
-    const installedHelper = trustedInstalledSnapshotHelperResult(args);
-    if (installedHelper) return installedHelper;
+    if (args.includes('--show-versioncode')) {
+      return {
+        exitCode: 0,
+        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stderr: '',
+      };
+    }
     if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult();
     if (isAndroidHelperRuntimeForceStop(args)) return { exitCode: 0, stdout: '', stderr: '' };
     return { stderr: '', ...run };

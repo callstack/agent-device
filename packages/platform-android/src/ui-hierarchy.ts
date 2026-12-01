@@ -356,6 +356,7 @@ function normalizeAndroidUiHierarchyNode(
       passiveFacts: {
         contentDescription: attrs.desc && attrs.desc !== label ? attrs.desc : undefined,
         text: label && !attrs.text ? '' : undefined,
+        textClipped: attrs.textClipped,
         enabled: attrs.enabled,
         selected: attrs.selected,
         heading: attrs.heading,

@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
-import {
-  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-  trustedInstalledSnapshotHelperResult,
-} from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { WAIT_REASONS } from '@agent-device/contracts/wait';
 import { FIND_NO_MATCH_HINT } from '@agent-device/selectors';
@@ -30,8 +27,6 @@ test('Provider-backed integration Android find flow covers refs, wait, ambiguity
     imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
     exec: async (args) => {
       adbCalls.push([...args]);
-      const trustedSnapshotHelper = trustedInstalledSnapshotHelperResult(args);
-      if (trustedSnapshotHelper) return trustedSnapshotHelper;
       updateAndroidProviderImeShellState([...args], ime);
       if (args[0] === 'shell' && args[1] === 'input' && args[2] === 'text') {
         ime.searchText = String(args[3] ?? '').replaceAll('%s', ' ');
@@ -138,14 +133,7 @@ test('Provider-backed integration Android find flow covers refs, wait, ambiguity
     // The field's label repeats its typed value (no editable fact: the EditText class decides),
     // so only its identifier satisfies `wait text`.
     const typedWait = await daemon.callCommand('wait', ['text', 'Network', '100'], selection);
-    const typedWaitFailure = typedWait.json?.error?.data;
-    assert.equal(typedWaitFailure?.code, 'COMMAND_FAILED');
-    const waitReason = typedWaitFailure?.details?.reason;
-    assert.ok(
-      waitReason === WAIT_REASONS.targetAbsent.reason ||
-        waitReason === WAIT_REASONS.deadlineExceeded.reason,
-      `unexpected wait reason: ${String(waitReason)}`,
-    );
+    assert.equal(typedWait.json?.error?.data?.details?.reason, WAIT_REASONS.targetAbsent.reason);
     assert.equal(
       assertRpcOk(await daemon.callCommand('wait', ['text', 'id/search', '100'], selection)).text,
       'id/search',

@@ -206,9 +206,9 @@ agent-device snapshot -s @e12
 `truncated: true` means the Android snapshot helper hit its 5000-node or total XML character
 budget, the iOS Simulator accessibility bridge hit its 5000-node limit, or the web provider hit
 its own bound. On Android the node limit applies before any `-s` scope. An Android node with a
-value clipped at the 384 KiB escaped-text limit (64 KiB for other attributes) has a matching attribute such as
-`text-clipped="true"` in raw XML;
-that alone does not mean nodes are missing. The Apple runner does not return a partial tree: above its limit (50,000 nodes, or 5,000 with
+value clipped at the 384 KiB escaped-text limit (64 KiB for other attributes) has
+`textClipped: true` on the snapshot node. The tree remains complete, but `get text` rejects that
+partial value. The Apple runner does not return a partial tree: above its limit (50,000 nodes, or 5,000 with
 `--raw`) the snapshot fails with a hint to scope it or take a screenshot instead.
 
 Every backend walks the tree in document order, so what gets cut is what comes last: footers, tab

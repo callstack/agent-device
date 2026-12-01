@@ -10,13 +10,11 @@ import { resetAndroidSnapshotHelperInstallCache } from '../../snapshot-helper-in
 import { resetAndroidSnapshotHelperSessions } from '../../snapshot-helper-session-lifecycle.ts';
 import type { AndroidAdbExecutor } from '../../snapshot-helper.ts';
 import { mkdtempForTest } from './android-host-test-setup.ts';
-import {
-  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-  trustedInstalledSnapshotHelperResult,
-} from './android-snapshot-helper.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './android-snapshot-helper.ts';
 import {
   androidHelperInstrumentationOutput as helperOutput,
   isAndroidHelperRuntimeForceStop as isHelperRuntimeReset,
+  ANDROID_HELPER_INSTALLED_VERSION_PROBE as installedHelperProbe,
 } from '../snapshot-helper-session.fixtures.ts';
 
 export const VALID_PNG = Buffer.from(
@@ -56,8 +54,7 @@ export function createHelperAdb(
   handlers: Partial<Record<'instrument' | 'activity', AndroidAdbExecutor>>,
 ): AndroidAdbExecutor {
   return async (args, options) => {
-    const installedHelper = trustedInstalledSnapshotHelperResult(args);
-    if (installedHelper) return installedHelper;
+    if (isHelperVersionProbe(args)) return installedHelperProbe;
     if (isHelperRuntimeReset(args)) {
       return { exitCode: 0, stdout: '', stderr: '' };
     }
@@ -66,6 +63,10 @@ export function createHelperAdb(
     if (handler) return await handler(args, options);
     throw new Error(`unexpected helper adb args: ${args.join(' ')}`);
   };
+}
+
+function isHelperVersionProbe(args: readonly string[]): boolean {
+  return args.includes('--show-versioncode');
 }
 
 function helperAdbOperation(args: readonly string[]): 'instrument' | 'activity' | undefined {

@@ -486,12 +486,6 @@ These reasons can come from more than one command.
 | --- | --- |
 | `managed-device-transport-mismatch` | The call aimed a managed adb transport at another device, target, or server. |
 
-### Android helper
-
-| Reason | Meaning |
-| --- | --- |
-| `android_helper_newer_untrusted` | The installed helper has a higher version than the bundled artifact and cannot be trusted. |
-
 ### Android helper install
 
 | Reason | Meaning |
@@ -524,6 +518,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `android_text_clipped` | The snapshot helper returned only a prefix of the field text, and a live read could not provide the full value. |
 | `android_shell_text_unsupported` | The adb-shell fallback carries ASCII text only; a helper or provider channel is needed. |
 | `android_ime_helper_no_ack` | The test IME helper gave no evidence it attempted the dispatch, so nothing is proven typed. |
 | `android_ime_helper_dispatch_rejected` | The test IME helper answered that it rejected the dispatch, so nothing was typed. |

@@ -25,7 +25,12 @@ import {
 } from '../snapshot-helper-types.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper-types.ts';
 import { bindAndroidAdbTestHost } from './test-utils/android-host-test-setup.ts';
-import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snapshot-helper.ts';
+
+export const ANDROID_HELPER_INSTALLED_VERSION_PROBE = {
+  exitCode: 0,
+  stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+  stderr: '',
+};
 
 export class FakeAndroidProcess extends EventEmitter implements AndroidAdbProcess {
   stdin = new PassThrough();
@@ -497,8 +502,9 @@ function persistentSnapshotExecResult(
   options: PersistentSnapshotHelperProviderOptions,
   args: readonly string[],
 ): ReturnType<AndroidAdbExecutor> {
-  const installedHelper = trustedInstalledSnapshotHelperResult(args);
-  if (installedHelper) return Promise.resolve(installedHelper);
+  if (args.includes('--show-versioncode')) {
+    return Promise.resolve(ANDROID_HELPER_INSTALLED_VERSION_PROBE);
+  }
   // A current adb: it negotiated shell protocol v2, so a host exit status is the device's.
   if (args[0] === 'features') {
     return Promise.resolve({ exitCode: 0, stdout: 'cmd\nstat_v2\nshell_v2\n', stderr: '' });

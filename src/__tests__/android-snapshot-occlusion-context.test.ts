@@ -14,7 +14,6 @@ import { coveredAndroidReplacementNodeIndexes } from '@agent-device/capture-kit/
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
   androidSnapshotHelperOutput,
-  trustedInstalledSnapshotHelperResult,
 } from './test-utils/android-snapshot-helper.ts';
 import '../platform-runtime-android-adb-host.ts';
 
@@ -69,8 +68,13 @@ test('scoped Android captures retain broad off-wire context for daemon occlusion
 
 function oneShotHelper(xml: string): AndroidAdbExecutor {
   return async (args) => {
-    const installedHelper = trustedInstalledSnapshotHelperResult(args);
-    if (installedHelper) return installedHelper;
+    if (args.includes('--show-versioncode')) {
+      return {
+        exitCode: 0,
+        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:999999',
+        stderr: '',
+      };
+    }
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
       return { exitCode: 0, stdout: '', stderr: '' };
     }

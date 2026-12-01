@@ -4,6 +4,7 @@ import type {
   ElementTextUnreadableReason,
 } from '@agent-device/contracts/element-text-runtime';
 import { isIosFamily } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
 import { runtimeExecutionFromContext } from '../core/snapshot-runtime-capture-input.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
@@ -31,10 +32,10 @@ export async function readTextForNode(params: {
   const { device, node, flags, appBundleId, traceOutPath, surface, contextFromFlags } = params;
   const fallbackText = extractReadableText(node);
   const readTextAtPoint = params.readTextAtPoint;
-  if (!readTextAtPoint) return fallbackText;
+  if (!readTextAtPoint) return safeFallbackText(device, node, fallbackText);
   const center = resolveRectCenter(node.rect);
   if (!center) {
-    return fallbackText;
+    return safeFallbackText(device, node, fallbackText);
   }
 
   if (isIosFamily(device) && fallbackText && !prefersValueForReadableText(node.type ?? '')) {
@@ -66,7 +67,16 @@ export async function readTextForNode(params: {
       platform: device.platform,
     },
   });
-  return fallbackText;
+  return safeFallbackText(device, node, fallbackText);
+}
+
+function safeFallbackText(device: DeviceInfo, node: SnapshotNode, text: string): string {
+  if (device.platform === 'android' && node.textClipped) {
+    throw new AppError('COMMAND_FAILED', 'Android text value was clipped by the snapshot helper', {
+      reason: 'android_text_clipped',
+    });
+  }
+  return text;
 }
 
 function classifiedFallbackReason(reason: ElementTextUnreadableReason): string {

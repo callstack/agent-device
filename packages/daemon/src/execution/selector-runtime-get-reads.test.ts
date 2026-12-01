@@ -17,6 +17,7 @@ import { runInteraction } from '../__tests__/support/touch-interaction-runner.ts
 import { handleInteractionCommands } from './interaction/index.ts';
 import {
   contextFromFlags,
+  makeAndroidSession,
   makeSession,
   makeStaleRefSession,
 } from './interaction/internal/__tests__/interaction-touch-fixtures.ts';
@@ -199,6 +200,52 @@ test('get text answers from the captured tree when the bound owner advertises no
   if (response?.ok) {
     expect(response.data?.text).toBe('preview only');
   }
+});
+
+test('get text refuses a clipped Android field instead of returning its cached prefix', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'get-text-clipped-android';
+  const session = makeAndroidSession(sessionName);
+  session.snapshot = {
+    nodes: attachRefs([
+      {
+        index: 0,
+        depth: 0,
+        type: 'android.widget.EditText',
+        identifier: 'com.android.settings:id/name',
+        bundleId: 'com.android.settings',
+        label: 'partial value',
+        value: 'partial value',
+        textClipped: true,
+        rect: { x: 20, y: 40, width: 120, height: 80 },
+      },
+    ]),
+    createdAt: Date.now(),
+    backend: 'android-helper',
+    producer: 'android-helper',
+  };
+  sessionStore.publish(sessionName, session);
+
+  const response = await handleInteractionCommands({
+    createCommandSurface: touchCreateCommandSurface,
+    req: {
+      token: 't',
+      session: sessionName,
+      command: 'get',
+      positionals: ['text', '@e1'],
+      flags: {},
+    },
+    sessionName,
+    sessionStore,
+    contextFromFlags,
+    ...getRuntimeBindings(),
+  });
+
+  expect(response?.ok).toBe(false);
+  if (response && !response.ok) {
+    expect(response.error.details).toMatchObject({ reason: 'android_text_clipped' });
+  }
+  expect(mockReadTextAtPoint).toHaveBeenCalledOnce();
 });
 
 // ADR 0019 regression: `get` declares `device-runtime`, so an ELIGIBLE direct-iOS selector —

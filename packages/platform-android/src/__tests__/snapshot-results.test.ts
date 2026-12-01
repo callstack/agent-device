@@ -22,8 +22,10 @@ import { AppError } from '@agent-device/kernel/errors';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { type AndroidAdbExecutor } from '../snapshot-helper.ts';
 
-import { androidHelperInstrumentationOutput as helperOutput } from './snapshot-helper-session.fixtures.ts';
-import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snapshot-helper.ts';
+import {
+  androidHelperInstrumentationOutput as helperOutput,
+  ANDROID_HELPER_INSTALLED_VERSION_PROBE as installedHelperProbe,
+} from './snapshot-helper-session.fixtures.ts';
 
 import {
   mockSleep,
@@ -43,8 +45,13 @@ afterEach(async () => {
 
 test('snapshotAndroid emits helper failure diagnostics', async () => {
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    const installedHelper = trustedInstalledSnapshotHelperResult(args);
-    if (installedHelper) return installedHelper;
+    if (args.includes('--show-versioncode')) {
+      return {
+        exitCode: 0,
+        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stderr: '',
+      };
+    }
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop')
       return { exitCode: 0, stdout: '', stderr: '' };
     return { exitCode: 1, stdout: '', stderr: 'helper unavailable' };
@@ -189,8 +196,7 @@ test('snapshotAndroid fails closed after unparseable helper output', async () =>
   const calls: (readonly string[])[] = [];
   const helperAdb: AndroidAdbExecutor = async (args) => {
     calls.push(args);
-    const installedHelper = trustedInstalledSnapshotHelperResult(args);
-    if (installedHelper) return installedHelper;
+    if (args.includes('--show-versioncode')) return installedHelperProbe;
     if (args.includes('instrument')) return { exitCode: 0, stdout: '', stderr: '' };
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
       return { exitCode: 0, stdout: '', stderr: '' };
@@ -244,9 +250,14 @@ test('snapshotAndroid re-probes helper install after helper capture failure', as
   let versionProbeCount = 0;
   let instrumentAttempts = 0;
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) versionProbeCount += 1;
-    const installedHelper = trustedInstalledSnapshotHelperResult(args);
-    if (installedHelper) return installedHelper;
+    if (args.includes('--show-versioncode')) {
+      versionProbeCount += 1;
+      return {
+        exitCode: 0,
+        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stderr: '',
+      };
+    }
     if (args.includes('instrument')) {
       instrumentAttempts += 1;
       if (instrumentAttempts === 1) {

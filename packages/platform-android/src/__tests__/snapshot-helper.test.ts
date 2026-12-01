@@ -9,6 +9,7 @@ import {
 } from '../snapshot-helper-capture.ts';
 import {
   ensureAndroidSnapshotHelper,
+  forgetAndroidSnapshotHelperInstall,
   resetAndroidSnapshotHelperInstallCache,
 } from '../snapshot-helper-install.ts';
 import { AppError } from '@agent-device/kernel/errors';
@@ -172,7 +173,7 @@ test('parseAndroidSnapshotHelperOutput falls back to error type for null helper 
   });
 });
 
-test('ensureAndroidSnapshotHelper installs when missing and refuses an untrusted newer version', async () => {
+test('ensureAndroidSnapshotHelper installs when missing and skips a newer version', async () => {
   const tmpDir = await mkdtempForTest('snapshot-helper-install-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
@@ -198,18 +199,17 @@ test('ensureAndroidSnapshotHelper installs when missing and refuses an untrusted
   assert.equal(installed.reason, 'missing');
   assert.deepEqual(calls[1], ['install', '-r', apkPath]);
 
-  await assert.rejects(
-    ensureAndroidSnapshotHelper({
-      adb: async () => ({
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      }),
-      artifact: { apkPath, manifest: localManifest },
+  const skipped = await ensureAndroidSnapshotHelper({
+    adb: async () => ({
+      exitCode: 0,
+      stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+      stderr: '',
     }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'android_helper_newer_untrusted',
-  );
+    artifact: { apkPath, manifest: localManifest },
+  });
+
+  assert.equal(skipped.installed, false);
+  assert.equal(skipped.reason, 'current');
 });
 
 test('ensureAndroidSnapshotHelper tags a device-side install rejection distinctly from artifact resolution', async () => {
@@ -399,7 +399,7 @@ test('installing a same-version different-sha helper evicts the stale install me
   assert.deepEqual(installs, [apkPathB, apkPathA]);
 });
 
-test('ensureAndroidSnapshotHelper revalidates a cached installed digest', async () => {
+test('ensureAndroidSnapshotHelper caches successful install checks per device and helper version', async () => {
   const tmpDir = await mkdtempForTest('snapshot-helper-install-cache-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
@@ -408,29 +408,10 @@ test('ensureAndroidSnapshotHelper revalidates a cached installed digest', async 
     sha256: sha256Text('helper-apk'),
   };
   const calls: (readonly string[])[] = [];
-  let installedVersionCode: number | undefined;
-  let installedBytes = '';
   const adb: AndroidAdbExecutor = async (args) => {
     calls.push(args);
     if (args.includes('--show-versioncode')) {
-      return installedVersionCode === undefined
-        ? { exitCode: 1, stdout: '', stderr: 'not found' }
-        : {
-            exitCode: 0,
-            stdout: `package:${localManifest.packageName} versionCode:${installedVersionCode}`,
-            stderr: '',
-          };
-    }
-    if (args.join(' ') === `shell pm path ${localManifest.packageName}`) {
-      return { exitCode: 0, stdout: 'package:/data/app/helper/base.apk\n', stderr: '' };
-    }
-    if (args[0] === 'pull' && args[2]) {
-      await fs.writeFile(args[2], installedBytes);
-      return { exitCode: 0, stdout: '1 file pulled\n', stderr: '' };
-    }
-    if (args[0] === 'install') {
-      installedVersionCode = localManifest.versionCode;
-      installedBytes = 'helper-apk';
+      return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     return { exitCode: 0, stdout: '', stderr: '' };
   };
@@ -441,7 +422,7 @@ test('ensureAndroidSnapshotHelper revalidates a cached installed digest', async 
     artifact,
     deviceKey: 'android:emulator-5554',
   });
-  const callsBeforeMemoHit = calls.length;
+  await fs.rm(apkPath);
   const cached = await ensureAndroidSnapshotHelper({
     adb,
     artifact,
@@ -452,18 +433,38 @@ test('ensureAndroidSnapshotHelper revalidates a cached installed digest', async 
   assert.equal(cached.reason, 'current');
   assert.equal(cached.installed, false);
   assert.equal(cached.installedVersionCode, localManifest.versionCode);
-  assert.ok(calls.length > callsBeforeMemoHit);
-  assert.equal(calls.filter((args) => args[0] === 'install').length, 1);
+  assert.deepEqual(calls, [
+    [
+      'shell',
+      'cmd',
+      'package',
+      'list',
+      'packages',
+      '--show-versioncode',
+      localManifest.packageName,
+    ],
+    ['install', '-r', apkPath],
+  ]);
 
-  installedBytes = 'same-version-replacement';
-  const replaced = await ensureAndroidSnapshotHelper({
+  await fs.writeFile(apkPath, 'helper-apk');
+  await ensureAndroidSnapshotHelper({
+    adb,
+    artifact,
+    deviceKey: 'android:device-2',
+  });
+  assert.equal(calls.length, 4);
+
+  forgetAndroidSnapshotHelperInstall({
+    deviceKey: 'android:emulator-5554',
+    packageName: localManifest.packageName,
+    versionCode: localManifest.versionCode,
+  });
+  await ensureAndroidSnapshotHelper({
     adb,
     artifact,
     deviceKey: 'android:emulator-5554',
   });
-  assert.equal(replaced.reason, 'mismatched');
-  assert.equal(replaced.installed, true);
-  assert.equal(calls.filter((args) => args[0] === 'install').length, 2);
+  assert.equal(calls.length, 6);
 });
 
 test('ensureAndroidSnapshotHelper always policy bypasses cached install result', async () => {
@@ -488,15 +489,11 @@ test('ensureAndroidSnapshotHelper always policy bypasses cached install result',
   };
   const artifact = { apkPath, manifest: localManifest };
 
-  await assert.rejects(
-    ensureAndroidSnapshotHelper({
-      adb,
-      artifact,
-      deviceKey: 'android:emulator-5554',
-    }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'android_helper_newer_untrusted',
-  );
+  const cached = await ensureAndroidSnapshotHelper({
+    adb,
+    artifact,
+    deviceKey: 'android:emulator-5554',
+  });
   const forced = await ensureAndroidSnapshotHelper({
     adb,
     artifact,
@@ -504,12 +501,30 @@ test('ensureAndroidSnapshotHelper always policy bypasses cached install result',
     installPolicy: 'always',
   });
 
+  assert.equal(cached.reason, 'current');
   assert.equal(forced.reason, 'forced');
   assert.equal(forced.installed, true);
-  assert.deepEqual(
-    calls.filter((args) => args[0] === 'install'),
-    [['install', '-r', apkPath]],
-  );
+  assert.deepEqual(calls, [
+    [
+      'shell',
+      'cmd',
+      'package',
+      'list',
+      'packages',
+      '--show-versioncode',
+      localManifest.packageName,
+    ],
+    [
+      'shell',
+      'cmd',
+      'package',
+      'list',
+      'packages',
+      '--show-versioncode',
+      localManifest.packageName,
+    ],
+    ['install', '-r', apkPath],
+  ]);
 });
 
 test('shared Android helper verifier rejects snapshot helper checksum mismatch', async () => {

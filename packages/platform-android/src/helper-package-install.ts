@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
 import {
   androidAdbResultError,
@@ -24,27 +24,6 @@ import {
 export type { AndroidHelperInstallDecision, InstalledAndroidHelperState };
 
 const ANDROID_HELPER_IDENTITY_TIMEOUT_MS = 10_000;
-const ANDROID_HELPER_ADMISSION_REASONS = {
-  // The installed helper has a higher version than the bundled artifact and cannot be trusted.
-  newerUntrusted: { reason: 'android_helper_newer_untrusted' },
-} as const satisfies ReasonTable<'android helper'>;
-
-export function newerUntrustedAndroidHelperError(
-  packageName: string,
-  installedVersionCode: number,
-  versionCode: number,
-): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    'Installed Android helper is newer than the trusted artifact.',
-    {
-      reason: ANDROID_HELPER_ADMISSION_REASONS.newerUntrusted.reason,
-      packageName,
-      installedVersionCode,
-      versionCode,
-    },
-  );
-}
 
 /**
  * The one install seam every Android helper APK crosses, so an install timeout carries the
@@ -87,28 +66,28 @@ async function ensureAndroidHelperPackageInstalled(options: {
     helperLabel,
   } = options;
   const cacheKey = `${deviceKey}\0${packageName}\0${versionCode}\0${sha256}`;
-  const cachedState = cache.has(cacheKey)
-    ? await inspectInstalledAndroidHelper({ adb, adbProvider, packageName, versionCode, sha256 })
-    : undefined;
-  if (cachedState?.reason === 'current') {
-    return {
-      packageName,
-      versionCode,
-      ...cachedState,
-      installed: false,
-      reason: 'current',
-    };
+  if (cache.has(cacheKey)) {
+    // The cache skips the checksums, never the presence check: an emulator that is wiped or
+    // restored from a snapshot keeps its serial but may no longer have the helper.
+    const installedVersionCode = await readInstalledAndroidPackageVersionCode(adb, packageName);
+    if (installedVersionCode !== undefined && installedVersionCode >= versionCode) {
+      return {
+        packageName,
+        versionCode,
+        installedSha256: sha256,
+        installed: false,
+        reason: 'current',
+      };
+    }
   }
   await verifyAndroidHelperApkChecksum(apkPath, sha256, helperLabel);
-  const state =
-    cachedState ??
-    (await inspectInstalledAndroidHelper({
-      adb,
-      adbProvider,
-      packageName,
-      versionCode,
-      sha256,
-    }));
+  const state = await inspectInstalledAndroidHelper({
+    adb,
+    adbProvider,
+    packageName,
+    versionCode,
+    sha256,
+  });
 
   if (state.reason === 'current') {
     cache.add(cacheKey);
@@ -118,10 +97,6 @@ async function ensureAndroidHelperPackageInstalled(options: {
       ...state,
       installed: false,
     };
-  }
-
-  if (state.installedVersionCode !== undefined && state.installedVersionCode > versionCode) {
-    throw newerUntrustedAndroidHelperError(packageName, state.installedVersionCode, versionCode);
   }
 
   const result = await installAndroidHelperPackage(apkPath, {
@@ -167,6 +142,7 @@ export async function inspectInstalledAndroidHelper(options: {
       installedVersionCode,
       reason: ANDROID_HELPER_INSTALL_STATE_REASONS.outdated.reason,
     };
+  if (installedVersionCode > versionCode) return { installedVersionCode, reason: 'current' };
 
   try {
     const installedSha256 = await readInstalledAndroidPackageSha256(

@@ -119,7 +119,7 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
   assert.deepEqual(installCalls, [{ apkPath, replace: true }]);
 });
 
-test('ensureAndroidImeHelper refuses a newer helper whose digest is not trusted', async () => {
+test('ensureAndroidImeHelper skips install when a newer version is already present', async () => {
   const tmpDir = await mkdtempForTest('ime-helper-current-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
@@ -140,16 +140,15 @@ test('ensureAndroidImeHelper refuses a newer helper whose digest is not trusted'
     },
   };
 
-  await assert.rejects(
-    ensureAndroidImeHelper({
-      adb,
-      adbProvider,
-      artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
-      deviceKey: 'android:emulator-5554',
-    }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'android_helper_newer_untrusted',
-  );
+  const result = await ensureAndroidImeHelper({
+    adb,
+    adbProvider,
+    artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
+    deviceKey: 'android:emulator-5554',
+  });
+
+  assert.equal(result.installed, false);
+  assert.equal(result.reason, 'current');
 });
 
 test('ensureAndroidImeHelper returns from an install once the IME is registered', async () => {
@@ -232,13 +231,6 @@ test('ensureAndroidImeHelper reinstalls a remembered helper the device no longer
           }
         : { exitCode: 0, stdout: '', stderr: '' };
     }
-    if (args.join(' ') === `shell pm path ${manifest.packageName}`) {
-      return { exitCode: 0, stdout: 'package:/data/app/helper/base.apk\n', stderr: '' };
-    }
-    if (args[0] === 'pull' && args[2]) {
-      await fs.writeFile(args[2], 'helper-apk');
-      return { exitCode: 0, stdout: '', stderr: '' };
-    }
     if (isImeListCall(args)) {
       return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
     }
@@ -268,59 +260,6 @@ test('ensureAndroidImeHelper reinstalls a remembered helper the device no longer
 
   assert.equal(result.installed, true);
   assert.equal(result.reason, 'missing');
-  assert.equal(installs, 2);
-});
-
-test('ensureAndroidImeHelper reinstalls a cached same-version replacement', async () => {
-  const tmpDir = await mkdtempForTest('ime-helper-replaced-');
-  const apkPath = path.join(tmpDir, 'helper.apk');
-  await fs.writeFile(apkPath, 'helper-apk');
-  let installedBytes = '';
-  let installs = 0;
-  const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
-      return installedBytes
-        ? {
-            exitCode: 0,
-            stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode}`,
-            stderr: '',
-          }
-        : { exitCode: 0, stdout: '', stderr: '' };
-    }
-    if (args.join(' ') === `shell pm path ${manifest.packageName}`) {
-      return { exitCode: 0, stdout: 'package:/data/app/helper/base.apk\n', stderr: '' };
-    }
-    if (args[0] === 'pull' && args[2]) {
-      await fs.writeFile(args[2], installedBytes);
-      return { exitCode: 0, stdout: '', stderr: '' };
-    }
-    if (isImeListCall(args)) {
-      return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
-    }
-    throw new Error(`unexpected adb call: ${args.join(' ')}`);
-  };
-  const adbProvider: AndroidAdbProvider = {
-    exec: adb,
-    install: async () => {
-      installs += 1;
-      installedBytes = 'helper-apk';
-      return { exitCode: 0, stdout: '', stderr: '' };
-    },
-  };
-  const ensure = () =>
-    ensureAndroidImeHelper({
-      adb,
-      adbProvider,
-      artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
-      deviceKey: 'android:emulator-5554',
-    });
-
-  assert.equal((await ensure()).installed, true);
-  assert.equal((await ensure()).installed, false);
-  installedBytes = 'same-version-replacement';
-  const repaired = await ensure();
-  assert.equal(repaired.reason, 'mismatched');
-  assert.equal(repaired.installed, true);
   assert.equal(installs, 2);
 });
 

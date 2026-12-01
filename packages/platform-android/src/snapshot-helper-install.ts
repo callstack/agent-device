@@ -2,7 +2,6 @@ import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/err
 import {
   inspectInstalledAndroidHelper,
   installAndroidHelperPackage,
-  newerUntrustedAndroidHelperError,
   verifyAndroidHelperApkChecksum,
 } from './helper-package-install.ts';
 import {
@@ -79,36 +78,6 @@ function forgetInstalledSnapshotHelper(cacheKey: string | undefined): void {
   }
 }
 
-async function inspectCachedSnapshotHelper(options: {
-  installCacheKey: string | undefined;
-  cachedVersionCode: number | undefined;
-  installPolicy: AndroidSnapshotHelperInstallPolicy;
-  inspectInstalled: boolean | undefined;
-  adb: AndroidAdbExecutor;
-  adbProvider: AndroidAdbProvider | AndroidAdbExecutor | undefined;
-  packageName: string;
-  versionCode: number;
-  sha256: string;
-  signal: AbortSignal | undefined;
-}): Promise<Awaited<ReturnType<typeof inspectInstalledAndroidHelper>> | undefined> {
-  if (
-    !options.installCacheKey ||
-    options.installPolicy === 'always' ||
-    options.inspectInstalled ||
-    options.cachedVersionCode === undefined
-  ) {
-    return undefined;
-  }
-  return await inspectInstalledAndroidHelper({
-    adb: options.adb,
-    adbProvider: normalizeAdbProvider(options.adbProvider, options.adb),
-    packageName: options.packageName,
-    versionCode: options.versionCode,
-    sha256: options.sha256,
-    signal: options.signal,
-  });
-}
-
 export async function ensureAndroidSnapshotHelper(options: {
   adb: AndroidAdbExecutor;
   adbProvider?: AndroidAdbProvider | AndroidAdbExecutor;
@@ -137,29 +106,21 @@ export async function ensureAndroidSnapshotHelper(options: {
   const cachedVersionCode = installCacheKey
     ? installedSnapshotHelpers.get(installCacheKey)
     : undefined;
-  const cachedInstalledState = await inspectCachedSnapshotHelper({
-    installCacheKey,
-    cachedVersionCode,
-    installPolicy,
-    inspectInstalled: options.inspectInstalled,
-    adb,
-    adbProvider: options.adbProvider,
-    packageName,
-    versionCode,
-    sha256,
-    signal: options.signal,
-  });
-  if (cachedInstalledState?.reason === 'current') {
+  if (
+    installCacheKey &&
+    installPolicy !== 'always' &&
+    !options.inspectInstalled &&
+    cachedVersionCode !== undefined
+  ) {
     return {
       packageName,
       versionCode,
-      installedVersionCode: cachedInstalledState.installedVersionCode,
-      installedSha256: cachedInstalledState.installedSha256,
+      installedVersionCode: cachedVersionCode,
+      installedSha256: sha256,
       installed: false,
       reason: 'current',
     };
   }
-  if (cachedInstalledState) forgetInstalledSnapshotHelper(installCacheKey);
   await verifyAndroidHelperApkChecksum(artifact.apkPath, sha256, 'Android snapshot helper');
   const installedState =
     installPolicy === 'always'
@@ -173,15 +134,14 @@ export async function ensureAndroidSnapshotHelper(options: {
           reason: 'forced' as const,
           installedSha256: undefined,
         }
-      : (cachedInstalledState ??
-        (await inspectInstalledAndroidHelper({
+      : await inspectInstalledAndroidHelper({
           adb,
           adbProvider: normalizeAdbProvider(options.adbProvider, adb),
           packageName,
           versionCode,
           sha256,
           signal: options.signal,
-        })));
+        });
   const { installedVersionCode, installedSha256, reason } = installedState;
 
   if (reason === 'current') {
@@ -206,13 +166,6 @@ export async function ensureAndroidSnapshotHelper(options: {
         installedVersionCode,
       },
     );
-  }
-  if (
-    installPolicy !== 'always' &&
-    installedVersionCode !== undefined &&
-    installedVersionCode > versionCode
-  ) {
-    throw newerUntrustedAndroidHelperError(packageName, installedVersionCode, versionCode);
   }
 
   let result: Awaited<ReturnType<AndroidAdbExecutor>>;

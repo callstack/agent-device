@@ -7,10 +7,7 @@ import type {
   AndroidAdbExecutorResult,
   AndroidAdbProvider,
 } from '@agent-device/platform-android/mechanics';
-import {
-  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-  trustedInstalledSnapshotHelperResult,
-} from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import { createProviderScenarioHarness } from './harness.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
 import { respondToAndroidSettingsAdbCommand } from './android-world.ts';
@@ -47,8 +44,12 @@ function deadlineAdbInfrastructureResponse(
     if (state.signal?.aborted) state.retired = true;
     return { exitCode: 0, stdout: '', stderr: '' };
   }
-  const helperResponse = trustedInstalledSnapshotHelperResult(args);
-  if (helperResponse) return helperResponse;
+  if (args.includes('--show-versioncode'))
+    return {
+      exitCode: 0,
+      stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:999999',
+      stderr: '',
+    };
   if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
     return { exitCode: 0, stdout: 'Starting: Intent', stderr: '' };
   return undefined;
@@ -286,8 +287,12 @@ test('annotated replay capture aborts within its deadline without post-failure f
           if (!captureSignal) throw new Error('annotated replay capture lost the request signal');
           return await awaitGestureAbort(captureSignal);
         }
-        const helperResponse = trustedInstalledSnapshotHelperResult(args);
-        if (helperResponse) return helperResponse;
+        if (args.includes('--show-versioncode'))
+          return {
+            exitCode: 0,
+            stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:999999',
+            stderr: '',
+          };
         if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
           return { exitCode: 0, stdout: 'Starting: Intent', stderr: '' };
         return respondToAndroidSettingsAdbCommand([...args], '', '', {});

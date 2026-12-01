@@ -7,10 +7,7 @@ import type { AndroidAdbExecutor, AndroidAdbExecutorResult } from '../adb-execut
 import { snapshotAndroid } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
-import {
-  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-  trustedInstalledSnapshotHelperResult,
-} from './test-utils/android-snapshot-helper.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import { isAndroidSnapshotTimeoutError } from '@agent-device/capture-kit/snapshot-timeout-policy';
 import './test-utils/android-host-test-setup.ts';
 
@@ -58,7 +55,12 @@ function createHelperAdb(
 }
 
 function helperVersionResponse(args: readonly string[]): AndroidAdbExecutorResult | undefined {
-  return trustedInstalledSnapshotHelperResult(args);
+  if (!args.includes('--show-versioncode')) return undefined;
+  return {
+    exitCode: 0,
+    stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:999999',
+    stderr: '',
+  };
 }
 
 function isHelperForceStop(args: readonly string[]): boolean {
