@@ -45,6 +45,15 @@ function request(
   };
 }
 
+function captureRecordPath(stateDir: string): string {
+  const root = path.join(stateDir, 'remote-connections', 'capture-destinations');
+  const [scope] = fs.readdirSync(root);
+  if (!scope) throw new Error('Missing capture session record directory');
+  const [recordName] = fs.readdirSync(path.join(root, scope));
+  if (!recordName) throw new Error('Missing capture record');
+  return path.join(root, scope, recordName);
+}
+
 test.each(['trace', 'perf'] as const)(
   '%s stop replays its own start path and retires it',
   async (family) => {
@@ -89,6 +98,7 @@ test.each(['trace', 'perf'] as const)(
       },
     );
     expect(sent[1]?.meta?.clientArtifactPaths?.outPath).toBeUndefined();
+    expect(sent[1]?.meta?.captureId).toBeUndefined();
   },
 );
 
@@ -99,12 +109,14 @@ test('a pathless new start invalidates an older destination before dispatch', as
   );
   await sendRemoteCapture(endpoint, request('start'), stateDir, async (start) => {
     await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+      expect(req.meta?.captureId).toBeUndefined();
       expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
       return success;
     });
     return confirmed(start);
   });
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    expect(req.meta?.captureId).toBeUndefined();
     expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
     return success;
   });
@@ -131,6 +143,7 @@ test.each(['returned', 'thrown'] as const)(
       await expect(start).rejects.toMatchObject({ details: { dispatched: 'no' } });
     else expect((await start).ok).toBe(false);
     await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+      expect(req.meta?.captureId).toBeUndefined();
       expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
       return success;
     });
@@ -224,6 +237,71 @@ test.each(['trace', 'perf'] as const)(
   },
 );
 
+test.each(['trace', 'perf'] as const)(
+  '%s refuses a pathless stop after a foreign capture claims the session',
+  async (family) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/owned.trace', { family }),
+      stateDir,
+      async (req) => confirmed(req),
+    );
+    const refusal = await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/new.trace', { family }),
+      stateDir,
+      async () => ({
+        ok: false,
+        error: {
+          code: 'INVALID_ARGS',
+          message: 'capture already active',
+          details: { reason: 'capture-already-active', clientCaptureId: 'foreign-capture' },
+        },
+      }),
+    );
+    expect(refusal.ok).toBe(false);
+    expect(JSON.parse(fs.readFileSync(captureRecordPath(stateDir), 'utf8')).certainty).toBe(
+      'foreign',
+    );
+    let dispatched = false;
+    await expect(
+      sendRemoteCapture(endpoint, request('stop', undefined, { family }), stateDir, async () => {
+        dispatched = true;
+        return success;
+      }),
+    ).rejects.toMatchObject({ details: { reason: 'capture-identity-mismatch' } });
+    expect(dispatched).toBe(false);
+  },
+);
+
+test('a malformed capture record refuses start and stop before dispatch', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/owned.trace'),
+    stateDir,
+    async (req) => confirmed(req),
+  );
+  const file = captureRecordPath(stateDir);
+  fs.writeFileSync(file, '{invalid');
+  let dispatched = false;
+  const send = async () => {
+    dispatched = true;
+    return success;
+  };
+  await expect(sendRemoteCapture(endpoint, request('stop'), stateDir, send)).rejects.toMatchObject({
+    details: { reason: 'capture-record-invalid' },
+  });
+  await expect(sendRemoteCapture(endpoint, request('start'), stateDir, send)).rejects.toMatchObject(
+    {
+      details: { reason: 'capture-record-invalid' },
+    },
+  );
+  expect(dispatched).toBe(false);
+  expect(fs.readFileSync(file, 'utf8')).toBe('{invalid');
+});
+
 test('a concurrent rejected start does not discard a newly confirmed start', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
   let releaseFirst!: () => void;
@@ -256,6 +334,7 @@ test('a concurrent rejected start does not discard a newly confirmed start', asy
   );
   await second;
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    expect(req.meta?.captureId).toBeUndefined();
     expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
     return success;
   });
@@ -282,6 +361,7 @@ test('successful close retires destinations before the same session address is r
     async (req) => confirmed(req),
   );
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    expect(req.meta?.captureId).toBeUndefined();
     expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
     return success;
   });
@@ -523,7 +603,7 @@ test.each(['returned', 'thrown'] as const)(
     if (!recordName) throw new Error('Missing capture record');
     const record = JSON.parse(fs.readFileSync(path.join(root, scope, recordName), 'utf8'));
     expect(record.pending).toEqual([]);
-    expect(record.uncertain).toBe(true);
+    expect(record.certainty).toBe('unknown');
     await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
       expect(req.meta?.captureId).toBeUndefined();
       expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
@@ -584,6 +664,7 @@ test('scope and explicit stop path cannot borrow or override another capture des
     request('stop', undefined, { tenantId: 'tenant-b' }),
     stateDir,
     async (req) => {
+      expect(req.meta?.captureId).toBeUndefined();
       expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
       return success;
     },
@@ -599,6 +680,7 @@ test('scope and explicit stop path cannot borrow or override another capture des
     },
   );
   await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+    expect(req.meta?.captureId).toBeUndefined();
     expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
     return success;
   });
@@ -623,6 +705,7 @@ test('endpoint, tenant, run, lease, session, and capture kind each isolate desti
   ];
   for (const { baseUrl, options } of variants) {
     await sendRemoteCapture(baseUrl, request('stop', undefined, options), stateDir, async (req) => {
+      expect(req.meta?.captureId).toBeUndefined();
       expect(req.meta?.clientArtifactPaths?.outPath).toBeUndefined();
       return success;
     });

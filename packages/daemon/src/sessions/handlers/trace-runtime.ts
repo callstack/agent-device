@@ -1,6 +1,5 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { CAPTURE_IDENTITY_REASONS } from '@agent-device/kernel/errors';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +11,8 @@ import type { SessionRef } from '../../core/session-state.ts';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { withCaptureOutputOwnership } from '../../core/capture-output-ownership.ts';
+import { captureIdentityRefusal } from '../../core/capture-identity-refusal.ts';
+import type { TraceCommandResult } from '@agent-device/contracts/recording';
 
 export function handleTraceCommand(params: {
   host: HostEnvironment;
@@ -36,10 +37,7 @@ function startTrace(
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
   if (session.trace)
-    return errorResponse('INVALID_ARGS', 'trace already in progress', {
-      reason: CAPTURE_IDENTITY_REASONS.alreadyActive.reason,
-      clientCaptureId: session.trace.clientCaptureId,
-    });
+    return captureIdentityRefusal('trace', 'already-active', session.trace.clientCaptureId);
   const outPath = expandSessionPath(
     req.positionals?.[1] ?? sessionStore.defaultTracePath(session),
     requestCwd(req, host),
@@ -61,7 +59,7 @@ function startTrace(
       trace: 'started',
       outPath,
       ...(req.meta?.captureId ? { clientCaptureId: req.meta.captureId } : {}),
-    },
+    } satisfies TraceCommandResult,
   };
 }
 
@@ -74,9 +72,7 @@ function stopTrace(
   const session = sessionStore.requireCurrent(ref);
   if (!session.trace) return errorResponse('INVALID_ARGS', 'no active trace');
   if (req.meta?.captureId && req.meta.captureId !== session.trace.clientCaptureId)
-    return errorResponse('INVALID_ARGS', 'trace capture identity changed', {
-      reason: CAPTURE_IDENTITY_REASONS.mismatch.reason,
-    });
+    return captureIdentityRefusal('trace', 'mismatch');
   const clientCaptureId = session.trace.clientCaptureId;
   const outPath = relocateTraceOutput(
     requestCwd(req, host),
@@ -107,7 +103,7 @@ function stopTrace(
             fileName: path.basename(clientOutPath ?? outPath),
           },
         ],
-      },
+      } satisfies TraceCommandResult,
       daemonOwned ? 'daemon' : 'caller',
       tenantId,
     ),

@@ -69,9 +69,11 @@ export type TraceCommandResult =
   | {
       trace: 'started';
       outPath: string;
+      clientCaptureId?: string;
     }
   | {
       trace: 'stopped';
       outPath: string;
       artifacts: DaemonArtifact[];
+      clientCaptureId?: string;
     };

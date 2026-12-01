@@ -26,7 +26,7 @@ import {
   PERF_AGGREGATE_REMOVED_ERROR_MESSAGE,
 } from '@agent-device/contracts/observability';
 import { publicPlatformString } from '@agent-device/kernel/device';
-import { AppError, CAPTURE_IDENTITY_REASONS, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import type {
   BindDeviceRuntime,
@@ -38,6 +38,7 @@ import { requestCwd } from '../../../core/context.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { bindSessionPerfCapture } from '../../../core/session-capture-binding.ts';
 import { withCaptureOutputOwnership } from '../../../core/capture-output-ownership.ts';
+import { captureIdentityRefusal } from '../../../core/capture-identity-refusal.ts';
 import { recordSessionAction } from '../../../core/session-action-recorder.ts';
 import {
   admitRuntimePlan,
@@ -215,10 +216,11 @@ async function startPerfCapture(
   request: Extract<PerfRuntimeRequest, { area: 'cpu' | 'trace' }>,
 ): Promise<DaemonResponse> {
   if (session.perfCapture) {
-    return errorResponse('INVALID_ARGS', 'native perf capture already in progress', {
-      reason: CAPTURE_IDENTITY_REASONS.alreadyActive.reason,
-      clientCaptureId: session.perfCapture.clientCaptureId,
-    });
+    return captureIdentityRefusal(
+      'native perf',
+      'already-active',
+      session.perfCapture.clientCaptureId,
+    );
   }
   if (!session.appBundleId) {
     return errorResponse('COMMAND_FAILED', 'No app is associated with this session.', {
@@ -302,9 +304,7 @@ async function stopPerfCapture(
   const capture = session.perfCapture;
   if (!capture) return errorResponse('INVALID_ARGS', 'no active native perf capture');
   if (params.req.meta?.captureId && params.req.meta.captureId !== capture.clientCaptureId)
-    return errorResponse('INVALID_ARGS', 'native perf capture identity changed', {
-      reason: CAPTURE_IDENTITY_REASONS.mismatch.reason,
-    });
+    return captureIdentityRefusal('native perf', 'mismatch');
   const snapshot = capture.handle.inspect();
   const mismatchMessage = perfCaptureStopMismatch(snapshot, request);
   if (mismatchMessage) return errorResponse('INVALID_ARGS', mismatchMessage);

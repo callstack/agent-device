@@ -600,8 +600,9 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `capture-already-active` | A capture already runs for this session; the response names its live capture ID. |
+| `capture-already-active` | A capture already runs for this session; the response names its live capture ID when one was minted. |
 | `capture-identity-mismatch` | The requested capture ID differs from the live capture ID, so the stop is refused. |
+| `capture-record-invalid` | The local capture destination record is unreadable or malformed, so no remote capture command is sent. |
 
 ### Command flags
 

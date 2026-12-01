@@ -13,7 +13,13 @@ type Capture = { action: 'start' | 'stop'; family: string };
 type Send = (req: DaemonWireRequest) => Promise<DaemonResponse>;
 type Active = { generation: string; destination: string; order: number };
 type Pending = { generation: string; order: number };
-type RecordState = { active?: Active; pending: Pending[]; uncertain: boolean; nextOrder: number };
+type CaptureCertainty = 'settled' | 'unknown' | 'foreign';
+type RecordState = {
+  active?: Active;
+  pending: Pending[];
+  certainty: CaptureCertainty;
+  nextOrder: number;
+};
 const stopGenerations = new WeakMap<DaemonWireRequest, { file: string; generation: string }>();
 
 function captureOf(req: DaemonWireRequest): Capture | undefined {
@@ -64,47 +70,64 @@ function recordFile(
 }
 
 function readRecord(file: string): RecordState | undefined {
+  let serialized: string;
+  try {
+    serialized = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
   let value: unknown;
   try {
-    value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    value = JSON.parse(serialized);
   } catch {
-    return undefined;
+    invalidRecord();
   }
-  if (typeof value !== 'object' || value === null) return undefined;
+  if (!isRecordState(value)) invalidRecord();
+  return value;
+}
+
+function isPending(value: unknown): value is Pending {
+  if (typeof value !== 'object' || value === null) return false;
+  const pending = value as Partial<Pending>;
+  return (
+    typeof pending.generation === 'string' &&
+    Number.isSafeInteger(pending.order) &&
+    (pending.order ?? 0) > 0
+  );
+}
+
+function isActive(value: unknown): value is Active {
+  if (typeof value !== 'object' || value === null) return false;
+  const active = value as Partial<Active>;
+  return (
+    typeof active.generation === 'string' &&
+    typeof active.destination === 'string' &&
+    path.isAbsolute(active.destination) &&
+    Number.isSafeInteger(active.order) &&
+    (active.order ?? 0) > 0
+  );
+}
+
+function isRecordState(value: unknown): value is RecordState {
+  if (typeof value !== 'object' || value === null) return false;
   const record = value as Partial<RecordState>;
-  if (
-    !Array.isArray(record.pending) ||
-    !record.pending.every(
-      (pending) =>
-        typeof pending === 'object' &&
-        pending !== null &&
-        typeof pending.generation === 'string' &&
-        Number.isSafeInteger(pending.order) &&
-        pending.order > 0,
-    ) ||
-    typeof record.uncertain !== 'boolean' ||
-    typeof record.nextOrder !== 'number' ||
-    !Number.isSafeInteger(record.nextOrder) ||
-    record.nextOrder < 0
-  )
-    return undefined;
-  const active = record.active;
-  if (
-    active !== undefined &&
-    (active === null ||
-      typeof active.generation !== 'string' ||
-      typeof active.destination !== 'string' ||
-      !path.isAbsolute(active.destination) ||
-      !Number.isSafeInteger(active.order) ||
-      active.order < 1)
-  )
-    return undefined;
-  return {
-    ...(active ? { active } : {}),
-    pending: record.pending,
-    uncertain: record.uncertain,
-    nextOrder: record.nextOrder,
-  };
+  return (
+    Array.isArray(record.pending) &&
+    record.pending.every(isPending) &&
+    (record.certainty === 'settled' ||
+      record.certainty === 'unknown' ||
+      record.certainty === 'foreign') &&
+    Number.isSafeInteger(record.nextOrder) &&
+    (record.nextOrder ?? -1) >= 0 &&
+    (record.active === undefined || isActive(record.active))
+  );
+}
+
+function invalidRecord(): never {
+  throw new AppError('COMMAND_FAILED', 'Remote capture destination record is invalid', {
+    reason: CAPTURE_IDENTITY_REASONS.recordInvalid.reason,
+  });
 }
 
 function writeRecord(file: string, record: RecordState): void {
@@ -113,7 +136,7 @@ function writeRecord(file: string, record: RecordState): void {
 }
 
 function settleRecord(file: string, record: RecordState): void {
-  if (!record.active && record.pending.length === 0 && !record.uncertain)
+  if (!record.active && record.pending.length === 0 && record.certainty === 'settled')
     fs.rmSync(file, { force: true });
   else writeRecord(file, record);
 }
@@ -163,19 +186,30 @@ function recordAfterStart(
   order: number,
 ): RecordState {
   const active = activeAfterStart(current, response, failure, generation, destination, order);
-  const details = refusalDetails(response, failure);
-  const confirmed = response?.ok === true && response.data?.clientCaptureId === generation;
-  const olderThanActive = order < (current.active?.order ?? 0);
   return {
     ...(active ? { active } : {}),
     pending: current.pending.filter((candidate) => candidate.generation !== generation),
-    uncertain: olderThanActive
-      ? current.uncertain
-      : confirmed
-        ? false
-        : current.uncertain || details?.reason !== CAPTURE_IDENTITY_REASONS.alreadyActive.reason,
+    certainty: certaintyAfterStart(current, response, failure, generation, order),
     nextOrder: current.nextOrder,
   };
+}
+
+function certaintyAfterStart(
+  current: RecordState,
+  response: DaemonResponse | undefined,
+  failure: unknown,
+  generation: string,
+  order: number,
+): CaptureCertainty {
+  if (order < (current.active?.order ?? 0)) return current.certainty;
+  if (response?.ok === true && response.data?.clientCaptureId === generation) return 'settled';
+  const details = refusalDetails(response, failure);
+  if (details?.reason === CAPTURE_IDENTITY_REASONS.alreadyActive.reason) {
+    if (current.active && details.clientCaptureId === current.active.generation)
+      return current.certainty;
+    if (typeof details.clientCaptureId === 'string') return 'foreign';
+  }
+  return current.certainty === 'foreign' ? 'foreign' : 'unknown';
 }
 
 async function withRecordLock<T>(file: string, task: () => Promise<T>): Promise<T> {
@@ -228,7 +262,13 @@ async function sendCaptureStop(
 ): Promise<DaemonResponse> {
   const active = await withRecordLock(file, async () => {
     const current = readRecord(file);
-    return current?.pending.length === 0 && !current.uncertain ? current.active : undefined;
+    if (current?.certainty === 'foreign')
+      throw new AppError('INVALID_ARGS', 'Remote capture identity changed', {
+        reason: CAPTURE_IDENTITY_REASONS.mismatch.reason,
+      });
+    return current?.pending.length === 0 && current.certainty === 'settled'
+      ? current.active
+      : undefined;
   });
   if (!active) return await send(req);
   const hasExplicitPath = typeof req.meta?.clientArtifactPaths?.outPath === 'string';
@@ -261,7 +301,7 @@ async function sendCaptureStart(
     writeRecord(file, {
       ...(current?.active ? { active: current.active } : {}),
       pending: [...(current?.pending ?? []), { generation, order: nextOrder }],
-      uncertain: current?.uncertain ?? false,
+      certainty: current?.certainty ?? 'settled',
       nextOrder,
     });
     return nextOrder;
@@ -299,7 +339,7 @@ export async function retireSuccessfulCaptureStop(req: DaemonWireRequest): Promi
     if (current?.active?.generation === owned.generation)
       settleRecord(owned.file, {
         pending: current.pending,
-        uncertain: current.uncertain,
+        certainty: current.certainty,
         nextOrder: current.nextOrder,
       });
   });
@@ -315,7 +355,7 @@ export async function confirmedCaptureStopRequest(
   const active = await withRecordLock(owned.file, async () => {
     const current = readRecord(owned.file);
     return current?.pending.length === 0 &&
-      !current.uncertain &&
+      current.certainty === 'settled' &&
       current.active?.generation === owned.generation
       ? current.active
       : undefined;
