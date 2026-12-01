@@ -1,14 +1,10 @@
 import { expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import {
-  REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES,
-} from '../../script-source-bundle.ts';
+import { REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES as CLIENT_SOURCE_MAX_BYTES } from '../../script-source-bundle.ts';
 import {
   assertReplayScriptSourcesWithinLimit,
   readReplayScriptSourceFile,
   REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
-  REPLAY_SCRIPT_SOURCE_MAX_BUNDLES,
-  REPLAY_SCRIPT_SOURCE_MAX_FILES,
 } from '../script-source.ts';
 
 test('client and daemon enforce the same replay source byte ceiling', () => {
