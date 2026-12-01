@@ -20,6 +20,7 @@ import {
   pressAndroidHardwareButton,
   pressAndroidTvRemote,
   readAndroidClipboardText,
+  readAndroidDisplayDensity,
   readAndroidGestureViewport,
   scrollAndroid,
   screenshotAndroid,
@@ -96,6 +97,7 @@ export function createAndroidInteractor(
       scrollAndroid(device, direction, { ...options, helperSessionScope }),
     performGesture: (plan) => executeAndroidTouchPlan(device, plan, runnerContext?.signal),
     gestureViewport: () => readAndroidGestureViewport(device, { helperSessionScope }),
+    readDisplayDensity: () => readAndroidDisplayDensity(device, runnerContext?.signal),
     screenshot: (outPath, options) => screenshotAndroid(device, outPath, options),
     readTextAtPoint: async (point, options) => {
       const { readAndroidTextAtPoint } = await import('@agent-device/platform-android/mechanics');

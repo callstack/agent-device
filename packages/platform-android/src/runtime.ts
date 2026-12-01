@@ -358,6 +358,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           multiTouch: androidTouchTargetFact(device, androidTvMultiTouchUnavailable),
           targetAuthoredDrag: androidTouchTargetFact(device, androidTvDragUnavailable),
           viewport: androidGestureFact(device),
+          displayDensity: androidGestureFact(device),
         }),
         // `scroll` had no admission beyond its capability bucket, so its cell is that bucket
         // verbatim: every Android kind but the synthetic `simulator` row.

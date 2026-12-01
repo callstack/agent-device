@@ -75,7 +75,6 @@ export function makeAnrDialogObservation(dialogPackage: string): {
       events.push(`open ${appBundleId}`);
     },
     readScreenSize: async () => ({ width: 1080, height: 1920 }),
-    readPixelDensity: async () => undefined,
     isPermissionPackage: async () => false,
   };
   return { observation, events };

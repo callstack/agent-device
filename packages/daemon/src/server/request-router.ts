@@ -392,7 +392,6 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     const { runInCoordinateUnit } = await import('./coordinate-unit.ts');
     return await runInCoordinateUnit(
       params.lockedScope,
-      androidObservation,
       async (lockedScope) =>
         await discloseRequestDispatch(
           lockedScope.req,

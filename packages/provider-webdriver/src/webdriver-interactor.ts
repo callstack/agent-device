@@ -280,6 +280,20 @@ class WebDriverInteractor implements Interactor {
     return await this.scrollGestureFrame();
   }
 
+  /**
+   * UiAutomator2's `mobile: deviceInfo` reports the display density in dpi (`displayDensity`), and
+   * Android defines one dp as one pixel at 160 dpi. A hub that answers without it has none.
+   */
+  async readDisplayDensity(): Promise<number | undefined> {
+    if (this.capabilities.platform !== 'android') return undefined;
+    const info = await this.client.executeReadScript('mobile: deviceInfo', [{}]);
+    const dpi =
+      typeof info === 'object' && info !== null && 'displayDensity' in info
+        ? Number(info.displayDensity)
+        : Number.NaN;
+    return Number.isFinite(dpi) && dpi > 0 ? dpi / 160 : undefined;
+  }
+
   async performGesture(plan: GesturePlan): Promise<Record<string, unknown>> {
     if (plan.topology === 'single' && isSplitViewContactOrigin(plan.contactOrigin)) {
       throw splitViewUnavailableError('WebDriver providers do not support Split View');

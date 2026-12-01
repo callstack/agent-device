@@ -594,6 +594,10 @@ function webDriverFacts(
         multiTouch: webDriverMultiTouchCell(device, reachable),
         targetAuthoredDrag: interactorCell(reachable, gestureUnavailable),
         viewport: interactorCell(reachable, gestureUnavailable),
+        // UiAutomator2 reports the display density; XCUITest has no dp to convert to.
+        ...(device.platform === 'android'
+          ? { displayDensity: interactorCell(reachable, gestureUnavailable) }
+          : {}),
       }),
       ...scrollRuntimeOperationFacts({ scroll: declared('scroll', scrollUnavailable) }),
       // `back`/`home`/`orientation` ride the same reachable interactor; `tvRemote` always throws

@@ -83,14 +83,6 @@ export function createAndroidObservationAdapter(
       if (!match) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
       return { width: Number(match[1]), height: Number(match[2]) };
     },
-    async readPixelDensity(device, { timeoutMs, signal }) {
-      const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', ['wm', 'density']), {
-        allowFailure: true,
-        timeoutMs,
-        signal,
-      });
-      return result.exitCode === 0 ? parseAndroidWmDensity(result.stdout) : undefined;
-    },
     async isPermissionPackage(packageName) {
       return PERMISSION_PACKAGES.has(packageName);
     },
@@ -235,15 +227,4 @@ function markerPattern(markers: readonly string[]): RegExp {
 
 function escapeRegExp(value: string): string {
   return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-}
-
-/**
- * Reads `adb shell wm density`. With an override set it prints `Override density:` beside
- * `Physical density:`, and the override is what apps lay out with, so it wins. Android defines one
- * dp as one pixel at 160 dpi.
- */
-export function parseAndroidWmDensity(stdout: string): number | undefined {
-  const line = /Override density:\s*(\d+)/.exec(stdout) ?? /Physical density:\s*(\d+)/.exec(stdout);
-  const dpi = Number(line?.[1]);
-  return Number.isFinite(dpi) && dpi > 0 ? dpi / 160 : undefined;
 }

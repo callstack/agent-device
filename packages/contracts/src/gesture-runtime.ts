@@ -62,6 +62,11 @@ export type GestureRuntimeOperations = Readonly<{
    * admitted snapshot capture.
    */
   gestureViewport(input: GestureViewportInput): Promise<Rect>;
+  /**
+   * Physical pixels per dp of the display that frame is measured on, read now; `undefined` when
+   * the owner could not read one. Callers keep it for one request only.
+   */
+  readDisplayDensity(input: GestureViewportInput): Promise<number | undefined>;
 }>;
 
 export type GestureRuntimeOperationFacts = Readonly<{
@@ -70,6 +75,7 @@ export type GestureRuntimeOperationFacts = Readonly<{
   performMultiTouchGesturePlan: RuntimeOperationFact;
   performTargetAuthoredDrag: RuntimeOperationFact;
   gestureViewport: RuntimeOperationFact;
+  readDisplayDensity: RuntimeOperationFact;
 }>;
 
 /**
@@ -90,9 +96,10 @@ export type GestureRuntimeOperationFactsInput = Readonly<{
   multiTouch?: RuntimeOperationFact;
   targetAuthoredDrag?: RuntimeOperationFact;
   viewport?: RuntimeOperationFact;
+  displayDensity?: RuntimeOperationFact;
 }>;
 
-/** Builds the exhaustive owner claims for the five gesture requirements. */
+/** Builds the exhaustive owner claims for the six gesture requirements. */
 export function gestureRuntimeOperationFacts(
   input: GestureRuntimeOperationFactsInput,
 ): GestureRuntimeOperationFacts {
@@ -104,6 +111,7 @@ export function gestureRuntimeOperationFacts(
     performMultiTouchGesturePlan: declared(input.multiTouch),
     performTargetAuthoredDrag: declared(input.targetAuthoredDrag),
     gestureViewport: declared(input.viewport),
+    readDisplayDensity: declared(input.displayDensity),
   });
 }
 
@@ -155,6 +163,19 @@ function bindGestureOperations(
             return input.scope
               ? await interactor.gestureViewport(input.scope)
               : await interactor.gestureViewport();
+          },
+        }
+      : {}),
+    ...(facts.readDisplayDensity.available
+      ? {
+          readDisplayDensity: async (input: GestureViewportInput) => {
+            const interactor = await resolveGestureInteractor(signal, resolveInteractor, input);
+            if (typeof interactor.readDisplayDensity !== 'function') {
+              throw invalidRuntimeContract(
+                'Runtime owner advertised readDisplayDensity without an interactor implementation',
+              );
+            }
+            return await interactor.readDisplayDensity();
           },
         }
       : {}),

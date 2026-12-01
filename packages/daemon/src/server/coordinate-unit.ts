@@ -1,4 +1,3 @@
-import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
 import { commandCarriesScreenGeometry } from '@agent-device/command-registry/registry';
 import {
   validateAndNormalizeBatchSteps,
@@ -19,19 +18,16 @@ import {
   openDisplayDensityScope,
   type DisplayDensityScope,
 } from '@agent-device/host-kit/display-density-scope';
-import { getRequestDeadlineMs, getRequestSignal } from '@agent-device/host-kit/request';
+import { getRequestSignal } from '@agent-device/host-kit/request';
 import {
   readFillTargetFromPositionals,
   readInteractionTargetFromPositionals,
 } from '@agent-device/selectors/interaction-positionals';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
+import { readBoundDisplayDensity } from '../core/gesture-runtime.ts';
 import type { LockedRequestScope } from './request-execution-scope.ts';
 
 type Scale = (value: number) => number;
-
-/** A `wm density` read answers in milliseconds; this bounds one that stalls. */
-const DENSITY_READ_TIMEOUT_MS = 5_000;
 
 /**
  * The one boundary that owns the coordinate unit of a request whose command carries screen
@@ -53,7 +49,6 @@ const DENSITY_READ_TIMEOUT_MS = 5_000;
  */
 export async function runInCoordinateUnit(
   scope: LockedRequestScope,
-  androidObservation: AndroidObservationAdapter,
   dispatch: (scope: LockedRequestScope) => Promise<DaemonResponse>,
 ): Promise<DaemonResponse> {
   const unit = scope.req.meta?.coordinateUnit;
@@ -74,11 +69,11 @@ export async function runInCoordinateUnit(
   const dispatchInScope = async (routed: LockedRequestScope) =>
     await densities.run(async () => await dispatch(routed));
   if (scope.req.command === 'batch') {
-    return hostedDpBatchRefusal(scope) ?? (await dispatchInScope(scope));
+    return (await dpBatchDensityRefusal(scope)) ?? (await dispatchInScope(scope));
   }
   if (!commandCarriesScreenGeometry(scope.req.command)) return await dispatchInScope(scope);
   if (unit !== 'dp') return await dispatchInScope(scope);
-  const frame = await openFrame(scope, androidObservation, densities);
+  const frame = await openFrame(scope, densities);
   if ('refusal' in frame) return frame.refusal;
   let response: DaemonResponse;
   try {
@@ -104,14 +99,13 @@ type Frame = Readonly<{
  */
 async function openFrame(
   scope: LockedRequestScope,
-  androidObservation: AndroidObservationAdapter,
   densities: DisplayDensityScope,
 ): Promise<Frame | Readonly<{ refusal: DaemonResponse }>> {
   const toPixels = readRequestGeometry(scope.req);
   const sessionDevice = scope.existingSession?.device;
   const convertsInbound = toPixels !== undefined && sessionDevice?.platform === 'android';
   const inboundDensity = convertsInbound
-    ? ((await readDensity(sessionDevice, scope.req, androidObservation)) ??
+    ? ((await readDensity(sessionDevice, scope)) ??
       usableDensity(scope.req.meta?.coordinateDensity))
     : undefined;
   if (convertsInbound && inboundDensity === undefined) {
@@ -146,7 +140,7 @@ async function openFrame(
       const pixelDensity =
         densities.measured(device.id) ??
         inboundDensity ??
-        (await readDensity(device, scope.req, androidObservation)) ??
+        (await readDensity(device, scope)) ??
         usableDensity(scope.req.meta?.coordinateDensity);
       return pixelDensity === undefined ? { unit: 'px' } : { unit: 'dp', pixelDensity };
     },
@@ -180,18 +174,19 @@ function densityUnknownRefusal(): DaemonResponse {
 }
 
 /**
- * A dp batch on a hosted Android session that brought no `coordinateDensity` is refused whole before
- * its first step runs when any step sends geometry: no density can be read for such a device
- * before dispatch, so that step would fail after the earlier ones already changed the device. A
- * batch that does not normalize is left to the batch runner to refuse.
+ * A dp batch on an Android session that sends geometry, brought no `coordinateDensity`, and whose
+ * device answers no density read is refused whole before its first step runs: each such step
+ * would be refused after the earlier ones already changed the device. A batch that does not
+ * normalize is left to the batch runner to refuse.
  */
-function hostedDpBatchRefusal(scope: LockedRequestScope): DaemonResponse | undefined {
+async function dpBatchDensityRefusal(
+  scope: LockedRequestScope,
+): Promise<DaemonResponse | undefined> {
   const device = scope.existingSession?.device;
   if (
     scope.req.meta?.coordinateUnit !== 'dp' ||
     scope.req.meta.coordinateDensity !== undefined ||
-    device?.platform !== 'android' ||
-    !isActiveProviderDevice(device)
+    device?.platform !== 'android'
   ) {
     return undefined;
   }
@@ -209,7 +204,7 @@ function hostedDpBatchRefusal(scope: LockedRequestScope): DaemonResponse | undef
       commandCarriesScreenGeometry(step.command) &&
       readRequestGeometry({ ...scope.req, ...step }) !== undefined,
   );
-  if (index < 0) return undefined;
+  if (index < 0 || (await readDensity(device, scope)) !== undefined) return undefined;
   const refusal = densityUnknownRefusal();
   return refusal.ok
     ? refusal
@@ -398,30 +393,26 @@ function screenshotDensity(
 }
 
 /**
- * One `wm density` read, on a device local adb reaches, bounded by the request's deadline and
- * canceled with it. A read that fails is not a refusal: the caller asked for a unit, not for this
- * read, so the response names the unit it is in instead.
+ * The device owner's own density read (`readDisplayDensity`): `wm density` over the device's adb,
+ * the provider's own route on a hosted device, or the WebDriver hub's device info. A read that
+ * fails is not a refusal: the caller asked for a unit, not for this read, so the response names
+ * the unit it is in instead. A canceled request stays canceled.
  */
 async function readDensity(
   device: DeviceInfo,
-  req: DaemonRequest,
-  androidObservation: AndroidObservationAdapter,
+  scope: LockedRequestScope,
 ): Promise<number | undefined> {
-  if (isActiveProviderDevice(device)) return undefined;
-  const requestId = req.meta?.requestId;
-  const deadlineMs = getRequestDeadlineMs(requestId);
-  const signal = getRequestSignal(requestId);
   try {
-    return await androidObservation.readPixelDensity(device, {
-      signal,
-      timeoutMs: Math.max(
-        1,
-        Math.min(DENSITY_READ_TIMEOUT_MS, (deadlineMs ?? Infinity) - Date.now()),
-      ),
-    });
+    return usableDensity(
+      await readBoundDisplayDensity({
+        device,
+        inspectFacts: scope.inspectFacts,
+        platformServices: scope.platformServices,
+        bindDevice: scope.bindDevice,
+      }),
+    );
   } catch (error) {
-    // A canceled request stays canceled; only a failed read answers with no density.
-    if (signal?.aborted) throw error;
+    if (getRequestSignal(scope.req.meta?.requestId)?.aborted) throw error;
     emitDiagnostic({
       level: 'warn',
       phase: 'android_pixel_density_read_failed',

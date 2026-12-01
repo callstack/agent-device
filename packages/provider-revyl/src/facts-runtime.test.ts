@@ -71,6 +71,7 @@ const EXPECTED_CELLS = {
   fillRef: 'mode',
   findText: 'mode',
   gestureViewport: 'mode',
+  readDisplayDensity: 'mode',
   hoverPoint: 'mode',
   hoverRef: 'mode',
   keyboardDismiss: 'mode',

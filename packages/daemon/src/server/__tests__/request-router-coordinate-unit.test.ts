@@ -6,8 +6,6 @@ import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import type { ScrollDirectionInput } from '@agent-device/contracts/scroll-runtime';
 import type { FillPointInput, TapPointInput } from '@agent-device/contracts/touch-runtime';
-import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
-import { createAndroidObservationAdapter } from '@agent-device/platform-android';
 import type { GestureCommandInput } from '@agent-device/contracts/gesture-plan-types';
 import { buildGesturePlan, singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
@@ -28,7 +26,6 @@ import {
   lifecycleDeviceRuntimeGateway,
 } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
-import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 
@@ -54,12 +51,17 @@ let screenshotExtra: Record<string, number> = {};
 let failure: AppError | undefined;
 /** The density the press's own capture measures; `undefined` when it captures nothing. */
 let capturedDensity: number | undefined;
+/** What the owner's `readDisplayDensity` answers, and how often it was asked. */
+let deviceDensity: number | undefined;
+let densityReads = 0;
 
 beforeEach(() => {
   for (const list of Object.values(sent)) list.length = 0;
   screenshotExtra = {};
   failure = undefined;
   capturedDensity = undefined;
+  deviceDensity = 2.5;
+  densityReads = 0;
 });
 
 /** One field at a fixed pixel rect, which every snapshot and selector reads. */
@@ -85,6 +87,10 @@ const OWNER: Partial<PlatformRuntimeOperations> = {
   performDirectionalFlingPlan: async () => ({}),
   captureScreenshot: async () => ({}),
   gestureViewport: async () => SCREEN,
+  readDisplayDensity: async () => {
+    densityReads += 1;
+    return deviceDensity;
+  },
   tapPoint: async (input: TapPointInput) => {
     // A press that settles captures, and that capture measures the display.
     if (capturedDensity !== undefined) recordDisplayDensity(ANDROID_EMULATOR.id, capturedDensity);
@@ -167,16 +173,9 @@ const surface = createTouchCommandSurface({
   }),
 });
 
-function makeHandler(
-  device: DeviceInfo | null = ANDROID_EMULATOR,
-  options: { density?: number; androidObservation?: AndroidObservationAdapter } = {},
-) {
+function makeHandler(device: DeviceInfo | null = ANDROID_EMULATOR) {
   const sessionStore = makeSessionStore('agent-device-router-coordinates-');
   if (device) sessionStore.publish(SESSION, { name: SESSION, createdAt: 1, actions: [], device });
-  const androidObservation = options.androidObservation ?? {
-    ...clearAndroidObservationFixture,
-    readPixelDensity: vi.fn(async () => options.density ?? 2.5),
-  };
   const handler = createRequestHandler({
     host: createTestHostEnvironment(),
     createCommandSurface: surface,
@@ -189,9 +188,9 @@ function makeHandler(
     }),
     trackDownloadableArtifact: () => 'artifact-id',
     deviceRuntimeGateway: gateway,
-    androidObservation,
+    androidObservation: clearAndroidObservationFixture,
   });
-  return { handler, sessionStore, androidObservation };
+  return { handler, sessionStore };
 }
 
 function request(
@@ -364,7 +363,7 @@ test.each([
 ])('$name', async (row) => {
   const { req, sent: dispatched = () => [], expected = [], data = {}, device } = row;
   const label = 'label' in row ? row.label : LABEL;
-  const { handler, androidObservation } = makeHandler(device);
+  const { handler } = makeHandler(device);
 
   const response = await handler(req);
 
@@ -378,7 +377,7 @@ test.each([
   }
 
   if ('readsNoDensity' in row) {
-    expect(androidObservation.readPixelDensity).not.toHaveBeenCalled();
+    expect(densityReads).toBe(0);
   }
 });
 
@@ -508,9 +507,8 @@ test.each([
 
 test('a result converts with the density its own capture measured, not the one the request read', async () => {
   capturedDensity = 2.5;
-  const { handler } = makeHandler(ANDROID_EMULATOR, {
-    androidObservation: { ...clearAndroidObservationFixture, readPixelDensity: async () => 2 },
-  });
+  deviceDensity = 2;
+  const { handler } = makeHandler(ANDROID_EMULATOR);
 
   const response = await handler(request('press', { positionals: ['100', '200'] }));
 
@@ -522,9 +520,8 @@ test('a result converts with the density its own capture measured, not the one t
 });
 
 test('a density one request measured never reaches the next request', async () => {
-  const { handler } = makeHandler(ANDROID_EMULATOR, {
-    androidObservation: { ...clearAndroidObservationFixture, readPixelDensity: async () => 2 },
-  });
+  deviceDensity = 2;
+  const { handler } = makeHandler(ANDROID_EMULATOR);
   capturedDensity = 3;
   await handler(request('press', { positionals: ['10', '20'] }, 'native'));
   capturedDensity = undefined;
@@ -535,7 +532,8 @@ test('a density one request measured never reaches the next request', async () =
 });
 
 test('an Android screenshot size stays fractional, a scaled one gets none, and a reported one stays', async () => {
-  const { handler } = makeHandler(ANDROID_EMULATOR, { density: 2.625 });
+  deviceDensity = 2.625;
+  const { handler } = makeHandler(ANDROID_EMULATOR);
   const shot = (flags: DaemonRequest['flags'] = { noRecord: true }) =>
     handler(request('screenshot', { positionals: ['/tmp/coordinate-unit.png'], flags }));
 
@@ -554,7 +552,16 @@ test('an Android screenshot size stays fractional, a scaled one gets none, and a
 
 test.each([
   {
-    name: 'unmeasured refuses a dp press and answers a snapshot in labeled pixels',
+    name: 'read through its provider converts a dp press with it',
+    density: 2.75,
+    meta: {},
+    taps: [{ x: 275, y: 550 }],
+    press: { ok: true, data: { x: 100, y: 200, coordinates: { unit: 'dp', pixelDensity: 2.75 } } },
+    snapshot: { ok: true, data: { coordinates: { unit: 'dp', pixelDensity: 2.75 } } },
+  },
+  {
+    name: 'unreadable refuses a dp press and answers a snapshot in labeled pixels',
+    density: undefined,
     meta: {},
     taps: [],
     press: {
@@ -564,52 +571,36 @@ test.each([
     snapshot: { ok: true, data: { nodes: [{ rect: RECT }], coordinates: { unit: 'px' } } },
   },
   {
-    name: 'passed by the caller converts a dp press with it',
+    name: 'unreadable but passed by the caller converts a dp press with it',
+    density: undefined,
     meta: { coordinateDensity: 2 },
     taps: [{ x: 200, y: 400 }],
     press: { ok: true, data: { x: 100, y: 200, coordinates: { unit: 'dp', pixelDensity: 2 } } },
     snapshot: { ok: true, data: { nodes: [{ rect: { x: 50, y: 250 } }] } },
   },
-])('a provider device whose density is $name', async (row) => {
-  const device = { ...ANDROID_EMULATOR, id: 'webdriver:android:lease-1' };
-  const runAdb = vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'device not found' }));
-  const host = { runAdb, readSnapshotNodes: async () => [], openApp: async () => {} };
-  const { handler } = makeHandler(device, {
-    androidObservation: createAndroidObservationAdapter(host),
-  });
-  installProviderDeviceAdmission({ isActive: (candidate) => candidate.id === device.id });
+])('a hosted device whose density is $name', async (row) => {
+  deviceDensity = row.density;
+  const { handler } = makeHandler({ ...ANDROID_EMULATOR, id: 'webdriver:android:lease-1' });
 
-  try {
-    expect(
-      await handler(request('press', { positionals: ['100', '200'], meta: row.meta })),
-    ).toMatchObject(row.press);
-    expect(await handler(request('snapshot', { meta: row.meta }))).toMatchObject(row.snapshot);
-    expect(points(sent.taps)).toEqual(row.taps);
-    expect(runAdb).not.toHaveBeenCalled();
-  } finally {
-    installProviderDeviceAdmission({ isActive: () => false });
-  }
+  expect(
+    await handler(request('press', { positionals: ['100', '200'], meta: row.meta })),
+  ).toMatchObject(row.press);
+  expect(await handler(request('snapshot', { meta: row.meta }))).toMatchObject(row.snapshot);
+  expect(points(sent.taps)).toEqual(row.taps);
 });
 
-test('a dp batch on a hosted device without a density is refused before its first step', async () => {
-  const device = { ...ANDROID_EMULATOR, id: 'webdriver:android:lease-2' };
-  const { handler } = makeHandler(device);
-  installProviderDeviceAdmission({ isActive: (candidate) => candidate.id === device.id });
+test('a dp batch whose device reads no density is refused before its first step', async () => {
+  deviceDensity = undefined;
+  const { handler } = makeHandler({ ...ANDROID_EMULATOR, id: 'webdriver:android:lease-2' });
+  const fill = { command: 'fill', positionals: ['@e1', 'a'], flags: { noRecord: true } };
 
-  try {
-    const fill = { command: 'fill', positionals: ['@e1', 'a'], flags: { noRecord: true } };
-    const response = await handler(request('batch', { flags: { batchSteps: [fill, PRESS_STEP] } }));
+  const response = await handler(request('batch', { flags: { batchSteps: [fill, PRESS_STEP] } }));
 
-    expect(response).toMatchObject({
-      ok: false,
-      error: {
-        details: { reason: 'coordinate_unit_density_unknown', step: 2, dispatched: 'no' },
-      },
-    });
-    expect([...sent.fills, ...sent.taps]).toEqual([]);
-  } finally {
-    installProviderDeviceAdmission({ isActive: () => false });
-  }
+  expect(response).toMatchObject({
+    ok: false,
+    error: { details: { reason: 'coordinate_unit_density_unknown', step: 2, dispatched: 'no' } },
+  });
+  expect([...sent.fills, ...sent.taps]).toEqual([]);
 });
 
 test('a coordinateDensity that is not a positive number is refused before dispatch', async () => {
