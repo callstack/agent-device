@@ -46,7 +46,7 @@ export type AndroidObservationHost = Readonly<{
   runAdb(
     device: DeviceInfo,
     args: readonly string[],
-    options?: Readonly<{ allowFailure?: boolean; timeoutMs?: number }>,
+    options?: Readonly<{ allowFailure?: boolean; timeoutMs?: number; signal?: AbortSignal }>,
   ): Promise<AndroidObservationCommandResult>;
   readSnapshotNodes(
     device: DeviceInfo,
@@ -78,8 +78,14 @@ export type AndroidObservationAdapter = Readonly<{
   tap(device: DeviceInfo, x: number, y: number): Promise<AndroidObservationCommandResult>;
   openApp(device: DeviceInfo, appBundleId: string): Promise<void>;
   readScreenSize(device: DeviceInfo): Promise<Readonly<{ width: number; height: number }>>;
-  /** Physical pixels per dp from one `wm density` read; `undefined` when the read fails. */
-  readPixelDensity(device: DeviceInfo): Promise<number | undefined>;
+  /**
+   * Physical pixels per dp from one `wm density` read, bounded by `timeoutMs` and canceled with
+   * `signal`; `undefined` when the read fails.
+   */
+  readPixelDensity(
+    device: DeviceInfo,
+    options: Readonly<{ timeoutMs: number; signal?: AbortSignal }>,
+  ): Promise<number | undefined>;
   /**
    * One request's view of the densities its own helper captures measure: a capture inside `run`
    * records for that scope only, so no other request, overlapping or later, ever reads it.

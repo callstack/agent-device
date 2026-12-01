@@ -146,6 +146,12 @@ export type AgentDeviceClientConfig = RemoteConnectionProfileFields &
      * platforms and the web publish their native unit.
      */
     coordinateUnit?: CoordinateUnit;
+    /**
+     * With `coordinateUnit: 'dp'`, the `pixelDensity` of an earlier `coordinates` label. The daemon
+     * converts with it only when it cannot measure the density itself: on a hosted Android device
+     * (Limrun, BrowserStack, TestMu AI, Revyl), a dp point is refused without it.
+     */
+    coordinateDensity?: number;
     iosXctestrunFile?: string;
     iosXctestDerivedDataPath?: string;
     iosXctestEnvDir?: string;
@@ -197,6 +203,7 @@ export type AgentDeviceRequestOverrides = Pick<
   | 'cost'
   | 'responseLevel'
   | 'coordinateUnit'
+  | 'coordinateDensity'
   | 'iosXctestrunFile'
   | 'iosXctestDerivedDataPath'
   | 'iosXctestEnvDir'

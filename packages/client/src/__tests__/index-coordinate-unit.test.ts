@@ -22,7 +22,7 @@ test('a client config default asks every request for dp and a call can override 
   expect(setup.calls[2]?.input).toMatchObject({ kind: 'fling', distance: 12.5 });
 });
 
-test('fractional pixel amounts reach the daemon in any unit, which checks them for whole pixels', async () => {
+test('fractional pixel amounts reach the daemon in any unit, which rounds them to whole pixels', async () => {
   const setup = createClientTransport(async () => ({ ok: true, data: { results: [] } }));
   const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
 
@@ -39,4 +39,22 @@ test('fractional pixel amounts reach the daemon in any unit, which checks them f
     { flags: { pixels: 12.5 } },
     { flags: { jitterPx: 1.5 } },
   ]);
+});
+
+test('an open names its unit, and a call passes the density of an earlier label', async () => {
+  const label = { unit: 'dp', pixelDensity: 2.75 } as const;
+  const setup = createClientTransport(async () => ({
+    ok: true,
+    data: { session: 'default', snapshot: { nodes: [] }, coordinates: label },
+  }));
+  const client = createAgentDeviceClient(
+    { ...setup.config, coordinateUnit: 'dp' },
+    { transport: setup.transport },
+  );
+
+  const opened = await client.apps.open({ app: 'com.example.app', foreground: true });
+  await client.interactions.press({ x: 10, y: 20, coordinateDensity: 2.75 });
+
+  expect(opened.coordinates).toEqual(label);
+  expect(setup.calls[1]?.meta).toMatchObject({ coordinateUnit: 'dp', coordinateDensity: 2.75 });
 });

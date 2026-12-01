@@ -7,6 +7,7 @@ import {
   validateAndNormalizeBatchSteps,
   type NormalizedBatchStep,
 } from '@agent-device/command-registry/batch';
+import { DEFAULT_BATCH_MAX_STEPS } from '@agent-device/contracts/command';
 import {
   COORDINATE_UNITS,
   errorResponse,
@@ -17,6 +18,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { getRequestDeadlineMs, getRequestSignal } from '@agent-device/host-kit/request';
 import {
   readFillTargetFromPositionals,
   readInteractionTargetFromPositionals,
@@ -26,6 +28,9 @@ import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
 import type { LockedRequestScope } from './request-execution-scope.ts';
 
 type Scale = (value: number) => number;
+
+/** A `wm density` read answers in milliseconds; this bounds one that stalls. */
+const DENSITY_READ_TIMEOUT_MS = 5_000;
 
 /**
  * The one boundary that owns the coordinate unit of a request whose command carries screen
@@ -58,16 +63,21 @@ export async function runInCoordinateUnit(
       { dispatched: 'no' },
     );
   }
+  const callerDensity = scope.req.meta?.coordinateDensity;
+  if (callerDensity !== undefined && usableDensity(callerDensity) === undefined) {
+    return errorResponse('INVALID_ARGS', 'coordinateDensity must be a positive number.', {
+      dispatched: 'no',
+    });
+  }
   const densities = await androidObservation.openDensityScope();
   const dispatchInScope = async (routed: LockedRequestScope) =>
     await densities.run(async () => await dispatch(routed));
   if (scope.req.command === 'batch') {
-    return nativeBatchStepRefusal(scope) ?? (await dispatchInScope(scope));
+    return hostedDpBatchRefusal(scope) ?? (await dispatchInScope(scope));
   }
   if (!commandCarriesScreenGeometry(scope.req.command)) return await dispatchInScope(scope);
-  if (unit !== 'dp') {
-    return wholePixelAmountRefusal(scope.req) ?? (await dispatchInScope(scope));
-  }
+  if (unit !== 'dp')
+    return await dispatchInScope({ ...scope, req: withRoundedPixelAmounts(scope.req) });
   const frame = await openFrame(scope, androidObservation, densities);
   if ('refusal' in frame) return frame.refusal;
   let response: DaemonResponse;
@@ -101,22 +111,17 @@ async function openFrame(
   const sessionDevice = scope.existingSession?.device;
   const convertsInbound = toPixels !== undefined && sessionDevice?.platform === 'android';
   const inboundDensity = convertsInbound
-    ? await readDensity(sessionDevice, androidObservation)
+    ? ((await readDensity(sessionDevice, scope.req, androidObservation)) ??
+      usableDensity(scope.req.meta?.coordinateDensity))
     : undefined;
   if (convertsInbound && inboundDensity === undefined) {
     return { refusal: densityUnknownRefusal() };
   }
-  let req = scope.req;
-  if (toPixels && inboundDensity !== undefined) {
-    req = toPixels((value) => Math.round(value * inboundDensity));
-  } else if (sessionDevice !== undefined) {
-    // dp on a platform other than Android is the native unit, so a fraction only rounds.
-    req = withRoundedPixelAmounts(req);
-  } else {
-    // No device yet says which unit applies, so the request must be valid in either.
-    const refusal = wholePixelAmountRefusal(req);
-    if (refusal) return { refusal };
-  }
+  // dp on a platform other than Android is the native unit, so its amounts only round.
+  const req =
+    toPixels && inboundDensity !== undefined
+      ? toPixels((value) => Math.round(value * inboundDensity))
+      : withRoundedPixelAmounts(scope.req);
   let boundDevice: DeviceInfo | undefined;
   return {
     scope: {
@@ -141,7 +146,8 @@ async function openFrame(
       const pixelDensity =
         densities.measured(device) ??
         inboundDensity ??
-        (await readDensity(device, androidObservation));
+        (await readDensity(device, scope.req, androidObservation)) ??
+        usableDensity(scope.req.meta?.coordinateDensity);
       return pixelDensity === undefined ? { unit: 'px' } : { unit: 'dp', pixelDensity };
     },
   };
@@ -168,84 +174,71 @@ function densityUnknownRefusal(): DaemonResponse {
       coordinates: { unit: 'px' },
     },
     {
-      hint: 'Send this request with coordinateUnit native and physical pixels. The density is read for each request, and a device that local adb does not reach has none before dispatch.',
+      hint: 'Send coordinateDensity with the pixelDensity of an earlier coordinates label, or send this request with coordinateUnit native and physical pixels. A device that local adb does not reach has no density of its own before dispatch.',
     },
   );
 }
 
-/** The pixel amounts a request may send, by where they sit. */
-type PixelAmountCarrier = Readonly<{ flags?: Record<string, unknown>; input?: unknown }>;
-
-const PIXEL_AMOUNTS = [
-  ['jitterPx', (req: PixelAmountCarrier) => req.flags?.jitterPx],
-  ['pixels', (req: PixelAmountCarrier) => req.flags?.pixels],
-  ['distance', (req: PixelAmountCarrier) => (isRecord(req.input) ? req.input.distance : undefined)],
-] as const;
-
 /**
- * A native batch is checked whole before its first step runs, so a fraction in a later step never
- * follows a step that already changed the device. A dp batch needs no check: each step converts
- * or rounds its own amounts on whichever device it reaches. A batch that does not normalize is
- * left to the batch runner to refuse.
+ * A dp batch on a hosted Android session that brought no `coordinateDensity` is refused whole before
+ * its first step runs when any step sends geometry: no density can be read for such a device
+ * before dispatch, so that step would fail after the earlier ones already changed the device. A
+ * batch that does not normalize is left to the batch runner to refuse.
  */
-function nativeBatchStepRefusal(scope: LockedRequestScope): DaemonResponse | undefined {
-  if (scope.req.meta?.coordinateUnit === 'dp') return undefined;
+function hostedDpBatchRefusal(scope: LockedRequestScope): DaemonResponse | undefined {
+  const device = scope.existingSession?.device;
+  if (
+    scope.req.meta?.coordinateUnit !== 'dp' ||
+    scope.req.meta.coordinateDensity !== undefined ||
+    device?.platform !== 'android' ||
+    !isActiveProviderDevice(device)
+  ) {
+    return undefined;
+  }
   let steps: NormalizedBatchStep[];
   try {
-    steps = validateAndNormalizeBatchSteps(scope.req.flags?.batchSteps, Number.POSITIVE_INFINITY);
+    steps = validateAndNormalizeBatchSteps(
+      scope.req.flags?.batchSteps,
+      scope.req.flags?.batchMaxSteps ?? DEFAULT_BATCH_MAX_STEPS,
+    );
   } catch {
     return undefined;
   }
-  for (const [index, step] of steps.entries()) {
-    if (!commandCarriesScreenGeometry(step.command)) continue;
-    const refusal = wholePixelAmountRefusal(step);
-    if (refusal && !refusal.ok) {
-      return {
+  const index = steps.findIndex(
+    (step) =>
+      commandCarriesScreenGeometry(step.command) &&
+      readRequestGeometry({ ...scope.req, ...step }) !== undefined,
+  );
+  if (index < 0) return undefined;
+  const refusal = densityUnknownRefusal();
+  return refusal.ok
+    ? refusal
+    : {
         ...refusal,
         error: { ...refusal.error, details: { ...refusal.error.details, step: index + 1 } },
       };
-    }
-  }
-  return undefined;
 }
 
+/**
+ * A pixel amount is a whole number of native units: a fraction rounds, as it always did. A
+ * negative amount stays as sent, so the handler refuses it.
+ */
 function withRoundedPixelAmounts(req: DaemonRequest): DaemonRequest {
-  const round = (value: unknown) =>
-    typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : undefined;
+  const round = (value: number) => Math.round(value);
   return {
     ...req,
     ...(req.flags
       ? {
           flags: withFields(req.flags, {
-            jitterPx: round(req.flags.jitterPx),
-            pixels: round(req.flags.pixels),
+            jitterPx: scaleNumber(req.flags.jitterPx, round),
+            pixels: scaleNumber(req.flags.pixels, round),
           }),
         }
       : {}),
     ...(isRecord(req.input)
-      ? { input: withFields(req.input, { distance: round(req.input.distance) }) }
+      ? { input: withFields(req.input, { distance: scaleNumber(req.input.distance, round) }) }
       : {}),
   };
-}
-
-/**
- * A pixel amount sent in the native unit must be a whole number, as the native schema always
- * required. Only the dp conversion rounds a fraction, so the refusal names that route.
- */
-function wholePixelAmountRefusal(req: PixelAmountCarrier): DaemonResponse | undefined {
-  const fractional = PIXEL_AMOUNTS.find(([, read]) => {
-    const value = read(req);
-    return typeof value === 'number' && !Number.isInteger(value);
-  });
-  if (fractional === undefined) return undefined;
-  return errorResponse(
-    'INVALID_ARGS',
-    `${fractional[0]} must be a whole number in the native coordinate unit.`,
-    { field: fractional[0], dispatched: 'no' },
-    {
-      hint: 'Round it, or send coordinateUnit dp, which accepts a fraction and rounds it.',
-    },
-  );
 }
 
 async function labeledResponse(response: DaemonResponse, frame: Frame): Promise<DaemonResponse> {
@@ -427,17 +420,30 @@ function screenshotDensity(
 }
 
 /**
- * One `wm density` read, on a device local adb reaches. A read that fails is not a refusal: the
- * caller asked for a unit, not for this read, so the response names the unit it is in instead.
+ * One `wm density` read, on a device local adb reaches, bounded by the request's deadline and
+ * canceled with it. A read that fails is not a refusal: the caller asked for a unit, not for this
+ * read, so the response names the unit it is in instead.
  */
 async function readDensity(
   device: DeviceInfo,
+  req: DaemonRequest,
   androidObservation: AndroidObservationAdapter,
 ): Promise<number | undefined> {
   if (isActiveProviderDevice(device)) return undefined;
+  const requestId = req.meta?.requestId;
+  const deadlineMs = getRequestDeadlineMs(requestId);
+  const signal = getRequestSignal(requestId);
   try {
-    return await androidObservation.readPixelDensity(device);
+    return await androidObservation.readPixelDensity(device, {
+      signal,
+      timeoutMs: Math.max(
+        1,
+        Math.min(DENSITY_READ_TIMEOUT_MS, (deadlineMs ?? Infinity) - Date.now()),
+      ),
+    });
   } catch (error) {
+    // A canceled request stays canceled; only a failed read answers with no density.
+    if (signal?.aborted) throw error;
     emitDiagnostic({
       level: 'warn',
       phase: 'android_pixel_density_read_failed',
@@ -458,8 +464,15 @@ function withFields<T extends Record<string, unknown>>(
   return present.length === 0 ? record : { ...record, ...Object.fromEntries(present) };
 }
 
+/** A non-negative amount, scaled; anything else stays as sent for the handler to judge. */
 function scaleNumber(value: unknown, scale: Scale): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? scale(value) : undefined;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? scale(value)
+    : undefined;
+}
+
+function usableDensity(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 function scalePoint(value: unknown, scale: Scale): Record<string, unknown> | undefined {

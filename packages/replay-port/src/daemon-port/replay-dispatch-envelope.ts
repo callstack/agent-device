@@ -66,7 +66,7 @@ function mergeReplayDispatch<Private extends ReplayPrivateAdmission>(
  * one place it is folded in, so the merge order is production code and not each caller's copy.
  *
  * A `.ad` script and a Maestro flow hold native coordinates, so no nested request inherits the
- * caller's `coordinateUnit`: the daemon would otherwise read their points as dp.
+ * caller's `coordinateUnit` or `coordinateDensity`: the daemon would otherwise read their points as dp.
  */
 export function replayInvokeOverDispatch<Private extends ReplayPrivateAdmission>(
   invoke: (request: ReplayRequest<Private>) => Promise<DaemonResponse>,
@@ -74,7 +74,11 @@ export function replayInvokeOverDispatch<Private extends ReplayPrivateAdmission>
 ): ReplayInvoke {
   return async ({ dispatch, meta, ...rest }: ReplayDispatchRequest) => {
     const internal = mergeReplayDispatch(base.internal, dispatch);
-    const { coordinateUnit: _coordinateUnit, ...inherited } = meta ?? {};
+    const {
+      coordinateUnit: _coordinateUnit,
+      coordinateDensity: _coordinateDensity,
+      ...inherited
+    } = meta ?? {};
     const wire = meta === undefined ? rest : { ...rest, meta: inherited };
     return await invoke(internal ? { ...wire, internal } : wire);
   };

@@ -85,9 +85,11 @@ export function createAndroidObservationAdapter(
       return { width: Number(match[1]), height: Number(match[2]) };
     },
     openDensityScope: async () => createAndroidDensityScope(),
-    async readPixelDensity(device) {
+    async readPixelDensity(device, { timeoutMs, signal }) {
       const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', ['wm', 'density']), {
         allowFailure: true,
+        timeoutMs,
+        signal,
       });
       return result.exitCode === 0 ? parseAndroidWmDensity(result.stdout) : undefined;
     },

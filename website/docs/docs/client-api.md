@@ -117,12 +117,13 @@ Android reports geometry in physical pixels by default. Set `coordinateUnit: 'dp
 ```ts
 import { createAgentDeviceClient } from 'agent-device';
 
-// Assumes a session is already open on a local Android device, where the daemon can run
-// `adb shell wm density`, for example with client.apps.open().
+// Assumes a session is already open on the device, for example with client.apps.open().
 const client = createAgentDeviceClient({ coordinateUnit: 'dp' });
 const snapshot = await client.capture.snapshot();
 if (snapshot.coordinates?.unit === 'dp') {
-  await client.interactions.press({ x: 120, y: 340 }); // dp
+  // A hosted device needs the density the snapshot measured; a local one reads its own.
+  const coordinateDensity = snapshot.coordinates.pixelDensity;
+  await client.interactions.press({ x: 120, y: 340, coordinateDensity }); // dp
 }
 await client.capture.snapshot({ coordinateUnit: 'native' }); // the native unit for this call
 ```
@@ -130,16 +131,17 @@ await client.capture.snapshot({ coordinateUnit: 'native' }); // the native unit 
 With `coordinateUnit: 'dp'`:
 
 - Node rects, `viewport`, the keyboard `frame`, the points that press, find, swipe, gesture, and scroll report, audit finding rects, screenshot overlay `rect`s, and the geometry in error `details` are in dp. Values keep their fraction. An overlay's `overlayRect` and `center` stay in image pixels. An Android screenshot also reports `pixelDensity`, `logicalWidth`, and `logicalHeight`, except a `--scale`d capture, whose image is not at the display's pixels.
-- On Android, the points, gesture deltas, fling `distance`, scroll `pixels`, and press `jitterPx` you send are dp, rounded to whole pixels, in a batch step too. They may carry a fraction. On every other platform, dp is the native unit, and a fractional `distance`, `pixels`, or `jitterPx` is rounded to a whole number. Without `coordinateUnit: 'dp'`, those three amounts must be whole numbers. A fraction is refused with `INVALID_ARGS` before anything reaches the device, and in a batch, every step is checked before the first one runs. The `jitterPx` limit of 100 pixels applies after the conversion, so the dp limit is 100 divided by the density. A `.ad` script recorded in dp mode keeps physical pixels, and a replay or Maestro flow never inherits the unit.
+- On Android, the points, gesture deltas, fling `distance`, scroll `pixels`, and press `jitterPx` you send are dp, rounded to whole pixels, in a batch step too. They may carry a fraction. On every other platform, dp is the native unit. Without `coordinateUnit: 'dp'`, nothing is converted. In every case, a fractional `distance`, `pixels`, or `jitterPx` is rounded to a whole number of native units, as before. The `jitterPx` limit of 100 pixels applies after the conversion, so the dp limit is 100 divided by the density. A `.ad` script recorded in dp mode keeps physical pixels, and a replay or Maestro flow never inherits the unit.
 - A command that carries screen geometry names its unit in `coordinates` once the request reached a device, and an error in `details.coordinates`: `{ unit: 'dp', pixelDensity }`; `{ unit: 'px' }`, physical pixels on an Android device with no density source, and the native pixels of the web, Linux, HarmonyOS, and Vega, where nothing is converted; or `{ unit: 'pt' }` on Apple targets. Other commands, and requests refused before a device was chosen, carry no label. Text in `message` and `warning` fields stays in the native unit.
-- When no density can be read for a request before dispatch, a dp request that sends points, deltas, distances, or pixel amounts is refused with `coordinate_unit_density_unknown` before anything reaches the device. Send it in native pixels instead. A read or a request with no geometry of its own still answers, in pixels labeled `px`.
+- When no density is known for a request before dispatch, a dp request that sends points, deltas, distances, or pixel amounts is refused with `coordinate_unit_density_unknown` before anything reaches the device. Pass `coordinateDensity`, or send native pixels. A dp batch on a hosted device without `coordinateDensity` is refused this way before its first step runs. A read or a request with no geometry of its own still answers, in pixels labeled `px`.
 
 Each request finds its own density, and nothing carries over to the next request:
 
 - A request that captures, such as `snapshot`, `find`, a cropped screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
 - Otherwise, one `adb shell wm density` read on a local device supplies the density. A request that sends coordinates makes this read before it dispatches.
+- When the daemon measures none, it uses the `coordinateDensity` you pass, the `pixelDensity` of an earlier `coordinates` label. A hosted Android device (Limrun, BrowserStack, TestMu AI, Revyl) has no `wm density` read, so a dp request that sends geometry needs it.
 
-So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request. A device that local adb does not reach, such as a Limrun, WebDriver, or Revyl device, refuses a dp request that sends geometry. A capture on it that measures a density still reports its geometry in dp. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
+So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request that measures. A `coordinateDensity` you pass stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
 
 ## Daemon lifecycle
 

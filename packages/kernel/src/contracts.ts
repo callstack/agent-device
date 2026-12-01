@@ -157,6 +157,12 @@ export type DaemonRequestMeta = {
   includeCost?: boolean;
   responseLevel?: ResponseLevel;
   coordinateUnit?: CoordinateUnit;
+  /**
+   * Physical pixels per dp the caller vouches for, from an earlier `coordinates.pixelDensity`. A
+   * dp request converts with it only when the daemon measures none itself, such as on a hosted
+   * device before dispatch.
+   */
+  coordinateDensity?: number;
   cwd?: string;
   /** The client's `DEVELOPER_DIR`, applied to the commands a local daemon spawns for this request. */
   developerDir?: string;

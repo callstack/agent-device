@@ -34,10 +34,18 @@ test.each([
     openApp: vi.fn(async () => {}),
   });
 
-  await expect(observer.readPixelDensity(device)).resolves.toBe(row.pixelDensity);
-  await expect(observer.readPixelDensity(device)).resolves.toBe(row.pixelDensity);
+  await expect(observer.readPixelDensity(device, { timeoutMs: 5_000 })).resolves.toBe(
+    row.pixelDensity,
+  );
+  await expect(observer.readPixelDensity(device, { timeoutMs: 5_000 })).resolves.toBe(
+    row.pixelDensity,
+  );
   expect(runAdb).toHaveBeenCalledTimes(2);
-  expect(runAdb).toHaveBeenCalledWith(device, ['shell', 'wm', 'density'], { allowFailure: true });
+  expect(runAdb).toHaveBeenCalledWith(device, ['shell', 'wm', 'density'], {
+    allowFailure: true,
+    timeoutMs: 5_000,
+    signal: undefined,
+  });
 });
 
 test('a scope sees only the densities its own captures measured, even when scopes overlap', async () => {

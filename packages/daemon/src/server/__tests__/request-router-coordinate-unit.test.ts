@@ -436,22 +436,13 @@ test('an unknown coordinate unit is refused before dispatch', async () => {
 
 test.each([
   {
-    name: 'press jitterPx',
-    req: request(
-      'press',
-      { positionals: ['100', '200'], flags: { noRecord: true, jitterPx: 2.5 } },
-      'native',
-    ),
-    field: 'jitterPx',
-  },
-  {
     name: 'scroll pixels',
     req: request(
       'scroll',
       { positionals: ['down'], flags: { noRecord: true, pixels: 12.5 } },
       'native',
     ),
-    field: 'pixels',
+    sent: () => sent.scrolls.map(({ options }) => options.pixels),
   },
   {
     name: 'fling distance',
@@ -460,45 +451,17 @@ test.each([
       { input: { kind: 'fling', direction: 'up', origin: { x: 100, y: 600 }, distance: 12.5 } },
       'native',
     ),
-    field: 'distance',
+    sent: () =>
+      sent.gestures.map((gesture) => ('distance' in gesture ? gesture.distance : undefined)),
   },
-])('a native fractional $name is refused before dispatch', async ({ req, field }) => {
+])('a native fractional $name rounds to a whole pixel, as before', async ({ req, sent }) => {
   const { handler } = makeHandler();
 
   const response = await handler(req);
 
-  expect(response).toMatchObject({
-    ok: false,
-    error: { code: 'INVALID_ARGS', details: { field, dispatched: 'no' } },
-  });
-  expect([...sent.taps, ...sent.scrolls, ...sent.gestures]).toEqual([]);
+  expect(response).toMatchObject({ ok: true });
+  expect(sent()).toEqual([13]);
 });
-
-test.each([
-  { name: 'Android', device: ANDROID_EMULATOR },
-  { name: 'iOS', device: IOS_SIMULATOR },
-])(
-  'a native batch on $name refuses a fractional step before its first step runs',
-  async ({ device }) => {
-    const unit = 'native';
-    const { handler } = makeHandler(device);
-    const scroll = {
-      command: 'scroll',
-      positionals: ['down'],
-      flags: { noRecord: true, pixels: 12.5 },
-    };
-
-    const response = await handler(
-      request('batch', { flags: { batchSteps: [PRESS_STEP, scroll] } }, unit),
-    );
-
-    expect(response).toMatchObject({
-      ok: false,
-      error: { code: 'INVALID_ARGS', details: { field: 'pixels', step: 2, dispatched: 'no' } },
-    });
-    expect(sent.taps).toEqual([]);
-  },
-);
 
 test.each([
   { name: 'a dp scroll on Android', device: ANDROID_EMULATOR, pixels: [31] },
@@ -582,7 +545,7 @@ test('an Android screenshot size stays fractional, a scaled one gets none, and a
 test.each([
   {
     name: 'unmeasured refuses a dp press and answers a snapshot in labeled pixels',
-    device: {},
+    meta: {},
     taps: [],
     press: {
       ok: false,
@@ -590,8 +553,15 @@ test.each([
     },
     snapshot: { ok: true, data: { nodes: [{ rect: RECT }], coordinates: { unit: 'px' } } },
   },
+  {
+    name: 'passed by the caller converts a dp press with it',
+    meta: { coordinateDensity: 2 },
+    taps: [{ x: 200, y: 400 }],
+    press: { ok: true, data: { x: 100, y: 200, coordinates: { unit: 'dp', pixelDensity: 2 } } },
+    snapshot: { ok: true, data: { nodes: [{ rect: { x: 50, y: 250 } }] } },
+  },
 ])('a provider device whose density is $name', async (row) => {
-  const device = { ...ANDROID_EMULATOR, id: 'webdriver:android:lease-1', ...row.device };
+  const device = { ...ANDROID_EMULATOR, id: 'webdriver:android:lease-1' };
   const runAdb = vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'device not found' }));
   const host = { runAdb, readSnapshotNodes: async () => [], openApp: async () => {} };
   const { handler } = makeHandler(device, {
@@ -600,13 +570,45 @@ test.each([
   installProviderDeviceAdmission({ isActive: (candidate) => candidate.id === device.id });
 
   try {
-    expect(await handler(request('press', { positionals: ['100', '200'] }))).toMatchObject(
-      row.press,
-    );
-    expect(await handler(request('snapshot'))).toMatchObject(row.snapshot);
+    expect(
+      await handler(request('press', { positionals: ['100', '200'], meta: row.meta })),
+    ).toMatchObject(row.press);
+    expect(await handler(request('snapshot', { meta: row.meta }))).toMatchObject(row.snapshot);
     expect(points(sent.taps)).toEqual(row.taps);
     expect(runAdb).not.toHaveBeenCalled();
   } finally {
     installProviderDeviceAdmission({ isActive: () => false });
   }
+});
+
+test('a dp batch on a hosted device without a density is refused before its first step', async () => {
+  const device = { ...ANDROID_EMULATOR, id: 'webdriver:android:lease-2' };
+  const { handler } = makeHandler(device);
+  installProviderDeviceAdmission({ isActive: (candidate) => candidate.id === device.id });
+
+  try {
+    const fill = { command: 'fill', positionals: ['@e1', 'a'], flags: { noRecord: true } };
+    const response = await handler(request('batch', { flags: { batchSteps: [fill, PRESS_STEP] } }));
+
+    expect(response).toMatchObject({
+      ok: false,
+      error: {
+        details: { reason: 'coordinate_unit_density_unknown', step: 2, dispatched: 'no' },
+      },
+    });
+    expect([...sent.fills, ...sent.taps]).toEqual([]);
+  } finally {
+    installProviderDeviceAdmission({ isActive: () => false });
+  }
+});
+
+test('a coordinateDensity that is not a positive number is refused before dispatch', async () => {
+  const { handler } = makeHandler();
+
+  const response = await handler(
+    request('press', { positionals: ['100', '200'], meta: { coordinateDensity: 0 } }),
+  );
+
+  expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS' } });
+  expect(sent.taps).toEqual([]);
 });

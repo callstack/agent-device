@@ -34,6 +34,7 @@ import type { MetroPrepareOptions } from '@agent-device/contracts/remote';
 import {
   isNonDefaultResponseLevel,
   readResponseCoordinates,
+  type ResponseCoordinates,
   type ResponseLevel,
 } from '@agent-device/kernel/contracts';
 import { AppError, throwDaemonError } from '@agent-device/kernel/errors';
@@ -382,6 +383,7 @@ export function createAgentDeviceClient(
           device,
           ...normalizeLaunchConfirmation(data),
           ...normalizeOpenForegroundComposition(data),
+          ...optionalCoordinates(data),
           identifiers: {
             session,
             deviceId: device?.id,
@@ -762,4 +764,11 @@ function mergeClientOptions(
   options: InternalRequestOptions,
 ): InternalRequestOptions {
   return { ...config, ...options };
+}
+
+function optionalCoordinates(
+  data: Record<string, unknown>,
+): Partial<Record<'coordinates', ResponseCoordinates>> {
+  const coordinates = readResponseCoordinates(data.coordinates);
+  return coordinates ? { coordinates } : {};
 }
