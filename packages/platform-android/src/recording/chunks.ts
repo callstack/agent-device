@@ -1,7 +1,11 @@
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { provesAndroidScreenRecordTermination } from '@agent-device/contracts/screen-recording-runtime-host';
+import { AppError } from '@agent-device/kernel/errors';
 import type { NativePathDisposition } from '@agent-device/contracts/recording-native-path';
-import type { ScreenRecordingStartInput } from '@agent-device/contracts/screen-recording-runtime';
+import {
+  SCREEN_RECORDING_OUTPUT_REASONS,
+  type ScreenRecordingStartInput,
+} from '@agent-device/contracts/screen-recording-runtime';
 import { chunkPathAt } from '@agent-device/capture-kit/recording-output-path';
 import type { NativeChunk } from './manifest.ts';
 
@@ -128,26 +132,101 @@ export async function waitForStableArtifacts(
   chunks: readonly NativeChunk[],
 ): Promise<void> {
   for (const chunk of chunks) {
-    let previousSize: number | undefined;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const size = await transport.size(chunk.remotePath);
-      if (typeof size === 'number' && size > 0 && size === previousSize) break;
-      previousSize = typeof size === 'number' && size > 0 ? size : undefined;
-      if (attempt === 2)
-        throw new Error(`Android recording artifact is not stable: ${chunk.remotePath}`);
-      await new Promise<void>((resolve) => setTimeout(resolve, 250));
-    }
+    const observed = await observeArtifactSize(transport, chunk);
+    if (observed === 'empty') throw new AndroidRecordingArtifactLost(chunk.remotePath);
+    if (observed === 'unsettled')
+      throw new Error(`Android recording artifact is not stable: ${chunk.remotePath}`);
   }
 }
 
-/** Pulls each device chunk to its host path under `outputPath`, retrying until the host copy plays. */
+/**
+ * The path of a manifest's only chunk, with no pending recorder, when every size probe finds its
+ * file empty or absent. Anything else answers `undefined`: no single chunk is proven to hold no video.
+ */
+export async function lostOnlyChunk(
+  transport: Transport,
+  manifest: Readonly<{ chunks: readonly NativeChunk[]; pendingRemotePath?: string }>,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const [only, ...rest] = manifest.chunks;
+  if (!only || rest.length > 0 || manifest.pendingRemotePath !== undefined) return undefined;
+  const lost = await chunkHoldsNoVideo(transport, only, signal);
+  signal?.throwIfAborted();
+  return lost ? only.remotePath : undefined;
+}
+
+/** Whether every size probe of the chunk's file found it empty or absent: it holds no video. */
+async function chunkHoldsNoVideo(
+  transport: Transport,
+  chunk: NativeChunk,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return (await observeArtifactSize(transport, chunk, signal)) === 'empty';
+}
+
+/**
+ * Up to three size probes of a chunk's file. `stable` is the same positive size twice in a row;
+ * `empty` is every answer empty or absent; anything else, including a probe that could not answer,
+ * is `unsettled`.
+ */
+async function observeArtifactSize(
+  transport: Transport,
+  chunk: NativeChunk,
+  signal?: AbortSignal,
+): Promise<'stable' | 'empty' | 'unsettled'> {
+  let previousSize: number | undefined;
+  let everyAnswerEmpty = true;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const size = await transport.size(chunk.remotePath, signal);
+    if (typeof size === 'number' && size > 0 && size === previousSize) return 'stable';
+    previousSize = typeof size === 'number' && size > 0 ? size : undefined;
+    if (size !== 0 && size !== undefined) everyAnswerEmpty = false;
+    if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  }
+  return everyAnswerEmpty ? 'empty' : 'unsettled';
+}
+
+/**
+ * Pulls each device chunk to its host path under `outputPath`, retrying until the host copy plays.
+ * `sniff` is the host's container check (`ftyp` and `moov`), which tells a copy that is no video at
+ * all from one a validator merely could not confirm in time.
+ */
 export async function pullChunks(
   transport: Transport,
   chunks: readonly NativeChunk[],
   outputPath: string,
+  sniff: (hostPath: string) => Promise<void>,
 ): Promise<void> {
   for (const [offset, chunk] of chunks.entries()) {
-    await pullPlayableChunk(transport, chunk.remotePath, chunkPathAt(outputPath, offset + 1));
+    await pullPlayableChunk(
+      transport,
+      chunk.remotePath,
+      chunkPathAt(outputPath, offset + 1),
+      sniff,
+    );
+  }
+}
+
+/**
+ * The device answered that a chunk's file holds no video: every size probe found it empty or absent,
+ * or every pull succeeded and no copy had a video container. A recorder a reboot killed leaves exactly
+ * this, before its data reached storage or before it wrote its index. A probe or pull that could not
+ * run, and a copy a validator could not confirm in time, are not this loss. `hostPath` is the copy
+ * the pulls wrote, the only host file this collection owns.
+ */
+export class AndroidRecordingArtifactLost extends Error {
+  readonly remotePath: string;
+  readonly hostPath: string | undefined;
+
+  constructor(remotePath: string, hostPath?: string) {
+    super(
+      hostPath === undefined
+        ? `Android recording artifact holds no video: ${remotePath}`
+        : 'failed to retrieve playable Android recording',
+    );
+    this.name = 'AndroidRecordingArtifactLost';
+    this.remotePath = remotePath;
+    this.hostPath = hostPath;
   }
 }
 
@@ -252,13 +331,34 @@ async function pullPlayableChunk(
   transport: Transport,
   remotePath: string,
   outputPath: string,
+  sniff: (hostPath: string) => Promise<void>,
 ): Promise<void> {
+  let everyCopyHadNoContainer = true;
   for (let attempt = 0; attempt < PLAYABLE_PULL_ATTEMPTS; attempt += 1) {
     const pulled = await transport.pullPlayable({ remotePath, outputPath });
     if (pulled.exitCode === 0 && pulled.playable) return;
+    if (pulled.exitCode !== 0 || !(await lacksVideoContainer(sniff, outputPath)))
+      everyCopyHadNoContainer = false;
     if (attempt + 1 < PLAYABLE_PULL_ATTEMPTS) await delay(PLAYABLE_PULL_INTERVAL_MS);
   }
+  if (everyCopyHadNoContainer) throw new AndroidRecordingArtifactLost(remotePath, outputPath);
   throw new Error('failed to retrieve playable Android recording');
+}
+
+/** Whether the host's container check refused the copy as no video, by its typed reason. */
+async function lacksVideoContainer(
+  sniff: (hostPath: string) => Promise<void>,
+  hostPath: string,
+): Promise<boolean> {
+  try {
+    await sniff(hostPath);
+    return false;
+  } catch (error) {
+    return (
+      error instanceof AppError &&
+      error.details?.reason === SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason
+    );
+  }
 }
 
 async function waitForStopped(
