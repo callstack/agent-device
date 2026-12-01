@@ -11,12 +11,7 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 import { writeCommandOutput } from '../commands/shared.ts';
 import { resolveCloudCatalogAccess } from './cloud-catalog-access.ts';
 import { readMicroUsd } from './cloud-session-api.ts';
-import {
-  filterCatalog,
-  formatCatalog,
-  isCatalogDetails,
-  type CatalogDetails,
-} from './cloud-catalog-devices.ts';
+import { filterCatalog, formatCatalog, type CatalogDetails } from './cloud-catalog-devices.ts';
 
 const AVAILABILITY_STATES = ['available', 'unavailable', 'unknown'] as const;
 const AVAILABILITY_REASONS = [
@@ -70,7 +65,7 @@ export async function runCloudCatalog(options: {
   });
   const filtered = filterCatalog(vendors, options);
   await writeCommandOutput({ json }, filtered, () =>
-    filtered.length === 0 ? 'No cloud vendors listed.' : formatCatalog(filtered),
+    filtered.length === 0 ? 'No cloud vendors listed.' : formatCatalog(filtered, options),
   );
 }
 
@@ -131,8 +126,7 @@ function isCloudVendorRow(value: unknown): value is CloudVendorRow {
     typeof row.available === 'boolean' &&
     isOptional(row.usdMicrosPerMinute, isMicros) &&
     isOptional(row.minMinutes, isPositiveInteger) &&
-    isOptional(row.availability, isAvailability) &&
-    isCatalogDetails(row)
+    isOptional(row.availability, isAvailability)
   );
 }
 

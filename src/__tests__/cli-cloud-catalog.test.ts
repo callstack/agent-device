@@ -202,6 +202,45 @@ test('lists authenticated cloud vendors in text and JSON without a named session
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
+test('connect cloud list forwards model filters to JSON output', async () => {
+  const phone = { id: 'one', name: 'One', form: 'phone', os: [{ name: 'iOS 27' }] };
+  const tablet = { id: 'two', name: 'Two', form: 'tablet', os: [{ name: 'iOS 26' }] };
+  const row = {
+    vendor: 'provider-a',
+    platform: 'ios',
+    usdPerMinute: 0.1,
+    capabilities: [],
+    viewer: true,
+    available: true,
+    devices: [phone, tablet, { id: 'future', name: 'Future', form: 'foldable' }],
+    stats: { connectSecondsP50: null },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json([row])),
+  );
+  const env = {
+    AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example',
+    AGENT_DEVICE_CLOUD_API_KEY: 'cloud-api-test-key',
+    AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: 'https://cloud.example',
+  };
+  const result = await runCliCapture(['connect', 'cloud', 'list', '--form', 'phone', '--json'], {
+    env,
+    stateDirPrefix: 'agent-device-cloud-catalog-',
+  });
+  expect(result.code, result.stderr).toBeNull();
+  expect(JSON.parse(result.stdout).data).toEqual([{ ...row, devices: [phone] }]);
+  const options = { env, stateDirPrefix: 'agent-device-cloud-catalog-' };
+  const raw = await runCliCapture(['connect', 'cloud', 'list', '--json'], options);
+  expect(raw.code, raw.stderr).toBeNull();
+  expect(JSON.parse(raw.stdout).data).toEqual([row]);
+  const text = await runCliCapture(['connect', 'cloud', 'list'], options);
+  expect(text.code, text.stderr).toBeNull();
+  expect(text.stdout).toContain('One (one, phone, ios)');
+  expect(text.stdout).not.toContain('Future');
+  expect(text.stdout).not.toContain('typical connect');
+});
+
 test('connect list --live asks for fresh availability and renders it with an API key', async () => {
   const checkedAt = '2026-11-22T12:00:00.000Z';
   const rows = [

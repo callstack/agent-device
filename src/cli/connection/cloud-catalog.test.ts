@@ -191,10 +191,12 @@ test('device offers group across vendors and filters retain matching model data'
   const catalog = await listCloudVendors(baseUrl, 'example-key');
   expect(filterCatalog(catalog, {})).toEqual(rows);
   const text = formatCatalog(catalog);
-  expect(text.match(/Phone One \(phone-1, phone\)/g)).toHaveLength(1);
+  expect(text.match(/Phone One \(phone-1, phone, android\)/g)).toHaveLength(1);
   expect(text).toContain('OS: Android 15');
-  expect(text).toContain('provider-b  $0.0123/min  typical connect: 12 s  isolation: dedicated');
-  expect(text).toContain('provider-c  $0.04/min  minimum: 5 min');
+  expect(text).toContain(
+    'provider-b  OS: Android 15  $0.0123/min  typical connect: 12 s  isolation: dedicated',
+  );
+  expect(text).toContain('provider-c  OS: Android 15  $0.04/min  minimum: 5 min');
   expect(filterCatalog(catalog, { platform: 'ios' })).toEqual([]);
   expect(filterCatalog(catalog, { form: 'tablet' })).toEqual([{ ...rows[0], devices: [tablet] }]);
   expect(filterCatalog(catalog, { device: 'phone-1' })).toHaveLength(2);
@@ -213,15 +215,54 @@ test('device offers group across vendors and filters retain matching model data'
   expect(formatCatalog([legacyRow])).toBe(formatCloudVendorRow(legacyRow));
 });
 
-test.each([
-  ['unknown form', { devices: [{ id: 'x', name: 'X', form: 'laptop' }] }],
-  ['null OS', { models: [{ id: 'x', name: 'X', form: 'phone', os: [null] }] }],
-  ['text connect time', { stats: { connectSecondsP50: 'fast' } }],
-  ['numeric isolation', { traits: { isolation: 42 } }],
-])('rejects %s as malformed optional catalog details', async (_name, details) => {
-  stubVendors([{ ...legacyRow, ...details }]);
-  await expect(listCloudVendors(baseUrl, 'example-key')).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    message: 'Cloud session API returned an invalid vendor list.',
+test('ignores malformed presentation fields without changing the catalog', async () => {
+  const row = {
+    ...legacyRow,
+    devices: [
+      { id: 'x', name: 'Fold', form: 'foldable' },
+      { id: 'y', name: 'Good\nName', form: 'phone', os: [{ name: 'Android 15' }] },
+    ],
+    stats: { connectSecondsP50: null },
+  };
+  stubVendors([row]);
+  const catalog = await listCloudVendors(baseUrl, 'example-key');
+  expect(catalog).toEqual([row]);
+  const { formatCatalog } = await import('./cloud-catalog-devices.ts');
+  const output = formatCatalog(catalog);
+  expect(output).toContain(String.raw`Good\nName`);
+  expect(output).not.toContain('Fold');
+  expect(output).not.toContain('typical connect');
+});
+
+test('groups by platform and model id and shows each offer OS', async () => {
+  const { filterCatalog, formatCatalog } = await import('./cloud-catalog-devices.ts');
+  const model = (name: string, os: string[]) => ({
+    id: 'shared',
+    name,
+    form: 'phone',
+    os: os.map((name) => ({ name })),
   });
+  const rows = [
+    {
+      ...legacyRow,
+      platform: 'ios',
+      vendor: 'a',
+      devices: [model('First', ['iOS 27 beta', 'iOS 26'])],
+    },
+    { ...legacyRow, platform: 'ios', vendor: 'b', devices: [model('Second', ['iOS 26'])] },
+    { ...legacyRow, platform: 'android', vendor: 'c', devices: [model('Android', ['Android 27'])] },
+  ];
+  const output = formatCatalog(rows);
+  expect(output).toContain('First (shared, phone, ios)');
+  expect(output).not.toContain('Second (');
+  expect(output).toContain('Android (shared, phone, android)');
+  expect(output).toContain('a  OS: iOS 27 beta, iOS 26');
+  expect(output).toContain('b  OS: iOS 26');
+  for (const os of ['27', 'iOS 27', 'iOS 27 beta']) {
+    const filtered = filterCatalog(rows, { os });
+    const text = formatCatalog(filtered, { os });
+    expect(text).toContain('iOS 27 beta');
+    expect(text).not.toContain('iOS 26');
+    if (os.startsWith('iOS')) expect(text).not.toContain('Android 27');
+  }
 });

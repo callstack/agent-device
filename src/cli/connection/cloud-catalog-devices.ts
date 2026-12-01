@@ -1,76 +1,58 @@
 import { asCloudRecord, isCloudText } from '../cloud-response.ts';
 import type { CloudVendorRow } from './cloud-catalog.ts';
 
-type Os = { name: string; default?: boolean };
-type Device = {
-  id: string;
-  name: string;
-  form: string;
-  os?: Os[];
-  default?: boolean;
-  alpha?: boolean;
-};
+type Os = { name: string };
+type Device = { id: string; name: string; form: string; os?: unknown };
 export type CatalogDetails = {
-  displayName?: string;
-  devices?: Device[];
-  models?: Device[];
-  os?: Os[];
-  traits?: { isolation?: string };
-  stats?: { connectSecondsP50?: number; connectSecondsP90?: number };
-  recent?: { connectSecondsP50?: number; connectSecondsP90?: number };
+  displayName?: unknown;
+  devices?: unknown;
+  models?: unknown;
+  os?: unknown;
+  traits?: unknown;
+  stats?: unknown;
+  recent?: unknown;
 };
 type Filters = { platform?: string; form?: string; device?: string; os?: string };
 const forms = ['phone', 'tablet', 'watch', 'tv', 'headset'];
-const optional = (value: unknown, check: (v: unknown) => boolean) =>
-  value === undefined || check(value);
-const bool = (v: unknown) => typeof v === 'boolean';
-const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-function validOs(value: unknown): boolean {
-  const row = asCloudRecord(value);
-  return !!row && isCloudText(row.name) && optional(row.default, bool);
+function escapeText(value: string): string {
+  return value
+    .replaceAll('\n', String.raw`\n`)
+    .replaceAll('\r', String.raw`\r`)
+    .replaceAll('\t', String.raw`\t`);
 }
-function validDevice(value: unknown): boolean {
-  const row = asCloudRecord(value);
-  return (
-    !!row &&
-    isCloudText(row.id) &&
-    isCloudText(row.name) &&
-    typeof row.form === 'string' &&
-    forms.includes(row.form) &&
-    optional(row.os, (v) => Array.isArray(v) && v.every(validOs)) &&
-    optional(row.default, bool) &&
-    optional(row.alpha, bool)
-  );
+function devices(value: unknown): Device[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is Device => {
+    const row = asCloudRecord(item);
+    return (
+      !!row &&
+      isCloudText(row.id) &&
+      isCloudText(row.name) &&
+      typeof row.form === 'string' &&
+      forms.includes(row.form)
+    );
+  });
 }
-function validStats(value: unknown): boolean {
-  const row = asCloudRecord(value);
-  return (
-    !!row && optional(row.connectSecondsP50, number) && optional(row.connectSecondsP90, number)
-  );
-}
-export function isCatalogDetails(row: Record<string, unknown>): boolean {
-  return (
-    optional(row.displayName, isCloudText) &&
-    optional(row.devices, (v) => Array.isArray(v) && v.every(validDevice)) &&
-    optional(row.models, (v) => Array.isArray(v) && v.every(validDevice)) &&
-    optional(row.os, (v) => Array.isArray(v) && v.every(validOs)) &&
-    optional(row.traits, (v) => {
-      const traits = asCloudRecord(v);
-      return !!traits && optional(traits.isolation, isCloudText);
-    }) &&
-    optional(row.stats, validStats) &&
-    optional(row.recent, validStats)
-  );
+function versions(value: unknown): Os[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is Os => {
+    const row = asCloudRecord(item);
+    return !!row && isCloudText(row.name);
+  });
 }
 function matchesOs(name: string, query: string): boolean {
-  const a = name.toLowerCase().trim();
-  const b = query.toLowerCase().trim();
-  return (
-    a === b ||
-    (a.startsWith(b) && /^[.\s]/.test(a.slice(b.length))) ||
-    (/^\d+(?:\.\d+)*$/.test(b) &&
-      new RegExp(`(?:^|\\s)${b.replaceAll('.', String.raw`\.`)}(?:\\.|$)`).test(a))
-  );
+  const parse = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .match(/^(?:(\D+?)\s+)?(\d+)/);
+  const actual = parse(name);
+  const wanted = parse(query);
+  return !!actual && !!wanted && actual[2] === wanted[2] && (!wanted[1] || actual[1] === wanted[1]);
+}
+function modelVersions(model: Device, row: CloudVendorRow, os?: string): Os[] {
+  const all = versions(model.os ?? row.os);
+  return os ? all.filter((version) => matchesOs(version.name, os)) : all;
 }
 export function filterCatalog(rows: CloudVendorRow[], filters: Filters): CloudVendorRow[] {
   if (!filters.platform && !filters.form && !filters.device && !filters.os) return rows;
@@ -79,90 +61,87 @@ export function filterCatalog(rows: CloudVendorRow[], filters: Filters): CloudVe
 function filterRow(row: CloudVendorRow, filters: Filters): CloudVendorRow[] {
   if (filters.platform && row.platform.toLowerCase() !== filters.platform.toLowerCase()) return [];
   if (!filters.form && !filters.device && !filters.os) return [row];
-  if (!row.devices?.length && !row.models?.length) return filterLegacy(row, filters);
-  return filterModels(row, filters);
+  const all = [...devices(row.devices), ...devices(row.models)];
+  if (!all.length) return filterLegacy(row, filters);
+  const select = (value: unknown) =>
+    devices(value).filter((model) => matchesDevice(model, row, filters));
+  const selectedDevices = select(row.devices);
+  const selectedModels = select(row.models);
+  if (!selectedDevices.length && !selectedModels.length) return [];
+  return [
+    {
+      ...row,
+      ...(Array.isArray(row.devices) && { devices: selectedDevices }),
+      ...(Array.isArray(row.models) && { models: selectedModels }),
+    },
+  ];
 }
 function filterLegacy(row: CloudVendorRow, filters: Filters): CloudVendorRow[] {
   if (filters.form || filters.device) return [];
-  return filters.os && !(row.os ?? []).some((os) => matchesOs(os.name, filters.os!)) ? [] : [row];
+  return filters.os && !versions(row.os).some((os) => matchesOs(os.name, filters.os!)) ? [] : [row];
 }
-function filterModels(row: CloudVendorRow, filters: Filters): CloudVendorRow[] {
-  const select = (devices: Device[]) =>
-    devices.filter((device) => matchesDevice(device, row, filters));
-  const devices = row.devices && select(row.devices);
-  const models = row.models && select(row.models);
-  if (!devices?.length && !models?.length) return [];
-  return [{ ...row, ...(devices && { devices }), ...(models && { models }) }];
-}
-function matchesDevice(device: Device, row: CloudVendorRow, filters: Filters): boolean {
+function matchesDevice(model: Device, row: CloudVendorRow, filters: Filters): boolean {
   return (
-    (!filters.form || device.form === filters.form) &&
-    (!filters.device || device.id === filters.device) &&
-    (!filters.os || (device.os ?? row.os ?? []).some((os) => matchesOs(os.name, filters.os!)))
+    (!filters.form || model.form === filters.form) &&
+    (!filters.device || model.id === filters.device) &&
+    (!filters.os || modelVersions(model, row, filters.os).length > 0)
   );
 }
-export function formatCatalog(rows: CloudVendorRow[]): string {
+export function formatCatalog(rows: CloudVendorRow[], filters: Filters = {}): string {
   const groups = new Map<
     string,
-    { device: Device; offers: { row: CloudVendorRow; device: Device }[] }
+    { model: Device; platform: string; offers: { row: CloudVendorRow; model: Device }[] }
   >();
   const legacy: string[] = [];
   for (const row of rows) {
-    const devices = [...(row.devices ?? []), ...(row.models ?? [])].filter(
-      (device, index, all) =>
-        all.findIndex(
-          (other) =>
-            other.id === device.id && other.name === device.name && other.form === device.form,
-        ) === index,
+    const models = [...devices(row.devices), ...devices(row.models)].filter(
+      (model, index, all) => all.findIndex((other) => other.id === model.id) === index,
     );
-    if (!devices.length) {
+    if (!models.length) {
       legacy.push(formatCloudVendorRow(row));
       continue;
     }
-    for (const device of devices) {
-      const key = JSON.stringify([device.id, device.name, device.form]);
-      const group = groups.get(key) ?? { device, offers: [] };
-      group.offers.push({ row, device });
+    for (const model of models) {
+      const key = JSON.stringify([row.platform.toLowerCase(), model.id]);
+      const group = groups.get(key) ?? { model, platform: row.platform, offers: [] };
+      group.offers.push({ row, model });
       groups.set(key, group);
     }
   }
-  const result = [...groups.values()].map(({ device, offers }) => {
-    const versions = [
-      ...new Set(
-        offers.flatMap(({ row, device: model }) => (model.os ?? row.os ?? []).map((os) => os.name)),
-      ),
-    ];
-    const lines = [
-      `${device.name} (${device.id}, ${device.form})`,
-      `  OS: ${versions.join(', ') || 'unknown'}`,
-    ];
-    for (const { row } of offers) lines.push(formatOffer(row));
-    return lines.join('\n');
-  });
+  const result = [...groups.values()].map(({ model, platform, offers }) =>
+    [
+      `${escapeText(model.name)} (${escapeText(model.id)}, ${escapeText(model.form)}, ${escapeText(platform)})`,
+      ...offers.map(({ row, model: offerModel }) => formatOffer(row, offerModel, filters.os)),
+    ].join('\n'),
+  );
   return [...result, ...legacy].join('\n');
 }
-
-function formatOffer(row: CloudVendorRow): string {
+function formatOffer(row: CloudVendorRow, model: Device, os?: string): string {
   const minimum = row.minMinutes === undefined ? '' : `  minimum: ${row.minMinutes} min`;
-  const seconds = row.stats?.connectSecondsP50 ?? row.recent?.connectSecondsP50;
-  const time = seconds === undefined ? '' : `  typical connect: ${seconds} s`;
-  const isolation =
-    row.traits?.isolation === undefined ? '' : `  isolation: ${row.traits.isolation}`;
+  const stats = asCloudRecord(row.stats);
+  const recent = asCloudRecord(row.recent);
+  const rawSeconds = stats?.connectSecondsP50 ?? recent?.connectSecondsP50;
+  const time =
+    typeof rawSeconds === 'number' && Number.isFinite(rawSeconds) && rawSeconds >= 0
+      ? `  typical connect: ${rawSeconds} s`
+      : '';
+  const trait = asCloudRecord(row.traits)?.isolation;
+  const isolation = isCloudText(trait) ? `  isolation: ${escapeText(trait)}` : '';
   const live = row.availability
-    ? `  availability: ${row.availability.state}${row.availability.reason ? ` (${row.availability.reason})` : ''}`
+    ? `  availability: ${escapeText(row.availability.state)}${row.availability.reason ? ` (${escapeText(row.availability.reason)})` : ''}`
     : '';
-  return `  ${row.displayName ?? row.vendor}  $${formatRate(row.usdPerMinute)}/min${minimum}${time}${isolation}  live view: ${row.viewer ? 'yes' : 'no'}  available: ${row.available ? 'yes' : 'no'}${live}`;
+  const name = isCloudText(row.displayName) ? row.displayName : row.vendor;
+  const osNames = modelVersions(model, row, os).map((version) => escapeText(version.name));
+  return `  ${escapeText(name)}  OS: ${osNames.join(', ') || 'unknown'}  $${formatRate(row.usdPerMinute)}/min${minimum}${time}${isolation}  live view: ${row.viewer ? 'yes' : 'no'}  available: ${row.available ? 'yes' : 'no'}${live}`;
 }
-
 export function formatCloudVendorRow(row: CloudVendorRow): string {
   const minimum = row.minMinutes === undefined ? '' : `  minimum: ${row.minMinutes} min`;
   const { availability } = row;
   const live = availability
-    ? `  availability: ${availability.state}${availability.reason ? ` (${availability.reason})` : ''}`
+    ? `  availability: ${escapeText(availability.state)}${availability.reason ? ` (${escapeText(availability.reason)})` : ''}`
     : '';
-  return `${row.vendor} ${row.platform}  $${formatRate(row.usdPerMinute)}/min${minimum}  capabilities: ${row.capabilities.join(', ') || 'none'}  live view: ${row.viewer ? 'yes' : 'no'}  available: ${row.available ? 'yes' : 'no'}${live}`;
+  return `${escapeText(row.vendor)} ${escapeText(row.platform)}  $${formatRate(row.usdPerMinute)}/min${minimum}  capabilities: ${row.capabilities.map(escapeText).join(', ') || 'none'}  live view: ${row.viewer ? 'yes' : 'no'}  available: ${row.available ? 'yes' : 'no'}${live}`;
 }
-
 function formatRate(rate: number): string {
   if (rate === 0) return '0.00';
   return rate

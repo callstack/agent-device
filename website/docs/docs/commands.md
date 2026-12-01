@@ -2706,6 +2706,10 @@ Authenticate with the selected cloud's CLI login or `AGENT_DEVICE_CLOUD_API_KEY`
 | --- | --- |
 | `--config <path>` | Read operator settings, including the state directory, from this config file |
 | `--state-dir <path>` | Read the stored CLI login from this state directory |
+| `--platform <platform>` | Filter rows by platform |
+| `--form <phone\|tablet\|watch\|tv\|headset>` | Filter models by form |
+| `--os <name>` | Match the OS major version, case-insensitively, with an optional platform prefix; suffixes are ignored |
+| `--device <id>` | Filter models by ID |
 | `--live` | Request advisory availability |
 | `--json` | Print the catalog rows as JSON |
 
@@ -2757,6 +2761,7 @@ agent-device connect [cloud] list [--platform <platform>] [--form <form>] [--os 
 | `--app-url <url>` | Connect cloud: preload an app from an HTTPS archive |
 | `--needs <capability,...>` | Connect cloud: require each of these comma-separated capabilities |
 | `--show-viewer` | Connect cloud: open the live viewer in the browser |
+| `--form <phone\|tablet\|watch\|tv\|headset>` | Connect list: filter by device form |
 | `--target mobile\|tv\|desktop` | Device target class to match |
 | `--os <version\|range>` | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
