@@ -81,6 +81,17 @@ export const RECORDING_COMMAND_OUTPUT_SCHEMAS = {
         },
         ['recording', 'outPath', 'artifacts', 'durationMs', 'showTouches'],
       ),
+      objectSchema(
+        {
+          recording: constSchema('stopped'),
+          reason: constSchema('boot-ended'),
+          recorder: constSchema('confirmed'),
+          artifactStatus: constSchema('unavailable'),
+          artifacts: { type: 'array', items: artifactSchema, maxItems: 0 },
+          warning: stringSchema(),
+        },
+        ['recording', 'reason', 'recorder', 'artifactStatus', 'artifacts', 'warning'],
+      ),
     ],
   },
   trace: {
