@@ -603,6 +603,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `RPC_PREAUTH_CAPACITY_EXCEEDED` | The daemon has no free slot to receive and authenticate another RPC request. |
 | `RPC_PREAUTH_DEADLINE_EXCEEDED` | The RPC body or authentication did not finish before its preauthorization deadline, so nothing was dispatched. |
 
 ### Daemon lifecycle
