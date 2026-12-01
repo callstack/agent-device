@@ -10,6 +10,7 @@ import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-dev
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
 type Capture = { action: 'start' | 'stop'; family: string };
+type Send = (req: DaemonWireRequest) => Promise<DaemonResponse>;
 type Active = { generation: string; destination: string; order: number };
 type Pending = { generation: string; order: number };
 type RecordState = { active?: Active; pending: Pending[]; uncertain: boolean; nextOrder: number };
@@ -197,41 +198,62 @@ export async function sendRemoteCapture(
   baseUrl: string,
   req: DaemonWireRequest,
   stateDir: string,
-  send: (req: DaemonWireRequest) => Promise<DaemonResponse>,
+  send: Send,
 ): Promise<DaemonResponse> {
   const capture = captureOf(req);
-  if (!capture) {
-    const closedRecords =
-      req.command === 'close' ? await snapshotSessionCaptures(baseUrl, req, stateDir) : undefined;
-    const response = await send(req);
-    if (response.ok && closedRecords) await retireClosedSessionCaptures(closedRecords);
-    return response;
-  }
+  if (!capture) return await sendWithoutCapture(baseUrl, req, stateDir, send);
   const file = recordFile(stateDir, baseUrl, req, capture.family);
-  if (capture.action === 'stop') {
-    const active = await withRecordLock(file, async () => {
-      const current = readRecord(file);
-      return current?.pending.length === 0 && !current.uncertain ? current.active : undefined;
-    });
-    if (!active) return await send(req);
-    const hasExplicitPath = typeof req.meta?.clientArtifactPaths?.outPath === 'string';
-    const sent = hasExplicitPath
-      ? req
-      : { ...req, meta: { ...req.meta, captureId: active.generation } };
-    stopGenerations.set(sent, { file, generation: active.generation });
-    let response: DaemonResponse;
-    try {
-      response = await send(sent);
-    } catch (error) {
-      if (refusalDetails(undefined, error)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
-        await retireSuccessfulCaptureStop(sent);
-      throw error;
-    }
-    if (refusalDetails(response, undefined)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
-      await retireSuccessfulCaptureStop(sent);
-    return response;
-  }
+  return capture.action === 'stop'
+    ? await sendCaptureStop(file, req, send)
+    : await sendCaptureStart(file, req, send);
+}
 
+async function sendWithoutCapture(
+  baseUrl: string,
+  req: DaemonWireRequest,
+  stateDir: string,
+  send: Send,
+): Promise<DaemonResponse> {
+  const closedRecords =
+    req.command === 'close' ? await snapshotSessionCaptures(baseUrl, req, stateDir) : undefined;
+  const response = await send(req);
+  if (response.ok && closedRecords) await retireClosedSessionCaptures(closedRecords);
+  return response;
+}
+
+async function sendCaptureStop(
+  file: string,
+  req: DaemonWireRequest,
+  send: Send,
+): Promise<DaemonResponse> {
+  const active = await withRecordLock(file, async () => {
+    const current = readRecord(file);
+    return current?.pending.length === 0 && !current.uncertain ? current.active : undefined;
+  });
+  if (!active) return await send(req);
+  const hasExplicitPath = typeof req.meta?.clientArtifactPaths?.outPath === 'string';
+  const sent = hasExplicitPath
+    ? req
+    : { ...req, meta: { ...req.meta, captureId: active.generation } };
+  stopGenerations.set(sent, { file, generation: active.generation });
+  let response: DaemonResponse;
+  try {
+    response = await send(sent);
+  } catch (error) {
+    if (refusalDetails(undefined, error)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
+      await retireSuccessfulCaptureStop(sent);
+    throw error;
+  }
+  if (refusalDetails(response, undefined)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
+    await retireSuccessfulCaptureStop(sent);
+  return response;
+}
+
+async function sendCaptureStart(
+  file: string,
+  req: DaemonWireRequest,
+  send: Send,
+): Promise<DaemonResponse> {
   const generation = crypto.randomUUID();
   const order = await withRecordLock(file, async () => {
     const current = readRecord(file);
