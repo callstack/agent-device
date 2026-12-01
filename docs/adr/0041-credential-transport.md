@@ -4,6 +4,7 @@
 
 Accepted (2026-11-28). Enforced from 0.22.
 ADR 0006 continues to govern checked RPC.
+[ADR 0042](0042-cloud-sessions-through-installed-plugins.md) governs the scoped credential of a cloud session that a plugin drives.
 
 ## Rules at a glance
 

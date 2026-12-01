@@ -10,6 +10,7 @@ Status: accepted. Umbrella #3747; contract and registry #3755.
 - Static package claims are validated before import and matched against the factory result.
 - Setup owns partial acquisitions; the registry owns successful registrations and cleanup.
 - Optional families may be absent; required families retain completeness checks.
+- A provider contribution may declare `hostedAttachment` to drive a cloud session; [0042](0042-cloud-sessions-through-installed-plugins.md) owns that route.
 
 ## Context
 

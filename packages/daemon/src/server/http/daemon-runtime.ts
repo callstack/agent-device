@@ -90,7 +90,10 @@ import type { DaemonStartupProgress } from '@agent-device/daemon-contracts/daemo
 import { retainPngWorker } from '@agent-device/capture-kit/png-worker-client';
 import { openWebSessionNames } from '../../sessions/web-session-names.ts';
 import { createAppLogAdmissionLedger } from '../../resources/app-log-admission-ledger.ts';
-import type { HostedAttachmentScope } from '../hosted-attachment-admission.ts';
+import type {
+  HostedAttachmentBinding,
+  HostedAttachmentScope,
+} from '../hosted-attachment-admission.ts';
 
 const DAEMON_LEASE_RELEASE_TIMEOUT_MS = 1_000;
 const LEASE_EXPIRY_SWEEP_INTERVAL_MS = 1_000;
@@ -125,7 +128,7 @@ export type DaemonRuntimeOptions = {
   /** Receives each startup phase; the detached daemon entry passes its launch channel here. */
   startupProgress?: DaemonStartupProgress;
   /** A detached attachment reads its scoped credential only after acquiring daemon ownership. */
-  bindAttachment?: (stateDir: string) => Promise<HostedAttachmentScope & { host: HostEnvironment }>;
+  bindAttachment?: (stateDir: string) => Promise<HostedAttachmentBinding>;
 };
 
 export type DaemonRuntimeController = {
@@ -264,6 +267,7 @@ async function startDaemonRuntimeOnHost(
   const sessionStore = new SessionStore(sessionsDir, host);
   const deps = await options.composeDeps({
     host,
+    hostedAttachment: attachment?.hostedAttachment,
     baseDir,
     sessionsDir,
     assertShutdownAllowed,

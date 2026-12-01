@@ -35,6 +35,25 @@ const response = {
   },
 } as const;
 
+const pluginDeadline = new Date(Date.now() + 3600_000).toISOString();
+const pluginAccepts = [
+  'agent-device-daemon',
+  { kind: 'plugin', plugin: '@fixture/provider' },
+] as const;
+const pluginResponse = {
+  ...response,
+  vendor: 'fixture-offering',
+  transport: 'plugin',
+  deadlineAt: pluginDeadline,
+  attach: {
+    kind: 'plugin',
+    plugin: '@fixture/provider',
+    token: 'test-scoped-token',
+    expiresAt: pluginDeadline,
+    data: { apiUrl: 'https://instance.example', adbWebSocketUrl: 'wss://instance.example/adb' },
+  },
+} as const;
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -386,11 +405,11 @@ test('refuses a non-loopback plaintext daemon attachment', async () => {
   });
 });
 
-test('keeps optional plugin attachments outside the core transport', async () => {
+test('refuses a plugin session for a package the request did not offer', async () => {
   const observeId = vi.fn();
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => Response.json({ ...response, transport: 'limrun' }, { status: 201 })),
+    vi.fn(async () => Response.json(pluginResponse, { status: 201 })),
   );
   await expect(
     createCloudSession(access, request, { ...attempt, observeId }, testBudget()),
@@ -765,13 +784,13 @@ test('keeps self-hosted daemon credentials off the default cloud origin', async 
   ).resolves.toMatchObject({ accessToken: key });
 });
 
-const encodedBroker = Array.from(
+const encodedAccount = Array.from(
   access.accessToken,
   (char) => '%' + char.charCodeAt(0).toString(16),
 ).join('');
 
 test.each([
-  { daemonBaseUrl: `https://instance.example/${encodedBroker}` },
+  { daemonBaseUrl: `https://instance.example/${encodedAccount}` },
   { daemonAuthToken: `echo-${access.accessToken}-suffix` },
 ])('refuses a broker credential echoed in a daemon attachment', async (overrides) => {
   vi.stubGlobal(
@@ -812,23 +831,22 @@ test('uses the normalized attachment bearer for both viewer filtering and storag
     'fetch',
     vi.fn(async () =>
       Response.json({
-        ...response,
-        transport: 'limrun',
-        attach: {
-          platform: 'android',
-          apiUrl: 'https://instance.example',
-          token: ` ${token} `,
-          adbWebSocketUrl: 'wss://instance.example/adb',
-        },
+        ...pluginResponse,
+        attach: { ...pluginResponse.attach, token: ` ${token} ` },
         viewerUrl: `https://viewer.example/watch#token=${token}`,
       }),
     ),
   );
   await expect(
-    createCloudSession(access, { ...request, accepts: ['limrun'] }, attempt, testBudget()),
+    createCloudSession(
+      access,
+      { ...request, vendor: 'fixture-offering', accepts: pluginAccepts },
+      attempt,
+      testBudget(),
+    ),
   ).resolves.toMatchObject({
     attachment: { token },
-    binding: { viewerAvailable: false },
+    binding: { transport: 'plugin', plugin: '@fixture/provider', viewerAvailable: false },
     viewerUrl: undefined,
   });
 });
@@ -892,41 +910,37 @@ test.each(['broker', 'daemon'] as const)(
   },
 );
 
+const dataOf = (data: Record<string, unknown>) => ({
+  data: { ...pluginResponse.attach.data, ...data },
+});
+
 test.each([
   { token: access.accessToken },
   { token: `echo-${access.accessToken}-suffix` },
-  { apiUrl: `https://instance.example/${encodedBroker}` },
-  { apiUrl: `https://instance.example/${access.accessToken}` },
-  { adbWebSocketUrl: `wss://instance.example/?query=${encodedBroker}` },
-  { adbWebSocketUrl: 'wss://adb.example' },
-  { adbWebSocketUrl: 'wss://instance.example:8443' },
-  { apiUrl: 'http://instance.example' },
-  { adbWebSocketUrl: 'ws://adb.example' },
-  { platform: 'ios' },
+  dataOf({ apiUrl: `https://instance.example/${encodedAccount}` }),
+  dataOf({ apiUrl: `https://instance.example/${access.accessToken}` }),
+  dataOf({ adbWebSocketUrl: `wss://instance.example/?query=${encodedAccount}` }),
+  dataOf({ adbWebSocketUrl: 'wss://instance.example/?t=test-scoped-token' }),
+  { expiresAt: new Date(Date.now() - 1000).toISOString() },
+  { expiresAt: new Date(Date.parse(pluginDeadline) + 1000).toISOString() },
+  { expiresAt: undefined },
+  { data: 'text' },
+  { proxyPath: '/v1/sessions/other-session/adb' },
 ])('refuses an invalid scoped plugin attachment %o', async (overrides) => {
   const observeId = vi.fn();
   vi.stubGlobal(
     'fetch',
     vi.fn(async () =>
       Response.json({
-        ...response,
-        vendor: 'limrun',
-        transport: 'limrun',
-        attach: {
-          kind: 'limrun',
-          platform: 'android',
-          apiUrl: 'https://instance.example',
-          token: 'test-scoped-token',
-          adbWebSocketUrl: 'wss://instance.example',
-          ...overrides,
-        },
+        ...pluginResponse,
+        attach: { ...pluginResponse.attach, ...overrides },
       }),
     ),
   );
   await expect(
     createCloudSession(
       access,
-      { ...request, vendor: 'limrun', accepts: ['agent-device-daemon', 'limrun'] },
+      { ...request, vendor: 'fixture-offering', accepts: pluginAccepts },
       { ...attempt, observeId },
       testBudget(),
     ),

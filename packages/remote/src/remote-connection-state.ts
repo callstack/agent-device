@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { resolveRemoteConfigPath, resolveRemoteConfigProfile } from './remote-config-core.ts';
 import type { RemoteConfigProfile } from './remote-config-schema.ts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -39,7 +40,8 @@ export type CloudSessionBinding = {
   id: string;
   baseUrl: string;
   vendor: string;
-  transport: 'agent-device-daemon' | 'limrun' | 'adc';
+  transport: 'agent-device-daemon' | 'plugin';
+  plugin?: string;
   viewerAvailable?: boolean;
   deadlineAt: string;
   generation: string;
@@ -964,9 +966,8 @@ function isOptionalCloudSessionBinding(value: unknown): boolean {
     hasStringFields(record, ['id', 'baseUrl', 'deadlineAt', 'generation']) &&
     typeof record.vendor === 'string' &&
     (record.viewerAvailable === undefined || typeof record.viewerAvailable === 'boolean') &&
-    (record.transport === 'agent-device-daemon' ||
-      record.transport === 'limrun' ||
-      record.transport === 'adc')
+    ((record.transport === 'agent-device-daemon' && record.plugin === undefined) ||
+      (record.transport === 'plugin' && isCanonicalPackageName(record.plugin)))
   );
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, expect, test, vi } from 'vitest';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { forgetUncommittedGeneration } from '../cli/connection/cloud-connect.ts';
@@ -52,6 +53,10 @@ function stubBroker(
 }
 
 const sessionPath = `/v1/sessions/${hostedDevice.id}`;
+
+function apiKeyBinding(key: string): string {
+  return `api-key:${createHash('sha256').update(key).digest('hex')}`;
+}
 
 test('connect succeeds only after the device answers, commits its device, and reports one receipt', async () => {
   const env = cloudEnv();
@@ -232,7 +237,7 @@ test('a connect a crash left uncommitted is ended by the next connect, which sta
     phase: 'pending',
     origin: 'https://cloud.example',
     fingerprint: 'f',
-    accountBinding: 'unused',
+    accountBinding: apiKeyBinding(env.AGENT_DEVICE_CLOUD_API_KEY),
     id: leftover,
   });
   const broker = stubBroker();
@@ -242,6 +247,62 @@ test('a connect a crash left uncommitted is ended by the next connect, which sta
     `DELETE /v1/sessions/${leftover}`,
     'POST /v1/sessions',
   ]);
+  expect(readCloudConnection(locationOf(env))).toMatchObject({
+    phase: 'committed',
+    id: hostedDevice.id,
+  });
+});
+
+test('a connect a crash left under another account is never looked up or replaced', async () => {
+  const env = cloudEnv();
+  const leftover = {
+    session: 'cloud-qa',
+    generation: 'crashed-generation',
+    phase: 'pending' as const,
+    origin: 'https://cloud.example',
+    fingerprint: 'f',
+    accountBinding: apiKeyBinding('another-account-key'),
+  };
+  writeCloudConnection(locationOf(env), leftover);
+  const broker = stubBroker();
+
+  const refused = await runCliCapture(connectArgs, { env });
+
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    details: { reason: 'cloud_connection_credential_mismatch' },
+    hint: expect.stringMatching(/original API key.*disconnect --forget/),
+  });
+  expect(broker.methods()).toEqual([]);
+  expect(readCloudConnection(locationOf(env))).toEqual(leftover);
+});
+
+test.each([
+  {
+    shape: 'a confirmed release proof',
+    record: { phase: 'closing' as const, brokerReleased: true as const },
+    calls: ['POST /v1/sessions'],
+  },
+  {
+    shape: 'an unbound pending record',
+    record: { phase: 'pending' as const, fingerprint: 'f' },
+    calls: ['DELETE /v1/sessions/00000000-0000-4000-8000-0000000000aa', 'POST /v1/sessions'],
+  },
+])('a connect after $shape without an account binding proceeds', async ({ record, calls }) => {
+  const env = cloudEnv();
+  writeCloudConnection(locationOf(env), {
+    session: 'cloud-qa',
+    generation: 'crashed-generation',
+    origin: 'https://cloud.example',
+    id: '00000000-0000-4000-8000-0000000000aa',
+    ...record,
+  });
+  const broker = stubBroker();
+
+  const connected = await runCliCapture(connectArgs, { env });
+
+  expect(connected.code, connected.stdout).toBeNull();
+  expect(broker.methods().slice(0, calls.length)).toEqual(calls);
   expect(readCloudConnection(locationOf(env))).toMatchObject({
     phase: 'committed',
     id: hostedDevice.id,
@@ -388,7 +449,7 @@ test('a lease the proxy front refuses fails connect at the lease stage and ends 
   expect(readCloudConnection(locationOf(env))).toBeNull();
 });
 
-test('Ctrl-C during an allocation in flight exits 130, settles the lease and session independently, and the next connect starts fresh', async () => {
+test('Ctrl-C during an allocation in flight exits 130, settles the lease and session independently, and the next connect books nothing until the release is confirmed', async () => {
   const env = cloudEnv();
   const fetchMock = proxyFrontBroker();
   const front = withLeaseAllocation();
@@ -425,13 +486,26 @@ test('Ctrl-C during an allocation in flight exits 130, settles the lease and ses
   expect(readCloudConnection(locationOf(env))).toMatchObject({
     phase: 'closing',
     hostedLeaseId: proposed,
+    brokerReleased: true,
   });
   expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(true);
 
-  // The next connect makes one more best-effort attempt, forgets the attempt, and starts fresh.
+  // The next connect retries the release. While it stays unconfirmed, the closing record keeps the
+  // booking id and recovery key, and no second booking starts.
   const retried = await runCliCapture(connectArgs, { env, sendToDaemon: front });
-  expect(retried.code, retried.stdout).toBeNull();
-  expect(readCloudConnection(locationOf(env))?.phase).toBe('committed');
+  expect(retried.code).toBe(1);
+  expect(JSON.parse(retried.stdout).error.details).toMatchObject({
+    reason: 'cloud_connect_rollback_failed',
+    cleanup: 'unconfirmed',
+  });
+  // The cloud confirmed the first DELETE and the record saved that, so the retry never asks the
+  // cloud about that booking again; only the local lease release is still unconfirmed.
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
+  expect(readCloudConnection(locationOf(env))).toMatchObject({
+    phase: 'closing',
+    hostedLeaseId: proposed,
+    brokerReleased: true,
+  });
 });
 
 test('forgetting an uncommitted generation never removes a newer generation', () => {

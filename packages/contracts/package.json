@@ -256,6 +256,10 @@
       "types": "./src/is-predicate.ts",
       "default": "./src/is-predicate.ts"
     },
+    "./hosted-attachment": {
+      "types": "./src/hosted-attachment.ts",
+      "default": "./src/hosted-attachment.ts"
+    },
     "./interaction-guarantees": {
       "types": "./src/interaction-guarantees.ts",
       "default": "./src/interaction-guarantees.ts"

@@ -21,9 +21,11 @@ export async function readCloudJsonResponse<T>(
     // failure. A rejected HTTP status means nothing until this has run, so a marker the caller
     // classifies outranks the generic status rejection.
     classifyRejectedBody?: (parsed: unknown) => AppError | undefined;
+    // Refuses a body larger than this many bytes while it streams, before any of it is parsed.
+    maxBytes?: number;
   },
 ): Promise<T> {
-  const text = await response.text();
+  const text = await readResponseText(response, options.maxBytes, options.rejectedMessage);
   const status = response.status;
   let parsed: unknown = {};
   if (text.trim().length > 0) {
@@ -46,6 +48,40 @@ export async function readCloudJsonResponse<T>(
     );
   }
   return parsed as T;
+}
+
+async function readResponseText(
+  response: Response,
+  maxBytes: number | undefined,
+  message: string,
+): Promise<string> {
+  if (maxBytes === undefined || !response.body) return await response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      // A refusal is classified by its status alone; only a successful answer must be read whole.
+      if (!response.ok) return '';
+      throw new AppError('COMMAND_FAILED', message, { status: response.status, tooLarge: true });
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** A JSON body read within `maxBytes`, or undefined for a larger, empty, or invalid one. */
+export async function readBoundedCloudJson(response: Response, maxBytes: number): Promise<unknown> {
+  const text = await readResponseText(response, maxBytes, '').catch(() => '');
+  try {
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function rejectedCloudRequest(status: number, message: string): AppError {
@@ -147,4 +183,18 @@ export function cloudUrlContainsCredential(value: string, credentials: readonly 
     }
   }
   return true;
+}
+
+/** A cloud timestamp in canonical UTC ISO form, or undefined for an invalid one. */
+export function canonicalCloudTimestamp(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const parts = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/.exec(
+    value,
+  );
+  if (!parts) return;
+  const local = `${parts[1]}.${(parts[2] ?? '').slice(0, 3).padEnd(3, '0')}`;
+  const localMs = Date.parse(`${local}Z`);
+  if (!Number.isFinite(localMs) || new Date(localMs).toISOString() !== `${local}Z`) return;
+  const utc = Date.parse(`${local}${parts[3]}`);
+  if (Number.isFinite(utc)) return new Date(utc).toISOString();
 }
