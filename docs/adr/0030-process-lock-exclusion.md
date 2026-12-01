@@ -14,6 +14,9 @@ Mixed access with the legacy host-kit protocol is unsupported.
 - Release waits a bounded time for a held guard.
   If the guard is still held after that bound, release remains unverified.
   An unprovable owner record or an unremovable directory also leaves release unverified.
+- A caller that cannot await holds the guard of a dedicated lock path around one synchronous filesystem step.
+  No caller takes a lock at that path.
+  The same holder and reclaim rules apply.
 - A claim identifies an acquisition.
   A PID alone cannot authorize release.
 - Unknown owners remain retained.

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import * as diagnostics from './diagnostics.ts';
-import { acquireProcessLock, tryAcquireProcessLock } from './process-lock.ts';
+import { acquireProcessLock, tryAcquireProcessLock, withProcessGuardSync } from './process-lock.ts';
 import {
   currentProcessOwner,
   listReclaimSiblings,
@@ -152,4 +152,56 @@ test('a guard this process takes names its holder', async () => {
   const holder = JSON.parse(written[0]!) as { pid: number; token: string };
   assert.equal(holder.pid, process.pid);
   assert.match(holder.token, /^[0-9a-f-]{36}$/);
+});
+
+function guarded<Result>(step: () => Result): Result {
+  return withProcessGuardSync(
+    { lockDirPath: path.join(tmpDir, 'step.lock'), description: 'test step' },
+    step,
+  );
+}
+
+function holdStepGuard(pid: number): string {
+  const guardPath = path.join(tmpDir, 'step.reclaim.lock');
+  fs.writeFileSync(guardPath, JSON.stringify({ ...DEAD_GUARD_HOLDER, pid }));
+  return guardPath;
+}
+
+test('a synchronous step holds the guard and gives it back when the step throws', () => {
+  assert.deepEqual(
+    guarded(() => listReclaimSiblings(tmpDir)),
+    ['step.reclaim.lock'],
+  );
+  assert.throws(
+    () =>
+      guarded(() => {
+        throw new Error('step failed');
+      }),
+    /step failed/,
+  );
+  assert.deepEqual(listReclaimSiblings(tmpDir), []);
+});
+
+test('a synchronous step reclaims a dead holder guard', () => {
+  holdStepGuard(DEAD_GUARD_HOLDER.pid);
+
+  assert.equal(
+    guarded(() => 'ran'),
+    'ran',
+  );
+  assert.deepEqual(listReclaimSiblings(tmpDir), []);
+});
+
+test('a synchronous step leaves a live holder its guard and times out', () => {
+  const guardPath = holdStepGuard(process.pid);
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => (now += 10_000));
+  const step = vi.fn();
+
+  assert.throws(
+    () => guarded(step),
+    (error: { details?: { reason?: string } }) => error.details?.reason === 'process_lock_timeout',
+  );
+  assert.equal(step.mock.calls.length, 0);
+  assert.equal(fs.existsSync(guardPath), true);
 });

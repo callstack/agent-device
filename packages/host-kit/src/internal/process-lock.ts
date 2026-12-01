@@ -25,6 +25,26 @@ import {
   readCurrentOwnerIdentityAsync,
   type OwnerLiveness,
 } from './owner-identity.ts';
+import type {
+  ProcessLockAcquisition,
+  ProcessLockAttempt,
+  ProcessLockInspection,
+  ProcessLockOwner,
+  ProcessLockOwnerRecord,
+  ProcessLockReading,
+  ProcessLockRelease,
+  ProcessLockUnheldState,
+} from './process-lock-types.ts';
+
+export type {
+  ProcessLockAcquisition,
+  ProcessLockAttempt,
+  ProcessLockInspection,
+  ProcessLockOwner,
+  ProcessLockOwnerRecord,
+  ProcessLockReading,
+  ProcessLockRelease,
+};
 
 /** The refusals the process-lock rule answers with, beside the rule. */
 export const PROCESS_LOCK_REASONS = {
@@ -48,30 +68,6 @@ const OWNER_OBSERVATION_REUSE_MS = 1_000;
 // read of its holder; age only spends that read and never proves the holder gone.
 const GUARD_HOLDER_PROBE_AFTER_MS = 1_000;
 const GUARD_REAP_MARKER_SUFFIX = '.reap';
-
-export type ProcessLockOwner = {
-  pid: number;
-  startTime: string | null;
-  acquiredAtMs: number;
-};
-
-/**
- * One acquisition of a lock. The token says which: two records can name the same process
- * and still be different claims on the same path, which is what a release and a reclaim
- * have to tell apart.
- */
-export type ProcessLockOwnerRecord = ProcessLockOwner & {
-  claimToken: string | null;
-  /**
-   * Which loading of this module issued the claim. A pid names a process, not a copy of this file:
-   * two bundles of it in one process share the pid and the start time, and only one of them holds
-   * the other's tokens. Absent on a record written before claims carried an issuer.
-   */
-  claimIssuerId?: string;
-};
-
-/** Gives a lock back. Rejects when the lock is standing and this process cannot prove it owns it. */
-export type ProcessLockRelease = () => Promise<void>;
 
 /**
  * Runs `task` while the lock that `acquire` returns is held, and settles the question every
@@ -115,31 +111,6 @@ const liveClaimTokens = new Set<string>();
 
 /** Which loading of this module issues this process's claims. See `ProcessLockOwnerRecord`. */
 const CLAIM_ISSUER_ID = crypto.randomUUID();
-
-type ProcessLockUnheldState =
-  | Readonly<{ state: 'absent' | 'publishing' }>
-  | Readonly<{
-      state: 'unproven';
-      reason: 'non-directory' | 'owner-unwritten' | 'owner-unreadable';
-    }>;
-
-/** What the lock directory records, without a judgment of whether its owner still runs. */
-export type ProcessLockReading =
-  | ProcessLockUnheldState
-  | Readonly<{ state: 'held'; owner: ProcessLockOwner }>;
-
-export type ProcessLockInspection =
-  | ProcessLockUnheldState
-  | Readonly<{ state: 'held'; owner: ProcessLockOwner; liveness: OwnerLiveness }>;
-
-export type ProcessLockAcquisition = Readonly<{
-  assertHeld(): void;
-  release: ProcessLockRelease;
-}>;
-
-export type ProcessLockAttempt =
-  | Readonly<{ status: 'acquired'; acquisition: ProcessLockAcquisition }>
-  | Readonly<{ status: 'busy' | 'unproven'; inspection: ProcessLockInspection }>;
 
 type ProcessLockOptions = {
   lockDirPath: string;
@@ -211,12 +182,41 @@ export function tryAcquireProcessLock(params: ProcessLockOptions): ProcessLockAt
   return attemptProcessLock(params, {
     standing: judgeStandingClaim(reading, liveness),
     judgeOwner: (owner) => classifyOwnerLiveness({ owner }),
-    abandonedGuard: findAbandonedGuard(
-      params.lockDirPath,
-      (holder) => readHostProcessIdentityObservations([holder.pid]).get(holder.pid) ?? null,
-    ),
+    abandonedGuard: findAbandonedGuard(params.lockDirPath, observeGuardHolder),
     guardHolderStartTime: readCurrentOwnerIdentity().startTime,
   });
+}
+
+/**
+ * Runs a synchronous filesystem step while this process holds the mutation guard of `lockDirPath`,
+ * for a caller that cannot await a lock. The guard has the process lock's exclusion and dead-holder
+ * rules. `step` must not take the same guard again, and no caller may lock the same path.
+ */
+export function withProcessGuardSync<Result>(
+  params: { lockDirPath: string; description: string },
+  step: () => Result,
+): Result {
+  const { lockDirPath } = params;
+  const holderStartTime = readCurrentOwnerIdentity().startTime;
+  const deadline = Date.now() + DEFAULT_LOCK_TIMEOUT_MS;
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const observedHolder = createGuardHolderObservationReuse();
+  const abandoned = () => findAbandonedGuard(lockDirPath, observedHolder.observeSync);
+  while (!holdReclaimMutex(lockDirPath, abandoned(), holderStartTime)) {
+    if (Date.now() >= deadline) {
+      throw new AppError('COMMAND_FAILED', `Timed out waiting for ${params.description}`, {
+        reason: PROCESS_LOCK_REASONS.timeout.reason,
+        lockDirPath,
+        hint: staleLockHint(lockDirPath),
+      });
+    }
+    Atomics.wait(sleeper, 0, 0, RELEASE_GUARD_POLL_MS);
+  }
+  return withMutationGuardHeld(lockDirPath, step, () => {});
+}
+
+function observeGuardHolder(holder: GuardHolder): HostProcessIdentityObservation | null {
+  return readHostProcessIdentityObservations([holder.pid]).get(holder.pid) ?? null;
 }
 
 /** What a contender judged before it made an attempt, with every process probe already spent. */
@@ -834,18 +834,28 @@ function createGuardHolderObservationReuse() {
   let reused:
     | Readonly<{ token: string; observation: HostProcessIdentityObservation | null; atMs: number }>
     | undefined;
+  const recall = (holder: GuardHolder) =>
+    reused?.token === holder.token && Date.now() - reused.atMs < OWNER_OBSERVATION_REUSE_MS
+      ? reused
+      : undefined;
+  const remember = (
+    holder: GuardHolder,
+    observations: ReadonlyMap<number, HostProcessIdentityObservation>,
+  ) => {
+    const observation = observations.get(holder.pid) ?? null;
+    reused = { token: holder.token, observation, atMs: Date.now() };
+    return observation;
+  };
   return {
     async observe(holder: GuardHolder): Promise<HostProcessIdentityObservation | null> {
-      if (reused?.token === holder.token && Date.now() - reused.atMs < OWNER_OBSERVATION_REUSE_MS) {
-        return reused.observation;
-      }
-      const observations = await readHostProcessIdentityObservationsAsync([holder.pid]);
-      reused = {
-        token: holder.token,
-        observation: observations.get(holder.pid) ?? null,
-        atMs: Date.now(),
-      };
-      return reused.observation;
+      const known = recall(holder);
+      if (known) return known.observation;
+      return remember(holder, await readHostProcessIdentityObservationsAsync([holder.pid]));
+    },
+    observeSync(holder: GuardHolder): HostProcessIdentityObservation | null {
+      const known = recall(holder);
+      if (known) return known.observation;
+      return remember(holder, readHostProcessIdentityObservations([holder.pid]));
     },
   };
 }
