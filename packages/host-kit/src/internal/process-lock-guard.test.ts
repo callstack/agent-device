@@ -205,3 +205,53 @@ test('a synchronous step leaves a live holder its guard and times out', () => {
   assert.equal(step.mock.calls.length, 0);
   assert.equal(fs.existsSync(guardPath), true);
 });
+
+test('a synchronous step creates the directory its guard lives in', () => {
+  const lockDirPath = path.join(tmpDir, 'fresh', 'state', 'step.lock');
+
+  assert.equal(
+    withProcessGuardSync({ lockDirPath, description: 'test step' }, () => 'ran'),
+    'ran',
+  );
+  assert.deepEqual(listReclaimSiblings(path.dirname(lockDirPath)), []);
+});
+
+// A restarted container gives a new process the pid of the one that crashed inside its guarded step.
+function writeGuardOfEarlierOwnerOfThisPid(guardPath: string): void {
+  const startTime =
+    process.platform === 'linux'
+      ? 'linux:00000000-0000-0000-0000-000000000000:0'
+      : process.platform === 'win32'
+        ? '000000000000000000000'
+        : 'posix:1000';
+  fs.writeFileSync(
+    guardPath,
+    JSON.stringify({ ...DEAD_GUARD_HOLDER, pid: process.pid, startTime }),
+  );
+  stampDirectoryAbandoned(guardPath);
+}
+
+test('a synchronous step reclaims a guard an earlier owner of this pid left', () => {
+  writeGuardOfEarlierOwnerOfThisPid(path.join(tmpDir, 'step.reclaim.lock'));
+
+  assert.equal(
+    guarded(() => 'ran'),
+    'ran',
+  );
+  assert.deepEqual(listReclaimSiblings(tmpDir), []);
+});
+
+test('an awaited lock reclaims a guard an earlier owner of this pid left', async () => {
+  const lockDirPath = path.join(tmpDir, 'earlier-owner.lock');
+  writeGuardOfEarlierOwnerOfThisPid(path.join(tmpDir, 'earlier-owner.reclaim.lock'));
+
+  const release = await acquireProcessLock({
+    lockDirPath,
+    owner: currentProcessOwner(),
+    timeoutMs: 200,
+    pollMs: 1,
+  });
+  await release();
+
+  assert.deepEqual(listReclaimSiblings(tmpDir), []);
+});

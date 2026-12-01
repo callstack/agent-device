@@ -182,7 +182,10 @@ export function tryAcquireProcessLock(params: ProcessLockOptions): ProcessLockAt
   return attemptProcessLock(params, {
     standing: judgeStandingClaim(reading, liveness),
     judgeOwner: (owner) => classifyOwnerLiveness({ owner }),
-    abandonedGuard: findAbandonedGuard(params.lockDirPath, observeGuardHolder),
+    abandonedGuard: findAbandonedGuard(
+      params.lockDirPath,
+      createGuardHolderObservationReuse().observeSync,
+    ),
     guardHolderStartTime: readCurrentOwnerIdentity().startTime,
   });
 }
@@ -197,6 +200,7 @@ export function withProcessGuardSync<Result>(
   step: () => Result,
 ): Result {
   const { lockDirPath } = params;
+  fs.mkdirSync(path.dirname(lockDirPath), { recursive: true });
   const holderStartTime = readCurrentOwnerIdentity().startTime;
   const deadline = Date.now() + DEFAULT_LOCK_TIMEOUT_MS;
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
@@ -213,10 +217,6 @@ export function withProcessGuardSync<Result>(
     Atomics.wait(sleeper, 0, 0, RELEASE_GUARD_POLL_MS);
   }
   return withMutationGuardHeld(lockDirPath, step, () => {});
-}
-
-function observeGuardHolder(holder: GuardHolder): HostProcessIdentityObservation | null {
-  return readHostProcessIdentityObservations([holder.pid]).get(holder.pid) ?? null;
 }
 
 /** What a contender judged before it made an attempt, with every process probe already spent. */
@@ -797,7 +797,7 @@ function findAbandonedGuard(
   observe: (holder: GuardHolder) => HostProcessIdentityObservation | null,
 ): AbandonedGuard | undefined {
   const standing = readGuardHolder(reclaimMutexPath(lockDirPath));
-  if (!standing || standing.holder.pid === process.pid) return undefined;
+  if (!standing) return undefined;
   const { holder, ageMs } = standing;
   const alive = isProcessAlive(holder.pid);
   if (alive && ageMs < GUARD_HOLDER_PROBE_AFTER_MS) return undefined;
@@ -814,9 +814,7 @@ async function findAbandonedGuardAsync(
   const standing = readGuardHolder(reclaimMutexPath(lockDirPath));
   if (!standing) return undefined;
   const probed =
-    standing.holder.pid !== process.pid &&
-    standing.ageMs >= GUARD_HOLDER_PROBE_AFTER_MS &&
-    isProcessAlive(standing.holder.pid);
+    standing.ageMs >= GUARD_HOLDER_PROBE_AFTER_MS && isProcessAlive(standing.holder.pid);
   const observation = probed ? await observedHolder.observe(standing.holder) : null;
   return findAbandonedGuard(lockDirPath, (holder) =>
     holder.token === standing.holder.token ? observation : null,

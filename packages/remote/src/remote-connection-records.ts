@@ -50,7 +50,7 @@ export function lacksRemoteConnectionRecords(stateDir: string): boolean {
 /**
  * Runs one save or removal while no other process checks, moves, writes or removes a saved
  * connection in this state directory. An older build's file name can open another session's file, so
- * an owner check holds only until another process changes that name. The directory must exist.
+ * an owner check holds only until another process changes that name.
  *
  * When a filesystem call refuses the work and a file it needs cannot be read, the unknown owner is
  * the refusal. The work needs the record of each of `sessions`. A save also names `pointerWriter`,

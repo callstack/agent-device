@@ -615,3 +615,56 @@ test.each([
   assert.ok(!claimed, 'the new record was not claimed');
   assert.equal(readRemoteConnectionState({ stateDir, session: 'demo' })?.runId, 'run-demo');
 });
+
+// A read-only filesystem refuses the guard and the hard link alike. Neither refusal says that the
+// older file cannot be linked, so neither is a migration refusal.
+test.each([
+  { refused: 'the guard', code: 'EROFS' },
+  { refused: 'the hard link', code: 'EROFS' },
+  { refused: 'the hard link', code: 'EACCES' },
+])(
+  '$code on $refused is an unknown owner when a needed file cannot be read',
+  ({ refused, code }) => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-code-');
+    writeRecordFile(stateDir, ACTIVE_SESSION_FILE, recordFor('.active-session'));
+    const unreadable = writeRecordFile(stateDir, 'demo.json', '{"session":');
+    const refusal = Object.assign(new Error(`${code}: refused`), { code });
+    const openSync = fs.openSync;
+    const spy =
+      refused === 'the guard'
+        ? vi.spyOn(fs, 'openSync').mockImplementation((file, ...rest) => {
+            if (String(file).endsWith('.records.reclaim.lock')) throw refusal;
+            return openSync(file, ...rest);
+          })
+        : vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+            throw refusal;
+          });
+    try {
+      const failure = captureRefusal(() =>
+        writeRemoteConnectionState({ stateDir, state: recordFor('demo') }),
+      );
+      assert.equal(failure.details?.reason, 'connection_record_owner_unknown');
+      assert.equal(failure.details?.recordPath, unreadable);
+    } finally {
+      spy.mockRestore();
+    }
+    assert.deepEqual(recordsIn(stateDir), [ACTIVE_SESSION_FILE, 'demo.json']);
+  },
+);
+
+test.each(['EROFS', 'EACCES'])(
+  'a %s hard link with every file readable keeps the older file and is no migration refusal',
+  (code) => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-link-');
+    writeRecordFile(stateDir, 'Demo.json', recordFor('Demo'));
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error(`${code}: refused`), { code });
+    });
+    try {
+      assert.throws(() => removeRemoteConnectionState({ stateDir, session: 'Demo' }), { code });
+    } finally {
+      link.mockRestore();
+    }
+    assert.deepEqual(recordsIn(stateDir), ['Demo.json']);
+  },
+);
