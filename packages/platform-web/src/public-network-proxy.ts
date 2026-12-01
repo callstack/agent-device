@@ -6,7 +6,8 @@ import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { ResolvedAddress } from './public-network-addresses.ts';
 
 const MAX_HEADERS_BYTES = 16 * 1024;
-const MAX_CONNECTIONS_PER_PROXY = 8;
+// Match Chromium’s default proxy socket pool, including background tunnels.
+const MAX_CONNECTIONS_PER_PROXY = 32;
 const MAX_CONNECTIONS_TOTAL = 64;
 const MAX_PENDING_RESOLUTIONS_PER_PROXY = 8;
 const MAX_TUNNEL_BYTES_EACH_WAY = 64 * 1024 * 1024;

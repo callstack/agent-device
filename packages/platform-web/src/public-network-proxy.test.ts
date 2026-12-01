@@ -86,7 +86,7 @@ test('limits idle client sockets before parsing another request', async () => {
   const url = new URL(proxy.url);
   const clients: net.Socket[] = [];
   try {
-    for (let index = 0; index < 8; index += 1) {
+    for (let index = 0; index < 32; index += 1) {
       const socket = net.connect(Number(url.port), url.hostname);
       socket.on('error', () => {});
       await new Promise<void>((resolve) => socket.once('connect', resolve));
@@ -97,6 +97,7 @@ test('limits idle client sockets before parsing another request', async () => {
     const closed = new Promise<void>((resolve) => excess.once('close', resolve));
     await closed;
     assert.equal(excess.destroyed, true);
+    assert.ok(clients.every((client) => !client.destroyed));
   } finally {
     await proxy.close();
     for (const client of clients) client.destroy();
