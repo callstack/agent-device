@@ -277,13 +277,13 @@ async function resumeHarmonyExport(
   return await exportHarmonyRecording(host, device, snapshot, descriptor, progress);
 }
 
-async function exportHarmonyRecording(
+async function prepareHarmonyExport(
   host: HarmonyScreenRecordingOperationHost,
   device: DeviceInfo,
-  snapshot: ScreenRecordingLiveSnapshot,
   descriptor: HarmonyRecordingDescriptor,
+  outputPath: string,
   progress?: DurableCaptureProgress,
-) {
+): Promise<string | undefined> {
   const { harmony } = host.screenRecording;
   const learned = progress?.learned;
   const rebuilding = learned?.completion !== undefined;
@@ -319,8 +319,20 @@ async function exportHarmonyRecording(
       completion: null,
       ...(mediaUri ? { harmonyMediaUri: mediaUri, harmonyStagingRemoved: false } : {}),
     });
-    await host.screenRecording.outputs.prepare(snapshot.outPath);
+    await host.screenRecording.outputs.prepare(outputPath);
   }
+  return mediaUri;
+}
+
+async function exportHarmonyRecording(
+  host: HarmonyScreenRecordingOperationHost,
+  device: DeviceInfo,
+  snapshot: ScreenRecordingLiveSnapshot,
+  descriptor: HarmonyRecordingDescriptor,
+  progress?: DurableCaptureProgress,
+) {
+  const { harmony } = host.screenRecording;
+  const mediaUri = await prepareHarmonyExport(host, device, descriptor, snapshot.outPath, progress);
   try {
     if (mediaUri && !(await stageHarmonyMedia(host, device, descriptor, mediaUri))) {
       throw new Error(
