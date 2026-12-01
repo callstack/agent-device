@@ -159,7 +159,7 @@
     "packages/remote/src/daemon-artifacts.ts#buildDaemonArtifactUrl": "sha256:06dcde057809b507f70f7bb5cdef9bde6515be84b67e45865cf19e70b8636208",
     "packages/remote/src/daemon-artifacts.ts#downloadRemoteArtifact": "sha256:3f3b6c01601c54ab2c76c8cb0946de623da4d24ba32254c75ae8a3993f66adcf",
     "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon": "sha256:0f6a714c5f60ce4e8548d811b516d8b6241eca9f7e5414733732da395b8a00e7",
-    "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:b7b4edcccfee11633ebcc96d302f389f644cf39ecea0e471ef31fc1082db5615",
+    "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:3e41c8810156b6af71f0443e749d751b53cc0bb58b1a7c2adbd20d7ad0b9a38d",
     "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:0495174ab15a8c5a7c159eb957d3fc463a856b151c47a77cf0d567eb9843ee21",
     "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath": "sha256:c0fdd490bb6e596adbbc2b9db35230eac5373c313fc5a230ac09ec70320694bb",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDaemonErrorPayload": "sha256:8fbcbcdf4bae7b66a08e465a72593794f36364759f18f1a814cd39dfdb76f309",
@@ -678,8 +678,8 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts",
-      "digest": "sha256:b7b4edcccfee11633ebcc96d302f389f644cf39ecea0e471ef31fc1082db5615",
-      "rationale": "Passes the in-memory fetchRemoteArtifact to the session-script owner instead of the file download, and retires a client-local capture destination before downloading a successful stop's artifacts. A pathless stop can carry the existing optional meta.clientArtifactPaths.outPath from client state; an older daemon can ignore that hint or use it as before. An older client receives the same response and retains its fallback. A new client uses the destination recorded with the confirmed live capture ID for a pathless stop; an unconfirmed response gets a fresh client cwd name. A released daemon ignores optional captureId metadata, so this client-only destination choice does not change peer parsing. The GET /artifacts/:id request, headers, artifact fields, and response framing are unchanged."
+      "digest": "sha256:3e41c8810156b6af71f0443e749d751b53cc0bb58b1a7c2adbd20d7ad0b9a38d",
+      "rationale": "Passes the in-memory fetchRemoteArtifact to the session-script owner. A successful capture stop retires its client-side record and selects a saved path under one lock before download. Older daemons ignore optional captureId metadata and the client chooses a fresh filename when confirmation is absent. Older clients can still download when the daemon omits an optional localPath. The GET /artifacts/:id request, headers, and response framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/script-version-publisher.ts#publishScriptVersion",
