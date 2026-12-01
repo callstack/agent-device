@@ -26,6 +26,7 @@ const VEGA_VDA_FALLBACK_REASONS = {
   deviceNotListed: { reason: 'vega-vda-device-not-listed' },
   // No single listed `vda` device reports the hostname the Vega CLI reports for this device.
   noMatchingHostname: { reason: 'vega-vda-no-matching-hostname' },
+  // The device's own hostname could not be read, so nothing could be matched to it.
   hostnameUnreadable: { reason: 'vega-vda-hostname-unreadable' },
   // A lookup threw; `error` carries its message.
   lookupFailed: { reason: 'vega-vda-lookup-failed' },

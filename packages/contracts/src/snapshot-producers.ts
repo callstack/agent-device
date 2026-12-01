@@ -195,6 +195,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
