@@ -239,7 +239,13 @@ async function handleProxyRequest(
           ? preauth.signal.reason
           : createRequestCanceledError(undefined, signal.reason);
     }
-    return rpcErrorResponse(readJsonRpcId(ingress?.body), refusal);
+    const id = readJsonRpcId(ingress?.body);
+    const oversizedTimeoutId =
+      preauth.signal.aborted &&
+      refusal === preauth.signal.reason &&
+      typeof id === 'string' &&
+      id.length > 128;
+    return rpcErrorResponse(oversizedTimeoutId ? null : id, refusal);
   } finally {
     clearTimeout(deadline);
     ingress?.release();
@@ -872,7 +878,7 @@ function readJsonRpcId(body: string | undefined): string | number | null {
     const parsed: unknown = JSON.parse(body);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const id = (parsed as { id?: unknown }).id;
-    if (typeof id === 'string') return id.length <= 128 ? id : null;
+    if (typeof id === 'string') return id;
     if (typeof id === 'number') return Number.isFinite(id) ? id : null;
   } catch {
     // A malformed body has no request id to preserve.

@@ -63,12 +63,14 @@ test('rpc reaches the daemon through the supplied upstream transport with the da
 test('a request without the client token never reaches the upstream transport', async () => {
   const upstream = recordingUpstream(() => Response.json({}));
   const proxy = proxyWith(upstream.fetch);
+  const id = 'x'.repeat(129);
 
   const response = await proxy.handle(
-    rpcRequest({ jsonrpc: '2.0', id: 7, method: 'agent-device.command' }, { headers: {} }),
+    rpcRequest({ jsonrpc: '2.0', id, method: 'agent-device.command' }, { headers: {} }),
   );
 
   expect(response.status).toBe(401);
+  expect(await response.json()).toMatchObject({ id });
   expect(upstream.requests).toHaveLength(0);
 });
 
