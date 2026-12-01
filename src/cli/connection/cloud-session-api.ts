@@ -1,4 +1,9 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  CLOUD_ATTACHMENT_REASONS,
+  cloudPluginRequiredError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import type { ConnectBudget } from './hosted-readiness.ts';
@@ -11,14 +16,20 @@ import {
   type CloudConnectProgress,
 } from './cloud-connect-progress.ts';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
+import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import {
+  exposesAttachmentCredential,
   isCredentialEndpoint,
+  isUsablePluginAttachment,
   parseCloudAttachment,
   readScopedToken,
+  type CloudAccept,
   type CloudAttachment,
 } from './cloud-attachment-schema.ts';
 import {
   asCloudRecord,
+  canonicalCloudTimestamp,
+  readBoundedCloudJson,
   containsCloudCredential,
   cloudUrlContainsCredential,
   fetchCloudApi,
@@ -28,7 +39,7 @@ import {
   requireCloudApiAnswer,
   unexpectedCloudApiAnswer,
 } from '../cloud-response.ts';
-const CLOUD_SESSION_API_REASONS = {
+export const CLOUD_SESSION_API_REASONS = {
   // The app URL is not a valid HTTPS archive reference.
   appUrlFormat: { reason: 'cloud_invalid_app_url', commands: ['connect'] },
   // The cloud API or offering cannot preload an app from a URL.
@@ -88,11 +99,13 @@ const CREATE_REQUEST_TIMEOUT_MS = 125_000;
 const CREATE_RETRY_INTERVAL_MS = 2_000;
 const PROGRESS_REQUEST_TIMEOUT_MS = 1_500;
 const RETRY_CREATION = Symbol('retry cloud session creation');
+// The largest create or attach answer the client reads; a larger one is refused while it streams.
+export const MAX_SESSION_RESPONSE_BYTES = 256 * 1024;
 const CREATE_REJECTED_MESSAGE = 'Cloud session API could not create a session.';
 
 export function readCloudSessionRequest(
   flags: CliFlags,
-  accepts: readonly CloudAttachment['kind'][] = ['agent-device-daemon'],
+  accepts: readonly CloudAccept[] = ['agent-device-daemon'],
 ) {
   if (flags.platform !== 'ios' && flags.platform !== 'android') {
     throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.');
@@ -188,7 +201,7 @@ export async function createCloudSession(
   if (
     archiveUrl &&
     (containsCloudCredential(session, [archiveUrl]) ||
-      exposesAttachmentCredential(session.attachment, archiveUrl) ||
+      exposesAttachmentCredential(session.attachment, [archiveUrl]) ||
       (session.viewerUrl && cloudUrlContainsCredential(session.viewerUrl, [archiveUrl])))
   )
     throw invalidSession();
@@ -271,7 +284,7 @@ async function readCloudAllocationProgress(
 }
 
 function readSafeProgressDeadline(body: Record<string, unknown>, accessToken: string) {
-  const deadline = canonicalDeadline(body.deadlineAt);
+  const deadline = canonicalCloudTimestamp(body.deadlineAt);
   if (!deadline) return;
   const credentials = [
     accessToken,
@@ -391,7 +404,7 @@ function observeCreateResponse(
   return created;
 }
 
-function assertSafeAllocationId(
+export function assertSafeAllocationId(
   id: string,
   access: CloudAccess,
   body?: Record<string, unknown>,
@@ -449,7 +462,7 @@ async function readCreateResponse(
 ): Promise<CreateAnswer> {
   const { status } = response;
   if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
-    const body = asCloudRecord(await response.json().catch(() => undefined));
+    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
     if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -479,6 +492,7 @@ async function readCreateResponse(
     await readCloudJsonResponse(response, {
       origin: url.origin,
       rejectedMessage: CREATE_REJECTED_MESSAGE,
+      maxBytes: MAX_SESSION_RESPONSE_BYTES,
     }),
   );
   if (!body || !isSessionId(body.id)) throw invalidSession();
@@ -491,7 +505,7 @@ async function readCreateRefusal(
   needs: string[] | undefined,
   origin: string,
 ): Promise<CreateAnswer> {
-  const body = asCloudRecord(await response.json().catch(() => undefined));
+  const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
   if (status === 409 && body?.error === 'allocation_in_progress') {
     return isSessionId(body.id) ? { kind: 'allocating', id: body.id } : RETRY_CREATION;
   }
@@ -521,8 +535,18 @@ export function isDefinitiveCloudCreateRejection(error: unknown): boolean {
   );
 }
 
-function isSessionId(id: unknown): id is string {
+export function isSessionId(id: unknown): id is string {
   return typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+}
+
+/** A refused explicit offering that needs a plugin this client did not offer. */
+function pluginRequiredRejection(requiredPackage: unknown, status: number): AppError {
+  const plugin = isCanonicalPackageName(requiredPackage) ? requiredPackage : undefined;
+  if (!plugin) return genericCreateRejection(status);
+  // A refused create booked nothing, so no disconnect is needed.
+  const error = cloudPluginRequiredError(plugin, false);
+  error.details = { ...error.details, status };
+  return error;
 }
 
 function parseCreateRejection(
@@ -533,6 +557,9 @@ function parseCreateRejection(
 ): AppError {
   const reason = body?.error;
   if (status === 400) return requestRejection(body);
+  if (status === 422 && reason === CLOUD_ATTACHMENT_REASONS.pluginRequired.reason) {
+    return pluginRequiredRejection(body?.requiredPackage, status);
+  }
   if (status === 422) return eligibilityRejection(body, needs);
   if (status === 402)
     return accountLimitRejection(reason, status) ?? insufficientBalance(body, origin);
@@ -798,11 +825,17 @@ export async function deleteCloudSession(access: CloudAccess, id: string): Promi
   }
 }
 
-function fetchCloudRelease(url: URL, access: CloudAccess, method: 'DELETE' | 'GET') {
+export function fetchCloudRelease(
+  url: URL,
+  access: CloudAccess,
+  method: 'DELETE' | 'GET',
+  signal?: AbortSignal,
+) {
+  const timeout = AbortSignal.timeout(30_000);
   return fetchCloudApi(url, {
     method,
     headers: { authorization: `Bearer ${access.accessToken}` },
-    signal: AbortSignal.timeout(30_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
 }
 
@@ -841,8 +874,10 @@ function parseCloudSession(
   request: ReturnType<typeof readCloudSessionRequest>,
 ): CreatedCloudSession {
   const { vendor, transport, platform, viewerUrl, fallbackFrom } = record;
-  const deadlineAt = canonicalDeadline(record.deadlineAt);
-  if (!request.accepts.some((kind) => kind === transport)) {
+  const deadlineAt = canonicalCloudTimestamp(record.deadlineAt);
+  const kind = transport ?? asCloudRecord(record.attach)?.kind;
+  const plugin = asCloudRecord(record.attach)?.plugin;
+  if (!request.accepts.some((accept) => acceptMatches(accept, kind, plugin))) {
     throw new AppError(
       'COMMAND_FAILED',
       'The cloud session uses an unsupported attachment transport.',
@@ -854,18 +889,25 @@ function parseCloudSession(
   const attachment = parseCloudAttachment(record.attach, transport);
   if (
     !attachment ||
+    (platform !== 'ios' && platform !== 'android') ||
     platform !== request.platform ||
-    (attachment.kind !== 'agent-device-daemon' && attachment.platform !== platform) ||
     !isPublicCatalogId(vendor) ||
     (request.vendor && vendor !== request.vendor) ||
     !deadlineAt ||
-    (viewerUrl !== undefined && !isCredentialEndpoint(viewerUrl))
+    (viewerUrl !== undefined && !isCredentialEndpoint(viewerUrl)) ||
+    (attachment.kind === 'plugin' &&
+      !isUsablePluginAttachment(attachment, {
+        id,
+        platform,
+        baseUrl: access.cloudBaseUrl,
+        deadlineAt,
+      }))
   ) {
     throw invalidSession();
   }
   // A viewer link can carry its own credential, so no diagnostic may repeat it.
   if (viewerUrl !== undefined) registerDiagnosticSensitiveValue(viewerUrl);
-  const safeViewerUrl = readSafeCloudViewer(attachment, access.accessToken, {
+  const safeViewerUrl = readSafeCloudViewer(attachment, access, {
     vendor,
     fallbackFrom,
     viewerUrl,
@@ -877,7 +919,9 @@ function parseCloudSession(
       id,
       baseUrl: access.cloudBaseUrl,
       vendor,
-      transport: attachment.kind,
+      ...(attachment.kind === 'plugin'
+        ? { transport: 'plugin' as const, plugin: attachment.plugin }
+        : { transport: attachment.kind }),
       deadlineAt,
       viewerAvailable: safeViewerUrl !== undefined,
     },
@@ -887,17 +931,10 @@ function parseCloudSession(
   };
 }
 
-function canonicalDeadline(value: unknown): string | undefined {
-  if (typeof value !== 'string') return;
-  const parts = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/.exec(
-    value,
-  );
-  if (!parts) return;
-  const local = `${parts[1]}.${(parts[2] ?? '').slice(0, 3).padEnd(3, '0')}`;
-  const localMs = Date.parse(`${local}Z`);
-  if (!Number.isFinite(localMs) || new Date(localMs).toISOString() !== `${local}Z`) return;
-  const utc = Date.parse(`${local}${parts[3]}`);
-  if (Number.isFinite(utc)) return new Date(utc).toISOString();
+function acceptMatches(accept: CloudAccept, kind: unknown, plugin: unknown): boolean {
+  return typeof accept === 'string'
+    ? accept === kind
+    : kind === accept.kind && plugin === accept.plugin;
 }
 
 function readFallbackFrom(value: unknown): string[] | undefined {
@@ -906,7 +943,7 @@ function readFallbackFrom(value: unknown): string[] | undefined {
 
 function readSafeCloudViewer(
   attachment: CloudAttachment,
-  brokerToken: string,
+  access: CloudAccess,
   display: {
     vendor: string;
     fallbackFrom: unknown;
@@ -915,16 +952,18 @@ function readSafeCloudViewer(
     receivedDeadline: unknown;
   },
 ): string | undefined {
+  const accountToken = access.accessToken;
   const scopedToken =
     attachment.kind === 'agent-device-daemon' ? attachment.daemonAuthToken : attachment.token;
-  const credentials = [brokerToken, scopedToken];
+  const credentials = [accountToken, scopedToken];
   if (
-    exposesAttachmentCredential(attachment, brokerToken) ||
+    exposesAttachmentCredential(attachment, [accountToken, ...(access.credentials ?? [])]) ||
     containsCloudCredential(
       [display.vendor, display.fallbackFrom, display.deadlineAt, display.receivedDeadline],
       credentials,
     ) ||
-    (display.viewerUrl && cloudUrlContainsCredential(display.viewerUrl, [brokerToken]))
+    (display.viewerUrl &&
+      cloudUrlContainsCredential(display.viewerUrl, [accountToken, ...(access.credentials ?? [])]))
   )
     throw invalidSession();
   return display.viewerUrl && !cloudUrlContainsCredential(display.viewerUrl, [scopedToken])
@@ -932,25 +971,11 @@ function readSafeCloudViewer(
     : undefined;
 }
 
-function exposesAttachmentCredential(attachment: CloudAttachment, credential: string): boolean {
-  const credentials = [credential];
-  const endpoints =
-    attachment.kind === 'agent-device-daemon'
-      ? [attachment.daemonBaseUrl]
-      : attachment.platform === 'ios'
-        ? [attachment.apiUrl]
-        : [attachment.apiUrl, attachment.adbWebSocketUrl];
-  return (
-    containsCloudCredential(attachment, credentials) ||
-    endpoints.some((url) => cloudUrlContainsCredential(url, credentials))
-  );
-}
-
 function isPublicCatalogId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value);
 }
 
-function invalidSession(): AppError {
+export function invalidSession(): AppError {
   return new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid session.', {
     reason: CLOUD_SESSION_API_REASONS.invalidSession.reason,
   });

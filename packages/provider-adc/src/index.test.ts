@@ -180,3 +180,50 @@ it('keeps release pending until ADC confirms this booking ended', async () => {
   fetch.mockResolvedValueOnce(Response.json({ id, status: 'released' }));
   await expect(client.end(id)).resolves.toBeUndefined();
 });
+
+const leaseId = '11111111-2222-4333-8444-555555555555';
+const hostedInput = {
+  sessionId: '00000000-0000-4000-8000-000000000001',
+  platform: 'android' as const,
+  expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  token: 'scoped-lease-token',
+  data: {
+    target: 'tv',
+    apiUrl: 'https://api.adc.example',
+    adbWebSocketUrl: `wss://api.adc.example/v2/leases/${leaseId}/adb`,
+  },
+};
+
+it('projects a cloud-booked lease onto its form factor without contacting the vendor', () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const [plugin] = adc().contributes;
+  expect(plugin.hostedAttachment?.inspect(hostedInput)).toEqual({
+    target: 'tv',
+    assignment: hostedInput.data.adbWebSocketUrl,
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['an iOS booking', { ...hostedInput, platform: 'ios' as const }],
+  ['an unknown form factor', { ...hostedInput, data: { ...hostedInput.data, target: 'desktop' } }],
+  [
+    'a socket on another host',
+    {
+      ...hostedInput,
+      data: {
+        ...hostedInput.data,
+        adbWebSocketUrl: `wss://other.example/v2/leases/${leaseId}/adb`,
+      },
+    },
+  ],
+  [
+    'an API path',
+    { ...hostedInput, data: { ...hostedInput.data, apiUrl: 'https://api.adc.example/x' } },
+  ],
+  ['an account key in data', { ...hostedInput, data: { ...hostedInput.data, key: 'workspace' } }],
+])('refuses a cloud-booked lease with %s', (_name, input) => {
+  const [plugin] = adc().contributes;
+  expect(() => plugin.hostedAttachment?.inspect(input)).toThrow(AppError);
+});
