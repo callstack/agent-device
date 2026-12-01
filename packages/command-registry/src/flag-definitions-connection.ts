@@ -515,6 +515,16 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'form',
+    names: ['--form'],
+    type: 'string',
+    usageLabel: '--form <form>',
+    usageDescription:
+      'Connect cloud list: show only devices of this form, for example phone or tablet',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'sessionLock',
     names: ['--session-lock'],
     type: 'enum',

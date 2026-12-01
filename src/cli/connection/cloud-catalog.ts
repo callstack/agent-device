@@ -4,161 +4,163 @@ import {
   containsCloudCredential,
   fetchCloudApi,
   isCloudText,
-  isCloudTextArray,
   readCloudJsonResponse,
 } from '../cloud-response.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { writeCommandOutput } from '../commands/shared.ts';
 import { resolveCloudCatalogAccess } from './cloud-catalog-access.ts';
-import { readMicroUsd } from './cloud-session-api.ts';
 
-const AVAILABILITY_STATES = ['available', 'unavailable', 'unknown'] as const;
-const AVAILABILITY_REASONS = [
-  'sessions_paused',
-  'vendor_disabled',
-  'vendor_unconfigured',
-  'broker_capacity',
-  'capacity_unknown',
-  'live_availability_unsupported',
-] as const;
-
-export type CloudVendorAvailability = {
-  state: (typeof AVAILABILITY_STATES)[number];
-  reason?: (typeof AVAILABILITY_REASONS)[number];
-  checkedAt: string;
-  scope: 'broker_vendor';
+/** The catalog filters the cloud service applies. Each one is sent as a query parameter. */
+export type CloudCatalogFilters = {
+  platform?: string;
+  form?: string;
+  os?: string;
+  device?: string;
 };
 
-export type CloudVendorRow = {
-  vendor: string;
-  platform: string;
-  usdPerMinute: number;
-  capabilities: string[];
-  viewer: boolean;
-  /** Configured and operator-enabled. It says nothing about occupancy or provider stock. */
-  available: boolean;
-  usdMicrosPerMinute?: string;
-  minMinutes?: number;
-  /** Present only on a live listing. */
-  availability?: CloudVendorAvailability;
+/**
+ * The display tree the cloud service sends for `connect cloud list`. The service decides what
+ * the nodes say. The CLI renders the known kinds and skips every other kind.
+ */
+export type CloudCatalogView = {
+  version: number;
+  nodes: unknown[];
+  data: unknown[];
 };
 
 export async function runCloudCatalog(options: {
   stateDir: string;
   env: EnvMap;
   live?: boolean;
+  filters: CloudCatalogFilters;
   json: boolean;
 }): Promise<void> {
-  const { stateDir, env, live, json } = options;
+  const { stateDir, env, live, filters, json } = options;
   const { accessToken, cloudBaseUrl, catalogCredentials } = await resolveCloudCatalogAccess({
     stateDir,
     env,
   });
-  const vendors = await listCloudVendors(cloudBaseUrl, accessToken, {
+  const view = await fetchCloudCatalogView(cloudBaseUrl, accessToken, {
     live,
+    filters,
     catalogCredentials,
   });
-  await writeCommandOutput({ json }, vendors, () =>
-    vendors.length === 0
-      ? 'No cloud vendors listed.'
-      : vendors.map(formatCloudVendorRow).join('\n'),
-  );
+  await writeCommandOutput({ json }, view.data, () => renderCloudCatalogView(view.nodes));
 }
 
-/**
- * The authenticated vendor catalog. A static listing returns the server's rows as sent.
- * A live listing guarantees every row carries
- * `availability`: rows from a server that predates the signal get a typed unknown state.
- */
-export async function listCloudVendors(
+/** The authenticated catalog view for the filters. */
+export async function fetchCloudCatalogView(
   baseUrl: string,
   accessToken: string,
-  options: { live?: boolean; catalogCredentials?: ReadonlySet<string> } = {},
-): Promise<CloudVendorRow[]> {
-  const url = new URL('/v1/vendors', baseUrl);
+  options: {
+    live?: boolean;
+    filters?: CloudCatalogFilters;
+    catalogCredentials?: ReadonlySet<string>;
+  } = {},
+): Promise<CloudCatalogView> {
+  const url = new URL('/v1/catalog/view', baseUrl);
+  for (const [name, value] of Object.entries(options.filters ?? {})) {
+    if (value !== undefined) url.searchParams.set(name, value);
+  }
   if (options.live) url.searchParams.set('availability', 'live');
   const response = await fetchCloudApi(url, {
     method: 'GET',
     headers: { authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(30_000),
   });
-  const rows = await readCloudJsonResponse<unknown>(response, {
+  const body = await readCloudJsonResponse<unknown>(response, {
     origin: url.origin,
-    rejectedMessage: 'Cloud session API could not list vendors.',
+    rejectedMessage: 'Cloud session API could not list the catalog.',
   });
+  const view = asCloudRecord(body);
   if (
-    !Array.isArray(rows) ||
-    !rows.every(isCloudVendorRow) ||
-    containsCloudCredential(rows, [accessToken, ...(options.catalogCredentials ?? [])])
+    !view ||
+    typeof view.version !== 'number' ||
+    !Array.isArray(view.nodes) ||
+    !Array.isArray(view.data) ||
+    containsCloudCredential(body, [accessToken, ...(options.catalogCredentials ?? [])])
   ) {
-    throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid vendor list.');
+    throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid catalog view.');
   }
-  if (!options.live) return rows;
-  const checkedAt = new Date().toISOString();
-  return rows.map((row) =>
-    row.availability ? row : { ...row, availability: unsupportedAvailability(checkedAt) },
-  );
+  return { version: view.version, nodes: view.nodes, data: view.data };
 }
 
-function unsupportedAvailability(checkedAt: string): CloudVendorAvailability {
-  return {
-    state: 'unknown',
-    reason: 'live_availability_unsupported',
-    checkedAt,
-    scope: 'broker_vendor',
+const INDENT = '  ';
+
+type CatalogRow = { cells: string[]; book?: string };
+
+/** Renders the node kinds `heading`, `group`, `row`, `text` and `note`. Other kinds are skipped. */
+export function renderCloudCatalogView(nodes: readonly unknown[]): string {
+  const lines: string[] = [];
+  renderNodes(nodes, 0, undefined, lines);
+  return lines.join('\n');
+}
+
+/** Server text never reaches the terminal as a control sequence. */
+function printable(text: string): string {
+  // oxlint-disable-next-line no-control-regex -- the class removes control characters.
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+}
+
+function renderNodes(
+  nodes: readonly unknown[],
+  depth: number,
+  columns: string[] | undefined,
+  lines: string[],
+): void {
+  const pad = INDENT.repeat(depth);
+  const rows: CatalogRow[] = [];
+  const flushRows = () => {
+    lines.push(...table(columns, rows).map((line) => pad + line));
+    rows.length = 0;
   };
+  for (const value of nodes) {
+    const node = asCloudRecord(value);
+    if (node?.kind === 'row' && isTextArray(node.cells)) {
+      rows.push({
+        cells: node.cells.map(printable),
+        ...(isCloudText(node.book) && { book: printable(node.book) }),
+      });
+      continue;
+    }
+    flushRows();
+    if (node?.kind === 'heading' && isCloudText(node.text)) {
+      if (lines.length > 0) lines.push('');
+      lines.push(pad + printable(node.text));
+    } else if (node?.kind === 'text' && isCloudText(node.text)) {
+      lines.push(pad + printable(node.text));
+    } else if (node?.kind === 'note' && isCloudText(node.text)) {
+      lines.push(`${pad}Note: ${printable(node.text)}`);
+    } else if (node?.kind === 'group' && isCloudText(node.title) && Array.isArray(node.children)) {
+      lines.push(pad + printable(node.title));
+      const childColumns = isTextArray(node.columns) ? node.columns.map(printable) : undefined;
+      renderNodes(node.children, depth + 1, childColumns, lines);
+    }
+  }
+  flushRows();
 }
 
-function isCloudVendorRow(value: unknown): value is CloudVendorRow {
-  const row = asCloudRecord(value);
-  return (
-    !!row &&
-    isCloudText(row.vendor) &&
-    isCloudText(row.platform) &&
-    typeof row.usdPerMinute === 'number' &&
-    Number.isFinite(row.usdPerMinute) &&
-    isCloudTextArray(row.capabilities) &&
-    typeof row.viewer === 'boolean' &&
-    typeof row.available === 'boolean' &&
-    isOptional(row.usdMicrosPerMinute, isMicros) &&
-    isOptional(row.minMinutes, isPositiveInteger) &&
-    isOptional(row.availability, isAvailability)
+/** Left-aligned columns. A row's `book` hint is the last column. */
+function table(columns: string[] | undefined, rows: readonly CatalogRow[]) {
+  if (rows.length === 0) return [];
+  const withBook = rows.some((row) => row.book !== undefined);
+  const header = columns ? [...columns, ...(withBook ? ['book'] : [])] : undefined;
+  const body = rows.map((row) => [...row.cells, ...(withBook ? [row.book ?? ''] : [])]);
+  const all = header ? [header, ...body] : body;
+  const widths: number[] = [];
+  for (const cells of all) {
+    cells.forEach((cell, index) => {
+      widths[index] = Math.max(widths[index] ?? 0, cell.length);
+    });
+  }
+  return all.map((cells) =>
+    cells
+      .map((cell, index) => (index === cells.length - 1 ? cell : cell.padEnd(widths[index]!)))
+      .join('  ')
+      .trimEnd(),
   );
 }
 
-function isOptional(value: unknown, valid: (value: unknown) => boolean): boolean {
-  return value === undefined || valid(value);
-}
-
-function isMicros(value: unknown): boolean {
-  return readMicroUsd(value) !== undefined;
-}
-
-function isPositiveInteger(value: unknown): boolean {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-function isAvailability(value: unknown): boolean {
-  const availability = asCloudRecord(value);
-  return (
-    !!availability &&
-    isMember(AVAILABILITY_STATES, availability.state) &&
-    isOptional(availability.reason, (reason) => isMember(AVAILABILITY_REASONS, reason)) &&
-    typeof availability.checkedAt === 'string' &&
-    Number.isFinite(Date.parse(availability.checkedAt)) &&
-    availability.scope === 'broker_vendor'
-  );
-}
-
-function isMember(set: readonly string[], value: unknown): boolean {
-  return typeof value === 'string' && set.includes(value);
-}
-
-export function formatCloudVendorRow(row: CloudVendorRow): string {
-  const minimum = row.minMinutes === undefined ? '' : `  minimum: ${row.minMinutes} min`;
-  const { availability } = row;
-  const live = availability
-    ? `  availability: ${availability.state}${availability.reason ? ` (${availability.reason})` : ''}`
-    : '';
-  return `${row.vendor} ${row.platform}  $${row.usdPerMinute}/min${minimum}  capabilities: ${row.capabilities.join(', ') || 'none'}  live view: ${row.viewer ? 'yes' : 'no'}  available: ${row.available ? 'yes' : 'no'}${live}`;
+function isTextArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }

@@ -14,6 +14,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const emptyView = { version: 1, nodes: [], data: [] };
+
 test('catalog ignores ambient daemon settings and requires cloud authentication', async () => {
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
@@ -36,7 +38,7 @@ test.each([DEFAULT_CLOUD_BASE_URL, 'https://issuer.example'])(
     const fetchMock = vi.fn(async (url: URL, _init: RequestInit) =>
       url.pathname.endsWith('/refresh')
         ? Response.json({ accessToken: 'catalog-access-key' })
-        : Response.json([]),
+        : Response.json(emptyView),
     );
     vi.stubGlobal('fetch', fetchMock);
     const result = await runCliCapture(['connect', 'list', '--json'], {
@@ -51,7 +53,7 @@ test.each([DEFAULT_CLOUD_BASE_URL, 'https://issuer.example'])(
     expect(JSON.parse(result.stdout).data).toEqual([]);
     expect(fetchMock.mock.calls.map(([url]) => url.href)).toEqual([
       `${issuer}/api/control-plane/cli-session/refresh`,
-      `${issuer}/v1/vendors`,
+      `${issuer}/v1/catalog/view`,
     ]);
     const [, refresh] = fetchMock.mock.calls[0]!;
     expect(JSON.parse(String(refresh.body))).toEqual({
@@ -78,20 +80,11 @@ test.each(['user config', 'configured file', 'explicit config'])(
     const env: Record<string, string> = { AGENT_DEVICE_HOME: home };
     if (source === 'configured file') env.AGENT_DEVICE_CONFIG = config;
     if (source === 'explicit config') args.push('--config', config);
-    const rows = [
-      {
-        vendor: 'test-provider',
-        platform: 'ios',
-        usdPerMinute: 0.05,
-        capabilities: [],
-        viewer: false,
-        available: true,
-      },
-    ];
+    const rows = [{ device: 'test-device' }];
     const fetchMock = vi.fn(async (url: URL, _init: RequestInit) =>
       url.pathname.endsWith('/refresh')
         ? Response.json({ accessToken: 'catalog-access-key' })
-        : Response.json(rows),
+        : Response.json({ ...emptyView, data: rows }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -102,7 +95,7 @@ test.each(['user config', 'configured file', 'explicit config'])(
     expect(result.calls).toEqual([]);
     expect(fetchMock.mock.calls.map(([url]) => url.href)).toEqual([
       `${issuer}/api/control-plane/cli-session/refresh`,
-      `${issuer}/v1/vendors`,
+      `${issuer}/v1/catalog/view`,
     ]);
     expect(new Headers(fetchMock.mock.calls[1]![1].headers).get('authorization')).toBe(
       'Bearer catalog-access-key',
@@ -147,30 +140,22 @@ function storeSession(cloudBaseUrl: string): string {
   return stateDir;
 }
 
-test('lists authenticated cloud vendors in text and JSON without a named session', async () => {
-  const rows = [
-    {
-      vendor: 'provider-a',
-      platform: 'ios',
-      usdPerMinute: 0.03,
-      capabilities: ['viewer', 'runtime-preview'],
-      viewer: true,
-      available: true,
-      catalogVersion: 2,
-      maxMinutes: 115,
-    },
-    {
-      vendor: 'provider-b',
-      platform: 'android',
-      usdPerMinute: 0.05,
-      capabilities: ['adb'],
-      viewer: false,
-      available: false,
-      catalogVersion: 2,
-      maxMinutes: 115,
-    },
-  ];
-  const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(rows));
+test('renders the cloud catalog view in text, prints its data as JSON and sends the filters', async () => {
+  const view = {
+    version: 1,
+    nodes: [
+      { kind: 'heading', text: 'Group A' },
+      {
+        kind: 'group',
+        title: 'Device one',
+        columns: ['offer', 'price'],
+        children: [{ kind: 'row', cells: ['offer-a', '$0.03/min'], book: '--device one' }],
+      },
+      { kind: 'note', text: 'Server note.' },
+    ],
+    data: [{ device: 'one', offer: 'offer-a' }],
+  };
+  const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(view));
   vi.stubGlobal('fetch', fetchMock);
   const env = {
     AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example',
@@ -181,89 +166,51 @@ test('lists authenticated cloud vendors in text and JSON without a named session
   const human = await runCliCapture(['connect', 'list'], options);
   expect(human.code, human.stderr || human.stdout).toBeNull();
   expect(human.stdout.trim().split('\n')).toEqual([
-    'provider-a ios  $0.03/min  capabilities: viewer, runtime-preview  live view: yes  available: yes',
-    'provider-b android  $0.05/min  capabilities: adb  live view: no  available: no',
+    'Group A',
+    'Device one',
+    '  offer    price      book',
+    '  offer-a  $0.03/min  --device one',
+    'Note: Server note.',
   ]);
   expect(human.calls).toEqual([]);
-  const json = await runCliCapture(['connect', 'list', '--json'], {
-    ...options,
-    env,
-  });
-  expect(json.code).toBeNull();
-  expect(JSON.parse(json.stdout).data).toEqual(rows);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  for (const [url, init] of fetchMock.mock.calls) {
-    expect(url.href).toBe('https://cloud.example/v1/vendors');
+  const json = await runCliCapture(
+    [
+      'connect',
+      'cloud',
+      'list',
+      '--platform',
+      'ios',
+      '--form',
+      'phone',
+      '--device',
+      'iphone-17',
+      '--os',
+      'iOS 26',
+      '--live',
+      '--json',
+    ],
+    options,
+  );
+  expect(json.code, json.stderr || json.stdout).toBeNull();
+  expect(JSON.parse(json.stdout).data).toEqual(view.data);
+  expect(fetchMock.mock.calls.map(([url]) => url.href)).toEqual([
+    'https://cloud.example/v1/catalog/view',
+    'https://cloud.example/v1/catalog/view?platform=ios&form=phone&os=iOS+26&device=iphone-17&availability=live',
+  ]);
+  for (const [, init] of fetchMock.mock.calls) {
     expect(init.method).toBe('GET');
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer cloud-api-test-key');
   }
-  const invalid = await runCliCapture(['connect', 'list', '--os', '26'], options);
+  const invalid = await runCliCapture(['connect', 'list', '--vendor', 'any'], options);
   expect(invalid.code).toBe(1);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-});
-
-test('connect list --live asks for fresh availability and renders it with an API key', async () => {
-  const checkedAt = '2026-11-22T12:00:00.000Z';
-  const rows = [
-    {
-      vendor: 'provider-a',
-      platform: 'ios',
-      usdPerMinute: 0.1,
-      capabilities: ['viewer'],
-      viewer: true,
-      available: true,
-      usdMicrosPerMinute: '100000',
-      minMinutes: 5,
-      availability: {
-        state: 'unavailable',
-        reason: 'sessions_paused',
-        checkedAt,
-        scope: 'broker_vendor',
-      },
-    },
-    {
-      vendor: 'provider-b',
-      platform: 'android',
-      usdPerMinute: 0.04,
-      capabilities: ['adb'],
-      viewer: false,
-      available: true,
-    },
-  ];
-  const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(rows));
-  vi.stubGlobal('fetch', fetchMock);
-  const options = {
-    env: {
-      AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example',
-      AGENT_DEVICE_CLOUD_API_KEY: 'cloud-api-test-key',
-      AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: 'https://cloud.example',
-    },
-    stateDirPrefix: 'agent-device-cloud-catalog-',
-  };
-  const human = await runCliCapture(['connect', 'list', '--live'], options);
-  expect(human.code, human.stderr || human.stdout).toBeNull();
-  expect(human.stdout.trim().split('\n')).toEqual([
-    'provider-a ios  $0.1/min  minimum: 5 min  capabilities: viewer  live view: yes  available: yes  availability: unavailable (sessions_paused)',
-    expect.stringMatching(
-      /^provider-b android {2}\$0\.04\/min {2}capabilities: adb {2}live view: no {2}available: yes {2}availability: unknown \(live_availability_unsupported\)$/,
-    ),
-  ]);
-  const json = await runCliCapture(['connect', 'list', '--live', '--json'], options);
-  const data = JSON.parse(json.stdout).data;
-  expect(data[0]).toEqual(rows[0]);
-  expect(data[1].availability).toMatchObject({
-    state: 'unknown',
-    reason: 'live_availability_unsupported',
-    scope: 'broker_vendor',
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  for (const [url, init] of fetchMock.mock.calls) {
-    expect(url.href).toBe('https://cloud.example/v1/vendors?availability=live');
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer cloud-api-test-key');
+  for (const flag of [['--live'], ['--form', 'phone']]) {
+    const refused = await runCliCapture(
+      ['connect', 'cloud', '--platform', 'ios', ...flag],
+      options,
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain(`${flag[0]} requires a catalog listing`);
   }
-  const refused = await runCliCapture(['connect', 'cloud', '--platform', 'ios', '--live'], options);
-  expect(refused.code).toBe(1);
-  expect(refused.stderr).toContain('--live requires a catalog listing');
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
@@ -272,7 +219,7 @@ test('an ambient self-hosted token does not hide a stored default-cloud login', 
   const fetchMock = vi.fn(async (url: URL, _init: RequestInit) =>
     url.pathname.endsWith('/refresh')
       ? Response.json({ accessToken: 'fixture-account-token' })
-      : Response.json([]),
+      : Response.json(emptyView),
   );
   vi.stubGlobal('fetch', fetchMock);
   const result = await runCliCapture(['connect', 'list', '--json'], {
@@ -284,7 +231,7 @@ test('an ambient self-hosted token does not hide a stored default-cloud login', 
   expect(result.code).toBeNull();
   expect(fetchMock.mock.calls.map(([url]) => url.pathname)).toEqual([
     '/api/control-plane/cli-session/refresh',
-    '/v1/vendors',
+    '/v1/catalog/view',
   ]);
   expect(new Headers(fetchMock.mock.calls[1]?.[1].headers).get('authorization')).toBe(
     'Bearer fixture-account-token',
@@ -365,17 +312,11 @@ test.each([
   const fetchMock = vi.fn(async (url: URL) =>
     url.pathname.endsWith('/refresh')
       ? Response.json({ accessToken: 'catalog-access-key' })
-      : Response.json([
-          {
-            vendor: 'fixture-vendor',
-            platform: 'ios',
-            usdPerMinute: 0,
-            capabilities: format === 'text' ? [`embedded-${credential}`] : [],
-            viewer: false,
-            available: true,
-            debug: { [`prefix-${credential}`]: 'echo' },
-          },
-        ]),
+      : Response.json({
+          version: 1,
+          nodes: [{ kind: 'text', text: format === 'text' ? `embedded-${credential}` : 'text' }],
+          data: [{ debug: { [`prefix-${credential}`]: 'echo' } }],
+        }),
   );
   vi.stubGlobal('fetch', fetchMock);
   const result = await runCliCapture(
@@ -392,7 +333,7 @@ test.each([
     },
   );
   expect(result.code).toBe(1);
-  expect(result.stdout + result.stderr).toContain('invalid vendor list');
+  expect(result.stdout + result.stderr).toContain('invalid catalog view');
   expect(result.stdout + result.stderr).not.toContain(credential);
 });
 
@@ -432,7 +373,7 @@ test('a provider named list keeps the provider route and ignores ambient live', 
     }),
   };
   vi.mocked(storePluginCandidates).mockResolvedValueOnce([candidate]);
-  const fetchMock = vi.fn(async () => Response.json([]));
+  const fetchMock = vi.fn(async () => Response.json(emptyView));
   vi.stubGlobal('fetch', fetchMock);
   const env = { AGENT_DEVICE_SESSION: 'fixture-session', AGENT_DEVICE_LIVE: 'true' };
   const provider = await runCliCapture(['connect', 'list', '--json'], { env });
