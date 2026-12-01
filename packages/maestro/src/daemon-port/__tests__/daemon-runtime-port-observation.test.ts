@@ -12,6 +12,7 @@ import {
   maestroSnapshotSignature,
   observeTypedMaestroCondition,
   resolveTypedMaestroTarget,
+  scrollUntilTypedMaestroTarget,
   waitForTypedSnapshotStability,
 } from '../daemon-runtime-port-observation.ts';
 import {
@@ -221,6 +222,111 @@ test('matches iOS Maestro ids on semantic nodes suppressed from interactive pres
       platform: 'ios',
     }),
   ).resolves.toMatchObject({ matched: true, visible: true, candidateCount: 1, ref: 'e2' });
+});
+
+test('retries an indeterminate regex observation until a later snapshot has a confirmed match', async () => {
+  const clock = { value: 0 };
+  let captures = 0;
+  const header = { index: 1, type: 'Text', label: 'Header\n'.repeat(10_000) };
+  const root = { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } };
+  const ready = {
+    index: 2,
+    type: 'Text',
+    label: 'Ready',
+    rect: { x: 20, y: 40, width: 120, height: 44 },
+  };
+
+  const match = await observeTypedMaestroCondition({
+    condition: { kind: 'visible', selector: { text: '.*Ready' } },
+    timeoutMs: MAESTRO_OBSERVATION_POLL_MS,
+    context: { generation: 0, env: {} },
+    snapshot: async () => makeSnapshot(captures++ === 0 ? [root, header] : [root, header, ready]),
+    dependencies: makeDependencies(clock),
+    platform: 'android',
+  });
+
+  expect(match).toMatchObject({ matched: true, visible: true, ref: 'e3' });
+  expect(captures).toBe(2);
+});
+
+test('polls an indeterminate relational selector until its parent appears', async () => {
+  const clock = { value: 0 };
+  let captures = 0;
+  const root = { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } };
+  const header = { index: 1, type: 'Text', label: 'Header\n'.repeat(10_000) };
+  const parent = {
+    index: 2,
+    type: 'Text',
+    label: 'Ready',
+    rect: { x: 20, y: 40, width: 120, height: 44 },
+  };
+  const row = {
+    index: 3,
+    parentIndex: 2,
+    type: 'Text',
+    identifier: 'row',
+    rect: { x: 20, y: 90, width: 120, height: 44 },
+  };
+
+  const match = await observeTypedMaestroCondition({
+    condition: { kind: 'visible', selector: { id: 'row', childOf: { text: '.*Ready' } } },
+    timeoutMs: MAESTRO_OBSERVATION_POLL_MS,
+    context: { generation: 0, env: {} },
+    snapshot: async () => makeSnapshot(captures++ === 0 ? [root, header] : [root, parent, row]),
+    dependencies: makeDependencies(clock),
+    platform: 'android',
+  });
+
+  expect(match).toMatchObject({ matched: true, visible: true, ref: 'e4' });
+  expect(captures).toBe(2);
+});
+
+test('does not report notVisible when the final regex observation is indeterminate', async () => {
+  await expect(
+    observeTypedMaestroCondition({
+      condition: { kind: 'notVisible', selector: { text: '.*Ready' } },
+      timeoutMs: 0,
+      context: { generation: 0, env: {} },
+      snapshot: async () =>
+        makeSnapshot([{ index: 0, type: 'Text', label: 'Header\n'.repeat(10_000) }]),
+      dependencies: makeDependencies(),
+      platform: 'android',
+    }),
+  ).rejects.toMatchObject({
+    details: { reason: 'maestro_selector_regex_indeterminate' },
+  });
+});
+
+test('recaptures an indeterminate scroll target before scrolling', async () => {
+  const clock = { value: 0 };
+  let captures = 0;
+  let scrolls = 0;
+  const root = { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } };
+  const header = { index: 1, type: 'Text', label: 'Header\n'.repeat(10_000) };
+  const ready = {
+    index: 2,
+    type: 'Text',
+    label: 'Ready',
+    rect: { x: 20, y: 40, width: 120, height: 44 },
+  };
+
+  const match = await scrollUntilTypedMaestroTarget({
+    selector: { text: '.*Ready' },
+    direction: 'down',
+    timeoutMs: MAESTRO_OBSERVATION_POLL_MS,
+    context: { generation: 0, env: {} },
+    snapshot: async () => makeSnapshot(captures++ === 0 ? [root, header] : [root, header, ready]),
+    scroll: async (_remaining, snapshot) => {
+      scrolls += 1;
+      return snapshot;
+    },
+    dependencies: makeDependencies(clock),
+    platform: 'android',
+  });
+
+  expect(match).toMatchObject({ matched: true, visible: true, ref: 'e3' });
+  expect(captures).toBe(2);
+  expect(scrolls).toBe(0);
 });
 
 test('reports iOS Maestro evidence refs in semantic snapshot space after earlier suppression', async () => {

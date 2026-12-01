@@ -138,6 +138,23 @@ function resolveTargetFromSnapshot(params: {
   );
 }
 
+function resolveObservationTarget(params: Parameters<typeof resolveTargetFromSnapshot>[0]): {
+  match?: MaestroTargetMatch;
+  indeterminate?: AppError;
+} {
+  try {
+    return { match: resolveTargetFromSnapshot(params) };
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === 'maestro_selector_regex_indeterminate'
+    ) {
+      return { indeterminate: error };
+    }
+    throw error;
+  }
+}
+
 export async function observeTypedMaestroCondition(params: {
   readonly condition: MaestroObservationCondition;
   readonly timeoutMs: number;
@@ -148,20 +165,22 @@ export async function observeTypedMaestroCondition(params: {
 }): Promise<MaestroTargetMatch> {
   validateTimeout(params.timeoutMs, 'observation');
   let lastMatch: MaestroTargetMatch | undefined;
+  let lastIndeterminate: AppError | undefined;
   const conditionDeadline = params.dependencies.now() + params.timeoutMs;
 
   while (true) {
     throwIfAborted(params.context.signal);
     const snapshot = await captureRetriableMaestroSnapshot(params, conditionDeadline);
-    const match = resolveTargetFromSnapshot({
+    const resolution = resolveObservationTarget({
       query: { selector: params.condition.selector },
       context: params.context,
       snapshot,
       platform: params.platform,
       mode: 'observe',
     });
-    lastMatch = match;
-    if (maestroObservationMatches(params.condition, match)) return match;
+    lastMatch = resolution.match;
+    lastIndeterminate = resolution.indeterminate;
+    if (lastMatch && maestroObservationMatches(params.condition, lastMatch)) return lastMatch;
     if (params.dependencies.now() >= conditionDeadline) break;
 
     await sleepWithinDeadline(
@@ -173,6 +192,7 @@ export async function observeTypedMaestroCondition(params: {
   }
 
   throwIfAborted(params.context.signal);
+  if (lastIndeterminate) throw lastIndeterminate;
   return requireObservationResult(lastMatch);
 }
 
@@ -189,25 +209,38 @@ export async function scrollUntilTypedMaestroTarget(params: {
   validateTimeout(params.timeoutMs, 'scrollUntilVisible');
   const deadline = params.dependencies.now() + params.timeoutMs;
   let lastMatch: MaestroTargetMatch | undefined;
+  let lastIndeterminate: AppError | undefined;
   let settledSnapshot: SnapshotState | undefined;
 
   while (true) {
     throwIfAborted(params.context.signal);
     const snapshot = settledSnapshot ?? (await captureRetriableMaestroSnapshot(params, deadline));
     settledSnapshot = undefined;
-    lastMatch = resolveTargetFromSnapshot({
+    const resolution = resolveObservationTarget({
       query: { selector: params.selector },
       context: params.context,
       snapshot,
       platform: params.platform,
       mode: 'observe',
     });
+    lastMatch = resolution.match;
+    lastIndeterminate = resolution.indeterminate;
     if (
-      lastMatch.visiblePercentage === MAESTRO_RUNTIME_ADAPTER_POLICY.scrollUntilVisiblePercentage
+      lastMatch?.visiblePercentage === MAESTRO_RUNTIME_ADAPTER_POLICY.scrollUntilVisiblePercentage
     ) {
       return lastMatch;
     }
     if (params.dependencies.now() >= deadline) break;
+
+    if (lastIndeterminate) {
+      await sleepWithinDeadline(
+        params.dependencies,
+        deadline,
+        MAESTRO_OBSERVATION_POLL_MS,
+        params.context.signal,
+      );
+      continue;
+    }
 
     const remaining = deadline - params.dependencies.now();
     if (remaining > 0) {
@@ -216,6 +249,7 @@ export async function scrollUntilTypedMaestroTarget(params: {
   }
 
   throwIfAborted(params.context.signal);
+  if (lastIndeterminate) throw lastIndeterminate;
   return requireObservationResult(lastMatch);
 }
 
