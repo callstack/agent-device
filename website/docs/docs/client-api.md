@@ -121,9 +121,7 @@ import { createAgentDeviceClient } from 'agent-device';
 const client = createAgentDeviceClient({ coordinateUnit: 'dp' });
 const snapshot = await client.capture.snapshot();
 if (snapshot.coordinates?.unit === 'dp') {
-  // A hosted device needs the density the snapshot measured; a local one reads its own.
-  const coordinateDensity = snapshot.coordinates.pixelDensity;
-  await client.interactions.press({ x: 120, y: 340, coordinateDensity }); // dp
+  await client.interactions.press({ x: 120, y: 340 }); // dp
 }
 await client.capture.snapshot({ coordinateUnit: 'native' }); // the native unit for this call
 ```
@@ -138,10 +136,10 @@ With `coordinateUnit: 'dp'`:
 Each request finds its own density, and nothing carries over to the next request:
 
 - A request that captures, such as `snapshot`, `find`, a cropped screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
-- Otherwise, one `adb shell wm density` read on a local device supplies the density. A request that sends coordinates makes this read before it dispatches.
-- When the daemon measures none, it uses the `coordinateDensity` you pass, the `pixelDensity` of an earlier `coordinates` label. A device that local adb does not reach has no `wm density` read, so a dp request that sends geometry needs it there. On Limrun, a helper snapshot reports its density, so its label carries one. A device whose snapshots report none, such as a WebDriver or Revyl device, labels its geometry `px`; dp input there needs a density you know from elsewhere.
+- Otherwise, the device answers one density read made for the request: `adb shell wm density` on a local device or a Limrun emulator, and UiAutomator2's `mobile: deviceInfo` on a WebDriver device such as BrowserStack or TestMu AI. A request that sends coordinates makes this read before it dispatches.
+- When neither answers, it uses the `coordinateDensity` you pass, the `pixelDensity` of an earlier `coordinates` label. A Revyl device has no density read, so its geometry is labeled `px` and a dp request that sends geometry needs `coordinateDensity`.
 
-So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request that measures. A `coordinateDensity` you pass stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
+So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request. A `coordinateDensity` you pass is used only when the device answers no read, and it stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
 
 ## Daemon lifecycle
 

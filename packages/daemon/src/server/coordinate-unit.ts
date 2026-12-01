@@ -149,8 +149,9 @@ async function openFrame(
 
 /** Why a dp request is refused before dispatch. */
 const COORDINATE_UNIT_REASONS = {
-  // No density is known before dispatch: no `wm density` read answered and no `coordinateDensity`
-  // came with the request, so its dp geometry cannot be converted. Nothing was dispatched.
+  // No density is known before dispatch: the device answered no density read and no
+  // `coordinateDensity` came with the request, so its dp geometry cannot be converted. Nothing was
+  // dispatched.
   densityUnknown: { reason: 'coordinate_unit_density_unknown' },
 } as const satisfies ReasonTable<'coordinate units'>;
 
@@ -168,7 +169,7 @@ function densityUnknownRefusal(): DaemonResponse {
       coordinates: { unit: 'px' },
     },
     {
-      hint: 'Send coordinateDensity with the pixelDensity of an earlier coordinates label, or send this request with coordinateUnit native and physical pixels. A device that local adb does not reach has no density of its own before dispatch.',
+      hint: 'This device answered no density read. Send coordinateDensity with the pixelDensity of an earlier coordinates label, or send this request with coordinateUnit native and physical pixels.',
     },
   );
 }

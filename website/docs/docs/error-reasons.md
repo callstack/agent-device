@@ -593,7 +593,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `coordinate_unit_density_unknown` | No density is known before dispatch: no `wm density` read answered and no `coordinateDensity` came with the request, so its dp geometry cannot be converted. Nothing was dispatched. |
+| `coordinate_unit_density_unknown` | No density is known before dispatch: the device answered no density read and no `coordinateDensity` came with the request, so its dp geometry cannot be converted. Nothing was dispatched. |
 
 ### Daemon lifecycle
 
