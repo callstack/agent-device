@@ -12,10 +12,13 @@ import type { SessionRef } from '../core/session-state.ts';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import { AppError, errorMessage } from '@agent-device/kernel/errors';
 import { SCREEN_RECORDING_OUTPUT_REASONS } from '@agent-device/contracts/screen-recording-runtime';
-import { TENANT_RESOURCE_REASONS } from '../core/tenant-owned-entry.ts';
 import { isRecord } from '@agent-device/kernel/record';
 import { tenantPublicSessionName } from '../core/session-tenant-scope.ts';
-import { commitRecordingFileOutputs, leasedOutputRefusal } from '../resources/artifact-tracking.ts';
+import {
+  commitRecordingFileOutputs,
+  leasedOutputRefusal,
+  recordingFilesNeverPublished,
+} from '../resources/artifact-tracking.ts';
 import {
   recordingOutputLeaseVerifier,
   recordingStopArtifacts,
@@ -97,34 +100,13 @@ function recordingProducer(metadata: RecordingEnvelope['metadata']) {
 
 export function commitRecordingOutputs(envelope: RecordingEnvelope, publish: boolean) {
   const recording = readVerifiedRecording(envelope);
-  try {
-    return publishVerifiedRecording(envelope, recording, publish);
-  } catch (error) {
-    // A record settled while the daemon restarted was never published, and this daemon does not
-    // publish it from the record alone (ADR 0024). Its export is still the verified file on the
-    // host, so the caller is told where it is instead of being told it expired.
-    if (
-      publish ||
-      !(error instanceof AppError) ||
-      error.details?.reason !== TENANT_RESOURCE_REASONS.expired.reason ||
-      !recordingFilesStillVerified(recording.files)
-    )
-      throw error;
+  // A record settled while the daemon restarted was never published, and this daemon does not
+  // publish it from the record alone (ADR 0024). Its export is still the verified file on the host,
+  // so the caller is told where it is. An expired or delivered output keeps its expiry answer.
+  if (!publish && recordingFilesNeverPublished(recording.files, recording.completedAt)) {
     throw unpublishedRecordingRefusal(recording.completion.outPath);
   }
-}
-
-function recordingFilesStillVerified(
-  files: ReturnType<typeof readVerifiedRecording>['files'],
-): boolean {
-  return files.every(({ path: filePath, sourceIdentity }) => {
-    try {
-      const stat = fs.lstatSync(filePath);
-      return stat.isFile() && outputFileIdentity(stat) === sourceIdentity;
-    } catch {
-      return false;
-    }
-  });
+  return publishVerifiedRecording(envelope, recording, publish);
 }
 
 function unpublishedRecordingRefusal(outPath: string): AppError {

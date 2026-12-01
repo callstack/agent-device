@@ -346,8 +346,9 @@ test('a recovered stop that finishes a journaled export publishes it to the orig
       },
     });
     // The first stop exported and journaled its proof, but the recorder's file was not removed.
+    // The fixture's finish is typed by its completed answer; this one answers pending first.
     if (harness.runtime.finish.mock.calls.length === 1)
-      return { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as const;
+      return { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as never;
     return {
       ...outcome,
       result: { ...result, ...outcome.result, scope: 'app', nativePathDisposition: 'retired' },
@@ -399,7 +400,8 @@ test('a stop for an export recovery settled before any stop names where it is on
         discard: async () => {},
       },
     });
-    return { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as const;
+    // The fixture's finish is typed by its completed answer; this one stays pending.
+    return { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' } as never;
   });
   await withHttp(
     (request) => harness.run(request.positionals, request.meta, request.flags, request.internal),
@@ -435,11 +437,24 @@ test('a stop for an export recovery settled before any stop names where it is on
         reason: 'recording-output-not-published',
         outPath: capturePath,
       });
-      expect(refused.error?.data?.hint).toContain(capturePath);
+      expect((refused.error?.data as { hint?: string } | undefined)?.hint).toContain(capturePath);
       expect(await (await fetch(`${base}/artifacts`, { headers: HEADERS })).json()).toMatchObject({
         artifacts: [],
       });
       expect(fs.readFileSync(capturePath, 'utf8')).toBe('producer-video');
+
+      // An export past its download window is expired, not unpublished, whatever settled it.
+      const settled = screenRecordingResourceStore.read(manifest);
+      if (settled.status !== 'decoded') throw new Error('Expected the settled recording record');
+      const proof = settled.envelope.metadata?.remoteCaptureExport as { completedAt: number };
+      screenRecordingResourceStore.write(manifest, {
+        ...settled.envelope,
+        metadata: {
+          ...settled.envelope.metadata,
+          remoteCaptureExport: { ...proof, completedAt: Date.now() - 16 * 60 * 1000 },
+        },
+      });
+      expect((await post(STOP)).error?.data?.details).toMatchObject({ reason: 'RESOURCE_EXPIRED' });
     },
   );
 });

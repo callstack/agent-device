@@ -363,9 +363,9 @@ test.each([
   const record = testCaptureStore.read(context.resourcePath);
   if (record.status !== 'decoded') throw new Error('Expected a decodable record');
   expect(record.envelope.lifecycle).toBe('completed');
-  expect(testCaptureDefinition.completionFromMetadata?.(record.envelope.metadata)).toEqual(
-    resumes ? completion : undefined,
-  );
+  expect(
+    testCaptureDefinition.completionFromMetadata?.(record.envelope.metadata, record.envelope),
+  ).toEqual(resumes ? completion : undefined);
   expect(finish).toHaveBeenCalledTimes(resumes ? 1 : 0);
   expect(forceCleanup).toHaveBeenCalledTimes(resumes ? 0 : 1);
 });

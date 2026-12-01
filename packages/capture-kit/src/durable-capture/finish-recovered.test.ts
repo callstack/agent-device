@@ -153,8 +153,8 @@ test('a recovered stop that proves a reboot keeps the export that committed firs
 
   const record = testCaptureStore.read(context.resourcePath);
   if (record.status !== 'decoded') throw new Error('Expected a decodable record');
-  expect(testCaptureDefinition.completionFromMetadata?.(record.envelope.metadata)).toEqual(
-    completion,
-  );
+  expect(
+    testCaptureDefinition.completionFromMetadata?.(record.envelope.metadata, record.envelope),
+  ).toEqual(completion);
   expect(record.envelope.metadata).not.toHaveProperty('endedCause');
 });

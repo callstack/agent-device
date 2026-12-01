@@ -372,6 +372,25 @@ export function commitRecordingFileOutputs(
   });
 }
 
+/**
+ * Whether verified recording files were never published by this daemon: no entry is held for any of
+ * them, the outputs are within their download window, and each file is still the one the producer
+ * proved. An expired, delivered, or replaced output is not this case.
+ */
+export function recordingFilesNeverPublished(
+  files: readonly RecordingFile[],
+  completedAt: number,
+): boolean {
+  const artifacts = pendingArtifacts();
+  return (
+    completedAt + ARTIFACT_CLEANUP_TIMEOUT_MS > Date.now() &&
+    files.every(
+      ({ artifactId, path: artifactPath, sourceIdentity }) =>
+        !artifacts.has(artifactId) && readOutputIdentity(artifactPath, true) === sourceIdentity,
+    )
+  );
+}
+
 /** What a request presents to list or download artifacts. */
 export type DownloadableArtifactReader = { tenantId?: string; leaseId?: string };
 
