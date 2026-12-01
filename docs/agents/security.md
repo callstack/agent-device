@@ -8,7 +8,9 @@ On start, mark identity pending.
 If the daemon rejects a start with the same capture ID, restore the saved path.
 On pathless stop, send the client capture ID.
 If the daemon confirms the live capture ID on stop, use the saved path.
-On unclear outcomes or ID mismatch, use a unique cwd name.
+If a start reports a different live capture ID, refuse a pathless stop before dispatch.
+If a stop reports an ID mismatch, retire the saved path and use a unique cwd name for a later retry.
+If the outcome is unclear, use a unique cwd name.
 After close or stop, retire the path.
 The daemon admits its state directory. Nobody trusts the network or other local users.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.

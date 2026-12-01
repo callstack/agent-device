@@ -75,13 +75,13 @@ function readRecord(file: string): RecordState | undefined {
     serialized = fs.readFileSync(file, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
+    invalidRecord(error);
   }
   let value: unknown;
   try {
     value = JSON.parse(serialized);
-  } catch {
-    invalidRecord();
+  } catch (error) {
+    invalidRecord(error);
   }
   if (!isRecordState(value)) invalidRecord();
   return value;
@@ -124,10 +124,13 @@ function isRecordState(value: unknown): value is RecordState {
   );
 }
 
-function invalidRecord(): never {
-  throw new AppError('COMMAND_FAILED', 'Remote capture destination record is invalid', {
-    reason: CAPTURE_IDENTITY_REASONS.recordInvalid.reason,
-  });
+function invalidRecord(cause?: unknown): never {
+  throw new AppError(
+    'COMMAND_FAILED',
+    'Remote capture destination record is invalid',
+    { reason: CAPTURE_IDENTITY_REASONS.recordInvalid.reason },
+    cause,
+  );
 }
 
 function writeRecord(file: string, record: RecordState): void {

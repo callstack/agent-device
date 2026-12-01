@@ -302,6 +302,31 @@ test('a malformed capture record refuses start and stop before dispatch', async 
   expect(fs.readFileSync(file, 'utf8')).toBe('{invalid');
 });
 
+test('an unreadable capture record refuses start and stop before dispatch', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/owned.trace'),
+    stateDir,
+    async (req) => confirmed(req),
+  );
+  const file = captureRecordPath(stateDir);
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  let dispatched = false;
+  const send = async () => {
+    dispatched = true;
+    return success;
+  };
+  await expect(sendRemoteCapture(endpoint, request('stop'), stateDir, send)).rejects.toMatchObject({
+    details: { reason: 'capture-record-invalid' },
+  });
+  await expect(sendRemoteCapture(endpoint, request('start'), stateDir, send)).rejects.toMatchObject(
+    { details: { reason: 'capture-record-invalid' } },
+  );
+  expect(dispatched).toBe(false);
+});
+
 test('a concurrent rejected start does not discard a newly confirmed start', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
   let releaseFirst!: () => void;
