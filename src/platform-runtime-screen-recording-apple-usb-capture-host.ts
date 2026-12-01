@@ -118,7 +118,7 @@ export async function startAppleUsbCaptureRecording(
   }
   // An inventory that cannot be read proves no name unique.
   const nameIsUnique = deviceNameIsUnique(device).catch(() => false);
-  let reportedUid: Promise<string | undefined> = Promise.resolve(undefined);
+  const helperReport: { reader?: SourceUidReport } = {};
   // A helper that failed or could not record answers at once: only a recording needs the name check.
   const started = await startUsbCaptureHelper(
     host,
@@ -127,17 +127,27 @@ export async function startAppleUsbCaptureRecording(
     { kind: 'name' },
     signal,
     (helper) => {
-      reportedUid = readReportedSourceUid(helper.child.stdout);
+      helperReport.reader = readReportedSourceUid(helper.child.stdout);
     },
   );
-  if (started.status === 'unavailable') return started;
+  // The reader holds listeners on the helper's stdout until it is stopped.
+  const reader = helperReport.reader;
+  if (started.status === 'unavailable') {
+    reader?.stop();
+    return started;
+  }
   if (!(await nameIsUnique)) {
+    reader?.stop();
     return await discardCapture(started, outputPath, {
       reason: IOS_USB_CAPTURE_FALLBACK_REASONS.deviceNameShared.reason,
-      message: `Another Apple device of this daemon is also named ${device.name}`,
+      message: `Another Apple device of this daemon is also named ${device.name}, or the device inventory could not be read`,
     });
   }
-  const report = await settleWithin(() => reportedUid, SOURCE_UID_REPORT_TIMEOUT_MS);
+  const report = await settleWithin(
+    () => reader?.uid ?? Promise.resolve(undefined),
+    SOURCE_UID_REPORT_TIMEOUT_MS,
+  );
+  reader?.stop();
   // A helper that reported no source keeps its recording and teaches nothing.
   if (report.kind === 'deadline' || report.value === undefined) return started;
   const uid = report.value;
@@ -165,11 +175,12 @@ async function startRecordedSource(
   ) {
     return started;
   }
-  await forgetCaptureSourceUid(device, uid);
+  const forgotten = await forgetCaptureSourceUid(device, uid);
   return {
     ...started,
-    message:
-      'The USB screen-capture source recorded for this device did not appear, so the record is forgotten; the next start matches the source by the device name',
+    message: forgotten
+      ? 'The USB screen-capture source recorded for this device did not appear, so the record is forgotten; the next start matches the source by the device name'
+      : 'The USB screen-capture source recorded for this device did not appear, and its record could not be removed',
   };
 }
 
@@ -184,21 +195,26 @@ async function discardCapture(
   return { status: 'unavailable', ...fallback };
 }
 
+/** A reader of the helper's `capture-source-uid` line. `stop` removes its stdout listeners. */
+type SourceUidReport = Readonly<{ uid: Promise<string | undefined>; stop(): void }>;
+
 /**
- * The `uniqueID` in the helper's `capture-source-uid` line, or `undefined` when its stdout ends first
- * or names no valid ID. Only the start of stdout is scanned.
+ * The `uniqueID` in the helper's `capture-source-uid` line, or `undefined` when its stdout ends first,
+ * names no valid ID, or the reader is stopped. Only the start of stdout is scanned.
  */
-function readReportedSourceUid(stdout: Readable | null): Promise<string | undefined> {
-  if (!stdout) return Promise.resolve(undefined);
-  return new Promise((resolve) => {
+function readReportedSourceUid(stdout: Readable | null): SourceUidReport {
+  if (!stdout) return { uid: Promise.resolve(undefined), stop: () => {} };
+  let stop = () => {};
+  const uid = new Promise<string | undefined>((resolve) => {
     let pending = '';
     let scanned = 0;
-    const finish = (uid: string | undefined) => {
+    const finish = (found: string | undefined) => {
       stdout.off('data', onData);
       stdout.off('end', onEnd);
       stdout.off('close', onEnd);
-      resolve(uid);
+      resolve(found);
     };
+    stop = () => finish(undefined);
     const onEnd = () => finish(undefined);
     const onData = (chunk: string | Buffer) => {
       const text = String(chunk);
@@ -206,8 +222,10 @@ function readReportedSourceUid(stdout: Readable | null): Promise<string | undefi
       const lines = (pending + text).split('\n');
       pending = lines.pop() ?? '';
       for (const line of lines) {
-        const uid = SOURCE_UID_LINE.exec(line)?.[1];
-        if (uid !== undefined) return finish(isCaptureSourceUid(uid) ? uid : undefined);
+        const reported = SOURCE_UID_LINE.exec(line)?.[1];
+        if (reported !== undefined) {
+          return finish(isCaptureSourceUid(reported) ? reported : undefined);
+        }
       }
       if (scanned > MAX_STDOUT_SCAN_CHARS) finish(undefined);
     };
@@ -215,6 +233,7 @@ function readReportedSourceUid(stdout: Readable | null): Promise<string | undefi
     stdout.once('end', onEnd);
     stdout.once('close', onEnd);
   });
+  return { uid, stop };
 }
 
 /** Whether `device` is the only Apple device in the daemon's inventory, cabled or wireless, with its name. */

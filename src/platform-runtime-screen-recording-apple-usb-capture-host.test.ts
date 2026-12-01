@@ -395,3 +395,51 @@ test('a capture source store that cannot be written keeps the recording', async 
   await startIn(cabled, async () => [cabled]);
   expect(helperArgs(1)).not.toContain('--device-uid');
 });
+
+test('a recorded source whose record cannot be removed says so and is tried again', async () => {
+  const cabled = iphone('00008130-000000000000A06E');
+  const inventory = async () => [cabled];
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(cabled, inventory);
+  const store = path.join(home, '.agent-device', 'ios-usb-capture-sources');
+  fs.chmodSync(store, 0o500);
+  try {
+    findsNoSource();
+    await expect(startIn(cabled, inventory)).resolves.toMatchObject({
+      status: 'unavailable',
+      reason: 'ios_usb_capture_device_not_found',
+      message: expect.stringContaining('could not be removed'),
+    });
+  } finally {
+    fs.chmodSync(store, 0o700);
+  }
+  recordsPrinting('');
+  await startIn(cabled, inventory);
+  expect(helperArgs(2)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_A]));
+});
+
+test('a helper that never reports its source keeps the recording and loses the stdout reader', async () => {
+  const cabled = iphone('00008130-000000000000A07E');
+  const stdout = new PassThrough();
+  const process = liveRecording();
+  swiftHelper.startSwiftHelper.mockResolvedValueOnce({
+    child: { pid: 4242, kill: vi.fn(), stdout },
+    wait: new Promise(() => {}),
+  });
+  hostRecorder.startAppleHostRecorder.mockImplementationOnce(
+    async ({ start }: { start: () => Promise<unknown> }) => {
+      await start();
+      return process;
+    },
+  );
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const started = startIn(cabled, async () => [cabled]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(started).resolves.toEqual({ status: 'recording', process });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(stdout.listenerCount('data')).toBe(0);
+  expect(fs.existsSync(path.join(home, '.agent-device', 'ios-usb-capture-sources'))).toBe(false);
+});

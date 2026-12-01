@@ -295,7 +295,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `ios_usb_capture_no_frames` | The capture source opened but sent no frame before the first-frame timeout. |
 | `ios_usb_capture_camera_access_not_authorized` | macOS camera access is not authorized for the app that launched the daemon. Nothing prompts for it. |
 | `ios_usb_capture_start_busy` | Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout. |
-| `ios_usb_capture_device_name_shared` | No capture source is recorded for the device yet, and another Apple device in the daemon's inventory, cabled or wireless, has the device name. |
+| `ios_usb_capture_device_name_shared` | No capture source is recorded for the device yet, and the device name is not unique: another Apple device in the daemon's inventory, cabled or wireless, or another USB capture source on this Mac has it, or the inventory could not be read. |
 | `ios_usb_capture_source_of_another_device` | The capture source that matched the device name is recorded for another Apple device. |
 | `android_screenrecord_startup_failed` | Android `screenrecord` exited before it began writing; its startup output says why. |
 | `recording-output-unplayable` | The recording's file is not a playable video, which only a recorder still finalizing it can undo. |

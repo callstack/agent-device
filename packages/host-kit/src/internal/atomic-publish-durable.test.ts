@@ -37,6 +37,20 @@ test('fsyncs complete contents before publication and uses the requested mode', 
   expect(temporaryPaths(root, destination)).toEqual([]);
 });
 
+test('an exact mode is not narrowed by the umask', () => {
+  const root = fixtureRoot('exact-mode');
+  const destination = path.join(root, 'record.json');
+  const previous = process.umask(0o277);
+  try {
+    publishDurableFileSync({ destination, contents: 'durable\n', mode: 0o600, exactMode: true });
+    publishDurableFileSync({ destination: `${destination}.narrowed`, contents: '', mode: 0o600 });
+  } finally {
+    process.umask(previous);
+  }
+  expect(fs.statSync(destination).mode & 0o777).toBe(0o600);
+  expect(fs.statSync(`${destination}.narrowed`).mode & 0o777).toBe(0o400);
+});
+
 test.each(['symbolic link', 'non-regular path'] as const)(
   'refuses a final %s and removes the temporary file',
   (kind) => {
