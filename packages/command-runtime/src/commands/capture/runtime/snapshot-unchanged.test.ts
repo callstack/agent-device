@@ -76,6 +76,7 @@ test.each<Partial<SnapshotNode>>([
   { identifier: 'create' },
   { contentDescription: 'Create a draft' },
   { text: '' },
+  { textClipped: true },
   { enabled: false },
   { selected: true },
   { checked: true },

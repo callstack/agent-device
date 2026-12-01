@@ -221,8 +221,8 @@ test('get text refuses a clipped Android field instead of returning its cached p
       },
     ]),
     createdAt: Date.now(),
-    backend: 'android-helper',
-    producer: 'android-helper',
+    backend: 'android',
+    producer: 'android-uiautomator',
   };
   sessionStore.publish(sessionName, session);
 

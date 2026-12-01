@@ -875,6 +875,7 @@ agent-device get text @e1
 agent-device get attrs @e1
 ```
 
+- On Android, `get text` fails with `android_text_clipped` when the snapshot has only a field-value prefix and a live read cannot provide the complete text. Check the node's `textClipped` flag; the tree itself can still be complete.
 
 - `--raw` returns the full provider tree, including offscreen nodes and structural wrappers. See [iOS capture behavior](/docs/snapshots#ios-capture-behavior) and [Android capture behavior](/docs/snapshots#android-capture-behavior).
 - A source checkout must run `pnpm build:android` before Android verification, because Android snapshots install a bundled helper.

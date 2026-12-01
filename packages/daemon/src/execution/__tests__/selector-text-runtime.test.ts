@@ -7,6 +7,12 @@ import {
 } from '@agent-device/contracts/element-text-runtime';
 import { readTextForNode } from '../selector-text-runtime.ts';
 
+const diagnostic = vi.hoisted(() => ({ emitDiagnostic: vi.fn() }));
+vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/diagnostics')>()),
+  emitDiagnostic: diagnostic.emitDiagnostic,
+}));
+
 /**
  * Bound at the seam the handler consumes (the runtime's `readTextAtPoint` operation), never at
  * `-device/device-selection/dispatch-resolve`: `get` is migrated, so the live read reaches this fake through the request
@@ -34,7 +40,10 @@ const baseParams = {
 };
 
 describe('readTextForNode', () => {
-  beforeEach(() => readTextAtPoint.mockClear());
+  beforeEach(() => {
+    readTextAtPoint.mockClear();
+    diagnostic.emitDiagnostic.mockClear();
+  });
 
   it('returns snapshot text without a live read for non-editable nodes', async () => {
     const text = await readTextForNode({
@@ -109,6 +118,21 @@ describe('readTextForNode', () => {
       node: node({ type: 'textfield', value: 'snap' }),
     });
     expect(text).toBe('snap');
+    expect(diagnostic.emitDiagnostic).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'interaction_read_fallback' }),
+    );
+  });
+
+  it('refuses a clipped Android prefix before reporting a fallback', async () => {
+    readTextAtPoint.mockResolvedValueOnce({ status: 'unreadable', reason: 'no-text-at-point' });
+    await expect(
+      readTextForNode({
+        ...baseParams,
+        device: { platform: 'android' } as never,
+        node: node({ type: 'android.widget.EditText', value: 'prefix', textClipped: true }),
+      }),
+    ).rejects.toMatchObject({ details: { reason: 'android_text_clipped' } });
+    expect(diagnostic.emitDiagnostic).not.toHaveBeenCalled();
   });
 
   it('classifies a blank live read as no-text-at-point rather than reading blank text', async () => {

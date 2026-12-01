@@ -117,6 +117,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 
 | Reason | Meaning |
 | --- | --- |
+| `android_text_clipped` | The Android helper returned only a prefix, and the live read did not supply the full value. |
 | `find_snapshot_unreadable` | The capture came back sparse, so no selector could be resolved against it. |
 
 ### `fold`
@@ -150,6 +151,12 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `GESTURE_PATH_INVALID_TIMELINE` | The path's sample timeline is not ordered and finite, so no clock can play it back. |
 | `GESTURE_TRAJECTORY_NON_FINITE` | A trajectory sample carries a non-finite coordinate. |
 | `GESTURE_TRAJECTORY_OUT_OF_BOUNDS` | A trajectory sample leaves the viewport, so the contact would press outside the screen, or a two-finger path cannot keep its contacts the minimum span apart inside it. |
+
+### `get`
+
+| Reason | Meaning |
+| --- | --- |
+| `android_text_clipped` | The Android helper returned only a prefix, and the live read did not supply the full value. |
 
 ### `home`
 
@@ -518,7 +525,6 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `android_text_clipped` | The snapshot helper returned only a prefix of the field text, and a live read could not provide the full value. |
 | `android_shell_text_unsupported` | The adb-shell fallback carries ASCII text only; a helper or provider channel is needed. |
 | `android_ime_helper_no_ack` | The test IME helper gave no evidence it attempted the dispatch, so nothing is proven typed. |
 | `android_ime_helper_dispatch_rejected` | The test IME helper answered that it rejected the dispatch, so nothing was typed. |

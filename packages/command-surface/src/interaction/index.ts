@@ -652,6 +652,8 @@ const getCommandFacet = defineCommandFacet({
   text: {
     summary: 'Read element text or attributes',
     searchHint: 'value label',
+    cliDetail:
+      'On Android, get text refuses a clipped field value with reason android_text_clipped when the live read cannot provide complete text. The snapshot can still be complete; inspect textClipped on the node.',
   },
   metadata: metadata('get'),
   run: (client, input) => client.interactions.get(toGetOptions(input)),
