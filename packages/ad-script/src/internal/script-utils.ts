@@ -61,18 +61,19 @@ const GESTURE_NUMERIC_FLAG_MAP = new Map<string, 'pointerCount' | 'holdMs' | 'co
 const TYPING_NUMERIC_FLAG_MAP = new Map<string, 'delayMs'>([['--delay-ms', 'delayMs']]);
 
 /**
- * `scroll`'s stop condition, in the script grammar beside its `recorded: true`
- * declaration (#3197): the hunt for an off-screen element IS the step, so a
- * recorded `scroll down --until <selector>` carries it and a hand-written script
- * can say the same. Without this the tokens fall through as positionals and the
- * daemon reads `--until` as the scroll amount. Distance stays a positional
- * (`scroll down 0.8`): `--pixels` and `--duration-ms` are `recorded: false`, and a
- * script grammar that accepted a flag the recorder cannot carry would write a line
- * the recording path could never reproduce.
+ * `scroll`'s stop condition and explicit distance, in the script grammar beside their
+ * `recorded: true` declarations (#3197, #5298): the hunt for an off-screen element IS
+ * the step, so a recorded `scroll down --until <selector>` carries it and a hand-written
+ * script can say the same. Without this the tokens fall through as positionals and the
+ * daemon reads `--until` as the scroll amount. Relative distance stays a positional
+ * (`scroll down 0.8`), while explicit pixel distance uses `--pixels <n>`. `--duration-ms`
+ * remains `recorded: false`, and a script grammar that accepted a flag the recorder cannot
+ * carry would write a line the recording path could never reproduce.
  */
 const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--until', { key: 'until', kind: 'string' }],
   ['--max-passes', { key: 'maxPasses', kind: 'int' }],
+  ['--pixels', { key: 'pixels', kind: 'int' }],
 ]);
 
 /**
@@ -94,7 +95,7 @@ const WAIT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
 
 /** How one script flag token carries its value. */
 type ScriptFlagEntry = {
-  key: 'until' | 'maxPasses' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
+  key: 'until' | 'maxPasses' | 'pixels' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
   kind: 'boolean' | 'int' | 'string';
 };
 
@@ -398,6 +399,9 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
   }
   if (action.command === 'scroll' && typeof action.flags.maxPasses === 'number') {
     parts.push('--max-passes', String(action.flags.maxPasses));
+  }
+  if (action.command === 'scroll' && typeof action.flags.pixels === 'number') {
+    parts.push('--pixels', String(action.flags.pixels));
   }
   if (action.command === 'wait') {
     appendWaitSnapshotScriptFlags(parts, action.flags);
