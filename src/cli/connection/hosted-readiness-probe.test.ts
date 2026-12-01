@@ -25,6 +25,7 @@ function device(overrides: Partial<AgentDeviceDevice> = {}): AgentDeviceDevice {
 function fakeClient(options: {
   devices?: Array<AgentDeviceDevice[] | Error>;
   settings?: Array<unknown>;
+  snapshots?: Array<unknown>;
 }) {
   const devices = [...(options.devices ?? [[device()]])];
   const settings = [...(options.settings ?? [TEXT_SIZE])];
@@ -38,10 +39,21 @@ function fakeClient(options: {
     if (next instanceof Error) throw next;
     return next;
   });
+  const snapshots = [...(options.snapshots ?? [{ nodes: [{ ref: 'e1', type: 'Window' }] }])];
+  const snapshot = vi.fn(async (_options: Record<string, unknown>) => {
+    const next = snapshots.length > 1 ? snapshots.shift() : snapshots[0];
+    if (next instanceof Error) throw next;
+    return next;
+  });
   return {
-    client: { devices: { list }, settings: { update } } as unknown as ProbeClient,
+    client: {
+      devices: { list },
+      settings: { update },
+      capture: { snapshot },
+    } as unknown as ProbeClient,
     list,
     update,
+    snapshot,
   };
 }
 
@@ -173,7 +185,8 @@ test.each(['UNSUPPORTED_OPERATION', 'NOT_IMPLEMENTED', 'UNSUPPORTED_PLATFORM'])(
   'a daemon that answers %s fails as probe_unsupported with the cause',
   async (code) => {
     const cause = new AppError(code, 'no');
-    const { client } = fakeClient({ settings: [cause] });
+    // Neither readiness read is supported, so the last refusal is the cause.
+    const { client } = fakeClient({ settings: [new AppError(code, 'no')], snapshots: [cause] });
     const budget = startConnectBudget({ totalMs: 240_000 });
     await expect(
       observeHostedGuest(client, { platform: 'ios', scope, budget, leasedId: undefined }),
@@ -237,5 +250,66 @@ test('a device that never boots ends at the deadline as connect_timeout', async 
   });
   await vi.advanceTimersByTimeAsync(10_000);
   await settled;
+  budget.dispose();
+});
+
+const unsupported = () =>
+  new AppError('UNSUPPORTED_OPERATION', 'settings text-size is not supported on this device', {
+    reason: 'unsupported_provider_mode',
+  });
+
+test('a provider that reads text size is never asked for a snapshot', async () => {
+  const { client, snapshot } = fakeClient({});
+  const budget = startConnectBudget({ totalMs: 240_000 });
+  await observeHostedGuest(client, {
+    platform: 'android',
+    scope,
+    budget,
+    leasedId: 'emulator-5554',
+  });
+  expect(snapshot).not.toHaveBeenCalled();
+  budget.dispose();
+});
+
+test('a provider that declares no text-size read proves readiness with an unrecorded snapshot', async () => {
+  const { client, update, snapshot } = fakeClient({ settings: [unsupported()] });
+  const budget = startConnectBudget({ totalMs: 240_000 });
+  const target = await observeHostedGuest(client, {
+    platform: 'ios',
+    scope,
+    budget,
+    leasedId: 'revyl:ios:lease-1',
+  });
+  expect(target).toEqual({ platform: 'ios', id: 'revyl:ios:lease-1' });
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(snapshot).toHaveBeenCalledWith(
+    expect.objectContaining({ platform: 'ios', udid: 'revyl:ios:lease-1', noRecord: true }),
+  );
+  budget.dispose();
+});
+
+test('a text-size failure that is not a typed refusal never falls back to a snapshot', async () => {
+  const { client, snapshot } = fakeClient({
+    settings: [
+      new AppError('COMMAND_FAILED', 'settings text-size is not supported on this device'),
+    ],
+  });
+  const budget = startConnectBudget({ totalMs: 240_000 });
+  await expect(
+    observeHostedGuest(client, { platform: 'android', scope, budget, leasedId: 'emulator-5554' }),
+  ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+  expect(snapshot).not.toHaveBeenCalled();
+  budget.dispose();
+});
+
+test.each([
+  { snapshots: [unsupported()], reason: 'probe_unsupported' },
+  { snapshots: [{ nodes: [] }], reason: 'probe_invalid_reply' },
+])('a provider without a usable read fails with $reason', async ({ snapshots, reason }) => {
+  const { client } = fakeClient({ settings: [unsupported()], snapshots });
+  const budget = startConnectBudget({ totalMs: 240_000 });
+  await expect(
+    observeHostedGuest(client, { platform: 'android', scope, budget, leasedId: 'emulator-5554' }),
+  ).rejects.toMatchObject({ details: expect.objectContaining({ reason }) });
   budget.dispose();
 });
