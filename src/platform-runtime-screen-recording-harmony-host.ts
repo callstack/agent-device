@@ -34,8 +34,8 @@ export function createHarmonyScreenRecordingHost(): ScreenRecordingRuntimeHost['
     findMedia: async (device, fileName, signal) => {
       const result = await hdcShell(device, ['mediatool', 'query', fileName, '-u'], signal);
       requireExecSuccess(result, 'Failed to query HarmonyOS recording media');
-      const uri = result.stdout.match(/file:\/\/[^\s"']+/)?.[0];
-      if (uri) return uri;
+      const uri = /^find 1 result\s+uri\s+"(file:\/\/[^\s"']+)"$/.exec(result.stdout.trim())?.[1];
+      if (uri?.endsWith(`/${fileName}`) && !result.stderr.trim()) return uri;
       if (result.stdout.trim() === 'find 0 result' && !result.stderr.trim()) return undefined;
       throw new AppError('COMMAND_FAILED', 'Unrecognized HarmonyOS recording media query result', {
         stdout: result.stdout,

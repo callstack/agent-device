@@ -120,22 +120,14 @@ export async function finishDurableCaptureHandle<
         throw finishError;
       }
       if (finishOutcome.status === 'completed') {
-        if (params.intent === 'disposal' && finishOutcome.pendingCleanup) {
-          const pending = finishOutcome.pendingCleanup;
-          transitionCleanupOutcome(
-            lease,
-            pending,
-            definition.completionMetadata(finishOutcome.result),
-          );
-          params.onCleanupPending?.(pending);
-          throw cleanupPendingError(definition, pending);
-        }
         transitionFinishOutcome(definition, lease, finishOutcome);
         return finishOutcome.result;
       }
       transitionFinishOutcome(definition, lease, finishOutcome);
       const finishError = cleanupPendingError(definition, finishOutcome);
-      await respondToFailedFinish(definition, lease, params, finishError, params.intent);
+      if (!definition.resumeFinish?.(lease.envelope)) {
+        await respondToFailedFinish(definition, lease, params, finishError, params.intent);
+      }
       throw finishError;
     },
   });
@@ -303,12 +295,10 @@ export async function cleanupDurableCaptureDescriptor<K extends string>(
 export function transitionCleanupOutcome<K extends string>(
   lease: DurableCaptureOpenResourceFenceLease<K>,
   outcome: CleanupOutcome,
-  completionMetadata?: JsonObject,
 ): void {
   lease.transition(isConfirmedCleanup(outcome) ? 'completed' : 'open', {
     metadata: {
       ...withoutPendingCleanupMetadata(lease.envelope.metadata),
-      ...completionMetadata,
       phase: isConfirmedCleanup(outcome) ? 'completed' : 'cleanup-pending',
       cleanupStatus: outcome.status,
       ...(outcome.status === 'cleanup-pending'

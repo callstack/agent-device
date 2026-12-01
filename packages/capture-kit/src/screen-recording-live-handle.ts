@@ -44,7 +44,7 @@ export function createScreenRecordingLiveHandle(
     terminalRequested = true;
     finish ??= implementation.finish(snapshot, progress).then(
       (outcome) => {
-        if (outcome.status === 'completed' && outcome.pendingCleanup) finish = undefined;
+        if (outcome.status === 'cleanup-pending') finish = undefined;
         return outcome;
       },
       (error: unknown) => {
@@ -58,7 +58,7 @@ export function createScreenRecordingLiveHandle(
     finish
       ? finish.then(
           async (outcome) =>
-            outcome.status === 'completed' && !outcome.pendingCleanup
+            outcome.status === 'completed'
               ? ({ status: 'cleaned' } as const)
               : await implementation.forceCleanup(snapshot),
           async () => await implementation.forceCleanup(snapshot),

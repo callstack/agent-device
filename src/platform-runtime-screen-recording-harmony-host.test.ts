@@ -64,7 +64,7 @@ test('keeps an ambiguous zero-row media query failure retryable', async () => {
   });
 });
 
-test.each(['', 'unexpected response'])(
+test.each(['', 'unexpected response', 'find 1 result\nuri\n"file://media/Photo/other.mp4"'])(
   'keeps an unrecognized query pending (%j)',
   async (stdout) => {
     hdc.mockResolvedValueOnce({ stdout, stderr: '', exitCode: 0 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { JsonObject } from '@agent-device/contracts/client';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -295,15 +296,8 @@ test('reports unconfirmed completed-artifact cleanup without clobbering finalize
 
   const handle = started.pendingHandle.transfer();
   await expect(handle.finish()).resolves.toMatchObject({
-    status: 'completed',
-    result: {
-      stopObservation: { recorder: 'confirmed' },
-      // The recorder confirmed, so the two artifacts the device refused to remove are owed a
-      // disposal rather than forbidden from one.
-      nativePathDisposition: 'retirable',
-      warning:
-        'finalizer warning. HarmonyOS recording completed, but cleanup was not confirmed for the media-library artifact.',
-    },
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
   });
   remove.mockClear();
   removeMedia.mockResolvedValueOnce(true);
@@ -311,6 +305,59 @@ test('reports unconfirmed completed-artifact cleanup without clobbering finalize
     result: { nativePathDisposition: 'retired', warning: 'finalizer warning.' },
   });
   expect(remove).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(complete).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledTimes(2);
+});
+
+test('a fresh handle resumes acknowledged stop and then retires a checkpointed export', async () => {
+  const outputPath = path.join(mkdtempForTestSync('harmony-recovery-'), 'record.mp4');
+  const stop = vi.fn(async () => success());
+  const complete = vi.fn(async () => {
+    fs.writeFileSync(outputPath, 'export');
+    return {};
+  });
+  const removeMedia = vi.fn(async () => true).mockResolvedValueOnce(false);
+  const findMedia = vi
+    .fn(async () => 'file://media/video')
+    .mockRejectedValueOnce(
+      new AppError('COMMAND_FAILED', 'disconnected', { reason: 'transport-failed' }),
+    );
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ stop, complete, removeMedia, findMedia }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input({ outputPath }));
+  const metadata: JsonObject = {};
+  const progress = {
+    learned: metadata,
+    record: (fact: JsonObject) => {
+      Object.assign(metadata, fact);
+    },
+  };
+  const recover = async () => {
+    const recovered = await operations.screenRecordingReattach({
+      envelope: { ...started.envelope, metadata },
+    });
+    assert.equal(recovered.status, 'active');
+    await recovered.handle[Symbol.asyncDispose]();
+    return recovered.handle;
+  };
+  await expect(started.pendingHandle.transfer().finish(progress)).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+  });
+  await expect((await recover()).finish(progress)).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
+  });
+  expect(metadata.harmonyStagingRemoved).toBe(true);
+  await expect((await recover()).finish(progress)).resolves.toMatchObject({
+    status: 'completed',
+    result: { outPath: outputPath, nativePathDisposition: 'retired' },
+  });
   expect(stop).toHaveBeenCalledOnce();
   expect(complete).toHaveBeenCalledOnce();
   expect(removeMedia).toHaveBeenCalledTimes(2);

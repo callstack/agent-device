@@ -22,13 +22,7 @@ export type CleanupOutcome =
     }>;
 
 export type FinishOutcome<Result> =
-  | Readonly<{
-      status: 'completed';
-      result: Result;
-      alreadyCompleted?: boolean;
-      /** The export is ready, but disposal must retry the remaining native cleanup. */
-      pendingCleanup?: Extract<CleanupOutcome, { status: 'cleanup-pending' }>;
-    }>
+  | Readonly<{ status: 'completed'; result: Result; alreadyCompleted?: boolean }>
   | Readonly<{
       status: 'cleanup-pending';
       reason: CleanupPendingReason;
