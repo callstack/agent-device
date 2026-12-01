@@ -1,4 +1,3 @@
-import { removeStagedUpload } from './staged-upload-cleanup.ts';
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -533,6 +532,7 @@ function cleanupDirectoryArchive(entry: ArtifactEntry): void {
 // --- Upload artifact tracking ---
 
 const UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+const STAGED_UPLOAD_RETRY_DELAY_MS = 30_000;
 
 const UPLOADED_ARTIFACT_RESOURCE: TenantOwnedResourceKind = {
   label: 'Uploaded artifact',
@@ -597,4 +597,34 @@ export function cleanupUploadedArtifact(uploadId: string): void {
   clearTimeout(entry.timer);
   pendingUploads().delete(uploadId);
   removeStagedUpload(entry.tempDir, entry.releaseReservation);
+}
+
+export function removeStagedUpload(tempDir: string, releaseReservation?: () => void): void {
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    retryRemoval(tempDir, releaseReservation);
+    return;
+  }
+  releaseReservation?.();
+}
+
+export async function removeStagedUploadAsync(
+  tempDir: string,
+  releaseReservation: () => void,
+): Promise<void> {
+  try {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  } catch (error) {
+    retryRemoval(tempDir, releaseReservation);
+    throw error;
+  }
+  releaseReservation();
+}
+
+function retryRemoval(tempDir: string, releaseReservation?: () => void): void {
+  setTimeout(
+    () => removeStagedUpload(tempDir, releaseReservation),
+    STAGED_UPLOAD_RETRY_DELAY_MS,
+  ).unref();
 }

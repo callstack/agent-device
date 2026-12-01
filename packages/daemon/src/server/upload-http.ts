@@ -1,8 +1,7 @@
-import { removeStagedUpload } from '../resources/staged-upload-cleanup.ts';
 import http from 'node:http';
 import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import { trackUploadedArtifact } from '../resources/artifact-tracking.ts';
+import { removeStagedUpload, trackUploadedArtifact } from '../resources/artifact-tracking.ts';
 import {
   type BeginResumableUploadOptions,
   beginResumableUpload,

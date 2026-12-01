@@ -1,4 +1,4 @@
-import { removeStagedUpload, removeStagedUploadAsync } from '../resources/staged-upload-cleanup.ts';
+import { removeStagedUpload, removeStagedUploadAsync } from '../resources/artifact-tracking.ts';
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

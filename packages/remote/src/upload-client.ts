@@ -347,25 +347,19 @@ async function requestUploadPreflight(options: {
   env: HostEnvironment['env'];
   signal?: AbortSignal;
 }): Promise<UploadPreflightResult | undefined> {
-  const preflightUrl = new URL('upload/preflight', options.normalizedBase);
-  const headers = uploadControlHeaders(options);
-
   const result = await requestUploadControl(
-    preflightUrl,
-    {
-      headers,
-      body: JSON.stringify({
-        uploadAttemptId: options.uploadAttemptId,
-        sha256: options.artifact.sha256,
-        fileName: options.artifact.fileName,
-        sizeBytes: options.artifact.sizeBytes,
-        artifactType: options.artifact.artifactType,
-        ...(options.artifact.platform ? { platform: options.artifact.platform } : {}),
-        contentType: options.artifact.contentType,
-      }),
-    },
+    new URL('upload/preflight', options.normalizedBase),
+    options,
+    JSON.stringify({
+      uploadAttemptId: options.uploadAttemptId,
+      sha256: options.artifact.sha256,
+      fileName: options.artifact.fileName,
+      sizeBytes: options.artifact.sizeBytes,
+      artifactType: options.artifact.artifactType,
+      ...(options.artifact.platform ? { platform: options.artifact.platform } : {}),
+      contentType: options.artifact.contentType,
+    }),
     'preflight',
-    options.signal,
   ).catch((error: unknown) => {
     // A failed preflight is ordinary here — the caller falls back to the legacy upload. A canceled
     // one is not: there is nothing to fall back to when the lease that paid for this upload is gone.
@@ -389,17 +383,24 @@ async function requestUploadPreflight(options: {
 
 async function requestUploadControl(
   url: URL,
-  init: { headers: Record<string, string>; body: string },
+  options: {
+    token: string;
+    leaseId?: string;
+    runId?: string;
+    tenantId?: string;
+    signal?: AbortSignal;
+  },
+  requestBody: string,
   phase: 'preflight' | 'finalize',
-  callerSignal?: AbortSignal,
 ): Promise<{ response: Response; body: unknown }> {
-  const watchdog = createTransferPhaseWatchdog(callerSignal);
+  const watchdog = createTransferPhaseWatchdog(options.signal);
   watchdog.signal.throwIfAborted();
   watchdog.arm(phase, UPLOAD_CONTROL_PLANE_TIMEOUT_MS);
   try {
     // Redirects could forward the daemon token, so these control requests never follow them.
     const response = await fetch(url, {
-      ...init,
+      headers: uploadControlHeaders(options),
+      body: requestBody,
       method: 'POST',
       redirect: 'error',
       signal: watchdog.signal,
@@ -525,17 +526,11 @@ async function finalizeDirectUpload(options: {
   uploadId: string;
   signal?: AbortSignal;
 }): Promise<string> {
-  const finalizeUrl = new URL('upload/finalize', options.normalizedBase);
-  const headers = uploadControlHeaders(options);
-
   const result = await requestUploadControl(
-    finalizeUrl,
-    {
-      headers,
-      body: JSON.stringify({ uploadId: options.uploadId }),
-    },
+    new URL('upload/finalize', options.normalizedBase),
+    options,
+    JSON.stringify({ uploadId: options.uploadId }),
     'finalize',
-    options.signal,
   ).catch((error: unknown) => {
     // As with preflight: a canceled finalize is not a transport failure to report, it is the caller
     // saying this upload is no longer worth finishing.

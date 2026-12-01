@@ -197,6 +197,17 @@ async function prepareRemoteInstallPackage(
   const localPath = resolveLocalInstallPath(rawPath, req.meta?.cwd, host);
   if (!localPath) return undefined;
 
+  return await uploadLocalInstallArtifact(req, info, localPath, onProgress, signal, host);
+}
+
+async function uploadLocalInstallArtifact(
+  req: Omit<DaemonWireRequest, 'token'>,
+  info: DaemonArtifactEndpoint,
+  localPath: string,
+  onProgress: UploadProgressSink | undefined,
+  signal: AbortSignal,
+  host: HostEnvironment,
+): Promise<string> {
   return await uploadArtifact({
     env: host.env,
     localPath,
@@ -302,16 +313,14 @@ async function prepareRemoteInstallSource(
     };
   }
 
-  const uploadedArtifactId = await uploadArtifact({
-    env: host.env,
+  const uploadedArtifactId = await uploadLocalInstallArtifact(
+    req,
+    info,
     localPath,
-    baseUrl: info.baseUrl!,
-    token: info.token,
-    platform: req.flags?.platform,
-    ...leaseScopeFromRequest(req),
     onProgress,
     signal,
-  });
+    host,
+  );
   return {
     installSource: {
       ...source,

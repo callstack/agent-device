@@ -174,15 +174,15 @@
     "packages/remote/src/upload-client.ts#UploadPreflightResponse": "sha256:196a1d9ef41a1aec192589fa7ccb30cf71d971a005349d5d73eed42e6ab21327",
     "packages/remote/src/upload-client.ts#UploadPreflightResult": "sha256:bd8fc6d617c0630325455fd64d0fe319daaced198ee6745e4673a8ace3df460d",
     "packages/remote/src/upload-client.ts#UploadResponse": "sha256:499e01466b5e0e03413f8d3f1986f5af6bc120704c50a3747d84de422b3f0314",
-    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:dc86827543249852132213585db86b47fab482ecf5df01eaad93110d234e8625",
+    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:cfe3065a964e92080d4a5145a988bbe29432a629e28db6b432f3a4311395eacf",
     "packages/remote/src/upload-client.ts#isStringRecord": "sha256:b6d6b571b90baf0976d9c347c4a45a4363a4df5ad184ea1087cb3b9febd4b624",
     "packages/remote/src/upload-client.ts#parseUploadPreflightResult": "sha256:7ce3f43b45c03df8b7f2690432beedc7a537c1bba540961716862f8a632d5623",
-    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:5689da0c0cd18d0293e5bb05ddc0d8a07d1bca9ab1d94f8ca185b03bc5b8d758",
-    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:73831aa50b752300836e1e5d6c0bd3fa0e31d5535f45f0b708973b4d62bb81d0",
+    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:313687862d1a9f7237f4b56b353af5b9dcdbb5419a7bfdb298895d4fc0ed046c",
+    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:88d0b2fe8f3bc0f1b2c9ce9789df31ae5d993ee0731b19a6d4fb2d16c04c60f1",
     "packages/remote/src/upload-client.ts#shouldRetryDirectUpload": "sha256:29059f076ff7f2b9540ad15408be48792b2d63a601ef2b9fb2d54f5576d49bbd",
-    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:1922f3de72d9b24f5d02df0a6d4d911e40086763bace3fe0e22facf8b9f7b47b",
+    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:2a50ec3e81263f945805ce310a889e2c5998a3a6e398f20afc5bfa3b8363764d",
     "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:da21e40e125d8f8a45f3c1ba184e7e034e50d5f4f997cd0dc0f5ce21db36771b",
-    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:9c4e373fc0eb2684a78faf1d8f3321a149e944d94c2be2fad0a66c7932d31a18",
+    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:24ea193aa944f27b4705548aef9abf1e225d6523ca767175fe21c31215ea5f99",
     "packages/remote/src/upload-stream.ts#MAX_UPLOAD_REDIRECTS": "sha256:12ff46dfe33a1dce95bdb79c90c17a3ba4f3919e7dc4b3a1b04590fff430f79f",
     "packages/remote/src/upload-stream.ts#UploadStreamResponse": "sha256:724e284c2a6bd7b4b3a49b1d8c61c8923d6cc24777c3d76224a69d190e56adce",
     "packages/remote/src/upload-stream.ts#buildUploadRequestHeaders": "sha256:827576b13a9f3e6cea445119a6a29b2ac5eaa23b66436cf810b2d09765c82a4c",
@@ -527,11 +527,6 @@
       "declaration": "packages/daemon/src/server/http/http-server.ts#MAX_HTTP_RPC_BODY_BYTES",
       "digest": "sha256:eed6cb154db2b67ffe5f058ef0570fec247a5d2a43af2d42952dee0b08870a87",
       "rationale": "The /rpc body limit is now DAEMON_REQUEST_MAX_BYTES (64 MiB), the one request limit the socket transport, the proxy default, and client writers share, raised from 1 MiB. A larger limit refuses nothing a released client sends; a new client refuses a request over 64 MiB before sending it, and a released daemon still answers anything between 1 MiB and 64 MiB with its own -32700 refusal, as before."
-    },
-    {
-      "declaration": "packages/remote/src/upload-client.ts#requestUploadControl",
-      "digest": "sha256:5689da0c0cd18d0293e5bb05ddc0d8a07d1bca9ab1d94f8ca185b03bc5b8d758",
-      "rationale": "Lists the shared control Fetch/JSON owner so changes to method, headers, body or redirect forwarding remain wire-gated. Existing preflight/finalize routes and protocol-2 payloads are preserved; the original 30-second ceiling now retains typed local phase expiry and stops later legs. Non-success status handling is unchanged."
     },
     {
       "declaration": "packages/contracts/src/lease-scope.ts#buildDaemonRpcRequest",

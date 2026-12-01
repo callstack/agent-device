@@ -1,4 +1,4 @@
-import { removeStagedUpload } from '../resources/staged-upload-cleanup.ts';
+import { removeStagedUpload } from '../resources/artifact-tracking.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
@@ -61,28 +61,23 @@ export async function receiveUpload(
     tempDir = createArtifactTempDir('upload');
     const releaseReservation = reservation?.release;
     const reserveBodyBytes = declaredBytes === undefined ? reservation?.addBytes : undefined;
-    if (artifactType === 'file') {
-      const artifactPath = path.join(tempDir, artifactFilename);
-      await receiveUploadBody(req, artifactPath, ingress, reserveBodyBytes);
-      // Hashing reads only the bounded file just received under the ingress owner's
-      // signal; the check keeps an already-fired owner authoritative even when no
-      // hash header was sent.
-      throwIfIngressAborted(ingress?.signal);
-      await verifyUploadSha256(artifactPath, expectedSha256, ingress?.signal);
-      return { artifactPath, tempDir, releaseReservation };
-    }
-
-    const archivePath = path.join(tempDir, 'artifact.tar');
-    await receiveUploadBody(req, archivePath, ingress, reserveBodyBytes);
+    const payloadPath = path.join(
+      tempDir,
+      artifactType === 'file' ? artifactFilename : 'artifact.tar',
+    );
+    await receiveUploadBody(req, payloadPath, ingress, reserveBodyBytes);
     throwIfIngressAborted(ingress?.signal);
-    await verifyUploadSha256(archivePath, expectedSha256, ingress?.signal);
+    await verifyUploadSha256(payloadPath, expectedSha256, ingress?.signal);
+    if (artifactType === 'file') {
+      return { artifactPath: payloadPath, tempDir, releaseReservation };
+    }
     throwIfIngressAborted(ingress?.signal);
     // Extraction reads only the archive just received, which the body pipeline capped
     // at MAX_ARTIFACT_COMPRESSED_BYTES; the owner's signal destroys the extraction
     // stream mid-phase instead of admitting unbounded work behind the byte cap.
     let expandedBytes = 0;
     const artifactPath = await extractTarInstallableArtifact({
-      archivePath,
+      archivePath: payloadPath,
       tempDir,
       platform: 'ios',
       expectedRootName: artifactFilename,
@@ -92,7 +87,7 @@ export async function receiveUpload(
         expandedBytes = bytes;
       },
     });
-    fs.rmSync(archivePath, { force: true });
+    fs.rmSync(payloadPath, { force: true });
     reservation?.setBytes(expandedBytes);
     return { artifactPath, tempDir, releaseReservation };
   } catch (error) {
