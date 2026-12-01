@@ -100,3 +100,19 @@ test.each([
   expect(output.text).toBe(outPath);
   expect(output.stderr).toBe('Warning: Overlay skipped\n');
 });
+
+test('a reboot-ended record stop prints no path and its warning on stderr', async () => {
+  const output = await printRecord({
+    recording: 'stopped',
+    reason: 'boot-ended',
+    recorder: 'confirmed',
+    artifactStatus: 'unavailable',
+    artifacts: [],
+    warning: 'The Android device rebooted and ended the recording. No video was exported.',
+  });
+
+  expect(output.text).toBe('');
+  expect(output.stderr).toBe(
+    'Warning: The Android device rebooted and ended the recording. No video was exported.\n',
+  );
+});

@@ -1,11 +1,13 @@
 import path from 'node:path';
 import {
   adoptStartedDurableCapture,
+  type DurableCaptureEnded,
   finishLiveDurableCapture,
   finishRecoveredDurableCapture,
   forceCleanupLiveDurableCapture,
   recoverDurableCaptureResource,
   recoverDurableCaptureResourcesAfterDaemonLock,
+  requireDurableCaptureCompletion,
   type AdoptStartedDurableCaptureParams,
   type DurableCaptureFinishIntent,
   type DurableCaptureRecoveryParams,
@@ -81,18 +83,36 @@ export function createDurableCaptureResource<
         definition.store.resolvePath(params.binding.sessionDir),
       );
     },
-    finishLive(params: {
+    async finishLive(params: {
       binding: DurableCaptureSessionBinding<K, H>;
       intent: DurableCaptureFinishIntent;
       confirmedMissing?: () => boolean;
+      signal?: AbortSignal;
     }): Promise<C> {
+      return requireDurableCaptureCompletion(
+        await finishLiveDurableCapture(
+          definition,
+          params,
+          definition.store.resolvePath(params.binding.sessionDir),
+        ),
+      );
+    },
+    /** A finish for a kind whose device can prove its native owner ended (screen recording). */
+    finishLiveOrEnded(params: {
+      binding: DurableCaptureSessionBinding<K, H>;
+      intent: DurableCaptureFinishIntent;
+      confirmedMissing?: () => boolean;
+      signal?: AbortSignal;
+    }): Promise<C | DurableCaptureEnded> {
       return finishLiveDurableCapture(
         definition,
         params,
         definition.store.resolvePath(params.binding.sessionDir),
       );
     },
-    finishRecovered(params: FinishRecoveredDurableCaptureParams<K, H, C>): Promise<C> {
+    finishRecovered(
+      params: FinishRecoveredDurableCaptureParams<K, H, C>,
+    ): Promise<C | DurableCaptureEnded> {
       return finishRecoveredDurableCapture(definition, params);
     },
     forceCleanupLive(params: { binding: DurableCaptureSessionBinding<K, H> }): Promise<void> {
@@ -150,6 +170,8 @@ export function createDurableCaptureResource<
             record.resourcePath,
           );
         }
+        // A canceled request leaves the record for the next one instead of refusing as a conflict.
+        recovery.scope.signal.throwIfAborted();
       }
     },
   });

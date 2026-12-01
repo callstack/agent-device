@@ -96,6 +96,19 @@ export function readStopCheckpoints(metadata: JsonObject | undefined): Recording
   };
 }
 
+/**
+ * Whether a stop journaled a collected set or an export: either one is a video on the host, so
+ * recovery resumes and commits it before any disposal, and nothing discards it.
+ */
+export function journalsRecordingVideo(metadata: JsonObject | undefined): boolean {
+  const checkpoints = readStopCheckpoints(metadata);
+  return (
+    checkpoints.collectedPath !== undefined ||
+    checkpoints.exportPath !== undefined ||
+    checkpoints.finalization !== undefined
+  );
+}
+
 function encodeObservation(observation: StopObservation): JsonObject {
   return observation.recorder === 'confirmed'
     ? { recorder: observation.recorder }

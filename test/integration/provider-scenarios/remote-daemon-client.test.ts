@@ -552,6 +552,7 @@ async function assertRecordingArtifactRoundTrip(
   // under the daemon's file name and reports that fallback.
   const stop = await client.recording.record({ action: 'stop' });
   assert.equal(stop.recording, 'stopped');
+  assert.ok(!('artifactStatus' in stop), 'a remote export is not a reboot-ended stop');
   const landed = path.join(paths.cwd, 'remote-recording.mp4');
   assert.equal(stop.outPath, landed);
   assert.deepEqual(fs.readFileSync(landed), RECORDING_BYTES);
