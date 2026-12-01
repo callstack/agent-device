@@ -53,6 +53,7 @@ test('builds the exact gesture operation fact catalog for an owner that names ev
       multiTouch: unavailable,
       targetAuthoredDrag: available,
       viewport: unavailable,
+      displayDensity: available,
     }),
   ).toEqual({
     performGesturePlan: available,
@@ -60,6 +61,7 @@ test('builds the exact gesture operation fact catalog for an owner that names ev
     performMultiTouchGesturePlan: unavailable,
     performTargetAuthoredDrag: available,
     gestureViewport: unavailable,
+    readDisplayDensity: available,
   });
 });
 
@@ -76,6 +78,7 @@ test('a tier the owner never names reports the denial the owner stated for the f
     performMultiTouchGesturePlan: denial,
     performTargetAuthoredDrag: denial,
     gestureViewport: denial,
+    readDisplayDensity: denial,
   });
 });
 
@@ -90,6 +93,7 @@ test('an owner serving no gesture tier names the family denial once and still an
     performMultiTouchGesturePlan: denial,
     performTargetAuthoredDrag: denial,
     gestureViewport: denial,
+    readDisplayDensity: denial,
   });
   expect(Object.isFrozen(facts)).toBe(true);
 });

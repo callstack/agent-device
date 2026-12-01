@@ -42,3 +42,29 @@ test('an iOS session reads no density and asks the hub nothing', async () => {
   await expect(interactor.readDisplayDensity!()).resolves.toBeUndefined();
   expect(scripts).toEqual([]);
 });
+
+test('the read carries the request signal inside one bounded budget', async () => {
+  let seen: { signal?: AbortSignal; timeoutMs?: number } = {};
+  const client = {
+    executeReadScript: async (
+      _script: string,
+      _args: unknown[],
+      options: { signal?: AbortSignal; timeoutMs?: number },
+    ) => {
+      seen = options;
+      return { displayDensity: 420 };
+    },
+  } as unknown as WebDriverClient;
+  const interactor = createWebDriverInteractor({
+    client,
+    backend: 'android',
+    capabilities: createCloudWebDriverCapabilities({ provider: 'test', platform: 'android' }),
+  });
+  const request = new AbortController();
+
+  await interactor.readDisplayDensity!({ signal: request.signal });
+  request.abort();
+
+  expect(seen.timeoutMs).toBe(5_000);
+  expect(seen.signal?.aborted).toBe(true);
+});

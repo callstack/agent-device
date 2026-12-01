@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { commandCarriesScreenGeometry } from '@agent-device/command-registry/registry';
 import {
   validateAndNormalizeBatchSteps,
@@ -69,7 +70,11 @@ export async function runInCoordinateUnit(
   const dispatchInScope = async (routed: LockedRequestScope) =>
     await densities.run(async () => await dispatch(routed));
   if (scope.req.command === 'batch') {
-    return (await dpBatchDensityRefusal(scope)) ?? (await dispatchInScope(scope));
+    const preflight = await preflightDpBatch(scope);
+    if ('refusal' in preflight) return preflight.refusal;
+    return preflight.carried === undefined
+      ? await dispatchInScope(scope)
+      : await batchDensities.run(preflight.carried, async () => await dispatchInScope(scope));
   }
   if (!commandCarriesScreenGeometry(scope.req.command)) return await dispatchInScope(scope);
   if (unit !== 'dp') return await dispatchInScope(scope);
@@ -174,22 +179,36 @@ function densityUnknownRefusal(): DaemonResponse {
   );
 }
 
+/** The density a dp batch's preflight read, which its own steps on that device convert with. */
+type CarriedDensity = Readonly<{ deviceId: string; pixelDensity: number }>;
+
 /**
- * A dp batch on an Android session that sends geometry, brought no `coordinateDensity`, and whose
- * device answers no density read is refused whole before its first step runs: each such step
- * would be refused after the earlier ones already changed the device. A batch that does not
+ * Batch-local: the steps a batch dispatches run inside it, and it ends with the batch, so the
+ * daemon still keeps no density between requests.
+ */
+const batchDensities = new AsyncLocalStorage<CarriedDensity>();
+
+type BatchPreflight =
+  | Readonly<{ refusal: DaemonResponse }>
+  | Readonly<{ carried: CarriedDensity | undefined }>;
+
+/**
+ * A dp batch on an Android session that sends geometry and brought no `coordinateDensity` reads
+ * the device's density once, before its first step. When the device answers none, the batch is
+ * refused whole: each such step would be refused after the earlier ones already changed the
+ * device. When it answers, its steps convert with that density instead of reading again, so a
+ * later step cannot fail a read after an earlier one changed the device. A batch that does not
  * normalize is left to the batch runner to refuse.
  */
-async function dpBatchDensityRefusal(
-  scope: LockedRequestScope,
-): Promise<DaemonResponse | undefined> {
+async function preflightDpBatch(scope: LockedRequestScope): Promise<BatchPreflight> {
+  const none = { carried: undefined } as const;
   const device = scope.existingSession?.device;
   if (
     scope.req.meta?.coordinateUnit !== 'dp' ||
     scope.req.meta.coordinateDensity !== undefined ||
     device?.platform !== 'android'
   ) {
-    return undefined;
+    return none;
   }
   let steps: NormalizedBatchStep[];
   try {
@@ -198,21 +217,25 @@ async function dpBatchDensityRefusal(
       scope.req.flags?.batchMaxSteps ?? DEFAULT_BATCH_MAX_STEPS,
     );
   } catch {
-    return undefined;
+    return none;
   }
   const index = steps.findIndex(
     (step) =>
       commandCarriesScreenGeometry(step.command) &&
       readRequestGeometry({ ...scope.req, ...step }) !== undefined,
   );
-  if (index < 0 || (await readDensity(device, scope)) !== undefined) return undefined;
+  if (index < 0) return none;
+  const pixelDensity = await readDensity(device, scope);
+  if (pixelDensity !== undefined) return { carried: { deviceId: device.id, pixelDensity } };
   const refusal = densityUnknownRefusal();
-  return refusal.ok
-    ? refusal
-    : {
-        ...refusal,
-        error: { ...refusal.error, details: { ...refusal.error.details, step: index + 1 } },
-      };
+  return {
+    refusal: refusal.ok
+      ? refusal
+      : {
+          ...refusal,
+          error: { ...refusal.error, details: { ...refusal.error.details, step: index + 1 } },
+        },
+  };
 }
 
 async function labeledResponse(response: DaemonResponse, frame: Frame): Promise<DaemonResponse> {
@@ -394,7 +417,8 @@ function screenshotDensity(
 }
 
 /**
- * The device owner's own density read (`readDisplayDensity`): `wm density` over the device's adb,
+ * The density a running dp batch's preflight read for this device, else the device owner's own
+ * density read (`readDisplayDensity`): `wm density` over the device's adb,
  * the provider's own route on a hosted device, or the WebDriver hub's device info. A read that
  * fails is not a refusal: the caller asked for a unit, not for this read, so the response names
  * the unit it is in instead. A canceled request stays canceled.
@@ -403,6 +427,8 @@ async function readDensity(
   device: DeviceInfo,
   scope: LockedRequestScope,
 ): Promise<number | undefined> {
+  const carried = batchDensities.getStore();
+  if (carried?.deviceId === device.id) return carried.pixelDensity;
   try {
     return usableDensity(
       await readBoundDisplayDensity({

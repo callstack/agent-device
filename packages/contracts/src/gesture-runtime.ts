@@ -175,7 +175,7 @@ function bindGestureOperations(
                 'Runtime owner advertised readDisplayDensity without an interactor implementation',
               );
             }
-            return await interactor.readDisplayDensity();
+            return await interactor.readDisplayDensity({ signal });
           },
         }
       : {}),

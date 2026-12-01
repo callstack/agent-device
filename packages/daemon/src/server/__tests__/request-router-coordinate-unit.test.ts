@@ -54,6 +54,8 @@ let capturedDensity: number | undefined;
 /** What the owner's `readDisplayDensity` answers, and how often it was asked. */
 let deviceDensity: number | undefined;
 let densityReads = 0;
+/** When set, every read after the first answers no density, as a device can after a step. */
+let onlyFirstReadAnswers = false;
 
 beforeEach(() => {
   for (const list of Object.values(sent)) list.length = 0;
@@ -62,6 +64,7 @@ beforeEach(() => {
   capturedDensity = undefined;
   deviceDensity = 2.5;
   densityReads = 0;
+  onlyFirstReadAnswers = false;
 });
 
 /** One field at a fixed pixel rect, which every snapshot and selector reads. */
@@ -89,7 +92,7 @@ const OWNER: Partial<PlatformRuntimeOperations> = {
   gestureViewport: async () => SCREEN,
   readDisplayDensity: async () => {
     densityReads += 1;
-    return deviceDensity;
+    return densityReads > 1 && onlyFirstReadAnswers ? undefined : deviceDensity;
   },
   tapPoint: async (input: TapPointInput) => {
     // A press that settles captures, and that capture measures the display.
@@ -587,6 +590,22 @@ test.each([
   ).toMatchObject(row.press);
   expect(await handler(request('snapshot', { meta: row.meta }))).toMatchObject(row.snapshot);
   expect(points(sent.taps)).toEqual(row.taps);
+});
+
+test('a dp batch converts every step with the density its preflight read', async () => {
+  onlyFirstReadAnswers = true;
+  const { handler } = makeHandler();
+
+  const response = await handler(
+    request('batch', { flags: { batchSteps: [PRESS_STEP, PRESS_STEP] } }),
+  );
+
+  expect(response).toMatchObject({ ok: true });
+  expect(points(sent.taps)).toEqual([
+    { x: 250, y: 500 },
+    { x: 250, y: 500 },
+  ]);
+  expect(densityReads).toBe(1);
 });
 
 test('a dp batch whose device reads no density is refused before its first step', async () => {

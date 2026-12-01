@@ -40,6 +40,25 @@ test('a native batch refuses a fractional pixel amount before sending; a dp batc
   expect(setup.calls[0]?.flags?.batchSteps).toMatchObject([{}, { flags: { pixels: 12.5 } }]);
 });
 
+test('a native fling refuses a fractional distance before sending; a dp fling sends it', async () => {
+  const setup = createClientTransport(async () => ({ ok: true, data: {} }));
+  const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
+
+  await expect(
+    client.interactions.fling({ direction: 'up', x: 100, y: 600, distance: 12.5 }),
+  ).rejects.toMatchObject({ code: 'INVALID_ARGS', message: 'Expected distance to be an integer.' });
+  await client.interactions.fling({
+    direction: 'up',
+    x: 100,
+    y: 600,
+    distance: 12.5,
+    coordinateUnit: 'dp',
+  });
+
+  expect(setup.calls).toHaveLength(1);
+  expect(setup.calls[0]?.input).toMatchObject({ kind: 'fling', distance: 12.5 });
+});
+
 test('an open names its unit, and a call passes the density of an earlier label', async () => {
   const label = { unit: 'dp', pixelDensity: 2.75 } as const;
   const setup = createClientTransport(async () => ({

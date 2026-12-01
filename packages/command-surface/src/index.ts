@@ -70,7 +70,12 @@ async function prepareBatchDaemonCommandRequest(
     // Only a dp batch lets a pixel amount carry a fraction; a native one refuses it here, before
     // any step reaches the daemon, as it always did.
     if (coordinateUnit !== 'dp') assertWholePixelAmounts(stepInput as Record<string, unknown>);
-    return await prepareRequestWithMetadataFlags(writer, metadata, stepInput, host);
+    return await prepareRequestWithMetadataFlags(
+      writer,
+      metadata,
+      coordinateUnit === undefined ? stepInput : { ...stepInput, coordinateUnit },
+      host,
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new AppError(

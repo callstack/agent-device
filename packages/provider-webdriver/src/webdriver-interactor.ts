@@ -106,6 +106,9 @@ export type WebDriverInteractorOptions = {
 /** The Android keyevents for the system buttons, as the local Android owner sends them. */
 const ANDROID_SYSTEM_BUTTON_KEYCODES = { home: 3, appSwitcher: 187 } as const;
 
+/** `mobile: deviceInfo` answers in well under a second; this bounds a hub that stalls. */
+const DISPLAY_DENSITY_READ_BUDGET_MS = 5_000;
+
 export function createWebDriverInteractor(options: WebDriverInteractorOptions): Interactor {
   return new WebDriverInteractor(
     options.client,
@@ -284,9 +287,15 @@ class WebDriverInteractor implements Interactor {
    * UiAutomator2's `mobile: deviceInfo` reports the display density in dpi (`displayDensity`), and
    * Android defines one dp as one pixel at 160 dpi. A hub that answers without it has none.
    */
-  async readDisplayDensity(): Promise<number | undefined> {
+  async readDisplayDensity(options?: { signal?: AbortSignal }): Promise<number | undefined> {
     if (this.capabilities.platform !== 'android') return undefined;
-    const info = await this.client.executeReadScript('mobile: deviceInfo', [{}]);
+    // One budget for the whole read, resends included, so a stalled hub cannot hold the request.
+    const budget = AbortSignal.timeout(DISPLAY_DENSITY_READ_BUDGET_MS);
+    const signal = options?.signal ? AbortSignal.any([options.signal, budget]) : budget;
+    const info = await this.client.executeReadScript('mobile: deviceInfo', [{}], {
+      signal,
+      timeoutMs: DISPLAY_DENSITY_READ_BUDGET_MS,
+    });
     const dpi =
       typeof info === 'object' && info !== null && 'displayDensity' in info
         ? Number(info.displayDensity)
