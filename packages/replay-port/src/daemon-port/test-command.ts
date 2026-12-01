@@ -15,7 +15,6 @@ import { REPLAY_SCRIPT_SOURCE_REQUIRED_MESSAGE } from '@agent-device/replay-port
 import type { ReplayScriptMetadata } from '@agent-device/ad-script';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import type { ReplayCommand, ReplayTestCommand } from '@agent-device/replay-port/command-types';
-import { runReplayTestSuite } from '@agent-device/replay-test';
 import { appendReplayTraceEvent } from './session-replay-trace.ts';
 import type {
   ReplayTestAttemptOutcome,
