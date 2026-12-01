@@ -386,6 +386,40 @@ test.each([
   },
 );
 
+test('connect books nothing while an earlier booking is unconfirmed, and books once it ends', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const fetchMock = stubCloudApi();
+  const closing = await timeOutAllocation(env, fetchMock);
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+
+  const refused = await runCliCapture(connectArgs, { env });
+
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error.details).toMatchObject({
+    reason: 'cloud_connect_rollback_failed',
+    cleanup: 'unconfirmed',
+  });
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'GET']);
+  expect(readCloudConnection(location)).toMatchObject({
+    phase: 'closing',
+    generation: closing.generation,
+  });
+
+  const booked = await runCliCapture(connectArgs, { env });
+
+  expect(booked.code, booked.stdout).toBeNull();
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual([
+    'POST',
+    'GET',
+    'GET',
+    'GET',
+    'DELETE',
+    'POST',
+  ]);
+  expect(readCloudConnection(location)?.phase).toBe('committed');
+});
+
 test.each([
   { status: 400, reason: 'invalid_request', code: 'COMMAND_FAILED' },
   { status: 402, reason: 'insufficient_balance', code: 'INVALID_ARGS' },
@@ -774,7 +808,7 @@ test('expiry removes scoped credentials and refuses to route the command', async
   const expired = await runCliCapture(['snapshot', '-i', '--json'], { env });
   expect(JSON.parse(expired.stdout).error).toMatchObject({
     code: 'COMMAND_FAILED',
-    details: { reason: 'cloud_connection_expired' },
+    details: { reason: 'cloud_session_ended' },
   });
   expect(expired.calls).toEqual([]);
   expect(fs.existsSync(attachment)).toBe(false);

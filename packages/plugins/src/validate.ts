@@ -573,6 +573,14 @@ function readProviderContribution(value: Record<string, unknown>): string {
   const provider = value.provider;
   assertCredentials(value.credentials);
   if (value.connection !== undefined) assertConnection(value.connection);
+  if (
+    value.hostedAttachment !== undefined &&
+    (!isRecord(value.hostedAttachment) ||
+      typeof value.hostedAttachment.inspect !== 'function' ||
+      typeof value.hostedAttachment.bind !== 'function')
+  ) {
+    throw invalidPlugin('Plugin hostedAttachment must provide inspect and bind');
+  }
   if (typeof value.setup !== 'function') throw invalidPlugin('Plugin must provide setup(host)');
   return provider;
 }
@@ -631,7 +639,6 @@ function assertLocalConnectionCapabilities(policy: ConnectionProviderCapabilitie
     (policy.holdsCloudDevice !== undefined && typeof policy.holdsCloudDevice !== 'boolean') ||
     (policy.forgetsEndedConnectionLease !== undefined &&
       typeof policy.forgetsEndedConnectionLease !== 'boolean') ||
-    (policy.acceptsHostedAttachment !== undefined && policy.acceptsHostedAttachment !== true) ||
     policy.requiresRemoteDaemon
   ) {
     throw invalidPlugin('Plugin connection must declare local provider capabilities');

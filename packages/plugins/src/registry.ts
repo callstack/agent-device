@@ -1,6 +1,7 @@
 import type { PlatformHost, RegisteredPlatformSetup } from './platform.ts';
 import type { MacOsPlatformLeafRegistration } from '@agent-device/contracts/macos-platform-leaf';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
 import {
   NATIVE_REPLAY_BACKEND,
   type ReplayExecution,
@@ -19,6 +20,7 @@ import type { PlatformRuntimeProviderModule } from '@agent-device/contracts/plat
 import {
   PLUGIN_REASONS,
   type Contribution,
+  type HostedAttachmentSupport,
   type PluginConnection,
   type PluginFailureReason,
   type ProviderContribution,
@@ -89,6 +91,19 @@ export type PluginRegistryPolicy = Readonly<{
   assertSelectionCurrent?(packageName: string): void;
   /** What the root adds to every provider setup host. */
   hostCapabilities?(host: HostEnvironment): object | Promise<object>;
+  /**
+   * Binds the one provider of this package that supports hosted attachments, instead of calling
+   * `setup` on any provider. The caller selects the package with {@link hostedAttachmentClaimOf}.
+   */
+  hostedAttachment?: HostedPluginAttachment;
+}>;
+
+/** A loaded provider contribution that can drive a cloud-booked session. */
+export type HostedAttachmentClaim = Readonly<{
+  provider: string;
+  support: HostedAttachmentSupport;
+  /** Every credential variable the provider declares; none of them reaches an attachment. */
+  credentialVariables: readonly string[];
 }>;
 
 export type ProviderRegistration = Readonly<{
@@ -142,6 +157,8 @@ export type ResolvedProviderPlugins = Readonly<{
   connections: ReadonlyMap<string, RegisteredConnection>;
   /** Every provider id claimed, including failed and dormant plugins. */
   claimedProviders: readonly string[];
+  /** The loaded provider contributions that support hosted attachments, by package name. */
+  hostedAttachments: ReadonlyMap<string, readonly HostedAttachmentClaim[]>;
   inventory(): readonly PluginInventoryEntry[];
   /** @internal Consumed by {@link startProviderRegistry}, which owns setup and cleanup. */
   slots: readonly Slot[];
@@ -199,9 +216,42 @@ export async function resolveProviderPlugins(
       ),
     ),
     claimedProviders: [...(claimed.get('provider') ?? [])],
+    hostedAttachments: hostedAttachmentsOf(slots),
     inventory: () => slots.flatMap(describeSlot),
     slots,
   });
+}
+
+function hostedAttachmentsOf(slots: readonly Slot[]): Map<string, HostedAttachmentClaim[]> {
+  const byPackage = new Map<string, HostedAttachmentClaim[]>();
+  for (const { candidate, claims } of slots) {
+    if (candidate.package === undefined) continue;
+    for (const claim of claims) {
+      if (!('contribution' in claim) || claim.contribution.kind !== 'provider') continue;
+      const support = claim.contribution.hostedAttachment;
+      if (!support) continue;
+      const entries = byPackage.get(candidate.package) ?? [];
+      const { variables, byBackend } = claim.contribution.credentials;
+      const credentialVariables = [
+        ...new Set([...variables, ...Object.values(byBackend ?? {}).flat()]),
+      ];
+      entries.push({ provider: claim.id, support, credentialVariables });
+      byPackage.set(candidate.package, entries);
+    }
+  }
+  return byPackage;
+}
+
+/**
+ * The one hosted attachment claim of a package. A package with none, or with more than one, is not
+ * eligible: core never guesses which provider drives the session.
+ */
+export function hostedAttachmentClaimOf(
+  hostedAttachments: ResolvedProviderPlugins['hostedAttachments'],
+  packageName: string,
+): HostedAttachmentClaim | undefined {
+  const claims = hostedAttachments.get(packageName);
+  return claims?.length === 1 ? claims[0] : undefined;
 }
 
 /**
@@ -630,13 +680,22 @@ async function setUpProviderClaim(
   host: HostEnvironment,
   policy: PluginRegistryPolicy,
 ): Promise<void> {
+  const hosted = policy.hostedAttachment;
+  const support = contribution.hostedAttachment;
+  // A hosted attachment never falls through to direct setup, not even for another provider.
+  if (hosted && (claim.slot.candidate.package !== hosted.plugin || !support)) return;
   const capabilities = await policy.hostCapabilities?.(host);
   const pluginHost = await createPluginHost(host, claim.slot.candidate.hostOptions, capabilities);
-  const result = await contribution.setup(pluginHost);
+  const result =
+    hosted && support
+      ? await support.bind(pluginHost, hosted.input)
+      : await contribution.setup(pluginHost);
   try {
     if (!isRecord(result))
       throw invalidPlugin(`Plugin setup must return a runtime: ${contribution.provider}`);
     if (result.dormant !== undefined) {
+      if (hosted)
+        throw invalidPlugin(`Plugin attachment must return a runtime: ${contribution.provider}`);
       claim.dormant = validateDormantSetup(result, contribution.provider);
       return;
     }

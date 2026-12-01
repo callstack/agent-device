@@ -267,6 +267,9 @@ test('hosted daemon ownership precedes credential read and bounds allocation ove
   }
 });
 
+const ambientCredentialNames = (env: NodeJS.ProcessEnv) =>
+  Object.keys(env).filter((name) => /^(LIMRUN_API_KEY|LIM_(IOS|ANDROID)_INSTANCE_)/.test(name));
+
 test.each(['ios', 'android'] as const)(
   'binds only the scoped %s credential and tears down the generation before DELETE',
   async (platform) => {
@@ -278,11 +281,15 @@ test.each(['ios', 'android'] as const)(
     expect(connected.code, connected.stderr || connected.stdout).toBeNull();
     expect(JSON.parse(String(mock.mock.calls[0]?.[1].body)).accepts).toEqual([
       'agent-device-daemon',
-      'limrun',
+      { kind: 'plugin', plugin: '@agent-device/limrun' },
     ]);
     expect(connected.stdout + connected.stderr).not.toContain(scopedToken);
     const saved = readRemoteConnectionState(location)!;
-    expect(saved.cloudSession).toMatchObject({ transport: 'limrun', id: hostedDevice.id });
+    expect(saved.cloudSession).toMatchObject({
+      transport: 'plugin',
+      plugin: '@agent-device/limrun',
+      id: hostedDevice.id,
+    });
     expect(readCloudConnection(location)).toMatchObject({ hostedLeaseId: saved.leaseId ?? '-' });
     const generated = fs.readFileSync(saved.remoteConfigPath, 'utf8');
     expect(generated).not.toContain(scopedToken);
@@ -297,25 +304,20 @@ test.each(['ios', 'android'] as const)(
         session: saved.cloudSession!,
       });
     const attached = await bind();
-    const role = platform === 'ios' ? 'IOS' : 'ANDROID';
-    const other = platform === 'ios' ? 'ANDROID' : 'IOS';
-    expect(attached.host.env).toMatchObject({
-      [`LIM_${role}_INSTANCE_TOKEN`]: undefined,
-      [`LIM_${other}_INSTANCE_TOKEN`]: undefined,
-      LIM_ANDROID_INSTANCE_ADB_URL: undefined,
-      LIMRUN_HOSTED_ATTACHMENT_DEADLINE: undefined,
-    });
+    expect(ambientCredentialNames(attached.host.env)).toEqual([]);
     expect(attached.host.env.AGENT_DEVICE_HOSTED_ATTACHMENT).not.toContain(scopedToken);
     const daemon = bindHostedDaemon(attached.host, attached.daemonStateDir!);
-    expect(daemon.host.env).toMatchObject({
-      [`LIM_${role}_INSTANCE_URL`]: instance,
-      [`LIM_${role}_INSTANCE_TOKEN`]: scopedToken,
-      [`LIM_${other}_INSTANCE_TOKEN`]: undefined,
-      LIM_ANDROID_INSTANCE_ADB_URL: platform === 'android' ? adb : undefined,
-      LIMRUN_API_KEY: undefined,
-      LIMRUN_KEEP_ALIVE: undefined,
-      LIMRUN_HOSTED_ATTACHMENT_DEADLINE: hostedDevice.deadlineAt,
+    expect(daemon.hostedAttachment).toMatchObject({
+      plugin: '@agent-device/limrun',
+      input: {
+        sessionId: hostedDevice.id,
+        platform,
+        token: scopedToken,
+        expiresAt: hostedDevice.deadlineAt,
+        data: { apiUrl: instance, ...(platform === 'android' ? { adbWebSocketUrl: adb } : {}) },
+      },
     });
+    expect(ambientCredentialNames(daemon.host.env)).toEqual([]);
     expect(attached.host.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN).toBeUndefined();
     expect(attached.host.env.AGENT_DEVICE_CLOUD_API_KEY).toBeUndefined();
     expect(attached.host.env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN).toBeUndefined();
