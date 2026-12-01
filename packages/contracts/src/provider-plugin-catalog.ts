@@ -52,23 +52,8 @@ export const LIMRUN: ProviderPluginDeclaration = {
     usesCloudWebDriverLease: false,
     holdsCloudDevice: true,
     forgetsEndedConnectionLease: true,
-    acceptsHostedAttachment: true,
   },
 };
-
-/** Names, in a hosted attachment daemon's environment, the one plugin that daemon loads. */
-export const HOSTED_ATTACHMENT_PROVIDER_VARIABLE = 'AGENT_DEVICE_HOSTED_PROVIDER';
-
-/**
- * The plugins that can drive the scoped attachment of a hosted session. ADC has no catalog row while
- * its package is unpublished: the release refuses a catalog row it cannot publish.
- */
-export const HOSTED_ATTACHMENT_PLUGINS = {
-  limrun: LIMRUN,
-  adc: { provider: 'adc', package: '@agent-device/adc', label: 'ADC' },
-} as const satisfies Readonly<Record<string, ProviderPluginDeclaration>>;
-
-export type HostedAttachmentProvider = keyof typeof HOSTED_ATTACHMENT_PLUGINS;
 
 const PROVIDER_PLUGIN_CATALOG: readonly ProviderPluginDeclaration[] = [
   AWS_DEVICE_FARM,

@@ -43,6 +43,7 @@
 | [0039 Pre-dispatch admission](0039-pre-dispatch-admission.md) | one admission step for resolved-target input: ordered typed checks, one request-bound wait loop, one evidence path, and no extra reads for an idle target |
 | [0040 Daemon ownership and request state machines](0040-daemon-ownership-state-machines.md) | lifetime-scoped authority, lease expiry and settlement, device claims, request locks, session visibility, and producer-owned outputs |
 | [0041 Credential Transport](0041-credential-transport.md) | URLs that receive a first-party credential, the HTTPS-or-loopback admission rule, `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT`, the supported remote setup, upload tickets, proxy upstreams, and redirects as a credential concern |
+| [0042 Cloud sessions through installed plugins](0042-cloud-sessions-through-installed-plugins.md) | the two cloud session routes, package-name plugin selection, `hostedAttachment`, the private attachment sidecar, renewal by booking id, and the vendor-neutral core |
 
 ADRs record rationale.
 The registries and gates they describe are the current source of truth.

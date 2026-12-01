@@ -87,6 +87,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `cloud_plugin_required` | The installed plugin package that the cloud session names is missing, inactive, or incompatible. |
+| `cloud_attachment_token_rejected` | The scoped session credential expired or its issuer rejected it; connect again to renew it. |
+| `cloud_session_ended` | The cloud session ended or its deadline passed; disconnect to clear it. |
 | `plugin-not-installed` | A command requires a plugin that is absent. |
 | `plugin-unavailable` | The selected plugin cannot supply the requested provider. |
 | `cli_session_revoked` | The cloud answered a refresh by reporting the stored session revoked. |
@@ -124,6 +127,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `cloud_session_ended` | The cloud session ended or its deadline passed; disconnect to clear it. |
 | `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. A 5xx answer is not one of these. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
 | `connection_busy` | A connection operation is in progress for the session. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
@@ -690,6 +694,9 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `cloud_plugin_required` | The installed plugin package that the cloud session names is missing, inactive, or incompatible. |
+| `cloud_attachment_token_rejected` | The scoped session credential expired or its issuer rejected it; connect again to renew it. |
+| `cloud_session_ended` | The cloud session ended or its deadline passed; disconnect to clear it. |
 | `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. A 5xx answer is not one of these. Check that AGENT_DEVICE_CLOUD_BASE_URL names the cloud API origin. |
 | `cloud_attachment_unavailable` | The saved session attachment is missing, invalid, or for a different transport. |
 | `cloud_credential_store_unsafe` | A cloud credential directory or file is unsafe to reuse. |
@@ -702,12 +709,9 @@ These reasons can come from more than one command.
 | `connection_busy` | A connection operation is in progress for the session. |
 | `cloud_connection_owns_session` | The named session is owned by a cloud connection. |
 | `cloud_connection_changed` | The named cloud connection changed before the operation could complete. |
-| `cloud_connection_expired` | The cloud session passed its deadline. |
-| `cloud_connect_rollback_failed` | The cloud did not confirm cleanup after attachment failed. |
+| `cloud_connect_rollback_failed` | The cloud did not confirm that the session an unfinished connect left has ended. |
 | `cloud_session_id_changed` | The cloud returned a different session ID for the same request. |
 | `connection_kind_conflict` | A direct and a hosted connection cannot replace each other under one session name. |
-| `cloud_limrun_plugin_required` | No compatible Limrun plugin is installed or available for scoped hosted attachments. |
-| `cloud_adc_plugin_required` | No compatible ADC plugin is installed or available for scoped hosted attachments. |
 | `cloud_attachment_daemon_stop_unconfirmed` | The client could not confirm its attachment daemon stopped. |
 | `cloud_invalid_app_url` | The app URL is not a valid HTTPS archive reference. |
 | `app_source_unsupported` | The cloud API or offering cannot preload an app from a URL. |
@@ -988,9 +992,6 @@ These reasons can come from more than one command.
 | `limrun_instance_unreachable` | The instance stopped answering, so its app state cannot be read. |
 | `limrun_instance_delete_unconfirmed` | A release could not confirm Limrun deleted the instance, so it may still be billed. |
 | `limrun_lease_released_mid_allocation` | The lease was released while its instance was still being prepared for the allocation. |
-| `limrun_hosted_attachment_expired` | The hosted attachment deadline has passed. |
-| `limrun_hosted_attachment_invalid_deadline` | The hosted attachment deadline could not be parsed. |
-| `limrun_hosted_attachment_account_key_conflict` | A hosted attachment cannot run with an ambient Limrun account key. |
 | `limrun_lease_not_live` | The lease holds no live session, so the command that addresses it has nothing to act on. |
 | `limrun_runtime_shut_down` | This runtime is shut down, so it refuses to allocate a lease into it. |
 | `limrun_app_sync_retired` | The app-sync session of this lease has ended, so no further sync runs on it. |

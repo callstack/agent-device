@@ -21,8 +21,8 @@ import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection
 import { readMetroProfileFields } from './profile-fields.ts';
 import { buildConnectClientId } from './client-id.ts';
 import { persistAndResolveGeneratedProfile, requireConnectionTarget } from './generated-config.ts';
-import { attachedPluginEnv, requireHostedPlugin } from './cloud-plugin-attachment.ts';
-import type { PluginCloudAttachment } from './cloud-attachment-schema.ts';
+import { inspectHostedAttachment } from './cloud-plugin-attachment.ts';
+import { attachmentInput, type PluginCloudAttachment } from './cloud-attachment-schema.ts';
 import type { CreatedCloudSession } from './cloud-session-api.ts';
 
 type ConnectProfile = { flags: CliFlags; remoteConfigPath: string };
@@ -116,8 +116,6 @@ export async function resolveCloudSessionProfile(
   session: CreatedCloudSession,
 ): Promise<ResolvedConnectProfile> {
   const { binding, attachment } = session;
-  if (attachment.kind !== 'agent-device-daemon')
-    await requireHostedPlugin(attachment.kind, context.env);
   const clientId = buildConnectClientId('cloud', binding.baseUrl, binding.id);
   const flags = {
     ...context.flags,
@@ -128,20 +126,19 @@ export async function resolveCloudSessionProfile(
     leaseBackend: undefined,
     tenant: 'cloud',
     runId: `cloud-${clientId}`,
-    target: attachment.kind === 'adc' ? attachment.target : ('mobile' as const),
   };
   const profile =
     attachment.kind === 'agent-device-daemon'
       ? {
           runId: flags.runId,
           platform: flags.platform,
-          target: flags.target,
+          target: 'mobile' as const,
         }
-      : await resolveHostedPluginProfile({ ...context, flags }, attachment);
+      : await resolveHostedPluginProfile({ ...context, flags }, session, attachment);
   return {
     ...persistAndResolveGeneratedProfile({
       ...context,
-      flags,
+      flags: { ...flags, target: profile.target },
       provider: 'cloud',
       profile: {
         ...profile,
@@ -159,25 +156,31 @@ export async function resolveCloudSessionProfile(
 }
 
 /**
- * The plugin's own profile for a hosted attachment, over the local-daemon defaults that every
- * direct provider connection saves. The cloud already chose the device, so `--device` stays out.
+ * The local-daemon profile of a plugin attachment. Core builds it from the validated booking and
+ * the plugin's provider id; the plugin supplies only the target it reads from its own data.
  */
 async function resolveHostedPluginProfile(
   context: AdapterContext,
+  session: CreatedCloudSession,
   attachment: PluginCloudAttachment,
 ) {
-  const connection = await providerConnection(attachment.kind, context);
-  const { profile } = await connection.resolve({
-    ...context,
-    flags: { ...context.flags, device: undefined },
-    env: { ...context.env, ...attachedPluginEnv(attachment) },
-  });
+  const platform = context.flags.platform;
+  const input =
+    platform === 'ios' || platform === 'android'
+      ? attachmentInput(attachment, { ...session.binding, platform })
+      : undefined;
+  if (!input || (platform !== 'ios' && platform !== 'android')) {
+    throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid session.');
+  }
+  const { provider, target } = await inspectHostedAttachment(attachment.plugin, input, context.env);
   return {
     daemonTransport: 'auto' as const,
     sessionIsolation: 'tenant' as const,
     runId: context.flags.runId,
-    leaseBackend: leaseBackendForPlatform(attachment.platform),
-    ...profile,
+    leaseBackend: leaseBackendForPlatform(platform),
+    leaseProvider: provider,
+    platform,
+    target,
   };
 }
 
