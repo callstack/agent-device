@@ -74,6 +74,8 @@ export type SnapshotProducerFacts = Readonly<{
    * Every producer states its price, so a new one cannot inherit an unmeasured window by omission.
    */
   quietMs: number;
+  /** Requests acquire trees in order without replaying an earlier tree. */
+  orderedAcquisition: boolean;
   /**
    * `backend-issued`: the producer resolves actions against refs it minted itself, and so owns the
    * ref namespace of every tree it publishes (#2283). A producer that mints nothing keeps dense
@@ -102,6 +104,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'xctest-query',
   },
@@ -110,6 +113,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: 300,
+    orderedAcquisition: true,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -118,6 +122,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'unavailable',
     residue: 'provider-derived',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'appium-page-source',
   },
@@ -126,6 +131,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'unavailable',
     residue: 'provider-derived',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -134,6 +140,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'unavailable',
     residue: 'provider-derived',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -142,6 +149,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -150,6 +158,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -158,6 +167,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -166,6 +176,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -174,6 +185,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -182,6 +194,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'backend-issued',
     sparseRootWarning: 'none',
   },

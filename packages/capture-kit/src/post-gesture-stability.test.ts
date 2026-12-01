@@ -25,6 +25,8 @@ type Surface = Readonly<{
   signature: readonly string[];
   costMs: number;
   backend?: string;
+  quietComparisonKey?: string;
+  orderedAcquisition?: true;
   /** Whether this read shows a launched app's first screen; absent reads count as one. */
   firstScreen?: boolean;
 }>;
@@ -83,6 +85,7 @@ function hooksFor(
 ): PostGestureStabilityHooks<Surface, readonly string[]> {
   let calls = 0;
   const same = (a: readonly string[], b: readonly string[]) => a.join() === b.join();
+  const identity = (entry: string) => entry.split('@')[0];
   return {
     capture: async () => {
       const surface = surfaces[calls];
@@ -94,10 +97,16 @@ function hooksFor(
     readSurface: (value) => ({
       signature: value.signature,
       comparisonKey: value.backend ?? 'xctest',
+      quietComparisonKey: value.quietComparisonKey,
+      orderedAcquisition: value.orderedAcquisition,
     }),
     signaturesStable: same,
     classifyBaselineEvidence: (baseline, quiet) =>
       same(baseline.signature, quiet.signature) ? 'unchanged' : 'changed',
+    hasNewIdentifiedContent: (baseline, current) => {
+      const before = new Set(baseline.map(identity));
+      return current.some((entry) => !before.has(identity(entry)));
+    },
     surfacesIdentical: same,
     summarizeDivergence: () => ({}),
     showsFirstScreen: (value) => value.firstScreen ?? true,
@@ -191,6 +200,26 @@ test('a quiet pair on a rebased baseline settles instead of distrusting it to th
   assert.ok(clock.now() < 1_500, `settled after ${clock.now()}ms`);
 });
 
+test('a rebased quiet stream settles across distinct unknown-generation capture IDs', async () => {
+  const clock = fakeClock();
+  const captures = Array.from({ length: 10 }, (_, index) => ({
+    signature: ['moved'],
+    costMs: 0,
+    backend: `runner-capture-${index}`,
+    quietComparisonKey: 'runner-target',
+  }));
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(['before'], 'pre-gesture-capture') },
+    hooks: hooksFor(clock, captures),
+    clock,
+  });
+
+  assert.equal(timeoutWarnings().length, 0);
+  assert.equal(diagnostics('post_gesture_snapshot_baseline_rebased').length, 1);
+  assert.equal(outcome.value, captures[2]);
+});
+
 test('a quiet pair matching a same-backend baseline is still distrusted to the cap', async () => {
   const clock = fakeClock();
   const unchanged: Surface = { signature: ['before'], costMs: 0, backend: 'bridge' };
@@ -207,6 +236,92 @@ test('a quiet pair matching a same-backend baseline is still distrusted to the c
   assert.equal(diagnostics('post_gesture_snapshot_baseline_rebased').length, 0);
   assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 1);
   assert.ok(clock.now() >= 3_500, `accepted after ${clock.now()}ms`);
+});
+
+test('a live change lets a quiet return to the original surface settle', async () => {
+  const clock = fakeClock();
+  const before = {
+    signature: ['before'],
+    costMs: 100,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const refreshing = { ...before, signature: ['before', 'Refreshing…'] };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
+    hooks: hooksFor(clock, [refreshing, ...Array<Surface>(20).fill(before)]),
+    clock,
+  });
+
+  assert.equal(outcome.value, before);
+  assert.equal(outcome.postGestureOutcome, undefined);
+  assert.equal(clock.now(), 700);
+  assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 0);
+});
+
+test('an edge bounce that shifts the same identities still reports no-effect', async () => {
+  const clock = fakeClock();
+  const before = {
+    signature: ['row1@100', 'row2@150'],
+    costMs: 0,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const midBounce = { ...before, signature: ['row1@130', 'row2@180'] };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
+    hooks: hooksFor(clock, [midBounce, ...Array<Surface>(20).fill(before)]),
+    clock,
+  });
+
+  assert.equal(outcome.postGestureOutcome?.kind, 'no-effect');
+  assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 1);
+});
+
+test('a different capture surface invalidates a prior live change', async () => {
+  const clock = fakeClock();
+  const before = {
+    signature: ['before'],
+    costMs: 0,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const refreshing = { ...before, signature: ['refreshing'] };
+  const otherSurface = { ...before, signature: ['other'], backend: 'runner' };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(before.signature, before.backend) },
+    hooks: hooksFor(clock, [refreshing, otherSurface, ...Array<Surface>(20).fill(before)]),
+    clock,
+  });
+
+  assert.equal(outcome.postGestureOutcome?.kind, 'no-effect');
+  assert.equal(diagnostics('post_gesture_snapshot_stale_accept').length, 1);
+});
+
+test('equal reads across a capture key switch need another read to settle', async () => {
+  const clock = fakeClock();
+  const moved = {
+    signature: ['moved'],
+    costMs: 0,
+    backend: 'bridge',
+    orderedAcquisition: true,
+  } as const;
+  const moving = { ...moved, signature: ['moving'] };
+  const otherSurface = { ...moved, backend: 'other-presentation' };
+  const confirmed = { ...moved };
+
+  const outcome = await runPostGestureStabilityLoop({
+    pending: { ...PENDING, baseline: preActionBaseline(['before'], moved.backend) },
+    hooks: hooksFor(clock, [moving, otherSurface, moved, confirmed]),
+    clock,
+  });
+
+  assert.equal(clock.now(), 600);
+  assert.equal(outcome.value, confirmed);
+  assert.equal(outcome.postGestureOutcome, undefined);
 });
 
 test('an effect that lands after a rebase keeps the loop polling until the moved surface is quiet', async () => {

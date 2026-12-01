@@ -20,6 +20,7 @@ import {
   areInteractionSurfaceSignaturesStable,
   buildInteractionSurfaceSignature,
   classifyPostGestureBaselineEvidence,
+  hasNewIdentifiedContent,
   haveIdenticalDiscriminatingSurfaces,
   summarizeDiscriminatingSurfaceDivergence,
   snapshotSurfaceComparisonKey,
@@ -428,12 +429,11 @@ export async function capturePostGestureStabilizedResult<T>(params: {
   session: SessionState | undefined;
   capture: () => Promise<T>;
   readSnapshot: (result: T) => SnapshotState;
-  initial?: T;
 }): Promise<PostGestureStabilityOutcome<T>> {
   const { session, capture, readSnapshot } = params;
   const pending = pendingSurfaceStabilization(session);
   if (!session || !supportsPostGestureStabilization(session.device) || !pending) {
-    return { value: params.initial ?? (await capture()) };
+    return { value: await capture() };
   }
 
   // Entering the loop consumes the record. It is cleared on every exit: a settled surface, the
@@ -447,7 +447,6 @@ export async function capturePostGestureStabilizedResult<T>(params: {
         baseline: pending.baseline,
         ...(pending.readiness ? { readiness: pending.readiness } : {}),
       },
-      initial: params.initial,
       hooks: {
         capture,
         readSurface: (value) => {
@@ -455,11 +454,14 @@ export async function capturePostGestureStabilizedResult<T>(params: {
           return {
             signature: buildInteractionSurfaceSignature(snapshot.nodes),
             comparisonKey: snapshotSurfaceComparisonKey(snapshot),
+            quietComparisonKey: snapshot.quietComparisonKey,
+            orderedAcquisition: snapshot.orderedAcquisition,
             keyboard: snapshot.keyboard,
           };
         },
         signaturesStable: areInteractionSurfaceSignaturesStable,
         classifyBaselineEvidence: classifyPostGestureBaselineEvidence,
+        hasNewIdentifiedContent,
         surfacesIdentical: haveIdenticalDiscriminatingSurfaces,
         summarizeDivergence: summarizeDiscriminatingSurfaceDivergence,
         showsFirstScreen: (value) => showsFirstScreen(readSnapshot(value).nodes),
