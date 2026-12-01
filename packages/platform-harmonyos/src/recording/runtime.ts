@@ -19,10 +19,11 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
-import type {
-  ScreenRecordingLiveSnapshot,
-  ScreenRecordingRuntimeOperations,
-  ScreenRecordingStartInput,
+import {
+  SCREEN_RECORDING_OUTPUT_REASONS,
+  type ScreenRecordingLiveSnapshot,
+  type ScreenRecordingRuntimeOperations,
+  type ScreenRecordingStartInput,
 } from '@agent-device/contracts/screen-recording-runtime';
 import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
 import {
@@ -187,34 +188,28 @@ function harmonyRecordingHandle(
     recorderStopped = true;
   };
   let checkpointed = recorderStopped;
-  let exported: Awaited<ReturnType<typeof exportHarmonyRecording>> | undefined;
+  let unjournaledExport: Awaited<ReturnType<typeof exportHarmonyRecording>> | undefined;
   return createScreenRecordingLiveHandle(initial, {
     finish: async (current, progress) => {
       await stopRecorder();
       checkpointed ||= progress !== undefined;
       progress?.record(stoppedRecordingCheckpoint(descriptor, current));
       try {
-        const saved = readReplayableStoredCompletion(progress?.learned);
-        if (progress?.learned?.completion !== undefined && saved?.outPath !== current.outPath) {
-          throw new Error('Checkpointed HarmonyOS recording export is unavailable');
-        }
-        if (!exported && saved && saved.outPath === current.outPath) {
-          exported = harmonyExportDisposal(host, device, descriptor, undefined, {
-            status: 'completed',
-            result: { ...saved, nativePathDisposition: 'retired' },
-          });
-        }
-        exported ??= await exportHarmonyRecording(host, device, current, descriptor);
+        const exported = progress
+          ? await resumeHarmonyExport(host, device, current, descriptor, progress)
+          : (unjournaledExport ??= await exportHarmonyRecording(host, device, current, descriptor));
         return await exported.retireArtifacts(progress);
       } catch (error) {
         if (!progress) throw error;
+        const { transportFailed, manualRecoveryRequired, cleanupUnconfirmed } =
+          DURABLE_RESOURCE_REASONS;
+        const reason = error instanceof AppError ? error.details?.reason : undefined;
         return {
           status: 'cleanup-pending',
           reason:
-            error instanceof AppError &&
-            error.details?.reason === DURABLE_RESOURCE_REASONS.transportFailed.reason
-              ? DURABLE_RESOURCE_REASONS.transportFailed.reason
-              : DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+            reason === transportFailed.reason || reason === manualRecoveryRequired.reason
+              ? reason
+              : cleanupUnconfirmed.reason,
           message: error instanceof Error ? error.message : 'HarmonyOS recording could not finish',
         };
       }
@@ -251,23 +246,88 @@ function stoppedRecordingCheckpoint(
   };
 }
 
+async function resumeHarmonyExport(
+  host: HarmonyScreenRecordingOperationHost,
+  device: DeviceInfo,
+  snapshot: ScreenRecordingLiveSnapshot,
+  descriptor: HarmonyRecordingDescriptor,
+  progress: DurableCaptureProgress,
+) {
+  const saved = readReplayableStoredCompletion(progress.learned);
+  if (saved?.outPath === snapshot.outPath) {
+    try {
+      await host.screenRecording.finalize.sniff({ outputPath: saved.outPath });
+      return harmonyExportDisposal(
+        host,
+        device,
+        descriptor,
+        undefined,
+        { status: 'completed', result: { ...saved, nativePathDisposition: 'retired' } },
+        progress.learned?.harmonyStagingRemoved === true,
+      );
+    } catch (error) {
+      if (
+        !(error instanceof AppError) ||
+        error.details?.reason !== SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason
+      ) {
+        throw error;
+      }
+    }
+  }
+  return await exportHarmonyRecording(host, device, snapshot, descriptor, progress);
+}
+
 async function exportHarmonyRecording(
   host: HarmonyScreenRecordingOperationHost,
   device: DeviceInfo,
   snapshot: ScreenRecordingLiveSnapshot,
   descriptor: HarmonyRecordingDescriptor,
+  progress?: DurableCaptureProgress,
 ) {
-  const mediaUri = await host.screenRecording.harmony.findMedia(device, descriptor.fileName);
-  if (!mediaUri)
-    throw new Error(`failed to find finalized HarmonyOS recording '${descriptor.fileName}'`);
+  const { harmony } = host.screenRecording;
+  const learned = progress?.learned;
+  const rebuilding = learned?.completion !== undefined;
+  const mediaUri =
+    learned?.harmonyMediaRemoved === true
+      ? undefined
+      : await harmony.findMedia(device, descriptor.fileName);
+  if (mediaUri && learned?.harmonyMediaUri !== undefined && mediaUri !== learned.harmonyMediaUri) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'HarmonyOS recording media no longer matches the stop checkpoint',
+      { reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason },
+    );
+  }
+  if (!mediaUri) {
+    if (!rebuilding) {
+      throw new Error(`failed to find finalized HarmonyOS recording '${descriptor.fileName}'`);
+    }
+    if (
+      learned?.harmonyStagingRemoved === true ||
+      (await harmony.stagedFileSize(device, descriptor.remotePath)) === undefined
+    ) {
+      throw new AppError(
+        'COMMAND_FAILED',
+        'The HarmonyOS export is unavailable and no device copy could be found. Recover the recording before retrying stop.',
+        { reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason },
+      );
+    }
+  }
+  if (rebuilding) {
+    // A failed pull can leave a file at the export path. The old completion cannot vouch for it.
+    progress?.record({
+      completion: null,
+      ...(mediaUri ? { harmonyMediaUri: mediaUri, harmonyStagingRemoved: false } : {}),
+    });
+    await host.screenRecording.outputs.prepare(snapshot.outPath);
+  }
   try {
-    const staged = await stageHarmonyMedia(host, device, descriptor, mediaUri);
-    if (!staged) {
+    if (mediaUri && !(await stageHarmonyMedia(host, device, descriptor, mediaUri))) {
       throw new Error(
         `failed to finalize HarmonyOS recording: ${descriptor.fileName} did not produce a non-empty media file`,
       );
     }
-    const pulled = await host.screenRecording.harmony.pull(device, {
+    const pulled = await harmony.pull(device, {
       remotePath: descriptor.remotePath,
       outputPath: snapshot.outPath,
     });
@@ -285,7 +345,7 @@ async function exportHarmonyRecording(
     });
     return harmonyExportDisposal(host, device, descriptor, mediaUri, completion);
   } catch (error) {
-    await host.screenRecording.harmony.remove(device, descriptor.remotePath).catch(() => {});
+    if (mediaUri) await harmony.remove(device, descriptor.remotePath).catch(() => {});
     throw error;
   }
 }
@@ -296,8 +356,9 @@ function harmonyExportDisposal(
   descriptor: HarmonyRecordingDescriptor,
   mediaUri: string | undefined,
   completion: ReturnType<typeof createScreenRecordingCompletion>,
+  stagingAlreadyRemoved = false,
 ) {
-  let stagingRemoved = false;
+  let stagingRemoved = stagingAlreadyRemoved;
   let mediaRemoved = false;
   let firstRemoval = true;
   return {
@@ -309,7 +370,6 @@ function harmonyExportDisposal(
           nativePathDisposition: 'retirable',
         }),
       });
-      stagingRemoved ||= progress?.learned?.harmonyStagingRemoved === true;
       mediaRemoved ||= progress?.learned?.harmonyMediaRemoved === true;
       const failures: string[] = [];
       const { transportFailed, cleanupUnconfirmed } = DURABLE_RESOURCE_REASONS;

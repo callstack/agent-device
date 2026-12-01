@@ -36,6 +36,7 @@ type HarmonyHost = Parameters<typeof createHarmonyScreenRecordingOperations>[0][
 export function harmonyRecordingHost(
   overrides: Partial<ScreenRecordingRuntimeHost['harmony']> & {
     complete?: ScreenRecordingRuntimeHost['finalize']['complete'];
+    sniff?: ScreenRecordingRuntimeHost['finalize']['sniff'];
     prepare?: ScreenRecordingRuntimeHost['outputs']['prepare'];
   } = {},
 ): HarmonyHost {
@@ -56,7 +57,10 @@ export function harmonyRecordingHost(
         ...recordingFileStore().outputs,
         prepare: overrides.prepare ?? (async () => {}),
       },
-      finalize: { sniff: async () => {}, complete: overrides.complete ?? (async () => ({})) },
+      finalize: {
+        sniff: overrides.sniff ?? (async () => {}),
+        complete: overrides.complete ?? (async () => ({})),
+      },
     },
     clock: { now: () => 0, sleep: async () => {} },
   };

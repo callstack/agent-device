@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import type { JsonObject } from '@agent-device/contracts/client';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { screenRecordingDurableResource } from '@agent-device/capture-kit/screen-recording-session-resource';
+import { SCREEN_RECORDING_OUTPUT_REASONS } from '@agent-device/contracts/screen-recording-runtime';
 
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -362,6 +364,156 @@ test('a fresh handle resumes acknowledged stop and then retires a checkpointed e
   expect(complete).toHaveBeenCalledOnce();
   expect(removeMedia).toHaveBeenCalledTimes(2);
 });
+
+test.each([
+  { lostExport: 'missing', source: 'library' },
+  { lostExport: 'unreadable', source: 'staging' },
+])(
+  'recovers a $lostExport checkpointed export from $source before cleanup',
+  async ({ lostExport, source }) => {
+    const sessionsDir = mkdtempForTestSync('harmony-recover-export-');
+    const sessionDir = path.join(sessionsDir, 'one');
+    const outputPath = path.join(sessionsDir, 'record.mp4');
+    const { store, finishLive, forceCleanupLive, recoverOne } = screenRecordingDurableResource;
+    const resourcePath = store.resolvePath(sessionDir);
+    const mediaUri = 'file://media/video';
+    let libraryPresent = true;
+    let stagingPresent = false;
+    let localWriteFails = false;
+    const stop = vi.fn(async () => success());
+    const complete = vi.fn(async () => {
+      expect(fs.readFileSync(outputPath, 'utf8')).toBe('recording');
+      return {};
+    });
+    const operations = createHarmonyScreenRecordingOperations({
+      host: harmonyHost({
+        stop,
+        complete,
+        sniff: async () => {
+          if (fs.readFileSync(outputPath, 'utf8') !== 'recording') {
+            throw new AppError('COMMAND_FAILED', 'Unreadable video', {
+              reason: SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason,
+            });
+          }
+        },
+        prepare: async () => fs.rmSync(outputPath, { force: true }),
+        findMedia: async () => (libraryPresent ? mediaUri : undefined),
+        stageMedia: async () => {
+          stagingPresent = libraryPresent;
+          return stagingPresent;
+        },
+        stagedFileSize: async () => (stagingPresent ? 9 : undefined),
+        pull: async () => {
+          expect(stagingPresent).toBe(true);
+          fs.writeFileSync(outputPath, 'recording');
+          return { stdout: '', stderr: '', exitCode: localWriteFails ? 1 : 0 };
+        },
+        remove: async () => {
+          if (source === 'staging' && complete.mock.calls.length === 1) return false;
+          stagingPresent = false;
+          return true;
+        },
+        removeMedia: async () => {
+          if (source === 'library' && complete.mock.calls.length === 1) return false;
+          libraryPresent = false;
+          return true;
+        },
+      }),
+      device,
+      owner: localRuntimeOwner('harmonyos'),
+      signal: new AbortController().signal,
+    });
+    const started = await operations.screenRecordingStart(input({ outputPath }));
+    const active = { handle: started.pendingHandle.transfer(), envelope: started.envelope };
+    store.write(resourcePath, active.envelope);
+    const binding = {
+      address: 'one',
+      sessionDir,
+      read: () => active,
+      assertAdoptable: () => {},
+      canPersist: () => true,
+      adopt: () => {},
+      clear: () => 'cleared' as const,
+    };
+    const recover = () =>
+      recoverOne(
+        {
+          sessionsDir,
+          scope: {
+            signal: new AbortController().signal,
+            diagnostics: { emit: () => {} },
+            progress: { report: () => {} },
+          },
+          acquireControl: async () => ({
+            reattach: (envelope) => operations.screenRecordingReattach({ envelope }),
+            cleanup: (envelope) => operations.screenRecordingCleanup({ envelope }),
+            [Symbol.asyncDispose]: async () => {},
+          }),
+          onDiagnostic: () => {},
+        },
+        resourcePath,
+      );
+
+    await expect(finishLive({ binding, intent: 'capture' })).rejects.toMatchObject({
+      details: { reason: 'cleanup-unconfirmed' },
+    });
+    if (lostExport === 'missing') fs.unlinkSync(outputPath);
+    else fs.writeFileSync(outputPath, 'unreadable');
+    await expect(forceCleanupLive({ binding })).rejects.toMatchObject({
+      details: { reason: 'cleanup-unconfirmed' },
+    });
+
+    if (source === 'library') {
+      libraryPresent = false;
+      await expect(recover()).resolves.toBe('retained');
+      expect(store.read(resourcePath)).toMatchObject({
+        status: 'decoded',
+        envelope: {
+          lifecycle: 'open',
+          metadata: {
+            cleanupPendingReason: 'manual-recovery-required',
+            completion: { outPath: outputPath },
+          },
+        },
+      });
+      libraryPresent = true;
+    }
+
+    localWriteFails = true;
+    await expect(recover()).resolves.toBe('retained');
+    expect(store.read(resourcePath)).toMatchObject({
+      status: 'decoded',
+      envelope: {
+        lifecycle: 'open',
+        metadata: {
+          harmonyStoppedFile: active.envelope.descriptor.body.fileName,
+          completion: null,
+        },
+      },
+    });
+    expect(libraryPresent).toBe(source === 'library');
+    expect(stagingPresent).toBe(source === 'staging');
+
+    localWriteFails = false;
+    await expect(recover()).resolves.toBe('recovered');
+    expect(store.read(resourcePath)).toMatchObject({
+      status: 'decoded',
+      envelope: {
+        lifecycle: 'completed',
+        metadata: {
+          completion: { outPath: outputPath, nativePathDisposition: 'retired' },
+          harmonyStagingRemoved: true,
+          harmonyMediaRemoved: true,
+        },
+      },
+    });
+    expect(fs.readFileSync(outputPath, 'utf8')).toBe('recording');
+    expect(stop).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(libraryPresent).toBe(false);
+    expect(stagingPresent).toBe(false);
+  },
+);
 
 test('compensates finalizer failure without stopping the native recorder twice', async () => {
   const stop = vi.fn(async () => success());
