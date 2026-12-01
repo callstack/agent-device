@@ -148,6 +148,11 @@ async function restoreAndroidTestImeFor(
     return { restored: false, previousIme, reason: 'helper-not-active' };
   }
   if (isAndroidImeHelperServiceComponent(previousIme)) {
+    emitAndroidAdbDiagnostic({
+      level: 'warn',
+      phase: 'android_test_ime_restore_target_invalid',
+      data: { device: deviceLabel, currentIme, previousIme },
+    });
     return { restored: false, previousIme, reason: 'invalid-restore-target' };
   }
   // The provider's window opens when the device accepts this write, so the pending entry

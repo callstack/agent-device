@@ -38,6 +38,12 @@ If the legacy IME is active, select another input method before you remove it. D
 legacy helper as the restore target for a rotated helper session. Package removal is an explicit
 deployment step because it changes device state and can affect an active input method.
 
+If close reports an invalid saved keyboard, list installed input methods with `adb shell ime list -s`.
+Select a non-helper keyboard with `adb shell ime set <service>`. Then delete the stale
+`agent_device_ime_helper_previous_ime` and `agent_device_ime_helper_rebind_displaced` secure
+settings with `adb shell settings delete secure <key>`. Restart the daemon to clear its recovery
+marker after it confirms that no helper is active.
+
 ## Accessibility services
 
 On Android API 24+, the helper connects to `UiAutomation` with

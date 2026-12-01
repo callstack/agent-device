@@ -76,7 +76,11 @@ test('close reports an invalid Android test IME restore target as incomplete', a
     }),
   ).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
-    details: { reason: 'android_test_ime_restore_incomplete', deviceId: device.id },
+    details: {
+      reason: 'android_test_ime_restore_incomplete',
+      deviceId: device.id,
+      hint: expect.stringContaining('Select a normal keyboard'),
+    },
   });
   expect(restoreAndroidTestIme).toHaveBeenCalledExactlyOnceWith(device, {
     stateDir: '/state',

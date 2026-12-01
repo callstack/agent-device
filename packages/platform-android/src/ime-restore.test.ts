@@ -116,6 +116,10 @@ test('restore retains an invalid helper restore target for recovery', async () =
   const result = await restoreWith(state);
 
   expect(result).toMatchObject({ restored: false, reason: 'invalid-restore-target' });
+  expect(host.diagnostics).toContainEqual({
+    phase: 'android_test_ime_restore_target_invalid',
+    level: 'warn',
+  });
   expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
 });

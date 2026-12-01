@@ -113,7 +113,15 @@ export function createAndroidApplicationTools(): AndroidApplicationTools {
       throw new AppError(
         'COMMAND_FAILED',
         `Android test IME could not be restored on ${device.name ?? device.id}.`,
-        { reason: ANDROID_TEST_IME_RESTORE_REASONS.restoreIncomplete.reason, deviceId: device.id },
+        {
+          reason: ANDROID_TEST_IME_RESTORE_REASONS.restoreIncomplete.reason,
+          deviceId: device.id,
+          ...(result.reason === 'invalid-restore-target'
+            ? {
+                hint: 'The saved keyboard is another agent-device helper. Select a normal keyboard and clear the stale IME recovery settings before retrying.',
+              }
+            : {}),
+        },
       );
     },
     recoverTestImeStartup: async (input) => {
