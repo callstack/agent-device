@@ -3,7 +3,7 @@
 The CLI caller chooses local destinations.
 The client trusts daemon data and validated identifiers.
 Scripts and remote record stop reject daemon paths (#4518).
-For trace and perf stops, reuse caller paths only after capture ID confirmation.
+Trace and perf stops reuse caller paths only after capture ID confirmation.
 Give unnamed artifacts unique client filenames.
 The daemon admits its state directory; network and other users are untrusted.
 Out of scope: same uid, hostile root, ACLs, mounts, untrusted filesystems.
@@ -17,6 +17,6 @@ Remote script delivery caps in-memory bytes and error answers.
 
 ## Proposed in #4669
 
-#4669 proposes private writes for credentials, client state, and daemon state (#4649): create each under a verified state root, and never write through a link at the final name.
+#4669 proposes private writes for credentials, client state, and daemon state (#4649) under a verified state root, without final-name links.
 Do not apply these before #4669 is approved.
-Do not apply the ADR 0016 walk to other outputs. Screenshot `--out`, contact sheets, JUnit, traces, recordings keep a plain write to the path the caller names.
+Do not apply the ADR 0016 walk to other outputs. Screenshot `--out`, contact sheets, JUnit, traces, and recordings use plain writes to caller paths.
