@@ -923,17 +923,18 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         const first = await runSuite('tenant-a');
         const firstPath = registrations[0]!.path;
         fs.writeFileSync(path.join(firstPath, 'private-a.txt'), 'tenant-a-private-marker');
+        const scopedHeaders = (tenant: string, leaseId: string, runId = tenant) => ({
+          authorization: 'Bearer test-token',
+          'x-tenant': tenant,
+          'x-agent-device-lease-id': leaseId,
+          'x-agent-device-run-id': runId,
+        });
         const otherRun = leaseRegistry.allocateLease({
           tenantId: 'tenant-a',
           runId: 'other-run',
           leaseBackend: 'android-instance',
         });
-        const otherRunHeaders = {
-          authorization: 'Bearer test-token',
-          'x-tenant': 'tenant-a',
-          'x-agent-device-lease-id': otherRun.leaseId,
-          'x-agent-device-run-id': 'other-run',
-        };
+        const otherRunHeaders = scopedHeaders('tenant-a', otherRun.leaseId, 'other-run');
         const otherRunInventory = await fetch(`${baseUrl}/artifacts`, {
           headers: otherRunHeaders,
         });
@@ -953,22 +954,12 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
           path.join(sessionStore.resolveSessionDir('tenant-b:capture'), 'test-artifacts'),
         );
         const inventory = await fetch(`${baseUrl}/artifacts`, {
-          headers: {
-            authorization: 'Bearer test-token',
-            'x-tenant': 'tenant-b',
-            'x-agent-device-lease-id': leases.get('tenant-b')!.leaseId.toUpperCase(),
-            'x-agent-device-run-id': 'tenant-b',
-          },
+          headers: scopedHeaders('tenant-b', leases.get('tenant-b')!.leaseId.toUpperCase()),
         });
         expect(inventory.status).toBe(200);
         expect(JSON.stringify(await inventory.json())).toContain(second.artifactId);
         const download = await fetch(`${baseUrl}/artifacts/${second.artifactId}`, {
-          headers: {
-            authorization: 'Bearer test-token',
-            'x-tenant': 'tenant-b',
-            'x-agent-device-lease-id': leases.get('tenant-b')!.leaseId.toUpperCase(),
-            'x-agent-device-run-id': 'tenant-b',
-          },
+          headers: scopedHeaders('tenant-b', leases.get('tenant-b')!.leaseId.toUpperCase()),
         });
         expect(download.status).toBe(200);
         const archive = gunzipSync(Buffer.from(await download.arrayBuffer()));
@@ -980,22 +971,12 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         const third = await runSuite('tenant-a');
         expect(registrations[2]!.path).not.toBe(firstPath);
         const forbidden = await fetch(`${baseUrl}/artifacts/${first.artifactId}`, {
-          headers: {
-            authorization: 'Bearer test-token',
-            'x-tenant': 'tenant-b',
-            'x-agent-device-lease-id': leases.get('tenant-a')!.leaseId,
-            'x-agent-device-run-id': 'tenant-a',
-          },
+          headers: scopedHeaders('tenant-b', leases.get('tenant-a')!.leaseId, 'tenant-a'),
         });
         expect(forbidden.status).toBe(401);
         for (const artifact of [first, third]) {
           const own = await fetch(`${baseUrl}/artifacts/${artifact.artifactId}`, {
-            headers: {
-              authorization: 'Bearer test-token',
-              'x-tenant': 'tenant-a',
-              'x-agent-device-lease-id': leases.get('tenant-a')!.leaseId,
-              'x-agent-device-run-id': 'tenant-a',
-            },
+            headers: scopedHeaders('tenant-a', leases.get('tenant-a')!.leaseId),
           });
           expect(own.status).toBe(200);
           await own.arrayBuffer();

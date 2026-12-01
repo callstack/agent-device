@@ -162,10 +162,7 @@ test('a host cannot reissue a released lease id to another artifact owner', () =
   registry.putHostLease(leaseId, { tenantId: 'tenant-a', runId: 'run-1' });
   registry.releaseLease({ leaseId });
 
-  assert.throws(
-    () => registry.putHostLease(leaseId, { tenantId: 'tenant-b', runId: 'run-2' }),
-    isLeaseIdInUse,
-  );
+  assert.throws(() => registry.putHostLease(leaseId, { tenantId: 'tenant-b', runId: 'run-2' }), isLeaseIdInUse);
 });
 
 test('an expired provider lease keeps its id and provider session from a caller-chosen reuse', () => {

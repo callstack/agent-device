@@ -18,14 +18,15 @@ import { uploadArtifact } from '../upload-client.ts';
 
 const DIRECT_ROUTES = ['POST /upload/preflight', 'PUT /upload/t', 'POST /upload/finalize'];
 
-test.each([
+const cases = [
   { flow: 'direct', host: '127.0.0.1', routes: DIRECT_ROUTES, unleased: '' },
   { flow: 'legacy', host: '', routes: ['POST /upload/preflight', 'POST /upload'], unleased: '' },
   { flow: 'direct', host: 'localhost', routes: DIRECT_ROUTES, unleased: 'PUT /upload/t' },
-])(
-  'upload forwards lease and run only to daemon-bound $flow routes for $host',
-  async ({ flow, host, routes, unleased }, t) => {
-    if (await skipWhenLoopbackUnavailable(t)) return;
+] as const;
+
+test('upload forwards lease and run only to daemon-bound routes', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  for (const { flow, host, routes, unleased } of cases) {
     const directory = mkdtempForTestSync(`agent-device-upload-lease-${randomUUID()}-`);
     const localPath = path.join(directory, 'app.apk');
     fs.writeFileSync(localPath, `${flow}-payload`);
@@ -76,5 +77,5 @@ test.each([
       await closeLoopbackServer(server);
       fs.rmSync(directory, { recursive: true, force: true });
     }
-  },
-);
+  }
+});
