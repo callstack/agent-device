@@ -83,7 +83,10 @@ test('an uncertain finish preserves its error after confirmed compensating clean
   const record = testCaptureStore.read(context.resourcePath);
   expect(record).toMatchObject({
     status: 'decoded',
-    envelope: { lifecycle: 'completed', metadata: { phase: 'completed', cleanupStatus: 'cleaned' } },
+    envelope: {
+      lifecycle: 'completed',
+      metadata: { phase: 'completed', cleanupStatus: 'cleaned' },
+    },
   });
   expect(record).not.toHaveProperty('envelope.metadata.cleanupPendingReason');
   expect(record).not.toHaveProperty('envelope.metadata.cleanupPendingMessage');
