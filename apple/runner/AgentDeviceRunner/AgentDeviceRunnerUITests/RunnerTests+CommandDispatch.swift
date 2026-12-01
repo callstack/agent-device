@@ -464,6 +464,8 @@ extension RunnerTests {
         activeRecording = nil
         return Response(ok: false, error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)"))
       }
+    case .recordDiscard:
+      return discardRecordingFile(named: command.outPath)
     case .uptime:
       return executeUptime()
     case .appState:

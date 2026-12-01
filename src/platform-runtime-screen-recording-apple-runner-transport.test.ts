@@ -1,4 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
+import { retireAppleRunnerRecording } from './platform-runtime-screen-recording-apple-runner-host.ts';
 import {
   resolveAppleRunnerScreenRecordingTransport,
   withAppleRunnerScreenRecordingTransport,
@@ -189,4 +191,60 @@ test('falls back to the stale runner lease when no session is registered', async
   runner.verifyLeaseIdentity.mockReturnValue(true);
   await expect(transport.inspect(device, 'runner-session-3')).resolves.toBe('owned-alive');
   expect(runner.verifyLeaseIdentity).toHaveBeenCalledWith(lease, lease.runnerPid);
+});
+
+test('local retirement answers only what the runner said about the exact recording file', async () => {
+  const transport = resolveAppleRunnerScreenRecordingTransport();
+  const remotePath = 'tmp/agent-device-recording-1700000000000.mp4';
+  runner.run.mockResolvedValueOnce({ recordingFile: 'removed' });
+  runner.run.mockResolvedValueOnce({ recordingFile: 'absent' });
+
+  await expect(transport.retire?.({ device, remotePath })).resolves.toBe('removed');
+  await expect(transport.retire?.({ device, remotePath })).resolves.toBe('absent');
+  // Any session now serving the device answers: the runner removes only the file it is named.
+  expect(runner.run).toHaveBeenCalledWith(
+    device,
+    { command: 'recordDiscard', outPath: 'agent-device-recording-1700000000000.mp4' },
+    { signal: undefined },
+  );
+
+  runner.run.mockResolvedValueOnce({});
+  await expect(transport.retire?.({ device, remotePath })).rejects.toThrow(
+    'without the file state',
+  );
+});
+
+test('a runner that cannot decode the removal command needs an update; other refusals stay errors', async () => {
+  const transport = resolveAppleRunnerScreenRecordingTransport();
+  const remotePath = 'tmp/agent-device-recording-1700000000000.mp4';
+  const message = 'runner command payload is invalid';
+  runner.run.mockRejectedValueOnce(
+    new AppError('INVALID_ARGS', message, { runnerErrorCode: 'INVALID_ARGS' }),
+  );
+  await expect(transport.retire?.({ device, remotePath })).resolves.toBe('runner-update-required');
+
+  const sameText = new AppError('COMMAND_FAILED', message);
+  runner.run.mockRejectedValueOnce(sameText);
+  await expect(transport.retire?.({ device, remotePath })).rejects.toBe(sameText);
+});
+
+test('retirement is refused across runner authorities and needs an update from a provider without it', async () => {
+  const remotePath = 'tmp/agent-device-recording-1700000000000.mp4';
+  await expect(retireAppleRunnerRecording(device, remotePath, 'scoped-provider')).resolves.toBe(
+    'ownership-lost',
+  );
+  expect(runner.run).not.toHaveBeenCalled();
+
+  const provider = {
+    authority: 'scoped-provider' as const,
+    available: true,
+    start: vi.fn(),
+    inspect: vi.fn(),
+    stop: vi.fn(),
+  };
+  await withAppleRunnerScreenRecordingTransport(provider, async () => {
+    await expect(retireAppleRunnerRecording(device, remotePath, 'scoped-provider')).resolves.toBe(
+      'runner-update-required',
+    );
+  });
 });

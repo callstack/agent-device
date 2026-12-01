@@ -248,10 +248,11 @@ extension RunnerTests {
   /// Commands that did not exist at the merge-base, so no classification of its is compared with
   /// theirs. `appState` arrived with #2929, `pasteboardWrite` with the runner-written simulator
   /// clipboard, `snapshotBridge` with the runner-served Simulator AX bridge, `keyboardStatus` with
-  /// the return key in `keyboard status`, `lockScreen` and `unlockScreen` with `lock-screen`.
+  /// the return key in `keyboard status`, `lockScreen` and `unlockScreen` with `lock-screen`, and
+  /// `recordDiscard` with the removal of a device recording's runner file.
   private static let commandsNewerThanTheMergeBase: Set<CommandType> = [
     .appState, .pasteboardWrite, .volumeUp, .volumeDown, .snapshotBridge, .keyboardStatus, .accessibilityAudit,
-    .lockScreen, .unlockScreen,
+    .lockScreen, .unlockScreen, .recordDiscard,
   ]
 
   /// The commands production never runs through the prepared path's body: `executeOnMain` answers
@@ -262,7 +263,7 @@ extension RunnerTests {
   /// prepared path, removing it here is a claim the equivalence assertion below has to keep proving.
   private static let commandsAnsweredBeforeThePreparedPath: Set<CommandType> = [
     .status, .uptime, .appState, .pasteboardWrite, .activate, .terminate, .targetReset, .shutdown,
-    .recordStart, .recordStop, .snapshot, .snapshotBridge,
+    .recordStart, .recordStop, .recordDiscard, .snapshot, .snapshotBridge,
   ]
 
   /// The commands the witness column below cannot evaluate against the merge-base rule: they did not
@@ -366,6 +367,7 @@ extension RunnerTests {
       ),
       (.recordStart, expectation(interaction: false, retry: false, launch: .mayLaunch, converts: true, retains: true, isReadOnly: false)),
       (.recordStop, expectation(interaction: false, retry: false, launch: .noApp, converts: false, retains: true, isReadOnly: false)),
+      (.recordDiscard, expectation(interaction: false, retry: false, launch: .noApp, converts: false, retains: true, isReadOnly: false)),
       (.status, expectation(interaction: false, retry: true, launch: .noApp, converts: false, retains: true, isReadOnly: true)),
       (.uptime, expectation(interaction: false, retry: false, launch: .noApp, converts: false, retains: true, isReadOnly: false)),
       (.appState, expectation(interaction: false, retry: true, launch: .noApp, converts: false, retains: true, isReadOnly: true)),

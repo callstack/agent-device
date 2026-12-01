@@ -36,6 +36,8 @@ enum CommandType: String, Codable, CaseIterable {
   case gestureViewport
   case recordStart
   case recordStop
+  /// Removes one finished recording file the runner wrote to its temporary directory.
+  case recordDiscard
   case status
   case uptime
   case appState
@@ -330,7 +332,7 @@ extension Command {
         ? .presentedSurfaceQuery
         : .presentedSurfaceMutation
 
-    case .recordStop, .uptime, .terminate, .targetReset, .shutdown:
+    case .recordStop, .recordDiscard, .uptime, .terminate, .targetReset, .shutdown:
       return .runnerLifecycle
 
     case .pasteboardWrite:
@@ -604,6 +606,8 @@ struct DataPayload: Codable {
   var matchCount: Int?
   var hittable: Bool?
   var rect: SnapshotRect?
+  /// `recordDiscard`: "removed" when this command deleted the file, "absent" when no file was there.
+  var recordingFile: String?
 }
 
 /// Mirrors the TS `FillVerificationTarget`; its nullable identity fields encode as explicit nulls.

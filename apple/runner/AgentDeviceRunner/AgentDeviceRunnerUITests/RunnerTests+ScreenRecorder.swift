@@ -8,7 +8,11 @@ extension RunnerTests {
   /// watchOS has no `AVAssetWriter`. The daemon refuses recording on a watch, so this answers only a
   /// direct runner request.
   final class ScreenRecorder {
-    init(outputPath: String, fps: Int32?) {}
+    let outputPath: String
+
+    init(outputPath: String, fps: Int32?) {
+      self.outputPath = outputPath
+    }
 
     func start(
       bootstrap: () -> Result<CapturedAppScreen, RunnerAppScreenCaptureFailure>,
@@ -25,7 +29,7 @@ extension RunnerTests {
   }
   #else
   final class ScreenRecorder {
-    private let outputPath: String
+    let outputPath: String
     private let fps: Int32?
     private var effectiveFps: Int32 {
       max(1, fps ?? RunnerTests.defaultRecordingFps)

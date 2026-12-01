@@ -32,6 +32,7 @@
   "sequence": "app-windows",
   "recordStart": "observed-screen",
   "recordStop": "none",
+  "recordDiscard": "none",
   "status": "none",
   "uptime": "none",
   "appState": "none",

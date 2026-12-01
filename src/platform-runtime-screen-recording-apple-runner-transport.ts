@@ -3,6 +3,10 @@ import type { ManagedProcessOwnership } from '@agent-device/contracts/platform-r
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createScopedProvider } from '@agent-device/kernel/scoped-provider';
 import { isProcessAlive } from '@agent-device/host-kit/process';
+import { AppError } from '@agent-device/kernel/errors';
+
+/** Where a physical iOS runner writes recordings, relative to its app data container. */
+const RUNNER_RECORDING_DIRECTORY = 'tmp/';
 
 type AppleRunnerScreenRecordingStartRequest = Readonly<{
   device: DeviceInfo;
@@ -33,6 +37,14 @@ export type AppleRunnerScreenRecordingTransport = Readonly<{
       signal?: AbortSignal;
     }>,
   ): Promise<void>;
+  /**
+   * Removes the runner's recording file at exactly `remotePath` (`tmp/<recording file>` in the
+   * runner's container) and answers what the runner found. A provider without it is answered
+   * `runner-update-required`.
+   */
+  retire?(
+    request: Readonly<{ device: DeviceInfo; remotePath: string; signal?: AbortSignal }>,
+  ): Promise<'removed' | 'absent' | 'runner-update-required'>;
 }>;
 
 const localTransport: AppleRunnerScreenRecordingTransport = Object.freeze({
@@ -49,7 +61,37 @@ const localTransport: AppleRunnerScreenRecordingTransport = Object.freeze({
       { signal, expectedRunnerSessionId: runnerSessionId },
     );
   },
+  retire: retireLocalRunnerRecording,
 });
+
+async function retireLocalRunnerRecording({
+  device,
+  remotePath,
+  signal,
+}: Readonly<{ device: DeviceInfo; remotePath: string; signal?: AbortSignal }>) {
+  const { runAppleRunnerCommand } = await import('@agent-device/platform-apple/runner/operations');
+  let result: Record<string, unknown>;
+  try {
+    // Any runner session may answer: the runner removes only the exact recording file it is named,
+    // and refuses every other name.
+    result = await runAppleRunnerCommand(
+      device,
+      { command: 'recordDiscard', outPath: remotePath.slice(RUNNER_RECORDING_DIRECTORY.length) },
+      { signal },
+    );
+  } catch (error) {
+    // The runner answers INVALID_ARGS only for a request it cannot decode, and this request is valid,
+    // so the runner build predates the command.
+    if (error instanceof AppError && error.details?.runnerErrorCode === 'INVALID_ARGS') {
+      return 'runner-update-required' as const;
+    }
+    throw error;
+  }
+  if (result.recordingFile === 'removed' || result.recordingFile === 'absent') {
+    return result.recordingFile;
+  }
+  throw new Error('Apple runner answered recording removal without the file state');
+}
 
 async function startLocalAppleRunnerRecording({
   device,
@@ -62,7 +104,9 @@ async function startLocalAppleRunnerRecording({
     await import('@agent-device/platform-apple/runner/operations');
   const recordingFileName = `agent-device-recording-${Date.now()}.mp4`;
   const remotePath =
-    device.appleOs === 'macos' || device.kind !== 'device' ? undefined : `tmp/${recordingFileName}`;
+    device.appleOs === 'macos' || device.kind !== 'device'
+      ? undefined
+      : `${RUNNER_RECORDING_DIRECTORY}${recordingFileName}`;
   const result = await runAppleRunnerCommand(
     device,
     {
@@ -122,6 +166,9 @@ const unavailableScopedTransport: AppleRunnerScreenRecordingTransport = Object.f
   },
   inspect: async () => 'ownership-lost' as const,
   stop: async () => {
+    throw new Error('Scoped Apple runner recording authority is unavailable');
+  },
+  retire: async () => {
     throw new Error('Scoped Apple runner recording authority is unavailable');
   },
 });

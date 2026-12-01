@@ -1,6 +1,5 @@
 import { asAppError } from '@agent-device/kernel/errors';
 import type { ScreenRecordingFinalization } from '@agent-device/contracts/recording-stop-progress';
-import type { NativePathDisposition } from '@agent-device/contracts/recording-native-path';
 import type { StopObservation } from '@agent-device/contracts/recording-stop-observation';
 import type {
   ScreenRecordingCompletion,
@@ -16,9 +15,8 @@ export async function completeAppleRecording(params: {
   targetLabel: string;
   stopObservation: StopObservation;
   recorderWarning?: string;
-  nativePathDisposition?: NativePathDisposition;
 }): Promise<Readonly<{ status: 'completed'; result: ScreenRecordingCompletion }>> {
-  const { host, snapshot, targetLabel, recorderWarning, nativePathDisposition } = params;
+  const { host, snapshot, targetLabel, recorderWarning } = params;
   // An invalidated recording lost the session that held its recorder, so whatever signalled the
   // writer proved nothing about this stop (ADR 0024 2.2).
   const stopObservation: StopObservation = snapshot.invalidatedReason
@@ -53,17 +51,16 @@ export async function completeAppleRecording(params: {
         ? { overlayWarning: `overlay unavailable: ${snapshot.invalidatedReason}` }
         : {}),
     },
-    {
-      stopObservation,
-      ...(nativePathDisposition === undefined ? {} : { nativePathDisposition }),
-    },
+    { stopObservation },
   );
 }
 
 /**
  * Turns the copy a stop collected into the export, and answers what became of the recorder's own
  * file (ADR 0024 2.3). The recorder's file is never finalized in place: the overlay and the telemetry
- * land on the export, and the recorder's file is retired only once that export exists.
+ * land on the export, and the recorder's file is retired only once that export exists. Without
+ * `nativePath` the recorder's file is not on this host, and its owner retires it after this
+ * finalization is journaled.
  *
  * `overlayUnavailable` names a reason the caller was promised an overlay this export cannot carry,
  * which is refused on the way in and disclosed on the way out rather than attempted with nothing to
@@ -76,7 +73,7 @@ export async function finalizeAppleRecordingFromCollected(
     targetLabel: string;
     collectedPath: string;
     exportPath: string;
-    nativePath: string;
+    nativePath?: string;
     overlayUnavailable?: string;
   }>,
 ): Promise<ScreenRecordingFinalization> {
@@ -110,10 +107,14 @@ export async function finalizeAppleRecordingFromCollected(
     ...(overlayUnavailability === undefined
       ? {}
       : { overlayWarning: `overlay unavailable: ${overlayUnavailability}` }),
-    nativePathDisposition:
-      (await host.screenRecording.outputs.remove(nativePath)) === 'removed'
-        ? 'retired'
-        : 'retirable',
+    ...(nativePath === undefined
+      ? {}
+      : {
+          nativePathDisposition:
+            (await host.screenRecording.outputs.remove(nativePath)) === 'removed'
+              ? 'retired'
+              : 'retirable',
+        }),
   };
 }
 

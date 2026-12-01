@@ -1,4 +1,7 @@
-import type { AppleScreenRecordingRunnerRequest } from '@agent-device/contracts/screen-recording-runtime-host';
+import type {
+  AppleRunnerRecordingRetirement,
+  AppleScreenRecordingRunnerRequest,
+} from '@agent-device/contracts/screen-recording-runtime-host';
 import type { ManagedProcessOwnership } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -66,6 +69,23 @@ export async function retrieveAppleRunnerRecording(
   const control = resolveIosPhysicalDeviceControl(device);
   await control.copyRunnerFile(device, remotePath, outputPath, env);
   signal?.throwIfAborted();
+}
+
+export async function retireAppleRunnerRecording(
+  device: DeviceInfo,
+  remotePath: string,
+  runnerAuthority: 'local-lease' | 'scoped-provider',
+  signal?: AbortSignal,
+): Promise<AppleRunnerRecordingRetirement> {
+  const { resolveAppleRunnerScreenRecordingTransport } =
+    await import('./platform-runtime-screen-recording-apple-runner-transport.ts');
+  const transport = resolveAppleRunnerScreenRecordingTransport();
+  if (transport.authority !== runnerAuthority) return 'ownership-lost';
+  // A provider transport without the removal operation is the provider's copy of a runner build that
+  // predates the command.
+  return transport.retire
+    ? await transport.retire({ device, remotePath, signal })
+    : 'runner-update-required';
 }
 
 export async function captureAppleClockAnchor(

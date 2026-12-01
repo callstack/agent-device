@@ -127,6 +127,12 @@
   },
   {
     "command": {
+      "command": "recordDiscard"
+    },
+    "readOnly": false
+  },
+  {
+    "command": {
       "command": "recordStart"
     },
     "readOnly": false

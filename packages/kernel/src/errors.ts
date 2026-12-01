@@ -485,6 +485,9 @@ export const DURABLE_RESOURCE_REASONS = {
   // The capture's descriptor or recorded state cannot be read well enough to clean it up
   // automatically; its record is kept for manual recovery.
   manualRecoveryRequired: { reason: 'manual-recovery-required' },
+  // The device-side runner build predates the command that removes the capture's file on the
+  // device, so the file stays and its record is kept until an updated runner confirms removal.
+  runnerUpdateRequired: { reason: 'runner-update-required' },
   // The capture's stored descriptor is malformed, or names a device, backend or session paths
   // other than its owner's, so the capture cannot be reattached.
   descriptorInvalid: { reason: 'descriptor-invalid' },

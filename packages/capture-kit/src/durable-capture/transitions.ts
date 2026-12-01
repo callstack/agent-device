@@ -445,7 +445,11 @@ function cleanupPendingError(
       reason: outcome.reason,
       cleanupStatus: outcome.status,
       retriable: outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
-      hint: definition.messages.cleanupPendingHint,
+      hint:
+        outcome.reason === DURABLE_RESOURCE_REASONS.runnerUpdateRequired.reason
+          ? 'Update the runner on this device to the one this agent-device version builds, then ' +
+            'retry the same command.'
+          : definition.messages.cleanupPendingHint,
     },
   );
 }

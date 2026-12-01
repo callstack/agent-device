@@ -43,13 +43,20 @@ export function createScreenRecordingLiveHandle(
   // Once a finish or a cleanup has been asked for, the recording no longer accepts telemetry.
   const terminal = (): boolean => terminalRequested;
   const finishRecording = (progress?: DurableCaptureProgress, signal?: AbortSignal) => {
-    // Only a finished recording stays memoized. A finish the host refused has to be re-driven
-    // by the next `record stop`, which is how a recording recovers without a daemon restart.
+    // Only a settled recording stays memoized. A finish the host refused, or one whose cleanup is
+    // still pending, has to be re-driven by the next `record stop`, which resumes from the journaled
+    // checkpoints: that is how a recording recovers without a daemon restart.
     terminalRequested = true;
-    finish ??= implementation.finish(snapshot, progress, signal).catch((error: unknown) => {
-      finish = undefined;
-      throw error;
-    });
+    finish ??= implementation.finish(snapshot, progress, signal).then(
+      (outcome) => {
+        if (outcome.status === 'cleanup-pending') finish = undefined;
+        return outcome;
+      },
+      (error: unknown) => {
+        finish = undefined;
+        throw error;
+      },
+    );
     return finish;
   };
   const clean = (signal?: AbortSignal) =>

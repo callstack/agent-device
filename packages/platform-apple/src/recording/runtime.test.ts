@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { SCREEN_RECORDING_OUTPUT_REASONS } from '@agent-device/contracts/screen-recording-runtime';
-import type { AppleScreenRecordingRunnerRequest } from '@agent-device/contracts/screen-recording-runtime-host';
+import type {
+  AppleRunnerRecordingRetirement,
+  AppleScreenRecordingRunnerRequest,
+} from '@agent-device/contracts/screen-recording-runtime-host';
+import type { JsonObject } from '@agent-device/contracts/client';
+import { readStopCheckpoints } from '@agent-device/capture-kit/recording-stop-sequence';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
@@ -21,8 +26,10 @@ import {
 
 test('uses the closed Apple runner and finalizer for a CoreDevice recording', async () => {
   const calls: string[] = [];
+  const files = recordingFileStore();
   const operations = createAppleScreenRecordingOperations({
     host: appleHost({
+      files,
       apple: {
         availability: async () => ({ available: true }),
         runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
@@ -34,6 +41,11 @@ test('uses the closed Apple runner and finalizer for a CoreDevice recording', as
         },
         retrieveRunnerRecording: async (_device, remotePath, outputPath) => {
           calls.push(`retrieve:${remotePath}:${outputPath}`);
+          files.files.set(outputPath, 'fake-video');
+        },
+        retireRunnerRecording: async (_device, remotePath, runnerAuthority) => {
+          calls.push(`retire:${remotePath}:${runnerAuthority}`);
+          return 'removed';
         },
         startSimulator: async () => {
           throw new Error('unused');
@@ -71,8 +83,9 @@ test('uses the closed Apple runner and finalizer for a CoreDevice recording', as
   assert.deepEqual(calls, [
     'start',
     'stop',
-    'retrieve:tmp/agent-device-recording-123.mp4:/tmp/capture.mp4',
+    'retrieve:tmp/agent-device-recording-123.mp4:/tmp/capture.collected.mp4',
     'finalize:iOS recording',
+    'retire:tmp/agent-device-recording-123.mp4:local-lease',
   ]);
 });
 
@@ -85,27 +98,88 @@ test('declares the exact XCTest backend failure before exposing operations', () 
   });
 });
 
-test('a runner recording that wrote on the device reports that path as owed a retirement', async () => {
+test('a runner recording completes only once the runner removed its device file', async () => {
+  const files = recordingFileStore();
+  const journal: JsonObject = {};
+  const progress = Object.freeze({
+    learned: journal,
+    record: (fact: JsonObject) => Object.assign(journal, fact),
+  });
+  const stop = vi.fn();
+  const retrieve = vi.fn(async (_device: DeviceInfo, _remotePath: string, outputPath: string) => {
+    files.files.set(outputPath, 'fake-video');
+  });
+  let retirement: AppleRunnerRecordingRetirement = 'runner-update-required';
+  const retire = vi.fn(async () => {
+    // The export is journaled before the device file goes, so a retry never exports again, even
+    // when the finalizer (this double's default) reports nothing else.
+    expect(readStopCheckpoints(journal).finalization).toBeDefined();
+    return retirement;
+  });
   const operations = createAppleScreenRecordingOperations({
-    host: appleHost(),
+    host: appleHost({
+      files,
+      apple: {
+        runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
+          if (request.kind === 'stop') stop();
+          return request.kind === 'start' ? coreDeviceRunnerStart : {};
+        },
+        retrieveRunnerRecording: retrieve,
+        retireRunnerRecording: retire,
+      },
+    }),
     device: coreDevice,
     owner: localRuntimeOwner('apple'),
     signal: new AbortController().signal,
   });
   const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
 
-  await expect(handle.finish()).resolves.toMatchObject({
+  // A runner build without the removal command keeps the export and never reports clean.
+  await expect(handle.finish(progress)).resolves.toEqual({
+    status: 'cleanup-pending',
+    reason: 'runner-update-required',
+    message: expect.stringContaining('The export is kept'),
+  });
+  expect(files.exists(recordingOutputPath())).toBe(true);
+
+  retirement = 'removed';
+  await expect(handle.finish(progress)).resolves.toMatchObject({
     status: 'completed',
     result: {
+      outPath: recordingOutputPath(),
       stopObservation: { recorder: 'confirmed' },
-      // The stop RPC was acknowledged and the file was retrieved off the device, so nothing removes
-      // it here — retiring it is owed, and saying so is what lets a later step do it (ADR 0024 2.3).
-      nativePathDisposition: 'retirable',
+      nativePathDisposition: 'retired',
     },
   });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(retrieve).toHaveBeenCalledOnce();
+  expect(retire).toHaveBeenCalledTimes(2);
 });
 
-test('an invalidated runner recording still names its device-side path as owed', async () => {
+test('cleanup of a runner recording confirms only what the runner answered about its file', async () => {
+  let retirement: AppleRunnerRecordingRetirement = 'runner-update-required';
+  const operations = createAppleScreenRecordingOperations({
+    host: appleHost({ apple: { retireRunnerRecording: async () => retirement } }),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+  const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
+
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'runner-update-required',
+  });
+  retirement = 'ownership-lost';
+  await expect(handle.forceCleanup()).resolves.toEqual({
+    status: 'cleanup-pending',
+    reason: 'ownership-fence-lost',
+  });
+  retirement = 'absent';
+  await expect(handle.forceCleanup()).resolves.toEqual({ status: 'already-missing' });
+});
+
+test('an invalidated runner recording still removes its device-side file', async () => {
   const operations = createAppleScreenRecordingOperations({
     host: appleHost(),
     device: coreDevice,
@@ -123,7 +197,7 @@ test('an invalidated runner recording still names its device-side path as owed',
       // Losing the session that held the recorder says nothing about who stopped writing, while the
       // file the runner left on the device is still there to be retired.
       stopObservation: { recorder: 'lost', why: 'owner-session-lost' },
-      nativePathDisposition: 'retirable',
+      nativePathDisposition: 'retired',
       overlayWarning: 'overlay unavailable: runner restarted',
     },
   });

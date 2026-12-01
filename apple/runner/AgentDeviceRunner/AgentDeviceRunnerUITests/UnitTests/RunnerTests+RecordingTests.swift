@@ -21,6 +21,54 @@ extension RunnerTests {
     }
   }
 
+  func testRecordDiscardRemovesOnlyTheNamedRecordingFileAndThenAnswersAbsent() throws {
+    activeRecording = nil
+    let name = "agent-device-recording-\(Int(Date().timeIntervalSince1970 * 1000)).mp4"
+    let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(name)
+    let neighbour = (NSTemporaryDirectory() as NSString).appendingPathComponent("keep-\(name)")
+    XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data([1])))
+    XCTAssertTrue(FileManager.default.createFile(atPath: neighbour, contents: Data([1])))
+    defer { try? FileManager.default.removeItem(atPath: neighbour) }
+
+    func discard(_ outPath: String) throws -> Response {
+      let json = #"{"command":"recordDiscard","outPath":"\#(outPath)","commandId":"\#(UUID().uuidString)"}"#
+      return try execute(command: JSONDecoder().decode(Command.self, from: Data(json.utf8)))
+    }
+
+    let removed = try discard(name)
+    XCTAssertTrue(removed.ok)
+    XCTAssertEqual(removed.data?.recordingFile, "removed")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+
+    let repeated = try discard(name)
+    XCTAssertTrue(repeated.ok)
+    XCTAssertEqual(repeated.data?.recordingFile, "absent")
+
+    for refused in ["keep-\(name)", "../\(name)", "agent-device-recording-*.mp4", ""] {
+      let response = try discard(refused)
+      XCTAssertFalse(response.ok, refused)
+      XCTAssertNil(response.error?.code, refused)
+    }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: neighbour))
+  }
+
+  func testRecordDiscardRefusesTheFileARecordingStillWrites() throws {
+    let name = "agent-device-recording-\(Int(Date().timeIntervalSince1970 * 1000) + 1).mp4"
+    let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(name)
+    XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data([1])))
+    defer {
+      activeRecording = nil
+      try? FileManager.default.removeItem(atPath: path)
+    }
+    activeRecording = ScreenRecorder(outputPath: path, fps: 30)
+
+    let json = #"{"command":"recordDiscard","outPath":"\#(name)","commandId":"record-discard-active"}"#
+    let response = try execute(command: JSONDecoder().decode(Command.self, from: Data(json.utf8)))
+
+    XCTAssertFalse(response.ok)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+  }
+
   func testScreenRecorderClampsNonMonotonicFrameTimestamps() {
     let recorder = ScreenRecorder(outputPath: "", fps: 30)
 

@@ -38,6 +38,17 @@ export type AppleScreenRecordingRunnerResult = Readonly<{
   remotePath?: string;
 }>;
 
+/**
+ * What a request to remove the runner's recording file answered. `runner-update-required`: the
+ * runner build has no removal command. `ownership-lost`: the runner authority the recording was
+ * started under no longer serves this device, so nothing was sent.
+ */
+export type AppleRunnerRecordingRetirement =
+  | 'removed'
+  | 'absent'
+  | 'runner-update-required'
+  | 'ownership-lost';
+
 export type AppleScreenRecordingAvailability =
   | Readonly<{ available: true }>
   | Readonly<{ available: false; hint: string }>;
@@ -113,6 +124,17 @@ export type AppleScreenRecordingHost = Readonly<{
     outputPath: string,
     signal?: AbortSignal,
   ): Promise<void>;
+  /**
+   * Removes the runner's recording file at exactly `remotePath`, through whichever runner session
+   * now serves the device under `runnerAuthority`. Only `removed` and `absent` are the runner's own
+   * answer about the file; a missing runner session or an acknowledged stop proves nothing about it.
+   */
+  retireRunnerRecording(
+    device: DeviceInfo,
+    remotePath: string,
+    runnerAuthority: 'local-lease' | 'scoped-provider',
+    signal?: AbortSignal,
+  ): Promise<AppleRunnerRecordingRetirement>;
   captureClockAnchor(
     device: DeviceInfo,
     appBundleId: string,

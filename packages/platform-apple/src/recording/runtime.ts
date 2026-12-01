@@ -39,6 +39,7 @@ import {
   cleanupAppleRecording,
   createAppleRecordingEnvelope,
   reattachAppleRecording,
+  retireRunnerRecordingFile,
   hostRecorderExportCoordinates,
   type AppleHostRecorderBackend,
   type AppleRecordingDescriptor,
@@ -423,28 +424,71 @@ async function startAppleRunnerRecording(
       ...(result.remotePath === undefined ? {} : { remotePath: result.remotePath }),
     },
     snapshot: snapshot(input, 'runner AVAssetWriter', result, undefined, fallbackReason),
-    finish: async (current) => {
-      await stopRunner();
-      if (result.remotePath !== undefined) {
-        await host.screenRecording.apple.retrieveRunnerRecording(
-          device,
-          result.remotePath,
-          current.outPath,
-        );
+    finish: async (current, progress) => {
+      const remotePath = result.remotePath;
+      if (remotePath === undefined) {
+        // Without a device path the runner wrote the export path itself.
+        await stopRunner();
+        return await completion({
+          host,
+          snapshot: current,
+          targetLabel: device.appleOs === 'macos' ? 'macOS recording' : 'iOS recording',
+          stopObservation: { recorder: 'confirmed' },
+        });
       }
-      return await completion({
-        host,
+      const exported = await stopAndExportScreenRecording({
         snapshot: current,
-        targetLabel: device.appleOs === 'macos' ? 'macOS recording' : 'iOS recording',
-        stopObservation: { recorder: 'confirmed' },
-        // The runner wrote its recording to the device and the stop RPC was acknowledged, so the
-        // retrieved file on the device is safe to retire; nothing removes it here (ADR 0024 2.3).
-        ...(result.remotePath === undefined ? {} : { nativePathDisposition: 'retirable' as const }),
+        progress,
+        steps: {
+          stop: async () => {
+            await stopRunner();
+            return {
+              observation: current.invalidatedReason
+                ? { recorder: 'lost', why: 'owner-session-lost' }
+                : { recorder: 'confirmed' },
+            };
+          },
+          collect: async (collectedPath) => {
+            await host.screenRecording.apple.retrieveRunnerRecording(
+              device,
+              remotePath,
+              collectedPath,
+            );
+            await host.screenRecording.finalize.sniff({ outputPath: collectedPath });
+          },
+          // The acknowledged stop proved the writer gone, so the device file is owed a retirement
+          // from here on. Journaling that also keeps a finalization with no other facts readable.
+          finalize: async ({ collectedPath, exportPath }) => ({
+            ...(await finalizeAppleRecordingFromCollected({
+              host,
+              snapshot: current,
+              targetLabel: 'iOS recording',
+              collectedPath,
+              exportPath,
+            })),
+            nativePathDisposition: 'retirable',
+          }),
+          discard: async (collectedPath) => {
+            await host.screenRecording.outputs.remove(collectedPath);
+          },
+        },
       });
+      // The export is journaled before the device file goes, so a retry only repeats the removal.
+      const retired = await retireRunnerRecordingFile(host, device, {
+        remotePath,
+        runnerAuthority: runnerOwnership.runnerAuthority,
+      });
+      if (retired.status === 'cleanup-pending') return retired;
+      return { ...exported, result: { ...exported.result, nativePathDisposition: 'retired' } };
     },
     cleanup: async () => {
       await stopRunner();
-      return { status: 'cleaned' } as const;
+      return result.remotePath === undefined
+        ? ({ status: 'cleaned' } as const)
+        : await retireRunnerRecordingFile(host, device, {
+            remotePath: result.remotePath,
+            runnerAuthority: runnerOwnership.runnerAuthority,
+          });
     },
   });
 }

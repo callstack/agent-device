@@ -74,11 +74,13 @@ const RUNNER_INTERNAL: Readonly<Record<string, boolean>> = {
   targetReset: false,
 };
 
-// `record` observes the app, but starting or stopping the recorder changes runner state, so a
-// restart must not resend either; the runner is stricter than the registry here on purpose.
+// `record` observes the app, but starting or stopping the recorder, or removing its file, changes
+// runner state, so a restart must not resend any of them; the runner is stricter than the registry
+// here on purpose.
 const RUNNER_STRICTER_THAN_REGISTRY: ReadonlySet<RunnerName> = new Set([
   'recordStart',
   'recordStop',
+  'recordDiscard',
 ]);
 
 const RUNNER_COMMANDS = Object.keys(RUNNER_COMMAND_TRAITS);

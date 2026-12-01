@@ -47,6 +47,11 @@ export function createAppleScreenRecordingHost(
         await import('./platform-runtime-screen-recording-apple-runner-host.ts');
       await retrieveAppleRunnerRecording(device, remotePath, outputPath, host.env, signal);
     },
+    retireRunnerRecording: async (device, remotePath, runnerAuthority, signal) => {
+      const { retireAppleRunnerRecording } =
+        await import('./platform-runtime-screen-recording-apple-runner-host.ts');
+      return await retireAppleRunnerRecording(device, remotePath, runnerAuthority, signal);
+    },
     captureClockAnchor: async (device, appBundleId, signal, requestId) => {
       const { captureAppleClockAnchor } =
         await import('./platform-runtime-screen-recording-apple-runner-host.ts');

@@ -58,6 +58,8 @@ test('screen recording runner requests match their runner-requests.json entries'
     reason,
   );
   await captureAppleClockAnchor(simulator, 'com.example.app');
+  runner.run.mockResolvedValueOnce({ recordingFile: 'removed' });
+  await transport.retire?.({ device, remotePath: 'tmp/agent-device-recording-1700000000000.mp4' });
 
   const sent = runner.run.mock.calls.map((call) => call[1]);
   assertProducedRunnerRequests(import.meta.filename, [
@@ -68,5 +70,6 @@ test('screen recording runner requests match their runner-requests.json entries'
     ['ios-device.recording-stop.no-app', sent[4]],
     ['ios-device.recording-start-abort.stop', sent[6]],
     ['ios-simulator.recording-clock-anchor.snapshot', sent[7]],
+    ['ios-device.recording-discard.file', sent[8]],
   ]);
 });

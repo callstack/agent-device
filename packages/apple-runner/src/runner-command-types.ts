@@ -55,6 +55,9 @@ export type RunnerCommand = {
     | 'sequence'
     | 'recordStart'
     | 'recordStop'
+    // Removes one recording file the runner wrote to its temporary directory, named exactly, and
+    // answers `removed` or `absent`. It refuses any other name and the file a recording still writes.
+    | 'recordDiscard'
     | 'status'
     | 'uptime'
     // The session app's XCUIApplication.state by name. A lifecycle read: it skips the activation

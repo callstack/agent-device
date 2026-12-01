@@ -11,6 +11,7 @@ import {
   unsharedTestRunDir,
 } from '@agent-device/test-kit';
 import * as video from '@agent-device/capture-kit/recording-video';
+import { collectedRecordingPath } from '@agent-device/capture-kit/recording-stop-sequence';
 import { runtimeModule } from '@agent-device/platform-apple';
 import { createPlatformRuntimeHost } from './platform-runtime-operation-host.ts';
 
@@ -91,6 +92,7 @@ async function harness(device: DeviceInfo, launch = () => {}) {
         retrieveRunnerRecording: async (_device, _remote, outputPath) => {
           fs.copyFileSync('website/docs/public/agent-device-contacts.mp4', outputPath);
         },
+        retireRunnerRecording: async () => 'removed',
       },
     },
   });
@@ -207,6 +209,9 @@ test.for(['COMMAND_FAILED', 'TOOL_MISSING'])(
       expect.arrayContaining(['swiftc']),
       expect.any(Object),
     );
-    expect(fs.existsSync(input.outputPath)).toBe(true);
+    // A refused finalization keeps the collected copy for the next stop, and the export path holds
+    // only bytes the finalizer accepted.
+    expect(fs.existsSync(input.outputPath)).toBe(code === 'TOOL_MISSING');
+    expect(fs.existsSync(collectedRecordingPath(input.outputPath))).toBe(code !== 'TOOL_MISSING');
   },
 );

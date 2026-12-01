@@ -10,6 +10,7 @@ export type CleanupPendingReason = DurableResourceReason<
   | 'transportFailed'
   | 'cleanupUnconfirmed'
   | 'manualRecoveryRequired'
+  | 'runnerUpdateRequired'
 >;
 
 /**

@@ -118,7 +118,14 @@ export function appleRecordingHost(
       inspectProcess: async () => 'owned-alive' as const,
       terminateProcess: async () => 'terminated' as const,
       inspectRunner: async () => 'owned-alive' as const,
-      retrieveRunnerRecording: async () => {},
+      retrieveRunnerRecording: async (
+        _device: DeviceInfo,
+        _remotePath: string,
+        outputPath: string,
+      ) => {
+        store.files.set(outputPath, 'fake-video');
+      },
+      retireRunnerRecording: async () => 'removed' as const,
       captureClockAnchor: async () => undefined,
       isRunnerBundleId: async () => false,
     },

@@ -14,7 +14,10 @@ import type {
   OwnedProcessRecordScope,
 } from '@agent-device/contracts/platform-runtime-host';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
-import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
+import type {
+  AppleRunnerRecordingRetirement,
+  ScreenRecordingRuntimeHost,
+} from '@agent-device/contracts/screen-recording-runtime-host';
 import { isRecord } from '@agent-device/kernel/record';
 import {
   SCREEN_RECORDING_RESOURCE_KIND,
@@ -214,6 +217,19 @@ async function cleanupRunner(
       descriptor.runnerSessionId,
       descriptor.runnerAuthority,
     );
+    if (ownership === 'owned-alive') {
+      await host.screenRecording.apple.runRunner(device, {
+        kind: 'stop',
+        appBundleId: descriptor.appBundleId,
+        runnerSessionId: descriptor.runnerSessionId,
+        runnerAuthority: descriptor.runnerAuthority,
+      });
+    }
+    // A recorder ends with its runner session, so a missing or replaced session leaves only the file
+    // it wrote on the device, which the runner now serving the device may remove by its exact path.
+    if (descriptor.remotePath !== undefined) {
+      return await retireRunnerRecordingFile(host, device, descriptor);
+    }
     if (ownership === 'missing') return { status: 'already-missing' };
     if (ownership === 'ownership-lost') {
       return {
@@ -221,12 +237,6 @@ async function cleanupRunner(
         reason: DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
       };
     }
-    await host.screenRecording.apple.runRunner(device, {
-      kind: 'stop',
-      appBundleId: descriptor.appBundleId,
-      runnerSessionId: descriptor.runnerSessionId,
-      runnerAuthority: descriptor.runnerAuthority,
-    });
     return { status: 'cleaned' };
   } catch (error) {
     return {
@@ -234,6 +244,54 @@ async function cleanupRunner(
       reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
       message: error instanceof Error ? error.message : 'Apple recording cleanup failed',
     };
+  }
+}
+
+/**
+ * Removes the runner's recording file at the exact path the descriptor names. Only the runner's own
+ * `removed` or `absent` confirms the file is gone: a missing runner session, or a stop the runner
+ * acknowledged, says nothing about the file, so every other answer keeps the record pending.
+ */
+export async function retireRunnerRecordingFile(
+  host: AppleScreenRecordingOperationHost,
+  device: DeviceInfo,
+  descriptor: Readonly<{
+    remotePath: string;
+    runnerAuthority: 'local-lease' | 'scoped-provider';
+  }>,
+): Promise<CleanupOutcome> {
+  let retirement: AppleRunnerRecordingRetirement;
+  try {
+    retirement = await host.screenRecording.apple.retireRunnerRecording(
+      device,
+      descriptor.remotePath,
+      descriptor.runnerAuthority,
+    );
+  } catch (error) {
+    return {
+      status: 'cleanup-pending',
+      reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
+      message: error instanceof Error ? error.message : 'Apple runner recording removal failed',
+    };
+  }
+  switch (retirement) {
+    case 'removed':
+      return { status: 'cleaned' };
+    case 'absent':
+      return { status: 'already-missing' };
+    case 'ownership-lost':
+      return {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
+      };
+    case 'runner-update-required':
+      return {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.runnerUpdateRequired.reason,
+        message:
+          'The Apple runner on this device cannot remove its copy of the recording. The export is ' +
+          'kept and the next record stop serves it.',
+      };
   }
 }
 
@@ -353,7 +411,8 @@ async function reattachRunnerRecording(
     descriptor.runnerSessionId,
     descriptor.runnerAuthority,
   );
-  if (ownership === 'missing') return { status: 'missing' };
+  // A device recording's file outlives its runner session, so only cleanup can settle it.
+  if (ownership === 'missing' && descriptor.remotePath === undefined) return { status: 'missing' };
   return unreattachableAppleRecording(
     DURABLE_RESOURCE_REASONS.transportNotReattachable.reason,
     ownership === 'ownership-lost'

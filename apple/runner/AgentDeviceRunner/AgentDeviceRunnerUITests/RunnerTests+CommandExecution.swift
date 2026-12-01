@@ -54,7 +54,8 @@ extension RunnerTests {
       return refusal.response
     }
     switch command.command {
-    case .status, .activate, .terminate, .targetReset, .shutdown, .recordStart, .recordStop, .uptime,
+    case .status, .activate, .terminate, .targetReset, .shutdown, .recordStart, .recordStop,
+      .recordDiscard, .uptime,
       .appState, .pasteboardWrite, .snapshot, .snapshotBridge:
       return Response(
         ok: false,

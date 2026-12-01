@@ -188,6 +188,45 @@ extension RunnerTests {
     return (NSTemporaryDirectory() as NSString).appendingPathComponent(safeFileName)
   }
 
+  /// Removes the one recording file `name` denotes in the runner's temporary directory: the only name
+  /// accepted is the one the daemon starts a device recording under, so no request can reach a
+  /// directory, a pattern or another file. "absent" is said only after this read found no file, and
+  /// a file a recording still writes is refused rather than removed.
+  func discardRecordingFile(named name: String?) -> Response {
+    guard
+      let name,
+      name.range(of: #"^agent-device-recording-[0-9]+\.mp4$"#, options: .regularExpression) != nil
+    else {
+      return Response(
+        ok: false,
+        error: ErrorPayload(message: "recordDiscard requires a runner recording file name")
+      )
+    }
+    let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(name)
+    if activeRecording?.outputPath == path {
+      return Response(
+        ok: false,
+        error: ErrorPayload(message: "recording file is still being written; stop the recording first")
+      )
+    }
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: path) else {
+      return Response(ok: true, data: DataPayload(recordingFile: "absent"))
+    }
+    do {
+      try fileManager.removeItem(atPath: path)
+    } catch {
+      return Response(
+        ok: false,
+        error: ErrorPayload(message: "failed to remove recording file: \(error.localizedDescription)")
+      )
+    }
+    guard !fileManager.fileExists(atPath: path) else {
+      return Response(ok: false, error: ErrorPayload(message: "recording file is still present after removal"))
+    }
+    return Response(ok: true, data: DataPayload(recordingFile: "removed"))
+  }
+
   // MARK: - Target Activation
 
   @MainActor

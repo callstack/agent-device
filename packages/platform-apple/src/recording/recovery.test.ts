@@ -11,6 +11,7 @@ import { createAppleScreenRecordingOperations } from './runtime.ts';
 import {
   appleRecordingHost,
   coreDevice,
+  coreDeviceRunnerStart,
   processIdentity,
   recordingInput,
   recordingOutputPath,
@@ -301,7 +302,7 @@ test('unreadable export coordinates refuse reattach before the recorder is probe
   expect(inspectProcess).not.toHaveBeenCalled();
 });
 
-test('runner recovery never stops a replacement session owner', async () => {
+test('runner recovery never stops a replacement session owner and removes only the exact file', async () => {
   const operations = createAppleScreenRecordingOperations({
     host: appleRecordingHost(),
     device: coreDevice,
@@ -310,9 +311,42 @@ test('runner recovery never stops a replacement session owner', async () => {
   });
   const started = await operations.screenRecordingStart(recordingInput({ scope: 'app' }));
   const runRunner = vi.fn(async () => ({}));
+  const retireRunnerRecording = vi.fn(async () => 'removed' as const);
   const recovery = createAppleScreenRecordingOperations({
     host: appleRecordingHost({
-      apple: { inspectRunner: async () => 'ownership-lost', runRunner },
+      apple: { inspectRunner: async () => 'ownership-lost', runRunner, retireRunnerRecording },
+    }),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+
+  await expect(recovery.screenRecordingCleanup({ envelope: started.envelope })).resolves.toEqual({
+    status: 'cleaned',
+  });
+  expect(runRunner).not.toHaveBeenCalled();
+  expect(retireRunnerRecording).toHaveBeenCalledExactlyOnceWith(
+    coreDevice,
+    coreDeviceRunnerStart.remotePath,
+    'local-lease',
+  );
+});
+
+test('a missing runner session is no proof that its device recording file is gone', async () => {
+  const operations = createAppleScreenRecordingOperations({
+    host: appleRecordingHost(),
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(recordingInput({ scope: 'app' }));
+  let retirement: 'absent' | 'runner-update-required' = 'runner-update-required';
+  const recovery = createAppleScreenRecordingOperations({
+    host: appleRecordingHost({
+      apple: {
+        inspectRunner: async () => 'missing',
+        retireRunnerRecording: async () => retirement,
+      },
     }),
     device: coreDevice,
     owner: localRuntimeOwner('apple'),
@@ -320,12 +354,15 @@ test('runner recovery never stops a replacement session owner', async () => {
   });
 
   await expect(
+    recovery.screenRecordingReattach({ envelope: started.envelope }),
+  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'transport-not-reattachable' });
+  await expect(
     recovery.screenRecordingCleanup({ envelope: started.envelope }),
-  ).resolves.toMatchObject({
-    status: 'cleanup-pending',
-    reason: 'ownership-fence-lost',
+  ).resolves.toMatchObject({ status: 'cleanup-pending', reason: 'runner-update-required' });
+  retirement = 'absent';
+  await expect(recovery.screenRecordingCleanup({ envelope: started.envelope })).resolves.toEqual({
+    status: 'already-missing',
   });
-  expect(runRunner).not.toHaveBeenCalled();
 });
 
 test.each([

@@ -440,6 +440,7 @@ function host(
         terminateProcess: async () => 'already-missing',
         inspectRunner: async () => 'missing',
         retrieveRunnerRecording: async () => {},
+        retireRunnerRecording: async () => 'absent',
         captureClockAnchor: async () => undefined,
         isRunnerBundleId: async () => false,
       },

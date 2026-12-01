@@ -875,6 +875,7 @@ These reasons can come from more than one command.
 | `transport-failed` | The device transport failed while a capture was being stopped, collected or cleaned up. |
 | `cleanup-unconfirmed` | A capture's cleanup failed or could not be confirmed, so its record is kept for a later retry, and a new capture on that device is refused until the earlier one is confirmed gone. |
 | `manual-recovery-required` | The capture's descriptor or recorded state cannot be read well enough to clean it up automatically; its record is kept for manual recovery. |
+| `runner-update-required` | The device-side runner build predates the command that removes the capture's file on the device, so the file stays and its record is kept until an updated runner confirms removal. |
 | `descriptor-invalid` | The capture's stored descriptor is malformed, or names a device, backend or session paths other than its owner's, so the capture cannot be reattached. |
 | `descriptor-version-unsupported` | The capture's stored descriptor was written in a different descriptor version than this build reads, so it cannot be reattached; its record is kept. |
 | `transport-not-reattachable` | The capture's process or transport cannot be reattached after the daemon restarted, so only its cleanup can run. |
