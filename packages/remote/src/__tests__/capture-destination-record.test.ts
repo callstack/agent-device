@@ -775,6 +775,37 @@ test.each(['returned', 'thrown'] as const)(
   },
 );
 
+test('a confirmed stop retires a capture before its start reply arrives', async () => {
+  const stateDir = mkdtempForTestSync('capture-destination-');
+  await sendRemoteCapture(
+    endpoint,
+    request('start', '/client/capture.trace'),
+    stateDir,
+    async (start) => {
+      const reply = confirmed(start);
+      await sendRemoteCapture(endpoint, request('stop'), stateDir, async (stop) => {
+        expect(stop.meta?.captureId).toBeUndefined();
+        const record = captureRecordPath(stateDir);
+        const response = await materializeRemoteArtifacts(
+          { baseUrl: endpoint, token: 'test' },
+          stop,
+          { ok: true, data: { trace: 'stopped', clientCaptureId: reply.data.clientCaptureId } },
+          createTestHostEnvironment({ cwd: stateDir }),
+          stateDir,
+        );
+        expect(fs.existsSync(record)).toBe(false);
+        return response;
+      });
+      return reply;
+    },
+  );
+
+  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (stop) => {
+    expect(stop.meta?.captureId).toBeUndefined();
+    return success;
+  });
+});
+
 test('a later capture can stop while an older start is still unsettled', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');
   let releaseFirst!: () => void;

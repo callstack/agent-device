@@ -25,7 +25,10 @@ type RecordState = {
   certainty: CaptureCertainty;
   nextOrder: number;
 };
-const stopGenerations = new WeakMap<DaemonWireRequest, { file: string; generation: string }>();
+const stopRecords = new WeakMap<
+  DaemonWireRequest,
+  { file: string; generation?: string; foreignBeforeStop?: string }
+>();
 
 function captureOf(req: DaemonWireRequest): Capture | undefined {
   if (req.command === 'trace') {
@@ -285,34 +288,29 @@ async function sendCaptureStop(
     },
     signal,
   );
-  if (!active) {
-    const response = await send(req);
-    if (response.ok && foreignBeforeStop) await clearForeignAfterStop(file, foreignBeforeStop);
-    return response;
-  }
-  const sent = hasExplicitPath
-    ? req
-    : { ...req, meta: { ...req.meta, captureId: active.generation } };
-  stopGenerations.set(sent, { file, generation: active.generation });
+  const sent =
+    hasExplicitPath || !active
+      ? { ...req }
+      : { ...req, meta: { ...req.meta, captureId: active.generation } };
+  stopRecords.set(sent, { file, generation: active?.generation, foreignBeforeStop });
   let response: DaemonResponse;
   try {
     response = await send(sent);
   } catch (error) {
-    if (refusalDetails(undefined, error)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
+    if (
+      active &&
+      refusalDetails(undefined, error)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason
+    )
       await settleCaptureStop(sent);
     throw error;
   }
-  if (refusalDetails(response, undefined)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason)
+  if (!active && response.ok) await settleCaptureStop(sent, response);
+  if (
+    active &&
+    refusalDetails(response, undefined)?.reason === CAPTURE_IDENTITY_REASONS.mismatch.reason
+  )
     await settleCaptureStop(sent);
   return response;
-}
-
-async function clearForeignAfterStop(file: string, beforeStop: string): Promise<void> {
-  await withRecordLock(file, async () => {
-    const current = readRecord(file);
-    if (current?.certainty === 'foreign' && JSON.stringify(current) === beforeStop)
-      settleRecord(file, { ...current, certainty: 'settled' });
-  });
 }
 
 async function sendCaptureStart(
@@ -371,18 +369,37 @@ export async function settleCaptureStop(
   req: DaemonWireRequest,
   response?: Extract<DaemonResponse, { ok: true }>,
 ): Promise<DaemonWireRequest> {
-  const owned = stopGenerations.get(req);
+  const owned = stopRecords.get(req);
   if (!owned) return req;
-  stopGenerations.delete(req);
+  stopRecords.delete(req);
+  const confirmedId = response?.data?.clientCaptureId;
+  if (!owned.generation && typeof confirmedId !== 'string' && !owned.foreignBeforeStop) return req;
   const destination = await withRecordLock(owned.file, async () => {
     const current = readRecord(owned.file);
-    if (current?.active?.generation !== owned.generation) return undefined;
-    settleRecord(owned.file, { ...current, active: undefined });
-    return response?.data?.clientCaptureId === owned.generation &&
+    if (!current) return undefined;
+    const active = current.active;
+    const retireActive =
+      active && (active.generation === owned.generation || active.generation === confirmedId);
+    const pending = current.pending.filter((candidate) => candidate.generation !== confirmedId);
+    const clearForeign =
+      response &&
+      current.certainty === 'foreign' &&
+      owned.foreignBeforeStop === JSON.stringify(current);
+    if (retireActive || pending.length !== current.pending.length || clearForeign) {
+      settleRecord(owned.file, {
+        ...current,
+        active: retireActive ? undefined : active,
+        pending,
+        certainty: clearForeign ? 'settled' : current.certainty,
+      });
+    }
+    return active &&
+      active.generation === owned.generation &&
+      confirmedId === owned.generation &&
       current.pending.length === 0 &&
       current.certainty === 'settled' &&
       typeof req.meta?.clientArtifactPaths?.outPath !== 'string'
-      ? current.active.destination
+      ? active.destination
       : undefined;
   });
   if (!destination) return req;
