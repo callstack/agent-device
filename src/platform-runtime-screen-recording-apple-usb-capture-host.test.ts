@@ -8,12 +8,13 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
-  deviceNameIsUnique,
+  inventoryNamesakes,
   selectApplePhysicalDeviceRecorder,
   startAppleUsbCaptureRecording,
   UsbCaptureUnavailable,
   usbCaptureStartError,
 } from './platform-runtime-screen-recording-apple-usb-capture-host.ts';
+import { rememberCaptureSourceUid } from './platform-runtime-screen-recording-apple-usb-capture-sources.ts';
 
 const hostRecorder = vi.hoisted(() => ({ startAppleHostRecorder: vi.fn() }));
 const swiftHelper = vi.hoisted(() => ({ startSwiftHelper: vi.fn() }));
@@ -138,19 +139,19 @@ test('an iPhone on no USB cable of this host selects the runner', async () => {
   ).resolves.toBe('runner');
 });
 
-async function uniqueIn(target: DeviceInfo, inventory: readonly DeviceInfo[]) {
+async function namesakesIn(target: DeviceInfo, inventory: readonly DeviceInfo[]) {
   return await withTestDeviceInventory(
     { local: async () => inventory },
-    async () => await deviceNameIsUnique(target),
+    async () => await inventoryNamesakes(target),
   );
 }
 
-test('a name that a cabled and a wireless device share is not unique', async () => {
+test('a cabled and a wireless device with one name are namesakes, and the host Mac is not', async () => {
   const cabled = iphone('00008130-001824261190001C');
   const wireless = iphone('00008110-000A796C1104801E');
-  await expect(uniqueIn(cabled, [cabled, wireless, HOST_MAC])).resolves.toBe(false);
-  await expect(uniqueIn(cabled, [cabled, HOST_MAC])).resolves.toBe(true);
-  await expect(uniqueIn(cabled, [wireless])).resolves.toBe(false);
+  await expect(namesakesIn(cabled, [cabled, wireless, HOST_MAC])).resolves.toEqual([wireless]);
+  await expect(namesakesIn(cabled, [cabled, HOST_MAC])).resolves.toEqual([]);
+  await expect(namesakesIn(cabled, [wireless])).resolves.toBeUndefined();
 });
 
 test('a capture whose name the inventory shows twice is discarded so the runner records', async () => {
@@ -359,14 +360,25 @@ test('a recorded source that does not appear is forgotten, and the next start ma
   expect(helperArgs(2)).not.toContain('--device-uid');
 });
 
-test('a name match onto a source recorded for another device is discarded so the runner records', async () => {
+test('a name match onto a source another device learned during the start is discarded so the runner records', async () => {
   const learned = iphone('00008130-000000000000A04E');
   const other = iphone('00008110-000000000000A04E');
   recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
   await startIn(learned, async () => [learned]);
+  fs.rmSync(path.join(home, '.agent-device'), { recursive: true });
 
-  // The learned phone is cabled but missing from the inventory, so the other phone's name looks unique.
-  const wrong = recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  // The other phone starts before the learned phone's record exists, so the helper excludes nothing.
+  const wrong = liveRecording();
+  swiftHelper.startSwiftHelper.mockResolvedValueOnce(
+    helperPrinting(`capture-source-uid ${SOURCE_A}\n`),
+  );
+  hostRecorder.startAppleHostRecorder.mockImplementationOnce(
+    async ({ start }: { start: () => Promise<unknown> }) => {
+      await start();
+      await rememberCaptureSourceUid(learned, SOURCE_A);
+      return wrong;
+    },
+  );
   await expect(startIn(other, async () => [other])).resolves.toMatchObject({
     status: 'unavailable',
     reason: 'ios_usb_capture_source_of_another_device',
@@ -442,4 +454,42 @@ test('a helper that never reports its source keeps the recording and loses the s
   }
   expect(stdout.listenerCount('data')).toBe(0);
   expect(fs.existsSync(path.join(home, '.agent-device', 'ios-usb-capture-sources'))).toBe(false);
+});
+
+const SOURCE_B = '8A8B74D1-0000-4000-8000-00000000000B';
+
+test('a device whose namesakes all learned their sources excludes those sources and learns its own', async () => {
+  const learned = iphone('00008130-000000000000A08E');
+  const added = iphone('00008130-000000000000B08E');
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(learned, async () => [learned]);
+
+  const kept = recordsPrinting(`capture-source-uid ${SOURCE_B}\n`);
+  await expect(startIn(added, async () => [learned, added])).resolves.toEqual({
+    status: 'recording',
+    process: kept,
+  });
+  expect(helperArgs(1)).toEqual(expect.arrayContaining(['--exclude-device-uid', SOURCE_A]));
+
+  recordsPrinting('');
+  await startIn(added, async () => [learned, added]);
+  expect(helperArgs(2)).toEqual(expect.arrayContaining(['--device-uid', SOURCE_B]));
+});
+
+test('a device with a namesake that learned no source still falls back to the runner', async () => {
+  const learned = iphone('00008130-000000000000A09E');
+  const added = iphone('00008130-000000000000B09E');
+  const unlearned = iphone('00008130-000000000000C09E');
+  recordsPrinting(`capture-source-uid ${SOURCE_A}\n`);
+  await startIn(learned, async () => [learned]);
+
+  const discarded = recordsPrinting(`capture-source-uid ${SOURCE_B}\n`);
+  await expect(startIn(added, async () => [learned, added, unlearned])).resolves.toMatchObject({
+    status: 'unavailable',
+    reason: 'ios_usb_capture_device_name_shared',
+  });
+  expect(discarded.terminate).toHaveBeenCalledOnce();
+  expect(fs.readdirSync(path.join(home, '.agent-device', 'ios-usb-capture-sources'))).toHaveLength(
+    1,
+  );
 });

@@ -61,9 +61,9 @@ export const IOS_USB_CAPTURE_FALLBACK_REASONS = {
   cameraAccessNotAuthorized: { reason: 'ios_usb_capture_camera_access_not_authorized' },
   // Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout.
   startBusy: { reason: 'ios_usb_capture_start_busy' },
-  // No capture source is recorded for the device yet, and the device name is not unique: another Apple device in the daemon's inventory, cabled or wireless, or another USB capture source on this Mac has it, or the inventory could not be read.
+  // No capture source is learned for the device, and the device name is not unique among the unlearned: another Apple device in the daemon's inventory, cabled or wireless, with no learned source, or another USB capture source on this Mac not learned for another device, has it, or the inventory could not be read.
   deviceNameShared: { reason: 'ios_usb_capture_device_name_shared' },
-  // The capture source that matched the device name is recorded for another Apple device.
+  // Another Apple device learned the capture source that matched the device name while this start ran.
   sourceOfAnotherDevice: { reason: 'ios_usb_capture_source_of_another_device' },
 } as const satisfies ReasonTable<'record'>;
 

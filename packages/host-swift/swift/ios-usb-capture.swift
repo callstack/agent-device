@@ -5,15 +5,16 @@ import Foundation
 /// Records the screen of an iPhone or iPad connected by USB cable to an H.264 MP4, through the
 /// CoreMediaIO screen-capture device macOS exposes for it (the source QuickTime Player records).
 ///
-/// Usage: `ios-usb-capture --device-name <name> [--device-uid <uniqueID>] --output <path>
-/// --start-lock-path <path> [--device-timeout-ms <n>] [--first-frame-timeout-ms <n>]
-/// [--start-lock-timeout-ms <n>]`.
+/// Usage: `ios-usb-capture --device-name <name> [--device-uid <uniqueID>]
+/// [--exclude-device-uid <uniqueID>]... --output <path> --start-lock-path <path>
+/// [--device-timeout-ms <n>] [--first-frame-timeout-ms <n>] [--start-lock-timeout-ms <n>]`.
 ///
 /// The writer creates the output file when the first frame arrives and appends that frame at once. A
 /// writer that refuses the first frame exits 8, so a file and a live helper are the readiness signal.
 /// A capture device names only the device name, never its UDID. Without `--device-uid`, the helper
-/// opens the one capture device with the device name, and refuses a name that two devices share
-/// rather than guess. With `--device-uid`, it opens only the capture device with that `uniqueID`,
+/// opens the one capture device with the device name that no `--exclude-device-uid` names, and
+/// refuses a name that two such devices share rather than guess. The caller excludes the sources it
+/// knows belong to other devices. With `--device-uid`, it opens only the capture device with that `uniqueID`,
 /// whatever its name. Before the capture session starts, so before the first frame, the helper
 /// prints `capture-source-uid <uniqueID>` on stdout for the capture device that it opened.
 ///
@@ -29,7 +30,7 @@ import Foundation
 /// - 2: invalid arguments.
 /// - 3: no capture device with that name, or with that `uniqueID` when `--device-uid` is given,
 ///   appeared within the device timeout.
-/// - 4: more than one capture device has that name.
+/// - 4: more than one capture device that is not excluded has that name.
 /// - 5: no frame was written within the first-frame timeout or before SIGINT or SIGTERM; no file is usable.
 /// - 6: macOS camera access is not authorized for the process that launched the recorder. The helper
 ///   checks before anything else and never asks for access.
@@ -63,6 +64,7 @@ enum FinishOutcome {
 struct CaptureOptions {
   let deviceName: String
   let deviceUid: String?
+  let excludedUids: Set<String>
   let outputURL: URL
   let startLockPath: String
   let deviceTimeout: TimeInterval
@@ -83,13 +85,18 @@ func fail(_ code: CaptureExit, _ message: String) -> Never {
 
 func parseOptions(_ arguments: [String]) -> CaptureOptions {
   var values: [String: String] = [:]
+  var excludedUids: Set<String> = []
   var index = 1
   while index < arguments.count {
     let key = arguments[index]
     guard key.hasPrefix("--"), index + 1 < arguments.count else {
       fail(.invalidArguments, "invalid argument: \(key)")
     }
-    values[key] = arguments[index + 1]
+    if key == "--exclude-device-uid" {
+      excludedUids.insert(arguments[index + 1])
+    } else {
+      values[key] = arguments[index + 1]
+    }
     index += 2
   }
   guard let name = values["--device-name"], !name.isEmpty,
@@ -108,6 +115,7 @@ func parseOptions(_ arguments: [String]) -> CaptureOptions {
   return CaptureOptions(
     deviceName: name,
     deviceUid: uid,
+    excludedUids: excludedUids,
     outputURL: URL(fileURLWithPath: output),
     startLockPath: lockPath,
     deviceTimeout: milliseconds("--device-timeout-ms", 10_000),
@@ -217,7 +225,9 @@ func findCaptureDevice(_ options: CaptureOptions) -> AVCaptureDevice {
     if let uid = options.deviceUid {
       if let device = devices.first(where: { $0.uniqueID == uid }) { return device }
     } else {
-      let matches = devices.filter { $0.localizedName == options.deviceName }
+      let matches = devices.filter {
+        $0.localizedName == options.deviceName && !options.excludedUids.contains($0.uniqueID)
+      }
       if matches.count > 1 {
         fail(.deviceAmbiguous, "\(matches.count) USB capture devices are named \(options.deviceName)")
       }

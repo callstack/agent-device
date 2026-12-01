@@ -92,32 +92,38 @@ export async function forgetCaptureSourceUid(
   });
 }
 
-/** Whether `captureUid` is recorded for an Apple device other than `device`. */
-export async function captureSourceUidBelongsToAnotherDevice(
+/**
+ * The capture source `uniqueID` recorded for each Apple device other than `device`, by the device
+ * key of that device. A store that cannot be read holds none.
+ */
+export async function recallOtherDeviceSources(
   device: DeviceInfo,
-  captureUid: string,
-): Promise<boolean> {
-  return await hint('lookup', false, async () => {
+): Promise<ReadonlyMap<string, string>> {
+  return await hint('list', new Map<string, string>(), async () => {
     const deviceKey = await deviceKeyOf(device);
-    if (!admitStore('repair')) return false;
+    const sources = new Map<string, string>();
+    if (!admitStore('repair')) return sources;
     let names: string[];
     try {
       names = fs.readdirSync(storeRoot());
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return sources;
       throw error;
     }
-    return names.some((name) => {
-      if (!RECORD_FILE_NAME.test(name)) return false;
+    for (const name of names) {
+      if (!RECORD_FILE_NAME.test(name)) continue;
       const record = readRecordOrNone(path.join(storeRoot(), name));
-      return (
-        record !== undefined &&
-        record.captureUid === captureUid &&
-        record.deviceKey !== deviceKey &&
-        name === recordFileName(record.deviceKey)
-      );
-    });
+      if (!record || record.deviceKey === deviceKey) continue;
+      if (name !== recordFileName(record.deviceKey)) continue;
+      sources.set(record.deviceKey, record.captureUid);
+    }
+    return sources;
   });
+}
+
+/** The key the store files the record of `device` under. */
+export async function captureSourceDeviceKey(device: DeviceInfo): Promise<string> {
+  return await deviceKeyOf(device);
 }
 
 async function hint<T>(operation: string, fallback: T, work: () => Promise<T>): Promise<T> {
