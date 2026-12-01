@@ -31,7 +31,7 @@ import {
   resolveAgentBrowserIdleTimeoutMs,
 } from './agent-browser-lifecycle.ts';
 
-const MANAGED_AGENT_BROWSER_VERSION = '0.39.0';
+const MANAGED_AGENT_BROWSER_VERSION = '0.42.0';
 
 const AGENT_BROWSER = 'agent-browser';
 const MINIMUM_WEB_NODE_MAJOR = 24;

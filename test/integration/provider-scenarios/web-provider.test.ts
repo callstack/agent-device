@@ -231,8 +231,9 @@ test('non-dense browser refs survive snapshot storage and routed fill and click'
           const entries = JSON.parse(String(options.stdin)) as string[][];
           const results = entries.map((entry) => {
             assert.equal(entry[0], 'fill', `Unexpected batch entry: ${entry}`);
+            assert.equal(entry[2], '--', `Missing fill value separator: ${entry}`);
             calls.push(entry);
-            values[entry[1]!] = entry[2]!;
+            values[entry[1]!] = entry[3]!;
             return { command: entry, error: null, result: {}, success: true };
           });
           return { stdout: JSON.stringify(results), stderr: '', exitCode: 0 };
@@ -292,7 +293,7 @@ test('non-dense browser refs survive snapshot storage and routed fill and click'
           assert.equal(click.json.error, undefined);
           assert.equal(signedIn, true);
           assert.deepEqual(calls, [
-            ['fill', '@e2', 'Ada'],
+            ['fill', '@e2', '--', 'Ada'],
             ['click', '@e4'],
           ]);
         } finally {
