@@ -12,7 +12,9 @@ import { deviceIdentity, sameDeviceIdentity, type DeviceInfo } from '@agent-devi
 import { AppError, RUNTIME_CONTRACT_REASONS } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import type { ResourceEndedCause } from '@agent-device/contracts/durable-resource';
 import type { DurableCaptureResourceRecord } from '../durable-capture/index.ts';
+import { readDurableCaptureEndedCause } from '../durable-capture/transitions.ts';
 import {
   SCREEN_RECORDING_COMPLETION_METADATA_KEY,
   screenRecordingResourceStore,
@@ -36,6 +38,12 @@ export type ScreenRecordingStopRecovery =
   | Readonly<{
       kind: 'open';
       resourcePath: string;
+      envelope: DurableResourceEnvelope<'screen-recording'>;
+    }>
+  /** The device proved the recorder ended before any export, and the record settled with that proof. */
+  | Readonly<{
+      kind: 'ended';
+      cause: ResourceEndedCause;
       envelope: DurableResourceEnvelope<'screen-recording'>;
     }>
   | Readonly<{ kind: 'none' }>;
@@ -74,6 +82,9 @@ export function resolveScreenRecordingStopRecovery(
     metadata?.remoteCaptureOutput === true
       ? readStoredCompletion(metadata)
       : readReplayableStoredCompletion(metadata);
+  const cause =
+    completion === undefined ? readDurableCaptureEndedCause(record.envelope) : undefined;
+  if (cause !== undefined) return { kind: 'ended', cause, envelope: record.envelope };
   if (completion === undefined) {
     emitDiagnostic({
       level: 'warn',
