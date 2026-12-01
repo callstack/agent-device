@@ -106,6 +106,9 @@ test('multiline regex matches whole values and individual lines without retrying
   expect(matchesMaestroRegex('before\nReady\nafter', 'Ready')).toBe(true);
   expect(matchesMaestroRegex('before\nReady\nafter', '.*Ready.*')).toBe(true);
   expect(matchesMaestroRegex('prefix\nstart\nmiddle\nend\nsuffix', 'start.*end')).toBe(true);
+  const wholeValuePastRestartBudget = `start${'\ndetails'.repeat(150)}\nend`;
+  expect(wholeValuePastRestartBudget.length).toBe(1209);
+  expect(matchesMaestroRegex(wholeValuePastRestartBudget, 'start.*end')).toBe(true);
   for (const pattern of ['.*Sign in.*', 'Sign.*', 'Item .', String.raw`Hello\s+World`]) {
     expect(matchesMaestroRegex('Welcome back\nPlease log in', pattern)).toBe(false);
   }

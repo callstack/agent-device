@@ -40,6 +40,9 @@ export function matchesMaestroRegex(
   if ('literal' in matcher) return matchesLiteral(value, matcher);
   if (normalizeText(value) === normalizeText(pattern)) return true;
   if (!hasLineTerminator(value)) return matcher.regex.test(value);
+  // A whole-value match has one anchored start. The work budget below limits how many
+  // line-boundary starts the multiline engine may try, not this bounded single start.
+  if (value.length <= MAX_MULTILINE_VALUE_LENGTH && matcher.regex.test(value)) return true;
   if (boundedMultilineWork(value)) return matcher.multilineRegex.test(value);
   if (matchesAnyLine(value, matcher.regex)) return true;
   if (matcher.canSpanLines) indeterminateMaestroRegex();
