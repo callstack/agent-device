@@ -102,7 +102,7 @@ function expiredProxyFrontLocation(): ConnectionLocation {
     id: '00000000-0000-4000-8000-000000000001',
     deadlineAt: new Date(Date.now() - 1000).toISOString(),
   });
-  writeCloudAttachment(location, proxyFrontAttachment as CloudAttachment);
+  writeCloudAttachment(location, proxyFrontAttachment as CloudAttachment, 'generation-1');
   return location;
 }
 
@@ -141,7 +141,7 @@ test('an expired proxy-front attachment is removed even when its release fails',
 test('reading a proxy-front attachment from an unsafe credential store refuses instead of reading as none', () => {
   const stateDir = mkdtempForTestSync('cloud-record-unsafe-');
   const location = { stateDir, session: 'unsafe-qa' };
-  writeCloudAttachment(location, proxyFrontAttachment as CloudAttachment);
+  writeCloudAttachment(location, proxyFrontAttachment as CloudAttachment, 'generation-1');
   expect(readProxyFrontAttachment(location)).toEqual({
     ...proxyFrontAttachment,
     leasing: 'proxy-front',

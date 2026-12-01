@@ -23,10 +23,9 @@ export async function hostedLimrunStoreCandidates(env: NodeJS.ProcessEnv) {
         return {
           ...plugin,
           contributes: plugin.contributes.map((entry) => {
-            if (entry.kind !== 'provider' || !entry.connection) return entry;
-            const { acceptsHostedAttachment: _introduced, ...capabilities } =
-              entry.connection.capabilities;
-            return { ...entry, connection: { ...entry.connection, capabilities } };
+            if (entry.kind !== 'provider') return entry;
+            const { hostedAttachment: _introduced, ...older } = entry;
+            return older;
           }),
         };
       },
@@ -42,14 +41,17 @@ export function limrunLease(platform: 'ios' | 'android') {
   return {
     ...hostedDevice,
     vendor: 'limrun',
-    transport: 'limrun',
+    transport: 'plugin',
     platform,
     attach: {
-      kind: 'limrun',
-      platform,
-      apiUrl: instance,
+      kind: 'plugin',
+      plugin: '@agent-device/limrun',
       token: scopedToken,
-      ...(platform === 'android' ? { adbWebSocketUrl: adb } : {}),
+      expiresAt: hostedDevice.deadlineAt,
+      data: {
+        apiUrl: instance,
+        ...(platform === 'android' ? { adbWebSocketUrl: adb } : {}),
+      },
     },
   };
 }

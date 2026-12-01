@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import type {
+  AttachmentInput,
   ProviderAgentDevicePlugin as AgentDevicePlugin,
   ProviderPluginHost,
 } from 'agent-device/plugins';
@@ -265,38 +266,90 @@ test('setup refuses a partial instance set naming the variable it still needs', 
   assert.equal(createDependencies.mock.calls.length, 0);
 });
 
-test.each([
-  [60_000, 'limrun_hosted_attachment_account_key_conflict'],
-  [-1_000, 'limrun_hosted_attachment_expired'],
-  ['invalid', 'limrun_hosted_attachment_invalid_deadline'],
-])('hosted setup refuses deadline %s with %s before registering', async (deadline, reason) => {
-  const createDependencies = vi.fn(() => stubDependencies());
-  const setup = await providerOf(limrunPlugin({ createDependencies })).setup(
-    pluginHost({
-      LIMRUN_API_KEY: 'fixture-account-key',
-      LIM_IOS_INSTANCE_URL: 'https://instance.example',
-      LIM_IOS_INSTANCE_TOKEN: 'fixture-instance-token',
-      LIMRUN_HOSTED_ATTACHMENT_DEADLINE:
-        typeof deadline === 'number' ? new Date(Date.now() + deadline).toISOString() : deadline,
+function attachment(overrides: Partial<AttachmentInput> = {}): AttachmentInput {
+  return {
+    sessionId: '00000000-0000-4000-8000-000000000001',
+    platform: 'ios',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    token: 'fixture-instance-token',
+    data: { apiUrl: 'https://instance.example' },
+    ...overrides,
+  };
+}
+
+function hostedOf(plugin: AgentDevicePlugin) {
+  const support = providerOf(plugin).hostedAttachment;
+  if (!support) throw new Error('expected hosted attachment support');
+  return support;
+}
+
+test('a hosted bind drives only the attached instance and ignores the ambient account key', async () => {
+  sdk.runtimeCalls.length = 0;
+  const hosted = await hostedOf(limrunPlugin({ createDependencies: stubDependencies })).bind(
+    pluginHost({ LIMRUN_API_KEY: 'fixture-account-key' }),
+    attachment({
+      platform: 'android',
+      data: {
+        apiUrl: 'https://instance.example',
+        adbWebSocketUrl: 'wss://instance.example/adb',
+      },
     }),
   );
-  assert.equal(setup.dormant?.reason, reason);
+  try {
+    assert.equal(sdk.runtimeCalls[0]?.options.apiKey, undefined);
+    assert.deepEqual(sdk.runtimeCalls[0]?.options.instances, {
+      android: {
+        apiUrl: 'https://instance.example',
+        token: 'fixture-instance-token',
+        adbUrl: 'wss://instance.example/adb',
+      },
+    });
+  } finally {
+    await hosted.dispose?.();
+  }
+});
+
+test('a hosted inspect accepts an uppercase secure WebSocket scheme on the instance host', () => {
+  const input = attachment({
+    platform: 'android',
+    data: { apiUrl: 'https://instance.example', adbWebSocketUrl: 'WSS://instance.example/adb' },
+  });
+  expect(hostedOf(limrunPlugin()).inspect(input)).toEqual({
+    target: 'mobile',
+    assignment: 'https://instance.example',
+  });
+});
+
+test.each([
+  ['an expired credential', attachment({ expiresAt: new Date(Date.now() - 1_000).toISOString() })],
+  ['an Android instance without its ADB WebSocket', attachment({ platform: 'android' })],
+  [
+    'an ADB WebSocket on another host',
+    attachment({
+      platform: 'android',
+      data: { apiUrl: 'https://instance.example', adbWebSocketUrl: 'wss://other.example/adb' },
+    }),
+  ],
+  ['a plaintext remote API URL', attachment({ data: { apiUrl: 'http://instance.example' } })],
+  ['an unknown data field', attachment({ data: { apiUrl: 'https://instance.example', key: 'x' } })],
+])('a hosted bind refuses %s before building a runtime', async (_name, input) => {
+  const createDependencies = vi.fn(() => stubDependencies());
+  await assert.rejects(
+    async () => await hostedOf(limrunPlugin({ createDependencies })).bind(pluginHost({}), input),
+    AppError,
+  );
   assert.equal(createDependencies.mock.calls.length, 0);
 });
 
-test('an isolated hosted attachment stops its runtime when the deadline passes', async () => {
+test('a hosted attachment stops its runtime when its credential expires', async () => {
   vi.useFakeTimers();
   const plugin = limrunPlugin({ createDependencies: () => stubDependencies() });
   try {
     sdk.shutdown.mockClear();
-    const hosted = await providerOf(plugin).setup(
-      pluginHost({
-        LIM_IOS_INSTANCE_URL: 'https://instance.example',
-        LIM_IOS_INSTANCE_TOKEN: 'fixture-token',
-        LIMRUN_HOSTED_ATTACHMENT_DEADLINE: new Date(Date.now() + 500).toISOString(),
-      }),
+    const hosted = await hostedOf(plugin).bind(
+      pluginHost({}),
+      attachment({ expiresAt: new Date(Date.now() + 500).toISOString() }),
     );
-    assert.ok(!hosted.dormant);
     try {
       await vi.advanceTimersByTimeAsync(499);
       assert.equal(sdk.shutdown.mock.calls.length, 0);
@@ -310,18 +363,14 @@ test('an isolated hosted attachment stops its runtime when the deadline passes',
   }
 });
 
-test('an expired hosted attachment retries unconfirmed runtime shutdown', async () => {
+test('an expired hosted credential retries unconfirmed runtime shutdown', async () => {
   vi.useFakeTimers();
   sdk.shutdown.mockClear().mockRejectedValueOnce(new Error('shutdown unconfirmed'));
   try {
-    const hosted = await providerOf(limrunPlugin({ createDependencies: stubDependencies })).setup(
-      pluginHost({
-        LIM_IOS_INSTANCE_URL: 'https://instance.example',
-        LIM_IOS_INSTANCE_TOKEN: 'fixture-token',
-        LIMRUN_HOSTED_ATTACHMENT_DEADLINE: new Date(Date.now() + 500).toISOString(),
-      }),
+    const hosted = await hostedOf(limrunPlugin({ createDependencies: stubDependencies })).bind(
+      pluginHost({}),
+      attachment({ expiresAt: new Date(Date.now() + 500).toISOString() }),
     );
-    assert.ok(!hosted.dormant);
     try {
       await vi.advanceTimersByTimeAsync(500);
       assert.equal(sdk.shutdown.mock.calls.length, 1);
@@ -350,14 +399,10 @@ test('the hosted plugin refuses an SDK folder-sync redirect and leaves unrelated
   const plugin = limrunPlugin({ createDependencies: () => stubDependencies() });
   vi.stubGlobal('fetch', next);
   try {
-    const hosted = await providerOf(plugin).setup(
-      pluginHost({
-        LIM_IOS_INSTANCE_URL: apiUrl,
-        LIM_IOS_INSTANCE_TOKEN: token,
-        LIMRUN_HOSTED_ATTACHMENT_DEADLINE: new Date(Date.now() + 60_000).toISOString(),
-      }),
+    const hosted = await hostedOf(plugin).bind(
+      pluginHost({}),
+      attachment({ token, data: { apiUrl } }),
     );
-    assert.ok(!hosted.dormant);
     try {
       await assert.rejects(
         syncFolder(app, {
