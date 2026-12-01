@@ -33,7 +33,7 @@ const UNSUPPORTED_CODES = new Set([
   'NOT_IMPLEMENTED',
 ]);
 
-export type ProbeClient = Pick<AgentDeviceClient, 'devices' | 'settings'>;
+export type ProbeClient = Pick<AgentDeviceClient, 'devices' | 'settings' | 'capture'>;
 
 /** The request scope the next command uses: route, lease, and a private session address. */
 export type ProbeScope = Pick<
@@ -54,8 +54,8 @@ export type ProbeScope = Pick<
 class NotReady extends Error {}
 
 /**
- * Reads one OS setting on the assigned guest: `settings text-size` without a value, which never
- * launches an app, changes a setting, or installs a runner. A lease names its device. Without a
+ * Reads the assigned guest once: `settings text-size` without a value, or an unrecorded snapshot when
+ * the bound provider refuses that read as unsupported. A lease names its device. Without a
  * lease, the hosted daemon must show exactly one booted virtual device on the platform, and it
  * must be the expected one when connect already committed a device.
  */
@@ -74,17 +74,53 @@ export async function observeHostedGuest(
       : await retryProbe(budget, (signal) =>
           resolveSingleTarget(client, platform, scope, signal, options.expectedId),
         );
-  await retryProbe(budget, async (signal) => {
-    const reply = await client.settings.update({
-      ...scope,
-      setting: 'text-size',
-      platform,
-      ...selector(platform, id),
-      signal,
-    });
-    assertTextSizeReply(reply);
-  });
+  const target = { ...scope, platform, ...selector(platform, id) };
+  // The first read the bound provider supports answers. A provider refuses one it does not declare
+  // with a typed unsupported code before it touches the device, so the next read is tried then.
+  const reads = readinessReads(client, target);
+  for (const [index, read] of reads.entries()) {
+    try {
+      await retryProbe(budget, read);
+      break;
+    } catch (error) {
+      if (index === reads.length - 1 || !isProbeUnsupported(error)) throw error;
+    }
+  }
   return Object.freeze({ platform, ...(id ? { id } : {}) });
+}
+
+type ReadTarget = ProbeScope & { platform: 'ios' | 'android'; udid?: string; serial?: string };
+
+/**
+ * The readiness reads, in order: the OS text-size setting, then an accessibility snapshot that is
+ * not recorded. Neither launches an app, changes a setting, or installs a runner.
+ */
+function readinessReads(
+  client: ProbeClient,
+  target: ReadTarget,
+): Array<(signal: AbortSignal) => Promise<void>> {
+  return [
+    async (signal) =>
+      assertTextSizeReply(
+        await client.settings.update({ ...target, setting: 'text-size', signal }),
+      ),
+    async (signal) =>
+      assertSnapshotReply(await client.capture.snapshot({ ...target, noRecord: true, signal })),
+  ];
+}
+
+function isProbeUnsupported(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === HOSTED_READINESS_REASONS.probeUnsupported.reason
+  );
+}
+
+function assertSnapshotReply(reply: unknown): void {
+  const nodes =
+    reply && typeof reply === 'object' ? (reply as { nodes?: unknown }).nodes : undefined;
+  if (Array.isArray(nodes) && nodes.length > 0) return;
+  throw invalidReadinessReply();
 }
 
 function selector(platform: 'ios' | 'android', id: string | undefined) {
@@ -132,7 +168,11 @@ function assertTextSizeReply(reply: unknown): void {
   ) {
     return;
   }
-  throw new AppError('COMMAND_FAILED', 'The hosted daemon returned an invalid readiness reply.', {
+  throw invalidReadinessReply();
+}
+
+function invalidReadinessReply(): AppError {
+  return new AppError('COMMAND_FAILED', 'The hosted daemon returned an invalid readiness reply.', {
     reason: HOSTED_READINESS_REASONS.probeInvalidReply.reason,
     stage: 'probe',
   });

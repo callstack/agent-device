@@ -158,6 +158,8 @@ test.each([
       leaseBackend: 'android-instance',
     });
     expect(allocation?.flags?.target).toBe(target);
+    // ADC reads text size, so the readiness check never falls back to a snapshot.
+    expect(connected.calls.map(({ command }) => command)).not.toContain('snapshot');
     expect(browser).toHaveBeenCalledExactlyOnceWith(viewerUrl);
     const attachmentFile = cloudAttachmentPath(location);
     expect(fs.statSync(attachmentFile).mode & 0o077).toBe(0);
