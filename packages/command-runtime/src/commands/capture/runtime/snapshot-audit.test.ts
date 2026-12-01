@@ -54,7 +54,7 @@ test('runtime web audit captures rects without adding them to ordinary snapshots
         return capture;
       },
     },
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: { get: () => undefined, set: () => {} },
     policy: localCommandPolicy(),
   });
