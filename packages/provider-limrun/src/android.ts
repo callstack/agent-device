@@ -41,7 +41,6 @@ type LimrunAndroidAdbSession = {
   platform: 'android';
   lease: DeviceLease;
   instanceId: string;
-  readonly apiUrl: string;
   readonly ownership: LimrunInstanceOwnership;
   device: DeviceInfo;
   syncCache?: LimrunSyncCache;
@@ -92,7 +91,6 @@ export async function createLimrunAndroidSession(
     platform: 'android',
     lease: options.lease,
     instanceId: options.instanceId,
-    apiUrl: options.apiUrl,
     ownership: options.ownership,
     device: options.device,
     client,

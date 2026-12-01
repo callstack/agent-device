@@ -41,46 +41,6 @@ test('rejects an oversized provider answer before accepting its body', async () 
   );
 });
 
-test('rejects unsafe provider-supplied artifact URLs before an app upload', async () => {
-  for (const uploadUrl of [
-    'http://169.254.169.254/upload',
-    'http://127.0.0.1:8/upload',
-    'https://127.0.0.1/upload',
-    'https://localhost/upload',
-    'https://[fd00::1]/upload',
-    'https://user:pass@storage.example/upload',
-  ]) {
-    const client = clientResponding(() =>
-      jsonResponse({ upload_url: uploadUrl, download_url: 'https://storage.example/download' }),
-    );
-    await assert.rejects(
-      client.createSessionArtifactUpload('session-1', 10, 'application/octet-stream'),
-      (error: unknown) =>
-        error instanceof AppError && error.details?.reason === 'invalid_provider_url',
-    );
-  }
-});
-
-test('accepts an artifact URL on a configured HTTPS IP backend origin', async () => {
-  const client = createRevylClient({
-    apiKey: 'test-key',
-    backendUrl: 'https://203.0.113.5:8443',
-    clientVersion: '0.0.0-test',
-    fetch: stubFetch(() =>
-      jsonResponse({
-        upload_url: 'https://203.0.113.5:8443/upload',
-        download_url: 'https://203.0.113.5:8443/download',
-      }),
-    ),
-  });
-  const artifact = await client.createSessionArtifactUpload(
-    'session-1',
-    10,
-    'application/octet-stream',
-  );
-  assert.equal(artifact.upload_url, 'https://203.0.113.5:8443/upload');
-});
-
 test('keeps plain HTTP only on loopback', () => {
   assert.equal(resolveRevylBackendUrl('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
   assert.equal(resolveRevylBackendUrl('http://localhost:8787'), 'http://localhost:8787');

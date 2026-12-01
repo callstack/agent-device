@@ -11,7 +11,6 @@ import {
   createHubUploadApp,
   postHubAppUpload,
   readFlag,
-  requireAuthenticatedProviderEndpoint,
   requireConnectFlag,
   requireConnectPlatform,
   requireEnv,
@@ -50,43 +49,12 @@ const hub = {
   readAppReference: (body: unknown) => asOptionalRecord(body)?.ref as string | undefined,
 };
 
-test('credential-bearing provider endpoints reject cleartext hosts before fetch', async () => {
-  for (const endpoint of [
-    'http://example.test/upload',
-    'http://127.0.0.1.evil.test/upload',
-    'ftp://example.test/upload',
-    'https://user:pass@example.test/upload',
-    'not a url',
-  ]) {
-    assert.throws(
-      () => requireAuthenticatedProviderEndpoint(endpoint),
-      (error: unknown) => {
-        assert.ok(error instanceof AppError);
-        assert.equal(error.details?.reason, 'provider_credential_endpoint_unsafe');
-        return true;
-      },
-    );
-  }
-  assert.equal(requireAuthenticatedProviderEndpoint('http://127.0.0.2/upload').protocol, 'http:');
-  assert.equal(requireAuthenticatedProviderEndpoint('http://[::1]/upload').protocol, 'http:');
-  let calls = 0;
-  globalThis.fetch = async () => {
-    calls += 1;
-    return new Response('{}');
-  };
-  await assert.rejects(
-    postHubAppUpload(new FormData(), { ...hub, endpoint: 'http://example.test/upload' }),
-  );
-  assert.equal(calls, 0);
-});
-
 test('the hub upload helper posts with credentials and returns the vendor reference', async () => {
   const form = new FormData();
   globalThis.fetch = async (input, init) => {
     assert.equal(String(input), hub.endpoint);
     assert.equal(init?.method, 'POST');
     assert.equal(init?.body, form);
-    assert.equal(init?.redirect, 'error');
     const headers = init?.headers as Record<string, string>;
     assert.equal(headers.Authorization, `Basic ${Buffer.from('user:key').toString('base64')}`);
     assert.equal(headers['x-agent-device-version'], '0.0.0-test');

@@ -32,7 +32,7 @@ export type CloudWebDriverTestResponse = {
 export abstract class CloudWebDriverTestServer {
   readonly calls: CloudWebDriverHttpCall[] = [];
   // fallow-ignore-next-line unused-class-member
-  readonly url = 'https://cloud-webdriver.test';
+  readonly url = 'http://cloud-webdriver.test';
 
   protected abstract respond(call: CloudWebDriverHttpCall): CloudWebDriverTestResponse;
 

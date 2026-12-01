@@ -40,7 +40,6 @@ test('streams the served file to disk with the bearer token the caller supplied'
 
   await downloadLimrunFile({
     url,
-    expectedOrigin: new URL(url).origin,
     headers: { Authorization: 'Bearer instance-token' },
     destinationPath,
     timeoutMs: 5_000,
@@ -48,106 +47,6 @@ test('streams the served file to disk with the bearer token the caller supplied'
 
   expect(authorization).toBe('Bearer instance-token');
   expect(fs.readFileSync(destinationPath, 'utf8')).toBe('ftypisom-payload');
-});
-
-test('refuses a provider-supplied URL outside the authenticated instance origin', async () => {
-  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'clip.mp4');
-  fs.writeFileSync(destinationPath, 'stale recording');
-  await expect(
-    downloadLimrunFile({
-      url: 'https://other.example/recording',
-      expectedOrigin: 'https://instance.example',
-      headers: { Authorization: 'Bearer instance-token' },
-      destinationPath,
-      timeoutMs: 5_000,
-    }),
-  ).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { reason: 'limrun_download_unsafe_url' },
-  });
-  expect(fs.existsSync(destinationPath)).toBe(false);
-});
-
-test('requires an origin fence whenever a download carries authorization', async () => {
-  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'clip.mp4');
-  await expect(
-    downloadLimrunFile({
-      url: 'https://instance.example/recording',
-      headers: { authorization: 'Bearer instance-token' },
-      destinationPath,
-      timeoutMs: 5_000,
-    }),
-  ).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { reason: 'limrun_download_unsafe_url' },
-  });
-  expect(fs.existsSync(destinationPath)).toBe(false);
-});
-
-test('requires an origin fence for any caller-supplied header', async () => {
-  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'clip.mp4');
-  await expect(
-    downloadLimrunFile({
-      url: 'https://instance.example/recording',
-      headers: { 'X-API-Key': 'secret' },
-      destinationPath,
-      timeoutMs: 5_000,
-    }),
-  ).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { reason: 'limrun_download_unsafe_url' },
-  });
-  expect(fs.existsSync(destinationPath)).toBe(false);
-});
-
-test('anonymous release downloads follow redirects while origin-fenced downloads refuse them', async () => {
-  const requests: string[] = [];
-  const url = await serve((request, response) => {
-    requests.push(request.url ?? '');
-    if (request.url?.startsWith('/files')) {
-      response.writeHead(302, { location: '/release-asset' });
-      response.end();
-      return;
-    }
-    response.writeHead(200);
-    response.end('runner-archive');
-  });
-  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'runner.zip');
-
-  await downloadLimrunFile({ url, headers: {}, destinationPath, timeoutMs: 5_000 });
-  expect(fs.readFileSync(destinationPath, 'utf8')).toBe('runner-archive');
-  expect(requests).toEqual(['/files?name=recording.mp4', '/release-asset']);
-
-  requests.length = 0;
-  await expect(
-    downloadLimrunFile({
-      url,
-      expectedOrigin: new URL(url).origin,
-      headers: {},
-      destinationPath,
-      timeoutMs: 5_000,
-    }),
-  ).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { reason: 'limrun_download_failed' },
-  });
-  expect(requests).toEqual(['/files?name=recording.mp4']);
-  expect(fs.existsSync(destinationPath)).toBe(false);
-});
-
-test('refuses a recording larger than the download limit before writing it', async () => {
-  const url = await serve((_request, response) => {
-    response.writeHead(200, { 'content-length': String(512 * 1024 * 1024 + 1) });
-    response.end('not sent');
-  });
-  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'clip.mp4');
-  await expect(
-    downloadLimrunFile({ url, headers: {}, destinationPath, timeoutMs: 5_000 }),
-  ).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { reason: 'limrun_download_too_large' },
-  });
-  expect(fs.existsSync(destinationPath)).toBe(false);
 });
 
 test('a non-2xx answer is a typed failure carrying the status and no file is left behind', async () => {

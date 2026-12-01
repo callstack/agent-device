@@ -26,19 +26,6 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-test('authenticated WebDriver refuses an insecure remote endpoint before sending credentials', () => {
-  assert.throws(
-    () =>
-      new WebDriverTransport({
-        clientVersion: '0.0.0-test',
-        endpoint: 'http://cloud-webdriver.test/wd/hub/',
-        auth: { username: 'user', accessKey: 'secret' },
-      }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'provider_credential_endpoint_unsafe',
-  );
-});
-
 test('WebDriver stops reading a response after its byte limit', async () => {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',

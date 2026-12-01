@@ -4,7 +4,6 @@ import { agentDeviceRequestHeaders } from './request-headers.ts';
 import {
   basicAuthHeader,
   readProviderTextBody,
-  requireAuthenticatedProviderEndpoint,
   trimLeadingSlash,
   withTrailingSlash,
 } from './webdriver-utils.ts';
@@ -147,11 +146,7 @@ export class WebDriverTransport {
   private readonly requestPolicy: ResolvedWebDriverRequestPolicy;
 
   constructor(options: WebDriverTransportOptions) {
-    this.endpoint = withTrailingSlash(
-      options.auth
-        ? requireAuthenticatedProviderEndpoint(options.endpoint)
-        : new URL(options.endpoint),
-    );
+    this.endpoint = withTrailingSlash(new URL(options.endpoint));
     this.headers = {
       ...agentDeviceRequestHeaders(options.clientVersion),
       ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
@@ -265,7 +260,6 @@ export class WebDriverTransport {
           ...this.headers,
         },
         body: payload === undefined ? undefined : JSON.stringify(payload),
-        redirect: 'error',
         signal,
       });
     } catch (error) {

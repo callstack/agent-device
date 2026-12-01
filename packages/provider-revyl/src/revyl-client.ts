@@ -7,7 +7,6 @@ import {
 import { isRecord } from '@agent-device/kernel/record';
 import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
 import fs from 'node:fs';
-import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
@@ -32,6 +31,7 @@ const REVYL_ATTRIBUTION = 'agent-device';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_REVYL_RESPONSE_BYTES = 32 * 1024 * 1024;
+
 /** How long `start_device` may take to answer: Revyl assigns a worker and boots the device in it. */
 export const REVYL_START_DEVICE_TIMEOUT_MS = 120_000;
 const RETRY_DELAYS_MS = [500, 1_500] as const;
@@ -292,21 +292,16 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
       assertLifecycleAccepted('stop', response);
       return response;
     },
-    async createSessionArtifactUpload(sessionId, fileSize, contentType, signal) {
-      const upload = await json<RevylSessionArtifactUpload>({
+    createSessionArtifactUpload(sessionId, fileSize, contentType, signal) {
+      return json<RevylSessionArtifactUpload>({
         method: 'POST',
         path: `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}/artifacts/upload-url`,
         body: { file_size: fileSize, content_type: contentType },
         route: 'session',
         ...(signal === undefined ? {} : { signal }),
       });
-      return {
-        upload_url: requireRevylArtifactUrl(upload.upload_url, backendUrl),
-        download_url: requireRevylArtifactUrl(upload.download_url, backendUrl),
-      };
     },
     async uploadSessionArtifact(uploadUrl, file, contentType, signal) {
-      const admittedUrl = requireRevylArtifactUrl(uploadUrl, backendUrl);
       // Node streams a request body only in half-duplex mode, which the DOM `RequestInit` type omits.
       const init: RequestInit & { duplex: 'half' } = {
         method: 'PUT',
@@ -319,7 +314,7 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
       };
       let response: Response;
       try {
-        response = await fetchImpl(admittedUrl, init);
+        response = await fetchImpl(uploadUrl, init);
       } catch (error) {
         throw new AppError(
           'COMMAND_FAILED',
@@ -362,30 +357,6 @@ export function createRevylClient(options: RevylClientOptions): RevylClient {
       });
     },
   });
-}
-
-function requireRevylArtifactUrl(value: string, backendUrl: string): string {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new AppError('COMMAND_FAILED', 'Revyl artifact URL is invalid.', {
-      reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
-    });
-  }
-  const sameBackend = url.origin === new URL(backendUrl).origin;
-  const ipLiteral = isIP(url.hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
-  if (
-    url.username ||
-    url.password ||
-    (!sameBackend && (url.protocol !== 'https:' || ipLiteral || isLoopbackHostname(url.hostname)))
-  ) {
-    throw new AppError('COMMAND_FAILED', 'Revyl artifact URL is not admitted.', {
-      reason: REVYL_HTTP_REASONS.invalidProviderUrl.reason,
-      origin: url.origin,
-    });
-  }
-  return url.href;
 }
 
 async function sendOnce(

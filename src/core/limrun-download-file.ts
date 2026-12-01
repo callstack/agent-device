@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import {
@@ -9,10 +9,8 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import type { LimrunFileDownload } from '@agent-device/provider-limrun';
-import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
 
 const RESPONSE_BODY_PREVIEW_BYTES = 500;
-const MAX_LIMRUN_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 
 // Why a Limrun file download did not land. The destination is removed on every failure, so each row
 // means "retry from the same URL", and `limrun_download_failed` adds that the transport itself broke.
@@ -23,10 +21,6 @@ const LIMRUN_DOWNLOAD_REASONS = {
   timeout: { reason: 'limrun_download_timeout' },
   // The transfer broke for a reason the service never answered with, kept in `details.cause`.
   failed: { reason: 'limrun_download_failed' },
-  // The provider supplied an invalid, insecure, or cross-origin download URL.
-  unsafeUrl: { reason: 'limrun_download_unsafe_url' },
-  // The downloaded response exceeds the file-size budget.
-  tooLarge: { reason: 'limrun_download_too_large' },
 } as const satisfies ReasonTable<'limrun'>;
 
 /**
@@ -38,47 +32,20 @@ export async function downloadLimrunFile(options: LimrunFileDownload): Promise<v
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   try {
-    const { url, carriesHeaders } = requireLimrunDownloadUrl(options);
     await fs.promises.mkdir(path.dirname(options.destinationPath), { recursive: true });
-    const response = await fetch(url, {
+    const response = await fetch(options.url, {
       method: 'GET',
       headers: options.headers,
-      redirect: carriesHeaders || options.expectedOrigin !== undefined ? 'error' : 'follow',
       signal,
     });
     if (!response.ok) throw await httpFailure(response, options);
-    const declaredBytes = Number(response.headers.get('content-length'));
-    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_LIMRUN_DOWNLOAD_BYTES) {
-      await response.body?.cancel().catch(() => {});
-      throw new AppError('COMMAND_FAILED', 'Limrun download exceeds the size limit', {
-        reason: LIMRUN_DOWNLOAD_REASONS.tooLarge.reason,
-        limitBytes: MAX_LIMRUN_DOWNLOAD_BYTES,
-      });
-    }
     if (!response.body) {
       throw new AppError('COMMAND_FAILED', 'Limrun download returned no body', {
         url: options.url,
       });
     }
-    let bytes = 0;
-    const limit = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        bytes += chunk.byteLength;
-        if (bytes > MAX_LIMRUN_DOWNLOAD_BYTES) {
-          callback(
-            new AppError('COMMAND_FAILED', 'Limrun download exceeds the size limit', {
-              reason: LIMRUN_DOWNLOAD_REASONS.tooLarge.reason,
-              limitBytes: MAX_LIMRUN_DOWNLOAD_BYTES,
-            }),
-          );
-          return;
-        }
-        callback(null, chunk);
-      },
-    });
     await pipeline(
       Readable.fromWeb(response.body as WebReadableStream<Uint8Array>),
-      limit,
       fs.createWriteStream(options.destinationPath),
       { signal },
     );
@@ -86,47 +53,6 @@ export async function downloadLimrunFile(options: LimrunFileDownload): Promise<v
     await fs.promises.rm(options.destinationPath, { force: true }).catch(() => {});
     throw downloadFailure(error, options, timeout, signal);
   }
-}
-
-function requireLimrunDownloadUrl(options: LimrunFileDownload): {
-  url: URL;
-  carriesHeaders: boolean;
-} {
-  const url = requireLimrunApiUrl(options.url);
-  const carriesHeaders = Object.keys(options.headers).length > 0;
-  if (
-    (carriesHeaders && options.expectedOrigin === undefined) ||
-    (options.expectedOrigin !== undefined && url.origin !== options.expectedOrigin)
-  ) {
-    throw new AppError('COMMAND_FAILED', 'Limrun download URL is not admitted', {
-      reason: LIMRUN_DOWNLOAD_REASONS.unsafeUrl.reason,
-      origin: url.origin,
-    });
-  }
-  return { url, carriesHeaders };
-}
-
-/** Admit a Limrun API URL before any request sends a bearer or caller-supplied header. */
-export function requireLimrunApiUrl(value: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new AppError('COMMAND_FAILED', 'Limrun API URL is invalid', {
-      reason: LIMRUN_DOWNLOAD_REASONS.unsafeUrl.reason,
-    });
-  }
-  if (
-    url.username ||
-    url.password ||
-    (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHostname(url.hostname)))
-  ) {
-    throw new AppError('COMMAND_FAILED', 'Limrun API URL is not admitted', {
-      reason: LIMRUN_DOWNLOAD_REASONS.unsafeUrl.reason,
-      origin: url.origin,
-    });
-  }
-  return url;
 }
 
 async function httpFailure(response: Response, options: LimrunFileDownload): Promise<AppError> {
