@@ -5,30 +5,8 @@ import { afterEach, test, vi } from 'vitest';
 
 const HELPER_SERVICE =
   'com.callstack.agentdevice.imehelper.v2/com.callstack.agentdevice.imehelper.TestInputMethodService';
+const LEGACY_HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
 const NORMAL_IME = 'com.google.android.inputmethod.latin/.LatinIME';
-
-// probeAndroidTestIme reads the helper's service component from the bundled artifact; inject a
-// fixture so the orphan-detection checks pass on a fresh checkout that hasn't packaged
-// android/ime-helper/dist (CI's Coverage job runs no packaging step).
-vi.mock('../ime-helper.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../ime-helper.ts')>();
-  return {
-    ...actual,
-    resolveAndroidImeHelperArtifact: vi.fn(async () => ({
-      apkPath: '/fixture/helper.apk',
-      manifest: {
-        name: 'android-ime-helper' as const,
-        version: '0.0.0',
-        assetName: 'helper.apk',
-        sha256: 'a'.repeat(64),
-        packageName: 'com.callstack.agentdevice.imehelper.v2',
-        versionCode: 1,
-        serviceComponent: HELPER_SERVICE,
-        broadcastProtocol: 'android-ime-helper-v2' as const,
-      },
-    })),
-  };
-});
 
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
@@ -140,6 +118,18 @@ test('reports fail with a remediation command when the test IME is orphaned', as
   assert.equal(check?.status, 'fail');
   assert.equal(check?.command, `adb -s ${ANDROID_EMULATOR.id} shell ime set ${NORMAL_IME}`);
   assert.equal(check?.evidence?.previousIme, NORMAL_IME);
+});
+
+test('reports the legacy IME as orphaned even without an owning session', async () => {
+  const check = await runImeCheck(fakeAdb(LEGACY_HELPER_SERVICE, NORMAL_IME));
+  assert.equal(check?.status, 'fail');
+  assert.equal(check?.command, `adb -s ${ANDROID_EMULATOR.id} shell ime set ${NORMAL_IME}`);
+});
+
+test('does not offer an IME helper component as the restore target', async () => {
+  const check = await runImeCheck(fakeAdb(HELPER_SERVICE, LEGACY_HELPER_SERVICE));
+  assert.equal(check?.status, 'fail');
+  assert.equal(check?.command, `adb -s ${ANDROID_EMULATOR.id} shell ime list -s`);
 });
 
 test('falls back to ime list -s when no previous-IME record was persisted', async () => {

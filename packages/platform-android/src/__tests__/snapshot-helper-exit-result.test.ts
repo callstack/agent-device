@@ -106,7 +106,7 @@ function helperFailingWith(run: FailedRun): AndroidAdbExecutor {
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stdout: `package:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName} versionCode:13004`,
         stderr: '',
       };
     }

@@ -466,7 +466,7 @@ function adbStdout(key: string): string {
     return `mCurrentFocus=Window{42 u0 ${APP}/.Settings}\n`;
   }
   if (key.includes('--show-versioncode com.callstack.agentdevice.snapshothelper')) {
-    return `package:com.callstack.agentdevice.snapshothelper versionCode:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`;
+    return `package:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName} versionCode:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`;
   }
   return '';
 }

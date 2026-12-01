@@ -47,7 +47,7 @@ function deadlineAdbInfrastructureResponse(
   if (args.includes('--show-versioncode'))
     return {
       exitCode: 0,
-      stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:999999',
+      stdout: `package:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName} versionCode:999999`,
       stderr: '',
     };
   if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
@@ -290,7 +290,7 @@ test('annotated replay capture aborts within its deadline without post-failure f
         if (args.includes('--show-versioncode'))
           return {
             exitCode: 0,
-            stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:999999',
+            stdout: `package:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName} versionCode:999999`,
             stderr: '',
           };
         if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')

@@ -96,7 +96,7 @@ export function androidImeLifecycleAdbResult(
     // A newer provider-installed helper takes the actual durable activation/recovery path without
     // adding an unrelated helper-installation fixture to each scenario.
     return {
-      stdout: 'package:com.callstack.agentdevice.imehelper versionCode:999999\n',
+      stdout: 'package:com.callstack.agentdevice.imehelper.v2 versionCode:999999\n',
       stderr: '',
       exitCode: 0,
     };

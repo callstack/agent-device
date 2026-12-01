@@ -73,7 +73,7 @@ function helperAdbServing(
     if (args.includes('--show-versioncode')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+        stdout: `package:${helperArtifact.manifest.packageName} versionCode:13004`,
         stderr: '',
       };
     }

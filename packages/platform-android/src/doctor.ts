@@ -10,7 +10,7 @@ import {
   readAndroidDefaultInputMethod,
   ANDROID_TEST_IME_SETTINGS_KEYS,
 } from './ime-lifecycle.ts';
-import { resolveAndroidImeHelperArtifact } from './ime-helper.ts';
+import { isAndroidImeHelperServiceComponent } from './ime-helper.ts';
 import {
   requireAndroidAdbHost,
   type AndroidAdbEnvironment,
@@ -76,21 +76,13 @@ async function probeAndroidTestIme(
   try {
     const currentIme = await readAndroidDefaultInputMethod(adb);
     const helperActiveInThisProcess = isAndroidTestImeActive(device);
-    const isHelperCurrentIme = currentIme === (await resolveAndroidImeHelperServiceComponent());
+    const isHelperCurrentIme = isAndroidImeHelperServiceComponent(currentIme);
     if (isHelperCurrentIme && !helperActiveInThisProcess) {
       return await buildOrphanedTestImeCheck(adb, device, currentIme);
     }
     return buildActiveTestImeCheck(device, currentIme, helperActiveInThisProcess);
   } catch (error) {
     return buildTestImeProbeFailureCheck(error);
-  }
-}
-
-async function resolveAndroidImeHelperServiceComponent(): Promise<string | undefined> {
-  try {
-    return (await resolveAndroidImeHelperArtifact()).manifest.serviceComponent;
-  } catch {
-    return undefined;
   }
 }
 
@@ -106,7 +98,10 @@ async function buildOrphanedTestImeCheck(
     { allowFailure: true, timeoutMs: ANDROID_PROBE_TIMEOUT_MS },
   );
   const previousIme = previousImeResult.stdout.trim();
-  const restoreTarget = previousIme && previousIme !== 'null' ? previousIme : undefined;
+  const restoreTarget =
+    previousIme && previousIme !== 'null' && !isAndroidImeHelperServiceComponent(previousIme)
+      ? previousIme
+      : undefined;
   return {
     id: 'android-test-ime',
     status: 'fail',
