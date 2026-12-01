@@ -85,6 +85,8 @@ test('authentication timeout preserves the completed RPC request id', async (t) 
     assert.equal(answered.status, 408);
     assert.equal(answered.body.id, 'known-request');
     assert.equal(answered.body.error?.data?.details?.reason, 'RPC_PREAUTH_DEADLINE_EXCEEDED');
+    assert.equal(answered.body.error?.data?.details?.dispatched, 'no');
+    assert.equal(answered.body.error?.data?.retriable, true);
   } finally {
     vi.useRealTimers();
     await closeLoopbackServer(server);

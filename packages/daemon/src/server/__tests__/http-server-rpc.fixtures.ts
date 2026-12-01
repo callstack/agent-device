@@ -9,7 +9,10 @@ const RPC_ANSWER_DEADLINE_MS = 1_000;
 
 export type RpcErrorBody = {
   id?: unknown;
-  error?: { code?: number; data?: { details?: { reason?: string } } };
+  error?: {
+    code?: number;
+    data?: { retriable?: boolean; details?: { reason?: string; dispatched?: string } };
+  };
 };
 
 /** One `agent_device.command` call over `/rpc`, as the daemon answered it. */

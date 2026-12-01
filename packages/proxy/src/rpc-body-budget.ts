@@ -20,11 +20,15 @@ function capacityError(): AppError {
 
 /** Holds the body bytes until the caller finishes authentication and dispatch. */
 export function createRpcBodyBudget(): {
-  read(request: Request, maxBodyBytes: number): Promise<{ body: string; release: () => void }>;
+  read(
+    request: Request,
+    maxBodyBytes: number,
+    signal: AbortSignal,
+  ): Promise<{ body: string; release: () => void }>;
 } {
   let totalBytes = 0;
   return {
-    async read(request, maxBodyBytes) {
+    async read(request, maxBodyBytes, signal) {
       let ownedBytes = 0;
       let released = false;
       const release = () => {
@@ -37,9 +41,9 @@ export function createRpcBodyBudget(): {
         const reader = request.body.getReader();
         const chunks: Uint8Array[] = [];
         for (;;) {
-          const { done, value } = await awaitWithSignal(reader.read(), request.signal, () => {
+          const { done, value } = await awaitWithSignal(reader.read(), signal, () => {
             void reader.cancel().catch(() => {});
-            return createRequestCanceledError(undefined, request.signal.reason);
+            return createRequestCanceledError(undefined, signal.reason);
           });
           if (done) break;
           if (ownedBytes + value.byteLength > maxBodyBytes) {

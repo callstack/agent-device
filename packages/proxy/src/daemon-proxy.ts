@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError, normalizeError } from '@agent-device/kernel/errors';
 import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import {
   buildDaemonHealthPayload,
@@ -20,6 +20,7 @@ import {
   normalizeTenantId,
   normalizeDaemonPublicOrigin,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_TIMEOUT_MS,
   DAEMON_INSTANCE_REASONS,
   DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
   DAEMON_HTTP_CHECKED_RPC_ROUTE,
@@ -31,7 +32,6 @@ import {
   hostPathInstallSourceRefusedResponse,
 } from './install-source-admission.ts';
 import type { createRpcBodyBudget } from './rpc-body-budget.ts';
-import type { beginRpcPreauth } from './rpc-preauth-deadline.ts';
 
 /**
  * Carries one request to the upstream daemon and resolves with its response. Without `upstreamFetch`
@@ -207,37 +207,42 @@ async function handleProxyRequest(
   }
 
   if (!isRpcRoute(route)) return await handleDaemonRoute(request, route, options, instanceId);
-  const { refuseInvalidRpcEnvelope, rpcErrorResponse } = await import('./rpc-refusals.ts');
-  let preauth!: ReturnType<typeof beginRpcPreauth>;
-  let ingress: { body: string; release: () => void };
+  const { refuseInvalidRpcEnvelope, rpcErrorResponse, rpcPreauthDeadlineError } =
+    await import('./rpc-refusals.ts');
+  const preauth = new AbortController();
+  const signal = AbortSignal.any([request.signal, preauth.signal]);
+  let deadline: ReturnType<typeof setTimeout> | undefined = setTimeout(
+    () => preauth.abort(rpcPreauthDeadlineError()),
+    DAEMON_RPC_PREAUTH_TIMEOUT_MS,
+  );
+  let ingress: { body: string; release: () => void } | undefined;
   try {
-    const { beginRpcPreauth } = await import('./rpc-preauth-deadline.ts');
-    preauth = beginRpcPreauth(request);
     ingress = await (
       await options.getRpcBodyBudget()
-    ).read(preauth.request, options.maxRpcBodyBytes);
-  } catch (error) {
-    preauth?.finish();
-    return rpcErrorResponse(null, preauth?.deadlineError() ?? error);
-  }
-  try {
+    ).read(request, options.maxRpcBodyBytes, signal);
     const rpcBody = ingress.body;
     // The checked route checks its envelope after authentication and the protocol: a caller on
     // another protocol is told so before the proxy reads what its own protocol defines.
     const envelopeRefusal =
       route === DAEMON_HTTP_CHECKED_RPC_ROUTE ? null : refuseInvalidRpcEnvelope(rpcBody);
     if (envelopeRefusal) return envelopeRefusal;
-    try {
-      const caller = await authenticateCaller(preauth.request, options, rpcBody);
-      preauth.signal.throwIfAborted();
-      preauth.finish();
-      return await handleDaemonRoute(request, route, options, instanceId, rpcBody, caller);
-    } catch (error) {
-      return rpcErrorResponse(readJsonRpcId(rpcBody), preauth.deadlineError() ?? error);
+    const caller = await authenticateCaller(request, options, rpcBody, signal);
+    signal.throwIfAborted();
+    clearTimeout(deadline);
+    deadline = undefined;
+    return await handleDaemonRoute(request, route, options, instanceId, rpcBody, caller);
+  } catch (error) {
+    let refusal = error;
+    if (deadline !== undefined && signal.aborted) {
+      refusal =
+        preauth.signal.aborted && signal.reason === preauth.signal.reason
+          ? preauth.signal.reason
+          : createRequestCanceledError(undefined, signal.reason);
     }
+    return rpcErrorResponse(readJsonRpcId(ingress?.body), refusal);
   } finally {
-    preauth.finish();
-    ingress.release();
+    clearTimeout(deadline);
+    ingress?.release();
   }
 }
 
@@ -294,6 +299,7 @@ async function authenticateCaller(
   request: Request,
   options: NormalizedProxyOptions,
   rpcBody: string | undefined,
+  signal: AbortSignal = request.signal,
 ): Promise<ProxyCaller | null> {
   if (!options.authenticate) {
     return isAuthorized(request, options.clientToken ?? '', rpcBody)
@@ -307,12 +313,12 @@ async function authenticateCaller(
         forwardedRequest(request, request.url, {
           method: request.method,
           headers: request.headers,
-          signal: request.signal,
+          signal,
           ...(rpcBody !== undefined ? { body: rpcBody } : {}),
         }),
       ),
     ),
-    request.signal,
+    signal,
   );
   if (!result) return null;
   const tenantId = normalizeTenantId(

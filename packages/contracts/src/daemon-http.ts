@@ -146,6 +146,8 @@ export const DAEMON_RPC_PROTOCOL_VERSION = 4;
  * worst-case escaping. It also bounds the memory one unauthenticated connection can hold.
  */
 export const DAEMON_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
+/** Time for receiving and authenticating an RPC before command execution begins. */
+export const DAEMON_RPC_PREAUTH_TIMEOUT_MS = 5_000;
 
 export const DAEMON_HTTP_INSTANCE_HEADER = 'x-agent-device-instance';
 export const DAEMON_HTTP_UPSTREAM_INSTANCE_HEADER = 'x-agent-device-upstream-instance';
