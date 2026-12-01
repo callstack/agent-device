@@ -254,7 +254,11 @@ test.each([
     rebooted = true;
     const finish = started.pendingHandle.transfer().finish();
     const settled = settles
-      ? expect(finish).resolves.toEqual({ status: 'ended', cause: 'boot-ended' })
+      ? expect(finish).resolves.toEqual({
+          status: 'ended',
+          cause: 'boot-ended',
+          cleanup: { status: 'cleaned' },
+        })
       : expect(finish).rejects.toThrow('rotation start failed');
     await vi.advanceTimersByTimeAsync(1_000);
     await settled;

@@ -98,6 +98,7 @@ export function makeDurableCaptureStartResult(
       ({
         status: 'completed',
         result: { backend: 'android', outputPath: '/tmp/app.log', completedAt: 2 },
+        cleanup: { status: 'cleaned' },
       } as const)
     );
   });

@@ -211,6 +211,7 @@ export function makeTestAppLogResource(
     finish: async () => ({
       status: 'completed',
       result: { backend: options.backend, outputPath, completedAt: Date.now() },
+      cleanup: { status: 'cleaned' as const },
     }),
     forceCleanup: async () => ({ status: 'cleaned' }),
   });

@@ -33,6 +33,7 @@ describe('provider app-log poller', () => {
     await expect(finishing).resolves.toEqual({
       status: 'completed',
       result: { backend: 'ios-simulator', outputPath: '/sessions/one/app.log', completedAt: 100 },
+      cleanup: { status: 'cleaned' },
     });
     expect(reader.readLogs).toHaveBeenCalledTimes(1);
     expect(readerDisposed).toBe(true);

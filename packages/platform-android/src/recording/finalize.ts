@@ -15,7 +15,7 @@ import {
 } from '@agent-device/capture-kit/recording-stop-sequence';
 import type { JsonObject } from '@agent-device/contracts/client';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { errorMessage } from '@agent-device/kernel/errors';
+import { DURABLE_RESOURCE_REASONS, errorMessage } from '@agent-device/kernel/errors';
 import { measureCapturedWindow } from './captured-window.ts';
 import { chunkPathAt } from '@agent-device/capture-kit/recording-output-path';
 import {
@@ -133,8 +133,12 @@ async function stopAndExportAndroidRecording(
         await pullChunks(transport, evidence.chunks, collectedPath, (hostPath) =>
           host.screenRecording.finalize.sniff({ outputPath: hostPath }),
         );
-        // The set's size is a host fact a stop with no marker left needs to finish it.
-        progress?.record({ [COLLECTED_CHUNKS_KEY]: evidence.chunks.length });
+        // The set's size is a host fact a stop with no marker left needs to finish it, and the
+        // device paths are what lets that stop verify the chunks are gone.
+        progress?.record({
+          [COLLECTED_CHUNKS_KEY]: evidence.chunks.length,
+          [COLLECTED_REMOTE_PATHS_KEY]: evidence.chunks.map((chunk) => chunk.remotePath),
+        });
       },
       finalize: ({ collectedPath, exportPath, stoppedAtMs }) =>
         exportCollectedChunks({
@@ -154,6 +158,7 @@ async function stopAndExportAndroidRecording(
 }
 
 const COLLECTED_CHUNKS_KEY = 'androidCollectedChunks';
+const COLLECTED_REMOTE_PATHS_KEY = 'androidCollectedRemotePaths';
 
 /**
  * How many chunks the journaled stop collected or exported, when its record holds that fact: the
@@ -169,12 +174,14 @@ export function journaledChunkCount(learned: JsonObject | undefined): number | u
 /**
  * Finishes a recording from its record's journal alone, when the device no longer holds its marker
  * (ADR 0024 2.5). The journaled collected set or export is the video on the host, so it is finalized
- * or replayed exactly as the stop that journaled it would have. With no native evidence, nothing on
- * the device is published or removed, and no native-path disposition is claimed.
+ * or replayed exactly as the stop that journaled it would have, even with the device offline. With
+ * no native evidence nothing on the device is removed, so the finish completes only once the device
+ * answers that every journaled chunk is gone; until then it stays pending.
  */
 export async function finishFromJournal(
   params: Readonly<{
     host: PlatformRuntimeHost;
+    transport: Transport;
     recording: ScreenRecordingLiveSnapshot;
     startedAtMs: number;
     chunkCount: number;
@@ -182,6 +189,7 @@ export async function finishFromJournal(
   }>,
 ): Promise<FinishOutcome<ScreenRecordingCompletion>> {
   const { host, recording, chunkCount } = params;
+  const remotePaths = params.progress?.learned?.[COLLECTED_REMOTE_PATHS_KEY];
   const unjournaled = async (): Promise<never> => {
     throw new Error('Android recording journal holds no collected set to finish from');
   };
@@ -204,8 +212,33 @@ export async function finishFromJournal(
       discard: (collectedPath) => discardCollectedChunks(host, collectedPath, chunkCount),
     },
   });
-  const { nativePathDisposition: _unknown, ...result } = outcome.result;
-  return { status: 'completed', result };
+  if (!Array.isArray(remotePaths) || !remotePaths.every((path) => typeof path === 'string')) {
+    return {
+      status: 'cleanup-pending',
+      reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
+      message:
+        'The Android recording was exported, but its journal names no device files to verify.',
+    };
+  }
+  for (const remotePath of remotePaths) {
+    const exists = await params.transport.exists(remotePath).catch(() => 'uncertain' as const);
+    if (exists === false) continue;
+    return {
+      status: 'cleanup-pending',
+      reason:
+        exists === true
+          ? DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason
+          : DURABLE_RESOURCE_REASONS.ownerUnavailable.reason,
+      message: `The Android recording was exported, but the device ${
+        exists === true ? 'still holds' : 'did not answer for'
+      } ${remotePath}.`,
+    };
+  }
+  return {
+    status: 'completed',
+    result: { ...outcome, nativePathDisposition: 'retired' },
+    cleanup: { status: 'already-missing' },
+  };
 }
 
 /** Copies the collected set onto the caller's paths and finalizes the export, never the pulled set. */
@@ -329,23 +362,29 @@ async function recordCompletionAndDisposeChunks(
     evidence: NativeManifest;
     manifestPath: string;
   }>,
-  outcome: Readonly<{ status: 'completed'; result: ScreenRecordingCompletion }>,
+  result: ScreenRecordingCompletion,
 ): Promise<FinishOutcome<ScreenRecordingCompletion>> {
   const { transport, evidence, manifestPath } = params;
   await persistNativeManifest(
     transport,
     manifestPath,
-    createCompletedNativeManifest(evidence, outcome.result),
+    createCompletedNativeManifest(evidence, result),
   );
   await cleanupChunks(transport, evidence.chunks);
   // Disposal is over once the device stops showing the chunks. A removal the device reported but did
-  // not perform stays owed instead of being declared done by the call's return value.
+  // not perform stays owed instead of being declared done by the call's return value, and the next
+  // stop replays the journaled export and removes them again.
+  if ((await nativeChunksDisposition(transport, evidence.chunks)) !== 'retired') {
+    return {
+      status: 'cleanup-pending',
+      reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+      message: 'The Android recording was exported, but the device still shows its chunks.',
+    };
+  }
   return {
     status: 'completed',
-    result: {
-      ...outcome.result,
-      nativePathDisposition: await nativeChunksDisposition(transport, evidence.chunks),
-    },
+    result: { ...result, nativePathDisposition: 'retired' },
+    cleanup: { status: 'cleaned' },
   };
 }
 

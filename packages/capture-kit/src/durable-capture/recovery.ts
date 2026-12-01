@@ -174,6 +174,14 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
   envelope: DurableResourceEnvelope<K>,
   authority: DurableCaptureRecoveryAuthority<K, H, C>,
 ): Promise<boolean> {
+  const cleanupDescriptor = async () =>
+    isConfirmedCleanup(
+      await cleanupDurableCaptureDescriptor(params.definition, {
+        envelope,
+        resourcePath,
+        cleanup: () => authority.control.cleanup(envelope),
+      }),
+    );
   try {
     switch (authority.reattached.status) {
       case 'active': {
@@ -211,22 +219,27 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
         return isConfirmedCleanup(cleanup);
       }
       case 'completed':
-        await transitionTerminalDurableCapture(params.definition.store, {
+        return await transitionTerminalDurableCapture(params.definition.store, {
           resourcePath,
           envelope,
           metadata: {
             ...params.definition.completionMetadata(authority.reattached.result),
             ...SETTLED_BY_RECOVERY_METADATA,
           },
+          cleanup: authority.reattached.cleanup,
         });
-        return true;
-      case 'missing':
-        await transitionTerminalDurableCapture(params.definition.store, {
+      case 'missing': {
+        const missing = authority.reattached;
+        const settled = await transitionTerminalDurableCapture(params.definition.store, {
           resourcePath,
           envelope,
-          metadata: missingOutcomeMetadata(authority.reattached.cause),
+          metadata: missingOutcomeMetadata(missing.cause),
+          cleanup: missing.cause === undefined ? undefined : missing.cleanup,
         });
-        return true;
+        // A missing answer without proof cannot resolve a pending cleanup; the exact owner's
+        // descriptor cleanup is what confirms it, or keeps it pending.
+        return settled || (await cleanupDescriptor());
+      }
       case 'unreattachable': {
         if (!allowsDurableCaptureDescriptorCleanup(authority.reattached.reason)) {
           report(params, 'retained', resourcePath, {
@@ -235,12 +248,7 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
           });
           return false;
         }
-        const cleanup = await cleanupDurableCaptureDescriptor(params.definition, {
-          envelope,
-          resourcePath,
-          cleanup: () => authority.control.cleanup(envelope),
-        });
-        return isConfirmedCleanup(cleanup);
+        return await cleanupDescriptor();
       }
     }
   } finally {

@@ -305,7 +305,7 @@ async function startAndroidRecording(params: {
         recorderBootId,
         signal: finishSignal,
       });
-      confirmNativeCleanup();
+      if (outcome.status !== 'cleanup-pending') confirmNativeCleanup();
       return outcome;
     },
     forceCleanup: async () => {

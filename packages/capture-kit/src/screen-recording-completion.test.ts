@@ -22,19 +22,16 @@ test('builds the common terminal recording result without dropping finalizer met
       },
     ),
   ).toEqual({
-    status: 'completed',
-    result: {
-      backend: 'backend',
-      outPath: '/tmp/capture.mp4',
-      clientOutPath: '/client/capture.mp4',
-      startedAt: 100,
-      completedAt: 200,
-      stopObservation: { recorder: 'unconfirmed', why: 'no-exit-in-budget' },
-      scope: 'device',
-      showTouches: false,
-      recordOnlySession: false,
-      telemetryPath: '/tmp/capture.telemetry.json',
-    },
+    backend: 'backend',
+    outPath: '/tmp/capture.mp4',
+    clientOutPath: '/client/capture.mp4',
+    startedAt: 100,
+    completedAt: 200,
+    stopObservation: { recorder: 'unconfirmed', why: 'no-exit-in-budget' },
+    scope: 'device',
+    showTouches: false,
+    recordOnlySession: false,
+    telemetryPath: '/tmp/capture.telemetry.json',
   });
   vi.useRealTimers();
 });
@@ -50,8 +47,7 @@ test('records a native-path disposition only when the backend states one', () =>
     gestureEvents: [],
   };
   expect(
-    createScreenRecordingCompletion(snapshot, {}, { stopObservation: { recorder: 'confirmed' } })
-      .result,
+    createScreenRecordingCompletion(snapshot, {}, { stopObservation: { recorder: 'confirmed' } }),
   ).not.toHaveProperty('nativePathDisposition');
   expect(
     createScreenRecordingCompletion(
@@ -61,6 +57,6 @@ test('records a native-path disposition only when the backend states one', () =>
         stopObservation: { recorder: 'confirmed' },
         nativePathDisposition: 'retirable',
       },
-    ).result,
+    ),
   ).toMatchObject({ nativePathDisposition: 'retirable' });
 });

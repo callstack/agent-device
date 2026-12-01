@@ -124,6 +124,8 @@ function createPollerHandle(
       return {
         status: 'completed',
         result: { backend, outputPath: options.outputPath, completedAt: host.clock.now() },
+        // The last read settled and the reader and the output were both disposed.
+        cleanup: { status: 'cleaned' },
       } as const;
     })());
   return createAppLogLiveHandleFromFinish({

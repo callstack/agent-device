@@ -31,13 +31,29 @@ export type CleanupOutcome =
       message?: string;
     }>;
 
+/** A cleanup the device or process confirmed: the only evidence a terminal answer may carry. */
+export type ConfirmedCleanupOutcome = Extract<
+  CleanupOutcome,
+  { status: 'cleaned' | 'already-missing' }
+>;
+
+/**
+ * A terminal answer carries `cleanup`, the confirmed disposal of every native resource the handle
+ * owned. A finish whose disposal is not confirmed answers `cleanup-pending`, even when its result
+ * is already exported.
+ */
 export type FinishOutcome<Result> =
-  | Readonly<{ status: 'completed'; result: Result; alreadyCompleted?: boolean }>
+  | Readonly<{
+      status: 'completed';
+      result: Result;
+      cleanup: ConfirmedCleanupOutcome;
+      alreadyCompleted?: boolean;
+    }>
   /**
    * The finish could not export, and the device proved why: its native owner ended. The handle has
    * already discarded what its verified evidence names, so nothing is left to retry.
    */
-  | Readonly<{ status: 'ended'; cause: ResourceEndedCause }>
+  | Readonly<{ status: 'ended'; cause: ResourceEndedCause; cleanup: ConfirmedCleanupOutcome }>
   | Readonly<{
       status: 'cleanup-pending';
       reason: CleanupPendingReason;
@@ -82,10 +98,16 @@ export type DescriptorDecodeFailureReason = DurableResourceReason<
   'descriptorInvalid' | 'descriptorVersionUnsupported'
 >;
 
+/**
+ * `missing` without a cause says only that nothing is left to reattach; it never settles a record
+ * whose cleanup is pending. A cause is the device's proof the owner ended, and it travels with the
+ * confirmed disposal of what that owner left.
+ */
 export type ReattachOutcome<Handle extends AsyncDisposable, Result> =
   | Readonly<{ status: 'active'; handle: Handle }>
-  | Readonly<{ status: 'completed'; result: Result }>
-  | Readonly<{ status: 'missing'; cause?: ResourceEndedCause }>
+  | Readonly<{ status: 'completed'; result: Result; cleanup: ConfirmedCleanupOutcome }>
+  | Readonly<{ status: 'missing'; cause?: undefined }>
+  | Readonly<{ status: 'missing'; cause: ResourceEndedCause; cleanup: ConfirmedCleanupOutcome }>
   | Readonly<{
       status: 'unreattachable';
       reason: ResourceUnreattachableReason;
@@ -97,9 +119,7 @@ export type ReattachOutcome<Handle extends AsyncDisposable, Result> =
       hint?: string;
     }>;
 
-export function isConfirmedCleanup(
-  outcome: CleanupOutcome,
-): outcome is Extract<CleanupOutcome, { status: 'cleaned' | 'already-missing' }> {
+export function isConfirmedCleanup(outcome: CleanupOutcome): outcome is ConfirmedCleanupOutcome {
   return outcome.status === 'cleaned' || outcome.status === 'already-missing';
 }
 

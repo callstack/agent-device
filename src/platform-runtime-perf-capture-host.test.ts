@@ -215,6 +215,38 @@ test('starts and finishes an Android Perfetto trace', async () => {
   );
 });
 
+test('a teardown that fails after the pull keeps the capture and retries only the teardown', async () => {
+  const capture = androidCapture({ kind: 'perfetto', type: 'trace' });
+  androidNative.startAndroidPerfettoTrace.mockResolvedValue(capture);
+  androidNative.stopAndroidPerfettoTrace.mockResolvedValue({
+    ...capture,
+    action: 'stop',
+    state: 'stopped',
+    stoppedAt: 3,
+    durationMs: 2,
+    summary: { packets: 4 },
+  });
+  androidNative.cleanupAndroidNativePerfSession.mockRejectedValueOnce(new Error('adb offline'));
+  const started = await startAndroidPerfCapture(
+    device,
+    localRuntimeOwner('android'),
+    captureInput({ kind: 'perfetto', mode: 'trace' }),
+  );
+  const handle = started.pendingHandle.transfer();
+
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    message: 'adb offline',
+  });
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'completed',
+    result: { kind: 'perfetto', state: 'stopped' },
+    cleanup: { status: 'cleaned' },
+  });
+  expect(androidNative.stopAndroidPerfettoTrace).toHaveBeenCalledOnce();
+  expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(2);
+});
+
 test('retries a failed Perfetto pull without cleaning the device trace', async () => {
   const remotePath = '/data/misc/perfetto-traces/agent-device-app.trace';
   const capture = { ...androidCapture({ kind: 'perfetto', type: 'trace' }), remotePath };
@@ -259,7 +291,8 @@ test('retries a failed Perfetto pull without cleaning the device trace', async (
   pullFails = false;
   await expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
   expect(remoteTraces).toEqual(new Set());
-  expect(androidNative.cleanupAndroidNativePerfSession).not.toHaveBeenCalled();
+  // Only the collected capture earns the checked teardown that confirms the device trace is gone.
+  expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledOnce();
 });
 
 test('starts, retargets, stops, and reclaims an Apple xctrace capture through one live handle', async () => {

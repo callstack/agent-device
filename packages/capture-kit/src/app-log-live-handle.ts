@@ -24,7 +24,12 @@ export function createAppLogLiveHandle(
   let finish: Promise<FinishOutcome<AppLogCompletion>> | undefined;
   return Object.freeze({
     inspect: () => implementation.inspect(),
-    finish: () => (finish ??= implementation.finish()),
+    // Only a settled finish stays memoized: one whose cleanup is pending is asked again.
+    finish: () =>
+      (finish ??= implementation.finish().then((outcome) => {
+        if (outcome.status === 'cleanup-pending') finish = undefined;
+        return outcome;
+      })),
     ...createRetryableCleanup(() => implementation.forceCleanup(), assertConfirmedCleanup),
   });
 }
@@ -43,7 +48,7 @@ export function createAppLogLiveHandleFromFinish(
       const outcome = await implementation.finish();
       return outcome.status === 'cleanup-pending'
         ? { status: 'cleanup-pending', reason: outcome.reason, message: outcome.message }
-        : { status: 'cleaned' };
+        : outcome.cleanup;
     },
   });
 }

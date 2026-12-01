@@ -124,6 +124,53 @@ test('a host audio handle retries failed termination and disposes only once afte
   });
 });
 
+test('a stop whose helper will not terminate stays pending and keeps the capture it read', async () => {
+  await withStatusDir(async (dir) => {
+    const statusPath = path.join(dir, 'audio-probe.json');
+    let attempts = 0;
+    let exit!: (result: HostCommandResult) => void;
+    const wait = new Promise<HostCommandResult>((resolve) => {
+      exit = resolve;
+    });
+    const host = fakeHost({
+      start: async () => {
+        await fs.writeFile(
+          statusPath,
+          JSON.stringify({ state: 'running', rmsDbfs: [-20], peakDbfs: [-10], sampleCount: 1 }),
+        );
+        return {
+          marker,
+          wait,
+          terminate: async () => {
+            attempts += 1;
+            if (attempts === 1) throw new Error('Termination unavailable');
+            exit({ stdout: '', stderr: '', exitCode: 0 });
+          },
+        };
+      },
+    });
+    const started = await startHostAudioProbe({
+      host,
+      device,
+      owner,
+      input: { sessionId: 's1', statusPath, durationMs: 1000, bucketMs: 500, fence },
+    });
+    const handle = started.pendingHandle.transfer();
+
+    const pending = await handle.finish();
+    assert.equal(pending.status, 'cleanup-pending');
+    // The capture was read before the helper was asked to stop, so a status file the helper
+    // rewrites afterwards does not change the result the retry serves.
+    await fs.writeFile(statusPath, JSON.stringify({ state: 'running', rmsDbfs: [], peakDbfs: [] }));
+    const completed = await handle.finish();
+    assert.equal(completed.status, 'completed');
+    if (completed.status !== 'completed') return;
+    assert.deepEqual(completed.cleanup, { status: 'cleaned' });
+    assert.equal(completed.result.sampleCount, 1);
+    assert.equal(attempts, 2);
+  });
+});
+
 test('descriptor codec round-trips and rejects malformed bodies', () => {
   const encoded = encodeDurableDescriptor(hostAudioProbeDescriptorCodec, descriptorBody);
   const decoded = hostAudioProbeDescriptorCodec.decode(encoded.body);

@@ -194,7 +194,7 @@ export async function reattachAndroidRecording(params: {
         signal: params.signal,
       });
     case 'journal':
-      return reattachJournal({ host, input, descriptor: record.descriptor });
+      return reattachJournal({ host, transport, input, descriptor: record.descriptor });
     case 'gone':
       return { status: 'missing' as const };
     case 'fenced':
@@ -284,15 +284,17 @@ async function discardEvidence(
 
 /**
  * A handle over a recording that only its record's journal still describes. It finishes the host
- * video the journal names; it holds no native evidence, so it removes nothing from the device. A
- * journal written before the facts this needs were kept is not finishable, and stays retained.
+ * video the journal names; it holds no native evidence, so it removes nothing from the device and
+ * completes only once the device answers that the journaled chunks are gone. A journal written before
+ * the facts this needs were kept is not finishable, and stays retained.
  */
 function reattachJournal(params: {
   host: PlatformRuntimeHost;
+  transport: Transport;
   input: Parameters<ScreenRecordingRuntimeOperations['screenRecordingReattach']>[0];
   descriptor: AndroidRecordingDescriptor;
 }) {
-  const { host, input, descriptor } = params;
+  const { host, transport, input, descriptor } = params;
   const chunkCount = journaledChunkCount(input.envelope.metadata);
   const { startedAt } = descriptor;
   if (chunkCount === undefined || startedAt === undefined)
@@ -305,12 +307,14 @@ function reattachJournal(params: {
     finish: async (current, progress) =>
       await finishFromJournal({
         host,
+        transport,
         recording: current,
         startedAtMs: startedAt,
         chunkCount,
         progress,
       }),
-    forceCleanup: async () => ({ status: 'already-missing' }) as const,
+    // Nothing on the device is this handle's to remove; a disposal confirms nothing over the journal.
+    forceCleanup: async () => journaledVideoPending(),
   });
   return { status: 'active' as const, handle: releasingOnlyOnDispose(handle) };
 }
@@ -327,21 +331,37 @@ async function reattachEvidence(params: {
   const { host, transport, device, input, descriptor, evidence, signal } = params;
   if (evidence.completion !== undefined) {
     const observed = await observeCompletedEvidence(transport, evidence);
-    if (observed.status === 'terminal')
+    if (observed.status !== 'terminal')
+      return unreattachable(
+        DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
+        'Android recording completed evidence still names a live or unverifiable recorder.',
+      );
+    // The marker froze its disposition when the chunks were still owed a removal, so the replay
+    // answers that field from the device in front of it (ADR 0024 2.3).
+    const result = { ...evidence.completion, nativePathDisposition: 'retired' as const };
+    if (observed.nativePathDisposition === 'retired')
       return {
         status: 'completed' as const,
-        // The marker froze its disposition when the chunks were still owed a removal, so the replay
-        // answers that field from the device in front of it (ADR 0024 2.3). A recording whose chunks
-        // were disposed of while the daemon was down is not still owed a retirement.
-        result: {
-          ...evidence.completion,
-          nativePathDisposition: observed.nativePathDisposition,
-        },
+        result,
+        cleanup: { status: 'already-missing' as const },
       };
-    return unreattachable(
-      DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
-      'Android recording completed evidence still names a live or unverifiable recorder.',
+    // Chunks the device still shows are removed under the exact-owner checks of the verified cleanup,
+    // and the export the marker names completes only once that removal is confirmed.
+    const disposeEvidence = async () =>
+      await cleanupVerifiedAndroidEvidence(transport, evidence, descriptor.manifestPath);
+    const recording = inputFromDescriptor(
+      input.envelope.sessionId,
+      input.envelope.fence,
+      descriptor,
     );
+    const handle = createScreenRecordingLiveHandle(snapshot(recording, evidence.startedAt), {
+      finish: async () => {
+        const cleanup = await disposeEvidence();
+        return isConfirmedCleanup(cleanup) ? { status: 'completed', result, cleanup } : cleanup;
+      },
+      forceCleanup: disposeEvidence,
+    });
+    return { status: 'active' as const, handle: releasingOnlyOnDispose(handle) };
   }
   if (evidence.pendingRemotePath !== undefined)
     return unreattachable(
@@ -383,10 +403,9 @@ async function reattachEvidence(params: {
     input.envelope.fence,
     descriptor,
   );
-  let nativeCleanupConfirmed = false;
   const handle = createScreenRecordingLiveHandle(snapshot(inputForHandle, evidence.startedAt), {
-    finish: async (current, progress, signal) => {
-      const outcome = await finalizeAndroidRecording({
+    finish: async (current, progress, signal) =>
+      await finalizeAndroidRecording({
         host,
         transport,
         evidence,
@@ -397,14 +416,9 @@ async function reattachEvidence(params: {
         progress,
         recorderBootId: descriptor.recorderBootId,
         signal,
-      });
-      nativeCleanupConfirmed = true;
-      return outcome;
-    },
+      }),
     forceCleanup: async (_current, signal) =>
-      nativeCleanupConfirmed
-        ? ({ status: 'cleaned' } as const)
-        : await cleanupAndroidRecording({ transport, device, input, signal }),
+      await cleanupAndroidRecording({ transport, device, input, signal }),
   });
   return { status: 'active' as const, handle: releasingOnlyOnDispose(handle) };
 }

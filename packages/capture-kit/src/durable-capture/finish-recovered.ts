@@ -74,7 +74,7 @@ export async function finishRecoveredDurableCapture<
           signal: params.scope.signal,
         });
       case 'completed': {
-        const result = authority.reattached.result;
+        const { result, cleanup } = authority.reattached;
         await withDurableCaptureResourceFence({
           store: definition.store,
           resourcePath: params.resourcePath,
@@ -86,6 +86,7 @@ export async function finishRecoveredDurableCapture<
             transitionFinishOutcome(definition, lease, {
               status: 'completed',
               result,
+              cleanup,
               alreadyCompleted: true,
             });
           },
@@ -93,8 +94,8 @@ export async function finishRecoveredDurableCapture<
         return result;
       }
       case 'missing': {
-        const { cause } = authority.reattached;
-        if (cause === undefined)
+        const missing = authority.reattached;
+        if (missing.cause === undefined)
           throw new AppError(
             'COMMAND_FAILED',
             `${capitalizeDurableCaptureLabel(definition.displayName)} is missing`,
@@ -106,9 +107,10 @@ export async function finishRecoveredDurableCapture<
         await transitionTerminalDurableCapture(definition.store, {
           resourcePath: params.resourcePath,
           envelope,
-          metadata: missingOutcomeMetadata(cause),
+          metadata: missingOutcomeMetadata(missing.cause),
+          cleanup: missing.cleanup,
         });
-        return { status: 'ended', cause };
+        return { status: 'ended', cause: missing.cause };
       }
       case 'unreattachable':
         // A user stop never disposes of what it could not reattach: the record and the native

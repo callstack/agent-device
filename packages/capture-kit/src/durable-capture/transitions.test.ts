@@ -364,3 +364,50 @@ test.each(['rebuild', 'retire', 'handle', 'token', 'generation'] as const)(
     else expect(current).toBe(before);
   },
 );
+
+test('a finish whose cleanup is pending keeps the record open until a retry confirms it', async () => {
+  const context = makeDurableCaptureContext();
+  const definition = createTestCaptureDefinition(testCaptureStore, 'preserve-retry-material');
+  const start = makeDurableCaptureStartResult(context);
+  start.handle.finish
+    .mockResolvedValueOnce({
+      status: 'cleanup-pending',
+      reason: 'cleanup-unconfirmed',
+      message: 'device still holds the file',
+    })
+    .mockResolvedValueOnce({
+      status: 'completed',
+      result: { outputPath: '/tmp/app.log', completedAt: 2 },
+      cleanup: { status: 'already-missing' },
+    });
+  await adoptStartedDurableCapture(
+    definition,
+    { ...context, ...start, throwIfCanceled: () => {} },
+    context.resourcePath,
+  );
+  const stop = () =>
+    finishLiveDurableCapture(
+      definition,
+      { binding: context.binding, intent: 'capture' },
+      context.resourcePath,
+    );
+
+  await expect(stop()).rejects.toMatchObject({
+    details: { reason: 'cleanup-unconfirmed', cleanupStatus: 'cleanup-pending' },
+  });
+  expect(start.forceCleanup).not.toHaveBeenCalled();
+  expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
+    envelope: {
+      lifecycle: 'open',
+      metadata: { cleanupStatus: 'cleanup-pending', cleanupPendingReason: 'cleanup-unconfirmed' },
+    },
+  });
+
+  await expect(stop()).resolves.toMatchObject({ outputPath: '/tmp/app.log' });
+  const record = testCaptureStore.read(context.resourcePath);
+  if (record.status !== 'decoded') throw new Error('Expected a decodable record');
+  expect(record.envelope.lifecycle).toBe('completed');
+  expect(record.envelope.metadata).toMatchObject({ cleanupStatus: 'already-missing' });
+  expect(record.envelope.metadata).not.toHaveProperty('cleanupPendingReason');
+  expect(record.envelope.metadata).not.toHaveProperty('cleanupPendingMessage');
+});

@@ -345,16 +345,35 @@ test.each([
       await expect(
         subject.runtime.screenRecordingCleanup({ envelope: record.envelope }),
       ).resolves.toMatchObject({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' });
+      // The video is finished from the journal first, but the device still holds the chunk the journal
+      // names, and nothing proves whose it is now, so the stop stays pending and removes nothing.
+      const pending = subject.recording.finishRecovered(subject.runtime);
+      const refused = expect(pending).rejects.toMatchObject({
+        details: { reason: 'cleanup-unconfirmed', cleanupStatus: 'cleanup-pending' },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await refused;
+      expect(subject.files.exists(subject.outputPath)).toBe(true);
+      expect(subject.recording.manifestRecord()).toMatchObject({
+        status: 'decoded',
+        envelope: { lifecycle: 'open', metadata: { cleanupStatus: 'cleanup-pending' } },
+      });
+
+      // Once the device answers that the chunk is gone, the next stop completes from the journal.
+      subject.remoteFiles.clear();
       const recovered = subject.recording.finishRecovered(subject.runtime);
       const served = expect(recovered).resolves.toMatchObject({ outPath: subject.outputPath });
       await vi.advanceTimersByTimeAsync(5_000);
       await served;
 
-      expect(subject.files.exists(subject.outputPath)).toBe(true);
+      expect(finalizes).toBe(2);
       expect(subject.removed).toEqual([]);
       expect(subject.recording.manifestRecord()).toMatchObject({
         status: 'decoded',
-        envelope: { lifecycle: 'completed', metadata: { outPath: subject.outputPath } },
+        envelope: {
+          lifecycle: 'completed',
+          metadata: { outPath: subject.outputPath, cleanupStatus: 'already-missing' },
+        },
       });
     } finally {
       vi.useRealTimers();

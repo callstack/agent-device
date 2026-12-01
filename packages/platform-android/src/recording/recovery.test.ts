@@ -65,7 +65,6 @@ test('reattaches an ended pid with an artifact as finishable recovery and report
     readManifest: async () =>
       manifest ? { status: 'read' as const, contents: manifest } : { status: 'missing' as const },
     isRunning: async () => false,
-    exists: async () => true,
   });
   const started = await runtime.screenRecordingStart(recordingInput());
   const reattached = await runtime.screenRecordingReattach({ envelope: started.envelope });
@@ -74,6 +73,7 @@ test('reattaches an ended pid with an artifact as finishable recovery and report
     await expect(reattached.handle.finish()).resolves.toMatchObject({
       status: 'completed',
       result: { warning: expect.stringContaining('likely after reaching the 180s platform limit') },
+      cleanup: { status: 'cleaned' },
     });
 });
 
@@ -97,9 +97,10 @@ test('keeps a recording finishable when a reattach cannot ask the device about i
   const reattached = await runtime.screenRecordingReattach({ envelope: started.envelope });
   expect(reattached.status).toBe('active');
   if (reattached.status !== 'active') return;
+  // The recording is exported, and the removal nobody saw happen stays owed.
   await expect(reattached.handle.finish()).resolves.toMatchObject({
-    status: 'completed',
-    result: { nativePathDisposition: 'retirable' },
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
   });
 });
 
@@ -156,6 +157,7 @@ test('returns fenced native completion after a crash between native finalization
       // the device in front of it, so a completed recording is not still owed a retirement it never
       // had to repeat. One value, from the stop and from the replay alike (ADR 0024 2.3).
       result: result.result,
+      cleanup: { status: 'already-missing' },
     });
   }
   expect(removals).toHaveLength(1);
@@ -181,14 +183,43 @@ test('a device that kept the artifact it was told to remove is still owed the re
   const started = await runtime.screenRecordingStart(recordingInput());
   const result = await started.pendingHandle.transfer().finish();
 
-  expect(result.status).toBe('completed');
-  if (result.status !== 'completed') return;
-  expect(result.result.nativePathDisposition).toBe('retirable');
-  await expect(runtime.screenRecordingReattach({ envelope: started.envelope })).resolves.toEqual({
-    status: 'completed',
-    result: result.result,
-  });
+  expect(result).toMatchObject({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' });
+  // The completed marker names chunks the device has not proven gone, so recovery hands back a
+  // handle that replays the export and removes them again, rather than a completion.
+  await expect(
+    runtime.screenRecordingReattach({ envelope: started.envelope }),
+  ).resolves.toMatchObject({ status: 'active' });
   expect(removals).toHaveLength(1);
+});
+
+test('a recovered completed marker completes once the chunks it still names are removed', async () => {
+  let manifest = '';
+  const removals: string[] = [];
+  const runtime = await start({
+    writeManifest: async ({ contents }: { contents: string }) => {
+      manifest = contents;
+    },
+    readManifest: async () =>
+      manifest ? { status: 'read' as const, contents: manifest } : { status: 'missing' as const },
+    remove: async (remotePath: string) => {
+      removals.push(remotePath);
+      return true;
+    },
+    // The first removal is acknowledged and not performed; the second one is.
+    exists: async () => removals.length < 2,
+  });
+  const started = await runtime.screenRecordingStart(recordingInput());
+  const first = await started.pendingHandle.transfer().finish();
+  expect(first.status).toBe('cleanup-pending');
+
+  const reattached = await runtime.screenRecordingReattach({ envelope: started.envelope });
+  if (reattached.status !== 'active') throw new Error('expected a finishing handle');
+  await expect(reattached.handle.finish()).resolves.toMatchObject({
+    status: 'completed',
+    result: { outPath: '/tmp/capture.mp4', nativePathDisposition: 'retired' },
+    cleanup: { status: 'cleaned' },
+  });
+  expect(removals).toHaveLength(2);
 });
 
 test('a probe that cannot answer after a crash leaves the retirement owed', async () => {
@@ -214,13 +245,12 @@ test('a probe that cannot answer after a crash leaves the retirement owed', asyn
   const started = await runtime.screenRecordingStart(recordingInput());
   const result = await started.pendingHandle.transfer().finish();
 
-  expect(result.status).toBe('completed');
-  if (result.status !== 'completed') return;
-  expect(result.result.nativePathDisposition).toBe('retirable');
-  await expect(runtime.screenRecordingReattach({ envelope: started.envelope })).resolves.toEqual({
-    status: 'completed',
-    result: result.result,
-  });
+  expect(result).toMatchObject({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' });
+  // The completed marker names chunks the device has not proven gone, so recovery hands back a
+  // handle that replays the export and removes them again, rather than a completion.
+  await expect(
+    runtime.screenRecordingReattach({ envelope: started.envelope }),
+  ).resolves.toMatchObject({ status: 'active' });
   expect(removals).toHaveLength(1);
 });
 
@@ -262,7 +292,7 @@ test.each([
   ['reassigned to an unrelated process', 'ownership-lost'],
   ['reused by a replacement recorder on the same path', 'foreign-writer'],
 ] as const)(
-  'terminalizes completed evidence whose recorder pid was %s, touching nothing',
+  'hands completed evidence whose recorder pid was %s to a finishing handle, touching nothing',
   async (_name, ownership) => {
     let manifest = '';
     const removals: string[] = [];
@@ -297,21 +327,11 @@ test.each([
       },
     });
 
-    await expect(runtime.screenRecordingReattach({ envelope: started.envelope })).resolves.toEqual({
-      status: 'completed',
-      result: {
-        backend: 'adb screenrecord',
-        outPath: native.outputPath,
-        startedAt: native.startedAt,
-        completedAt: native.startedAt + 1,
-        scope: native.scope,
-        showTouches: native.showTouches,
-        recordOnlySession: native.recordOnlySession,
-        // Nothing was disposed of here, and the disposition the replay serves is read from the
-        // device rather than from the marker — which this marker never carried at all.
-        nativePathDisposition: 'retirable',
-      },
-    });
+    // The chunks are still on the device, so the replay is not a completion yet: the handle removes
+    // them under its own exact-owner checks when it finishes.
+    await expect(
+      runtime.screenRecordingReattach({ envelope: started.envelope }),
+    ).resolves.toMatchObject({ status: 'active' });
     expect(removals).toEqual([]);
     expect(JSON.parse(manifest)).toHaveProperty('completion');
   },

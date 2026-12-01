@@ -69,6 +69,7 @@ export async function resourceAdmissionWorld(
   const finish = vi.fn(async () => ({
     status: 'completed' as const,
     result: { backend: 'android' as const, outputPath: '/tmp/app.log', completedAt: Date.now() },
+    cleanup: { status: 'cleaned' as const },
   }));
   const handle = createTestAppLogLiveHandle({
     inspect: () => ({ backend: 'android', state: 'active', startedAt: 1 }),

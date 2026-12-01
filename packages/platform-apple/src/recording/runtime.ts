@@ -5,10 +5,11 @@ import {
 } from '@agent-device/kernel/device';
 import { AppError, asAppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { execFailureDetails } from '@agent-device/host-kit/command';
-import type {
-  CleanupOutcome,
-  DurableCaptureProgress,
-  FinishOutcome,
+import {
+  type CleanupOutcome,
+  type DurableCaptureProgress,
+  type FinishOutcome,
+  isConfirmedCleanup,
 } from '@agent-device/contracts/durable-resource';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import {
@@ -273,7 +274,6 @@ async function startAppleHostRecording(
                 targetLabel: hostRecordingTargetLabel(device),
                 collectedPath,
                 exportPath,
-                nativePath,
               });
             } catch (exportError) {
               throw recorderExitEndedTheRecording(exportError, recorderExit, recorderResult);
@@ -283,7 +283,9 @@ async function startAppleHostRecording(
             await host.screenRecording.outputs.remove(collectedPath);
           },
         },
-      }),
+      }).then(async (result) =>
+        completeOnceRetired(result, await removeHostRecorderFile(host, nativePath)),
+      ),
     cleanup: async () => {
       const result = await cleanupHostRecorderProcess(nativeProcess);
       if (result.status === 'cleaned' || result.status === 'already-missing') {
@@ -343,7 +345,6 @@ function hostRecorderExportHandle(
               targetLabel: hostRecordingTargetLabel(device),
               collectedPath,
               exportPath,
-              nativePath,
               ...(recording.showTouches
                 ? {
                     overlayUnavailable:
@@ -355,7 +356,9 @@ function hostRecorderExportHandle(
             await host.screenRecording.outputs.remove(collectedPath);
           },
         },
-      }),
+      }).then(async (result) =>
+        completeOnceRetired(result, await removeHostRecorderFile(host, nativePath)),
+      ),
     forceCleanup: async () => await cleanup(),
   });
 }
@@ -428,10 +431,8 @@ async function exportAndRetireRunnerRecording(
         );
         await host.screenRecording.finalize.sniff({ outputPath: collectedPath });
       },
-      // The acknowledged stop proved the writer gone, so the device file is owed a retirement from
-      // here on. Journaling that also keeps a finalization with no other facts readable.
-      finalize: async ({ collectedPath, exportPath }) => ({
-        ...(await finalizeAppleRecordingFromCollected({
+      finalize: async ({ collectedPath, exportPath }) =>
+        await finalizeAppleRecordingFromCollected({
           host,
           snapshot: current,
           targetLabel: 'iOS recording',
@@ -440,9 +441,7 @@ async function exportAndRetireRunnerRecording(
           ...(params.overlayUnavailable === undefined
             ? {}
             : { overlayUnavailable: params.overlayUnavailable }),
-        })),
-        nativePathDisposition: 'retirable',
-      }),
+        }),
       discard: async (collectedPath) => {
         await host.screenRecording.outputs.remove(collectedPath);
       },
@@ -465,7 +464,34 @@ async function exportAndRetireRunnerRecording(
       }`,
     };
   }
-  return { ...exported, result: { ...exported.result, nativePathDisposition: 'retired' } };
+  return completeOnceRetired(exported, retired);
+}
+
+/**
+ * Completes a stop whose export is journaled once the recorder's own file is confirmed gone. Until
+ * then the record stays pending, and the next stop replays the export and repeats only the removal
+ * (ADR 0024 2.3).
+ */
+function completeOnceRetired(
+  result: ScreenRecordingCompletion,
+  cleanup: CleanupOutcome,
+): FinishOutcome<ScreenRecordingCompletion> {
+  return isConfirmedCleanup(cleanup)
+    ? { status: 'completed', result: { ...result, nativePathDisposition: 'retired' }, cleanup }
+    : cleanup;
+}
+
+async function removeHostRecorderFile(
+  host: AppleScreenRecordingOperationHost,
+  nativePath: string,
+): Promise<CleanupOutcome> {
+  return (await host.screenRecording.outputs.remove(nativePath)) === 'removed'
+    ? { status: 'cleaned' }
+    : {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+        message: `The recorder's own file is still on this host: ${nativePath}`,
+      };
 }
 
 async function collectHostRecording(
@@ -562,14 +588,19 @@ async function startAppleRunnerRecording(
     finish: async (current, progress) => {
       const remotePath = result.remotePath;
       if (remotePath === undefined) {
-        // Without a device path the runner wrote the export path itself.
+        // Without a device path the runner wrote the export path itself, so the stop its exact
+        // session acknowledged is what releases the recording.
         await stopRunner();
-        return await completion({
-          host,
-          snapshot: current,
-          targetLabel: device.appleOs === 'macos' ? 'macOS recording' : 'iOS recording',
-          stopObservation: { recorder: 'confirmed' },
-        });
+        return {
+          status: 'completed',
+          result: await completion({
+            host,
+            snapshot: current,
+            targetLabel: device.appleOs === 'macos' ? 'macOS recording' : 'iOS recording',
+            stopObservation: { recorder: 'confirmed' },
+          }),
+          cleanup: { status: 'cleaned' },
+        };
       }
       return await exportAndRetireRunnerRecording({
         host,

@@ -10,7 +10,8 @@ import type { ScreenRecordingFinalizer } from '@agent-device/contracts/screen-re
 /**
  * Builds the one object `record stop` answers with. Every backend states both facts a stop can
  * prove about itself — what became of its recorder, and what became of the path that recorder wrote
- * to (ADR 0024 2.2 and 2.3) — beside the media it finalized.
+ * to (ADR 0024 2.2 and 2.3) — beside the media it finalized. It is the export only: the backend
+ * completes the finish once it has confirmed the disposal of what its recorder left.
  */
 export function createScreenRecordingCompletion(
   snapshot: ScreenRecordingLiveSnapshot,
@@ -25,28 +26,25 @@ export function createScreenRecordingCompletion(
     nativePathDisposition?: NativePathDisposition;
     showTouches?: boolean;
   }>,
-): Readonly<{ status: 'completed'; result: ScreenRecordingCompletion }> {
+): ScreenRecordingCompletion {
   const { stopObservation, nativePathDisposition, showTouches = snapshot.showTouches } = facts;
   return Object.freeze({
-    status: 'completed',
-    result: Object.freeze({
-      backend: snapshot.backend,
-      ...(snapshot.recorderFallbackReason === undefined
-        ? {}
-        : { recorderFallbackReason: snapshot.recorderFallbackReason }),
-      outPath: snapshot.outPath,
-      ...(snapshot.clientOutPath === undefined ? {} : { clientOutPath: snapshot.clientOutPath }),
-      startedAt: snapshot.startedAt,
-      completedAt: Date.now(),
-      stopObservation,
-      ...(nativePathDisposition === undefined ? {} : { nativePathDisposition }),
-      scope: snapshot.scope,
-      showTouches,
-      recordOnlySession: snapshot.recordOnlySession,
-      ...(snapshot.activeSessionApp === undefined
-        ? {}
-        : { activeSessionApp: snapshot.activeSessionApp }),
-      ...finalization,
-    }),
+    backend: snapshot.backend,
+    ...(snapshot.recorderFallbackReason === undefined
+      ? {}
+      : { recorderFallbackReason: snapshot.recorderFallbackReason }),
+    outPath: snapshot.outPath,
+    ...(snapshot.clientOutPath === undefined ? {} : { clientOutPath: snapshot.clientOutPath }),
+    startedAt: snapshot.startedAt,
+    completedAt: Date.now(),
+    stopObservation,
+    ...(nativePathDisposition === undefined ? {} : { nativePathDisposition }),
+    scope: snapshot.scope,
+    showTouches,
+    recordOnlySession: snapshot.recordOnlySession,
+    ...(snapshot.activeSessionApp === undefined
+      ? {}
+      : { activeSessionApp: snapshot.activeSessionApp }),
+    ...finalization,
   });
 }

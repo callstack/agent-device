@@ -123,7 +123,11 @@ test.each(['terminal write', 'native marker'] as const)(
           });
           if (harness.runtime.finish.mock.calls.length === 1)
             throw new Error('Native marker write failed');
-          return { ...outcome, result: { ...result, ...outcome.result, scope: 'app' } };
+          return {
+            status: 'completed',
+            result: { ...result, ...outcome, scope: 'app' },
+            cleanup: { status: 'cleaned' },
+          };
         });
       }
       try {
@@ -165,7 +169,11 @@ test('a failed export checkpoint allows downloading the re-produced recording', 
           discard: async () => {},
         },
       });
-      return { ...outcome, result: { ...result, ...outcome.result, scope: 'app' } };
+      return {
+        status: 'completed',
+        result: { ...result, ...outcome, scope: 'app' },
+        cleanup: { status: 'cleaned' },
+      };
     });
     const manifest = screenRecordingResourceStore.resolvePath(
       harness.sessionStore.resolveSessionDir(harness.sessionName),

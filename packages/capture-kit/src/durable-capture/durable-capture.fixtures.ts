@@ -139,7 +139,11 @@ export function makeDurableCaptureStartResult(
     if (options.finishError) throw options.finishError;
     return (
       options.finish ??
-      ({ status: 'completed', result: { outputPath: '/tmp/app.log', completedAt: 2 } } as const)
+      ({
+        status: 'completed',
+        result: { outputPath: '/tmp/app.log', completedAt: 2 },
+        cleanup: { status: 'cleaned' },
+      } as const)
     );
   });
   // The same shape every shipped live handle has: finish and cleanup run once, and disposing an

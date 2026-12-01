@@ -162,5 +162,5 @@ export async function endFinishByBootOrThrow(
     });
     throw failure;
   }
-  return { status: 'ended', cause: 'boot-ended' };
+  return { status: 'ended', cause: 'boot-ended', cleanup };
 }

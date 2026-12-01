@@ -142,5 +142,7 @@ async function finishPidScopedProcess(
       outputPath: input.options.outputPath,
       completedAt: input.options.host.clock.now(),
     },
+    // Every step settled: the process terminated, its monitor ended and the output closed.
+    cleanup: { status: 'cleaned' },
   } as const;
 }

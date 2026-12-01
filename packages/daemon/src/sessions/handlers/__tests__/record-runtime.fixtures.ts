@@ -169,6 +169,7 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
           showTouches: true,
           recordOnlySession: false,
         },
+        cleanup: { status: 'cleaned' as const },
       };
     }),
     forceCleanup: vi.fn(async () => options.cleanup ?? { status: 'cleaned' as const }),
@@ -204,7 +205,7 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
       } as const;
     }
     return options.reattachEnded
-      ? ({ status: 'missing', cause: 'boot-ended' } as const)
+      ? ({ status: 'missing', cause: 'boot-ended', cleanup: { status: 'cleaned' } } as const)
       : ({ status: 'missing' } as const);
   });
   const cleanup = vi.fn(async () => ({ status: 'cleaned' as const }));

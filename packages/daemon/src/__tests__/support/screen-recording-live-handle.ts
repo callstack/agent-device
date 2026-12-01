@@ -38,6 +38,7 @@ export function makeTestScreenRecordingResource(
         recordOnlySession: snapshot.recordOnlySession,
         ...(snapshot.activeSessionApp ? { activeSessionApp: snapshot.activeSessionApp } : {}),
       },
+      cleanup: { status: 'cleaned' as const },
     }),
     forceCleanup: async () => ({ status: 'cleaned' }),
   });

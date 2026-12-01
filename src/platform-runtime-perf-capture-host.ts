@@ -1,5 +1,9 @@
 import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
-import type { CleanupOutcome, FinishOutcome } from '@agent-device/contracts/durable-resource';
+import {
+  type CleanupOutcome,
+  type FinishOutcome,
+  isConfirmedCleanup,
+} from '@agent-device/contracts/durable-resource';
 import type { DurableDescriptorCodec } from '@agent-device/contracts/durable-resource-envelope';
 import {
   PERF_CAPTURE_RESOURCE_KIND,
@@ -223,25 +227,33 @@ function createCaptureHandle(
   }>,
 ): PerfNativeCaptureLiveHandle {
   let outPath = steps.initialOutPath;
-  let finish: Promise<FinishOutcome<PerfNativeCaptureSnapshot>> | undefined;
-  const clean = async (): Promise<CleanupOutcome> =>
-    await steps.cleanup().then(() => ({ status: 'cleaned' }) as const, cleanupPending);
+  let collected: Promise<PerfNativeCaptureSnapshot> | undefined;
+  const cleanup = createRetryableCleanup(
+    async (): Promise<CleanupOutcome> =>
+      await steps.cleanup().then(() => ({ status: 'cleaned' }) as const, cleanupPending),
+    assertCleanup,
+  );
   return Object.freeze({
     inspect: steps.inspect,
     setOutputPath: (value: string) => {
       outPath = value;
     },
-    finish: async () =>
+    finish: async (): Promise<FinishOutcome<PerfNativeCaptureSnapshot>> => {
       // Only a collected capture stays memoized. A stop the profiler refused has to be re-driven by
       // the next `perf stop`, which re-pulls the artifact ADR 0024 rule 6 leaves on the device.
-      (finish ??= steps.finish(outPath).then(
-        (result) => ({ status: 'completed', result }) as const,
-        (error: unknown) => {
-          finish = undefined;
-          throw error;
-        },
-      )),
-    ...createRetryableCleanup(clean, assertCleanup),
+      collected ??= steps.finish(outPath).catch((error: unknown) => {
+        collected = undefined;
+        throw error;
+      });
+      const result = await collected;
+      // The checked teardown confirms the profiler and its device artifact are gone; until it does,
+      // the pulled capture is kept and the next stop repeats only the teardown.
+      const teardown = await cleanup.forceCleanup();
+      return isConfirmedCleanup(teardown)
+        ? { status: 'completed', result, cleanup: teardown }
+        : teardown;
+    },
+    ...cleanup,
   });
 }
 

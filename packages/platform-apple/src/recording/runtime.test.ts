@@ -271,6 +271,59 @@ test('a simulator stop exports from a copy and retires the file the recorder own
   expect(files.exists(collectedPath)).toBe(false);
 });
 
+test('a simulator recorder file the host keeps holds the stop pending, and the retry only removes it', async () => {
+  const exportPath = recordingOutputPath('kept-native.mp4');
+  const nativePath = exportPath.replace(/\.mp4$/, '.native.mp4');
+  const files = recordingFileStore();
+  let hostKeepsNative = true;
+  const finalize = vi.fn(async () => ({}));
+  const journal: JsonObject = {};
+  const progress = Object.freeze({
+    learned: journal,
+    record: (fact: JsonObject) => Object.assign(journal, fact),
+  });
+  const operations = createAppleScreenRecordingOperations({
+    host: appleHost({
+      files,
+      apple: {
+        startSimulator: async () => ({
+          markers: [processIdentity],
+          wait: Promise.resolve({ stdout: '', stderr: '', exitCode: 0 }),
+          terminate: async () => {},
+        }),
+      },
+      outputs: {
+        remove: async (filePath) => {
+          if (filePath === nativePath && hostKeepsNative) return 'present';
+          return await files.outputs.remove(filePath);
+        },
+      },
+      complete: finalize,
+    }),
+    device: simulator,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+  const handle = (
+    await operations.screenRecordingStart({ ...input(), outputPath: exportPath })
+  ).pendingHandle.transfer();
+
+  await expect(handle.finish(progress)).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
+  });
+  expect(files.exists(exportPath)).toBe(true);
+
+  hostKeepsNative = false;
+  await expect(handle.finish(progress)).resolves.toMatchObject({
+    status: 'completed',
+    result: { outPath: exportPath, nativePathDisposition: 'retired' },
+    cleanup: { status: 'cleaned' },
+  });
+  expect(finalize).toHaveBeenCalledOnce();
+  expect(files.exists(nativePath)).toBe(false);
+});
+
 test('a simulator recording carries the caller fps from start to the finalizer', async () => {
   for (const fps of [15, undefined]) {
     const requests: Readonly<{ fps?: number }>[] = [];

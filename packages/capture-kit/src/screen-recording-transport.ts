@@ -131,11 +131,17 @@ export async function startTransportScreenRecording<Collectible>(params: {
           ...(current.exportQuality === undefined ? {} : { exportQuality: current.exportQuality }),
           targetLabel: transport.targetLabel,
         });
-        return createScreenRecordingCompletion(current, finalization, {
-          // The provider acknowledged the stop and nothing else writes the export.
-          stopObservation: { recorder: 'confirmed' },
-          showTouches: false,
-        });
+        return {
+          status: 'completed',
+          result: createScreenRecordingCompletion(current, finalization, {
+            // The provider acknowledged the stop and nothing else writes the export.
+            stopObservation: { recorder: 'confirmed' },
+            showTouches: false,
+          }),
+          // The acknowledged stop of this exact recording is what releases it: the recorder writes
+          // the export itself, or hands over a download the provider owns, so nothing else is left.
+          cleanup: { status: 'cleaned' },
+        } as const;
       },
       forceCleanup: async () => {
         try {

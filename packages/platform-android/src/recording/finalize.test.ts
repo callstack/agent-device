@@ -157,10 +157,12 @@ test('a chunked export the finalizer refuses leaves the caller paths empty and t
   expect(files.exists('/tmp/capture.collected.part-002.mp4')).toBe(true);
 });
 
-test('answers with the disposition the device shows after disposal', async () => {
+test('keeps the export and stays pending while the device still shows its chunks', async () => {
+  const files = recordingFileStore();
   const host = recordingHost({
-    // The device agrees to every removal and then keeps listing the file, which is the case the
-    // disposition exists for: the caller is told the chunks are still owed a removal.
+    files,
+    // The device agrees to every removal and then keeps listing the file, so the removal is still
+    // owed and the finish cannot complete.
     exists: async () => true,
   });
   const transport = await host.screenRecording.android.resolve(androidRecordingDevice);
@@ -174,10 +176,8 @@ test('answers with the disposition the device shows after disposal', async () =>
     startedAtMs: 1,
   });
 
-  expect(outcome.status).toBe('completed');
-  if (outcome.status !== 'completed') return;
-  expect(outcome.result.stopObservation).toEqual({ recorder: 'confirmed' });
-  expect(outcome.result.nativePathDisposition).toBe('retirable');
+  expect(outcome).toMatchObject({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' });
+  expect(files.exists('/tmp/capture.mp4')).toBe(true);
 });
 
 test('discloses the finalizer, the platform limit, and the split in one answer', async () => {

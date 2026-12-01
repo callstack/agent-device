@@ -217,12 +217,15 @@ test('a record stop that fails after collecting resumes through the fence withou
     },
     {
       // The real sequence behind the real handle: only the device work is counted.
-      finish: (snapshot, progress) =>
-        stopAndExportScreenRecording({
+      finish: async (snapshot, progress) => ({
+        status: 'completed',
+        result: await stopAndExportScreenRecording({
           snapshot,
           progress,
           steps: { stop: signals, collect: copies, finalize: exports, discard: async () => {} },
         }),
+        cleanup: { status: 'cleaned' },
+      }),
       forceCleanup: async () => ({ status: 'cleaned' }),
     },
   );
@@ -454,8 +457,9 @@ async function adoptCommittedRecording(prefix: string) {
       gestureEvents: [],
     },
     {
-      finish: (snapshot, progress) =>
-        stopAndExportScreenRecording({
+      finish: async (snapshot, progress) => ({
+        status: 'completed',
+        result: await stopAndExportScreenRecording({
           snapshot,
           progress,
           steps: {
@@ -465,6 +469,8 @@ async function adoptCommittedRecording(prefix: string) {
             discard: async () => {},
           },
         }),
+        cleanup: { status: 'cleaned' },
+      }),
       forceCleanup: async () => ({ status: 'cleaned' }),
     },
   );

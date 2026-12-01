@@ -168,6 +168,7 @@ function makeIosSimulatorRecordingSession(
             showTouches: false,
             recordOnlySession: false,
           },
+          cleanup: { status: 'cleaned' as const },
         } as const),
   );
   const forceCleanup = vi.fn(async () =>

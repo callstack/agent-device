@@ -180,30 +180,45 @@ test('retries zero-byte Harmony staging and retains media when finalization fail
   expect(removeMedia).not.toHaveBeenCalled();
 });
 
-test('reports unconfirmed completed-artifact cleanup without clobbering finalizer warnings', async () => {
+test('an export whose device artifacts were not removed stays pending and retries only the removals', async () => {
+  const stop = vi.fn(async () => success());
+  const pull = vi.fn(async () => success());
+  let stagingRemoved = false;
+  const remove = vi.fn(async () => stagingRemoved);
+  const removeMedia = vi.fn(async () => true);
   const operations = createHarmonyScreenRecordingOperations({
     host: harmonyHost({
-      remove: async () => false,
-      removeMedia: async () => false,
+      stop,
+      pull,
+      remove,
+      removeMedia,
       complete: async () => ({ warning: 'finalizer warning.' }),
     }),
     device,
     owner: localRuntimeOwner('harmonyos'),
     signal: new AbortController().signal,
   });
-  const started = await operations.screenRecordingStart(input());
+  const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
 
-  await expect(started.pendingHandle.transfer().finish()).resolves.toMatchObject({
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
+    message: expect.stringContaining('staging artifact'),
+  });
+  stagingRemoved = true;
+  await expect(handle.finish()).resolves.toMatchObject({
     status: 'completed',
     result: {
       stopObservation: { recorder: 'confirmed' },
-      // The recorder confirmed, so the two artifacts the device refused to remove are owed a
-      // disposal rather than forbidden from one.
-      nativePathDisposition: 'retirable',
-      warning:
-        'finalizer warning. HarmonyOS recording completed, but cleanup was not confirmed for the staging artifact and media-library artifact.',
+      nativePathDisposition: 'retired',
+      warning: 'finalizer warning.',
     },
+    cleanup: { status: 'cleaned' },
   });
+  // One toggle, one pull: the retry repeats only the removal still owed, and not the confirmed one.
+  expect(stop).toHaveBeenCalledOnce();
+  expect(pull).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledOnce();
 });
 
 test('compensates finalizer failure without stopping the native recorder twice', async () => {

@@ -26,8 +26,8 @@ test('signals the recorder, collects a sibling copy, and finalizes that copy int
       },
     ],
   ]);
-  assert.deepEqual(outcome.result.stopObservation, { recorder: 'confirmed' });
-  assert.equal(outcome.result.nativePathDisposition, 'retired');
+  assert.deepEqual(outcome.stopObservation, { recorder: 'confirmed' });
+  assert.equal(outcome.nativePathDisposition, 'retired');
   assert.deepEqual(manifest.read(), {
     stopObservation: { recorder: 'confirmed' },
     stoppedAtMs: STOPPED_AT_MS,
@@ -76,7 +76,7 @@ test('discloses what the recorder did beside the export it produced', async () =
 
   const outcome = await stopAndExportScreenRecording({ steps, snapshot: snapshot() });
 
-  assert.equal(outcome.result.warning, '2 chunks were merged recorder exited early');
+  assert.equal(outcome.warning, '2 chunks were merged recorder exited early');
 });
 
 test('asks the recorder again when the previous attempt signalled it and never confirmed it', async () => {
@@ -92,7 +92,7 @@ test('asks the recorder again when the previous attempt signalled it and never c
   });
 
   assert.equal(steps.stop.mock.calls.length, 1);
-  assert.deepEqual(outcome.result.stopObservation, { recorder: 'confirmed' });
+  assert.deepEqual(outcome.stopObservation, { recorder: 'confirmed' });
   assert.deepEqual(manifest.read()?.stopObservation, { recorder: 'confirmed' });
 });
 
@@ -119,7 +119,7 @@ test('never signals or retires the path of a recorder reported lost', async () =
   });
 
   assert.equal(steps.stop.mock.calls.length, 0);
-  assert.deepEqual(outcome.result.stopObservation, { recorder: 'lost', why: 'owner-session-lost' });
+  assert.deepEqual(outcome.stopObservation, { recorder: 'lost', why: 'owner-session-lost' });
 });
 
 test('resumes from the collected copy instead of collecting again', async () => {
@@ -174,8 +174,8 @@ test('serves every field a journaled finalization carries, chunks and captured l
   });
 
   assert.deepEqual(retry.finalize.mock.calls, []);
-  assert.deepEqual(outcome.result.chunks, chunks);
-  assert.equal(outcome.result.capturedDurationMs, 181_500);
+  assert.deepEqual(outcome.chunks, chunks);
+  assert.equal(outcome.capturedDurationMs, 181_500);
 });
 
 test('commits a journaled finalization without writing the export a second time', async () => {
@@ -198,9 +198,9 @@ test('commits a journaled finalization without writing the export a second time'
   });
 
   assert.deepEqual(steps.finalize.mock.calls, []);
-  assert.equal(outcome.result.telemetryPath, '/tmp/recording.telemetry.json');
-  assert.equal(outcome.result.warning, 'overlay skipped');
-  assert.equal(outcome.result.nativePathDisposition, 'retirable');
+  assert.equal(outcome.telemetryPath, '/tmp/recording.telemetry.json');
+  assert.equal(outcome.warning, 'overlay skipped');
+  assert.equal(outcome.nativePathDisposition, 'retirable');
 });
 
 test('restarts a step whose checkpoint it cannot vouch for', async () => {

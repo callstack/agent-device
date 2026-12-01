@@ -1,5 +1,7 @@
 import {
   type CleanupOutcome,
+  type CleanupPendingReason,
+  type ConfirmedCleanupOutcome,
   type DurableCaptureProgress,
   type FinishOutcome,
   type LiveResourceHandle,
@@ -325,10 +327,11 @@ export function transitionCleanupOutcome<K extends string>(
 ): void {
   if (isConfirmedCleanup(outcome)) {
     lease.transition('completed', {
-      metadata: committedMetadata(lease.envelope.metadata, {
-        cleanupStatus: outcome.status,
-        ...endedCauseMetadata(outcome.cause),
-      }),
+      metadata: committedMetadata(
+        lease.envelope.metadata,
+        endedCauseMetadata(outcome.cause),
+        outcome,
+      ),
     });
     return;
   }
@@ -344,24 +347,41 @@ export function transitionCleanupOutcome<K extends string>(
 }
 
 /**
- * The metadata every commit writes. A commit settles the record, so a cleanup an earlier attempt
- * journaled as pending is resolved by it: its fields go, and the record never states both.
+ * The metadata every commit writes. Only a confirmed cleanup resolves one an earlier attempt journaled
+ * as pending: its fields go, and the record never states both. A commit without a receipt is allowed
+ * only for a record that owes no cleanup.
  */
-function committedMetadata(current: JsonObject | undefined, facts: JsonObject): JsonObject {
+function committedMetadata(
+  current: JsonObject | undefined,
+  facts: JsonObject,
+  cleanup: ConfirmedCleanupOutcome | undefined,
+): JsonObject {
+  if (cleanup === undefined && holdsPendingCleanup(current)) {
+    throw new TypeError('A record whose cleanup is pending is settled only by a confirmed cleanup');
+  }
   const {
     cleanupPendingReason: _reason,
     cleanupPendingMessage: _message,
     ...settled
   } = current ?? {};
   if (settled.cleanupStatus === 'cleanup-pending') delete settled.cleanupStatus;
-  return { ...settled, ...facts, phase: 'completed' };
+  return {
+    ...settled,
+    ...facts,
+    ...(cleanup === undefined ? {} : { cleanupStatus: cleanup.status }),
+    phase: 'completed',
+  };
+}
+
+function holdsPendingCleanup(metadata: JsonObject | undefined): boolean {
+  return metadata?.cleanupStatus === 'cleanup-pending';
 }
 
 /**
  * A finish whose device proved the native owner ended. Its record is committed with that cause, so a
  * retry, and a stop after recovery settled it first, read the same answer from the record.
  */
-export type DurableCaptureEnded = Extract<FinishOutcome<never>, { status: 'ended' }>;
+export type DurableCaptureEnded = Readonly<{ status: 'ended'; cause: ResourceEndedCause }>;
 
 /**
  * The completion of a kind whose handles never report an ended owner. An ended answer from one of
@@ -423,8 +443,10 @@ export function readDurableCaptureSettledByRecovery(
 }
 
 /**
- * Commits a record that recovery settled from what its owner answered. Whoever committed the record
- * first decides its facts: a caller is served those, and this write does not overwrite them.
+ * Commits a record that recovery settled from what its owner answered, and answers whether the record
+ * is now settled. Whoever committed the record first decides its facts: a caller is served those, and
+ * this write does not overwrite them. Without `cleanup`, a record whose cleanup is pending is left
+ * open, because nothing confirmed that its owed disposal happened.
  */
 export async function transitionTerminalDurableCapture<K extends string>(
   store: DurableCaptureRecordDefinition<K, unknown>['store'],
@@ -432,17 +454,21 @@ export async function transitionTerminalDurableCapture<K extends string>(
     resourcePath: string;
     envelope: DurableResourceEnvelope<K>;
     metadata: JsonObject;
+    cleanup: ConfirmedCleanupOutcome | undefined;
   }>,
-): Promise<void> {
-  await withDurableCaptureResourceFence({
+): Promise<boolean> {
+  return await withDurableCaptureResourceFence({
     store,
     resourcePath: params.resourcePath,
     expected: params.envelope.fence,
-    onCompleted: () => undefined,
+    onCompleted: () => true,
     run: async (lease) => {
+      if (params.cleanup === undefined && holdsPendingCleanup(lease.envelope.metadata))
+        return false;
       lease.transition('completed', {
-        metadata: committedMetadata(lease.envelope.metadata, params.metadata),
+        metadata: committedMetadata(lease.envelope.metadata, params.metadata, params.cleanup),
       });
+      return true;
     },
   });
 }
@@ -453,6 +479,19 @@ function requireConfirmedDurableCaptureCleanup(
 ): void {
   if (!isConfirmedCleanup(outcome)) throw cleanupPendingError(definition, outcome);
 }
+
+/** The one next step for a pending cleanup whose reason names it, whatever the capture kind. */
+const CLEANUP_PENDING_REASON_HINTS: Partial<Record<CleanupPendingReason, string>> = {
+  [DURABLE_RESOURCE_REASONS.ownerUnavailable.reason]:
+    'Reconnect the device, then retry the same command. The record and its output are kept.',
+  [DURABLE_RESOURCE_REASONS.runnerUpdateRequired.reason]:
+    'Update the runner on this device to the one this agent-device version builds, or, on a ' +
+    "provider's device, update that provider's integration so it can remove recording files, " +
+    'then retry the same command.',
+  [DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason]:
+    'Retrying alone cannot settle this capture. Recover anything the message says is kept on the ' +
+    'device before you remove it yourself.',
+};
 
 function cleanupPendingError(
   definition: Pick<DurableCaptureRecordDefinition<string, unknown>, 'displayName' | 'messages'>,
@@ -468,15 +507,7 @@ function cleanupPendingError(
       retriable:
         outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason &&
         outcome.reason !== DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
-      hint:
-        outcome.reason === DURABLE_RESOURCE_REASONS.runnerUpdateRequired.reason
-          ? 'Update the runner on this device to the one this agent-device version builds, or, on a ' +
-            "provider's device, update that provider's integration so it can remove recording " +
-            'files, then retry the same command.'
-          : outcome.reason === DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason
-            ? 'Retrying alone cannot settle this capture. Recover anything the message says is kept ' +
-              'on the device before you remove it yourself.'
-            : definition.messages.cleanupPendingHint,
+      hint: CLEANUP_PENDING_REASON_HINTS[outcome.reason] ?? definition.messages.cleanupPendingHint,
     },
   );
 }
@@ -489,16 +520,21 @@ export function transitionFinishOutcome<K extends string, C>(
 ): void {
   if (outcome.status === 'completed') {
     lease.transition('completed', {
-      metadata: committedMetadata(lease.envelope.metadata, {
-        ...definition.completionMetadata(outcome.result),
-        ...producerMetadata,
-      }),
+      metadata: committedMetadata(
+        lease.envelope.metadata,
+        { ...definition.completionMetadata(outcome.result), ...producerMetadata },
+        outcome.cleanup,
+      ),
     });
     return;
   }
   if (outcome.status === 'ended') {
     lease.transition('completed', {
-      metadata: committedMetadata(lease.envelope.metadata, missingOutcomeMetadata(outcome.cause)),
+      metadata: committedMetadata(
+        lease.envelope.metadata,
+        missingOutcomeMetadata(outcome.cause),
+        outcome.cleanup,
+      ),
     });
     return;
   }

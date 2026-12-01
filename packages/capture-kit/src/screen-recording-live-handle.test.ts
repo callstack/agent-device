@@ -57,6 +57,7 @@ test('keeps mutable gesture evidence on the live handle and settles cleanup once
           showTouches: true,
           recordOnlySession: false,
         },
+        cleanup: { status: 'cleaned' },
       }),
       forceCleanup: async () => {
         cleanupCalls += 1;
@@ -154,5 +155,6 @@ function completed() {
       showTouches: false,
       recordOnlySession: false,
     },
+    cleanup: { status: 'cleaned' as const },
   };
 }

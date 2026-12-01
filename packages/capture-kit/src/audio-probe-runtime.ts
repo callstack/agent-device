@@ -127,21 +127,27 @@ function createHostAudioProbeLiveHandle(
       };
     },
   );
+  let result: AudioProbeCompletion | undefined;
   const finishProbe = () =>
-    (finish ??= (async () => {
-      const beforeStop = await readStatusFile(snapshot);
-      if (beforeStop?.state !== 'stopped' && helperExit) throw helperExitedError(helperExit);
-      await process.terminate().catch(() => {});
-      await process.wait.catch(() => {});
-      return {
-        status: 'completed',
-        result: finalizeStatus(snapshot, beforeStop, 'stopped'),
-      } as const;
+    (finish ??= (async (): Promise<FinishOutcome<AudioProbeCompletion>> => {
+      if (result === undefined) {
+        const beforeStop = await readStatusFile(snapshot);
+        if (beforeStop?.state !== 'stopped' && helperExit) throw helperExitedError(helperExit);
+        result = finalizeStatus(snapshot, beforeStop, 'stopped');
+      }
+      // The capture is read before the helper is stopped, so a retry only stops it again.
+      const cleanup = await terminateForCleanup(process);
+      if (!isConfirmedCleanup(cleanup)) {
+        finish = undefined;
+        return cleanup;
+      }
+      return { status: 'completed', result, cleanup };
     })());
   const clean = () =>
     finish
       ? finish.then(
-          async () => ({ status: 'cleaned' }) as const,
+          async (outcome) =>
+            outcome.status === 'completed' ? outcome.cleanup : await terminateForCleanup(process),
           async () => await terminateForCleanup(process),
         )
       : terminateForCleanup(process);

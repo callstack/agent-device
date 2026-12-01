@@ -325,6 +325,7 @@ function createAppleProcessHandle(
       return {
         status: 'completed',
         result: { backend, outputPath, completedAt: host.clock.now() },
+        cleanup: outcome,
       };
     },
   });

@@ -53,6 +53,8 @@ export function createHostAudioProbeRecoveryOperations(params: {
       return {
         status: 'completed',
         result: finalizeStatus(descriptor, status, 'daemon-recovery'),
+        // The helper was inspected above and is gone.
+        cleanup: { status: 'already-missing' },
       };
     },
     audioProbeCleanup: async (input) => {

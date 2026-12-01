@@ -57,7 +57,8 @@ export type ScreenRecordingStopSteps = Readonly<{
  * Each step writes its checkpoint before the next begins, so an attempt that dies mid-stop leaves the
  * manifest holding exactly what is true: a recorder that was signalled and never confirmed is asked
  * again, a collected copy is collected once, and an export that was already finalized is never overlaid
- * a second time.
+ * a second time. It answers the export only: disposing of what the recorder left, and completing the
+ * finish with that receipt, is the backend's.
  */
 export async function stopAndExportScreenRecording(
   params: Readonly<{
@@ -66,7 +67,7 @@ export async function stopAndExportScreenRecording(
     progress?: DurableCaptureProgress;
     now?: () => number;
   }>,
-): Promise<Readonly<{ status: 'completed'; result: ScreenRecordingCompletion }>> {
+): Promise<ScreenRecordingCompletion> {
   const { steps, snapshot, progress, now = Date.now } = params;
   const learned = readStopCheckpoints(progress?.learned);
   let observation = learned.observation;

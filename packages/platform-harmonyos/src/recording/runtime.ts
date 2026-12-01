@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
-import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
+import type { CleanupOutcome, FinishOutcome } from '@agent-device/contracts/durable-resource';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import {
   type RuntimeOwnerRef,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import type {
+  ScreenRecordingCompletion,
   ScreenRecordingLiveSnapshot,
   ScreenRecordingRuntimeOperations,
   ScreenRecordingStartInput,
@@ -138,9 +139,23 @@ async function startHarmonyRecording(params: {
     assertHarmonyRecorderCommandSucceeded(stop, 'stop');
     recorderStopped = true;
   };
+  // The export is made once; a finish whose removals were not confirmed retries only those.
+  let exported: Promise<HarmonyRecordingExport> | undefined;
   const handle = createScreenRecordingLiveHandle(initial, {
-    finish: async (current) =>
-      await finishHarmonyRecording(host, recorder, device, current, descriptor, stopRecorder),
+    finish: async (current) => {
+      exported ??= exportHarmonyRecording(
+        host,
+        recorder,
+        device,
+        current,
+        descriptor,
+        stopRecorder,
+      ).catch((error: unknown) => {
+        exported = undefined;
+        throw error;
+      });
+      return await completeHarmonyRecording(await exported);
+    },
     forceCleanup: async () =>
       await cleanupLiveHarmonyDescriptor(recorder, device, descriptor, stopRecorder),
   });
@@ -150,14 +165,20 @@ async function startHarmonyRecording(params: {
   });
 }
 
-async function finishHarmonyRecording(
+type HarmonyRecordingExport = Readonly<{
+  result: ScreenRecordingCompletion;
+  /** The device artifacts still owed a removal, by name. Each leaves once its removal is confirmed. */
+  removals: Map<string, () => Promise<boolean>>;
+}>;
+
+async function exportHarmonyRecording(
   host: HarmonyScreenRecordingOperationHost,
   recorder: HarmonyScreenRecorder,
   device: DeviceInfo,
   snapshot: ScreenRecordingLiveSnapshot,
   descriptor: HarmonyRecordingDescriptor,
   stopRecorder: () => Promise<void>,
-) {
+): Promise<HarmonyRecordingExport> {
   await stopRecorder();
   const mediaUri = await recorder.findMedia(device, descriptor.fileName);
   if (!mediaUri)
@@ -180,46 +201,47 @@ async function finishHarmonyRecording(
       gestureEvents: snapshot.gestureEvents,
       targetLabel: 'HarmonyOS recording',
     });
-    const cleanupWarning = await cleanupCompletedHarmonyArtifacts(
-      recorder,
-      device,
-      descriptor,
-      mediaUri,
-    );
-    return createScreenRecordingCompletion(
-      snapshot,
-      {
-        ...finalization,
-        ...appendCompletionWarning(finalization.warning, cleanupWarning),
-      },
-      {
+    return {
+      result: createScreenRecordingCompletion(snapshot, finalization, {
         // One `aa start` toggle was acknowledged for this session's own recorder, and `mediatool`
         // reported the finalized item it left behind.
         stopObservation: { recorder: 'confirmed' },
-        nativePathDisposition: cleanupWarning === undefined ? 'retired' : 'retirable',
+        nativePathDisposition: 'retirable',
         showTouches: false,
-      },
-    );
+      }),
+      removals: new Map([
+        ['staging artifact', () => recorder.remove(device, descriptor.remotePath)],
+        ['media-library artifact', () => recorder.removeMedia(device, mediaUri)],
+      ]),
+    };
   } catch (error) {
     await recorder.remove(device, descriptor.remotePath).catch(() => {});
     throw error;
   }
 }
 
-async function cleanupCompletedHarmonyArtifacts(
-  recorder: HarmonyScreenRecorder,
-  device: DeviceInfo,
-  descriptor: HarmonyRecordingDescriptor,
-  mediaUri: string,
-): Promise<string | undefined> {
-  const unconfirmed: string[] = [];
-  if (!(await confirmedRemoval(() => recorder.remove(device, descriptor.remotePath))))
-    unconfirmed.push('staging artifact');
-  if (!(await confirmedRemoval(() => recorder.removeMedia(device, mediaUri))))
-    unconfirmed.push('media-library artifact');
-  return unconfirmed.length === 0
-    ? undefined
-    : `HarmonyOS recording completed, but cleanup was not confirmed for the ${unconfirmed.join(' and ')}.`;
+/** Completes an exported recording only once the device confirmed every artifact's removal. */
+async function completeHarmonyRecording({
+  result,
+  removals,
+}: HarmonyRecordingExport): Promise<FinishOutcome<ScreenRecordingCompletion>> {
+  for (const [artifact, remove] of removals) {
+    if (await confirmedRemoval(remove)) removals.delete(artifact);
+  }
+  if (removals.size > 0) {
+    return {
+      status: 'cleanup-pending',
+      reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+      message: `The HarmonyOS recording was exported, but removal of the ${[
+        ...removals.keys(),
+      ].join(' and ')} was not confirmed.`,
+    };
+  }
+  return {
+    status: 'completed',
+    result: { ...result, nativePathDisposition: 'retired' },
+    cleanup: { status: 'cleaned' },
+  };
 }
 
 async function confirmedRemoval(remove: () => Promise<boolean>): Promise<boolean> {
@@ -228,16 +250,6 @@ async function confirmedRemoval(remove: () => Promise<boolean>): Promise<boolean
   } catch {
     return false;
   }
-}
-
-function appendCompletionWarning(
-  existing: string | undefined,
-  cleanup: string | undefined,
-): { warning?: string } {
-  const warning = [existing, cleanup]
-    .filter((value): value is string => value !== undefined)
-    .join(' ');
-  return warning.length === 0 ? {} : { warning };
 }
 
 async function stageHarmonyMedia(

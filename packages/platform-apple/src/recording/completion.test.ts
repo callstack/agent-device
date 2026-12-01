@@ -22,11 +22,8 @@ test('projects invalidated touch-overlay state without publishing a false overla
       stopObservation: { recorder: 'confirmed' },
     }),
   ).resolves.toMatchObject({
-    status: 'completed',
-    result: {
-      overlayWarning: 'overlay unavailable: runner restarted',
-      stopObservation: { recorder: 'lost', why: 'owner-session-lost' },
-    },
+    overlayWarning: 'overlay unavailable: runner restarted',
+    stopObservation: { recorder: 'lost', why: 'owner-session-lost' },
   });
 });
 
