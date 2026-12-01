@@ -200,12 +200,20 @@ test('lease handler preserves device-aware lease fields', async () => {
 test('lease artifacts lists daemon inventory for proxy lease scopes', async () => {
   const leaseRegistry = new LeaseRegistry();
   const sessionStore = makeSessionStore('agent-device-lease-artifacts-');
-  const tracked = trackProxyLeaseArtifact();
+  const lease = leaseRegistry.allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-a',
+    backend: 'ios-instance',
+    leaseProvider: 'proxy',
+    deviceKey: 'device-1',
+    clientId: 'client-a',
+  });
+  const tracked = trackProxyLeaseArtifact(lease.leaseId);
 
   try {
     const response = await handleLeaseCommands({
       host: createTestHostEnvironment(),
-      req: proxyArtifactsRequest(),
+      req: proxyArtifactsRequest(lease.leaseId),
       sessionName: 'catalog-test',
       sessionStore,
       leaseRegistry,
@@ -595,7 +603,7 @@ function catalogRouteRequest(command: string): DaemonRequest {
   };
 }
 
-function trackProxyLeaseArtifact(): { artifactId: string; tempDir: string } {
+function trackProxyLeaseArtifact(leaseId: string): { artifactId: string; tempDir: string } {
   const tempDir = mkdtempForTestSync('agent-device-lease-artifacts-');
   const artifactPath = path.join(tempDir, 'proxy-shot.png');
   fs.writeFileSync(artifactPath, 'png-body');
@@ -606,12 +614,12 @@ function trackProxyLeaseArtifact(): { artifactId: string; tempDir: string } {
       artifactType: 'screenshot',
       fileName: 'proxy-shot.png',
       tenantId: 'tenant-a',
-      leaseId: 'lease-a',
+      leaseId,
     }),
   };
 }
 
-function proxyArtifactsRequest(): DaemonRequest {
+function proxyArtifactsRequest(leaseId: string): DaemonRequest {
   return {
     command: PUBLIC_COMMANDS.artifacts,
     token: 'test-token',
@@ -619,7 +627,7 @@ function proxyArtifactsRequest(): DaemonRequest {
     meta: {
       tenantId: 'tenant-a',
       runId: 'run-a',
-      leaseId: 'lease-a',
+      leaseId,
       leaseProvider: 'proxy',
       deviceKey: 'device-1',
       clientId: 'client-a',

@@ -101,42 +101,12 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
     failedPlugins,
     providerCredentials,
     leaseLifecycleProvider,
-    cloudArtifactProvider,
     endSessionsForLease,
   } = args;
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
-    case PUBLIC_COMMANDS.artifacts: {
-      const providerSessionId = readFlagString(req.flags, 'providerSessionId');
-      const session = args.sessionStore.get(args.sessionName);
-      if (!leaseScope.leaseId && !providerSessionId && session?.lease) {
-        throw new AppError('INVALID_ARGS', 'Leased session artifacts require --lease-id', {
-          reason: LEASE_HANDLER_REASONS.artifactLeaseIdRequired.reason,
-          hint: 'Pass --lease-id and --run-id for the lease that produced the artifacts.',
-        });
-      }
-      const sessionScope = resolveRequestOrSessionLeaseScope(req, session);
-      const sessionLease = session?.lease ?? session?.deviceLease;
-      const matchingProviderSession =
-        providerSessionId &&
-        sessionLease &&
-        leaseRegistry.resolveProviderSession({
-          provider: sessionScope.leaseProvider,
-          providerSessionId,
-          tenantId: leaseScope.tenantId,
-          runId: leaseScope.runId,
-        })?.leaseId === sessionLease.leaseId;
-      return {
-        ok: true,
-        data: (await listArtifactsForRequest(
-          req,
-          matchingProviderSession ? sessionScope : leaseScope,
-          leaseRegistry,
-          cloudArtifactProvider,
-          args.host.env,
-        )) as Record<string, unknown>,
-      };
-    }
+    case PUBLIC_COMMANDS.artifacts:
+      return await handleArtifactInventory(args, leaseScope);
     case 'lease_allocate': {
       assertTenantMayAllocate(leaseScope.leaseBackend);
       // The registry stores the trimmed, validated id, so every admission check reads that id:
@@ -529,6 +499,42 @@ function assertProviderCredentialsUnchanged(
       hint: `Stop it with agent-device daemon stop --state-dir ${shellQuoteIfNeeded(daemon.stateDir)}, then rerun the command so a new daemon starts with this shell's environment.`,
     },
   );
+}
+
+async function handleArtifactInventory(
+  args: LeaseHandlerArgs,
+  leaseScope: ReturnType<typeof resolveLeaseScope>,
+): Promise<DaemonResponse> {
+  const { req, leaseRegistry, cloudArtifactProvider } = args;
+  const providerSessionId = readFlagString(req.flags, 'providerSessionId');
+  const session = args.sessionStore.get(args.sessionName);
+  if (!leaseScope.leaseId && !providerSessionId && session?.lease) {
+    throw new AppError('INVALID_ARGS', 'Leased session artifacts require --lease-id', {
+      reason: LEASE_HANDLER_REASONS.artifactLeaseIdRequired.reason,
+      hint: 'Pass --lease-id and --run-id for the lease that produced the artifacts.',
+    });
+  }
+  const sessionScope = resolveRequestOrSessionLeaseScope(req, session);
+  const sessionLease = session?.lease;
+  const matchingProviderSession =
+    providerSessionId &&
+    sessionLease &&
+    leaseRegistry.resolveProviderSession({
+      provider: sessionScope.leaseProvider,
+      providerSessionId,
+      tenantId: leaseScope.tenantId,
+      runId: leaseScope.runId,
+    })?.leaseId === sessionLease.leaseId;
+  return {
+    ok: true,
+    data: (await listArtifactsForRequest(
+      req,
+      matchingProviderSession ? sessionScope : leaseScope,
+      leaseRegistry,
+      cloudArtifactProvider,
+      args.host.env,
+    )) as Record<string, unknown>,
+  };
 }
 
 async function listArtifactsForRequest(

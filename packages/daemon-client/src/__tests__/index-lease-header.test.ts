@@ -17,11 +17,14 @@ import {
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { sendToDaemon } from '../index.ts';
-import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
+import {
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_TENANT_HEADER,
+} from '@agent-device/contracts/daemon-http';
 
 const DAEMON_TOKEN = 'remote-secret';
 
-type SeenRequest = { route: string; leaseHeader: string | undefined };
+type SeenRequest = { route: string; leaseHeader: string | undefined; tenantHeader?: string };
 
 const tempDirs: string[] = [];
 
@@ -57,8 +60,10 @@ async function withRemoteDaemon(
       }
       if (req.url !== '/rpc') {
         const leaseHeader = req.headers[DAEMON_HTTP_LEASE_HEADER];
+        const tenantHeader = req.headers[DAEMON_HTTP_TENANT_HEADER];
         seen.push({
           route,
+          ...(typeof tenantHeader === 'string' ? { tenantHeader } : {}),
           leaseHeader: typeof leaseHeader === 'string' ? leaseHeader : undefined,
         });
       }
@@ -197,4 +202,23 @@ test('a remote upload, artifact download and diagnostics fetch send no lease hea
       leaseHeader: undefined,
     },
   ]);
+});
+
+test('a remote local-file install stages with the tenant carried in command flags', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+
+  await withRemoteDaemon(async (baseUrl, seen) => {
+    const apkPath = path.join(tempDir('agent-device-install-tenant-'), 'app.apk');
+    fs.writeFileSync(apkPath, 'apk-bytes');
+    const leaseId = 'a'.repeat(32);
+    await sendRemote(
+      baseUrl,
+      { command: 'install', positionals: [apkPath], flags: { tenant: 'tenant-a' } },
+      leaseId,
+    );
+    assert.deepEqual(seen, [
+      { route: 'POST /upload/preflight', leaseHeader: leaseId, tenantHeader: 'tenant-a' },
+      { route: 'POST /upload', leaseHeader: leaseId, tenantHeader: 'tenant-a' },
+    ]);
+  });
 });

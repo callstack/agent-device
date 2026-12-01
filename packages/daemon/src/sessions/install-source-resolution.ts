@@ -5,6 +5,7 @@ import {
   prepareUploadedArtifact,
 } from '../resources/artifact-tracking.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
+import type { LeaseScope } from '../core/lease-context.ts';
 
 function requireInstallSource(req: DaemonRequest): DaemonInstallSource {
   const source = req.meta?.installSource;
@@ -38,7 +39,7 @@ function requireInstallSource(req: DaemonRequest): DaemonInstallSource {
 
 export function resolveInstallSource(
   req: DaemonRequest,
-  leaseId?: string,
+  owner: Pick<LeaseScope, 'tenantId' | 'leaseId'> = { tenantId: req.meta?.tenantId },
 ): {
   source: DaemonInstallSource;
   cleanup: () => void;
@@ -51,7 +52,7 @@ export function resolveInstallSource(
   return {
     source: {
       kind: 'path',
-      path: prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId, leaseId),
+      path: prepareUploadedArtifact(uploadedArtifactId, owner.tenantId, owner.leaseId),
     },
     cleanup: () => {
       cleanupUploadedArtifact(uploadedArtifactId);

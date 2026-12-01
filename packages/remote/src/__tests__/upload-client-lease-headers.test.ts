@@ -13,6 +13,7 @@ import {
 import {
   DAEMON_HTTP_LEASE_HEADER,
   DAEMON_HTTP_RUN_HEADER,
+  DAEMON_HTTP_TENANT_HEADER,
 } from '@agent-device/contracts/daemon-http';
 import { uploadArtifact } from '../upload-client.ts';
 
@@ -24,7 +25,7 @@ const cases = [
   { flow: 'direct', host: 'localhost', routes: DIRECT_ROUTES, unleased: 'PUT /upload/t' },
 ] as const;
 
-test('upload forwards lease and run only to daemon-bound routes', async (t) => {
+test('upload forwards tenant, lease and run only to daemon-bound routes', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   for (const { flow, host, routes, unleased } of cases) {
     const directory = mkdtempForTestSync(`agent-device-upload-lease-${randomUUID()}-`);
@@ -37,6 +38,7 @@ test('upload forwards lease and run only to daemon-bound routes', async (t) => {
         headers.set(`${req.method} ${req.url}`, [
           req.headers[DAEMON_HTTP_LEASE_HEADER],
           req.headers[DAEMON_HTTP_RUN_HEADER],
+          req.headers[DAEMON_HTTP_TENANT_HEADER],
         ]);
         for await (const chunk of req) void chunk;
         res.setHeader('content-type', 'application/json');
@@ -63,12 +65,14 @@ test('upload forwards lease and run only to daemon-bound routes', async (t) => {
           env: process.env,
           leaseId,
           runId: leaseId ? 'run-a' : undefined,
+          tenantId: 'tenant-a',
         });
         const expected = routes.map((route) => [
           route,
           [
             route === unleased ? undefined : leaseId,
             route === unleased ? undefined : leaseId ? 'run-a' : undefined,
+            route === unleased ? undefined : 'tenant-a',
           ],
         ]);
         assert.deepEqual([...headers], expected);

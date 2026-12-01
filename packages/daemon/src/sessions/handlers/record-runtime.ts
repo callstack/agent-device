@@ -508,7 +508,7 @@ async function finishRecovered(
   session: SessionState,
   needsReadiness: boolean,
 ): Promise<ScreenRecordingStop> {
-  const recovery = resolveScreenRecordingStopRecovery({
+  const recovery = await resolveScreenRecordingStopRecovery({
     sessionName: params.sessionName,
     sessionStore: params.sessionStore,
     device: session.device,

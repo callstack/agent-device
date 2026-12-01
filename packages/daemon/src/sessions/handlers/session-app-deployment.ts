@@ -29,7 +29,7 @@ import type { SessionRef, SessionState } from '../../core/session-state.ts';
 import { resolveDeployResultTarget } from '@agent-device/contracts/deploy-result-target';
 import { withSuccessText } from '@agent-device/kernel/success-text';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
-import { resolveLeaseScope } from '../../core/lease-context.ts';
+import { resolveRequestOrSessionLeaseScope } from '../../core/lease-context.ts';
 import {
   requireSessionOrExplicitSelector,
   resolveCommandDevice,
@@ -68,21 +68,17 @@ export async function handleAppDeploymentCommand(params: {
 }): Promise<DaemonResponse> {
   const { req, command, sessionName, sessionStore } = params;
   const ref = sessionStore.lookup(sessionName);
-  const session = ref?.session;
-  const flags = req.flags ?? {};
-  const guard = requireSessionOrExplicitSelector(command, session, flags);
+  const guard = requireSessionOrExplicitSelector(command, ref?.session, req.flags);
   if (guard) return guard;
   const target = resolveDeployTarget(command, req.positionals ?? []);
   if (!target.ok) return target.response;
 
+  const session = ref?.session;
   const uploadedArtifactId = req.meta?.uploadedArtifactId;
   // Acquire before the cleanup scope: a rejected foreign upload ID must not delete that upload.
+  const owner = req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(req, session);
   const appPath = uploadedArtifactId
-    ? prepareUploadedArtifact(
-        uploadedArtifactId,
-        req.meta?.tenantId,
-        req.internal?.admittedLease?.leaseId ?? resolveLeaseScope(req).leaseId,
-      )
+    ? prepareUploadedArtifact(uploadedArtifactId, owner.tenantId, owner.leaseId)
     : expandSessionPath(target.appPathInput, requestCwd(req, params.host));
   try {
     if (!fs.existsSync(appPath)) {
@@ -106,7 +102,7 @@ export async function handleAppDeploymentCommand(params: {
       device,
       owner: runtime.owner,
       bindDevice,
-      flags,
+      flags: req.flags ?? {},
       env: sessionStore.host.env,
       deadlineAtMs: undefined,
     });

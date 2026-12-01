@@ -126,67 +126,72 @@ test('install_source materializes and deploys through the admitted ready runtime
   expect(deploy).toHaveBeenCalledOnce();
 });
 
-test('install_source consumes a leased upload and retains output under the same lease', async () => {
-  const root = mkdtempForTestSync('agent-device-leased-source-');
-  const appPath = path.join(root, 'app.apk');
-  const uploadDir = mkdtempForTestSync('agent-device-leased-upload-');
-  const uploadPath = path.join(uploadDir, 'uploaded.apk');
-  writeFileSync(appPath, 'app');
-  writeFileSync(uploadPath, 'uploaded app');
-  const store = makeStore();
-  const session = makeSession({
-    platform: 'android',
-    id: 'emulator-5554',
-    name: 'Pixel',
-    kind: 'emulator',
-    booted: true,
-  });
-  const leaseId = 'abcdef0123456789abcdef0123456789';
-  session.lease = { leaseId, tenantId: 'tenant-a', runId: 'run-a' };
-  store.publish(session.name, session);
-  const uploadedArtifactId = trackUploadedArtifact({
-    artifactPath: uploadPath,
-    tempDir: uploadDir,
-    tenantId: 'tenant-a',
-    leaseId,
-  });
-  const materialize = vi.fn(async () => ({ installablePath: appPath, cleanup: async () => {} }));
-  const runtime = createSourceRuntime(session.device, materialize, async () => ({
-    packageName: 'com.example.app',
-  }));
-  const req = makeRequest({ kind: 'path', path: 'app.apk' }, { leaseId });
-  req.meta = {
-    ...req.meta,
-    tenantId: 'tenant-a',
-    retainMaterializedPaths: true,
-    uploadedArtifactId,
-  };
-  try {
-    const response = await handleInstallFromSourceDeploymentCommand({
-      platformServices: daemonPlatformServicesFixture(),
-      req,
-      sessionName: session.name,
-      sessionStore: store,
-      inspectFacts: runtime.inspectFacts,
-      bindDevice: runtime.bindDevice,
+test.each(['explicit request', 'implicit session'])(
+  'install_source consumes a leased upload and retains output under the %s lease',
+  async (scope) => {
+    const root = mkdtempForTestSync('agent-device-leased-source-');
+    const appPath = path.join(root, 'app.apk');
+    const uploadDir = mkdtempForTestSync('agent-device-leased-upload-');
+    const uploadPath = path.join(uploadDir, 'uploaded.apk');
+    writeFileSync(appPath, 'app');
+    writeFileSync(uploadPath, 'uploaded app');
+    const store = makeStore();
+    const session = makeSession({
+      platform: 'android',
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator',
+      booted: true,
     });
-    expect(response.ok).toBe(true);
-    if (!response.ok) return;
-    expect(materialize).toHaveBeenCalledWith(
-      expect.objectContaining({ source: { kind: 'path', path: uploadPath } }),
-    );
-    const materializationId = response.data?.materializationId as string;
-    await expect(
-      cleanupRetainedMaterializedPaths(materializationId, 'tenant-a'),
-    ).rejects.toMatchObject({
-      code: 'UNAUTHORIZED',
+    const leaseId = 'abcdef0123456789abcdef0123456789';
+    session.lease = { leaseId, tenantId: 'tenant-a', runId: 'run-a' };
+    store.publish(session.name, session);
+    const uploadedArtifactId = trackUploadedArtifact({
+      artifactPath: uploadPath,
+      tempDir: uploadDir,
+      tenantId: 'tenant-a',
+      leaseId,
     });
-    await cleanupRetainedMaterializedPaths(materializationId, 'tenant-a', leaseId);
-  } finally {
-    cleanupUploadedArtifact(uploadedArtifactId);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+    const materialize = vi.fn(async () => ({ installablePath: appPath, cleanup: async () => {} }));
+    const runtime = createSourceRuntime(session.device, materialize, async () => ({
+      packageName: 'com.example.app',
+    }));
+    const explicitScope = scope === 'explicit request';
+    const req = makeRequest({ kind: 'path', path: 'app.apk' }, explicitScope ? { leaseId } : {});
+
+    req.meta = {
+      ...req.meta,
+      ...(explicitScope ? { tenantId: 'tenant-a' } : {}),
+      retainMaterializedPaths: true,
+      uploadedArtifactId,
+    };
+    try {
+      const response = await handleInstallFromSourceDeploymentCommand({
+        platformServices: daemonPlatformServicesFixture(),
+        req,
+        sessionName: session.name,
+        sessionStore: store,
+        inspectFacts: runtime.inspectFacts,
+        bindDevice: runtime.bindDevice,
+      });
+      expect(response.ok).toBe(true);
+      if (!response.ok) return;
+      expect(materialize).toHaveBeenCalledWith(
+        expect.objectContaining({ source: { kind: 'path', path: uploadPath } }),
+      );
+      const materializationId = response.data?.materializationId as string;
+      await expect(
+        cleanupRetainedMaterializedPaths(materializationId, 'tenant-a'),
+      ).rejects.toMatchObject({
+        code: 'UNAUTHORIZED',
+      });
+      await cleanupRetainedMaterializedPaths(materializationId, 'tenant-a', leaseId);
+    } finally {
+      cleanupUploadedArtifact(uploadedArtifactId);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.each(['emulator-5554', 'emulator-5556'])(
   'install_source adopts readiness metadata before materialization and deployment (%s)',

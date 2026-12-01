@@ -203,8 +203,7 @@ async function prepareRemoteInstallPackage(
     baseUrl: info.baseUrl!,
     token: info.token,
     platform: req.flags?.platform,
-    leaseId: leaseScopeFromRequest(req).leaseId,
-    runId: leaseScopeFromRequest(req).runId,
+    ...leaseScopeFromRequest(req),
     onProgress,
     signal,
   });
@@ -309,8 +308,7 @@ async function prepareRemoteInstallSource(
     baseUrl: info.baseUrl!,
     token: info.token,
     platform: req.flags?.platform,
-    leaseId: leaseScopeFromRequest(req).leaseId,
-    runId: leaseScopeFromRequest(req).runId,
+    ...leaseScopeFromRequest(req),
     onProgress,
     signal,
   });

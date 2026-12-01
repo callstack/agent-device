@@ -100,7 +100,7 @@ Use it for BrowserStack, AWS Device Farm, or TestMu AI session videos/logs after
 ```ts
 const result = await client.sessions.artifacts({
   provider: 'aws-device-farm',
-  runId: producingRunId,
+  runId: 'original-connection-run-id',
   providerSessionId: 'arn:aws:devicefarm:us-west-2:123:session/project/session/00000',
 });
 

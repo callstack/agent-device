@@ -34,7 +34,11 @@ import type { SessionState } from '../../core/session-state.ts';
 import { resolveInstallFromSourceResultTarget } from '@agent-device/contracts/deploy-result-target';
 import { withSuccessText } from '@agent-device/kernel/success-text';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
-import { resolveLeaseScope, resolveRequestOrSessionLeaseScope } from '../../core/lease-context.ts';
+import {
+  resolveLeaseScope,
+  resolveRequestOrSessionLeaseScope,
+  type LeaseScope,
+} from '../../core/lease-context.ts';
 import { resolveCommandDevice } from '../../resources/session-device-resolution.ts';
 import {
   requireRuntimeBinding,
@@ -65,14 +69,13 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
   const { req, sessionName, sessionStore } = params;
   const ref = sessionStore.lookup(sessionName);
   const session = ref?.session;
-  const leaseId =
-    req.internal?.admittedLease?.leaseId ?? resolveRequestOrSessionLeaseScope(req, session).leaseId;
+  const owner = req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(req, session);
   let resolvedSource: ReturnType<typeof resolveInstallSource> | undefined;
   let materialized: MaterializedAppSource | undefined;
   let retained: RetainedMaterializedPaths | undefined;
   try {
     const retention = resolveRetention(req);
-    resolvedSource = resolveInstallSource(req, leaseId);
+    resolvedSource = resolveInstallSource(req, owner);
     let device = await resolveInstallDevice(
       session,
       req,
@@ -117,8 +120,7 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     retained = await retainIfRequested({
       artifact: materialized,
       retention,
-      req,
-      leaseId,
+      owner,
       session,
       sessionName,
     });
@@ -138,8 +140,8 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     if (retained) {
       await cleanupRetainedMaterializedPaths(
         retained.materializationId,
-        req.meta?.tenantId,
-        leaseId,
+        owner.tenantId,
+        owner.leaseId,
       ).catch(() => {});
     }
     return { ok: false, error: normalizeError(error) };
@@ -158,11 +160,8 @@ export async function handleReleaseMaterializedPathsCommand(params: {
     if (!materializationId) {
       throw new AppError('INVALID_ARGS', 'release_materialized_paths requires a materializationId');
     }
-    await cleanupRetainedMaterializedPaths(
-      materializationId,
-      req.meta?.tenantId,
-      req.internal?.admittedLease?.leaseId ?? resolveLeaseScope(req).leaseId,
-    );
+    const owner = req.internal?.admittedLease ?? resolveLeaseScope(req);
+    await cleanupRetainedMaterializedPaths(materializationId, owner.tenantId, owner.leaseId);
     return { ok: true, data: { released: true, materializationId } };
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
@@ -222,8 +221,7 @@ function resolveRetention(req: DaemonRequest): Retention {
 async function retainIfRequested(params: {
   artifact: MaterializedAppSource;
   retention: Retention;
-  req: DaemonRequest;
-  leaseId: string | undefined;
+  owner: Pick<LeaseScope, 'tenantId' | 'leaseId'>;
   session: SessionState | undefined;
   sessionName: string;
 }): Promise<RetainedMaterializedPaths | undefined> {
@@ -231,8 +229,8 @@ async function retainIfRequested(params: {
   return await retainMaterializedPaths({
     archivePath: params.artifact.archivePath,
     installablePath: params.artifact.installablePath,
-    tenantId: params.req.meta?.tenantId,
-    leaseId: params.leaseId,
+    tenantId: params.owner.tenantId,
+    leaseId: params.owner.leaseId,
     sessionName: params.session ? params.sessionName : undefined,
     ttlMs: params.retention.ttlMs,
   });
