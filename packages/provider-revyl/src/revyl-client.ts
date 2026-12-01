@@ -804,10 +804,10 @@ function resolveRevylRoute(options: RevylRouteOptions): {
  * The route of an attached session is exactly `/v1/sessions/<id>/revyl`: no dot segment, encoded
  * character or second path can reach another route on that origin.
  */
-export const REVYL_ATTACHED_PATH = /^\/v1\/sessions\/([A-Za-z0-9_-]{1,128})\/revyl$/;
+const REVYL_ATTACHED_PATH = /^\/v1\/sessions\/([A-Za-z0-9_-]{1,128})\/revyl$/;
 
 /** The origin and path of an attached session's route, under the backend URL's own rules. */
-export function resolveRevylAttachedRoute(raw: string): { origin: string; path: string } {
+function resolveRevylAttachedRoute(raw: string): { origin: string; path: string } {
   let url: URL;
   try {
     url = new URL(raw);
