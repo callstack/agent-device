@@ -540,3 +540,78 @@ test.each([
   assert.deepEqual(JSON.parse(fs.readFileSync(report, 'utf8')), { moved: false });
   assert.equal(fs.existsSync(legacyPath), false);
 });
+
+test.skipIf(runsAsRoot).each(['unreadable', 'unparseable'])(
+  'a save with an %s pointer in a read-only directory is an unknown owner',
+  (damage) => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-pointer-');
+    const pointerPath = writeRecordFile(
+      stateDir,
+      ACTIVE_SESSION_FILE,
+      damage === 'unparseable' ? '{"session":' : { session: 'team' },
+    );
+    const recordsDir = path.dirname(pointerPath);
+    if (damage === 'unreadable') fs.chmodSync(pointerPath, 0o000);
+    fs.chmodSync(recordsDir, 0o500);
+    try {
+      const refusal = captureRefusal(() =>
+        writeRemoteConnectionState({ stateDir, state: recordFor('demo') }),
+      );
+      assert.equal(refusal.details?.reason, 'connection_record_owner_unknown');
+      assert.equal(refusal.details?.recordPath, pointerPath);
+    } finally {
+      fs.chmodSync(recordsDir, 0o700);
+      fs.chmodSync(pointerPath, 0o600);
+    }
+  },
+);
+
+test.each([
+  {
+    removal: 'a named claim',
+    run: (stateDir: string) => claimRemoteConnectionState({ stateDir, session: 'demo' }),
+  },
+  {
+    removal: 'an unnamed claim',
+    run: (stateDir: string) => claimRemoteConnectionState({ stateDir, session: undefined }),
+  },
+  {
+    removal: 'a removal',
+    run: (stateDir: string) => removeRemoteConnectionState({ stateDir, session: 'demo' }),
+  },
+])('$removal leaves a first record published after it found no directory', ({ run }) => {
+  const stateDir = mkdtempForTestSync('agent-device-remote-identity-first-record-');
+  const recordsDir = path.join(stateDir, RECORDS_DIR);
+  const { existsSync, statSync } = fs;
+  let published = false;
+  // Another process publishes right after the first look at the missing directory.
+  const publishAfterLook = (file: fs.PathLike) => {
+    if (published || file !== recordsDir) return;
+    published = true;
+    writeRemoteConnectionState({ stateDir, state: recordFor('demo') });
+  };
+  const spies = [
+    vi.spyOn(fs, 'existsSync').mockImplementation((file) => {
+      const found = existsSync(file);
+      publishAfterLook(file);
+      return found;
+    }),
+    vi.spyOn(fs, 'statSync').mockImplementation(((file, ...rest) => {
+      try {
+        return statSync(file, ...rest);
+      } finally {
+        publishAfterLook(file);
+      }
+    }) as typeof fs.statSync),
+  ];
+  let claimed: unknown;
+  try {
+    claimed = run(stateDir);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+
+  assert.equal(published, true);
+  assert.ok(!claimed, 'the new record was not claimed');
+  assert.equal(readRemoteConnectionState({ stateDir, session: 'demo' })?.runId, 'run-demo');
+});

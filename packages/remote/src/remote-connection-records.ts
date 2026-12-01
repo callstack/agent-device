@@ -34,21 +34,34 @@ export function remoteConnectionRecordsDir(stateDir: string): string {
 }
 
 /**
+ * Whether the state directory has no saved-connection directory, so a removal has nothing to claim.
+ * The caller must then touch no record: no guard covers this answer, and another process can publish
+ * the first record right after it.
+ */
+export function lacksRemoteConnectionRecords(stateDir: string): boolean {
+  try {
+    fs.statSync(remoteConnectionRecordsDir(stateDir));
+    return false;
+  } catch (error) {
+    return isMissingPathError(error);
+  }
+}
+
+/**
  * Runs one save or removal while no other process checks, moves, writes or removes a saved
  * connection in this state directory. An older build's file name can open another session's file, so
- * an owner check holds only until another process changes that name.
+ * an owner check holds only until another process changes that name. The directory must exist.
  *
- * When a filesystem call refuses the work and a file of `sessions` cannot be read, the unknown owner
- * is the refusal.
+ * When a filesystem call refuses the work and a file it needs cannot be read, the unknown owner is
+ * the refusal. The work needs the record of each of `sessions`. A save also names `pointerWriter`,
+ * because it needs the active-session pointer.
  */
 export function withRemoteConnectionRecords<T>(
   stateDir: string,
-  sessions: readonly string[],
+  needs: Readonly<{ sessions: readonly string[]; pointerWriter?: string }>,
   step: () => T,
 ): T {
   const recordsDir = remoteConnectionRecordsDir(stateDir);
-  // Without the directory there is no file to move or remove, and a claim creates none.
-  if (!fs.existsSync(recordsDir)) return step();
   try {
     return withProcessGuardSync(
       {
@@ -59,13 +72,19 @@ export function withRemoteConnectionRecords<T>(
     );
   } catch (error) {
     if (error instanceof AppError) throw error;
-    for (const session of sessions) {
-      const statePath = canonicalRemoteConnectionStatePath(recordsDir, session);
-      const file = readRecordFile(statePath);
-      if (file.kind === 'unknown') throw recordOwnerUnknownError(session, statePath, file.cause);
+    if (needs.pointerWriter !== undefined) {
+      assertOwnerReadable(needs.pointerWriter, activeConnectionStatePath(stateDir));
+    }
+    for (const session of needs.sessions) {
+      assertOwnerReadable(session, canonicalRemoteConnectionStatePath(recordsDir, session));
     }
     throw error;
   }
+}
+
+function assertOwnerReadable(session: string, recordPath: string): void {
+  const file = readRecordFile(recordPath);
+  if (file.kind === 'unknown') throw recordOwnerUnknownError(session, recordPath, file.cause);
 }
 
 export function sessionMismatchError(

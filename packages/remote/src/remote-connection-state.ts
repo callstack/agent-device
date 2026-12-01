@@ -41,6 +41,7 @@ import {
   isActiveSessionPointer,
   isMissingPathError,
   isMovableLegacyRecord,
+  lacksRemoteConnectionRecords,
   legacyRemoteConnectionFileName,
   migrateLegacyRemoteConnectionState,
   readRecordFile,
@@ -310,8 +311,9 @@ export function claimRemoteConnectionState(options: {
   session: string | undefined;
 }): RemoteConnectionState | null {
   const { stateDir, session } = options;
+  if (lacksRemoteConnectionRecords(stateDir)) return null;
   const sessions = session === undefined ? unnamedSessions(stateDir) : [session];
-  return withRemoteConnectionRecords(stateDir, sessions, () => {
+  return withRemoteConnectionRecords(stateDir, { sessions }, () => {
     if (session !== undefined) return claimSessionRecord({ stateDir, session }).state;
     const claimed = claimSessionRecord({ stateDir, session: 'default' }).state;
     if (claimed) return claimed;
@@ -402,7 +404,8 @@ export function writeRemoteConnectionState(options: {
 }): void {
   const { stateDir, state } = options;
   fs.mkdirSync(remoteConnectionRecordsDir(stateDir), { recursive: true });
-  withRemoteConnectionRecords(stateDir, [state.session], () => {
+  const needs = { sessions: [state.session], pointerWriter: state.session };
+  withRemoteConnectionRecords(stateDir, needs, () => {
     retireRecordAtActivePointer(stateDir, state.session);
     const { statePath } = claimSessionRecord({ stateDir, session: state.session });
     writeJsonFile(statePath, {
@@ -428,7 +431,8 @@ export function buildRemoteConnectionDaemonState(
 }
 
 export function removeRemoteConnectionState(options: { stateDir: string; session: string }): void {
-  withRemoteConnectionRecords(options.stateDir, [options.session], () => {
+  if (lacksRemoteConnectionRecords(options.stateDir)) return;
+  withRemoteConnectionRecords(options.stateDir, { sessions: [options.session] }, () => {
     removeRemoteConnectionStateFile(options, claimSessionRecord(options).statePath);
   });
 }
