@@ -51,7 +51,8 @@ export function harmonyRecordingHost(
     pull: overrides.pull ?? (async () => ({ stdout: '', stderr: '', exitCode: 0 })),
     exportSha256:
       overrides.exportSha256 ??
-      (async (outputPath) => createHash('sha256').update(fs.readFileSync(outputPath)).digest('hex')),
+      (async (outputPath) =>
+        createHash('sha256').update(fs.readFileSync(outputPath)).digest('hex')),
     remove: overrides.remove ?? (async () => true),
     removeMedia: overrides.removeMedia ?? (async () => true),
   };
