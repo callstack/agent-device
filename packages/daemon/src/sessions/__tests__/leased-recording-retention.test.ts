@@ -280,7 +280,7 @@ test('a record stop replay after a leased teardown serves the artifacts teardown
   await teardown(sessionStore);
   const retained = await listDownloadableArtifacts(TENANT, process.env, LEASE_ID);
 
-  const recovery = resolveScreenRecordingStopRecovery({
+  const recovery = await resolveScreenRecordingStopRecovery({
     sessionName: ADDRESS,
     sessionStore,
     device: IOS_SIMULATOR,

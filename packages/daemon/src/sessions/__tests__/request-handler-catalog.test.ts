@@ -203,7 +203,7 @@ test('lease artifacts lists daemon inventory for proxy lease scopes', async () =
   const lease = leaseRegistry.allocateLease({
     tenantId: 'tenant-a',
     runId: 'run-a',
-    backend: 'ios-instance',
+    leaseBackend: 'ios-instance',
     leaseProvider: 'proxy',
     deviceKey: 'device-1',
     clientId: 'client-a',
