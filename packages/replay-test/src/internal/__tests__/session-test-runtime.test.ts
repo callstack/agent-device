@@ -386,7 +386,7 @@ test('a synchronous replay failure releases cancellation and cleans up the attem
   });
   expect(result).toMatchObject({ status: 'failed', error: { message: 'replay failed to start' } });
   expect(cancellations[0]?.released).toBe(1);
-  expect(cleanupSession).toHaveBeenCalledWith('sync-failure');
+  expect(cleanupSession).toHaveBeenCalledWith('sync-failure', new Set());
 });
 
 test.each(['passed', 'failed'] as const)(
