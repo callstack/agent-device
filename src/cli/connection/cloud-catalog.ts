@@ -98,8 +98,17 @@ export function renderCloudCatalogView(nodes: readonly unknown[]): string {
 
 /** Server text never reaches the terminal as a control sequence. */
 function printable(text: string): string {
-  // oxlint-disable-next-line no-control-regex -- the class removes control characters.
-  return text.replaceAll(/[\u0000-\u001f\u007f-\u009f]/g, '');
+  return [...text].filter((char) => !isControl(char.codePointAt(0)!)).join('');
+}
+
+function isControl(code: number): boolean {
+  return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+}
+
+/** The node's text field, when it is non-empty text. */
+function textOf(node: Record<string, unknown>, field: string): string | undefined {
+  const value = node[field];
+  return isCloudText(value) ? printable(value) : undefined;
 }
 
 function renderNodes(
@@ -116,28 +125,45 @@ function renderNodes(
   };
   for (const value of nodes) {
     const node = asCloudRecord(value);
-    if (node?.kind === 'row' && isTextArray(node.cells)) {
-      rows.push({
-        cells: node.cells.map(printable),
-        ...(isCloudText(node.book) && { book: printable(node.book) }),
-      });
+    if (!node) continue;
+    const row = catalogRow(node);
+    if (row) {
+      rows.push(row);
       continue;
     }
     flushRows();
-    if (node?.kind === 'heading' && isCloudText(node.text)) {
-      if (lines.length > 0) lines.push('');
-      lines.push(pad + printable(node.text));
-    } else if (node?.kind === 'text' && isCloudText(node.text)) {
-      lines.push(pad + printable(node.text));
-    } else if (node?.kind === 'note' && isCloudText(node.text)) {
-      lines.push(`${pad}Note: ${printable(node.text)}`);
-    } else if (node?.kind === 'group' && isCloudText(node.title) && Array.isArray(node.children)) {
-      lines.push(pad + printable(node.title));
-      const childColumns = isTextArray(node.columns) ? node.columns.map(printable) : undefined;
-      renderNodes(node.children, depth + 1, childColumns, lines);
-    }
+    renderNode(node, depth, lines);
   }
   flushRows();
+}
+
+function catalogRow(node: Record<string, unknown>): CatalogRow | undefined {
+  if (node.kind !== 'row' || !isTextArray(node.cells)) return undefined;
+  const book = textOf(node, 'book');
+  return { cells: node.cells.map(printable), ...(book !== undefined && { book }) };
+}
+
+function renderNode(node: Record<string, unknown>, depth: number, lines: string[]): void {
+  const pad = INDENT.repeat(depth);
+  const text = textOf(node, 'text');
+  if (node.kind === 'heading' && text !== undefined) {
+    if (lines.length > 0) lines.push('');
+    lines.push(pad + text);
+  } else if (node.kind === 'text' && text !== undefined) {
+    lines.push(pad + text);
+  } else if (node.kind === 'note' && text !== undefined) {
+    lines.push(`${pad}Note: ${text}`);
+  } else if (node.kind === 'group') {
+    renderGroup(node, depth, lines);
+  }
+}
+
+function renderGroup(node: Record<string, unknown>, depth: number, lines: string[]): void {
+  const title = textOf(node, 'title');
+  if (title === undefined || !Array.isArray(node.children)) return;
+  lines.push(INDENT.repeat(depth) + title);
+  const columns = isTextArray(node.columns) ? node.columns.map(printable) : undefined;
+  renderNodes(node.children, depth + 1, columns, lines);
 }
 
 /** Left-aligned columns. A row's `book` hint is the last column. */
