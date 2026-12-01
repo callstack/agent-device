@@ -156,7 +156,9 @@ test('install_source retains output under an existing session lease', async () =
     expect(response.ok).toBe(true);
     if (!response.ok) return;
     const materializationId = response.data?.materializationId as string;
-    await expect(cleanupRetainedMaterializedPaths(materializationId, 'tenant-a')).rejects.toMatchObject({
+    await expect(
+      cleanupRetainedMaterializedPaths(materializationId, 'tenant-a'),
+    ).rejects.toMatchObject({
       code: 'UNAUTHORIZED',
     });
     await cleanupRetainedMaterializedPaths(materializationId, 'tenant-a', leaseId);

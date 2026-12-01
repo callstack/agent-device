@@ -40,7 +40,10 @@ test('resumable upload uses one lease identity across mixed-case retries', async
   const leaseId = 'ABCDEF0123456789ABCDEF0123456789';
   const options = { ...uploadOptions(bytes), tenantId: 'tenant-a', leaseId };
   const uploadId = beginResumableUpload(options).uploadId;
-  assert.equal(beginResumableUpload({ ...options, leaseId: leaseId.toLowerCase() }).uploadId, uploadId);
+  assert.equal(
+    beginResumableUpload({ ...options, leaseId: leaseId.toLowerCase() }).uploadId,
+    uploadId,
+  );
   await receiveResumableUploadChunk({
     uploadId,
     tenantId: 'tenant-a',

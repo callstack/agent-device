@@ -97,11 +97,7 @@ export class ProviderSessionOwnershipRegistry {
     if (!provider || !providerSessionId || !tenantId) return undefined;
     this.prune();
     const record = this.records.get(this.key(provider, providerSessionId));
-    if (
-      !record ||
-      record.tenantId !== tenantId ||
-      (runId && record.runId !== runId)
-    ) {
+    if (!record || record.tenantId !== tenantId || (runId && record.runId !== runId)) {
       return undefined;
     }
     return { ...record };
