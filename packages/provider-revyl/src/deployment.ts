@@ -7,7 +7,7 @@ import { packGzipTar } from '@agent-device/host-kit/gzip-tar';
 import { Deadline, type DeadlineClock, pollUntilSettled } from '@agent-device/host-kit/retry';
 import { AppError, REQUEST_CANCELED_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { REVYL_OUTCOME_REASONS, type RevylClient } from './revyl-client.ts';
+import { REVYL_OUTCOME_REASONS, type RevylActionClient } from './revyl-client.ts';
 import type { RevylWorkerActionResponse } from './revyl-types.ts';
 
 /** Why a Revyl app deployment is refused. */
@@ -30,7 +30,7 @@ export type RevylDeploymentSession = Readonly<{
   runId: string;
   sessionId: string;
   platform: 'ios' | 'android';
-  client: RevylClient;
+  client: RevylActionClient;
 }>;
 
 type PackagedBuild = Readonly<{
