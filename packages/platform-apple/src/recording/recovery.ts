@@ -32,7 +32,10 @@ import {
   recordingFactsAreValid,
 } from '@agent-device/capture-kit/recording-facts';
 import type { RecordingStopProgress } from '@agent-device/contracts/recording-stop-progress';
-import { readStopCheckpoints } from '@agent-device/capture-kit/recording-stop-sequence';
+import {
+  journalsRecordingVideo,
+  readStopCheckpoints,
+} from '@agent-device/capture-kit/recording-stop-sequence';
 
 export type AppleScreenRecordingOperationHost = Readonly<{
   screenRecording: Pick<
@@ -80,6 +83,10 @@ export type AppleRecordingDescriptor =
       runnerSessionId: string;
       runnerAuthority: 'local-lease' | 'scoped-provider';
       remotePath?: string;
+      /** The app container the runner wrote `remotePath` in, when the runner reported it. */
+      runnerContainer?: string;
+      /** The export a stop that lost its daemon after journaling video still owes its caller. */
+      recording?: AppleHostRecorderExportCoordinates;
     }>;
 
 type AppleRecordingDescriptorCodec = DurableDescriptorCodec<
@@ -104,6 +111,10 @@ const encodeAppleRecordingDescriptor: AppleRecordingDescriptorCodec['encode'] = 
     runnerSessionId: descriptor.runnerSessionId,
     runnerAuthority: descriptor.runnerAuthority,
     ...(descriptor.remotePath === undefined ? {} : { remotePath: descriptor.remotePath }),
+    ...(descriptor.runnerContainer === undefined
+      ? {}
+      : { runnerContainer: descriptor.runnerContainer }),
+    ...(descriptor.recording === undefined ? {} : { recording: { ...descriptor.recording } }),
   };
   return encoded;
 };
@@ -228,7 +239,10 @@ async function cleanupRunner(
     // A recorder ends with its runner session, so a missing or replaced session leaves only the file
     // it wrote on the device, which the runner now serving the device may remove by its exact path.
     if (descriptor.remotePath !== undefined) {
-      return await retireRunnerRecordingFile(host, device, descriptor);
+      return await retireRunnerRecordingFile(host, device, {
+        ...descriptor,
+        remotePath: descriptor.remotePath,
+      });
     }
     if (ownership === 'missing') return { status: 'already-missing' };
     if (ownership === 'ownership-lost') {
@@ -248,25 +262,30 @@ async function cleanupRunner(
 }
 
 /**
- * Removes the runner's recording file at the exact path the descriptor names. Only the runner's own
- * `removed` or `absent` confirms the file is gone: a missing runner session, or a stop the runner
- * acknowledged, says nothing about the file, so every other answer keeps the record pending.
+ * Removes the runner's recording file at the exact path, and in the container, the descriptor names.
+ * Only the runner's own `removed`, or `absent` for the recording's own container, confirms the file is
+ * gone: a missing runner session, or a stop the runner acknowledged, says nothing about the file, so
+ * every other answer keeps the record pending.
  */
 export async function retireRunnerRecordingFile(
   host: AppleScreenRecordingOperationHost,
   device: DeviceInfo,
   descriptor: Readonly<{
     remotePath: string;
+    runnerContainer?: string;
     runnerAuthority: 'local-lease' | 'scoped-provider';
   }>,
 ): Promise<CleanupOutcome> {
-  let retirement: AppleRunnerRecordingRetirement;
+  let retirement: AppleRunnerRecordingRetirement | undefined;
   try {
-    retirement = await host.screenRecording.apple.retireRunnerRecording(
-      device,
-      descriptor.remotePath,
-      descriptor.runnerAuthority,
-    );
+    ({ retirement } = await host.screenRecording.apple.runRunner(device, {
+      kind: 'retire',
+      remotePath: descriptor.remotePath,
+      ...(descriptor.runnerContainer === undefined
+        ? {}
+        : { runnerContainer: descriptor.runnerContainer }),
+      runnerAuthority: descriptor.runnerAuthority,
+    }));
   } catch (error) {
     return {
       status: 'cleanup-pending',
@@ -283,14 +302,29 @@ export async function retireRunnerRecordingFile(
       return {
         status: 'cleanup-pending',
         reason: DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
+        message: 'Another runner authority or app container now serves this device.',
+      };
+    case 'container-unproven':
+      return {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
+        message:
+          `The recording record names no runner container, and ${descriptor.remotePath} is not in ` +
+          "the current runner's, so its removal cannot be confirmed.",
       };
     case 'runner-update-required':
       return {
         status: 'cleanup-pending',
         reason: DURABLE_RESOURCE_REASONS.runnerUpdateRequired.reason,
         message:
-          'The Apple runner on this device cannot remove its copy of the recording. The export is ' +
-          'kept and the next record stop serves it.',
+          'The Apple runner on this device, or the provider transport that hosts it, cannot remove ' +
+          'the recording file it wrote, so the recording record is kept.',
+      };
+    default:
+      return {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
+        message: 'The Apple runner answered the recording removal without a result.',
       };
   }
 }
@@ -304,14 +338,23 @@ export type AppleHostRecorderExportRestore = Readonly<{
   cleanup(): Promise<CleanupOutcome>;
 }>;
 
+/** What a recovered runner export needs: its coordinates and the exact device file it still owes. */
+export type AppleRunnerExportRestore = Readonly<{
+  recording: AppleHostRecorderExportCoordinates;
+  remotePath: string;
+  runnerContainer?: string;
+  runnerAuthority: 'local-lease' | 'scoped-provider';
+}>;
+
 /**
- * What an envelope allows next. `restore-export` is the answer when the recorder is gone and the export
- * is still reachable: recovery holds the facts and runs no stop, so the runtime that owns the stop
- * sequence builds the handle from them.
+ * What an envelope allows next. `restore-export` and `restore-runner-export` are the answers when the
+ * export is still reachable from what the record journaled: recovery holds the facts and runs no stop,
+ * so the runtime that owns the stop sequence builds the handle from them.
  */
 export type AppleRecordingReattachment =
   | ReattachOutcome<ScreenRecordingLiveHandle, ScreenRecordingCompletion>
-  | (AppleHostRecorderExportRestore & Readonly<{ status: 'restore-export' }>);
+  | (AppleHostRecorderExportRestore & Readonly<{ status: 'restore-export' }>)
+  | (AppleRunnerExportRestore & Readonly<{ status: 'restore-runner-export' }>);
 
 export async function reattachAppleRecording(
   params: Readonly<{
@@ -335,7 +378,7 @@ export async function reattachAppleRecording(
     );
   }
   return decoded.descriptor.backend === 'runner'
-    ? await reattachRunnerRecording(host, device, decoded.descriptor)
+    ? await reattachRunnerRecording(host, device, decoded.descriptor, envelope)
     : await reattachHostRecording(params, decoded.descriptor);
 }
 
@@ -405,7 +448,24 @@ async function reattachRunnerRecording(
   host: AppleScreenRecordingOperationHost,
   device: DeviceInfo,
   descriptor: Extract<AppleRecordingDescriptor, { backend: 'runner' }>,
+  envelope: DurableResourceEnvelope<typeof SCREEN_RECORDING_RESOURCE_KIND>,
 ): Promise<AppleRecordingReattachment> {
+  const { remotePath, recording, runnerContainer, runnerAuthority } = descriptor;
+  // A stop that journaled a collected copy or an export already ended the recorder: its export is
+  // finished from the journal and the device file retired before the record completes.
+  if (
+    remotePath !== undefined &&
+    recording !== undefined &&
+    journalsRecordingVideo(envelope.metadata)
+  ) {
+    return {
+      status: 'restore-runner-export',
+      recording,
+      remotePath,
+      ...(runnerContainer === undefined ? {} : { runnerContainer }),
+      runnerAuthority,
+    };
+  }
   const ownership = await host.screenRecording.apple.inspectRunner(
     device,
     descriptor.runnerSessionId,
@@ -512,6 +572,9 @@ function decodeRunnerDescriptor(body: Record<string, unknown>, outputPath: strin
   if (!isNonemptyString(body.runnerSessionId)) return invalidDescriptor();
   if (!isRunnerAuthority(body.runnerAuthority)) return invalidDescriptor();
   if (!isOptionalCanonicalRemotePath(body.remotePath)) return invalidDescriptor();
+  if (!isOptionalText(body.runnerContainer)) return invalidDescriptor();
+  const recording = readHostRecorderExportCoordinates(body.recording);
+  if (recording === 'invalid') return invalidDescriptor();
   return {
     status: 'decoded',
     descriptor: Object.freeze({
@@ -521,6 +584,8 @@ function decodeRunnerDescriptor(body: Record<string, unknown>, outputPath: strin
       runnerSessionId: body.runnerSessionId,
       runnerAuthority: body.runnerAuthority,
       ...(body.remotePath === undefined ? {} : { remotePath: body.remotePath }),
+      ...(body.runnerContainer === undefined ? {} : { runnerContainer: body.runnerContainer }),
+      ...(recording === undefined ? {} : { recording }),
     }),
   } as const;
 }

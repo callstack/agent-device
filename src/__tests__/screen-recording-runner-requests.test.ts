@@ -59,7 +59,11 @@ test('screen recording runner requests match their runner-requests.json entries'
   );
   await captureAppleClockAnchor(simulator, 'com.example.app');
   runner.run.mockResolvedValueOnce({ recordingFile: 'removed' });
-  await transport.retire?.({ device, remotePath: 'tmp/agent-device-recording-1700000000000.mp4' });
+  await transport.retire?.({
+    device,
+    remotePath: 'tmp/agent-device-recording-1700000000000.mp4',
+    runnerContainer: 'com.example.runner.uitests.xctrunner',
+  });
 
   const sent = runner.run.mock.calls.map((call) => call[1]);
   assertProducedRunnerRequests(import.meta.filename, [

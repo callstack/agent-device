@@ -81,6 +81,7 @@ async function harness(device: DeviceInfo, launch = () => {}) {
           };
         },
         runRunner: async (_device, request) => {
+          if (request.kind === 'retire') return { retirement: 'removed' };
           if (request.kind !== 'start') return {};
           launch();
           return {
@@ -92,7 +93,6 @@ async function harness(device: DeviceInfo, launch = () => {}) {
         retrieveRunnerRecording: async (_device, _remote, outputPath) => {
           fs.copyFileSync('website/docs/public/agent-device-contacts.mp4', outputPath);
         },
-        retireRunnerRecording: async () => 'removed',
       },
     },
   });

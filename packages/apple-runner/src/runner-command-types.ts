@@ -103,6 +103,8 @@ export type RunnerCommand = {
   /** Canonical pointer samples planned by the portable gesture runtime. */
   gesturePlan?: GesturePlan;
   outPath?: string;
+  /** `recordDiscard`: the app container the recording was written in, as `recordStart` reported it. */
+  runnerContainer?: string;
   fps?: number;
   interactiveOnly?: boolean;
   /** Pin the snapshot capture backend (same-backend evidence probes). */

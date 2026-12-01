@@ -447,8 +447,9 @@ function cleanupPendingError(
       retriable: outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
       hint:
         outcome.reason === DURABLE_RESOURCE_REASONS.runnerUpdateRequired.reason
-          ? 'Update the runner on this device to the one this agent-device version builds, then ' +
-            'retry the same command.'
+          ? 'Update the runner on this device to the one this agent-device version builds, or, on a ' +
+            "provider's device, update that provider's integration so it can remove recording " +
+            'files, then retry the same command.'
           : definition.messages.cleanupPendingHint,
     },
   );

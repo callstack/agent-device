@@ -275,6 +275,8 @@ struct Command: Codable {
   let orientation: String?
   let gesturePlan: RunnerGesturePlan?
   let outPath: String?
+  /// `recordDiscard`: the app container the recording was written in, as `recordStart` reported it.
+  let runnerContainer: String?
   let fps: Int?
   let interactiveOnly: Bool?
   let preferredBackend: String?
@@ -606,8 +608,11 @@ struct DataPayload: Codable {
   var matchCount: Int?
   var hittable: Bool?
   var rect: SnapshotRect?
-  /// `recordDiscard`: "removed" when this command deleted the file, "absent" when no file was there.
+  /// `recordDiscard`: "removed" when this command deleted the file, "absent" when no file was there,
+  /// "other-container" when the request named a container this runner does not run in.
   var recordingFile: String?
+  /// `recordStart` and `recordDiscard`: the app container this runner writes its recordings in.
+  var runnerContainer: String?
 }
 
 /// Mirrors the TS `FillVerificationTarget`; its nullable identity fields encode as explicit nulls.

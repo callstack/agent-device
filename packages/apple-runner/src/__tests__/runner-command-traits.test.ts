@@ -74,6 +74,7 @@ test('runner command trait table pins lifecycle-sensitive command groups', () =>
       'lockScreen',
       'mouseClick',
       'pasteboardWrite',
+      'recordDiscard',
       'recordStart',
       'recordStop',
       'remotePress',

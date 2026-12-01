@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { retireAppleRunnerRecording } from './platform-runtime-screen-recording-apple-runner-host.ts';
+import { runAppleRecordingRunner } from './platform-runtime-screen-recording-apple-runner-host.ts';
 import {
   resolveAppleRunnerScreenRecordingTransport,
   withAppleRunnerScreenRecordingTransport,
@@ -193,46 +193,83 @@ test('falls back to the stale runner lease when no session is registered', async
   expect(runner.verifyLeaseIdentity).toHaveBeenCalledWith(lease, lease.runnerPid);
 });
 
-test('local retirement answers only what the runner said about the exact recording file', async () => {
-  const transport = resolveAppleRunnerScreenRecordingTransport();
-  const remotePath = 'tmp/agent-device-recording-1700000000000.mp4';
-  runner.run.mockResolvedValueOnce({ recordingFile: 'removed' });
-  runner.run.mockResolvedValueOnce({ recordingFile: 'absent' });
+const remotePath = 'tmp/agent-device-recording-1700000000000.mp4';
+const runnerContainer = 'com.example.runner.uitests.xctrunner';
+const retire = (request: Partial<{ remotePath: string; runnerContainer: string }> = {}) =>
+  runAppleRecordingRunner(device, {
+    kind: 'retire',
+    remotePath,
+    runnerContainer,
+    runnerAuthority: 'local-lease',
+    ...request,
+  });
 
-  await expect(transport.retire?.({ device, remotePath })).resolves.toBe('removed');
-  await expect(transport.retire?.({ device, remotePath })).resolves.toBe('absent');
+test('local retirement answers only what the runner said about the exact file in its container', async () => {
+  runner.run.mockResolvedValueOnce({ recordingFile: 'removed', runnerContainer });
+  runner.run.mockResolvedValueOnce({ recordingFile: 'absent', runnerContainer });
+  runner.run.mockResolvedValueOnce({ recordingFile: 'other-container', runnerContainer: 'other' });
+
+  await expect(retire()).resolves.toEqual({ retirement: 'removed' });
+  await expect(retire()).resolves.toEqual({ retirement: 'absent' });
+  // A runner in another app container removed nothing, and its answer proves nothing here.
+  await expect(retire()).resolves.toEqual({ retirement: 'ownership-lost' });
   // Any session now serving the device answers: the runner removes only the file it is named.
   expect(runner.run).toHaveBeenCalledWith(
     device,
-    { command: 'recordDiscard', outPath: 'agent-device-recording-1700000000000.mp4' },
+    {
+      command: 'recordDiscard',
+      outPath: 'agent-device-recording-1700000000000.mp4',
+      runnerContainer,
+    },
     { signal: undefined },
   );
 
   runner.run.mockResolvedValueOnce({});
-  await expect(transport.retire?.({ device, remotePath })).rejects.toThrow(
-    'without the file state',
-  );
+  await expect(retire()).rejects.toThrow('without the file state');
+});
+
+test('a file missing from a runner the record cannot place in a container proves nothing', async () => {
+  runner.run.mockResolvedValueOnce({ recordingFile: 'absent', runnerContainer });
+  runner.run.mockResolvedValueOnce({ recordingFile: 'removed', runnerContainer });
+
+  await expect(retire({ runnerContainer: undefined })).resolves.toEqual({
+    retirement: 'container-unproven',
+  });
+  await expect(retire({ runnerContainer: undefined })).resolves.toEqual({
+    retirement: 'removed',
+  });
+});
+
+test('only a canonical runner recording path reaches the runner', async () => {
+  for (const path of [
+    'recordings/agent-device-recording-1.mp4',
+    'tmp/../agent-device-recording-1.mp4',
+  ]) {
+    await expect(retire({ remotePath: path })).rejects.toThrow('canonical');
+  }
+  expect(runner.run).not.toHaveBeenCalled();
 });
 
 test('a runner that cannot decode the removal command needs an update; other refusals stay errors', async () => {
-  const transport = resolveAppleRunnerScreenRecordingTransport();
-  const remotePath = 'tmp/agent-device-recording-1700000000000.mp4';
   const message = 'runner command payload is invalid';
   runner.run.mockRejectedValueOnce(
     new AppError('INVALID_ARGS', message, { runnerErrorCode: 'INVALID_ARGS' }),
   );
-  await expect(transport.retire?.({ device, remotePath })).resolves.toBe('runner-update-required');
+  await expect(retire()).resolves.toEqual({ retirement: 'runner-update-required' });
 
   const sameText = new AppError('COMMAND_FAILED', message);
   runner.run.mockRejectedValueOnce(sameText);
-  await expect(transport.retire?.({ device, remotePath })).rejects.toBe(sameText);
+  await expect(retire()).rejects.toBe(sameText);
 });
 
 test('retirement is refused across runner authorities and needs an update from a provider without it', async () => {
-  const remotePath = 'tmp/agent-device-recording-1700000000000.mp4';
-  await expect(retireAppleRunnerRecording(device, remotePath, 'scoped-provider')).resolves.toBe(
-    'ownership-lost',
-  );
+  await expect(
+    runAppleRecordingRunner(device, {
+      kind: 'retire',
+      remotePath,
+      runnerAuthority: 'scoped-provider',
+    }),
+  ).resolves.toEqual({ retirement: 'ownership-lost' });
   expect(runner.run).not.toHaveBeenCalled();
 
   const provider = {
@@ -243,8 +280,12 @@ test('retirement is refused across runner authorities and needs an update from a
     stop: vi.fn(),
   };
   await withAppleRunnerScreenRecordingTransport(provider, async () => {
-    await expect(retireAppleRunnerRecording(device, remotePath, 'scoped-provider')).resolves.toBe(
-      'runner-update-required',
-    );
+    await expect(
+      runAppleRecordingRunner(device, {
+        kind: 'retire',
+        remotePath,
+        runnerAuthority: 'scoped-provider',
+      }),
+    ).resolves.toEqual({ retirement: 'runner-update-required' });
   });
 });

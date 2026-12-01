@@ -3,6 +3,7 @@ import type {
   AppleScreenRecordingRunnerRequest,
 } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { ManagedProcessOwnership } from '@agent-device/contracts/platform-runtime-host';
+import type { AppleRunnerScreenRecordingTransport } from './platform-runtime-screen-recording-apple-runner-transport.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
@@ -26,6 +27,9 @@ export async function runAppleRecordingRunner(
     });
     return {};
   }
+  if (request.kind === 'retire') {
+    return { retirement: await retireAppleRunnerRecording(device, request, transport, signal) };
+  }
   const result = await transport.start({
     device,
     appBundleId: request.appBundleId,
@@ -37,6 +41,7 @@ export async function runAppleRecordingRunner(
     runnerSessionId: result.runnerSessionId,
     runnerAuthority: transport.authority,
     ...(result.remotePath === undefined ? {} : { remotePath: result.remotePath }),
+    ...(result.runnerContainer === undefined ? {} : { runnerContainer: result.runnerContainer }),
     ...(typeof result.recorderStartUptimeMs === 'number'
       ? { recorderStartUptimeMs: result.recorderStartUptimeMs }
       : {}),
@@ -71,21 +76,39 @@ export async function retrieveAppleRunnerRecording(
   signal?.throwIfAborted();
 }
 
-export async function retireAppleRunnerRecording(
+/**
+ * The one boundary a runner recording file is removed through. It accepts only the canonical address
+ * a device recording is written at, sends the removal to the runner authority the recording was
+ * started under, and decides what the runner's answer establishes about the file.
+ */
+async function retireAppleRunnerRecording(
   device: DeviceInfo,
-  remotePath: string,
-  runnerAuthority: 'local-lease' | 'scoped-provider',
+  request: Extract<AppleScreenRecordingRunnerRequest, { kind: 'retire' }>,
+  transport: AppleRunnerScreenRecordingTransport,
   signal?: AbortSignal,
 ): Promise<AppleRunnerRecordingRetirement> {
-  const { resolveAppleRunnerScreenRecordingTransport } =
-    await import('./platform-runtime-screen-recording-apple-runner-transport.ts');
-  const transport = resolveAppleRunnerScreenRecordingTransport();
-  if (transport.authority !== runnerAuthority) return 'ownership-lost';
-  // A provider transport without the removal operation is the provider's copy of a runner build that
-  // predates the command.
-  return transport.retire
-    ? await transport.retire({ device, remotePath, signal })
-    : 'runner-update-required';
+  if (!/^tmp\/agent-device-recording-\d+\.mp4$/.test(request.remotePath)) {
+    throw new TypeError('Apple runner recording path is not a canonical runner recording path');
+  }
+  if (transport.authority !== request.runnerAuthority) return 'ownership-lost';
+  // A provider transport without the removal operation cannot remove the file, whatever its runner.
+  if (!transport.retire) return 'runner-update-required';
+  const answer = await transport.retire({
+    device,
+    remotePath: request.remotePath,
+    ...(request.runnerContainer === undefined ? {} : { runnerContainer: request.runnerContainer }),
+    signal,
+  });
+  switch (answer) {
+    case 'other-container':
+      return 'ownership-lost';
+    case 'absent':
+      // A file missing from the current runner's container is gone only if the recording was
+      // written there.
+      return request.runnerContainer === undefined ? 'container-unproven' : 'absent';
+    default:
+      return answer;
+  }
 }
 
 export async function captureAppleClockAnchor(

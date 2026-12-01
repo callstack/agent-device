@@ -19,6 +19,8 @@ type AppleRunnerScreenRecordingStartRequest = Readonly<{
 type AppleRunnerScreenRecordingStartResult = Readonly<{
   runnerSessionId: string;
   remotePath?: string;
+  /** The app container the runner writes its recordings in, when the runner reports it. */
+  runnerContainer?: string;
   recorderStartUptimeMs?: number;
 }>;
 
@@ -39,12 +41,18 @@ export type AppleRunnerScreenRecordingTransport = Readonly<{
   ): Promise<void>;
   /**
    * Removes the runner's recording file at exactly `remotePath` (`tmp/<recording file>` in the
-   * runner's container) and answers what the runner found. A provider without it is answered
-   * `runner-update-required`.
+   * runner's app container) and answers what the runner found. Given `runnerContainer`, a runner in
+   * another container removes nothing and answers `other-container`. A provider transport without
+   * this operation cannot remove recording files.
    */
   retire?(
-    request: Readonly<{ device: DeviceInfo; remotePath: string; signal?: AbortSignal }>,
-  ): Promise<'removed' | 'absent' | 'runner-update-required'>;
+    request: Readonly<{
+      device: DeviceInfo;
+      remotePath: string;
+      runnerContainer?: string;
+      signal?: AbortSignal;
+    }>,
+  ): Promise<'removed' | 'absent' | 'other-container' | 'runner-update-required'>;
 }>;
 
 const localTransport: AppleRunnerScreenRecordingTransport = Object.freeze({
@@ -67,8 +75,9 @@ const localTransport: AppleRunnerScreenRecordingTransport = Object.freeze({
 async function retireLocalRunnerRecording({
   device,
   remotePath,
+  runnerContainer,
   signal,
-}: Readonly<{ device: DeviceInfo; remotePath: string; signal?: AbortSignal }>) {
+}: Parameters<NonNullable<AppleRunnerScreenRecordingTransport['retire']>>[0]) {
   const { runAppleRunnerCommand } = await import('@agent-device/platform-apple/runner/operations');
   let result: Record<string, unknown>;
   try {
@@ -76,7 +85,11 @@ async function retireLocalRunnerRecording({
     // and refuses every other name.
     result = await runAppleRunnerCommand(
       device,
-      { command: 'recordDiscard', outPath: remotePath.slice(RUNNER_RECORDING_DIRECTORY.length) },
+      {
+        command: 'recordDiscard',
+        outPath: remotePath.slice(RUNNER_RECORDING_DIRECTORY.length),
+        ...(runnerContainer === undefined ? {} : { runnerContainer }),
+      },
       { signal },
     );
   } catch (error) {
@@ -87,9 +100,13 @@ async function retireLocalRunnerRecording({
     }
     throw error;
   }
-  if (result.recordingFile === 'removed' || result.recordingFile === 'absent') {
-    return result.recordingFile;
-  }
+  const { recordingFile } = result;
+  if (
+    recordingFile === 'removed' ||
+    recordingFile === 'absent' ||
+    recordingFile === 'other-container'
+  )
+    return recordingFile;
   throw new Error('Apple runner answered recording removal without the file state');
 }
 
@@ -147,13 +164,16 @@ function runnerOutputPath(
 function freezeRunnerStartResult(
   runnerSessionId: string,
   remotePath: string | undefined,
-  timing: Readonly<{ recorderStartUptimeMs?: unknown }>,
+  answer: Readonly<{ recorderStartUptimeMs?: unknown; runnerContainer?: unknown }>,
 ): AppleRunnerScreenRecordingStartResult {
   return Object.freeze({
     runnerSessionId,
     ...(remotePath === undefined ? {} : { remotePath }),
-    ...(typeof timing.recorderStartUptimeMs === 'number'
-      ? { recorderStartUptimeMs: timing.recorderStartUptimeMs }
+    ...(remotePath !== undefined && typeof answer.runnerContainer === 'string'
+      ? { runnerContainer: answer.runnerContainer }
+      : {}),
+    ...(typeof answer.recorderStartUptimeMs === 'number'
+      ? { recorderStartUptimeMs: answer.recorderStartUptimeMs }
       : {}),
   });
 }

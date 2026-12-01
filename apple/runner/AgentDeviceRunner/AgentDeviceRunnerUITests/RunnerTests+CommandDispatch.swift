@@ -443,7 +443,10 @@ extension RunnerTests {
           return self.captureRunnerFrameResult(app: activeApp, litPanel: clipLitPanel)
         }
         activeRecording = recorder
-        return Response(ok: true, data: DataPayload(message: "recording started"))
+        return Response(
+          ok: true,
+          data: DataPayload(message: "recording started", runnerContainer: Bundle.main.bundleIdentifier)
+        )
       } catch {
         activeRecording = nil
         return Response(ok: false, error: Self.recordingStartErrorPayload(for: error))
@@ -465,7 +468,7 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)"))
       }
     case .recordDiscard:
-      return discardRecordingFile(named: command.outPath)
+      return discardRecordingFile(named: command.outPath, in: command.runnerContainer)
     case .uptime:
       return executeUptime()
     case .appState:

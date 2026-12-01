@@ -17,6 +17,7 @@ import {
   coreDevice,
   coreDeviceRunnerStart,
   processIdentity,
+  runnerAnswer,
   recordingInput as input,
   recordingOutputPath,
   runnerOwnership,
@@ -33,6 +34,12 @@ test('uses the closed Apple runner and finalizer for a CoreDevice recording', as
       apple: {
         availability: async () => ({ available: true }),
         runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
+          if (request.kind === 'retire') {
+            calls.push(
+              `retire:${request.remotePath}:${request.runnerContainer}:${request.runnerAuthority}`,
+            );
+            return runnerAnswer(request);
+          }
           calls.push(request.kind);
           return {
             ...coreDeviceRunnerStart,
@@ -42,10 +49,6 @@ test('uses the closed Apple runner and finalizer for a CoreDevice recording', as
         retrieveRunnerRecording: async (_device, remotePath, outputPath) => {
           calls.push(`retrieve:${remotePath}:${outputPath}`);
           files.files.set(outputPath, 'fake-video');
-        },
-        retireRunnerRecording: async (_device, remotePath, runnerAuthority) => {
-          calls.push(`retire:${remotePath}:${runnerAuthority}`);
-          return 'removed';
         },
         startSimulator: async () => {
           throw new Error('unused');
@@ -85,7 +88,7 @@ test('uses the closed Apple runner and finalizer for a CoreDevice recording', as
     'stop',
     'retrieve:tmp/agent-device-recording-123.mp4:/tmp/capture.collected.mp4',
     'finalize:iOS recording',
-    'retire:tmp/agent-device-recording-123.mp4:local-lease',
+    'retire:tmp/agent-device-recording-123.mp4:com.example.runner.uitests.xctrunner:local-lease',
   ]);
 });
 
@@ -122,10 +125,9 @@ test('a runner recording completes only once the runner removed its device file'
       apple: {
         runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
           if (request.kind === 'stop') stop();
-          return request.kind === 'start' ? coreDeviceRunnerStart : {};
+          return request.kind === 'retire' ? { retirement: await retire() } : runnerAnswer(request);
         },
         retrieveRunnerRecording: retrieve,
-        retireRunnerRecording: retire,
       },
     }),
     device: coreDevice,
@@ -138,7 +140,7 @@ test('a runner recording completes only once the runner removed its device file'
   await expect(handle.finish(progress)).resolves.toEqual({
     status: 'cleanup-pending',
     reason: 'runner-update-required',
-    message: expect.stringContaining('The export is kept'),
+    message: expect.stringContaining(`The export at ${recordingOutputPath()} is kept`),
   });
   expect(files.exists(recordingOutputPath())).toBe(true);
 
@@ -159,7 +161,12 @@ test('a runner recording completes only once the runner removed its device file'
 test('cleanup of a runner recording confirms only what the runner answered about its file', async () => {
   let retirement: AppleRunnerRecordingRetirement = 'runner-update-required';
   const operations = createAppleScreenRecordingOperations({
-    host: appleHost({ apple: { retireRunnerRecording: async () => retirement } }),
+    host: appleHost({
+      apple: {
+        runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) =>
+          runnerAnswer(request, retirement),
+      },
+    }),
     device: coreDevice,
     owner: localRuntimeOwner('apple'),
     signal: new AbortController().signal,
@@ -171,15 +178,20 @@ test('cleanup of a runner recording confirms only what the runner answered about
     reason: 'runner-update-required',
   });
   retirement = 'ownership-lost';
-  await expect(handle.forceCleanup()).resolves.toEqual({
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
     status: 'cleanup-pending',
     reason: 'ownership-fence-lost',
+  });
+  retirement = 'container-unproven';
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'manual-recovery-required',
   });
   retirement = 'absent';
   await expect(handle.forceCleanup()).resolves.toEqual({ status: 'already-missing' });
 });
 
-test('an invalidated runner recording still removes its device-side file', async () => {
+test('an invalidated runner recording whose stop was acknowledged still removes its device file', async () => {
   const operations = createAppleScreenRecordingOperations({
     host: appleHost(),
     device: coreDevice,
@@ -655,7 +667,7 @@ test('a refused runner stop is asked again by the next record stop', async () =>
           if (request.kind === 'stop' && calls.filter((call) => call === 'stop').length === 1) {
             throw new Error('macOS runner recordStop rejected');
           }
-          return request.kind === 'start' ? coreDeviceRunnerStart : {};
+          return runnerAnswer(request);
         },
       },
       complete: async () => ({}),
@@ -670,7 +682,7 @@ test('a refused runner stop is asked again by the next record stop', async () =>
 
   await expect(handle.finish()).rejects.toThrow('macOS runner recordStop rejected');
   await expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
-  expect(calls).toEqual(['start', 'stop', 'stop']);
+  expect(calls).toEqual(['start', 'stop', 'stop', 'retire']);
 });
 
 test('runner cancellation after acquisition stops the recorder and preserves the exact reason', async () => {
@@ -727,7 +739,7 @@ test('compensates a runner finalizer failure without stopping the runner twice',
     host: appleHost({
       apple: {
         runRunner: async (_device, request) =>
-          request.kind === 'start' ? coreDeviceRunnerStart : await stop(),
+          request.kind === 'stop' ? await stop() : runnerAnswer(request),
       },
       complete: async () => {
         throw new Error('finalizer failed after runner stop');
@@ -819,7 +831,7 @@ test('USB capture that ends before its first frame falls back to the runner and 
         },
         runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
           calls.push(`runner:${request.kind}`);
-          return request.kind === 'start' ? coreDeviceRunnerStart : {};
+          return runnerAnswer(request);
         },
       },
     }),
@@ -839,7 +851,7 @@ test('USB capture that ends before its first frame falls back to the runner and 
     status: 'completed',
     result: { recorderFallbackReason: 'ios_usb_capture_no_frames' },
   });
-  expect(calls).toEqual(['usb-capture', 'runner:start', 'runner:stop']);
+  expect(calls).toEqual(['usb-capture', 'runner:start', 'runner:stop', 'runner:retire']);
   expect([...files.files.keys()].some((filePath) => filePath.includes('native'))).toBe(false);
 });
 

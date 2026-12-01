@@ -23,37 +23,58 @@ extension RunnerTests {
 
   func testRecordDiscardRemovesOnlyTheNamedRecordingFileAndThenAnswersAbsent() throws {
     activeRecording = nil
-    let name = "agent-device-recording-\(Int(Date().timeIntervalSince1970 * 1000)).mp4"
+    let name = uniqueRecordingName()
     let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(name)
     let neighbour = (NSTemporaryDirectory() as NSString).appendingPathComponent("keep-\(name)")
     XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data([1])))
     XCTAssertTrue(FileManager.default.createFile(atPath: neighbour, contents: Data([1])))
     defer { try? FileManager.default.removeItem(atPath: neighbour) }
+    let ownContainer = Bundle.main.bundleIdentifier
 
-    func discard(_ outPath: String) throws -> Response {
-      let json = #"{"command":"recordDiscard","outPath":"\#(outPath)","commandId":"\#(UUID().uuidString)"}"#
-      return try execute(command: JSONDecoder().decode(Command.self, from: Data(json.utf8)))
-    }
-
-    let removed = try discard(name)
+    let removed = try discard(name, in: ownContainer)
     XCTAssertTrue(removed.ok)
     XCTAssertEqual(removed.data?.recordingFile, "removed")
+    XCTAssertEqual(removed.data?.runnerContainer, ownContainer)
     XCTAssertFalse(FileManager.default.fileExists(atPath: path))
 
-    let repeated = try discard(name)
+    let repeated = try discard(name, in: ownContainer)
     XCTAssertTrue(repeated.ok)
     XCTAssertEqual(repeated.data?.recordingFile, "absent")
 
     for refused in ["keep-\(name)", "../\(name)", "agent-device-recording-*.mp4", ""] {
-      let response = try discard(refused)
+      let response = try discard(refused, in: ownContainer)
       XCTAssertFalse(response.ok, refused)
       XCTAssertNil(response.error?.code, refused)
     }
     XCTAssertTrue(FileManager.default.fileExists(atPath: neighbour))
   }
 
+  func testRecordDiscardRemovesNothingForAnotherContainerOrADirectory() throws {
+    activeRecording = nil
+    let fileName = uniqueRecordingName()
+    let filePath = (NSTemporaryDirectory() as NSString).appendingPathComponent(fileName)
+    let directoryName = uniqueRecordingName()
+    let directoryPath = (NSTemporaryDirectory() as NSString).appendingPathComponent(directoryName)
+    XCTAssertTrue(FileManager.default.createFile(atPath: filePath, contents: Data([1])))
+    try FileManager.default.createDirectory(atPath: directoryPath, withIntermediateDirectories: false)
+    defer {
+      try? FileManager.default.removeItem(atPath: filePath)
+      try? FileManager.default.removeItem(atPath: directoryPath)
+    }
+
+    let foreign = try discard(fileName, in: "com.example.other-runner.xctrunner")
+    XCTAssertTrue(foreign.ok)
+    XCTAssertEqual(foreign.data?.recordingFile, "other-container")
+    XCTAssertEqual(foreign.data?.runnerContainer, Bundle.main.bundleIdentifier)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: filePath))
+
+    let directory = try discard(directoryName, in: Bundle.main.bundleIdentifier)
+    XCTAssertFalse(directory.ok)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: directoryPath))
+  }
+
   func testRecordDiscardRefusesTheFileARecordingStillWrites() throws {
-    let name = "agent-device-recording-\(Int(Date().timeIntervalSince1970 * 1000) + 1).mp4"
+    let name = uniqueRecordingName()
     let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(name)
     XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data([1])))
     defer {
@@ -62,11 +83,22 @@ extension RunnerTests {
     }
     activeRecording = ScreenRecorder(outputPath: path, fps: 30)
 
-    let json = #"{"command":"recordDiscard","outPath":"\#(name)","commandId":"record-discard-active"}"#
-    let response = try execute(command: JSONDecoder().decode(Command.self, from: Data(json.utf8)))
+    let response = try discard(name, in: Bundle.main.bundleIdentifier)
 
     XCTAssertFalse(response.ok)
     XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+  }
+
+  /// A recording-shaped name no other file in the shared temporary directory can already have.
+  private func uniqueRecordingName() -> String {
+    "agent-device-recording-\(UInt64.random(in: 0...UInt64.max)).mp4"
+  }
+
+  private func discard(_ outPath: String, in container: String?) throws -> Response {
+    let containerField = container.map { #","runnerContainer":"\#($0)""# } ?? ""
+    let json =
+      #"{"command":"recordDiscard","outPath":"\#(outPath)"\#(containerField),"commandId":"\#(UUID().uuidString)"}"#
+    return try execute(command: JSONDecoder().decode(Command.self, from: Data(json.utf8)))
   }
 
   func testScreenRecorderClampsNonMonotonicFrameTimestamps() {

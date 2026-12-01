@@ -7,12 +7,18 @@ import {
   nativeRecordingPath,
 } from '@agent-device/capture-kit/recording-stop-sequence';
 import type { JsonObject } from '@agent-device/contracts/client';
+import type {
+  AppleRunnerRecordingRetirement,
+  AppleScreenRecordingRunnerRequest,
+} from '@agent-device/contracts/screen-recording-runtime-host';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createAppleScreenRecordingOperations } from './runtime.ts';
 import {
   appleRecordingHost,
   coreDevice,
   coreDeviceRunnerStart,
   processIdentity,
+  runnerAnswer,
   recordingInput,
   recordingOutputPath,
   simulator,
@@ -310,11 +316,12 @@ test('runner recovery never stops a replacement session owner and removes only t
     signal: new AbortController().signal,
   });
   const started = await operations.screenRecordingStart(recordingInput({ scope: 'app' }));
-  const runRunner = vi.fn(async () => ({}));
-  const retireRunnerRecording = vi.fn(async () => 'removed' as const);
+  const runRunner = vi.fn(async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) =>
+    runnerAnswer(request),
+  );
   const recovery = createAppleScreenRecordingOperations({
     host: appleRecordingHost({
-      apple: { inspectRunner: async () => 'ownership-lost', runRunner, retireRunnerRecording },
+      apple: { inspectRunner: async () => 'ownership-lost', runRunner },
     }),
     device: coreDevice,
     owner: localRuntimeOwner('apple'),
@@ -324,12 +331,14 @@ test('runner recovery never stops a replacement session owner and removes only t
   await expect(recovery.screenRecordingCleanup({ envelope: started.envelope })).resolves.toEqual({
     status: 'cleaned',
   });
-  expect(runRunner).not.toHaveBeenCalled();
-  expect(retireRunnerRecording).toHaveBeenCalledExactlyOnceWith(
-    coreDevice,
-    coreDeviceRunnerStart.remotePath,
-    'local-lease',
-  );
+  // The replacement session is never stopped; only the exact file, in the recording's own
+  // container, is removed through it.
+  expect(runRunner).toHaveBeenCalledExactlyOnceWith(coreDevice, {
+    kind: 'retire',
+    remotePath: coreDeviceRunnerStart.remotePath,
+    runnerContainer: coreDeviceRunnerStart.runnerContainer,
+    runnerAuthority: 'local-lease',
+  });
 });
 
 test('a missing runner session is no proof that its device recording file is gone', async () => {
@@ -345,7 +354,8 @@ test('a missing runner session is no proof that its device recording file is gon
     host: appleRecordingHost({
       apple: {
         inspectRunner: async () => 'missing',
-        retireRunnerRecording: async () => retirement,
+        runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) =>
+          runnerAnswer(request, retirement),
       },
     }),
     device: coreDevice,
@@ -420,3 +430,52 @@ test.each([
     expect(inspectRunner).not.toHaveBeenCalled();
   },
 );
+
+test('a runner export journaled before its file was removed is served after a restart once the file goes', async () => {
+  const files = recordingFileStore();
+  const calls: string[] = [];
+  let retirement: AppleRunnerRecordingRetirement = 'runner-update-required';
+  const host = appleRecordingHost({
+    files,
+    apple: {
+      runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) => {
+        calls.push(request.kind);
+        return runnerAnswer(request, retirement);
+      },
+      retrieveRunnerRecording: async (_device, _remotePath, outputPath) => {
+        calls.push('copy');
+        files.files.set(outputPath, 'fake-video');
+      },
+    },
+  });
+  const operations = createAppleScreenRecordingOperations({
+    host,
+    device: coreDevice,
+    owner: localRuntimeOwner('apple'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(recordingInput({ scope: 'app' }));
+  const journal: JsonObject = {};
+  const progress = () =>
+    Object.freeze({ learned: journal, record: (fact: JsonObject) => Object.assign(journal, fact) });
+  await expect(started.pendingHandle.transfer().finish(progress())).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'runner-update-required',
+  });
+  expect(files.exists(recordingOutputPath())).toBe(true);
+
+  // The daemon restarted, and the runner in the same container was updated.
+  retirement = 'removed';
+  calls.length = 0;
+  const reattached = await operations.screenRecordingReattach({
+    envelope: { ...started.envelope, metadata: journal },
+  });
+  if (reattached.status !== 'active')
+    throw new Error('expected the journaled export to be restored');
+  await expect(reattached.handle.finish(progress())).resolves.toMatchObject({
+    status: 'completed',
+    result: { outPath: recordingOutputPath(), nativePathDisposition: 'retired' },
+  });
+  // The recorder is not stopped again and the device file is not copied again.
+  expect(calls).toEqual(['retire']);
+});

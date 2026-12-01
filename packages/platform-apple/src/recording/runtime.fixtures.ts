@@ -1,4 +1,5 @@
 import type {
+  AppleRunnerRecordingRetirement,
   AppleScreenRecordingRunnerRequest,
   ScreenRecordingFinalizer,
   ScreenRecordingRuntimeHost,
@@ -47,7 +48,17 @@ export const runnerOwnership = Object.freeze({
 export const coreDeviceRunnerStart = Object.freeze({
   ...runnerOwnership,
   remotePath: 'tmp/agent-device-recording-123.mp4',
+  runnerContainer: 'com.example.runner.uitests.xctrunner',
 });
+
+/** The runner double's answer: the start a CoreDevice recording gets, and removal of its file. */
+export function runnerAnswer(
+  request: AppleScreenRecordingRunnerRequest,
+  retirement: AppleRunnerRecordingRetirement = 'removed',
+) {
+  if (request.kind === 'start') return coreDeviceRunnerStart;
+  return request.kind === 'retire' ? { retirement } : {};
+}
 
 export const processIdentity = Object.freeze({
   pid: 42,
@@ -109,7 +120,7 @@ export function appleRecordingHost(
     {
       availability: async () => ({ available: true }) as const,
       runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) =>
-        request.kind === 'start' ? coreDeviceRunnerStart : {},
+        runnerAnswer(request),
       startSimulator,
       physicalDeviceRecorder: async () => 'runner' as const,
       startUsbCapture: async () => {
@@ -125,7 +136,6 @@ export function appleRecordingHost(
       ) => {
         store.files.set(outputPath, 'fake-video');
       },
-      retireRunnerRecording: async () => 'removed' as const,
       captureClockAnchor: async () => undefined,
       isRunnerBundleId: async () => false,
     },
