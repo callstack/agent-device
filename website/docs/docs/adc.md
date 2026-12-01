@@ -11,23 +11,6 @@ pnpm --filter @agent-device/adc pack --pack-destination /tmp
 agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
 ```
 
-### Book through agent-device cloud
-
-Agent-device cloud can book an ADC phone or TV for you. You need no ADC account or `ADC_*` variables. Install the plugin from the tarball above (after its npm release, use `agent-device plugins add @agent-device/adc`), then sign in with `agent-device auth login` or set `AGENT_DEVICE_CLOUD_API_KEY`.
-
-```bash
-agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
-export AGENT_DEVICE_SESSION=tv
-agent-device connect cloud --platform android --vendor adc --device android-tv --os "Android 14"
-agent-device open com.android.tv.settings
-agent-device snapshot -i
-agent-device disconnect
-```
-
-Use `--device android-phone` for a phone. `--device` and `--os` are optional. Without `--vendor`, the cloud API can also select ADC, but only while the plugin is installed. With `--vendor adc` and no compatible plugin, `connect` fails with `cloud_adc_plugin_required` before the cloud API starts a device. Install the plugin and retry.
-
-The CLI stores the lease token with the other cloud session credentials and never prints it or the live viewer link. Pass `--show-viewer` to open the viewer in your browser. The connection runs in its own local daemon, and `disconnect` ends the cloud session before it stops that daemon. See [Rent a cloud device](/docs/commands#rent-a-cloud-device) for budgets, spend caps, and failure reasons.
-
 ### Rent a device
 
 Create an ADC workspace API key under Cloud Devices on [Callstack Platform](https://platform.callstack.com). Set `ADC_API_KEY` in the daemon environment, then connect and open an app.

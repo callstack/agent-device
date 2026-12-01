@@ -1,0 +1,560 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, expect, test, vi } from 'vitest';
+import { startDaemonRuntime } from '@agent-device/daemon';
+import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
+import {
+  createTestHostEnvironment,
+  mkdtempForTestSync,
+  selectPlugin,
+} from '@agent-device/test-kit';
+import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import {
+  bindCloudAttachment,
+  bindHostedDaemon,
+  replacePluginAttachment,
+} from '../cli/connection/cloud-attachment.ts';
+import {
+  cloudAttachmentPath,
+  readCloudConnection,
+  writeCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
+import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
+import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
+import { writeHostedDaemonRegistration } from './cli-cloud-limrun.fixtures.ts';
+import {
+  cloudEnv,
+  hostedDevice,
+  locationOf,
+  stubFetchWithReceipts,
+} from './cli-cloud-session.fixtures.ts';
+
+// A plugin package that no release catalog lists: a new provider needs no core edit to be booked.
+const PACKAGE = '@fixture-vendor/hosted-device';
+const PROVIDER = 'fixture-cloud';
+const token = 'fixture-scoped-credential-1';
+const renewedToken = 'fixture-scoped-credential-2';
+const accountKey = 'fixture-ambient-account-key';
+
+const { stop } = vi.hoisted(() => ({ stop: vi.fn(async () => undefined) }));
+
+vi.mock('@agent-device/daemon-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/daemon-client')>()),
+  stopRecordedDaemon: stop,
+}));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  stop.mockReset();
+});
+
+/**
+ * The fictitious provider: `bind` records its input and `setup` records that it ran. The attached
+ * runtime reads nothing from the environment.
+ */
+function installFixturePlugin(home: string, records: string): void {
+  selectPlugin(
+    home,
+    PACKAGE,
+    `import fs from 'node:fs';
+    import path from 'node:path';
+    const records = ${JSON.stringify(records)};
+    const runtime = () => ({
+      runtime: { provider: ${JSON.stringify(PROVIDER)},
+        ownsDevice: () => false, getInteractor: () => undefined,
+        deviceInventoryProvider: async () => [], leaseLifecycle: {}, shutdown: async () => {} },
+      platformModule: { owner: { kind: 'provider-runtime', provider: ${JSON.stringify(PROVIDER)}, instance: 'fixture' },
+        loadRuntime: async () => { throw new Error('lazy'); } },
+    });
+    export default () => ({
+      apiVersion: 3,
+      contributes: [{
+        kind: 'provider',
+        provider: ${JSON.stringify(PROVIDER)},
+        credentials: { variables: ['FIXTURE_ACCOUNT_KEY'] },
+        hostedAttachment: {
+          inspect: (input) => {
+            if (input.data.form !== 'mobile' && input.data.form !== 'tv') throw new Error('invalid');
+            return { target: input.data.form, assignment: input.data.device ?? 'fixture-device' };
+          },
+          bind: async (host, input) => {
+            if (input.data.reject) throw host.createError('UNAUTHORIZED', 'rejected', { reason: 'cloud_attachment_token_rejected' });
+            fs.writeFileSync(path.join(records, 'bind.json'), JSON.stringify({ input, accountKey: host.env.FIXTURE_ACCOUNT_KEY ?? null }));
+            return runtime();
+          },
+        },
+        setup: async () => {
+          fs.writeFileSync(path.join(records, 'setup.json'), 'setup');
+          return runtime();
+        },
+      }],
+    });`,
+  );
+}
+
+function fixtureEnv() {
+  const home = mkdtempForTestSync('hosted-plugin-home-');
+  const records = mkdtempForTestSync('hosted-plugin-records-');
+  installFixturePlugin(home, records);
+  return {
+    env: { ...cloudEnv(), AGENT_DEVICE_HOME: home, FIXTURE_ACCOUNT_KEY: accountKey },
+    home,
+    records,
+  };
+}
+
+/** The same session from a plugin store without the package, as after `plugins remove`. */
+function withoutPlugin(env: ReturnType<typeof fixtureEnv>['env']) {
+  return { ...env, AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-plugin-removed-') };
+}
+
+function pluginSession(credential = token) {
+  return {
+    ...hostedDevice,
+    vendor: 'fixture-offering',
+    transport: 'plugin',
+    platform: 'android',
+    attach: {
+      kind: 'plugin',
+      plugin: PACKAGE,
+      token: credential,
+      expiresAt: hostedDevice.deadlineAt,
+      proxyPath: `/v1/sessions/${hostedDevice.id}/fixture`,
+      data: { form: 'tv' },
+    },
+  };
+}
+
+type Reply = Response | (() => Response);
+
+/** The cloud API: one create answer, reattach answers in order, and 204 for every release. */
+function stubCloud(reattach: Reply[] = []) {
+  const calls: { method: string; url: URL; body?: unknown }[] = [];
+  const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
+    calls.push({
+      method: init.method ?? 'GET',
+      url,
+      body: init.body && JSON.parse(String(init.body)),
+    });
+    if (init.method === 'POST') return Response.json(pluginSession(), { status: 201 });
+    if (init.method === 'GET' && url.searchParams.get('attach') === '1') {
+      const next = reattach.shift();
+      if (!next) throw new Error('unexpected reattach');
+      return typeof next === 'function' ? next() : next;
+    }
+    if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
+    return new Response(null, { status: 204 });
+  });
+  stubFetchWithReceipts(fetchMock);
+  return calls;
+}
+
+const connect = ['connect', 'cloud', '--platform', 'android', '--json'];
+
+function savedFiles(directory: string): string[] {
+  return fs
+    .readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name));
+}
+
+test('the fictitious package is absent from the release catalog', () => {
+  expect(getProviderPluginDeclaration(PROVIDER)).toBeUndefined();
+});
+
+test('connects through an installed package the catalog never lists and keeps its credential private', async () => {
+  const { env, records } = fixtureEnv();
+  const location = locationOf(env);
+  const cloud = stubCloud();
+
+  const connected = await runCliCapture(connect, { env });
+
+  expect(connected.code, connected.stdout).toBeNull();
+  expect(cloud[0]?.body).toMatchObject({
+    accepts: ['agent-device-daemon', { kind: 'plugin', plugin: PACKAGE }],
+  });
+  const allocation = connected.calls.find(({ command }) => command === 'lease_allocate');
+  expect(allocation?.meta).toMatchObject({
+    leaseProvider: PROVIDER,
+    leaseBackend: 'android-instance',
+  });
+  expect(allocation?.flags?.target).toBe('tv');
+  expect(readRemoteConnectionState(location)?.cloudSession).toMatchObject({
+    transport: 'plugin',
+    plugin: PACKAGE,
+  });
+  const attachmentFile = cloudAttachmentPath(location);
+  expect(fs.statSync(attachmentFile).mode & 0o077).toBe(0);
+  expect(connected.stdout + connected.stderr).not.toContain(token);
+  expect(
+    savedFiles(location.stateDir).filter((file) => fs.readFileSync(file, 'utf8').includes(token)),
+  ).toEqual([attachmentFile]);
+
+  // The attachment daemon binds exactly the named package, never its direct setup.
+  const state = readRemoteConnectionState(location)!;
+  const attached = await bindCloudAttachment({
+    location,
+    session: state.cloudSession!,
+    host: createTestHostEnvironment({ env }),
+    flags: { help: false, json: true, version: false },
+  });
+  expect(attached.host.env.FIXTURE_ACCOUNT_KEY).toBeUndefined();
+  expect(Object.values(attached.host.env)).not.toContain(token);
+  const stateDir = resolveDaemonPaths(attached.daemonStateDir).baseDir;
+  const host = createTestHostEnvironment({
+    env: { ...attached.host.env, AGENT_DEVICE_STATE_DIR: stateDir },
+  });
+  let providers: readonly string[] | undefined;
+  const runtime = await startDaemonRuntime({
+    host,
+    bindAttachment: async (directory) => bindHostedDaemon(host, directory),
+    ownership: 'embedded',
+    composeDeps: async (params) => {
+      const deps = await createDaemonRuntimeDeps(params);
+      providers = deps.providerRuntimeIds;
+      return deps;
+    },
+    stdout: { write: () => {} },
+    stderr: { write: () => {} },
+  });
+  await runtime.close();
+  expect(providers).toEqual([PROVIDER]);
+  expect(fs.existsSync(path.join(records, 'setup.json'))).toBe(false);
+  expect(JSON.parse(fs.readFileSync(path.join(records, 'bind.json'), 'utf8'))).toEqual({
+    accountKey: null,
+    input: {
+      sessionId: hostedDevice.id,
+      platform: 'android',
+      expiresAt: new Date(hostedDevice.deadlineAt).toISOString(),
+      token,
+      proxyBaseUrl: `https://cloud.example/v1/sessions/${hostedDevice.id}/fixture`,
+      data: { form: 'tv' },
+    },
+  });
+
+  const disconnected = await runCliCapture(['disconnect', '--json'], { env });
+  expect(disconnected.code, disconnected.stdout).toBeNull();
+  expect(cloud.at(-1)?.method).toBe('DELETE');
+  expect(fs.existsSync(attachmentFile)).toBe(false);
+});
+
+test('a bind refusal reaches the daemon start with the plugin code and reason', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const state = readRemoteConnectionState(location)!;
+  const refused = { ...pluginSession().attach, data: { form: 'tv', reject: true } };
+  replacePluginAttachment(location, state.cloudSession!.generation, refused as never, 1);
+  const attached = await bindCloudAttachment({
+    location,
+    session: state.cloudSession!,
+    host: createTestHostEnvironment({ env }),
+    flags: { help: false, json: true, version: false },
+  });
+  const stateDir = resolveDaemonPaths(attached.daemonStateDir).baseDir;
+  const host = createTestHostEnvironment({
+    env: { ...attached.host.env, AGENT_DEVICE_STATE_DIR: stateDir },
+  });
+
+  await expect(
+    startDaemonRuntime({
+      host,
+      bindAttachment: async (directory) => bindHostedDaemon(host, directory),
+      ownership: 'embedded',
+      composeDeps: createDaemonRuntimeDeps,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    }),
+  ).rejects.toMatchObject({
+    code: 'UNAUTHORIZED',
+    details: { reason: 'cloud_attachment_token_rejected' },
+  });
+});
+
+test('a rejected scoped credential renews once by booking id and the retry uses the new revision', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const cloud = stubCloud([Response.json(pluginSession(renewedToken))]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  // A running attachment daemon: the renewal must stop it before the token rotates.
+  writeHostedDaemonRegistration(location);
+  const renewalsAtStop: number[] = [];
+  stop.mockImplementation(async () => {
+    renewalsAtStop.push(cloud.filter(({ url }) => url.searchParams.get('attach') === '1').length);
+  });
+
+  let rejected = false;
+  const retried = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) => {
+      if (req.command === 'settings' && !rejected) {
+        rejected = true;
+        return {
+          ok: false,
+          error: {
+            code: 'COMMAND_FAILED',
+            message: 'The scoped credential was rejected.',
+            details: { reason: 'cloud_attachment_token_rejected' },
+          },
+        };
+      }
+      return hostedReadinessReply(req) ?? { ok: true, data: {} };
+    },
+  });
+
+  expect(retried.code, retried.stdout).toBeNull();
+  const reattach = cloud.filter(({ url }) => url.searchParams.get('attach') === '1');
+  expect(reattach.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual([
+    `GET /v1/sessions/${hostedDevice.id}`,
+  ]);
+  expect(cloud.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  expect(renewalsAtStop).toEqual([0]);
+  expect(JSON.parse(fs.readFileSync(cloudAttachmentPath(location), 'utf8'))).toMatchObject({
+    revision: 2,
+    attach: { token: renewedToken },
+  });
+  expect(readCloudConnection(location)?.attachmentRefresh).toBeUndefined();
+  expect(retried.stdout + retried.stderr).not.toContain(renewedToken);
+});
+
+test('identical error text without the typed reason never renews the credential', async () => {
+  const { env } = fixtureEnv();
+  const cloud = stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const retried = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? {
+            ok: false,
+            error: { code: 'COMMAND_FAILED', message: 'cloud_attachment_token_rejected' },
+          }
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(retried.code).toBe(1);
+  expect(cloud.some(({ url }) => url.searchParams.get('attach') === '1')).toBe(false);
+});
+
+test('a reattach answer that the session ended reports cloud_session_ended and keeps the fence', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  stubCloud([
+    Response.json(
+      { error: 'session_not_running', id: hostedDevice.id, state: 'settled' },
+      { status: 409 },
+    ),
+  ]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const retried = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? {
+            ok: false,
+            error: {
+              code: 'COMMAND_FAILED',
+              message: 'rejected',
+              details: { reason: 'cloud_attachment_token_rejected' },
+            },
+          }
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(retried.code).toBe(1);
+  expect(JSON.parse(retried.stdout).error.details.reason).toBe('cloud_session_ended');
+  // The old credential is never trusted again: commands stay fenced until a renewal completes.
+  expect(readCloudConnection(location)?.attachmentRefresh).toEqual({ revision: 2 });
+  const command = await runCliCapture(['snapshot', '--json'], { env });
+  expect(command.code).toBe(1);
+  expect(command.calls).toEqual([]);
+});
+
+const tokenRejected = {
+  ok: false as const,
+  error: {
+    code: 'COMMAND_FAILED',
+    message: 'rejected',
+    details: { reason: 'cloud_attachment_token_rejected' },
+  },
+};
+
+function savedAttachment(location: ReturnType<typeof locationOf>) {
+  return JSON.parse(fs.readFileSync(cloudAttachmentPath(location), 'utf8'));
+}
+
+test('a renewal keeps commands fenced until the readiness check passes on the new revision', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const cloud = stubCloud([Response.json(pluginSession(renewedToken))]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  // The probe fails again after the renewal: the replacement is saved but not verified.
+  const failed = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? tokenRejected
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(failed.code).toBe(1);
+  expect(savedAttachment(location)).toMatchObject({ revision: 2, attach: { token: renewedToken } });
+  expect(readCloudConnection(location)?.attachmentRefresh).toEqual({ revision: 2, issued: true });
+  const command = await runCliCapture(['snapshot', '--json'], { env });
+  expect(command.code).toBe(1);
+  expect(command.calls).toEqual([]);
+
+  // The next connect verifies the saved, still valid revision without another issuance.
+  const verified = await runCliCapture(connect, { env });
+  expect(verified.code, verified.stdout).toBeNull();
+  expect(readCloudConnection(location)?.attachmentRefresh).toBeUndefined();
+  expect(cloud.filter(({ url }) => url.searchParams.get('attach') === '1')).toHaveLength(1);
+});
+
+test.each([{ issued: true as const }, {}])(
+  'a renewal interrupted after saving an already expired revision renews again in one connect (%o)',
+  async (marker) => {
+    const { env } = fixtureEnv();
+    const location = locationOf(env);
+    const third = 'fixture-scoped-credential-3';
+    const cloud = stubCloud([Response.json(pluginSession(third))]);
+    expect((await runCliCapture(connect, { env })).code).toBeNull();
+    const record = readCloudConnection(location)!;
+    const expired = { ...pluginSession(renewedToken).attach, expiresAt: new Date(0).toISOString() };
+    replacePluginAttachment(location, record.generation, expired as never, 2);
+    writeCloudConnection(location, { ...record, attachmentRefresh: { revision: 2, ...marker } });
+
+    const recovered = await runCliCapture(connect, { env });
+
+    expect(recovered.code, recovered.stdout).toBeNull();
+    expect(cloud.filter(({ url }) => url.searchParams.get('attach') === '1')).toHaveLength(1);
+    expect(savedAttachment(location)).toMatchObject({ revision: 3, attach: { token: third } });
+    expect(readCloudConnection(location)?.attachmentRefresh).toBeUndefined();
+  },
+);
+
+test('a renewal that names another device keeps the fence and reports the changed target', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const moved = pluginSession(renewedToken);
+  moved.attach.data = { form: 'tv', device: 'another-device' } as never;
+  stubCloud([Response.json(moved)]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const refused = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? tokenRejected
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error.details).toMatchObject({
+    reason: 'target_mismatch',
+    stage: 'renewal',
+  });
+  expect(savedAttachment(location)).toMatchObject({ revision: 1, attach: { token } });
+  expect(readCloudConnection(location)?.attachmentRefresh).toEqual({ revision: 2 });
+  const command = await runCliCapture(['snapshot', '--json'], { env });
+  expect(command.code).toBe(1);
+  expect(command.calls).toEqual([]);
+});
+
+test('a same-intent connect renews the lease the generation names, not a stale saved one', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const stale = readRemoteConnectionState(location)?.leaseId;
+  writeCloudConnection(location, { ...readCloudConnection(location)!, hostedLeaseId: 'rotated' });
+
+  // The attachment daemon admits only the lease id the record names.
+  const retried = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command.startsWith('lease_') && req.meta?.leaseId !== 'rotated'
+        ? { ok: false, error: { code: 'UNAUTHORIZED', message: 'lease scope mismatch' } }
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(retried.code, retried.stdout).toBeNull();
+  expect(stale).not.toBe('rotated');
+  expect(readRemoteConnectionState(location)?.leaseId).toBe('rotated');
+});
+
+test('a same-intent connect after the booking deadline reports cloud_session_ended', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const cloud = stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  // An earlier expiry cleanup may already have removed the private attachment.
+  fs.rmSync(cloudAttachmentPath(location));
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(hostedDevice.deadlineAt) + 1);
+
+  const ended = await runCliCapture(connect, { env });
+
+  vi.restoreAllMocks();
+  expect(ended.code).toBe(1);
+  expect(JSON.parse(ended.stdout).error).toMatchObject({
+    details: { reason: 'cloud_session_ended' },
+    hint: expect.stringMatching(/disconnect.*book a new session/),
+  });
+  expect(cloud.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test.each([
+  ['a package the client did not offer', PACKAGE, 'cloud_plugin_required'],
+  ['a package name that is not canonical', '../evil', undefined],
+])(
+  'an explicit offering refused for %s books nothing and names only a valid package',
+  async (_name, requiredPackage, reason) => {
+    const env = { ...cloudEnv(), AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-plugin-empty-') };
+    stubFetchWithReceipts(async () =>
+      Response.json({ error: 'cloud_plugin_required', requiredPackage }, { status: 422 }),
+    );
+
+    const result = await runCliCapture([...connect, '--vendor', 'fixture-offering'], { env });
+
+    expect(result.code).toBe(1);
+    const { details } = JSON.parse(result.stdout).error;
+    expect(details.reason).toBe(reason);
+    expect(details.package).toBe(reason ? requiredPackage : undefined);
+    expect(result.stdout).not.toContain('../evil');
+  },
+);
+
+test('disconnect ends the booking after the plugin is uninstalled', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const cloud = stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const disconnected = await runCliCapture(['disconnect', '--json'], {
+    env: withoutPlugin(env),
+  });
+
+  expect(disconnected.code, disconnected.stdout).toBeNull();
+  expect(cloud.at(-1)?.method).toBe('DELETE');
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+});
+
+test('a command refuses an uninstalled plugin with cloud_plugin_required and sends nothing', async () => {
+  const { env } = fixtureEnv();
+  stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const command = await runCliCapture(['snapshot', '--json'], { env: withoutPlugin(env) });
+
+  expect(command.code).toBe(1);
+  expect(JSON.parse(command.stdout).error.details).toMatchObject({
+    reason: 'cloud_plugin_required',
+    package: PACKAGE,
+  });
+  expect(command.calls).toEqual([]);
+});

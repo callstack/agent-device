@@ -3,6 +3,7 @@ import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import type { PluginConnection, PluginConnectionContext } from './contract.ts';
 import { storePluginCandidates } from './store.ts';
+import type { HostedAttachmentClaim, ResolvedProviderPlugins } from './registry.ts';
 
 /** A plugin's connection as the client calls it: the registry adds the `host` to each context. */
 export type PluginConnectionCallbacks = Readonly<{
@@ -23,6 +24,7 @@ export type FailedPlugin = Extract<PluginInventoryEntry, { state: 'failed' }>;
 type PrimedStore = Readonly<{
   connections: ReadonlyMap<string, RegisteredConnection>;
   inventory: readonly PluginInventoryEntry[];
+  hostedAttachments: ResolvedProviderPlugins['hostedAttachments'];
 }>;
 const primed = new Map<string, PrimedStore>();
 
@@ -32,7 +34,8 @@ export async function primePluginConnections(
   builtinProviders: readonly string[] = [],
 ): Promise<void> {
   if (primed.has(resolveUserConfigPath(env))) return;
-  const { claimProviderIds, resolveProviderPlugins } = await import('./registry.ts');
+  const { claimProviderIds, resolveProviderPlugins, hostedAttachmentClaimOf } =
+    await import('./registry.ts');
   const resolved = await resolveProviderPlugins([
     ...claimProviderIds(builtinProviders),
     ...(await storePluginCandidates(env)),
@@ -40,7 +43,30 @@ export async function primePluginConnections(
   primed.set(resolveUserConfigPath(env), {
     connections: resolved.connections,
     inventory: resolved.inventory(),
+    hostedAttachments: new Map(
+      [...resolved.hostedAttachments.keys()].flatMap((name) => {
+        const claim = hostedAttachmentClaimOf(resolved.hostedAttachments, name);
+        return claim ? [[name, [claim]] as const] : [];
+      }),
+    ),
   });
+}
+
+/**
+ * The installed packages, sorted, that each declare exactly one provider able to drive a cloud-booked
+ * session. Read after {@link primePluginConnections}.
+ */
+export function hostedAttachmentPackages(env: NodeJS.ProcessEnv): string[] {
+  const store = primed.get(resolveUserConfigPath(env));
+  return store ? [...store.hostedAttachments.keys()].sort() : [];
+}
+
+/** The hosted attachment claim of one installed package, or undefined when it is not eligible. */
+export function hostedAttachmentClaim(
+  packageName: string,
+  env: NodeJS.ProcessEnv,
+): HostedAttachmentClaim | undefined {
+  return primed.get(resolveUserConfigPath(env))?.hostedAttachments.get(packageName)?.[0];
 }
 
 /** The primed connection of a store plugin, or undefined before priming or for an unknown provider. */
