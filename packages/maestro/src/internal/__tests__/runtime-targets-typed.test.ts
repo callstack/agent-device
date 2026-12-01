@@ -199,7 +199,7 @@ test('a hidden confirmed match cannot hide uncertainty in a visible observation 
   ]);
 
   expect(() =>
-    resolveMaestroTargetFromSnapshot(snapshot, { selector: { text: '.*Ready.*' } }, 'android', {
+    resolveMaestroTargetFromSnapshot(snapshot, { selector: { text: '.*Ready' } }, 'android', {
       confirmedUnindexedExistence: true,
     }),
   ).toThrow(
@@ -214,10 +214,17 @@ test('a hidden confirmed match cannot hide uncertainty in a visible observation 
     snapshot.nodes[2]!,
   ]);
   expect(
-    resolveMaestroTargetFromSnapshot(visibleMatch, { selector: { text: '.*Ready.*' } }, 'android', {
+    resolveMaestroTargetFromSnapshot(visibleMatch, { selector: { text: '.*Ready' } }, 'android', {
       confirmedUnindexedExistence: true,
     }),
   ).toMatchObject({ ok: true, node: { index: 1 } });
+  expect(() =>
+    resolveMaestroTargetFromSnapshot(visibleMatch, { selector: { text: '.*Ready' } }, 'android'),
+  ).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
 });
 
 test('keeps Maestro-visible app content matchable while a React Native overlay is present', () => {

@@ -139,17 +139,28 @@ function matchesOrderedRuns(value: string, pattern: string, runs: RegExp[]): boo
     let start = cursor;
     for (; start <= value.length; start += 1) {
       if ((work += 1 + run.source.length) > MAX_ORDERED_WORK) indeterminateMaestroRegex();
-      if (needsLineStart && !atLineStart(value, start)) continue;
-      run.lastIndex = start;
-      if (!run.test(value)) continue;
-      const end = run.lastIndex;
-      if (needsLineEnd && !atLineEnd(value, end)) continue;
+      const end = orderedRunEnd(value, run, start, needsLineStart, needsLineEnd);
+      if (end === undefined) continue;
       cursor = end;
       break;
     }
     if (start > value.length) return false;
   }
   return true;
+}
+
+function orderedRunEnd(
+  value: string,
+  run: RegExp,
+  start: number,
+  needsLineStart: boolean,
+  needsLineEnd: boolean,
+): number | undefined {
+  if (needsLineStart && !atLineStart(value, start)) return undefined;
+  run.lastIndex = start;
+  if (!run.test(value)) return undefined;
+  const end = run.lastIndex;
+  return needsLineEnd && !atLineEnd(value, end) ? undefined : end;
 }
 
 function atLineStart(value: string, index: number): boolean {

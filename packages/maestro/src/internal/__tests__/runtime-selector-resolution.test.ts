@@ -104,13 +104,13 @@ test('a confirmed unindexed match wins over uncertainty but an index still refus
     {},
     { confirmedUnindexedExistence: true },
   );
-  expect(resolver.resolve({ text: '.*Ready.*' }).matches.map((node) => node.index)).toEqual([1, 2]);
-  expect(() => resolver.resolve({ text: '.*Ready.*', index: 0 })).toThrow(
+  expect(resolver.resolve({ text: '.*Ready' }).matches.map((node) => node.index)).toEqual([1, 2]);
+  expect(() => resolver.resolve({ text: '.*Ready', index: 0 })).toThrow(
     expect.objectContaining({
       details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
     }),
   );
-  expect(() => createMaestroSnapshotResolver(snapshot).resolve({ text: '.*Ready.*' })).toThrow(
+  expect(() => createMaestroSnapshotResolver(snapshot).resolve({ text: '.*Ready' })).toThrow(
     expect.objectContaining({
       details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
     }),
