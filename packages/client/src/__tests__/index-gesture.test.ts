@@ -104,4 +104,49 @@ describe('gesture command transport', () => {
       expect(call.input).not.toHaveProperty('postGestureStabilization');
     }
   });
+
+  test('batch accepts a gesture step and still refuses an explicit readinessTimeoutMs', async () => {
+    const setup = createClientTransport(() => ({
+      ok: true,
+      data: { results: [{ command: 'gesture', ok: true, data: {} }], executed: 1, total: 1 },
+    }));
+    const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
+
+    const result = await client.batch.run({
+      steps: [
+        {
+          command: 'gesture',
+          input: { kind: 'fling', direction: 'up', origin: { x: 10, y: 20 }, distance: 400 },
+        },
+      ],
+    });
+    expect(result.executed).toBe(1);
+    expect(setup.calls).toHaveLength(1);
+    expect(setup.calls[0]?.flags?.batchSteps).toEqual([
+      {
+        command: 'gesture',
+        positionals: [],
+        input: { kind: 'fling', direction: 'up', origin: { x: 10, y: 20 }, distance: 400 },
+        flags: { kind: 'fling' },
+        runtime: undefined,
+      },
+    ]);
+
+    await expect(
+      client.batch.run({
+        steps: [
+          {
+            command: 'gesture',
+            input: {
+              kind: 'fling',
+              direction: 'up',
+              origin: { x: 10, y: 20 },
+              distance: 400,
+              readinessTimeoutMs: 5000,
+            } as never,
+          },
+        ],
+      }),
+    ).rejects.toThrow(/readinessTimeoutMs was removed/);
+  });
 });
