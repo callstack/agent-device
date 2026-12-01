@@ -128,10 +128,12 @@ export type PluginDormantSetup = Readonly<{ dormant: PluginDormancy }>;
  */
 export type HostedAttachmentSupport = Readonly<{
   /**
-   * Validates the input without I/O and returns the profile facts core cannot read from the
-   * booking. Throw a typed error for input this provider cannot drive.
+   * Validates the input without I/O and returns the facts core cannot read from the booking: the
+   * target, and `assignment`, a stable identity of the assigned device built from nonsecret `data`.
+   * A renewal must answer with the same assignment. Throw a typed error for input this provider
+   * cannot drive.
    */
-  inspect(input: AttachmentInput): Readonly<{ target: 'mobile' | 'tv' }>;
+  inspect(input: AttachmentInput): Readonly<{ target: 'mobile' | 'tv'; assignment: string }>;
   /**
    * Builds the runtime for the booked device from the input alone: no ambient credentials, no
    * network I/O, and no device allocation. The runtime never starts or ends a rental. The registry

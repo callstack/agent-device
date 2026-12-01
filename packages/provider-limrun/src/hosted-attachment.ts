@@ -38,7 +38,8 @@ function isSecureEndpoint(value: string, scheme: 'http' | 'ws'): boolean {
 /** The ADB WebSocket must reach the same origin as the instance API, under scheme mapping. */
 function matchesAdbAudience(apiUrl: string, adbWebSocketUrl: string): boolean {
   if (!isSecureEndpoint(adbWebSocketUrl, 'ws')) return false;
-  const mapped = new URL(adbWebSocketUrl.replace(/^ws/, 'http'));
+  const mapped = new URL(adbWebSocketUrl);
+  mapped.protocol = mapped.protocol === 'wss:' ? 'https:' : 'http:';
   return mapped.origin === new URL(apiUrl).origin;
 }
 

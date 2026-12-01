@@ -198,7 +198,10 @@ it('projects a cloud-booked lease onto its form factor without contacting the ve
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
   const [plugin] = adc().contributes;
-  expect(plugin.hostedAttachment?.inspect(hostedInput)).toEqual({ target: 'tv' });
+  expect(plugin.hostedAttachment?.inspect(hostedInput)).toEqual({
+    target: 'tv',
+    assignment: hostedInput.data.adbWebSocketUrl,
+  });
   expect(fetch).not.toHaveBeenCalled();
 });
 

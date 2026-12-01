@@ -76,12 +76,17 @@ export function hostedAttachment(input: {
     Object.keys(unused).length > 0
   )
     throw new AppError('COMMAND_FAILED', 'Invalid ADC attachment.');
-  const origin = endpoint(apiUrl, 'https:');
-  if (origin.pathname !== '/') throw new AppError('COMMAND_FAILED', 'Invalid ADC attachment.');
-  return {
-    target,
-    credentials: { kind: 'attached', access: attach(origin, adbWebSocketUrl, input.token) },
-  };
+  // Cloud-supplied data, not caller arguments: every refusal here is one attachment failure.
+  try {
+    const origin = endpoint(apiUrl, 'https:');
+    if (origin.pathname !== '/') throw new Error('not an origin');
+    return {
+      target,
+      credentials: { kind: 'attached', access: attach(origin, adbWebSocketUrl, input.token) },
+    };
+  } catch {
+    throw new AppError('COMMAND_FAILED', 'Invalid ADC attachment.');
+  }
 }
 
 export function adcClient(config: Extract<Credentials, { kind: 'direct' }>) {

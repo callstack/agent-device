@@ -66,9 +66,21 @@ async function readResponseText(
     size += value.byteLength;
     if (size > maxBytes) {
       await reader.cancel().catch(() => undefined);
+      // A refusal is classified by its status alone; only a successful answer must be read whole.
+      if (!response.ok) return '';
       throw new AppError('COMMAND_FAILED', message, { status: response.status, tooLarge: true });
     }
     text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** A JSON body read within `maxBytes`, or undefined for a larger, empty, or invalid one. */
+export async function readBoundedCloudJson(response: Response, maxBytes: number): Promise<unknown> {
+  const text = await readResponseText(response, maxBytes, '').catch(() => '');
+  try {
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
   }
 }
 

@@ -56,7 +56,11 @@ function adc(): ProviderAgentDevicePlugin {
           },
         },
         hostedAttachment: {
-          inspect: (input) => ({ target: hostedAttachment(input).target }),
+          inspect: (input) => {
+            const { target, credentials: attached } = hostedAttachment(input);
+            // The lease endpoint names the assigned lease; the local tunnel serial does not.
+            return { target, assignment: attached.access.url.href };
+          },
           async bind(host: DeviceProviderPluginHost, input) {
             const { credentials: attached } = hostedAttachment(input);
             if (!host.loadAndroid) throw new Error('ADC requires the Android plugin host.');

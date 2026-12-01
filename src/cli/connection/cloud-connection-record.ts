@@ -63,6 +63,8 @@ export type CloudConnectionRecord = {
   id?: string;
   deadlineAt?: string;
   hostedLeaseId?: string;
+  /** A hash of the device assignment that the plugin read at connect; a renewal must keep it. */
+  assignment?: string;
   /**
    * A renewal of the plugin attachment is in progress: no command runs until the attachment with
    * this revision is saved and bound, or a later connect renews it again.
@@ -212,7 +214,8 @@ export function readCloudCredentialJson(file: string): unknown {
   try {
     const status = fs.fstatSync(fd);
     assertOwnedEntry(status, status.isFile(), 0o077);
-    if (status.size > MAX_CLOUD_FILE_BYTES) return undefined;
+    if (status.size > MAX_CLOUD_FILE_BYTES)
+      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.recordMalformed.reason);
     return JSON.parse(fs.readFileSync(fd, 'utf8')) as unknown;
   } finally {
     fs.closeSync(fd);
@@ -253,7 +256,7 @@ function isCloudConnectionRecord(
     typeof record.generation === 'string' &&
     typeof record.origin === 'string' &&
     hasValidCloudRecordFingerprint(record) &&
-    ['accountBinding', 'id', 'deadlineAt', 'hostedLeaseId'].every(
+    ['accountBinding', 'id', 'deadlineAt', 'hostedLeaseId', 'assignment'].every(
       (field) => record[field] === undefined || typeof record[field] === 'string',
     ) &&
     hasValidRefreshMarker(record.attachmentRefresh) &&

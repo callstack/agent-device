@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
-import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, cloudPluginRequiredError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
@@ -30,32 +30,27 @@ export async function installedHostedPlugins(env: EnvMap): Promise<string[]> {
 export async function requireHostedPlugin(plugin: string, env: EnvMap) {
   const claim = (await primedPluginConnections(env)).hostedAttachmentClaim(plugin, env);
   if (claim) return claim;
-  throw hostedPluginRequired(plugin);
+  throw cloudPluginRequiredError(plugin, true);
 }
 
-export function hostedPluginRequired(plugin: string): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    `The installed plugin ${plugin} is required for this session.`,
-    {
-      reason: CLOUD_ATTACHMENT_REASONS.pluginRequired.reason,
-      package: plugin,
-      hint: `Install or update it with agent-device plugins add ${plugin}, or from its packed tarball, then retry. Run agent-device disconnect to end the session instead.`,
-    },
-  );
-}
-
-/** The provider id and target that the installed plugin reads from a validated attachment. */
+/**
+ * The provider id, target and assignment that the installed plugin reads from a validated
+ * attachment. Core keeps only a hash of the assignment.
+ */
 export async function inspectHostedAttachment(
   plugin: string,
   input: AttachmentInput,
   env: EnvMap,
-): Promise<{ provider: string; target: 'mobile' | 'tv' }> {
+): Promise<{ provider: string; target: 'mobile' | 'tv'; assignment: string }> {
   const claim = await requireHostedPlugin(plugin, env);
-  const { target } = claim.support.inspect(input);
-  if (target !== 'mobile' && target !== 'tv')
-    throw new AppError('COMMAND_FAILED', 'The installed plugin returned an invalid target.');
-  return { provider: claim.provider, target };
+  const { target, assignment } = claim.support.inspect(input);
+  if ((target !== 'mobile' && target !== 'tv') || typeof assignment !== 'string' || !assignment)
+    throw new AppError('COMMAND_FAILED', 'The installed plugin returned an invalid attachment.');
+  return {
+    provider: claim.provider,
+    target,
+    assignment: createHash('sha256').update(assignment).digest('hex'),
+  };
 }
 
 export function hostedPluginDaemonDir(

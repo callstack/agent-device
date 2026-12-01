@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import type {
   AttachmentInput,
   ProviderAgentDevicePlugin as AgentDevicePlugin,
@@ -307,6 +307,17 @@ test('a hosted bind drives only the attached instance and ignores the ambient ac
   } finally {
     await hosted.dispose?.();
   }
+});
+
+test('a hosted inspect accepts an uppercase secure WebSocket scheme on the instance host', () => {
+  const input = attachment({
+    platform: 'android',
+    data: { apiUrl: 'https://instance.example', adbWebSocketUrl: 'WSS://instance.example/adb' },
+  });
+  expect(hostedOf(limrunPlugin()).inspect(input)).toEqual({
+    target: 'mobile',
+    assignment: 'https://instance.example',
+  });
 });
 
 test.each([

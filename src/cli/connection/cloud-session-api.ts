@@ -1,4 +1,9 @@
-import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  CLOUD_ATTACHMENT_REASONS,
+  cloudPluginRequiredError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import type { ConnectBudget } from './hosted-readiness.ts';
@@ -12,7 +17,6 @@ import {
 } from './cloud-connect-progress.ts';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
-import { hostedPluginRequired } from './cloud-plugin-attachment.ts';
 import {
   exposesAttachmentCredential,
   isCredentialEndpoint,
@@ -25,6 +29,7 @@ import {
 import {
   asCloudRecord,
   canonicalCloudTimestamp,
+  readBoundedCloudJson,
   containsCloudCredential,
   cloudUrlContainsCredential,
   fetchCloudApi,
@@ -457,7 +462,7 @@ async function readCreateResponse(
 ): Promise<CreateAnswer> {
   const { status } = response;
   if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
-    const body = asCloudRecord(await response.json().catch(() => undefined));
+    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
     if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -500,7 +505,7 @@ async function readCreateRefusal(
   needs: string[] | undefined,
   origin: string,
 ): Promise<CreateAnswer> {
-  const body = asCloudRecord(await response.json().catch(() => undefined));
+  const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
   if (status === 409 && body?.error === 'allocation_in_progress') {
     return isSessionId(body.id) ? { kind: 'allocating', id: body.id } : RETRY_CREATION;
   }
@@ -538,7 +543,8 @@ export function isSessionId(id: unknown): id is string {
 function pluginRequiredRejection(requiredPackage: unknown, status: number): AppError {
   const plugin = isCanonicalPackageName(requiredPackage) ? requiredPackage : undefined;
   if (!plugin) return genericCreateRejection(status);
-  const error = hostedPluginRequired(plugin);
+  // A refused create booked nothing, so no disconnect is needed.
+  const error = cloudPluginRequiredError(plugin, false);
   error.details = { ...error.details, status };
   return error;
 }
@@ -819,11 +825,17 @@ export async function deleteCloudSession(access: CloudAccess, id: string): Promi
   }
 }
 
-export function fetchCloudRelease(url: URL, access: CloudAccess, method: 'DELETE' | 'GET') {
+export function fetchCloudRelease(
+  url: URL,
+  access: CloudAccess,
+  method: 'DELETE' | 'GET',
+  signal?: AbortSignal,
+) {
+  const timeout = AbortSignal.timeout(30_000);
   return fetchCloudApi(url, {
     method,
     headers: { authorization: `Bearer ${access.accessToken}` },
-    signal: AbortSignal.timeout(30_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
 }
 
@@ -950,7 +962,8 @@ function readSafeCloudViewer(
       [display.vendor, display.fallbackFrom, display.deadlineAt, display.receivedDeadline],
       credentials,
     ) ||
-    (display.viewerUrl && cloudUrlContainsCredential(display.viewerUrl, [accountToken]))
+    (display.viewerUrl &&
+      cloudUrlContainsCredential(display.viewerUrl, [accountToken, ...(access.credentials ?? [])]))
   )
     throw invalidSession();
   return display.viewerUrl && !cloudUrlContainsCredential(display.viewerUrl, [scopedToken])

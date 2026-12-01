@@ -1,5 +1,5 @@
 import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
-import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
+import { AppError, cloudPluginRequiredError } from '@agent-device/kernel/errors';
 import type { PlatformHost } from '@agent-device/plugins/contract';
 import type {
   PluginCandidate,
@@ -73,7 +73,7 @@ async function composeProviderRuntime(
   const resolved = await resolveProviderPlugins([...builtinPlatformCandidates(), ...candidates]);
   const hosted = policy.hostedAttachment;
   const hostedClaim = hosted && hostedAttachmentClaimOf(resolved.hostedAttachments, hosted.plugin);
-  if (hosted && !hostedClaim) throw hostedPluginUnavailable(hosted.plugin);
+  if (hosted && !hostedClaim) throw cloudPluginRequiredError(hosted.plugin, true);
   const registry = await startProviderRegistry(resolved, host, {
     ...policy,
     hostCapabilities: async (environment) =>
@@ -104,14 +104,6 @@ async function composeProviderRuntime(
     resolveReplayExecution: registry.resolveReplayExecution,
     shutdown: registry.close,
   });
-}
-
-function hostedPluginUnavailable(plugin: string): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    `The installed plugin ${plugin} is required for this session.`,
-    { reason: CLOUD_ATTACHMENT_REASONS.pluginRequired.reason, package: plugin },
-  );
 }
 
 /**

@@ -49,6 +49,12 @@ const leaseToken = 'fixture-adc-lease-credential';
 const viewerCredential = 'fixture-adc-viewer-credential';
 const viewerUrl = `${apiUrl}/v2/leases/${lease}/viewer#${viewerCredential}`;
 const ambientKey = 'fixture-ambient-adc-key';
+const ADC_CREDENTIAL_VARIABLES = [
+  'ADC_API_KEY',
+  'ADC_API_URL',
+  'ADC_ADB_WEBSOCKET_URL',
+  'ADC_LEASE_TOKEN',
+];
 
 function adcSession(target: 'mobile' | 'tv') {
   return {
@@ -73,6 +79,9 @@ function adcEnv(plugin: 'installed' | 'missing') {
     AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-adc-home-'),
     TEST_HOSTED_ADC: plugin === 'installed' ? '1' : undefined,
     ADC_API_KEY: ambientKey,
+    ADC_API_URL: 'https://ambient.adc.example',
+    ADC_ADB_WEBSOCKET_URL: 'wss://ambient.adc.example/v2/leases/ambient/adb',
+    ADC_LEASE_TOKEN: 'fixture-ambient-lease-token',
   };
 }
 
@@ -168,15 +177,13 @@ test.each([
       host: createTestHostEnvironment({ env }),
       flags: { help: false, json: true, version: false },
     });
-    expect(attached.host.env).not.toHaveProperty('ADC_API_KEY');
-    expect(attached.host.env).not.toHaveProperty('ADC_LEASE_TOKEN');
+    for (const name of ADC_CREDENTIAL_VARIABLES) expect(attached.host.env).not.toHaveProperty(name);
     const stateDir = resolveDaemonPaths(attached.daemonStateDir).baseDir;
     const host = createTestHostEnvironment({
       env: { ...attached.host.env, AGENT_DEVICE_STATE_DIR: stateDir },
     });
     const daemon = bindHostedDaemon(host, stateDir);
-    expect(daemon.host.env).not.toHaveProperty('ADC_API_KEY');
-    expect(daemon.host.env).not.toHaveProperty('ADC_LEASE_TOKEN');
+    for (const name of ADC_CREDENTIAL_VARIABLES) expect(daemon.host.env).not.toHaveProperty(name);
     expect(daemon.hostedAttachment).toMatchObject({
       plugin: '@agent-device/adc',
       input: {

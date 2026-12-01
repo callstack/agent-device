@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, expect, test, vi } from 'vitest';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { forgetUncommittedGeneration } from '../cli/connection/cloud-connect.ts';
@@ -52,6 +53,10 @@ function stubBroker(
 }
 
 const sessionPath = `/v1/sessions/${hostedDevice.id}`;
+
+function apiKeyBinding(key: string): string {
+  return `api-key:${createHash('sha256').update(key).digest('hex')}`;
+}
 
 test('connect succeeds only after the device answers, commits its device, and reports one receipt', async () => {
   const env = cloudEnv();
@@ -232,7 +237,7 @@ test('a connect a crash left uncommitted is ended by the next connect, which sta
     phase: 'pending',
     origin: 'https://cloud.example',
     fingerprint: 'f',
-    accountBinding: 'unused',
+    accountBinding: apiKeyBinding(env.AGENT_DEVICE_CLOUD_API_KEY),
     id: leftover,
   });
   const broker = stubBroker();
@@ -246,6 +251,30 @@ test('a connect a crash left uncommitted is ended by the next connect, which sta
     phase: 'committed',
     id: hostedDevice.id,
   });
+});
+
+test('a connect a crash left under another account is never looked up or replaced', async () => {
+  const env = cloudEnv();
+  const leftover = {
+    session: 'cloud-qa',
+    generation: 'crashed-generation',
+    phase: 'pending' as const,
+    origin: 'https://cloud.example',
+    fingerprint: 'f',
+    accountBinding: apiKeyBinding('another-account-key'),
+  };
+  writeCloudConnection(locationOf(env), leftover);
+  const broker = stubBroker();
+
+  const refused = await runCliCapture(connectArgs, { env });
+
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    details: { reason: 'cloud_connection_credential_mismatch' },
+    hint: expect.stringMatching(/original API key.*disconnect --forget/),
+  });
+  expect(broker.methods()).toEqual([]);
+  expect(readCloudConnection(locationOf(env))).toEqual(leftover);
 });
 
 test('a direct connection refuses connect cloud before any allocation, even with --force', async () => {
@@ -425,6 +454,7 @@ test('Ctrl-C during an allocation in flight exits 130, settles the lease and ses
   expect(readCloudConnection(locationOf(env))).toMatchObject({
     phase: 'closing',
     hostedLeaseId: proposed,
+    brokerReleased: true,
   });
   expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(true);
 
@@ -436,10 +466,13 @@ test('Ctrl-C during an allocation in flight exits 130, settles the lease and ses
     reason: 'cloud_connect_rollback_failed',
     cleanup: 'unconfirmed',
   });
-  expect(fetchMock.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1);
+  // The cloud confirmed the first DELETE and the record saved that, so the retry never asks the
+  // cloud about that booking again; only the local lease release is still unconfirmed.
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
   expect(readCloudConnection(locationOf(env))).toMatchObject({
     phase: 'closing',
     hostedLeaseId: proposed,
+    brokerReleased: true,
   });
 });
 

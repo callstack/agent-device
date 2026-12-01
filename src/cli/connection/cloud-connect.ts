@@ -159,9 +159,27 @@ export async function closeHostedGeneration(
   }
   const [lease, broker] = await Promise.allSettled([
     releaseLease(),
-    endBrokerSession(access, record),
+    // A confirmed end is saved at once, so a later absence of that booking counts as released.
+    record.brokerReleased
+      ? Promise.resolve()
+      : endBrokerSession(access, record).then(() => {
+          const current = readCloudConnectionQuietly(location);
+          if (current?.generation === record.generation) persistBrokerRelease(location, current);
+        }),
   ]);
   return lease.status === 'fulfilled' && broker.status === 'fulfilled' ? 'released' : 'unconfirmed';
+}
+
+/**
+ * Refuses to look up an uncommitted generation with another origin or account: its recovery key
+ * means nothing there, so an absent session would prove nothing.
+ */
+export function assertUncommittedGenerationAccess(
+  record: CloudConnectionRecord,
+  access: HostedCloudAccess,
+): void {
+  if (record.origin !== access.cloudBaseUrl || !sameHostedAccount(record, access))
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
 }
 
 /**

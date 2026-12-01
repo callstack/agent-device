@@ -142,7 +142,7 @@ function resolveCloudAttachment(
     registerDiagnosticSensitiveValue(attachment.daemonBaseUrl);
   } else {
     registerDiagnosticSensitiveValue(attachment.token);
-    for (const value of [attachment.proxyPath, ...Object.values(attachment.data)]) {
+    for (const value of Object.values(attachment.data)) {
       if (typeof value === 'string' && URL.canParse(value)) registerDiagnosticSensitiveValue(value);
     }
   }

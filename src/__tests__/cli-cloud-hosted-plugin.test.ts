@@ -22,6 +22,7 @@ import {
 } from '../cli/connection/cloud-connection-record.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
+import { writeHostedDaemonRegistration } from './cli-cloud-limrun.fixtures.ts';
 import {
   cloudEnv,
   hostedDevice,
@@ -75,7 +76,7 @@ function installFixturePlugin(home: string, records: string): void {
         hostedAttachment: {
           inspect: (input) => {
             if (input.data.form !== 'mobile' && input.data.form !== 'tv') throw new Error('invalid');
-            return { target: input.data.form };
+            return { target: input.data.form, assignment: input.data.device ?? 'fixture-device' };
           },
           bind: async (host, input) => {
             fs.writeFileSync(path.join(records, 'bind.json'), JSON.stringify({ input, accountKey: host.env.FIXTURE_ACCOUNT_KEY ?? null }));
@@ -242,6 +243,12 @@ test('a rejected scoped credential renews once by booking id and the retry uses 
   const location = locationOf(env);
   const cloud = stubCloud([Response.json(pluginSession(renewedToken))]);
   expect((await runCliCapture(connect, { env })).code).toBeNull();
+  // A running attachment daemon: the renewal must stop it before the token rotates.
+  writeHostedDaemonRegistration(location);
+  const renewalsAtStop: number[] = [];
+  stop.mockImplementation(async () => {
+    renewalsAtStop.push(cloud.filter(({ url }) => url.searchParams.get('attach') === '1').length);
+  });
 
   let rejected = false;
   const retried = await runCliCapture(connect, {
@@ -268,6 +275,7 @@ test('a rejected scoped credential renews once by booking id and the retry uses 
     `GET /v1/sessions/${hostedDevice.id}`,
   ]);
   expect(cloud.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  expect(renewalsAtStop).toEqual([0]);
   expect(JSON.parse(fs.readFileSync(cloudAttachmentPath(location), 'utf8'))).toMatchObject({
     revision: 2,
     attach: { token: renewedToken },
@@ -394,6 +402,56 @@ test.each([{ issued: true as const }, {}])(
     expect(readCloudConnection(location)?.attachmentRefresh).toBeUndefined();
   },
 );
+
+test('a renewal that names another device keeps the fence and reports the changed target', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const moved = pluginSession(renewedToken);
+  moved.attach.data = { form: 'tv', device: 'another-device' } as never;
+  stubCloud([Response.json(moved)]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const refused = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? tokenRejected
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error.details).toMatchObject({
+    reason: 'target_mismatch',
+    stage: 'renewal',
+  });
+  expect(savedAttachment(location)).toMatchObject({ revision: 1, attach: { token } });
+  expect(readCloudConnection(location)?.attachmentRefresh).toEqual({ revision: 2 });
+  const command = await runCliCapture(['snapshot', '--json'], { env });
+  expect(command.code).toBe(1);
+  expect(command.calls).toEqual([]);
+});
+
+test('a same-intent connect renews the lease the generation names, not a stale saved one', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const stale = readRemoteConnectionState(location)?.leaseId;
+  writeCloudConnection(location, { ...readCloudConnection(location)!, hostedLeaseId: 'rotated' });
+
+  // The attachment daemon admits only the lease id the record names.
+  const retried = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command.startsWith('lease_') && req.meta?.leaseId !== 'rotated'
+        ? { ok: false, error: { code: 'UNAUTHORIZED', message: 'lease scope mismatch' } }
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(retried.code, retried.stdout).toBeNull();
+  expect(stale).not.toBe('rotated');
+  expect(readRemoteConnectionState(location)?.leaseId).toBe('rotated');
+});
 
 test('a same-intent connect after the booking deadline reports cloud_session_ended', async () => {
   const { env } = fixtureEnv();

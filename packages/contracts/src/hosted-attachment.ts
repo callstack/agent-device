@@ -28,7 +28,7 @@ export type AttachmentInput = Readonly<{
 export type HostedPluginAttachment = Readonly<{ plugin: string; input: AttachmentInput }>;
 
 const MAX_PACKAGE_NAME_LENGTH = 214;
-const PACKAGE_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/;
+const PACKAGE_NAME = /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/;
 
 /**
  * Whether a value is a canonical npm package name: lowercase ASCII, optionally scoped, at most 214

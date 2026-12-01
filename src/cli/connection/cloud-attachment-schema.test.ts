@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { parseCloudAttachment } from './cloud-attachment-schema.ts';
+import { exposesAttachmentCredential, parseCloudAttachment } from './cloud-attachment-schema.ts';
 
 const daemon = {
   kind: 'agent-device-daemon',
@@ -48,6 +48,7 @@ test.each([
   { plugin: 'Fixture' },
   { plugin: '@x/y@1' },
   { plugin: './local' },
+  { plugin: '~fixture' },
   { expiresAt: undefined },
   { expiresAt: 'tomorrow' },
   { token: ' ' },
@@ -63,4 +64,12 @@ test.each([
 test('an attachment whose kind differs from the answer transport is refused', () => {
   expect(parseCloudAttachment(plugin, 'agent-device-daemon')).toBeUndefined();
   expect(parseCloudAttachment(daemon, 'plugin')).toBeUndefined();
+});
+
+test('a credential is refused in a data key as well as in a data value', () => {
+  const credential = 'fixture-account-credential';
+  const withData = (data: Record<string, unknown>) => parseCloudAttachment({ ...plugin, data })!;
+  expect(exposesAttachmentCredential(withData(plugin.data), [credential])).toBe(false);
+  expect(exposesAttachmentCredential(withData({ [credential]: 1 }), [credential])).toBe(true);
+  expect(exposesAttachmentCredential(withData({ n: { v: credential } }), [credential])).toBe(true);
 });

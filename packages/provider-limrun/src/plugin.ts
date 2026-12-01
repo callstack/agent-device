@@ -56,8 +56,9 @@ export function limrunPlugin(options: LimrunPluginOptions = {}): ProviderAgentDe
         connection: LIMRUN_CONNECTION,
         hostedAttachment: {
           inspect: (input) => {
-            hostedLimrunCredentials(input);
-            return { target: 'mobile' };
+            const { ios, android } = hostedLimrunCredentials(input).instances ?? {};
+            // The instance's own API URL names the assigned instance across renewals.
+            return { target: 'mobile', assignment: (ios ?? android)?.apiUrl ?? '' };
           },
           bind: async (host: DeviceProviderPluginHost, input) =>
             await bindHostedRuntime(host, input, options),

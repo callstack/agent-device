@@ -30,11 +30,12 @@ type CloudAccess = Parameters<typeof fetchCloudRelease>[1];
 export async function reattachCloudSession(
   access: CloudAccess,
   booking: { id: string; platform: 'ios' | 'android'; plugin: string; deadlineAt: string },
+  signal: AbortSignal,
 ): Promise<PluginCloudAttachment> {
   if (!isSessionId(booking.id)) throw invalidSession();
   assertSafeAllocationId(booking.id, access);
   const url = new URL(`/v1/sessions/${booking.id}?attach=1`, access.cloudBaseUrl);
-  const response = await fetchCloudRelease(url, access, 'GET');
+  const response = await fetchCloudRelease(url, access, 'GET', signal);
   if (response.status === 404) {
     await response.body?.cancel().catch(() => undefined);
     throw new AppError('COMMAND_FAILED', 'The cloud service could not find the session.', {
