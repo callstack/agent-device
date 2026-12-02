@@ -22,6 +22,8 @@ type ProviderState = {
   pulls: number;
   /** Presence checks answered for the recorder this provider launched, so one can be the last. */
   launchedRecorderPresenceChecks: number;
+  /** Recording files the device removed; a new recorder writing one again brings it back. */
+  removedFiles: Set<string>;
 };
 /**
  * A live process the Android kernel placed on a previously recorded pid: unrelated by default, or a
@@ -68,6 +70,7 @@ function createProviderState(
     processes: new Map(),
     pulls: 0,
     launchedRecorderPresenceChecks: 0,
+    removedFiles: new Set(),
   };
   for (const manifest of initialManifests) {
     state.manifests.set(manifestPath(manifest), manifest);
@@ -128,7 +131,7 @@ function respondToShellCommand(
     respondToStartupCaptureCommand(command, params) ??
     respondToProcessCommand(command, params, state) ??
     respondToScreenrecordCommand(command, params, state) ??
-    respondToArtifactCommand(command, params)
+    respondToArtifactCommand(command, params, state)
   );
 }
 
@@ -239,6 +242,7 @@ function respondToScreenrecordCommand(
     return ok('agent-device-screenrecord-pid:4321\n');
   }
   state.launchedRecorderPresenceChecks = 0;
+  state.removedFiles.delete(remotePath);
   state.processes.set('4321', { remotePath, startTime: '101', alive: true });
   return ok('agent-device-screenrecord-pid:4321\n');
 }
@@ -258,10 +262,14 @@ function respondToStartupCaptureCommand(
 function respondToArtifactCommand(
   command: string,
   params: Parameters<typeof createAndroidRecordingProvider>[0],
+  state: ProviderState,
 ) {
+  // The device's own files: a removal it performed shows as absence afterwards.
   for (const prefix of ['test -e ', 'rm -f ']) {
     const target = shellPath(command, prefix);
-    if (target && (isRecordingArtifactPath(target) || isStartupCapturePath(target))) return ok();
+    if (!target || !(isRecordingArtifactPath(target) || isStartupCapturePath(target))) continue;
+    if (prefix === 'rm -f ') state.removedFiles.add(target);
+    return prefix === 'test -e ' && state.removedFiles.has(target) ? missing() : ok();
   }
   const target = shellPath(command, 'stat -c %s ');
   if (!target || !isRecordingArtifactPath(target)) return undefined;

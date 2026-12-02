@@ -445,7 +445,8 @@ test('recovery marks the record it commits from an owner that already finished',
       resolveSessionDir: context.resolveSessionDir,
       scope: recoveryScope,
       acquireControl: async () => ({
-        reattach: async () => ({ status: 'completed', result: completion }) as const,
+        reattach: async () =>
+          ({ status: 'completed', result: completion, cleanup: { status: 'cleaned' } }) as const,
         cleanup: async () => ({ status: 'cleaned' }) as const,
         [Symbol.asyncDispose]: async () => {},
       }),

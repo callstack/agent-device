@@ -207,9 +207,11 @@ test.each(releases)(
 
     expect(outcomes).toEqual([expect.objectContaining({ status: 'released', session })]);
     expect(fs.existsSync(claimPath)).toBe(false);
+    // A missing owner without a cause proves nothing, so the record settles on the descriptor's
+    // own cleanup receipt.
     expect(screenRecordingResourceStore.read(recordingPath)).toMatchObject({
       status: 'decoded',
-      envelope: { lifecycle: 'completed', metadata: { recoveryStatus: 'already-missing' } },
+      envelope: { lifecycle: 'completed', metadata: { cleanupStatus: 'already-missing' } },
     });
   },
 );

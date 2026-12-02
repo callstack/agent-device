@@ -28,7 +28,9 @@ describe('the HarmonyOS screen recorder', () => {
   test('reports staged absence only from a successful listing of the staging directory', async () => {
     const hdc = createHarmonyHdcRunnerStub([
       { stdout: '.\n..\nother.mp4\nagent-device-list-exit=0\n' },
-      { stdout: '.\n..\ncapture.mp4\nagent-device-list-exit=0\n' },
+      // Siblings whose names differ from the target only by spaces are other files.
+      { stdout: '.\n..\ncapture.mp4 \n capture.mp4\nagent-device-list-exit=0\n' },
+      { stdout: '.\r\n..\r\ncapture.mp4\r\nagent-device-list-exit=0\r\n' },
       // A listing that failed reads as nothing on the device, so it proves no absence.
       { stdout: 'agent-device-list-exit=1\n' },
       // HDC exited zero but the device printed nothing.
@@ -37,6 +39,7 @@ describe('the HarmonyOS screen recorder', () => {
     const recorder = createHarmonyScreenRecorder(hdc);
     const remotePath = '/data/local/tmp/capture.mp4';
 
+    await expect(recorder.stagedPresence(device, remotePath)).resolves.toBe('absent');
     await expect(recorder.stagedPresence(device, remotePath)).resolves.toBe('absent');
     await expect(recorder.stagedPresence(device, remotePath)).resolves.toBe('present');
     await expect(recorder.stagedPresence(device, remotePath)).resolves.toBe('unavailable');

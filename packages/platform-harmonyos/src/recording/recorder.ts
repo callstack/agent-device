@@ -120,9 +120,8 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
     stagedPresence: async (device, remotePath, signal) => {
       const directory = path.posix.dirname(remotePath);
       const script = `ls -1a ${shellQuote(directory)}; echo ${LIST_EXIT}$?`;
-      const lines = (await hdcShell(device, ['sh', '-c', script], signal)).stdout
-        .split('\n')
-        .map((line) => line.trim());
+      // Only the line framing is transport: a sibling whose name differs by spaces is not the file.
+      const lines = (await hdcShell(device, ['sh', '-c', script], signal)).stdout.split(/\r?\n/);
       if (!lines.includes(`${LIST_EXIT}0`)) return 'unavailable';
       return lines.includes(path.posix.basename(remotePath)) ? 'present' : 'absent';
     },
