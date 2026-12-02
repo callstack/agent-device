@@ -18,6 +18,8 @@ export function buildSnapshotBridgeCompileArgv(
     input.architecture,
     `-mios-simulator-version-min=${SNAPSHOT_BRIDGE_MINIMUM_OS}`,
     '-fobjc-arc',
+    '-Os',
+    '-Wl,-x',
     '-Wall',
     '-Wextra',
     '-framework',
