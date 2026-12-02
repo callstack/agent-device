@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import { coldSimulatorLifecycleHost, simulator } from './lifecycle.fixtures.ts';
 
@@ -13,25 +13,21 @@ function bindPrepare(host: Parameters<typeof bindAppleApplicationLifecycle>[0]['
     }).prepareAppleRunner(PREPARE_INPUT);
 }
 
-/** Holds the worker without a timer, so elapsed wall-clock advances past whole milliseconds. */
-function busyWaitMs(ms: number): void {
-  const until = Date.now() + ms;
-  while (Date.now() < until);
-}
-
-// `prepare ios-runner` during owned setup: the runner artifact build starts while the Simulator
-// this command is booting is still booting, and the runner connect then shares the one deadline
-// that covered the boot instead of getting the full budget again.
 describe('prepare ios-runner overlaps its own Simulator boot', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000_000);
+  });
+
+  afterEach(() => vi.useRealTimers());
+
   test('a cold prepare starts the artifact build with the boot and reports the boot phase', async () => {
     const events: string[] = [];
     const BOOT_MS = 40;
     const { host, calls, prepareRunner, prewarmRunnerCache } = coldSimulatorLifecycleHost({
       onBoot: () => {
         events.push('boot');
-        // The fixture's tool calls resolve at once, so the boot is held long enough that the
-        // budget the runner receives is measurably the one the boot left behind.
-        busyWaitMs(BOOT_MS);
+        vi.setSystemTime(Date.now() + BOOT_MS);
       },
     });
     prewarmRunnerCache.mockImplementation(async () => {
@@ -49,11 +45,10 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     expect(events).toEqual(['artifact', 'boot', expect.stringMatching(/^prepare:/)]);
     // One deadline for both phases: what the runner gets is the budget the boot left.
     const runnerTimeoutMs = Number(events.find((event) => event.startsWith('prepare:'))!.slice(8));
-    expect(runnerTimeoutMs).toBeGreaterThan(0);
-    expect(runnerTimeoutMs).toBeLessThanOrEqual(PREPARE_INPUT.timeoutMs - BOOT_MS);
+    expect(runnerTimeoutMs).toBe(PREPARE_INPUT.timeoutMs - BOOT_MS);
     expect(calls.filter((call) => call.args.includes('bootstatus'))).toHaveLength(1);
     // A prepare that booted the target reports that phase; it is not hidden inside connect.
-    expect(result.bootMs).toBeGreaterThanOrEqual(BOOT_MS);
+    expect(result.bootMs).toBe(BOOT_MS);
     expect(prepareRunner).toHaveBeenCalledTimes(1);
   });
 

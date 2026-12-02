@@ -73,11 +73,6 @@ import {
   type RunnerSessionRegistration,
 } from './runner-session-types.ts';
 import { launchLocalRunner } from './runner-process-launch.ts';
-import {
-  BUILD_XCTESTRUN_TIMING,
-  emitRunnerStartupTimings,
-  measureRunnerStartupStep,
-} from './runner-startup-timings.ts';
 import { isSameRunnerSimulator } from './runner-device-set.ts';
 // The start-budget members are read through function-scoped imports: this module sits in the
 // façade closures the eager-closure budget holds at its merge-base size, and the budget module is
@@ -195,6 +190,8 @@ async function startRunnerSessionWithLease(
   budget: RunnerStartBudget,
   startAdmission: RunnerStartAdmission,
 ): Promise<RunnerSession> {
+  const { BUILD_XCTESTRUN_TIMING, measureRunnerStartupStep } =
+    await import('./runner-startup-timings.ts');
   const startupTimings: Record<string, number> = {};
   const startupBudget = budget.phase;
   const signal = startupBudget.signal;
@@ -452,6 +449,7 @@ async function isRunnerSessionServing(
   }
   const liveness = readRunnerSessionLivenessFor(existing);
   if (liveness === 'gone') {
+    const { measureRunnerStartupStep } = await import('./runner-startup-timings.ts');
     await measureRunnerStartupStep({}, 'stop_stale_session', async () => {
       await stopRunnerSessionInternal(device.id, existing, {
         graceful: false,
@@ -473,6 +471,7 @@ async function isRunnerSessionServing(
         reason: 'runner_launch_budget_exhausted',
       },
     });
+    const { measureRunnerStartupStep } = await import('./runner-startup-timings.ts');
     await measureRunnerStartupStep({}, 'stop_expired_starting_session', async () => {
       await stopRunnerSessionInternal(device.id, existing, {
         graceful: false,
@@ -482,6 +481,7 @@ async function isRunnerSessionServing(
     return false;
   }
   if (isSameRunnerSimulator(existing.device, device)) return true;
+  const { measureRunnerStartupStep } = await import('./runner-startup-timings.ts');
   await measureRunnerStartupStep({}, 'stop_other_simulator_set_session', async () => {
     await stopRunnerSessionInternal(device.id, existing);
   });
@@ -530,6 +530,7 @@ async function resolveReusableRunnerSession(
         expectedCacheKey,
       },
     });
+    const { measureRunnerStartupStep } = await import('./runner-startup-timings.ts');
     await measureRunnerStartupStep({}, 'stop_stale_artifact_session', async () => {
       await stopRunnerSessionInternal(device.id, existing);
     });
@@ -945,7 +946,10 @@ export async function executeRunnerCommandWithSession(
   signal?: AbortSignal,
   foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
-  emitRunnerStartupTimings(session, command.command);
+  if (session.startupTimings && !session.startupTimingsReported) {
+    const { emitRunnerStartupTimings } = await import('./runner-startup-timings.ts');
+    emitRunnerStartupTimings(session, command.command);
+  }
   const { executeRunnerExchange } = await import('./runner-exchange.ts');
   const data = await executeRunnerExchange(
     device,
