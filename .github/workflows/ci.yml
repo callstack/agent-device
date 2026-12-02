@@ -137,7 +137,9 @@ jobs:
       # requires Node >= 22.13 and refuses to start on the 22.12 floor this job exists to cover. The
       # gate itself only needs `node` and `npm`, so it is the package.json script minus the launcher.
       - name: Verify the published package on Node.js 22.12
-        run: node --experimental-strip-types scripts/check-package.ts --require-snapshot-bridge
+        env:
+          AGENT_DEVICE_REQUIRE_SNAPSHOT_BRIDGE: '1'
+        run: node --experimental-strip-types scripts/check-package.ts
 
   # Structural guards and the history-backed compatibility gates share one deep checkout and
   # install. Every gate stays an independently named step with its own failure message; the gate

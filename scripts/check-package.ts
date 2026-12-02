@@ -50,7 +50,7 @@ const verifySnapshotBridgePreparation = process.argv.includes(
   '--verify-snapshot-bridge-preparation',
 );
 const requireSnapshotBridge =
-  verifySnapshotBridgePreparation || process.argv.includes('--require-snapshot-bridge');
+  verifySnapshotBridgePreparation || process.env.AGENT_DEVICE_REQUIRE_SNAPSHOT_BRIDGE === '1';
 const suppliedPackDestination = process.argv
   .slice(2)
   .find((arg, index, args) => (args[index - 1] === packDestinationFlag ? arg : undefined));
