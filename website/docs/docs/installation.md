@@ -116,8 +116,9 @@ to run the Simulator and the XCTest runner.
 If the bridge files are missing, stale, unreadable, or damaged, check debug diagnostics
 for a `packaged-bridge-*` refusal. The capture warning can also name the refusal. When
 fallback is allowed, captures for that app launch keep using XCTest until the app relaunches.
-Reinstall `agent-device` on the Mac that runs the daemon, restart the daemon, then retry
-the capture.
+On the Mac that runs the daemon, reinstall the npm package. If you run from source,
+run `pnpm build` and `pnpm package:snapshot-bridge:npm` in that checkout. Then restart
+the daemon and retry the capture.
 
 ## iOS physical device prerequisites
 
