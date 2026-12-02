@@ -422,7 +422,7 @@ test.each([
     MACOS_CLEANUP_OUTCOME: '${{ steps.macos-cleanup.outcome }}',
     // A hoisted step that fails leaves the phase skipped, so the summary names them.
     IOS_SETUP_OUTCOMES:
-      'canary=${{ steps.host-focus-canary.outcome }} boot=${{ steps.ios-simulator.outcome }} runner=${{ steps.ios-runner-build.outcome }} fixture=${{ steps.fixture-app.outcome }}',
+      'canary=${{ steps.host-focus-canary.outcome }} boot=${{ steps.ios-simulator.outcome }} runner=${{ steps.ios-runner-build.outcome }} bridge=${{ steps.ios-snapshot-bridge.outcome }} fixture=${{ steps.fixture-app.outcome }}',
   });
   const result = spawnSync('/bin/bash', ['-c', guard.run!], {
     env: {
@@ -770,16 +770,20 @@ test('a shallow PR merge still yields a known change set for all Apple selectors
 });
 
 // None of these needs a booted simulator, so they overlap as one parallel group and the phase
-// pays the slowest instead of all three. The readiness barrier stays inside the phase: overlapping
+// pays the slowest setup step. The readiness barrier stays inside the phase: overlapping
 // the boot must never let a step reach a simulator that is still starting.
 test('device-free iOS setup overlaps as one group and readiness stays mandatory before XCTest', () => {
   const group = appleJob().steps.find((step) => step.parallel !== undefined)!;
   const members = group.parallel!;
-  expect(members.map((step) => step.uses)).toEqual([
-    './.github/actions/boot-ios-test-simulator',
-    './.github/actions/setup-apple-runner-build',
-    './.github/actions/setup-fixture-app',
+  expect(members.map((step) => step.id)).toEqual([
+    'ios-simulator',
+    'ios-runner-build',
+    'ios-snapshot-bridge',
+    'fixture-app',
   ]);
+  expect(members.find((step) => step.id === 'ios-snapshot-bridge')?.run).toBe(
+    'pnpm package:snapshot-bridge:npm',
+  );
   expect(
     members.find((step) => step.uses === './.github/actions/boot-ios-test-simulator')!.with?.[
       'wait-for-boot'
@@ -818,7 +822,13 @@ test('the iOS phase requires every hoisted setup step to have succeeded', () => 
       'fixture-source': '${{ steps.fixture-app.outputs.source }}',
     }),
   );
-  for (const member of ['host-focus-canary', 'ios-simulator', 'ios-runner-build', 'fixture-app']) {
+  for (const member of [
+    'host-focus-canary',
+    'ios-simulator',
+    'ios-runner-build',
+    'ios-snapshot-bridge',
+    'fixture-app',
+  ]) {
     expect(ios.if).toContain(`steps.${member}.outcome == 'success'`);
   }
 });
@@ -838,6 +848,7 @@ test('a failed iOS setup step still captures the host diagnostic', () => {
     'host-focus-canary',
     'ios-simulator',
     'ios-runner-build',
+    'ios-snapshot-bridge',
     'fixture-app',
   ]) {
     expect(diagnose.if).toContain(`steps.${member}.outcome == 'failure'`);
