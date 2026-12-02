@@ -608,24 +608,34 @@ function ownPresentationStart(
   hostRect: Rect,
   neighbourhood: NeighbourhoodIndex,
 ): number {
+  let skippedNestedEmpty = false;
   for (let previous = position - 1; previous >= 0; previous--) {
-    if (isToolbarHostSibling(siblings, previous, host, hostRect, neighbourhood)) {
+    const candidate = siblings[previous]!;
+    if (isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)) {
+      skippedNestedEmpty = true;
+      continue;
+    }
+    if (isToolbarHostSibling(siblings, previous)) {
       return previous + 1;
+    }
+  }
+  if (skippedNestedEmpty) {
+    for (let previous = position - 1; previous >= 0; previous--) {
+      const sibling = siblings[previous]!;
+      if (
+        nodeKindIncludesAny(sibling, NAVIGATION_BAR_KIND_FRAGMENTS) &&
+        isEnclosedHostedRegion(hostRect, sibling)
+      ) {
+        return previous;
+      }
     }
   }
   return 0;
 }
 
-function isToolbarHostSibling(
-  siblings: readonly RawSnapshotNode[],
-  position: number,
-  host: RawSnapshotNode,
-  hostRect: Rect,
-  neighbourhood: NeighbourhoodIndex,
-): boolean {
+function isToolbarHostSibling(siblings: readonly RawSnapshotNode[], position: number): boolean {
   const node = siblings[position]!;
   if (!nodeKindIncludesAny(node, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
-  if (isNestedEmptyFloatingBarContainer(node, host, hostRect, neighbourhood)) return false;
   const rect = positiveRect(node.rect);
   return !rect || !siblings.some((sibling) => isNavigationBarAround(sibling, rect));
 }

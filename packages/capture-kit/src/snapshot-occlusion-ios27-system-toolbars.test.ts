@@ -347,3 +347,66 @@ test('a nested empty _UIFloatingBarContainerView in an undimmed sheet keeps the 
   assert.ok(covered.includes('Lower row'));
   assert.ok(!covered.includes('Sheet field'));
 });
+
+test('an empty nested floating-bar container with no earlier real toolbar host still covers the underlay', () => {
+  const nodes: RawSnapshotNode[] = [
+    {
+      index: 0,
+      parentIndex: undefined,
+      depth: 0,
+      type: 'Application',
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+      hittable: true,
+    },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      rect: { x: 0, y: 62, width: 402, height: 54 },
+      hittable: true,
+    },
+    {
+      index: 4,
+      parentIndex: 0,
+      depth: 1,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Underlay button'));
+  assert.ok(!covered.includes('Sheet field'));
+});
