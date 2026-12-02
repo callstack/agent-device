@@ -128,7 +128,7 @@ export class LeaseRegistry {
   putHostLease(leaseId: string, request: AllocateLeaseRequest): DeviceLease {
     const id = normalizeRequiredLeaseId(leaseId);
     const normalized = normalizeAllocateLeaseRequest(request);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const leaseTtlMs = this.resolveLeaseTtlMs(normalized.ttlMs);
     const existing = this.leases.get(id);
     if (existing) {
@@ -179,7 +179,7 @@ export class LeaseRegistry {
     const chosenLeaseId =
       request.leaseId === undefined ? undefined : normalizeRequiredLeaseId(request.leaseId);
     const normalized = normalizeAllocateLeaseRequest(request);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     return { chosenLeaseId, normalized, leaseTtlMs: this.resolveLeaseTtlMs(normalized.ttlMs) };
   }
 
@@ -254,7 +254,7 @@ export class LeaseRegistry {
    */
   heartbeatLease(request: HeartbeatLeaseRequest): DeviceLease {
     const leaseId = normalizeRequiredLeaseId(request.leaseId);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const lease = this.getActiveLease(leaseId);
     assertLeaseOwnerScope(lease, request);
     assertLeaseScopeMatch(lease, request);
@@ -313,7 +313,7 @@ export class LeaseRegistry {
    */
   getLease(request: ReleaseLeaseRequest): DeviceLease | undefined {
     const leaseId = normalizeRequiredLeaseId(request.leaseId);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const lease = this.leases.get(leaseId);
     if (!lease) return undefined;
     assertLeaseOwnerScope(lease, request);
@@ -333,19 +333,19 @@ export class LeaseRegistry {
 
   /** Refuses a lease the registry does not hold, whatever its scope. */
   assertLeaseActive(leaseId: string): void {
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     this.getActiveLease(normalizeLeaseId(leaseId) ?? leaseId);
   }
 
   assertLeaseAdmission(request: AdmissionRequest): void {
     const scope = normalizeLeaseAdmissionRequest(request);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     assertLeaseScopeMatch(this.getActiveLease(scope.leaseId), scope);
   }
 
   /** Uploads match the active lease's tenant and any supplied run. */
   assertUploadLeaseAdmission(request: { leaseId: string; tenantId: string; runId?: string }): void {
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const lease = this.getActiveLease(normalizeRequiredLeaseId(request.leaseId));
     if (
       lease.tenantId !== request.tenantId ||
@@ -364,7 +364,7 @@ export class LeaseRegistry {
     runId?: string;
   }): void {
     const leaseId = normalizeRequiredLeaseId(request.leaseId);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const owner = this.artifactLeaseOwners.get(leaseId);
     if (
       !owner ||
@@ -404,7 +404,7 @@ export class LeaseRegistry {
   }
 
   listActiveLeases(): DeviceLease[] {
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     return Array.from(this.leases.values()).map((entry) => ({ ...entry }));
   }
 
@@ -412,7 +412,7 @@ export class LeaseRegistry {
     lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'runId' | 'leaseProvider' | 'expiresAt'>,
     providerSessionId: string,
   ): void {
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const releasedAt = lease.expiresAt <= this.now() ? lease.expiresAt : undefined;
     this.providerSessionOwnership.record(lease, providerSessionId);
     if (!this.leases.has(lease.leaseId)) {
@@ -426,7 +426,7 @@ export class LeaseRegistry {
     tenantId?: string;
     runId?: string;
   }): ProviderSessionOwnership | undefined {
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     return this.providerSessionOwnership.resolve(params);
   }
 
@@ -436,12 +436,12 @@ export class LeaseRegistry {
     tenantId?: string;
     runId?: string;
   }): ReturnType<ProviderSessionOwnershipRegistry['resolveLease']> {
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     return this.providerSessionOwnership.resolveLease(params);
   }
 
   listHumanControlHolds(authority: HumanControlAuthority): HumanControlHold[] {
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const key =
       authority.kind === 'lease'
         ? leaseDeviceBindingKey(this.requireHumanControlLease(authority.leaseId))
@@ -463,7 +463,7 @@ export class LeaseRegistry {
     signal?.throwIfAborted();
     const id = normalizeHumanControlHoldId(rawId);
     const input = parseHumanControlHoldInput(rawInput);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const scope = this.resolveHumanControlScope(authority, input);
     const key = leaseDeviceBindingKey(scope)!;
     const existing = this.findHumanControlHold(id);
@@ -532,7 +532,7 @@ export class LeaseRegistry {
     rawId: string,
   ): HumanControlHold | undefined {
     const id = normalizeHumanControlHoldId(rawId);
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const existing = this.findHumanControlHold(id);
     if (!existing) return undefined;
     this.assertHoldAuthority(authority, existing);
@@ -562,7 +562,7 @@ export class LeaseRegistry {
 
   async runDeviceMutation<T>(lease: DeviceLease | undefined, task: () => Promise<T>): Promise<T> {
     if (!lease) return await task();
-    this.cleanupExpiredLeases();
+    this.consumeExpiredLeases();
     const activeLease = this.getActiveLease(lease.leaseId);
     this.assertHumanControlAdmission(activeLease);
     const key = leaseDeviceBindingKey(activeLease);
@@ -697,6 +697,11 @@ export class LeaseRegistry {
       this.onLeaseExpired?.(expiredLease);
       this.reportProviderLeases(expiredLease);
     }
+    for (const [leaseId, owner] of this.artifactLeaseOwners) {
+      if (owner.retainedUntil !== undefined && owner.retainedUntil <= now) {
+        this.artifactLeaseOwners.delete(leaseId);
+      }
+    }
     return expired;
   }
 
@@ -717,16 +722,6 @@ export class LeaseRegistry {
     this.onLeaseExpired?.(expiredLease);
     this.reportProviderLeases(expiredLease);
     return expiredLease;
-  }
-
-  private cleanupExpiredLeases(): void {
-    this.consumeExpiredLeases();
-    const now = this.now();
-    for (const [leaseId, owner] of this.artifactLeaseOwners) {
-      if (owner.retainedUntil !== undefined && owner.retainedUntil <= now) {
-        this.artifactLeaseOwners.delete(leaseId);
-      }
-    }
   }
 
   private enforceCapacity(backend: LeaseBackend): void {

@@ -178,8 +178,10 @@ If a tenant could name the scope, the scope would be self-chosen.
 Thus, only a host administrator allocates a `macos-app` lease, over the loopback `/admin/leases` route that uses the daemon token like host holds.
 Tenant `lease_allocate` refuses the backend.
 The host picks the lease id.
-A repeated PUT renews the lease.
-A PUT that names another scope for an existing id is refused, not rewritten.
+A repeated PUT with the same scope renews an active lease.
+A PUT that names another scope for an active id is refused.
+After a lease ends, use a fresh id.
+The daemon refuses to reissue an ended lease's id with `INVALID_ARGS` and reason `LEASE_ID_IN_USE`.
 
 Heartbeat, expiry, and the loss on daemon restart are those of any lease, with two exceptions:
 

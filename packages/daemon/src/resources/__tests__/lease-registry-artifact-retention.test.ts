@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { LeaseRegistry } from '../lease-registry.ts';
 
-test('released artifact lease owners are removed after retention', () => {
+test('the periodic lease sweep removes artifact owners after retention', () => {
   let now = 0;
   const registry = new LeaseRegistry({ now: () => now });
   const lease = registry.allocateLease({ tenantId: 'tenant-a', runId: 'run-a' });
@@ -11,7 +11,13 @@ test('released artifact lease owners are removed after retention', () => {
     .artifactLeaseOwners;
   assert.equal(owners.has(lease.leaseId), true);
 
+  now = 15 * 60_000 - 1;
+  registry.consumeExpiredLeases();
+  assert.equal(owners.has(lease.leaseId), true);
+
   now = 15 * 60_000;
+  registry.consumeExpiredLeases();
+  assert.equal(owners.has(lease.leaseId), false);
   assert.throws(() =>
     registry.assertArtifactLeaseReadAdmission({
       leaseId: lease.leaseId,
@@ -19,5 +25,4 @@ test('released artifact lease owners are removed after retention', () => {
       runId: 'run-a',
     }),
   );
-  assert.equal(owners.has(lease.leaseId), false);
 });
