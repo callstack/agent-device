@@ -102,7 +102,7 @@ async function retireAppleRunnerRecording(
     runnerContainer: request.runnerContainer,
     signal,
   });
-  return answer === 'other-container' ? 'ownership-lost' : answer;
+  return answer;
 }
 
 export async function captureAppleClockAnchor(

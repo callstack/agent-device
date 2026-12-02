@@ -83,9 +83,9 @@ test('a runner recording completes only once the runner removed its device file'
 
 test.each([
   { retirement: 'container-unproven', reason: 'manual-recovery-required' },
-  { retirement: 'ownership-lost', reason: 'ownership-fence-lost' },
+  { retirement: 'other-container', reason: 'manual-recovery-required' },
 ] as const)(
-  'a runner recording refused with $reason keeps the export without promising a retry',
+  'a runner recording refused as $retirement keeps the export without promising a retry',
   async ({ retirement, reason }) => {
     const files = recordingFileStore();
     const journal: JsonObject = {};
@@ -151,6 +151,11 @@ test('cleanup of a runner recording confirms only what the runner answered about
   await expect(handle.forceCleanup()).resolves.toMatchObject({
     status: 'cleanup-pending',
     reason: 'ownership-fence-lost',
+  });
+  retirement = 'other-container';
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'manual-recovery-required',
   });
   retirement = 'container-unproven';
   await expect(handle.forceCleanup()).resolves.toMatchObject({

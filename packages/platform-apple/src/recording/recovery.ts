@@ -304,6 +304,14 @@ export async function retireRunnerRecordingFile(
         reason: DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
         message: 'Another runner authority or app container now serves this device.',
       };
+    case 'other-container':
+      return {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
+        message:
+          `The runner on this device serves another app container than ${descriptor.runnerContainer}, ` +
+          `which wrote ${descriptor.remotePath}, so no runner here can remove it.`,
+      };
     case 'container-unproven':
       return {
         status: 'cleanup-pending',

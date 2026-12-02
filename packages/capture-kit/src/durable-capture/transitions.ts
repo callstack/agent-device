@@ -465,13 +465,18 @@ function cleanupPendingError(
     {
       reason: outcome.reason,
       cleanupStatus: outcome.status,
-      retriable: outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
+      retriable:
+        outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason &&
+        outcome.reason !== DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
       hint:
         outcome.reason === DURABLE_RESOURCE_REASONS.runnerUpdateRequired.reason
           ? 'Update the runner on this device to the one this agent-device version builds, or, on a ' +
             "provider's device, update that provider's integration so it can remove recording " +
             'files, then retry the same command.'
-          : definition.messages.cleanupPendingHint,
+          : outcome.reason === DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason
+            ? 'Retrying cannot settle this capture. Keep the output it produced, and remove what it ' +
+              'left on the device yourself.'
+            : definition.messages.cleanupPendingHint,
     },
   );
 }

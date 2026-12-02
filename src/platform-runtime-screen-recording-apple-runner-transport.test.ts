@@ -211,7 +211,7 @@ test('local retirement answers only what the runner said about the exact file in
   await expect(retire()).resolves.toEqual({ retirement: 'removed' });
   await expect(retire()).resolves.toEqual({ retirement: 'absent' });
   // A runner in another app container removed nothing, and its answer proves nothing here.
-  await expect(retire()).resolves.toEqual({ retirement: 'ownership-lost' });
+  await expect(retire()).resolves.toEqual({ retirement: 'other-container' });
   // Any session now serving the device answers: the runner removes only the file it is named.
   expect(runner.run).toHaveBeenCalledWith(
     device,

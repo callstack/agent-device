@@ -57,15 +57,17 @@ export type AppleScreenRecordingRunnerResult = Readonly<{
 /**
  * What a request to remove the runner's recording file established. `removed` and `absent` are the
  * runner's own answer for the recording's container. `container-unproven`: the record names no
- * container, so no removal was sent. `ownership-lost`: the
- * runner authority, or the container, the recording was written under no longer serves this device,
- * so nothing was removed. `runner-update-required`: the runner, or the provider transport that hosts
+ * container, so no removal was sent. `other-container`: the runner now on this device serves another
+ * app container than the one the record names, so it removed nothing. `ownership-lost`: the runner
+ * authority the recording was written under no longer serves this device, so no removal was sent.
+ * `runner-update-required`: the runner, or the provider transport that hosts
  * it, has no removal operation.
  */
 export type AppleRunnerRecordingRetirement =
   | 'removed'
   | 'absent'
   | 'container-unproven'
+  | 'other-container'
   | 'ownership-lost'
   | 'runner-update-required';
 

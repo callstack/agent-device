@@ -122,6 +122,42 @@ test('an uncertain finish preserves its error after confirmed compensating clean
   });
 });
 
+/** What a refused stop tells its caller: only a refusal a retry can clear is retriable. */
+test.each([
+  { reason: 'manual-recovery-required', retriable: false, hint: /^Retrying cannot settle/ },
+  { reason: 'ownership-fence-lost', retriable: false, hint: 'definition' },
+  { reason: 'runner-update-required', retriable: true, hint: /^Update the runner/ },
+  { reason: 'cleanup-unconfirmed', retriable: true, hint: 'definition' },
+] as const)('a stop refused with $reason is normalized for its caller', async (row) => {
+  const context = makeDurableCaptureContext();
+  const start = makeDurableCaptureStartResult(context, {
+    finish: { status: 'cleanup-pending', reason: row.reason },
+  });
+  await adoptStartedDurableCapture(
+    testCaptureDefinition,
+    { ...context, ...start, throwIfCanceled: () => {} },
+    context.resourcePath,
+  );
+
+  const refusal = await finishLiveDurableCapture(
+    testCaptureDefinition,
+    { binding: context.binding, intent: 'capture' },
+    context.resourcePath,
+  ).catch((error: unknown) => error);
+  expect(refusal).toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: row.reason,
+      cleanupStatus: 'cleanup-pending',
+      retriable: row.retriable,
+      hint:
+        row.hint === 'definition'
+          ? testCaptureDefinition.messages.cleanupPendingHint
+          : expect.stringMatching(row.hint),
+    },
+  });
+});
+
 test('an uncertain finish retains live evidence when compensating cleanup is unconfirmed', async () => {
   const context = makeDurableCaptureContext();
   const finishError = new Error('finalizer failed after native stop');
