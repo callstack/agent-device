@@ -51,12 +51,16 @@ test('Fallow exposes one changed-code gate and an explicit full-tree audit', () 
 test('the npm package build covers every package-owned output before verification', () => {
   assert.deepEqual(script('build:package').split(' && '), [
     'pnpm build',
+    'pnpm package:snapshot-bridge:npm',
     'pnpm package:xcuitest',
     'pnpm build:macos-helper:clean',
     'pnpm prepare:publish-assets',
   ]);
   assert.equal(script('prepare:publish-assets'), 'node scripts/prepare-publish-assets.mjs');
-  assert.equal(script('package:npm'), 'pnpm build:package && pnpm check:package');
+  assert.deepEqual(script('package:npm').split(' && '), [
+    'pnpm build:package',
+    'pnpm check:package -- --verify-snapshot-bridge-preparation',
+  ]);
 
   assert.deepEqual(script('build:android').split(' && '), [
     'pnpm package:android-snapshot-helper:npm',
@@ -88,10 +92,13 @@ test('the package gate disables the detached update notifier for its smoke probe
   assert.match(gate, /env: \{ \.\.\.process\.env, AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1' \}/);
 });
 
-// The gate reads the packed tarball, so `prepack` is the last point where a broken package can still
-// be stopped. Publishing runs it; nothing else guarantees the tarball is ever verified.
 test('publishing cannot skip the package gate', () => {
-  assert.match(script('package:npm'), /pnpm check:package$/);
+  assert.match(script('prepack'), /\bpnpm release:prepare$/);
+  assert.deepEqual(script('release:prepare').split(' && ').slice(-3), [
+    'pnpm build:package',
+    'pnpm check:package -- --verify-snapshot-bridge-preparation --pack-destination .tmp/release',
+    'node scripts/release-workspace.mjs pack',
+  ]);
   // `pnpm check` runs every locally runnable catalog gate, so the package gate must stay one.
   assert.match(script('check'), /scripts\/check-affected\/run\.ts --run --full$/);
   assert.deepEqual(getCheckSpec('package').kind, { type: 'script', script: 'check:package' });
