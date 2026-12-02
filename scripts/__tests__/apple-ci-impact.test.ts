@@ -893,7 +893,7 @@ process.exit(142);
 function bootActionRun(
   waitForBoot?: string,
   mode: 'ready' | 'failed' = 'ready',
-  startBoot?: 'true' | 'false',
+  startBoot?: string,
 ) {
   const fixture = simulatorBootFixture(mode);
   const doc = parse(
@@ -945,6 +945,13 @@ test('existing boot action callers still wait and propagate a bootstatus failure
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(7);
   expect(calls).toContainEqual(['simctl', 'bootstatus', 'owned-ios', '-b']);
+});
+
+test('an invalid start-boot input fails before calling simctl', () => {
+  const { result, calls } = bootActionRun(undefined, 'failed', 'unexpected');
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('start-boot must be true or false');
+  expect(calls).toEqual([]);
 });
 
 test('invalid deferred-boot policy fails before changing simulator state', () => {

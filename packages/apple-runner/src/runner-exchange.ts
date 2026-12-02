@@ -53,7 +53,7 @@ type RunnerExchangeSession = RunnerConnectionSession &
     | 'launchDeadline'
     | 'speculative'
     | 'preparedUnclaimed'
-    | 'pendingPreparedExchanges'
+    | 'pendingUnclaimedExchanges'
     | 'retention'
   >;
 
@@ -104,8 +104,7 @@ export async function executeRunnerExchange(
   signal?: AbortSignal,
   foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
-  if (session.speculative && !session.preparedUnclaimed) markRunnerSessionServed(session, command);
-  const endPreparedExchange = protectPreparedExchange(session, command);
+  const endUnclaimedExchange = protectUnclaimedExchange(session, command);
   try {
     return await exchangeWithRunner(
       device,
@@ -127,16 +126,20 @@ export async function executeRunnerExchange(
     }
     throw error;
   } finally {
-    endPreparedExchange?.();
+    endUnclaimedExchange?.();
   }
 }
 
-function protectPreparedExchange(
+function protectUnclaimedExchange(
   session: RunnerExchangeSession,
   command: RunnerCommand,
 ): (() => void) | undefined {
-  if (!session.preparedUnclaimed || isRunnerReadinessProbeCommand(command)) return;
-  const pending = (session.pendingPreparedExchanges ??= new Set());
+  if (
+    (!session.preparedUnclaimed && !session.speculative) ||
+    isRunnerReadinessProbeCommand(command)
+  )
+    return;
+  const pending = (session.pendingUnclaimedExchanges ??= new Set());
   const { promise, resolve } = Promise.withResolvers<void>();
   pending.add(promise);
   return () => {

@@ -234,9 +234,28 @@ test('preparing through a different session name preserves the existing app owne
     actions: [],
   });
 
+  const original = sessionStore.get('already-open');
   const { prepareAppleRunner } = await invokePrepare({ device: IOS_SIMULATOR, sessionStore });
 
   expect(prepareAppleRunner.mock.calls[0]?.[0]).not.toHaveProperty('retainUnclaimedRunner');
+  expect(sessionStore.get('already-open')).toBe(original);
+});
+
+test('an unleased prepare preserves pending cleanup of a leased runner', async () => {
+  const sessionStore = makeSessionStore('agent-device-prepare-cleanup-');
+  const host = {
+    address: 'previous-session',
+    device: IOS_SIMULATOR,
+    lease: { leaseId: 'previous-lease', tenantId: 'tenant', runId: 'run' },
+  };
+  sessionStore.ensureRetainedExecutionHost(host);
+  const prepareAppleRunner = vi.fn();
+
+  await expect(
+    invokePrepare({ device: IOS_SIMULATOR, sessionStore, prepareAppleRunner }),
+  ).rejects.toMatchObject({ code: 'DEVICE_IN_USE', details: { dispatched: 'no' } });
+  expect(prepareAppleRunner).not.toHaveBeenCalled();
+  expect(sessionStore.ownsRetainedExecutionHost(host)).toBe(true);
 });
 
 test('sessionless native prepare registers the execution host before starting the leased runner', async () => {

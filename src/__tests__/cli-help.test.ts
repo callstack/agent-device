@@ -58,7 +58,7 @@ test('prepare help documents iOS runner CI setup', async () => {
   assert.equal(result.calls.length, 0);
   assert.match(result.stdout, /prepare ios-runner --platform ios\|macos/);
   assert.match(result.stdout, /health-checks the XCTest runner/);
-  assert.match(result.stdout, /it boots a shut-down Simulator itself/);
+  assert.match(result.stdout, /On a shut-down iOS Simulator, prepare starts the boot/);
   assert.match(result.stdout, /before the first runner-dependent command/);
 });
 

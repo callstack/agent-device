@@ -120,24 +120,27 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     const { host, prepareRunner, prewarmRunnerCache } = coldSimulatorLifecycleHost({
       bootstatusExitCode: 1,
     });
-    let buildReleased = false;
-    prewarmRunnerCache.mockImplementation(
-      async (_device, _execution, signal) =>
-        await new Promise<void>((resolve) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              buildReleased = true;
-              resolve();
-            },
-            { once: true },
-          );
-        }),
-    );
+    const aborted = Promise.withResolvers<void>();
+    const completeBuild = Promise.withResolvers<void>();
+    prewarmRunnerCache.mockImplementation(async (_device, _execution, signal) => {
+      signal.addEventListener('abort', () => aborted.resolve(), { once: true });
+      await completeBuild.promise;
+    });
 
-    await expect(bindPrepare(host)()).rejects.toThrow();
-    expect(buildReleased).toBe(true);
-    expect(prepareRunner).not.toHaveBeenCalled();
+    let settled = false;
+    const prepare = bindPrepare(host)().finally(() => {
+      settled = true;
+    });
+    const check = expect(prepare).rejects.toThrow();
+    await aborted.promise;
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(settled).toBe(false);
+      expect(prepareRunner).not.toHaveBeenCalled();
+    } finally {
+      completeBuild.resolve();
+      await check;
+    }
   });
 
   test('failing artifact work does not decide the prepare: its own connect reports the outcome', async () => {

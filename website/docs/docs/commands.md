@@ -672,8 +672,8 @@ Exact behavior: `agent-device help prepare`.
 agent-device prepare ios-runner --platform ios --timeout 240000
 ```
 
-- In Apple CI setup, run `prepare ios-runner` as soon as the device and the serving daemon are known, before the first `snapshot`, `replay`, or `test`. It builds or reuses the Apple runner, starts it, and checks that it answers. It boots a shut-down Simulator itself and builds the runner while that boot runs, so you do not have to wait for the boot first; let other setup overlap it.
-- In JSON output, the phase timings can overlap. Use `timing.additiveParts` for totals that add up. When the command booted the Simulator, `bootMs` reports that phase and the runner build overlaps it, so `buildMs` stays diagnostic and `timing.containment` states no containment for it.
+- In Apple CI setup, run `prepare ios-runner` before the first runner-dependent command. It builds or reuses the runner, starts it, and checks that it answers. On a shut-down iOS Simulator, it starts the boot and can build the runner during it. A leased Simulator needs an admitted device lease before prepare. See [Connect from the agent machine](./remote-proxy.md#connect-from-the-agent-machine).
+- In JSON output, use `timing.additiveParts` for phases that sum toward the request duration. `bootMs` is present when prepare starts the boot. If the build overlapped boot, `timing.note` reports the overlap and `buildMs` stays diagnostic. A build during connect is listed under `timing.containment.connectMs`.
 - CI may cache `~/.agent-device/apple-runner/derived` when the cache key includes the exact agent-device package contents and Xcode version. agent-device rebuilds a cached runner whose files changed, and trims old cache entries; see `AGENT_DEVICE_IOS_RUNNER_CACHE_KEEP` in [Configuration](/docs/configuration#supported-environment-variables).
 - `runner_cache_uncertifiable` means the build products could not be verified. Point `AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH` at a plain directory you own, or follow the error hint.
 - `~/.agent-device/ios-runner` belongs to older versions. Delete it once no older version runs.

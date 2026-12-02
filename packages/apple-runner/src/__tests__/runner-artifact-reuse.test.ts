@@ -210,6 +210,32 @@ test('ensureXctestrunArtifact ignores manifest artifacts outside the cache root'
   assert.equal(mockRunCmdStreaming.mock.calls.length, 1);
 });
 
+test('cancellation while waiting for an artifact build keeps the runner cancellation type', async () => {
+  withRunnerDerivedPathEnv(path.join(await makeProjectScratchDir(), 'queued-derived'));
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  mockRunCmdStreaming.mockImplementationOnce(async (_cmd, args) => {
+    started.resolve();
+    await finish.promise;
+    await seedBuiltRunner(args);
+  });
+  const owner = ensureXctestrunArtifact(iosSimulator, {});
+  try {
+    await started.promise;
+    const controller = new AbortController();
+    const waiting = ensureXctestrunArtifact(iosSimulator, {
+      budget: createRunnerPhaseBudget(undefined, controller.signal),
+    });
+    controller.abort(new Error('aborted while queued'));
+    await assert.rejects(waiting, isRequestCanceledError);
+    assert.equal(mockRunCmdStreaming.mock.calls.length, 1);
+  } finally {
+    finish.resolve();
+    await owner;
+    withoutRunnerDerivedPathEnv();
+  }
+});
+
 test('ensureXctestrunArtifact aborts only the disconnected request build and preserves concurrent unrelated builds', async () => {
   // The request AbortSignal must reach the xctestrun build (killProcessTree via
   // runCmdStreaming); removing global abort must not orphan a disconnected prep.

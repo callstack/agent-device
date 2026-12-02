@@ -187,6 +187,10 @@ export class SessionStore {
     return true;
   }
 
+  hasRetainedExecutionHost(deviceId: string): boolean {
+    return this.retainedExecutionHosts.has(deviceId);
+  }
+
   listRetainedExecutionHosts(leaseId: string): RetainedExecutionHost[] {
     return Array.from(this.retainedExecutionHosts.values()).filter(
       (host) => host.lease.leaseId === leaseId,

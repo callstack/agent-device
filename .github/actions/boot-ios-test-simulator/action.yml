@@ -41,6 +41,10 @@ runs:
         WAIT_FOR_BOOT: ${{ inputs.wait-for-boot }}
       run: |
         set -euo pipefail
+        if [[ "$START_BOOT" != 'true' && "$START_BOOT" != 'false' ]]; then
+          echo 'start-boot must be true or false' >&2
+          exit 1
+        fi
         if [[ "$WAIT_FOR_BOOT" != 'true' && "$WAIT_FOR_BOOT" != 'false' ]]; then
           echo 'wait-for-boot must be true or false' >&2
           exit 1

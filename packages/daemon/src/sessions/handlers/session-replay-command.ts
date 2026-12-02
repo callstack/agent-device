@@ -50,7 +50,7 @@ export const replayDaemonDependencies: ReplayDaemonDependencies = { resolveSessi
  * leaves every capture on the owner's own snapshot path. Root composition always supplies one, so
  * a replay run driven through the daemon never takes that branch.
  */
-export type ReplayCaptureAdmission = Readonly<{ meta?: DaemonRequest['meta'] }> &
+export type ReplayCaptureAdmission = Readonly<Pick<DaemonRequest, 'meta' | 'internal'>> &
   RuntimeAdmissionBindings;
 
 /** What a replay run with no composed admission resolves every capture cell to. */
@@ -119,6 +119,7 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
   });
   const capture: ReplayCaptureAdmission = {
     meta: req.meta,
+    internal: req.internal,
     inspectFacts,
     bindDevice,
     platformServices,
@@ -285,6 +286,7 @@ export function createReplaySession(
                         flags,
                         logPath: captureLogPath,
                         meta: capture?.meta,
+                        internal: capture?.internal,
                         session,
                         snapshotScope: undefined,
                         signal,

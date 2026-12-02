@@ -93,6 +93,29 @@ export async function retainRunnerSession(
     session.commandCharges.hasOutstandingCharges
   )
     return false;
+  armRunnerIdleStop(session, stop, resolveRunnerIdleStopMs(env));
+  return true;
+}
+
+/** Bounds cleanup after prepare refuses a busy, unclaimed generation. */
+export function boundUnclaimedRunnerLifetime(
+  session: RetainableRunnerSession,
+  stop: StopRetainedRunner,
+): void {
+  if (session.retention) return;
+  const idleMs = resolveRunnerIdleStopMs();
+  armRunnerIdleStop(
+    session,
+    stop,
+    Math.min(idleMs || RETAINED_IDLE_STOP_DEFAULT_MS, RETAINED_IDLE_STOP_DEFAULT_MS),
+  );
+}
+
+function armRunnerIdleStop(
+  session: RetainableRunnerSession,
+  stop: StopRetainedRunner,
+  idleMs: number,
+): void {
   session.retention?.cancel();
   let timer: NodeJS.Timeout | undefined;
   const retention: RunnerRetention = {
@@ -102,7 +125,6 @@ export async function retainRunnerSession(
     },
   };
   session.retention = retention;
-  const idleMs = resolveRunnerIdleStopMs(env);
   if (idleMs > 0) {
     timer = setTimeout(() => {
       void stop(retention, 'idle_timeout').catch((error: unknown) => {
@@ -120,7 +142,6 @@ export async function retainRunnerSession(
       data: { deviceId: session.deviceId, sessionId: session.sessionId, idleMs },
     });
   }
-  return true;
 }
 
 function needsListenerWatch(session: Pick<RunnerSession, 'device'>): boolean {

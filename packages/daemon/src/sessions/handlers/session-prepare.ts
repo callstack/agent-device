@@ -135,28 +135,22 @@ async function retainSessionlessRunner(
   if (params.sessionStore.findByDevice(device.id)) return;
 
   const admittedLease = params.req.internal?.admittedLease;
-  if (admittedLease) {
-    params.leaseRegistry?.assertLeaseActive(admittedLease.leaseId);
-    const lease = buildSessionLeaseFromRequest(params.req, admittedLease);
-    if (
-      lease &&
-      !params.sessionStore.ensureRetainedExecutionHost({
+  if (admittedLease) params.leaseRegistry?.assertLeaseActive(admittedLease.leaseId);
+  const lease = admittedLease && buildSessionLeaseFromRequest({}, admittedLease);
+  const ownsCleanup = lease
+    ? params.sessionStore.ensureRetainedExecutionHost({
         address: params.sessionName,
         device,
         lease,
       })
-    ) {
-      throw new AppError(
-        'DEVICE_IN_USE',
-        'The previous lease still owns Simulator runner cleanup',
-        {
-          reason: PREPARE_REASONS.previousLeaseCleanupPending.reason,
-          deviceId: device.id,
-          retriable: true,
-          dispatched: 'no',
-        },
-      );
-    }
+    : !params.sessionStore.hasRetainedExecutionHost(device.id);
+  if (!ownsCleanup) {
+    throw new AppError('DEVICE_IN_USE', 'The previous lease still owns Simulator runner cleanup', {
+      reason: PREPARE_REASONS.previousLeaseCleanupPending.reason,
+      deviceId: device.id,
+      retriable: true,
+      dispatched: 'no',
+    });
   }
   return true;
 }

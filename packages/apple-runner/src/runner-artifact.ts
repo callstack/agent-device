@@ -531,7 +531,12 @@ export async function ensureXctestrunArtifact(
           }),
       }),
     signal,
-  );
+  ).catch((error: unknown) => {
+    if (signal?.aborted && error === signal.reason && !isRequestCanceledError(error)) {
+      throw createRequestCanceledError(undefined, error);
+    }
+    throw error;
+  });
   if (artifact.artifact === 'rebuilt' || artifact.cache === 'release') {
     void evictStaleRunnerCachesBestEffort(derived);
   }

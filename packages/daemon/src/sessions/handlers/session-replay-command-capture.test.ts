@@ -98,6 +98,18 @@ test('target verification captures through the request-bound capture and records
     [...verifiedClick, ...verifiedClick],
     {
       meta: { requestId: REQUEST_ID, cwd: '/work' },
+      internal: {
+        admittedLease: {
+          leaseId: 'replay-lease',
+          tenantId: 'tenant',
+          runId: 'run',
+          backend: 'ios-simulator',
+          deviceKey: IOS_SIMULATOR.id,
+          createdAt: 0,
+          heartbeatAt: 0,
+          expiresAt: 60_000,
+        },
+      },
       inspectFacts: fixture.inspectFacts,
       platformServices: daemonPlatformServicesFixture(),
       bindDevice: fixture.bindDevice,
@@ -125,7 +137,10 @@ test('target verification captures through the request-bound capture and records
       raw: undefined,
       depth: undefined,
     },
-    execution: { requestId: REQUEST_ID },
+    execution: {
+      requestId: REQUEST_ID,
+      runnerLeaseContext: { leaseId: 'replay-lease', deviceKey: IOS_SIMULATOR.id },
+    },
   });
 
   // The producer equality the issue asks for: the tree the recorded evidence was compared against,

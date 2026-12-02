@@ -62,6 +62,7 @@ import {
   type RunnerDisposalOptions,
 } from './runner-disposal.ts';
 import {
+  assertPreparedRunnerCanTransfer,
   buildRunnerSessionId,
   canWorkWithRunnerSession,
   isRunnerMainThreadOccupied,
@@ -73,9 +74,7 @@ import {
 } from './runner-session-types.ts';
 import { launchLocalRunner } from './runner-process-launch.ts';
 import { isSameRunnerSimulator } from './runner-device-set.ts';
-// The start-budget members are read through function-scoped imports: this module sits in the
-// façade closures the eager-closure budget holds at its merge-base size, and the budget module is
-// only ever needed at a start, never on an import path.
+// Keep start budgets outside the Apple facade's eager import closure.
 import type { RunnerStartBudget } from './runner-start-budget.ts';
 
 export type { RunnerSession } from './runner-session-types.ts';
@@ -260,7 +259,6 @@ async function startRunnerSessionWithLease(
       }),
   );
   await measureRunnerStartupStep(startupTimings, 'verify_host_dev_tools_security', async () => {
-    // Loaded here for the same reason as the device probe above.
     const { assertDevToolsSecurityForIosRunner } = await import('./runner-dev-tools-security.ts');
     await assertDevToolsSecurityForIosRunner(device);
   });
@@ -502,6 +500,7 @@ async function resolveReusableRunnerSession(
     existing.logicalLeaseContext?.leaseId !== options.runnerLeaseContext?.leaseId
   ) {
     assertRunnerSessionMayStart(options.expectedRunnerSessionId);
+    assertPreparedRunnerCanTransfer(existing);
     await stopRunnerSessionInternal(device.id, existing);
     return null;
   }
@@ -666,8 +665,8 @@ async function stopRetainedRunner(
   const pending = await withRunnerSessionLock(session.deviceId, async () => {
     if (runnerSessions().get(session.deviceId) !== session || session.retention !== retention)
       return;
-    if (reason === 'idle_timeout' && session.pendingPreparedExchanges?.size) {
-      return [...session.pendingPreparedExchanges];
+    if (reason === 'idle_timeout' && session.pendingUnclaimedExchanges?.size) {
+      return [...session.pendingUnclaimedExchanges];
     }
     emitDiagnostic({
       level: reason === 'listener_lost' ? 'warn' : 'info',
@@ -692,33 +691,37 @@ export async function retainPreparedIosRunnerSession(session: RunnerSession): Pr
   return await withRunnerSessionLock(deviceId, async () => {
     if (runnerSessions().get(deviceId) !== session) return false;
     if (!session.preparedUnclaimed) return true;
-    const { retainRunnerSession } = await import('./runner-retention.ts');
-    const retained = await retainRunnerSession(session, (retention, reason) =>
-      stopRetainedRunner(session, retention, reason),
-    );
+    const { retainRunnerSession, boundUnclaimedRunnerLifetime } =
+      await import('./runner-retention.ts');
+    const stop: Parameters<typeof retainRunnerSession>[1] = (retention, reason) =>
+      stopRetainedRunner(session, retention, reason);
+    const retained = await retainRunnerSession(session, stop);
     if (!session.preparedUnclaimed) {
       if (retained) session.retention?.cancel();
       return true;
     }
     if (retained) return true;
-    if (!isRunnerMainThreadOccupied(session) && !session.commandCharges.hasOutstandingCharges) {
-      await stopRunnerSessionInternal(deviceId, session);
-    }
+    if (isRunnerMainThreadOccupied(session) || session.commandCharges.hasOutstandingCharges) {
+      boundUnclaimedRunnerLifetime(session, stop);
+    } else await stopRunnerSessionInternal(deviceId, session);
     return false;
   });
 }
 
-/**
- * Stops the runner a prewarm started when no command has used it yet, so a proven
- * observation-only plan retains nothing it did not ask for. A runner that served a command is
- * the session's working runner and stays under the idle-stop policy.
- */
+/** Retires an unclaimed speculative generation after its startup lock settles. */
 export async function releaseSpeculativeIosRunnerSession(deviceId: string): Promise<boolean> {
-  // Under the session lock: a prewarm still starting holds it and registers its session only
-  // when the start completes, so the release queues behind that start instead of missing it.
   return await withRunnerSessionLock(deviceId, async () => {
     const session = runnerSessions().get(deviceId);
     if (!session?.speculative) return false;
+    if (session.pendingUnclaimedExchanges?.size) {
+      const { boundUnclaimedRunnerLifetime } = await import('./runner-retention.ts');
+      if (session.speculative) {
+        boundUnclaimedRunnerLifetime(session, (retention, reason) =>
+          stopRetainedRunner(session, retention, reason),
+        );
+      }
+      return false;
+    }
     emitDiagnostic({
       level: 'debug',
       phase: 'ios_runner_speculative_released',

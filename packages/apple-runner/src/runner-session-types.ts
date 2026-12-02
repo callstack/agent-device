@@ -1,3 +1,4 @@
+import { AppError } from '@agent-device/kernel/errors';
 import { isRunnerReadinessProbeCommand } from './runner-command-traits.ts';
 import type { RunnerLaunchObservation } from './runner-launcher.ts';
 import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
@@ -113,7 +114,7 @@ export type RunnerSession = {
    */
   speculative?: boolean;
   preparedUnclaimed?: true;
-  pendingPreparedExchanges?: Set<Promise<void>>;
+  pendingUnclaimedExchanges?: Set<Promise<void>>;
   startupTimings?: Record<string, number>;
   startupTimingsReported?: boolean;
   /**
@@ -124,6 +125,17 @@ export type RunnerSession = {
   startupDeviceStates?: IosRunnerDeviceStates;
   logicalLeaseContext?: RunnerLogicalLeaseContext;
 };
+
+/** Refuses a lease handoff until the prepared runner's pending exchange settles. */
+export function assertPreparedRunnerCanTransfer(session: RunnerSession): void {
+  if (!session.pendingUnclaimedExchanges?.size) return;
+  throw new AppError('DEVICE_IN_USE', 'The prepared Apple runner is serving another lease', {
+    reason: 'prepared_runner_exchange_pending',
+    deviceId: session.deviceId,
+    retriable: true,
+    dispatched: 'no',
+  });
+}
 
 /** The first real command takes ownership of a runner prepared ahead of use. */
 export function markRunnerSessionServed(
@@ -136,7 +148,7 @@ export function markRunnerSessionServed(
   )
     return;
   if (session.speculative) session.speculative = false;
-  if (session.preparedUnclaimed) session.retention?.cancel();
+  session.retention?.cancel();
   delete session.preparedUnclaimed;
 }
 
