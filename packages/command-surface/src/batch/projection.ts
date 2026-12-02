@@ -47,7 +47,14 @@ export function createBatchDaemonWriter(
     request(PUBLIC_COMMANDS.batch, [], {
       ...input,
       batchSteps: await readBatchDaemonSteps(input.steps, (command, stepInput, stepNumber) =>
-        prepareDaemonCommandRequest(command, stepInput, stepNumber, host, input.coordinateUnit, deps),
+        prepareDaemonCommandRequest(
+          command,
+          stepInput,
+          stepNumber,
+          host,
+          input.coordinateUnit,
+          deps,
+        ),
       ),
       batchOnError: input.onError,
       batchMaxSteps: input.maxSteps,
