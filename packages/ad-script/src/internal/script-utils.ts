@@ -73,7 +73,7 @@ const TYPING_NUMERIC_FLAG_MAP = new Map<string, 'delayMs'>([['--delay-ms', 'dela
 const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--until', { key: 'until', kind: 'string' }],
   ['--max-passes', { key: 'maxPasses', kind: 'int' }],
-  ['--pixels', { key: 'pixels', kind: 'int' }],
+  ['--pixels', { key: 'pixels', kind: 'int', min: 1, max: 100_000 }],
 ]);
 
 /**
@@ -97,6 +97,8 @@ const WAIT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
 type ScriptFlagEntry = {
   key: 'until' | 'maxPasses' | 'pixels' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
   kind: 'boolean' | 'int' | 'string';
+  min?: number;
+  max?: number;
 };
 
 /** The commands whose script line carries flags (`scroll`, `wait`). */
@@ -165,7 +167,10 @@ export function parseReplayCommandFlags(
       continue;
     }
     if (entry.kind === 'int') {
-      const parsed = parseNonNegativeIntToken(nextArg);
+      const parsed =
+        entry.min !== undefined || entry.max !== undefined
+          ? parseIntTokenInRange(nextArg, entry.min ?? 0, entry.max)
+          : parseNonNegativeIntToken(nextArg);
       if (parsed === null) {
         positionals.push(token);
         continue;
@@ -543,4 +548,15 @@ function parseNonNegativeIntToken(token: string | undefined): number | null {
   const value = Number(token);
   if (!Number.isFinite(value) || value < 0) return null;
   return Math.floor(value);
+}
+
+function parseIntTokenInRange(
+  token: string | undefined,
+  min: number,
+  max: number | undefined,
+): number | null {
+  if (!token) return null;
+  const value = Number(token);
+  if (!Number.isInteger(value) || value < min || (max !== undefined && value > max)) return null;
+  return value;
 }

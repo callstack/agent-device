@@ -263,6 +263,11 @@ test('scroll replay script round-trips explicit pixels distance and preserves ba
   assert.deepEqual(reparsed[0]?.flags, { pixels: 316 });
   assert.deepEqual(reparsed[1]?.positionals, ['up']);
   assert.deepEqual(reparsed[1]?.flags, {});
+
+  for (const invalid of ['0', '100001', '12.5']) {
+    const parsedInvalid = parseReplayScriptDetailed(`scroll down --pixels ${invalid}\n`).actions[0];
+    assert.equal(parsedInvalid?.flags.pixels, undefined);
+  }
 });
 
 test('a scroll --until value with spaces survives as one selector when quoted', () => {

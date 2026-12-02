@@ -107,7 +107,7 @@ close
 
 - A token quoted with `"` or `'` is one argument. Single quotes keep a `"` literal, so `'id="far-button"'` and `"id=\"far-button\""` are the same selector — write whichever matches how you typed the command at the shell.
 - Values in double quotes are JSON strings, so escape `\\`, `\"`, `\t`, and `\n`. Values in single quotes are literal, as at the shell: a backslash keeps its own character, and the only escape is `\'` for an apostrophe.
-- A script line keeps only the flags that command records; CLI-only spellings and per-request options are not part of a step. The common flags a script does not carry are `--settle`, `--verify`, `scroll --pixels`/`--duration-ms`, and the device-selection flags (`--platform`, `--serial`, `--device`).
+- A script line keeps only the flags that command records; CLI-only spellings and per-request options are not part of a step. The common flags a script does not carry are `--settle`, `--verify`, `scroll --duration-ms`, and the device-selection flags (`--platform`, `--serial`, `--device`).
 - `help <command>` prints the flags each command accepts. `help scripting` prints this grammar.
 
 To reach an off-screen element, use a stop condition rather than a fixed scroll amount. A fixed amount passes on one screen size and fails on another:
@@ -121,7 +121,7 @@ scroll down 0.8
 scroll bottom
 ```
 
-A `#` only starts a comment at the beginning of a line. A scroll line carries `--until` and keeps its distance as a positional (`scroll down 0.8 --until <selector>`). `wait` carries `--raw`, `--depth <n>`, and `--scope <selector|@ref>` to choose the capture its target is read from. Scripts use only these long spellings: the `-d`/`-s` CLI aliases are not flags in a script, so a hand-written line such as `wait text -s so funny` still waits for that literal text.
+A `#` only starts a comment at the beginning of a line. A scroll line carries `--until` and `--max-passes`, and keeps its distance either as a relative amount positional (`scroll down 0.8` or `scroll down 0.8 --until <selector>`) or as an explicit pixel distance (`scroll down --pixels <n>` or `scroll down --pixels <n> --until <selector>`). `wait` carries `--raw`, `--depth <n>`, and `--scope <selector|@ref>` to choose the capture its target is read from. Scripts use only these long spellings: the `-d`/`-s` CLI aliases are not flags in a script, so a hand-written line such as `wait text -s so funny` still waits for that literal text.
 
 ## Run replay
 
