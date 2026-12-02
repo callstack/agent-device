@@ -207,7 +207,7 @@ test('usageForCommand resolves workflow help topic', async () => {
   assert.match(help, /Never open artifact paths or invent package ids/);
   assert.match(
     help,
-    /Apple CI: prepare ios-runner after boot\/install, before replay\/test \(help prepare\)/,
+    /Apple CI: prepare ios-runner before the first runner-dependent command \(help prepare\)/,
   );
   assert.match(help, /Reusable scripts, secret-safe fills, replay repair: help scripting/);
   assert.match(help, /snapshot -i gets current interactive refs only/);
