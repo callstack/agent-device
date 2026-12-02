@@ -12,21 +12,27 @@ cli() {
 }
 
 wait_for_root_shell() {
-  local deadline=$((SECONDS + 30))
-  local remaining uid
+  local root_timeout=30
+  local deadline=$((SECONDS + root_timeout))
+  local remaining uid root_output
+  local root_failure_logged=false
   while (( (remaining = deadline - SECONDS) > 0 )); do
-    if uid=$(timeout "$remaining" adb -s "$serial" wait-for-device shell id -u); then
+    if uid=$(perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$remaining" adb -s "$serial" wait-for-device shell id -u); then
       if [[ ${uid//$'\r'/} == 0 ]]; then
         return 0
       fi
-      if (( (remaining = deadline - SECONDS) > 0 )) &&
-        ! timeout "$remaining" adb -s "$serial" root; then
-        echo "adb root request failed; checking the transport and shell UID again." >&2
+      if (( (remaining = deadline - SECONDS) > 0 )); then
+        if root_output=$(perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$remaining" adb -s "$serial" root 2>&1); then
+          printf '%s\n' "$root_output"
+        elif [[ $root_failure_logged == false ]]; then
+          printf 'adb root request failed; retrying. %s\n' "$root_output" >&2
+          root_failure_logged=true
+        fi
       fi
     fi
     sleep 0.25
   done
-  echo "Android emulator $serial did not provide a root shell within 30 seconds." >&2
+  echo "Android emulator $serial did not provide a root shell within $root_timeout seconds." >&2
   return 1
 }
 
