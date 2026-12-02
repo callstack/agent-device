@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isRunnerReadinessProbeCommand } from './runner-command-traits.ts';
 import type { RunnerLaunchObservation } from './runner-launcher.ts';
 import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
@@ -126,11 +126,16 @@ export type RunnerSession = {
   logicalLeaseContext?: RunnerLogicalLeaseContext;
 };
 
+const PREPARED_RUNNER_REASONS = {
+  // The prepared runner is serving a command for another lease. Retry after that command ends.
+  exchangePending: { reason: 'prepared_runner_exchange_pending' },
+} as const satisfies ReasonTable<'prepare'>;
+
 /** Refuses a lease handoff until the prepared runner's pending exchange settles. */
 export function assertPreparedRunnerCanTransfer(session: RunnerSession): void {
   if (!session.pendingUnclaimedExchanges?.size) return;
   throw new AppError('DEVICE_IN_USE', 'The prepared Apple runner is serving another lease', {
-    reason: 'prepared_runner_exchange_pending',
+    reason: PREPARED_RUNNER_REASONS.exchangePending.reason,
     deviceId: session.deviceId,
     retriable: true,
     dispatched: 'no',
