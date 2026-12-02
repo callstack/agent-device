@@ -526,6 +526,8 @@ Exact behavior: `agent-device help web`.
 
 `--platform web` drives a browser through [agent-browser](https://github.com/vercel-labs/agent-browser) and requires Node 24+. Use it when a browser step belongs inside an `agent-device` session, replay, batch, MCP, or Node.js client flow. For standalone browser automation, use `agent-browser` directly.
 
+If your state directory has only managed browser version 0.39.0 installed, web commands can fail with `TOOL_MISSING` after you upgrade `agent-device`. Rerun `agent-device web setup` with the upgraded CLI using the same state directory. Do this for each CI or MCP host that uses the managed browser.
+
 Set up and verify the managed web backend before you open a web session:
 
 ```bash
