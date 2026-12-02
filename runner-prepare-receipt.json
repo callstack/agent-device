@@ -1,0 +1,229 @@
+{
+  "candidateRuntimeCommit": "71b98f2c8d4f25274c21a2028861ae1e6f3819eb",
+  "host": "local Apple Silicon",
+  "simulator": "prepare-evidence-0879 (iPhone 17 Pro)",
+  "runtime": "iOS 27.0",
+  "xcode": "27.1",
+  "ownsSimulator": true,
+  "method": "Candidate CLI and serving daemon used isolated state and an empty native artifact store. The T3 device-bound client used that daemon for cold prepare, warm prepare, Settings open and snapshot --actions. Cancellation used a second empty artifact store and a 2-second startup budget.",
+  "cold": {
+    "cache": "exact",
+    "artifact": "valid",
+    "connectMs": 20745,
+    "buildMs": 24652,
+    "healthCheckMs": 10047,
+    "bootMs": 4036,
+    "timing": {
+      "totalMs": 35065,
+      "additiveParts": {
+        "bootMs": 4036,
+        "connectAfterBuildMs": 20745,
+        "healthCheckMs": 10047
+      },
+      "containment": {
+        "healthCheckMs": []
+      },
+      "note": "Top-level prepare timing fields are diagnostic and may overlap; use timing.additiveParts for additive wall-clock phases. The runner artifact build overlapped the Simulator boot this prepare started, so buildMs is a diagnostic phase, not an additive one."
+    }
+  },
+  "warm": {
+    "cache": "exact",
+    "artifact": "valid",
+    "connectMs": 13,
+    "buildMs": 0,
+    "healthCheckMs": 3,
+    "timing": {
+      "totalMs": 17,
+      "additiveParts": {
+        "buildMs": 0,
+        "connectAfterBuildMs": 13,
+        "healthCheckMs": 3
+      },
+      "containment": {
+        "connectMs": [
+          "buildMs"
+        ],
+        "healthCheckMs": []
+      },
+      "note": "Top-level prepare timing fields are diagnostic and may overlap; use timing.additiveParts for additive wall-clock phases."
+    }
+  },
+  "snapshot": {
+    "success": true,
+    "nodes": 58
+  },
+  "timeout": {
+    "exitStatus": 1,
+    "reason": "boot_timeout",
+    "artifactPublished": false,
+    "buildLockPresentAfterReturn": false
+  },
+  "runnerBuildCommand": "xcodebuild build-for-testing",
+  "diagnostics": [
+    {
+      "timestamp": "2026-12-02T12:33:26.420Z",
+      "command": "prepare",
+      "phase": "prepare_apple_runner",
+      "details": {
+        "event": "readiness_start"
+      },
+      "requestId": "92c010ef8d1e8a3a"
+    },
+    {
+      "timestamp": "2026-12-02T12:33:30.690Z",
+      "command": "prepare",
+      "phase": "prepare_apple_runner",
+      "details": {
+        "event": "runner_start"
+      },
+      "requestId": "92c010ef8d1e8a3a"
+    },
+    {
+      "timestamp": "2026-12-02T12:33:51.436Z",
+      "command": "prepare",
+      "phase": "ios_runner_session_startup_timings",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "92c010ef8d1e8a3a"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:01.483Z",
+      "command": "prepare",
+      "phase": "ios_runner_idle_stop_scheduled",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "92c010ef8d1e8a3a"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:01.485Z",
+      "command": "prepare",
+      "phase": "apple_runner_prepare",
+      "details": {
+        "cache": "exact",
+        "artifactFile": "AgentDeviceRunner_AgentDeviceRunnerUITests_iphonesimulator27.1-arm64.xctestrun"
+      },
+      "requestId": "92c010ef8d1e8a3a"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:01.485Z",
+      "command": "prepare",
+      "phase": "prepare_apple_runner",
+      "details": {
+        "event": "settled"
+      },
+      "requestId": "92c010ef8d1e8a3a"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:02.511Z",
+      "command": "prepare",
+      "phase": "prepare_apple_runner",
+      "details": {
+        "event": "readiness_start"
+      },
+      "requestId": "db5910d52fbc537e"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:02.511Z",
+      "command": "prepare",
+      "phase": "prepare_apple_runner",
+      "details": {
+        "event": "runner_start"
+      },
+      "requestId": "db5910d52fbc537e"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:02.523Z",
+      "command": "prepare",
+      "phase": "ios_runner_session_reuse",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "db5910d52fbc537e"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:02.527Z",
+      "command": "prepare",
+      "phase": "ios_runner_idle_stop_scheduled",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "db5910d52fbc537e"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:02.527Z",
+      "command": "prepare",
+      "phase": "apple_runner_prepare",
+      "details": {
+        "cache": "exact",
+        "artifactFile": "AgentDeviceRunner_AgentDeviceRunnerUITests_iphonesimulator27.1-arm64.xctestrun"
+      },
+      "requestId": "db5910d52fbc537e"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:02.528Z",
+      "command": "prepare",
+      "phase": "prepare_apple_runner",
+      "details": {
+        "event": "settled"
+      },
+      "requestId": "db5910d52fbc537e"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:03.040Z",
+      "command": "open",
+      "phase": "ios_runner_session_reuse",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "04211537c73edce0"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:03.056Z",
+      "command": "open",
+      "phase": "apple_runner_prepare",
+      "details": {
+        "cache": "exact",
+        "artifactFile": "AgentDeviceRunner_AgentDeviceRunnerUITests_iphonesimulator27.1-arm64.xctestrun"
+      },
+      "requestId": "04211537c73edce0"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:03.599Z",
+      "command": "open",
+      "phase": "ios_runner_session_reuse",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "04211537c73edce0"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:06.619Z",
+      "command": "snapshot",
+      "phase": "ios_runner_session_reuse",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "309110e89615f998"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:09.037Z",
+      "command": "snapshot",
+      "phase": "ios_runner_session_reuse",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "309110e89615f998"
+    },
+    {
+      "timestamp": "2026-12-02T12:34:10.956Z",
+      "command": "snapshot",
+      "phase": "ios_runner_session_reuse",
+      "details": {
+        "runnerGeneration": "62260:1796214831419"
+      },
+      "requestId": "309110e89615f998"
+    }
+  ]
+}
