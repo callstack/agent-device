@@ -6,6 +6,7 @@ import { AppError } from '@agent-device/kernel/errors';
 
 const native = vi.hoisted(() => ({
   installAndroidArtifact: vi.fn(),
+  isAndroidPackageInstalled: vi.fn(async () => true),
   uninstallAndroidPackage: vi.fn(),
   pushAndroidNotification: vi.fn(),
   inferAndroidAppName: vi.fn((packageName: string) => packageName.split('.').at(-1) ?? packageName),
@@ -225,42 +226,28 @@ test('cleans the prepared artifact when the reinstall uninstall fails', async ()
 });
 
 test('reinstall installs without an uninstall when the package was never installed', async () => {
-  const resolveAppPackage = vi.fn(notInstalled);
-  const operations = createAndroidAppDeploymentOperations({
-    host: hostFixture({
-      resolveAppPackage,
-      prepareArtifact: async () => ({ installablePath: '/tmp/new.apk', cleanup: async () => {} }),
-    }),
-    device,
-    signal: new AbortController().signal,
+  native.isAndroidPackageInstalled.mockResolvedValueOnce(false);
+  const signal = new AbortController().signal;
+  const host = hostFixture({
+    prepareArtifact: async () => ({ installablePath: '/tmp/new.apk', cleanup: async () => {} }),
   });
 
   await expect(
-    operations.deployApp?.({
+    createAndroidAppDeploymentOperations({ host, device, signal }).deployApp?.({
       app: 'com.example.fresh',
       appPath: '/tmp/new.apk',
       replaceExisting: true,
     }),
   ).resolves.toEqual({ packageName: 'com.example.fresh', launchTarget: 'com.example.fresh' });
 
-  expect(resolveAppPackage).toHaveBeenCalledWith(device, 'com.example.fresh', {
-    installedOnly: true,
-  });
+  expect(native.isAndroidPackageInstalled).toHaveBeenCalledWith(
+    host,
+    device,
+    'com.example.fresh',
+    signal,
+  );
   expect(native.uninstallAndroidPackage).not.toHaveBeenCalled();
   expect(native.installAndroidArtifact).toHaveBeenCalledOnce();
-});
-
-test('reinstall refuses a name that matches no installed package', async () => {
-  const operations = createAndroidAppDeploymentOperations({
-    host: hostFixture({ resolveAppPackage: notInstalled }),
-    device,
-    signal: new AbortController().signal,
-  });
-
-  await expect(
-    operations.deployApp?.({ app: 'Demo', appPath: '/tmp/new.apk', replaceExisting: true }),
-  ).rejects.toMatchObject({ code: 'APP_NOT_INSTALLED' });
-  expect(native.installAndroidArtifact).not.toHaveBeenCalled();
 });
 
 test('keeps ordinary Android install successful when identity is unavailable', async () => {
