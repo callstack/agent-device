@@ -22,6 +22,7 @@ import {
   retainPreparedIosRunnerSession,
   stopIosRunnerSession,
 } from '../runner-session.ts';
+import { markRunnerSessionServed } from '../runner-session-types.ts';
 
 // The lifetime of a runner that `prepare ios-runner` started during owned setup: no app session was
 // ever opened against it, so no `close` will ever arm its idle stop or hand it off. Two callers
@@ -255,22 +256,31 @@ test('a prepared runner whose artifact no longer matches the expected cache is r
   );
 });
 
-test('a runner the next caller reuses leaves the idle window the prepare armed', async () => {
+test('readiness leaves a prepared idle timer armed until a real command claims it', async () => {
   const device = deviceNamed('prepare-retention-reuse-cancels');
   const session = await preparedRunner(device);
-  process.env.AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS = '40';
-  await retainPreparedIosRunnerSession(session);
+  assert.equal(await retainPreparedIosRunnerSession(session), true);
+  const retention = session.retention;
+  assert.ok(retention);
 
-  // The first command of the flow that follows the prepare takes the same runner.
   const reused = await ensureRunnerSession(device, {});
   assert.equal(reused.sessionId, session.sessionId);
+  markRunnerSessionServed(reused, { command: 'uptime' });
+  assert.equal(reused.retention, retention);
 
-  // Past the window the prepare armed: reuse cancelled it, so the serving runner is still there.
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  assert.deepEqual(readRunnerSessionLiveness(device.id), {
-    sessionId: session.sessionId,
-    liveness: 'ready',
-  });
+  markRunnerSessionServed(reused, { command: 'tap', x: 1, y: 1 });
+  assert.equal(reused.retention, undefined);
+  assert.equal(reused.preparedUnclaimed, undefined);
+});
+
+test('a prepared runner whose listener was lost is disposed when retention refuses it', async () => {
+  const device = deviceNamed('prepare-retention-listener-lost');
+  const session = await preparedRunner(device);
+  assert.ok(session.listenerWatch);
+  session.listenerWatch.close();
+
+  assert.equal(await retainPreparedIosRunnerSession(session), false);
+  assert.equal(readRunnerSessionLiveness(device.id), null);
 });
 
 test('a different lease cannot reuse a sessionless prepared generation', async () => {

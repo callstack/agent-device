@@ -19,10 +19,10 @@ import {
   ensureRunnerSession,
   invalidateRunnerSession,
   executeRunnerCommandWithSession,
-  markRunnerSessionServed,
   readRunnerSessionLiveness,
   retainPreparedIosRunnerSession,
 } from './runner-session.ts';
+import { markRunnerSessionServed } from './runner-session-types.ts';
 import {
   assertRunnerRequestActive,
   callerDeadlineExpired,
@@ -68,6 +68,8 @@ const RUNNER_PREPARE_REASONS = {
   // The cached runner failed its health check, and the rebuilt runner failed it too;
   // `details.rebuiltFailureMessage` says how.
   rebuiltRunnerUnhealthy: { reason: 'prepare_rebuilt_runner_unhealthy' },
+  // The runner could not stay ready. Run `prepare ios-runner` again.
+  retentionUnavailable: { reason: 'prepare_runner_retention_unavailable' },
 } as const satisfies ReasonTable<'prepare'>;
 
 export type PrepareIosRunnerOptions = AppleRunnerPrepareOptions;
@@ -157,11 +159,11 @@ async function runPrepareAttempt(params: {
   });
   assertExpectedRunnerSession(session, options.expectedRunnerSessionId);
   const connect = readPrepareConnectTiming(session, connectStartedAt);
+  let result: PrepareIosRunnerResult;
   try {
-    const result = await runPrepareHealthCheck(device, session, command, options, signal, connect, {
+    result = await runPrepareHealthCheck(device, session, command, options, signal, connect, {
       recoveryReason,
     });
-    return { kind: 'prepared', result: recordPrepareResult(device, result) };
   } catch (error) {
     return await handlePrepareHealthFailure({
       device,
@@ -174,6 +176,7 @@ async function runPrepareAttempt(params: {
       suspect,
     });
   }
+  return { kind: 'prepared', result: await recordPrepareResult(device, session, options, result) };
 }
 
 async function handlePrepareHealthFailure(params: {
@@ -262,8 +265,9 @@ async function recoverBadCachedRunnerArtifact(params: {
     ...readPrepareDeadlinePhaseTimeouts(options, 'runner_rebuild'),
   });
   const connect = readPrepareConnectTiming(rebuiltSession, connectStartedAt);
+  let recovered: PrepareIosRunnerResult;
   try {
-    const recovered = await runPrepareHealthCheck(
+    recovered = await runPrepareHealthCheck(
       device,
       rebuiltSession,
       command,
@@ -272,18 +276,6 @@ async function recoverBadCachedRunnerArtifact(params: {
       connect,
       { recoveryReason: reason },
     );
-    emitDiagnostic({
-      level: 'info',
-      phase: 'ios_runner_prepare_bad_cache_recovered',
-      data: {
-        command: command.command,
-        commandId: command.commandId,
-        sessionId: rebuiltSession.sessionId,
-        xctestrunPath: rebuiltSession.xctestrunArtifact?.xctestrunPath,
-        reason,
-      },
-    });
-    return recordPrepareResult(device, recovered);
   } catch (error) {
     await invalidateRunnerSessionBestEffort(rebuiltSession, 'prepare_rebuilt_runner_health_failed');
     const wrapped = wrapPrepareHealthFailure(error, rebuiltSession, reason);
@@ -297,6 +289,18 @@ async function recoverBadCachedRunnerArtifact(params: {
     });
     throw wrapped;
   }
+  emitDiagnostic({
+    level: 'info',
+    phase: 'ios_runner_prepare_bad_cache_recovered',
+    data: {
+      command: command.command,
+      commandId: command.commandId,
+      sessionId: rebuiltSession.sessionId,
+      xctestrunPath: rebuiltSession.xctestrunArtifact?.xctestrunPath,
+      reason,
+    },
+  });
+  return await recordPrepareResult(device, rebuiltSession, options, recovered);
 }
 
 async function invalidateRunnerSessionBestEffort(
@@ -619,7 +623,6 @@ async function runPrepareHealthCheck(
     signal,
   );
   const healthCheckMs = Date.now() - healthStartedAt;
-  if (options.retainUnclaimedRunner) await retainPreparedIosRunnerSession(session);
   return buildPrepareIosRunnerResult(runner, session, connect, healthCheckMs, reason);
 }
 
@@ -727,10 +730,18 @@ function buildPrepareIosRunnerResult(
   };
 }
 
-function recordPrepareResult(
+async function recordPrepareResult(
   device: DeviceInfo,
+  session: RunnerSession,
+  options: PrepareIosRunnerOptions,
   result: PrepareIosRunnerResult,
-): PrepareIosRunnerResult {
+): Promise<PrepareIosRunnerResult> {
+  if (options.retainUnclaimedRunner && !(await retainPreparedIosRunnerSession(session))) {
+    throw new AppError('COMMAND_FAILED', 'The prepared Apple runner could not be retained', {
+      reason: RUNNER_PREPARE_REASONS.retentionUnavailable.reason,
+      phase: 'runner_retention',
+    });
+  }
   emitPrepareDiagnostic(device, result);
   return result;
 }

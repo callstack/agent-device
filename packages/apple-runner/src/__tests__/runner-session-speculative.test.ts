@@ -87,9 +87,9 @@ import {
   abortAllIosRunnerSessions,
   ensureRunnerSession,
   readRunnerSessionLiveness,
-  markRunnerSessionServed,
   releaseSpeculativeIosRunnerSession,
 } from '../runner-session.ts';
+import { markRunnerSessionServed } from '../runner-session-types.ts';
 import { withRunnerCommandId } from '../runner-contract.ts';
 
 const TEST_OWNER_START_TIME = 'fixed-test-owner-start-time';

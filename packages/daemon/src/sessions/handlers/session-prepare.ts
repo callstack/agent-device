@@ -23,9 +23,15 @@ import {
   resolveCommandDevice,
 } from '../../resources/session-device-resolution.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const PREPARE_IOS_RUNNER_TIMING_NOTE =
   'Top-level prepare timing fields are diagnostic and may overlap; use timing.additiveParts for additive wall-clock phases.';
+
+const PREPARE_REASONS = {
+  // The previous lease is still cleaning up the Simulator. Retry when cleanup finishes.
+  previousLeaseCleanupPending: { reason: 'prepare_previous_lease_cleanup_pending' },
+} as const satisfies ReasonTable<'prepare'>;
 
 type PrepareRuntime = BoundDeviceRuntime<typeof prepareAppleRunnerRuntimeUse>;
 
@@ -135,8 +141,21 @@ async function retainSessionlessRunner(
   if (admittedLease) {
     params.leaseRegistry?.assertLeaseActive(admittedLease.leaseId);
     const lease = buildSessionLeaseFromRequest(params.req, admittedLease);
-    if (lease)
-      params.sessionStore.retainExecutionHost({ address: params.sessionName, device, lease });
+    if (
+      lease &&
+      !params.sessionStore.tryRetainExecutionHost({ address: params.sessionName, device, lease })
+    ) {
+      throw new AppError(
+        'DEVICE_IN_USE',
+        'The previous lease still owns Simulator runner cleanup',
+        {
+          reason: PREPARE_REASONS.previousLeaseCleanupPending.reason,
+          deviceId: device.id,
+          retriable: true,
+          dispatched: 'no',
+        },
+      );
+    }
   }
   return true;
 }

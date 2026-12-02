@@ -1,3 +1,4 @@
+import { isRunnerReadinessProbeCommand } from './runner-command-traits.ts';
 import type { RunnerLaunchObservation } from './runner-launcher.ts';
 import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -122,6 +123,21 @@ export type RunnerSession = {
   startupDeviceStates?: IosRunnerDeviceStates;
   logicalLeaseContext?: RunnerLogicalLeaseContext;
 };
+
+/** The first real command takes ownership of a runner prepared ahead of use. */
+export function markRunnerSessionServed(
+  session: Pick<RunnerSession, 'speculative' | 'preparedUnclaimed' | 'retention'>,
+  command: RunnerCommand,
+): void {
+  if (
+    (!session.speculative && !session.preparedUnclaimed) ||
+    isRunnerReadinessProbeCommand(command)
+  )
+    return;
+  if (session.speculative) session.speculative = false;
+  if (session.preparedUnclaimed) session.retention?.cancel();
+  delete session.preparedUnclaimed;
+}
 
 // A session goes forward through the lifecycle once: a state already reached is never re-entered,
 // so a runner cannot be revived by a late answer and a finished teardown never runs again. Both

@@ -26,7 +26,7 @@ const {
   mockReadRunnerSessionLiveness: vi.fn(),
   mockInvalidateRunnerSession: vi.fn(),
   mockMarkRunnerXctestrunArtifactBadForRun: vi.fn(),
-  mockRetainPreparedIosRunnerSession: vi.fn(async () => {}),
+  mockRetainPreparedIosRunnerSession: vi.fn(async () => true),
 }));
 
 vi.mock('../runner-session.ts', async () => {
@@ -98,6 +98,18 @@ test('a prepare that never reached a healthy runner arms no idle window', async 
   );
 
   assert.equal(mockRetainPreparedIosRunnerSession.mock.calls.length, 0);
+});
+
+test('a sessionless prepare fails if its healthy runner cannot be retained', async () => {
+  mockEnsureRunnerSession.mockResolvedValueOnce(makeRunnerSession({ port: 8100 }));
+  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
+  mockRetainPreparedIosRunnerSession.mockResolvedValueOnce(false);
+
+  await assert.rejects(
+    () => prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000, retainUnclaimedRunner: true }),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'prepare_runner_retention_unavailable',
+  );
 });
 
 test('preparing a runner already owned by an app session leaves its retention alone', async () => {

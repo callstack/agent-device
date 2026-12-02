@@ -239,6 +239,8 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | --- | --- |
 | `prepare_deadline_expired` | `prepare ios-runner` ran out of its deadline before the named `details.phase` began. |
 | `prepare_rebuilt_runner_unhealthy` | The cached runner failed its health check, and the rebuilt runner failed it too; `details.rebuiltFailureMessage` says how. |
+| `prepare_runner_retention_unavailable` | The runner could not stay ready. Run `prepare ios-runner` again. |
+| `prepare_previous_lease_cleanup_pending` | The previous lease is still cleaning up the Simulator. Retry when cleanup finishes. |
 
 ### `press`
 

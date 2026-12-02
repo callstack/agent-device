@@ -41,7 +41,6 @@ import {
   type RunnerEndpoint,
 } from './runner-contract.ts';
 import { enrichRunnerStartupFailureWithDeviceStates } from './runner-error-classification.ts';
-import { isRunnerReadinessProbeCommand } from './runner-command-traits.ts';
 import {
   prepareRunnerLeaseForStartup,
   runnerOwnerToken,
@@ -136,10 +135,7 @@ export async function ensureRunnerSession(
           budget.phase,
           options,
         );
-        if (reusable) {
-          reusable.retention?.cancel();
-          return reusable;
-        }
+        if (reusable) return reusable;
       }
 
       if (launcher) {
@@ -511,18 +507,7 @@ async function resolveReusableRunnerSession(
 
   const existingArtifact = existing.xctestrunArtifact;
   if (!existing.launch.local || existingArtifact?.cache === 'external') {
-    emitDiagnostic({
-      level: 'debug',
-      phase: 'ios_runner_session_reuse',
-      data: {
-        deviceId: device.id,
-        sessionId: existing.sessionId,
-        ready: existing.state === 'ready',
-        cache: existingArtifact?.cache,
-        logicalLeaseContext: existing.logicalLeaseContext,
-      },
-    });
-    return existing;
+    return reuseRunnerSession(existing, true);
   }
 
   const expectedMetadata = resolveExpectedRunnerCacheMetadata(device, undefined, startupBudget);
@@ -551,17 +536,23 @@ async function resolveReusableRunnerSession(
     return null;
   }
 
+  return reuseRunnerSession(existing);
+}
+
+function reuseRunnerSession(session: RunnerSession, includeCache = false): RunnerSession {
+  if (!session.preparedUnclaimed) session.retention?.cancel();
   emitDiagnostic({
     level: 'debug',
     phase: 'ios_runner_session_reuse',
     data: {
-      deviceId: device.id,
-      sessionId: existing.sessionId,
-      ready: existing.state === 'ready',
-      logicalLeaseContext: existing.logicalLeaseContext,
+      deviceId: session.deviceId,
+      sessionId: session.sessionId,
+      ready: session.state === 'ready',
+      ...(includeCache ? { cache: session.xctestrunArtifact?.cache } : {}),
+      logicalLeaseContext: session.logicalLeaseContext,
     },
   });
-  return existing;
+  return session;
 }
 
 async function cleanupStaleSimulatorRunnerBundles(device: DeviceInfo): Promise<void> {
@@ -681,32 +672,24 @@ async function stopRetainedRunner(
   });
 }
 
-/** Retains only the Simulator generation that passed the sessionless prepare health check. */
-export async function retainPreparedIosRunnerSession(session: RunnerSession): Promise<void> {
+/** Retains the exact prepared generation or disposes it if it cannot be retained. */
+export async function retainPreparedIosRunnerSession(session: RunnerSession): Promise<boolean> {
   const { deviceId, device } = session;
-  if (device.kind !== 'simulator' || !isIosFamily(device)) return;
-  await withRunnerSessionLock(deviceId, async () => {
-    if (runnerSessions().get(deviceId) !== session) return;
-    session.preparedUnclaimed = true;
+  if (device.kind !== 'simulator' || !isIosFamily(device)) return false;
+  return await withRunnerSessionLock(deviceId, async () => {
+    if (runnerSessions().get(deviceId) !== session) return false;
     const { retainRunnerSession } = await import('./runner-retention.ts');
-    await retainRunnerSession(session, (retention, reason) =>
-      stopRetainedRunner(session, retention, reason),
-    );
+    if (
+      await retainRunnerSession(session, (retention, reason) =>
+        stopRetainedRunner(session, retention, reason),
+      )
+    ) {
+      session.preparedUnclaimed = true;
+      return true;
+    }
+    await stopRunnerSessionInternal(deviceId, session);
+    return false;
   });
-}
-
-/** The first command that is not a readiness probe makes the session the caller's, not a guess. */
-export function markRunnerSessionServed(
-  session: Pick<RunnerSession, 'speculative' | 'preparedUnclaimed'>,
-  command: RunnerCommand,
-): void {
-  if (
-    (!session.speculative && !session.preparedUnclaimed) ||
-    isRunnerReadinessProbeCommand(command)
-  )
-    return;
-  if (session.speculative) session.speculative = false;
-  delete session.preparedUnclaimed;
 }
 
 /**
