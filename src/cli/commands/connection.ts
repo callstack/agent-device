@@ -24,6 +24,7 @@ import type { CloudProviderSessionResult } from '@agent-device/contracts/observa
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { resolveRemoteConfigProfile } from '@agent-device/remote/remote-config';
 import {
+  assertRemoteConnectionRecord,
   claimRemoteConnectionState,
   readActiveConnectionState,
   requireLeasedConnectionSession,
@@ -487,32 +488,27 @@ function scopeConnectProfile(
   };
 }
 
-/**
- * The record moves to its session's own path before any teardown, so a record this command cannot
- * remove is refused before its session closes or its lease ends. The CLI claims it before it builds
- * the client, and that claim is the one torn down.
- */
-function claimDisconnectTarget(
-  claimedConnection: RemoteConnectionState | null | undefined,
-  stateDir: string,
-  session: string | undefined,
-): RemoteConnectionState | null {
-  if (claimedConnection !== undefined) return claimedConnection;
-  return claimRemoteConnectionState({ stateDir, session });
-}
-
 export const disconnectCommand: ClientCommandHandler = async ({
   flags,
   client,
   host,
   claimedConnection,
+  claimedConnectionStateDir,
 }) => {
   if (flags.forget && flags.session === undefined) throw remoteSessionRequiredError(undefined);
   if (flags.forget && flags.shutdown) {
     throw new AppError('INVALID_ARGS', 'Use disconnect --forget separately from --shutdown.');
   }
-  const stateDir = resolveConnectionStateDir(flags, host);
-  const location = { stateDir, session: flags.session ?? 'default' };
+  const stateDir =
+    (claimedConnection && !claimedConnection.cloudSession
+      ? claimedConnectionStateDir
+      : undefined) ?? resolveConnectionStateDir(flags, host);
+  const claimed = flags.forget
+    ? null
+    : claimedConnection === undefined
+      ? claimRemoteConnectionState({ stateDir, session: flags.session })
+      : claimedConnection;
+  const location = { stateDir, session: claimed?.session ?? flags.session ?? 'default' };
   return await withConnectionLock(
     stateDir,
     location.session,
@@ -523,10 +519,10 @@ export const disconnectCommand: ClientCommandHandler = async ({
       }
       const record = readCloudConnection(location);
       const current = readRemoteConnectionState(location);
-      const state =
-        record || current?.cloudSession || claimedConnection?.cloudSession
-          ? current
-          : claimDisconnectTarget(claimedConnection, stateDir, flags.session);
+      if (claimed && !claimed.cloudSession) {
+        assertRemoteConnectionRecord(location.session, current, claimed);
+      }
+      const state = record || current?.cloudSession || claimed?.cloudSession ? current : claimed;
       if (record || state?.cloudSession) {
         return await disconnectCloud({ location, state, record, host }, flags, client);
       }
@@ -551,9 +547,7 @@ export const disconnectCommand: ClientCommandHandler = async ({
       }
       return await disconnectProvider(flags, client, stateDir, state);
     },
-    flags.forget
-      ? undefined
-      : () => refuseContendedConnection(location, 'disconnect', claimedConnection),
+    flags.forget ? undefined : () => refuseContendedConnection(location, 'disconnect', claimed),
   );
 };
 

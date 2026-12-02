@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { resolveRemoteConfigPath, resolveRemoteConfigProfile } from './remote-config-core.ts';
 import type { RemoteConfigProfile } from './remote-config-schema.ts';
+import { sessionIdentityDigests } from '@agent-device/kernel/connection-identity';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   deviceIdentityFlag,
@@ -46,6 +48,7 @@ import {
   migrateLegacyRemoteConnectionState,
   readRecordFile,
   recordOwnerUnknownError,
+  recordChangedError,
   remoteConnectionRecordsDir,
   retireRecordAtActivePointer,
   sessionMismatchError,
@@ -71,6 +74,8 @@ export type RemoteConnectionState = {
   remoteConfigPath: string;
   remoteConfigHash: string;
   cloudSession?: CloudSessionBinding;
+  /** Identifies one publication of a direct connection. */
+  revision?: string;
   daemon?: {
     baseUrl?: string;
     transport?: CliFlags['daemonTransport'];
@@ -312,22 +317,16 @@ export function claimRemoteConnectionState(options: {
 }): RemoteConnectionState | null {
   const { stateDir, session } = options;
   if (lacksRemoteConnectionRecords(stateDir)) return null;
-  const sessions = session === undefined ? unnamedSessions(stateDir) : [session];
+  const sessions = session === undefined ? ['default'] : [session];
   return withRemoteConnectionRecords(stateDir, { sessions }, () => {
     if (session !== undefined) return claimSessionRecord({ stateDir, session }).state;
     const claimed = claimSessionRecord({ stateDir, session: 'default' }).state;
     if (claimed) return claimed;
     const activeSession = activeRecordOwner(stateDir);
-    return activeSession === undefined
-      ? null
-      : claimSessionRecord({ stateDir, session: activeSession }).state;
+    if (activeSession === undefined) return null;
+    sessions.push(activeSession);
+    return claimSessionRecord({ stateDir, session: activeSession }).state;
   });
-}
-
-/** The sessions an unnamed claim can reach: `default`, then the one the pointer names. */
-function unnamedSessions(stateDir: string): string[] {
-  const activeSession = activeRecordOwner(stateDir);
-  return activeSession === undefined ? ['default'] : ['default', activeSession];
 }
 
 /**
@@ -392,9 +391,23 @@ function warnInvalidRecord(session: string, recordPath: string): void {
   });
 }
 
+/** Refuse an operation whose selected record changed before it could acquire ownership. */
+export function assertRemoteConnectionRecord(
+  session: string,
+  current: RemoteConnectionState | null,
+  expected: RemoteConnectionState | null,
+): void {
+  const same =
+    expected?.revision === undefined
+      ? isDeepStrictEqual(current, expected)
+      : current?.revision === expected.revision;
+  if (!same) throw recordChangedError(session);
+}
+
 export function writeRemoteConnectionState(options: {
   stateDir: string;
   state: RemoteConnectionState;
+  expected?: RemoteConnectionState | null;
   /**
    * Runs once the session record has landed, before the active-session pointer is updated. A caller
    * that was holding the lease this record names until it was durable acts here: from this point the
@@ -406,10 +419,15 @@ export function writeRemoteConnectionState(options: {
   fs.mkdirSync(remoteConnectionRecordsDir(stateDir), { recursive: true });
   const needs = { sessions: [state.session], pointerWriter: state.session };
   withRemoteConnectionRecords(stateDir, needs, () => {
+    if (options.expected !== undefined) {
+      const current = readRemoteConnectionState({ stateDir, session: state.session });
+      assertRemoteConnectionRecord(state.session, current, options.expected);
+    }
     retireRecordAtActivePointer(stateDir, state.session);
     const { statePath } = claimSessionRecord({ stateDir, session: state.session });
     writeJsonFile(statePath, {
       ...state,
+      revision: state.cloudSession ? undefined : crypto.randomUUID(),
       leaseProvider: canonicalLeaseProvider(state.leaseProvider),
     });
     options.onSessionRecordCommitted?.();
@@ -653,26 +671,6 @@ export function sessionLeaseScope(
 }
 
 /**
- * The digests that stand for a session name inside a client or run ID.
- *
- * `current` is for a new scope and no two names share its input. UTF-8 names a string without loss
- * unless it holds a lone surrogate, which UTF-8 writes as U+FFFD. Such a name, and a name that holds
- * U+FFFD itself, hashes its UTF-16 code units behind a byte that UTF-8 never produces.
- *
- * `earlier` hashes the UTF-8 form of every name, as earlier builds did. Only a session whose own
- * saved connection already holds it may keep it. For any other name the two are equal.
- */
-export function sessionIdentityDigests(identity: string): { current: string; earlier: string } {
-  const utf8 = Buffer.from(identity, 'utf8');
-  const lossless = utf8.includes('\uFFFD')
-    ? Buffer.concat([Buffer.from([0xff]), Buffer.from(identity, 'utf16le')])
-    : utf8;
-  const digest = (bytes: Buffer) =>
-    crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-  return { current: digest(lossless), earlier: digest(utf8) };
-}
-
-/**
  * Refuses a caller that named no session the use of a leased connection: one whose device a lease
  * provider (proxy, a device cloud, or a provider plugin) leases for a single agent.
  *
@@ -804,6 +802,7 @@ function isRemoteConnectionState(value: unknown): value is RemoteConnectionState
     hasOptionalStringFields(record, [
       'leaseId',
       'endedLeaseId',
+      'revision',
       'leaseBackend',
       'leaseProvider',
       'deviceKey',

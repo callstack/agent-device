@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { publishFileSync, withProcessGuardSync } from '@agent-device/host-kit/file';
+import { shellQuote } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const REMOTE_CONNECTION_STATE_REASONS = {
@@ -15,6 +16,8 @@ const REMOTE_CONNECTION_STATE_REASONS = {
   // The session's own saved connection file, or the active-session pointer, could not be read or
   // parsed, so no session is known to own it. It was neither replaced nor removed.
   ownerUnknown: { reason: 'connection_record_owner_unknown' },
+  // The record changed after the command selected it.
+  changed: { reason: 'connection_record_changed' },
   // A record from an older build cannot move to its session file, because the volume or the file's
   // permissions refuse the hard link that moves it. The older file is kept.
   migrationUnsupported: { reason: 'connection_record_migration_unsupported' },
@@ -65,7 +68,7 @@ export function withRemoteConnectionRecords<T>(
   try {
     return withProcessGuardSync(
       {
-        lockDirPath: path.join(recordsDir, '.records.lock'),
+        lockDirPath: path.join(stateDir, '.records.lock'),
         description: 'saved remote connections',
       },
       step,
@@ -100,6 +103,14 @@ export function sessionMismatchError(
   });
 }
 
+export function recordChangedError(session: string): AppError {
+  return new AppError('COMMAND_FAILED', 'The saved connection changed during this command.', {
+    reason: REMOTE_CONNECTION_STATE_REASONS.changed.reason,
+    session,
+    hint: 'Retry the command to use the current connection.',
+  });
+}
+
 export function recordOwnerUnknownError(
   session: string,
   recordPath: string,
@@ -129,7 +140,7 @@ function migrationUnsupportedError(
       recordPath,
       targetPath,
       cause: cause.message,
-      hint: `If ${targetPath} does not exist, rename ${recordPath} to it. Remove ${recordPath} only if no session needs the connection it holds.`,
+      hint: `After renaming the file, retry an unnamed disconnect with --session=${shellQuote(session)}. Rename ${recordPath} to ${targetPath} only if that path is empty.`,
     },
   );
 }
@@ -230,7 +241,7 @@ export function migrateLegacyRemoteConnectionState(options: {
   } catch (error) {
     const failure = error as NodeJS.ErrnoException;
     if (HARD_LINK_REFUSED_CODES.has(failure.code ?? '')) {
-      throw migrationUnsupportedError(options.session, options.source, target, failure);
+      throw migrationUnsupportedError(file.session, options.source, target, failure);
     }
     if (failure.code !== 'EEXIST') throw error;
     if (!isSameFile(options.source, target)) {

@@ -749,3 +749,29 @@ test('an unnamed disconnect on a non-leased remote config still uses the pointer
 
   fs.rmSync(solo.root, { recursive: true, force: true });
 });
+
+test('connect --session= refuses a different saved lease scope without force', async () => {
+  const shared = workspace();
+  const firstProfile = writeLeasedProfile(shared);
+  const secondProfile = path.join(shared.project, 'replacement.json');
+  fs.writeFileSync(
+    secondProfile,
+    JSON.stringify({
+      ...JSON.parse(fs.readFileSync(firstProfile, 'utf8')),
+      runId: 'replacement',
+    }),
+  );
+
+  const connect = (profile: string) =>
+    runAgentCommand(shared, ['connect', '--remote-config', profile, '--session=']);
+  const first = await connect(firstProfile);
+  assert.equal(first.code, null, first.stdout);
+  const location = { stateDir: shared.stateDir, session: '' };
+  const saved = readRemoteConnectionState(location);
+  assert.ok(saved);
+
+  const second = await connect(secondProfile);
+  assert.equal(second.code, 1, second.stdout);
+  assert.match(JSON.parse(second.stdout).error.message, /--force/);
+  assert.deepEqual(readRemoteConnectionState(location), saved);
+});

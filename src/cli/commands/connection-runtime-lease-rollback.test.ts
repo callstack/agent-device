@@ -365,3 +365,44 @@ test('a rollback whose release failed reports it on the Metro failure instead of
 
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
+
+test('a stale open rolls back its allocated lease and keeps the successor connection', async () => {
+  const { stateDir, remoteConfigPath } = connectionWorkspace('agent-device-open-stale-');
+  writeProfile(remoteConfigPath);
+  const replacementProfile = path.join(path.dirname(remoteConfigPath), 'replacement.json');
+  writeProfile(replacementProfile);
+  const location = { stateDir, session: 'adc-android' };
+  const release = recordedLeaseRelease();
+
+  await assert.rejects(
+    () =>
+      materializeRemoteConnectionForCommand({
+        host: createTestHostEnvironment(),
+        command: 'open',
+        flags: {
+          ...metroFlags(stateDir, remoteConfigPath),
+          metroPublicBaseUrl: undefined,
+          metroProxyBaseUrl: undefined,
+        },
+        client: createTestClient({
+          allocate: async (request) => {
+            seedConnectionState({
+              stateDir,
+              state: {
+                session: location.session,
+                remoteConfigPath: replacementProfile,
+                tenant: 'acme',
+                runId: 'replacement',
+              },
+            });
+            return grantedLease(request);
+          },
+          release: release.stub,
+        }),
+      }),
+    (error: AppError) => error.details?.reason === 'connection_record_changed',
+  );
+
+  assert.equal(readRemoteConnectionState(location)?.runId, 'replacement');
+  assert.equal(release.request?.leaseId, 'lease-1');
+});

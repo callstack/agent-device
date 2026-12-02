@@ -522,12 +522,11 @@ test.each([
 ])('a $mutation moves no older record while another process holds the records', async ({ run }) => {
   const stateDir = mkdtempForTestSync('agent-device-remote-identity-guard-');
   const legacyPath = writeRecordFile(stateDir, 'Demo.json', recordFor('Demo'));
-  const recordsDir = path.dirname(legacyPath);
   const report = path.join(stateDir, 'report.json');
   const holder = spawn(process.execPath, [
     '-e',
     GUARD_HOLDER_SCRIPT,
-    path.join(recordsDir, '.records.reclaim.lock'),
+    path.join(stateDir, '.records.reclaim.lock'),
     legacyPath,
     report,
   ]);

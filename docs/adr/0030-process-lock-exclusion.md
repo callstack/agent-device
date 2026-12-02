@@ -25,6 +25,8 @@ Mixed access with the legacy host-kit protocol is unsupported.
   A contender removes a guard only when that holder is proven dead or its pid reused, by the same proof rule as a lock owner.
   An exclusive per-token reap marker admits one reaper, and the reaper removes the guard only if it still names that token.
   An unattributable guard, a legacy directory guard, and a live holder remain retained.
+  On Linux, a contender can judge a guard holder only in the same PID namespace on the same boot.
+  If that proof is missing, retain the guard.
 - Before an upgrade, stop every legacy process that uses the shared state or cache paths.
   While hardened users operate those paths, prevent legacy versions from returning.
   Use one deployed version or separate environments.

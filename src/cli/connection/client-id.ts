@@ -1,12 +1,10 @@
-import {
-  readRemoteConnectionState,
-  sessionIdentityDigests,
-} from '@agent-device/remote/remote-connection-state';
+import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import { connectionIdentityDigests } from '@agent-device/kernel/connection-identity';
 import type { CliFlags } from '@agent-device/contracts/command';
 
 /** The client ID that stands for `parts`. `stored` is kept when an earlier build derived it from them. */
 export function buildConnectClientId(parts: Array<string | undefined>, stored?: string): string {
-  const digests = sessionIdentityDigests(parts.map((part) => part ?? '').join('\0'));
+  const digests = connectionIdentityDigests(parts);
   return stored === digests.earlier ? digests.earlier : digests.current;
 }
 

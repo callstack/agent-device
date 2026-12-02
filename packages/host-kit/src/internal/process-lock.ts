@@ -25,6 +25,12 @@ import {
   readCurrentOwnerIdentityAsync,
   type OwnerLiveness,
 } from './owner-identity.ts';
+import {
+  canObserveGuardHolder,
+  currentGuardPidNamespace,
+  readGuardHolder,
+  type GuardHolder,
+} from './process-lock-guard-holder.ts';
 import type {
   ProcessLockAcquisition,
   ProcessLockAttempt,
@@ -677,12 +683,8 @@ function reclaimMutexPath(lockDirPath: string): string {
  * The guard's holder, written into the guard file itself. A holder that dies inside its guarded
  * filesystem step would otherwise leave a guard nobody can attribute, and so nobody can remove.
  */
-type GuardHolder = Readonly<{ pid: number; startTime: string | null; token: string }>;
-
 /** A standing guard whose holder is proven dead or its pid reused, named by the holder's token. */
 type AbandonedGuard = Readonly<{ token: string }>;
-
-const GUARD_TOKEN = /^[0-9a-f-]{36}$/;
 
 /**
  * Takes the guard. A guard the caller already proved abandoned is reaped first, and only that one:
@@ -705,6 +707,7 @@ function createReclaimMutex(lockDirPath: string, holderStartTime: string | null)
     pid: process.pid,
     startTime: holderStartTime,
     token: crypto.randomUUID(),
+    pidNamespace: currentGuardPidNamespace(),
   };
   let descriptor: number;
   try {
@@ -759,33 +762,6 @@ function reapAbandonedGuard(lockDirPath: string, abandoned: AbandonedGuard): boo
   }
 }
 
-function readGuardHolder(mutexPath: string): { holder: GuardHolder; ageMs: number } | undefined {
-  let contents: string;
-  let ageMs: number;
-  try {
-    contents = fs.readFileSync(mutexPath, 'utf8');
-    ageMs = Date.now() - fs.statSync(mutexPath).mtimeMs;
-  } catch {
-    // Absent, a legacy directory guard, or unreadable: nothing here names a holder to judge.
-    return undefined;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(contents);
-  } catch {
-    return undefined;
-  }
-  if (typeof parsed !== 'object' || parsed === null) return undefined;
-  const record = parsed as Record<string, unknown>;
-  if (!isProcessPid(record.pid) || typeof record.token !== 'string') return undefined;
-  if (!GUARD_TOKEN.test(record.token)) return undefined;
-  if (record.startTime !== null && typeof record.startTime !== 'string') return undefined;
-  return {
-    holder: { pid: record.pid, startTime: record.startTime, token: record.token },
-    ageMs,
-  };
-}
-
 /**
  * The standing guard when its holder is provably gone, by the main lock's proof rule: a dead pid, a
  * zombie, or a start time the host contradicts. A guard this process wrote, an unattributable guard,
@@ -799,6 +775,7 @@ function findAbandonedGuard(
   const standing = readGuardHolder(reclaimMutexPath(lockDirPath));
   if (!standing) return undefined;
   const { holder, ageMs } = standing;
+  if (!canObserveGuardHolder(holder)) return undefined;
   const alive = isProcessAlive(holder.pid);
   if (alive && ageMs < GUARD_HOLDER_PROBE_AFTER_MS) return undefined;
   const observation = alive ? observe(holder) : null;
@@ -812,7 +789,7 @@ async function findAbandonedGuardAsync(
   observedHolder: GuardHolderObservationReuse,
 ): Promise<AbandonedGuard | undefined> {
   const standing = readGuardHolder(reclaimMutexPath(lockDirPath));
-  if (!standing) return undefined;
+  if (!standing || !canObserveGuardHolder(standing.holder)) return undefined;
   const probed =
     standing.ageMs >= GUARD_HOLDER_PROBE_AFTER_MS && isProcessAlive(standing.holder.pid);
   const observation = probed ? await observedHolder.observe(standing.holder) : null;

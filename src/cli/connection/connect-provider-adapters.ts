@@ -1,3 +1,4 @@
+import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type {
   ProviderConnectionResource,
@@ -271,18 +272,24 @@ async function resolveProviderConnectionProfile(
   connection: PluginConnectionCallbacks,
   context: AdapterContext,
 ): Promise<ConnectProfile> {
-  const resolved = await connection.resolve(context);
+  const { flags, stateDir } = context;
+  const previous =
+    flags.force || flags.session === undefined
+      ? null
+      : readRemoteConnectionState({ stateDir, session: flags.session });
+  const resolved = await connection.resolve({
+    ...context,
+    previousRunId: previous?.leaseProvider === provider ? previous.runId : undefined,
+  });
   if (resolved.profile.leaseProvider !== provider)
     throw new AppError(
       'INVALID_ARGS',
       `Provider connection profile must select its declared provider: ${provider}`,
     );
-  const clientId = buildSessionClientId(context, [
-    provider,
-    context.stateDir,
-    context.flags.session,
-    resolved.profile.device,
-  ]);
+  const clientId = buildConnectClientId(
+    [provider, stateDir, flags.session, resolved.profile.device],
+    previous?.clientId,
+  );
   return persistAndResolveGeneratedProfile({
     ...context,
     ...resolved,

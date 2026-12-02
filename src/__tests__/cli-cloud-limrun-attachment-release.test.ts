@@ -174,7 +174,7 @@ test('a stale materialization cannot overwrite the replacement cloud session', a
     selection: {
       stateDir: location.stateDir,
       state: { ...state, leaseId: undefined },
-      existing: true,
+      storedState: state,
     },
     client: createTestClient({
       allocate: async (request) => {

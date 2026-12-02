@@ -26,6 +26,10 @@ afterEach(() => {
 // later contender busy until a person removes the file.
 const DEAD_GUARD_HOLDER = {
   pid: 999_999_999,
+  pidNamespace:
+    process.platform === 'linux'
+      ? `${fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:${fs.readlinkSync('/proc/self/ns/pid')}`
+      : undefined,
   startTime: null,
   token: '00000000-0000-4000-8000-000000000001',
 };
@@ -255,3 +259,26 @@ test('an awaited lock reclaims a guard an earlier owner of this pid left', async
 
   assert.deepEqual(listReclaimSiblings(tmpDir), []);
 });
+
+test.skipIf(process.platform !== 'linux')(
+  'a guard in another PID namespace survives both reclaim paths',
+  async () => {
+    const lockDirPath = path.join(tmpDir, 'other-namespace.lock');
+    const mutexPath = path.join(tmpDir, 'other-namespace.reclaim.lock');
+    const holder = JSON.stringify({
+      ...DEAD_GUARD_HOLDER,
+      pid: process.pid,
+      startTime: 'linux:00000000-0000-0000-0000-000000000000:0',
+      pidNamespace: '00000000-0000-0000-0000-000000000000:pid:[1]',
+    });
+    fs.writeFileSync(mutexPath, holder);
+    stampDirectoryAbandoned(mutexPath);
+    const owner = currentProcessOwner();
+    assert.equal(tryAcquireProcessLock({ lockDirPath, owner }).status, 'busy');
+    await assert.rejects(
+      () => acquireProcessLock({ lockDirPath, owner, timeoutMs: 30, pollMs: 1 }),
+      /Timed out/,
+    );
+    assert.equal(fs.readFileSync(mutexPath, 'utf8'), holder);
+  },
+);
