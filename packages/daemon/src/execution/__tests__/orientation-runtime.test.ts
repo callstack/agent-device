@@ -272,7 +272,6 @@ test('request router joins orientation admission to execution and ref invalidati
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: harness.gateway,
     androidObservation: androidObservationFixture,
-    trackDownloadableArtifact: () => 'artifact',
   });
 
   const response = await handler({

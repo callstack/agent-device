@@ -73,11 +73,23 @@ test('artifacts lists an owned active and recently released provider session', a
 
   await releaseLease(world, lease);
   world.providerCalls.length = 0;
+  await assert.rejects(
+    () =>
+      listArtifacts(world, {
+        tenantId: 'tenant-a',
+        runId: 'run-a',
+        providerSessionId: 'session-tenant-a',
+        leaseId: 'f'.repeat(32),
+      }),
+    /Lease does not match session owner/,
+  );
+  assert.deepEqual(world.providerCalls, []);
 
   const released = await listArtifacts(world, {
     tenantId: 'tenant-a',
     runId: 'run-a',
     providerSessionId: 'session-tenant-a',
+    leaseId: lease.leaseId,
   });
   assert.equal(released.ok, true);
   assert.deepEqual(world.providerCalls, [
@@ -206,6 +218,7 @@ test('artifacts refuses a released provider session after the retention window',
     tenantId: 'tenant-a',
     runId: 'run-a',
     providerSessionId: 'session-tenant-a',
+    leaseId: lease.leaseId,
   });
   assert.equal(retained.ok, true);
 

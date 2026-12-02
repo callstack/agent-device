@@ -60,7 +60,6 @@ function createAppsAdmissionHarness(apps: readonly string[] = []) {
         credentials: { variables: [], byBackend: {} },
       },
     ],
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, listProviderApps, inspectFacts, bind };
 }

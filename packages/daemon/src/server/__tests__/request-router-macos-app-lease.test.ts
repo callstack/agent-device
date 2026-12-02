@@ -65,7 +65,6 @@ function leasedRouter() {
     leaseRegistry,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, sessionStore };
 }
@@ -137,7 +136,6 @@ test('a request without a macos-app lease keeps its log locators', async () => {
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: screenshotRuntimeFixture().gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({

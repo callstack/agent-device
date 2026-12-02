@@ -97,7 +97,6 @@ function leasedRouter(options: { leased?: boolean } = {}) {
     leaseRegistry,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, leaseId: lease.leaseId, root };
 }

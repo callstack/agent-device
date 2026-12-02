@@ -1,24 +1,8 @@
 import { test, expect } from 'vitest';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { finalizeDaemonResponse } from '../request-finalization.ts';
-import type { DaemonRequest } from '../../core/daemon-request.ts';
-import type { DaemonArtifactType, DaemonResponse } from '@agent-device/kernel/contracts';
-import type { DownloadableArtifactRegistration } from '../../resources/artifact-tracking.ts';
-import { LeaseRegistry } from '../../resources/lease-registry.ts';
-import { leaseVerifier } from '../../resources/artifact-tracking.ts';
-import {
-  asDaemonDeliveredArtifact,
-  withCaptureOutputOwnership,
-} from '../../core/capture-output-ownership.ts';
-
 test('finalizeDaemonResponse preserves handler error hints from details', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'open',
-    positionals: [],
-    flags: {},
-  };
   const response: DaemonResponse = {
     ok: false,
     error: {
@@ -31,7 +15,7 @@ test('finalizeDaemonResponse preserves handler error hints from details', () => 
     },
   };
 
-  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+  const finalized = finalizeDaemonResponse(response);
 
   expect(finalized.ok).toBe(false);
   if (!finalized.ok) {
@@ -40,13 +24,6 @@ test('finalizeDaemonResponse preserves handler error hints from details', () => 
 });
 
 test('finalizeDaemonResponse keeps a network error code without the cause message', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'install-from-source',
-    positionals: ['https://example.com/app.apk'],
-    flags: {},
-  };
   const response: DaemonResponse = {
     ok: false,
     error: normalizeError(
@@ -59,7 +36,7 @@ test('finalizeDaemonResponse keeps a network error code without the cause messag
     ),
   };
 
-  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+  const finalized = finalizeDaemonResponse(response);
 
   expect(finalized.ok).toBe(false);
   if (!finalized.ok) {
@@ -71,340 +48,23 @@ test('finalizeDaemonResponse keeps a network error code without the cause messag
   }
 });
 
-test('finalizeDaemonResponse registers downloadable artifact type', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'record',
-    positionals: ['stop'],
-    meta: { tenantId: 'tenant-a' },
+test('finalization preserves committed IDs and does not infer registrations from response paths', () => {
+  const data = {
+    outPath: '/untrusted/reply-path',
+    artifacts: [
+      {
+        field: 'outPath',
+        artifactType: 'performance' as const,
+        artifactId: 'producer-committed-id',
+        localPath: 'agent-device-capture-token',
+      },
+      {
+        field: 'savedScript',
+        artifactType: 'session-script' as const,
+        path: '/another/reply-path',
+      },
+    ],
   };
-  const response: DaemonResponse = {
-    ok: true,
-    data: {
-      artifacts: [
-        {
-          field: 'telemetryPath',
-          artifactType: 'screen-recording-telemetry',
-          path: '/tmp/telemetry.json',
-          localPath: '/client/telemetry.json',
-          fileName: 'telemetry.json',
-        },
-        {
-          field: 'rawPath',
-          artifactType: undefined,
-          path: '/tmp/raw.bin',
-          localPath: '/client/raw.bin',
-          fileName: 'raw.bin',
-        },
-      ],
-    },
-  };
-  const tracked: Array<{
-    artifactPath: string;
-    tenantId?: string;
-    artifactType?: DaemonArtifactType;
-    fileName?: string;
-  }> = [];
-
-  const finalized = finalizeDaemonResponse(req, response, (opts) => {
-    tracked.push(opts);
-    return `artifact-id-${tracked.length}`;
-  });
-
-  expect(finalized).toEqual({
-    ok: true,
-    data: {
-      artifacts: [
-        {
-          field: 'telemetryPath',
-          artifactType: 'screen-recording-telemetry',
-          artifactId: 'artifact-id-1',
-          fileName: 'telemetry.json',
-          localPath: '/client/telemetry.json',
-        },
-        {
-          field: 'rawPath',
-          artifactId: 'artifact-id-2',
-          fileName: 'raw.bin',
-          localPath: '/client/raw.bin',
-        },
-      ],
-    },
-  });
-  // The untyped artifact must omit the key entirely (optional wire contract),
-  // not carry an explicit undefined — toEqual alone cannot tell these apart.
-  const finalizedArtifacts =
-    finalized.ok === true
-      ? (finalized.data?.artifacts as Array<Record<string, unknown>>)
-      : undefined;
-  expect(finalizedArtifacts?.[1]).not.toHaveProperty('artifactType');
-  expect(tracked).toEqual([
-    {
-      artifactPath: '/tmp/telemetry.json',
-      tenantId: 'tenant-a',
-      artifactType: 'screen-recording-telemetry',
-      fileName: 'telemetry.json',
-    },
-    {
-      artifactPath: '/tmp/raw.bin',
-      tenantId: 'tenant-a',
-      artifactType: undefined,
-      fileName: 'raw.bin',
-    },
-  ]);
-});
-
-test('finalizeDaemonResponse registers an unexpected output artifact without a client path', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'snapshot',
-    positionals: [],
-    meta: { tenantId: 'tenant-a' },
-  };
-  const response: DaemonResponse = {
-    ok: true,
-    data: {
-      fallbackScreenshotPath: '/tmp/snapshot-fallback.png',
-      artifacts: [
-        {
-          field: 'fallbackScreenshotPath',
-          artifactType: 'screenshot',
-          path: '/tmp/snapshot-fallback.png',
-          fileName: 'snapshot-fallback.png',
-        },
-      ],
-    },
-  };
-
-  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
-
-  expect(finalized).toEqual({
-    ok: true,
-    data: {
-      fallbackScreenshotPath: '/tmp/snapshot-fallback.png',
-      artifacts: [
-        {
-          field: 'fallbackScreenshotPath',
-          artifactType: 'screenshot',
-          artifactId: 'artifact-id',
-          fileName: 'snapshot-fallback.png',
-          localPath: undefined,
-        },
-      ],
-    },
-  });
-});
-
-test('finalizeDaemonResponse leaves unrelated local-path artifacts unregistered', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'record',
-    positionals: ['stop'],
-  };
-  const response: DaemonResponse = {
-    ok: true,
-    data: {
-      artifacts: [
-        {
-          field: 'recordingPath',
-          artifactType: 'screen-recording',
-          path: '/tmp/recording.mp4',
-          fileName: 'recording.mp4',
-        },
-      ],
-    },
-  };
-
-  const finalized = finalizeDaemonResponse(req, response, () => {
-    throw new Error('local-only artifact must not be registered');
-  });
-
-  expect(finalized).toEqual(response);
-});
-
-test('a screenshot response path alone does not register an artifact', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'screenshot',
-    positionals: [],
-    internal: { publicNetworkOnly: true },
-    meta: { clientArtifactPaths: { path: '/client/screenshot.png' } },
-  };
-  const response: DaemonResponse = { ok: true, data: { path: '/tmp/screenshot.png' } };
-
-  expect(
-    finalizeDaemonResponse(req, response, () => {
-      throw new Error('A screenshot needs a producer-committed artifact');
-    }),
-  ).toEqual(response);
-});
-
-test('a committed screenshot keeps its ID alongside a delivered script revision', () => {
-  const screenshot = {
-    field: 'path',
-    artifactType: 'screenshot' as const,
-    artifactId: 'producer-id',
-    fileName: 'screenshot.png',
-    localPath: '/client/screenshot.png',
-  };
-  const script = asDaemonDeliveredArtifact(
-    {
-      field: 'savedScript',
-      artifactType: 'session-script',
-      path: '/daemon/session.ad',
-      scriptPublicationId: 'publication',
-      scriptRevision: 2,
-    },
-    'tenant-a',
-  );
-  const tracked: DownloadableArtifactRegistration[] = [];
-  const response = finalizeDaemonResponse(
-    { token: 'token', session: 'default', command: 'screenshot', positionals: [] },
-    { ok: true, data: { artifacts: [screenshot, script] } },
-    (entry) => {
-      tracked.push(entry);
-      return 'script-id';
-    },
-  );
-
-  expect(response).toMatchObject({
-    ok: true,
-    data: {
-      artifacts: [screenshot, { artifactId: 'script-id', scriptRevision: 2 }],
-    },
-  });
-  expect(tracked.map(({ artifactPath }) => artifactPath)).toEqual(['/daemon/session.ad']);
-});
-
-test('finalizeDaemonResponse registers the display rotation a handler put on its own artifact', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'snapshot',
-    positionals: [],
-  };
-  const tracked: DownloadableArtifactRegistration[] = [];
-  const fallbackArtifact = {
-    field: 'fallbackScreenshotPath',
-    artifactType: 'screenshot' as const,
-    path: '/tmp/snapshot-fallback.png',
-    fileName: 'snapshot-fallback.png',
-    displayRotation: 'landscape-right' as const,
-  };
-
-  finalizeDaemonResponse(
-    req,
-    { ok: true, data: { artifacts: [fallbackArtifact] } },
-    (registration) => {
-      tracked.push(registration);
-      return 'artifact-id';
-    },
-  );
-
-  expect(tracked[0]?.displayRotation).toBe('landscape-right');
-});
-
-test('finalizeDaemonResponse registers no display rotation outside the vocabulary on a handler artifact', () => {
-  const req: DaemonRequest = {
-    token: 'token',
-    session: 'default',
-    command: 'snapshot',
-    positionals: [],
-  };
-  const tracked: DownloadableArtifactRegistration[] = [];
-  const fallbackArtifact = {
-    field: 'fallbackScreenshotPath',
-    artifactType: 'screenshot' as const,
-    path: '/tmp/snapshot-fallback.png',
-    fileName: 'snapshot-fallback.png',
-    displayRotation: 'sideways',
-  };
-
-  finalizeDaemonResponse(
-    req,
-    { ok: true, data: { artifacts: [fallbackArtifact] } },
-    (registration) => {
-      tracked.push(registration);
-      return 'artifact-id';
-    },
-  );
-
-  expect(tracked).toHaveLength(1);
-  expect(tracked[0]).not.toHaveProperty('displayRotation');
-});
-
-test.each([
-  { name: 'no tenant', requestTenant: undefined },
-  { name: 'another tenant', requestTenant: 'tenant-b' },
-])(
-  'a daemon-delivered artifact registers for its recording tenant on a request with $name',
-  ({ requestTenant }) => {
-    const registrations: DownloadableArtifactRegistration[] = [];
-    const req: DaemonRequest = {
-      token: 'token',
-      session: 'journey',
-      command: 'wait',
-      positionals: [],
-      meta: requestTenant ? { tenantId: requestTenant } : {},
-    };
-    const script = asDaemonDeliveredArtifact(
-      { field: 'savedScript', artifactType: 'session-script', path: '/tmp/script.ad' },
-      'tenant-a',
-    );
-
-    finalizeDaemonResponse(req, { ok: true, data: { artifacts: [script] } }, (registration) => {
-      registrations.push(registration);
-      return 'artifact-id';
-    });
-
-    expect(registrations.map(({ tenantId }) => tenantId)).toEqual(['tenant-a']);
-  },
-);
-
-test('a delivered script keeps the admitted lease alongside an unleased recording', () => {
-  const lease = new LeaseRegistry().allocateLease({ tenantId: 'tenant', runId: 'record' });
-  const tracked: DownloadableArtifactRegistration[] = [];
-  finalizeDaemonResponse(
-    {
-      token: 'token',
-      session: 'default',
-      command: 'record',
-      positionals: ['stop'],
-      internal: { admittedLease: lease },
-      meta: { tenantId: 'tenant' },
-    },
-    {
-      ok: true,
-      data: withCaptureOutputOwnership(
-        {
-          artifacts: [
-            { field: 'outPath', artifactType: 'screen-recording', path: '/daemon/video.mp4' },
-            asDaemonDeliveredArtifact(
-              {
-                field: 'savedScript',
-                artifactType: 'session-script',
-                path: '/daemon/session.ad',
-              },
-              'tenant',
-            ),
-          ],
-        },
-        'daemon',
-        undefined,
-        null,
-      ),
-    },
-    (entry) => {
-      tracked.push(entry);
-      return 'artifact';
-    },
-  );
-  expect(tracked.map((artifact) => [artifact.tenantId, artifact.leaseVerifier])).toEqual([
-    ['tenant', undefined],
-    ['tenant', leaseVerifier(lease.leaseId)],
-  ]);
+  const response = finalizeDaemonResponse({ ok: true, data });
+  expect(response.ok && response.data).toBe(data);
 });

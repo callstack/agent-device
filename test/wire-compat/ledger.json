@@ -1,5 +1,5 @@
 {
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "declarations": {
     "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_BASE_PATH": "sha256:a1ada25c6f90d9c69c8c836538e8882547bf239559f7c1accacd0654355802dd",
     "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_TENANT_HEADER": "sha256:ed49119d232500885f014ac73f6123d298d404c6c176abdae59cf324825927e5",
@@ -88,7 +88,7 @@
     "packages/daemon/src/server/http-errors.ts#NormalizedHttpError": "sha256:2c2111802fe5f193acbeacc454de9cfab82bc8e4274b896f485e19a14f5518cf",
     "packages/daemon/src/server/http-errors.ts#failStreamedHttpResponse": "sha256:3e6b642cb41b88ab1e6f3269ebd14918f912cbecf09f40e9b591fdd28a2ba489",
     "packages/daemon/src/server/http-errors.ts#sendRestJsonError": "sha256:226399f1ecfc9024c44198568d39970c7b9fb7ef2f6ab58afe57ed8b0d8edd27",
-    "packages/daemon/src/server/http-errors.ts#statusCodeForNormalizedError": "sha256:39aa61eed8459527d7077e31e23be4fe0275021ed99c70ad692538091db91125",
+    "packages/daemon/src/server/http-errors.ts#statusCodeForNormalizedError": "sha256:2d13b89473a83112ed98c53c885e62d852d0ee7cda858ff979c5b294a3bac2a1",
     "packages/daemon/src/server/http-request-target.ts#decodeUriSegment": "sha256:b37622771ea4e61d1a9820169dbdc5809b5c38889bfad79277d7b22f3c3f1ef1",
     "packages/daemon/src/server/request-diagnostics-http.ts#REQUEST_DIAGNOSTICS_CONTENT_TYPE": "sha256:16bbd9ae7eaeaaa8c8cbd6e65c4ce786a6c5230c5351288228bbf1a6f11bdcdc",
     "packages/daemon/src/server/request-diagnostics-http.ts#RequestDiagnosticsHttpAuthorizer": "sha256:24b0fa6b1d965e5cf6503a4665148dc6360c56bf5a0ae710eeaa76a73a62c52a",
@@ -103,7 +103,7 @@
     "packages/daemon-contracts/src/request-progress-protocol.ts#serializeDaemonResponseEnvelope": "sha256:bc2b651df28446c51d8b92b7fd47a3bced9fade9ae50e2cd73e453ba89fd33b5",
     "packages/daemon-contracts/src/request-progress-protocol.ts#serializeDaemonRpcResponseEnvelope": "sha256:e244291bef44cedfb59ad07c45337bb8e5fdde00b712ebdf5ca9627f6355f111",
     "packages/daemon-contracts/src/request-progress-protocol.ts#shouldStreamRequestProgress": "sha256:cf7b26ccea9cd5c33c93477f783a3bdb9a1b0ce629da8b77fef0d49d6c6f4112",
-    "packages/daemon/src/server/resumable-upload.ts#BeginResumableUploadOptions": "sha256:ef804e321b8cd1f23a51566919fc0cda79c1b0ef82aeceed54ce3f2a398d8457",
+    "packages/daemon/src/server/resumable-upload.ts#BeginResumableUploadOptions": "sha256:9a2b0abb4b1a208763952e7deec3c492bfb9fb6603e6e108839ec4dcc9d24700",
     "packages/daemon/src/server/http/http-rpc-methods.ts#COMMAND_RPC_METHODS": "sha256:4b675a84ef475c2fe0e864457c254c2e888de942e4ae428d5b3e1fa72101e97b",
     "packages/daemon/src/server/http/http-authorization.ts#HttpAuthDecision": "sha256:a7fc2a91f998ce62b107b14dd9b6fcf1f4ca5abe2e30d4df5a0896d56a0a52f8",
     "packages/daemon/src/server/http/http-authorization.ts#HttpAuthHook": "sha256:1ed0ba84708f040787d81d7f546c8b6e0cb8c319625d6c654ece3819be2de8e6",
@@ -130,21 +130,21 @@
     "packages/daemon/src/server/http/http-rpc-methods.ts#toDaemonRequest": "sha256:14743424656a7a4097eb184d2be2c6272d0b1ff645591e4f4f9430d030789013",
     "packages/daemon/src/server/http/http-rpc-methods.ts#toInstallFromSourceDaemonRequest": "sha256:5110ccd2e370ec4f85b64a692cbeaf6ecab44b745e31d2c11e7559aab45d5238",
     "packages/daemon/src/server/http/http-rpc-methods.ts#toLeaseDaemonRequest": "sha256:a7bcfa4e8e09378b71dbcffc0566ea6ca82eeeb309e910182f4797cd626736e2",
-    "packages/daemon/src/server/http/http-rpc-methods.ts#toReleaseMaterializedPathsDaemonRequest": "sha256:d1b91e9abe8d1527c5dfbc855b0b31eee61766020a940acfe2310e7d3eb69e9d",
+    "packages/daemon/src/server/http/http-rpc-methods.ts#toReleaseMaterializedPathsDaemonRequest": "sha256:1f87659a0a677ba745ffdd50b52ac09af62e4978a0e35e276f4240eb6bd644fb",
     "packages/daemon/src/server/http/http-rpc-envelope.ts#writeProgressEnvelope": "sha256:7be778b3902c72d7aa6282c16dc7106fdd64e99c0b5daf9f413ff5dd3fb044f1",
     "packages/daemon/src/server/http/http-rpc-envelope.ts#writeRpcResponseEnvelope": "sha256:7a8155e9fcbb53485489728250a85109b5dab0d96cdd4aa8b7e7eb87a4898ddb",
     "packages/daemon/src/core/session-tenant-scope.ts#TenantSessionNamespace": "sha256:a6613d22933caa053e479f05b7f016664f6be8d0afdbbf81e578ff497fc1b13d",
     "packages/daemon/src/core/session-tenant-scope.ts#isTenantAddressableSessionName": "sha256:cc8ae18094b7f57d4bb694678f84ba767637b1087fd28058ffd6a3c92c79f05d",
-    "packages/daemon/src/server/upload-http.ts#AuxiliaryHttpAuthorizer": "sha256:939b227d303574f90d59f01dd1bcb99eec7c5831b8e40dc5a6412be62c673e7e",
+    "packages/daemon/src/server/upload-http.ts#AuxiliaryHttpAuthorizer": "sha256:2a6f1630c34fbb438fdef81a4a15eb31d3a38e090722f6b7c7c37a2d00fbe95f",
     "packages/daemon/src/server/upload-http.ts#DIRECT_UPLOAD_PATH_PREFIX": "sha256:6fe7d42a65baceb595d96b6aa83fe9aa84527d9aa2e448d7ef47882d31a03276",
     "packages/daemon/src/server/upload-http.ts#UploadFinalizeBody": "sha256:c358aea9b3c341f51f3fa263032dfda8a3fbbf729396fcf7f2d8aa051b231b8b",
     "packages/daemon/src/server/upload-http.ts#UploadHttpRoute": "sha256:3fee66976292bedc9587e266f7f584ff27574e939329bb3ecb98f100c4c54b2e",
     "packages/daemon/src/server/upload-http.ts#UploadPreflightBody": "sha256:05b5e8bd75887f821c44cd54b027f09de1ea08c6e41c44d4dc9ec7cf09fc1ea5",
     "packages/daemon/src/server/upload-http.ts#buildUploadTicketAuthHeaders": "sha256:04d65207c440424257ea04a86fa50fd27f5e6b62e8cede884d9af1db4fb86475",
-    "packages/daemon/src/server/upload-http.ts#handleResumableUpload": "sha256:294c54016839b3a98ad9a01b2201dcad662af7a4caf581ae3976fa646d435b35",
-    "packages/daemon/src/server/upload-http.ts#handleUpload": "sha256:9d89e442631e057467c2543be81150caa39f389bc582c6d69628a9dad52af75b",
-    "packages/daemon/src/server/upload-http.ts#handleUploadFinalize": "sha256:2fc9137a076fba30139ed2eb8109560552e57a9efa81f6478fc87506c66dffef",
-    "packages/daemon/src/server/upload-http.ts#handleUploadPreflight": "sha256:c17b3a0576819308720d55e8b6b14507fa6f70cb884dc7e1f3bac4e6151c8f74",
+    "packages/daemon/src/server/upload-http.ts#handleResumableUpload": "sha256:964a482a4bd711f988ce3876d6f7eb79199cad2fb5bdbbaabf1063f418539036",
+    "packages/daemon/src/server/upload-http.ts#handleUpload": "sha256:225cc7b3d93570e3099c9c109d5b795d140c34051ec63a721f4a86718c7280a9",
+    "packages/daemon/src/server/upload-http.ts#handleUploadFinalize": "sha256:a89514f940a315b3ffdb312ec3376a8f567dc3b4cbda686a3a6b1cf1a532369f",
+    "packages/daemon/src/server/upload-http.ts#handleUploadPreflight": "sha256:d1e7dbe52534de94b32c6e1cccedbf704442d877d5c33707f7f9adaca060229e",
     "packages/daemon/src/server/upload-http.ts#readUploadFinalizeBody": "sha256:076298afa73d7e498a964b6c48d823de1cc8b15e9e971d0a22b7e6c3fd98d685",
     "packages/daemon/src/server/upload-http.ts#readUploadPreflightBody": "sha256:2e56302178b75d9a6f5424f01dfc46551dca2056ba06a43e48ae09ec528956b6",
     "packages/contracts/src/daemon-http.ts#resolveHttpRequestBaseUrl": "sha256:6ef76a849a7c61c7ae035cbf162dd1dfac3631f6a2df421560f19f798853e50f",
@@ -153,7 +153,7 @@
     "packages/contracts/src/daemon-http.ts#containsInvalidHttpUrlCharacter": "sha256:008c59ed9aa9338f7259877253783446762e603dad6dd91948a8aafc5eee37e0",
     "packages/daemon/src/server/upload-http.ts#resolveUploadHttpRoute": "sha256:d744044d036a46221c3b8220179cc30e1e66b8619a4e5cd3f7dd5f8582817aba",
     "packages/daemon/src/server/upload-http.ts#sendJson": "sha256:c2317b4b14a10731684c9160038005965856150f05f8923765a3fa833d2ecae9",
-    "packages/daemon/src/server/upload-http.ts#sendUploadedArtifactResponse": "sha256:8a8873eb6437a32f7045c87a7b16226a48ff7fc4d61c5de459809e2558758768",
+    "packages/daemon/src/server/upload-http.ts#sendUploadedArtifactResponse": "sha256:2154c087dc223db5b9a03929f5495c0972cbeb2f842b6654210c9afa5dc76fd3",
     "packages/remote/src/artifact-download.ts#RemoteArtifactDownload": "sha256:d3eeaf9a072123004d868a0261067456793a7121836d6f6b354fcd65aa0826bd",
     "packages/remote/src/artifact-download.ts#downloadRemoteArtifactFromUrl": "sha256:4772ec65900be31f0ac6fb889967a9f35a4a565f6bb87e72458e3ab6e54cc941",
     "packages/remote/src/daemon-artifacts.ts#DaemonArtifactEndpoint": "sha256:ad45f46b76540332bf71e28b58fc45a0267f9d1e67faecc17bd2b884073191df",
@@ -176,15 +176,15 @@
     "packages/remote/src/upload-client.ts#UploadPreflightResponse": "sha256:196a1d9ef41a1aec192589fa7ccb30cf71d971a005349d5d73eed42e6ab21327",
     "packages/remote/src/upload-client.ts#UploadPreflightResult": "sha256:bd8fc6d617c0630325455fd64d0fe319daaced198ee6745e4673a8ace3df460d",
     "packages/remote/src/upload-client.ts#UploadResponse": "sha256:499e01466b5e0e03413f8d3f1986f5af6bc120704c50a3747d84de422b3f0314",
-    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:a947153dc39b154776b0d2f2ae8bbf184026ec832e41e4ad34280be277ed8724",
+    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:1525f39f44cb1808136a31005a5dfa821cab114a2e5be70cd757130402c88ec8",
     "packages/remote/src/upload-client.ts#isStringRecord": "sha256:b6d6b571b90baf0976d9c347c4a45a4363a4df5ad184ea1087cb3b9febd4b624",
     "packages/remote/src/upload-client.ts#parseUploadPreflightResult": "sha256:7ce3f43b45c03df8b7f2690432beedc7a537c1bba540961716862f8a632d5623",
-    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:0d6d02e327a0fe791817525cbd9cb72ac4c66d704540f582e2d1aa872e0ed3ff",
-    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:e43a2aa251d0881b77a1c29858b5c6007dc38c59971275a0e7472ac8b330dd81",
+    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:b1668523b92513cab6368f690c6c741ae8d618637b0df94afbbdd5c58dc67f53",
+    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:298305e3c098bb2cd2d3fa47e1a15a74c5b07bee926fc33de955ac80c0f82915",
     "packages/remote/src/upload-client.ts#shouldRetryDirectUpload": "sha256:29059f076ff7f2b9540ad15408be48792b2d63a601ef2b9fb2d54f5576d49bbd",
-    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:cb90256a3d3d85b7f7b2db8d354327c89d2c6477de8155fdf29066d4f8de00f9",
-    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:97fb5ccba0a36326fe05e190d14068b68a3bbafa33f5f650f5e5bb0292b99908",
-    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:0fe842e708b3ebeb0e252a0b1e650a85335b99c4f8d1a8a519a51dc48821f851",
+    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:10edf334a3c9ab77e2819d9536e84975b2afe9fe2b6ee4f1a35b05da9da005a9",
+    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:be8b1cff13ee98ef1f73c6dc74c1f921b0765c4480532c007763adf79782230a",
+    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:acebf052734058c701b71762d1dae8b2294c6d48a1a641d4ffcaae8a7212ab53",
     "packages/remote/src/upload-stream.ts#MAX_UPLOAD_REDIRECTS": "sha256:12ff46dfe33a1dce95bdb79c90c17a3ba4f3919e7dc4b3a1b04590fff430f79f",
     "packages/remote/src/upload-stream.ts#UploadHandoff": "sha256:1e1a07668b0491ceffd178090b493e65dcee74c66cf7e434710861f2148db009",
     "packages/remote/src/upload-stream.ts#UploadStreamResponse": "sha256:724e284c2a6bd7b4b3a49b1d8c61c8923d6cc24777c3d76224a69d190e56adce",
@@ -255,7 +255,7 @@
     "packages/remote/src/script-version-publisher.ts#PublishOutcome": "sha256:a4ae6fc3298d3c560719591372edddbfa83ce749f4cf3f3e2ed1d8369313bd2d",
     "packages/remote/src/session-script-destination.ts#sendRemoteScriptOpen": "sha256:7cdb0d65cdc72e12c88a05a837f20097fa76034fd00e82fa4a10da78be4fb7f4",
     "packages/remote/src/session-script-destination.ts#RemoteEndpoint": "sha256:2fbcaa03bc0675fef8d19fd0a163d5d01a2162031745a41ff5c1db8a982cc2b6",
-    "packages/daemon/src/server/upload-http.ts#authorizeUpload": "sha256:69ee5039c7eadbe0f96cdf57bcd947b16cdc815671ba4c966ace93ad353cc740",
+    "packages/daemon/src/server/upload-http.ts#authorizeUpload": "sha256:33416e8fb30c31c175524c866aeb2dda811f56fa9a1f33bde4dd6414f581ab6f",
     "packages/remote/src/daemon-artifacts.ts#FetchRemoteArtifactParams": "sha256:dc5f36ded3e34bc45b4dc806b4e953767dfe705c122ec03f7e794b3053d78852",
     "packages/remote/src/daemon-artifacts.ts#fetchRemoteArtifact": "sha256:871f675d744dfa2bbf50237ac14b7f8957f973b126b774f4011da65573c8548f",
     "packages/remote/src/artifact-download.ts#RemoteArtifactRequest": "sha256:8e4ef9a2751e5ce2bd4ec8c9ade2f3616933386f1d284dcba38f96bfb4a005dc",
@@ -274,7 +274,15 @@
     "packages/kernel/src/contracts.ts#CoordinateUnit": "sha256:f4d20c9b4bbe0822e59d47f79678de7c75ffbcf8457c0bc2025f9da3d11faad8",
     "packages/kernel/src/contracts.ts#ResponseCoordinates": "sha256:9fb9e4defb36120b2d8d3ce658be2aeba9980ef541fe72c03744d7eefd172e1d",
     "packages/kernel/src/contracts.ts#readResponseCoordinates": "sha256:7ec3ce8ce888c5ab832628b49c31a6b714e0052312d2a27480ddad558acb88c2",
-    "packages/daemon/src/core/request-session-intake.ts#resolveRequestSessionAtIntake": "sha256:d620b6ee56a8c2f74d2c161016fa19974cbc833e3b87fa522411e35b381d9bc9"
+    "packages/daemon/src/core/request-session-intake.ts#resolveRequestSessionAtIntake": "sha256:d620b6ee56a8c2f74d2c161016fa19974cbc833e3b87fa522411e35b381d9bc9",
+    "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_RUN_HEADER": "sha256:66a6ad6d4388872490417e4210dc5eae1581a7531695ca002e9b2ecf3ebc6700",
+    "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_UPLOAD_SESSION_HEADER": "sha256:898a1a671ddb06ceeda91aa49ef7b845ac85467bf04c420ec0f9034e221c116f",
+    "packages/contracts/src/daemon-http.ts#buildDaemonHttpRunHeaders": "sha256:a635b2e3c2086e53f2e99c5b4d7bd143b9872dc95829029b3bace4b579b084f5",
+    "packages/daemon/src/resources/artifact-tracking.ts#ArtifactOwner": "sha256:8276ec62a036cf84d728d1a18ba6f854682f10e13636f03ab13c461ca4dd45ae",
+    "packages/daemon/src/server/upload-authority.ts#UploadAuthority": "sha256:0bdfd0ab989ac6b8a3a2e87a0a7487bb0694acd6c92cd0c1638bdc403dae86df",
+    "packages/daemon/src/server/upload-http.ts#AdmittedUploadAuthorizer": "sha256:33a728028556997c3507efcbe11ce43452429457e392d35c7a9b113b45bb7972",
+    "packages/remote/src/upload-client.ts#uploadControlHeaders": "sha256:bad38c678150330a5f1bd2b63c844298acb990da9870868e0d8d642984451b5b",
+    "packages/remote/src/upload-client.ts#uploadScopeHeaders": "sha256:b045546f8cc221d0f60e5c3358db0d1f26970134707ddc34e1d7c282b594d2ce"
   },
   "compatibleChanges": [
     {
@@ -508,21 +516,6 @@
       "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). The client admits the diagnostics GET at send time, then receives and writes its body after release. The HTTP request and error framing are unchanged. The client deadline bounds admission and the request. A timed-out download closes and removes its local file before it reports failure. HTTP messages stay the same."
     },
     {
-      "declaration": "packages/remote/src/upload-client.ts#uploadDirectArtifact",
-      "digest": "sha256:97fb5ccba0a36326fe05e190d14068b68a3bbafa33f5f650f5e5bb0292b99908",
-      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). #4441 also stops passing a timeout message and hint that no caller could see, and requires the preparation aggregate's signal. The ticket PUT keeps its route, method, headers and body. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages."
-    },
-    {
-      "declaration": "packages/remote/src/upload-client.ts#tryDirectUploadWithResume",
-      "digest": "sha256:cb90256a3d3d85b7f7b2db8d354327c89d2c6477de8155fdf29066d4f8de00f9",
-      "rationale": "#4441 ends the direct-upload sequence when a transfer phase's own budget expires, instead of re-preflighting for a fresh ticket or falling back, because a second attempt would be permission that budget already refused. Preflight, ticket PUT and finalize requests are unchanged in route, method, headers and body, so a protocol-2 daemon parses everything it parsed before; it just receives no further legs once the caller's aggregate has expired. Its signal is now required, because the preparation aggregate is always the one passed down, and it is read directly; no request changes. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client judges a retry ticket URL locally."
-    },
-    {
-      "declaration": "packages/remote/src/upload-client.ts#uploadLegacyArtifact",
-      "digest": "sha256:0fe842e708b3ebeb0e252a0b1e650a85335b99c4f8d1a8a519a51dc48821f851",
-      "rationale": "#4441 drops the hint that named the removed 5-minute timeout, and an expired transfer phase is no longer treated as a transport break, so this route is not re-entered by a fallback after the client's own budget ended the attempt. The POST /upload request itself is unchanged: same method, headers, chunked body and response parsing. A protocol-2 daemon sees the identical request in every case that completes, and no further request in a stalled one. The unreachable timeout message and hint are no longer passed, and the aggregate signal is required. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages."
-    },
-    {
       "declaration": "packages/daemon-client/src/daemon-client-progress.ts#shouldReadDaemonProgressStream",
       "digest": "sha256:27ac0a5299324aab39fa2c4fe0e0d32b1eb1515df47c7f4aa75a75d66b8b5a3e",
       "rationale": "The client names its request as DaemonWireRequest (packages/contracts/src/daemon-wire-request.ts, a narrowing of the listed kernel DaemonRequest) and its response as the kernel DaemonResponse, instead of the daemon package's DaemonRequest/DaemonResponse aliases, so the daemon package is no longer a client import. The declaration's serialized fields, method names and framing are unchanged; only the compile-time type names in its signature moved, so a peer on protocol 2 parses exactly what it did."
@@ -531,11 +524,6 @@
       "declaration": "packages/contracts/src/lease-scope.ts#buildLeaseRpcParams",
       "digest": "sha256:25b138457410480048ee3899ce758cdd80bd7a4d11dc6e025f1365e7e8729116",
       "rationale": "The client names its request as DaemonWireRequest (packages/contracts/src/daemon-wire-request.ts, a narrowing of the listed kernel DaemonRequest) and its response as the kernel DaemonResponse, instead of the daemon package's DaemonRequest/DaemonResponse aliases, so the daemon package is no longer a client import. The declaration's serialized fields, method names and framing are unchanged; only the compile-time type names in its signature moved, so a peer on protocol 2 parses exactly what it did. #4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload."
-    },
-    {
-      "declaration": "packages/daemon/src/server/http-errors.ts#statusCodeForNormalizedError",
-      "digest": "sha256:39aa61eed8459527d7077e31e23be4fe0275021ed99c70ad692538091db91125",
-      "rationale": "The mapper now takes the normalized error (code plus details) instead of the code alone. A gone resource now answers 404 instead of 500: COMMAND_FAILED with details.reason RESOURCE_EXPIRED (an artifact, upload ticket, uploaded artifact or materialized path id the TTL registry no longer holds) maps to 404. The mapper also takes over the DEVICE_IN_USE human_control_active 423 rule, which statusCodeForDaemonError applied only to a failed response a /rpc handler returned. The rule now also reaches the REST routes and thrown /rpc failures, which answered 500: a PUT /admin/leases/<id> refused during a human-control hold, or a non-streamed /rpc call whose handler throws human_control_active, now answers 423. /admin/* is host-only on the loopback port and the proxy never forwards it, and the host already reads 423 for the same refusal on a returned /rpc failure. No released client branches on 404 versus 500 for these routes: downloadRemoteArtifactFromUrl treats any status >= 400 alike, the upload client fails any non-2xx and decides retries from a typed stream detail rather than the status, the /rpc client parses the JSON-RPC error envelope whatever the status and only special-cases 409, and the proxy passes the status through. The error code, message and JSON-RPC error data a peer parses are unchanged, so a protocol 2 peer reports the same failure it did before."
     },
     {
       "declaration": "packages/daemon/src/server/http-errors.ts#sendRestJsonError",
@@ -578,21 +566,6 @@
       "rationale": "The /rpc body limit is now DAEMON_REQUEST_MAX_BYTES (64 MiB), the one request limit the socket transport, the proxy default, and client writers share, raised from 1 MiB. A larger limit refuses nothing a released client sends; a new client refuses a request over 64 MiB before sending it, and a released daemon still answers anything between 1 MiB and 64 MiB with its own -32700 refusal, as before."
     },
     {
-      "declaration": "packages/remote/src/upload-client.ts#requestUploadControl",
-      "digest": "sha256:0d6d02e327a0fe791817525cbd9cb72ac4c66d704540f582e2d1aa872e0ed3ff",
-      "rationale": "Lists the shared control Fetch/JSON owner so changes to method, headers, body or redirect forwarding remain wire-gated. Existing preflight/finalize routes and protocol-2 payloads are preserved; the original 30-second ceiling now retains typed local phase expiry and stops later legs. Non-success status handling is unchanged. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client starts the network watchdog at admission and explicitly hands off streamed headers before releasing it. Request headers, route, body framing and response parsing are unchanged."
-    },
-    {
-      "declaration": "packages/remote/src/upload-client.ts#requestUploadPreflight",
-      "digest": "sha256:e43a2aa251d0881b77a1c29858b5c6007dc38c59971275a0e7472ac8b330dd81",
-      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. An inadmissible ticket URL is refused locally before sending and the legacy upload route remains available."
-    },
-    {
-      "declaration": "packages/remote/src/upload-client.ts#finalizeDirectUpload",
-      "digest": "sha256:a947153dc39b154776b0d2f2ae8bbf184026ec832e41e4ad34280be277ed8724",
-      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages."
-    },
-    {
       "declaration": "packages/daemon/src/server/http/http-rpc-methods.ts#toInstallFromSourceDaemonRequest",
       "digest": "sha256:5110ccd2e370ec4f85b64a692cbeaf6ecab44b745e31d2c11e7559aab45d5238",
       "rationale": "Implementation-only validation repair: a supplied retentionMs is validated before request projection instead of silently dropping fractions or malformed values. Existing integer values in the supported 1..2147483647 range and omitted values keep their request projection, defaults, payload fields and response framing. Unsupported durations now fail clearly with the existing INVALID_ARGS envelope; released clients can parse that normal command error. No route, authentication, method or wire field changes; no protocol bump under ADR 0006. #4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload. The 0.22 lease-id fix reads optional leaseId, tenantId (or tenant), runId, leaseProvider (or provider), leaseBackend (or backend), deviceKey and clientId params, so an install on a leased session sends that session's lease id and its labels are checked. A released daemon ignores the unknown params; a released client never sends them, and on a leased session it gets the normal UNAUTHORIZED LEASE_SESSION_MISMATCH error instead of a misread payload. #4935 compares both aliases of a label with the lease, so a request that sends two aliases with different values gets the same error. No param, route or response field changes."
@@ -628,31 +601,6 @@
       "rationale": "#4434 accepts optional query components on the existing POST upload, preflight and finalize routes. Existing query-free paths and methods resolve identically; direct-upload IDs still exclude the query. This broadens accepted request targets without removing a route or changing any response framing under ADR 0006."
     },
     {
-      "declaration": "packages/daemon/src/server/upload-http.ts#handleUploadPreflight",
-      "digest": "sha256:c17b3a0576819308720d55e8b6b14507fa6f70cb884dc7e1f3bac4e6151c8f74",
-      "rationale": "#4441 adds finite server-side ingress budgets to the existing upload routes: a 600-second aggregate and a 120-second body-inactivity ceiling admitted per request, renewed only after body bytes pass the bounded JSON reader or file writer, and stopped at body completion so post-body work observes just the aggregate, plus explicit daemon listener ceilings: a 30 s header ceiling and a request ceiling derived from the header ceiling, the connections-checking interval, the upload aggregate and a margin. Routes, methods, request fields, response fields, status codes (including the 308 resume framing) and ticket/artifact payloads are unchanged, so a released peer parses and answers exactly as before. The route also passes its ingress signal to the authorizer, so a held auth hook stops at the same deadline or disconnect; the request, response and status framing are unchanged. Expiry is also checked on the monotonic clock before a ticket is created, a chunk offset is committed and an artifact is registered, and an expired exchange ends with the same typed error answer; status codes and body shapes are unchanged. Every answer, ticket publish and registration now commits through the request's single commit gate; a newly created preflight ticket is removed when its answer is refused. Status codes, headers and bodies are unchanged."
-    },
-    {
-      "declaration": "packages/daemon/src/server/upload-http.ts#handleUpload",
-      "digest": "sha256:9d89e442631e057467c2543be81150caa39f389bc582c6d69628a9dad52af75b",
-      "rationale": "#4441 bounds the single-shot upload with the same finite ingress budgets and threads the request's ingress signal into the owned post-body hash and extraction; the route, headers, response artifact framing and status codes are unchanged, so a released peer interoperates as before. The route also passes its ingress signal to the authorizer, so a held auth hook stops at the same deadline or disconnect; the request, response and status framing are unchanged. Expiry is also checked on the monotonic clock before a ticket is created, a chunk offset is committed and an artifact is registered, and an expired exchange ends with the same typed error answer; status codes and body shapes are unchanged. Every answer, ticket publish and registration now commits through the request's single commit gate; a newly created preflight ticket is removed when its answer is refused. Status codes, headers and bodies are unchanged."
-    },
-    {
-      "declaration": "packages/daemon/src/server/upload-http.ts#handleResumableUpload",
-      "digest": "sha256:294c54016839b3a98ad9a01b2201dcad662af7a4caf581ae3976fa646d435b35",
-      "rationale": "#4441 bounds the direct chunk receive with the same finite ingress budgets and renews the ticket idle timer on accepted bytes; the 308 range/x-upload-offset framing and completion status are unchanged, so a released client resumes exactly as before. The route also passes its ingress signal to the authorizer, so a held auth hook stops at the same deadline or disconnect; the request, response and status framing are unchanged. Expiry is also checked on the monotonic clock before a ticket is created, a chunk offset is committed and an artifact is registered, and an expired exchange ends with the same typed error answer; status codes and body shapes are unchanged. Every answer, ticket publish and registration now commits through the request's single commit gate; a newly created preflight ticket is removed when its answer is refused. Status codes, headers and bodies are unchanged."
-    },
-    {
-      "declaration": "packages/daemon/src/server/upload-http.ts#handleUploadFinalize",
-      "digest": "sha256:2fc9137a076fba30139ed2eb8109560552e57a9efa81f6478fc87506c66dffef",
-      "rationale": "#4441 bounds the finalize request with the same finite ingress budgets, renews inactivity on JSON bytes accepted by the bounded reader, and passes the request's ingress signal through the serialized admission into the post-body hash, the owned extraction stream and the artifact registration boundary; the request body, response artifact framing and status codes are unchanged, so a released peer interoperates as before. The route also passes its ingress signal to the authorizer, so a held auth hook stops at the same deadline or disconnect; the request, response and status framing are unchanged. Expiry is also checked on the monotonic clock before a ticket is created, a chunk offset is committed and an artifact is registered, and an expired exchange ends with the same typed error answer; status codes and body shapes are unchanged. Every answer, ticket publish and registration now commits through the request's single commit gate; a newly created preflight ticket is removed when its answer is refused. Status codes, headers and bodies are unchanged."
-    },
-    {
-      "declaration": "packages/daemon/src/server/upload-http.ts#sendUploadedArtifactResponse",
-      "digest": "sha256:8a8873eb6437a32f7045c87a7b16226a48ff7fc4d61c5de459809e2558758768",
-      "rationale": "#4441 removes an unregistered upload directory if ingress is canceled before the registry takes ownership. Successful responses retain the same status and uploadId envelope. Expiry is also checked on the monotonic clock before a ticket is created, a chunk offset is committed and an artifact is registered, and an expired exchange ends with the same typed error answer; status codes and body shapes are unchanged. Every answer, ticket publish and registration now commits through the request's single commit gate; a newly created preflight ticket is removed when its answer is refused. Status codes, headers and bodies are unchanged."
-    },
-    {
       "declaration": "packages/kernel/src/contracts.ts#DaemonArtifact",
       "digest": "sha256:77dee23e48dc77febb33efadc85377cbbcd137389ae7b33e93ba31670565fdf6",
       "rationale": "#4511 adds the optional scriptPublicationId string and scriptRevision number, which a daemon sets only on a session-script artifact for a remote recording. A released client ignores the unknown fields and downloads the artifact like any other file named by its field; every existing field keeps its meaning."
@@ -661,16 +609,6 @@
       "declaration": "packages/daemon/src/server/http/http-authorization.ts#HttpAuthHookContext",
       "digest": "sha256:f6b0b0ff2db474168b53af51994c81d32459b5010f643c965eba66f3ca89b737",
       "rationale": "#4441 adds an optional signal to the auth hook context, aborted when the authorized upload request expires or its client disconnects. The field is server-internal to the hook module the operator loads; no wire request or response field changes, so a released peer parses everything as before."
-    },
-    {
-      "declaration": "packages/daemon/src/server/upload-http.ts#AuxiliaryHttpAuthorizer",
-      "digest": "sha256:939b227d303574f90d59f01dd1bcb99eec7c5831b8e40dc5a6412be62c673e7e",
-      "rationale": "#4441 adds the upload ingress signal to the internal authorizer callback the upload routes call. It is not a wire field; routes, headers, bodies and status codes are unchanged, so a released peer interoperates as before. An auth-hook or tenant-trust refusal answered after the hook now goes through the request owner's commit gate, so a deadline that passed first answers with its own typed expiry; refusal status and body shapes are unchanged."
-    },
-    {
-      "declaration": "packages/daemon/src/server/upload-http.ts#authorizeUpload",
-      "digest": "sha256:69ee5039c7eadbe0f96cdf57bcd947b16cdc815671ba4c966ace93ad353cc740",
-      "rationale": "#4441 moves the upload routes' existing authorize call into one helper: the same command 'upload', the same per-route positionals and the same token/auth-hook gate, now under the ingress signal. No request, response or status framing changes for a released peer. An auth-hook or tenant-trust refusal answered after the hook now goes through the request owner's commit gate, so a deadline that passed first answers with its own typed expiry; refusal status and body shapes are unchanged."
     },
     {
       "declaration": "packages/contracts/src/request-progress.ts#CommandProgressEvent",
@@ -736,11 +674,6 @@
       "declaration": "packages/kernel/src/contracts.ts#DaemonResponseData",
       "digest": "sha256:a5921503176f31ccab0cd1dc62aa315b7fab9b4dabedf420cf73922fc7c77c97",
       "rationale": "Adds the optional coordinates label, which a daemon writes only on a response to a request that sent coordinateUnit dp. A released client never sends that field, so it never receives the label, and a client that reads the response as a record ignores an unknown key."
-    },
-    {
-      "declaration": "packages/daemon/src/server/http/http-rpc-methods.ts#toReleaseMaterializedPathsDaemonRequest",
-      "digest": "sha256:d1b91e9abe8d1527c5dfbc855b0b31eee61766020a940acfe2310e7d3eb69e9d",
-      "rationale": "#4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload. The 0.22 lease-id fix also reads an optional tenantId (or tenant) param, so a release names the tenant that the paired install recorded as owner. A released daemon ignores it; a released client never sends it and keeps the previous tenant resolution. A caller that sent a tenant on install_from_source sends the same tenant on the paired release."
     },
     {
       "declaration": "packages/daemon/src/core/request-session-intake.ts#resolveRequestSessionAtIntake",

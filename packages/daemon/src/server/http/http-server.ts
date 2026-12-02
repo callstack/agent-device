@@ -12,8 +12,12 @@ import { AsyncResource } from 'node:async_hooks';
 import http from 'node:http';
 import { TLSSocket } from 'node:tls';
 import { randomUUID } from 'node:crypto';
-import type { DiagnosticsRecordRef, NormalizedError } from '@agent-device/kernel/errors';
-import { normalizeError } from '@agent-device/kernel/errors';
+import type {
+  DiagnosticsRecordRef,
+  NormalizedError,
+  ReasonTable,
+} from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { LEASE_BACKENDS } from '@agent-device/kernel/contracts';
 import { isRecord } from '@agent-device/kernel/record';
 import type { DaemonInvokeFn, DaemonRequest } from '../../core/daemon-request.ts';
@@ -40,6 +44,8 @@ import {
   DAEMON_HTTP_NETWORK_ACCESS_HEADER,
   type CheckedRpcProtocolRefusal,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_MAX_ID_LENGTH,
+  DAEMON_RPC_PREAUTH_TIMEOUT_MS,
 } from '@agent-device/contracts/daemon-http';
 import { readVersion } from '@agent-device/host-kit/version';
 import { readHostCpuArch } from '@agent-device/host-kit/process';
@@ -57,6 +63,7 @@ import {
 import { tryHandleDownloadableArtifactHttpRoute } from '../downloadable-artifact-http.ts';
 import { tryHandleRequestDiagnosticsHttpRoute } from '../request-diagnostics-http.ts';
 import { tryHandleHostAdminHttpRoute } from '../host-lease-http.ts';
+import type { SessionStore } from '../../core/session-store.ts';
 import type { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   createAuxiliaryHttpAuthorizer,
@@ -96,6 +103,15 @@ import {
 import type { HostedAuxiliaryAdmission } from '../hosted-attachment-admission.ts';
 
 const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
+const MAX_IN_FLIGHT_RPC_BODY_BYTES = 128 * 1024 * 1024;
+const MAX_RPC_PREAUTH_REQUESTS = 128;
+const DAEMON_RPC_INGRESS_REASONS = {
+  // The daemon has no free slot to receive and authenticate another RPC request.
+  preauthCapacityExceeded: { reason: 'RPC_PREAUTH_CAPACITY_EXCEEDED' },
+  // The RPC body or authentication did not finish before its preauthorization deadline, so nothing was dispatched.
+  preauthDeadlineExceeded: { reason: 'RPC_PREAUTH_DEADLINE_EXCEEDED' },
+} as const satisfies ReasonTable<'RPC ingress'>;
+type RpcIngressBudget = { bytes: number; preauthRequests: number };
 /** What this daemon serves over HTTP beyond the base RPC contract, as `/health` advertises it. */
 const DAEMON_HTTP_CAPABILITIES: readonly DaemonCapability[] = [
   'script-artifacts',
@@ -110,6 +126,7 @@ export async function createDaemonHttpServer(options: {
   leaseRegistry?: LeaseRegistry;
   hostAdminEnabled?: boolean;
   admitAuxiliary?: HostedAuxiliaryAdmission;
+  sessionStore?: SessionStore;
   startupRecovered?: Promise<void>;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   endSessionsForLease?: (leaseId: string) => Promise<void>;
@@ -162,6 +179,7 @@ export async function createDaemonHttpServer(options: {
     resolveRequestDiagnosticsPath,
     onUnownedRequestFailure,
   } = options;
+  const rpcIngressBudget: RpcIngressBudget = { bytes: 0, preauthRequests: 0 };
   const onRequest = AsyncResource.bind((req: http.IncomingMessage, res: http.ServerResponse) => {
     const ingressUrl = nodeHttpRequestUrl(req.url, req.rawHeaders, req.socket instanceof TLSSocket);
     if (!ingressUrl) {
@@ -206,8 +224,11 @@ export async function createDaemonHttpServer(options: {
       tryHandleUploadHttpRoute({
         req,
         res,
+        leaseRegistry: options.leaseRegistry,
         token: resolveToken({}, req.headers),
         origin: publicOrigin ?? ingressUrl.origin,
+        leaseRegistry: options.leaseRegistry,
+        sessionStore: options.sessionStore,
         authorize: authorizeAuxiliary,
       })
     ) {
@@ -218,6 +239,7 @@ export async function createDaemonHttpServer(options: {
       tryHandleDownloadableArtifactHttpRoute({
         req,
         res,
+        leaseRegistry: options.leaseRegistry,
         retainArtifacts,
         hostEnv: environment,
         authorize: authorizeAuxiliary,
@@ -245,24 +267,33 @@ export async function createDaemonHttpServer(options: {
       return;
     }
 
-    readRpcRequestBody(req, res, (body) => {
-      // The flow owns this request's lifetime, so this call site must neither hold lifetime state
-      // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
-      // answer is load-bearing: the daemon exits on an `unhandledRejection`, so a rejection dropped
-      // here would let any process that reaches the port stop the daemon with one request body.
-      void handleRpcRequest({
-        req,
-        res,
-        body,
-        authHook,
-        expectedToken: token,
-        instanceId,
-        handleRequest,
-        checked,
-      }).catch((error: unknown) => {
-        sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
-      });
-    });
+    readRpcRequestBody(
+      req,
+      res,
+      rpcIngressBudget,
+      (body, release, preauthSignal, finishPreauth) => {
+        // The flow owns this request's lifetime, so this call site must neither hold lifetime state
+        // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
+        // answer is load-bearing: the daemon exits on an `unhandledRejection`, so a rejection dropped
+        // here would let any process that reaches the port stop the daemon with one request body.
+        void handleRpcRequest({
+          req,
+          res,
+          body,
+          authHook,
+          expectedToken: token,
+          instanceId,
+          handleRequest,
+          checked,
+          preauthSignal,
+          finishPreauth,
+        })
+          .catch((error: unknown) => {
+            sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
+          })
+          .finally(release);
+      },
+    );
   });
   // Socket ingress ceilings from one owner (ingress-budget.ts). They bound socket ingress
   // only; RPC execution keeps its own deadlines. The header ceiling acts before admission
@@ -289,31 +320,118 @@ export async function createDaemonHttpServer(options: {
 function readRpcRequestBody(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  onBody: (body: string) => void,
+  budget: RpcIngressBudget,
+  onBody: (
+    body: string,
+    release: () => void,
+    preauthSignal: AbortSignal,
+    finishPreauth: () => void,
+  ) => void,
 ): void {
+  if (budget.preauthRequests >= MAX_RPC_PREAUTH_REQUESTS) {
+    res.setHeader('connection', 'close');
+    sendRpcPreauthRefusal(
+      res,
+      null,
+      503,
+      'RPC preauthorization capacity exceeded',
+      DAEMON_RPC_INGRESS_REASONS.preauthCapacityExceeded.reason,
+    );
+    return;
+  }
+  budget.preauthRequests += 1;
+  const preauth = new AbortController();
+  let deadline: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+    preauth.abort(new Error('RPC ingress deadline exceeded'));
+    release();
+    if (!res.headersSent && !res.writableEnded) {
+      res.once('finish', () => req.destroy());
+      sendRpcPreauthRefusal(
+        res,
+        bodyComplete ? readCompletedRpcId(body) : null,
+        408,
+        'RPC ingress deadline exceeded',
+        DAEMON_RPC_INGRESS_REASONS.preauthDeadlineExceeded.reason,
+      );
+    } else {
+      req.destroy();
+    }
+  }, DAEMON_RPC_PREAUTH_TIMEOUT_MS);
+  const finishPreauth = () => {
+    if (deadline === undefined) return;
+    clearTimeout(deadline);
+    deadline = undefined;
+    budget.preauthRequests -= 1;
+    res.off('close', release);
+  };
   let body = '';
   let bodyBytes = 0;
+  let released = false;
+  let bodyComplete = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    finishPreauth();
+    budget.bytes -= bodyBytes;
+  };
   req.setEncoding('utf8');
   req.on('data', (chunk: string) => {
-    body += chunk;
-    bodyBytes += Buffer.byteLength(chunk, 'utf8');
-    if (bodyBytes > MAX_HTTP_RPC_BODY_BYTES) {
+    if (released) return;
+    const bytes = Buffer.byteLength(chunk, 'utf8');
+    if (
+      bodyBytes + bytes > MAX_HTTP_RPC_BODY_BYTES ||
+      budget.bytes + bytes > MAX_IN_FLIGHT_RPC_BODY_BYTES
+    ) {
       req.destroy(new Error('request too large'));
+      return;
     }
+    bodyBytes += bytes;
+    budget.bytes += bytes;
+    body += chunk;
   });
 
   req.on('error', () => {
-    if (!res.headersSent) {
+    if (!bodyComplete) release();
+    if (!res.headersSent && !res.writableEnded) {
       sendRpcRefusal(res, rpcParseErrorRefusal());
     }
   });
+  res.once('close', release);
 
   req.on(
     'end',
     AsyncResource.bind(() => {
-      onBody(body);
+      if (released) return;
+      bodyComplete = true;
+      onBody(body, release, preauth.signal, finishPreauth);
     }),
   );
+}
+
+function sendRpcPreauthRefusal(
+  res: http.ServerResponse,
+  id: string | number | null,
+  status: number,
+  message: string,
+  reason: string,
+): void {
+  const error = normalizeError(
+    new AppError('COMMAND_FAILED', message, { reason, dispatched: 'no', retriable: true }),
+  );
+  sendRpcRefusal(res, rpcRefusal(id, -32000, error.message, status, error));
+}
+
+function readCompletedRpcId(body: string): string | number | null {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!isRecord(parsed)) return null;
+    const id = parsed.id;
+    if (typeof id === 'string') return id.length <= DAEMON_RPC_PREAUTH_MAX_ID_LENGTH ? id : null;
+    if (typeof id === 'number') return Number.isFinite(id) ? id : null;
+  } catch {
+    // An incomplete or malformed body has no request id to preserve.
+  }
+  return null;
 }
 
 // The `/rpc` flow, in the order it runs: the envelope decides whether this body is a
@@ -332,8 +450,21 @@ async function handleRpcRequest(params: {
   handleRequest: DaemonInvokeFn;
   /** The call came on the checked route, so its protocol is checked before dispatch. */
   checked: boolean;
+  preauthSignal: AbortSignal;
+  finishPreauth: () => void;
 }): Promise<void> {
-  const { req, res, body, authHook, expectedToken, instanceId, handleRequest, checked } = params;
+  const {
+    req,
+    res,
+    body,
+    authHook,
+    expectedToken,
+    instanceId,
+    handleRequest,
+    checked,
+    preauthSignal,
+    finishPreauth,
+  } = params;
   // A checked call proves its credential before anything reads its protocol or method. One on
   // another protocol then takes the `/rpc` flow and is refused only once every auth gate passed.
   if (checked && refuseCheckedRpcCredential(req, res, body, expectedToken)) return;
@@ -361,13 +492,17 @@ async function handleRpcRequest(params: {
       params: validated.params,
       lifetime,
       protocolRefusal,
+      preauthSignal,
     });
+    finishPreauth();
     if (admission.outcome !== 'admitted') {
       if (admission.outcome === 'rejected') {
         sendRpcRefusal(res, admission.refusal);
       }
       return;
     }
+
+    preauthSignal.throwIfAborted();
 
     lifetime.watchForClientDisconnect();
     await invokeAdmittedRpcRequest({
@@ -382,7 +517,8 @@ async function handleRpcRequest(params: {
     // or a duplicate tracking id. The failure answer is on its way, so a socket closing
     // after it is not a client walking out on work still in flight.
     lifetime.markHandlerCompleted();
-    sendRpcRequestFailure(res, validated.rpcRequest.id, normalizeError(error));
+    if (!res.writableEnded)
+      sendRpcRequestFailure(res, validated.rpcRequest.id, normalizeError(error));
   } finally {
     lifetime.release();
   }
@@ -494,6 +630,7 @@ function sendRpcRefusal(res: http.ServerResponse, refusal: RpcRefusal): void {
  * before `admit`, so a call that was never admitted still cleans up from one place.
  */
 type RpcRequestLifetime = {
+  signal: AbortSignal;
   /**
    * Stamps the daemon's request tracking id into `meta` and registers the request's AbortSignal
    * under it. An id already in flight throws `duplicate_request_id` from here, so the caller
@@ -527,7 +664,7 @@ function beginRpcRequestLifetime(params: {
   let abortRegistration: ReturnType<typeof registerRequestAbort>;
   let handlerCompleted = false;
   let canceledInFlight = false;
-  let disconnectSignal: AbortSignal | undefined;
+  const disconnectSignal = responseDisconnectSignal(req, res);
   let onClientGone: (() => void) | undefined;
 
   const markCanceledIfResponseIncomplete = () => {
@@ -544,6 +681,7 @@ function beginRpcRequestLifetime(params: {
   };
 
   return {
+    signal: disconnectSignal,
     admit(daemonRequest) {
       requestId = resolveRequestTrackingId(daemonRequest.meta?.requestId, rpcId);
       abortRegistration = registerRequestAbort(requestId, undefined, {
@@ -557,7 +695,6 @@ function beginRpcRequestLifetime(params: {
     },
     watchForClientDisconnect() {
       onClientGone = AsyncResource.bind(markCanceledIfResponseIncomplete);
-      disconnectSignal = responseDisconnectSignal(req, res);
       disconnectSignal.addEventListener('abort', onClientGone, { once: true });
       if (disconnectSignal.aborted) {
         markCanceledIfResponseIncomplete();
@@ -567,7 +704,7 @@ function beginRpcRequestLifetime(params: {
       handlerCompleted = true;
     },
     release() {
-      if (onClientGone) disconnectSignal?.removeEventListener('abort', onClientGone);
+      if (onClientGone) disconnectSignal.removeEventListener('abort', onClientGone);
       clearRequestAbortRegistration(abortRegistration);
     },
   };
@@ -607,8 +744,19 @@ async function admitRpcRequest(params: {
   lifetime: RpcRequestLifetime;
   /** A checked call's protocol refusal, answered once the caller passes the auth gates. */
   protocolRefusal: CheckedRpcProtocolRefusal | undefined;
+  preauthSignal: AbortSignal;
 }): Promise<RpcRequestAdmission> {
-  const { req, res, authHook, expectedToken, instanceId, rpcRequest, method, lifetime } = params;
+  const {
+    req,
+    res,
+    authHook,
+    expectedToken,
+    instanceId,
+    rpcRequest,
+    method,
+    lifetime,
+    preauthSignal,
+  } = params;
   const { protocolRefusal } = params;
   const wireRequest = methodToDaemonRequest(method, params.params, req.headers);
   // A command call naming no command is params the router cannot route.
@@ -626,7 +774,7 @@ async function admitRpcRequest(params: {
   // A call that will be refused never reserves its tracking id: only a call that can run registers.
   const daemonRequest = protocolRefusal
     ? withUnregisteredTrackingId(wireRequest, rpcRequest.id)
-    : lifetime.admit(wireRequest);
+    : wireRequest;
 
   // Captured before the hook runs: what the caller claimed is an input to the trust
   // decision, never an identity.
@@ -636,6 +784,7 @@ async function admitRpcRequest(params: {
     headers: req.headers,
     rpcRequest,
     daemonRequest,
+    signal: AbortSignal.any([lifetime.signal, preauthSignal]),
   });
   if (!authResult.ok) {
     return {
@@ -665,7 +814,7 @@ async function admitRpcRequest(params: {
 
   return {
     outcome: 'admitted',
-    daemonRequest: stampAdmittedIdentity(daemonRequest, tenantTrust, authHook, req),
+    daemonRequest: lifetime.admit(stampAdmittedIdentity(daemonRequest, tenantTrust, authHook, req)),
   };
 }
 
@@ -703,6 +852,10 @@ function stampAdmittedIdentity(
 ): DaemonRequest {
   let admitted: DaemonRequest = {
     ...daemonRequest,
+    internal: {
+      ...daemonRequest.internal,
+      principal: tenantTrust.attested ? 'attested' : tenantTrust.tenantId ? 'declared' : 'local',
+    },
     meta: {
       ...daemonRequest.meta,
       tenantId: tenantTrust.tenantId,

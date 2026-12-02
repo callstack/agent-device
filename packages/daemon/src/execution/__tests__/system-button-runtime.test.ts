@@ -238,7 +238,6 @@ test('request router joins home admission to execution, recording, and ref inval
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: harness.gateway,
-    trackDownloadableArtifact: () => 'artifact',
   });
 
   const response = await handler({

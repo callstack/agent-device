@@ -208,7 +208,6 @@ test('request router joins focus admission to execution, recording, and ref inva
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: harness.gateway,
-    trackDownloadableArtifact: () => 'artifact',
   });
 
   const response = await handler({

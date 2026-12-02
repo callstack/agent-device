@@ -29,7 +29,6 @@ test('a request spawns its commands with its own DEVELOPER_DIR, else the daemon 
         return [];
       },
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   const devices = (developerDir?: string) =>
     handler({

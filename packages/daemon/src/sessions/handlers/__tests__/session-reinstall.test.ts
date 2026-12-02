@@ -285,7 +285,11 @@ test('reinstall cleans an uploaded artifact after the request-scoped operation',
   const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
   const appPath = path.join(root, 'Sample.app');
   fs.writeFileSync(appPath, 'placeholder');
-  const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
+  const uploadedArtifactId = trackUploadedArtifact({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    artifactPath: appPath,
+    tempDir: root,
+  });
   mockDeployAppRuntime.mockResolvedValue({ bundleId: 'com.example.app' });
   vi.mocked(resolveTargetDevice).mockResolvedValue(session.device);
 
@@ -299,6 +303,12 @@ test('reinstall cleans an uploaded artifact after the request-scoped operation',
       command: 'reinstall',
       positionals: ['com.example.app', '/Users/dev/Downloads/Sample.app'],
       flags: {},
+      internal: {
+        admittedArtifactScope: {
+          principal: 'local',
+          owner: { tenantId: undefined, leaseVerifier: null },
+        },
+      },
       meta: { uploadedArtifactId },
     },
     sessionName: session.name,
@@ -325,9 +335,9 @@ test('install with another tenant upload ID leaves that upload in place', async 
   const appPath = path.join(root, 'Sample.apk');
   fs.writeFileSync(appPath, 'placeholder');
   const uploadedArtifactId = trackUploadedArtifact({
+    owner: { tenantId: 'tenant-a', leaseVerifier: null },
     artifactPath: appPath,
     tempDir: root,
-    tenantId: 'tenant-a',
   });
 
   await expect(
@@ -341,6 +351,12 @@ test('install with another tenant upload ID leaves that upload in place', async 
         command: 'install',
         positionals: ['/client/Sample.apk'],
         flags: {},
+        internal: {
+          admittedArtifactScope: {
+            principal: 'local',
+            owner: { tenantId: 'tenant-b', leaseVerifier: null },
+          },
+        },
         meta: { uploadedArtifactId, tenantId: 'tenant-b' },
       },
       sessionName: session.name,
@@ -350,7 +366,9 @@ test('install with another tenant upload ID leaves that upload in place', async 
     }),
   ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   expect(fs.existsSync(appPath)).toBe(true);
-  expect(prepareUploadedArtifact(uploadedArtifactId, 'tenant-a')).toBe(appPath);
+  expect(
+    prepareUploadedArtifact(uploadedArtifactId, { tenantId: 'tenant-a', leaseVerifier: null }),
+  ).toBe(appPath);
   expect(mockDeployAppRuntime).not.toHaveBeenCalled();
 });
 

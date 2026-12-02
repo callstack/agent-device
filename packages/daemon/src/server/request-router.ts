@@ -30,10 +30,7 @@ import {
 } from '@agent-device/kernel/contracts';
 import { namesSessionExplicitly } from '@agent-device/kernel/record';
 import type { CloudArtifactProvider } from '@agent-device/contracts/observability';
-import {
-  settleCommittedFileOutputs,
-  type TrackDownloadableArtifact,
-} from '../resources/artifact-tracking.ts';
+import { settleCommittedFileOutputs } from '../resources/artifact-tracking.ts';
 import type {
   RequestPlatformProviderScope,
   RequestPlatformProviders,
@@ -179,7 +176,6 @@ export type RequestRouterDeps = {
   /** ADR 0029: the daemon policy every admitted request, including nested steps, obeys. */
   daemonPolicy?: DaemonPolicy;
   admitAttachment?: (req: DaemonRequest) => DaemonRequest;
-  trackDownloadableArtifact: TrackDownloadableArtifact;
 };
 
 export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
@@ -209,7 +205,6 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     platformResourceCleanup,
     leaseSessionEnd,
     providerDeviceRuntimeScope,
-    trackDownloadableArtifact,
     daemonPolicy,
     admitAttachment,
   } = deps;
@@ -323,11 +318,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       saveScriptFlagResponse(req, sessionStore.host.cwd) ??
       deviceSpecFlagsResponse(req);
     if (refusal) {
-      return redactForMacOsAppLease(
-        req,
-        undefined,
-        finalizeDaemonResponse(req, refusal, trackDownloadableArtifact),
-      );
+      return redactForMacOsAppLease(req, undefined, finalizeDaemonResponse(refusal));
     }
 
     if (req.command === 'replay' || req.command === 'test') {
@@ -391,7 +382,6 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       const locked = await prepareLockedRequestScope({
         scope,
         sessionStore,
-        trackDownloadableArtifact,
       });
       if (locked.type === 'response') return locked.response;
       const lockedScope = locked.scope;

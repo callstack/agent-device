@@ -49,6 +49,7 @@ async function forwardedCommands(publicNetworkOnly?: true): Promise<readonly Rep
     meta: { cwd: root, requestId: 'test-command-trust' },
   };
   const command: ReplayTestCommand = {
+    commitArtifact: (artifact) => artifact,
     request: req,
     host: sessionStore.host,
     session: createReplaySession('default', path.join(root, 'daemon.log'), sessionStore),

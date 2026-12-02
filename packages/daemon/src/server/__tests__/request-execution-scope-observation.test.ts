@@ -69,7 +69,6 @@ async function observe(req: DaemonRequest, sessionStore: ReturnType<typeof makeS
     const prepared = await prepareLockedRequestScope({
       scope,
       sessionStore,
-      trackDownloadableArtifact: vi.fn(),
     });
     expect(prepared.type).toBe('scope');
     if (prepared.type !== 'scope') throw new Error('Observation was refused');
@@ -210,7 +209,6 @@ test('a refused detached observation never reads the public session address', as
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({

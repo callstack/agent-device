@@ -58,7 +58,6 @@ function leasedDaemon() {
     leaseRegistry,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return {
     root,

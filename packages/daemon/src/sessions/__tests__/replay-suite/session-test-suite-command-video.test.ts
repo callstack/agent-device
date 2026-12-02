@@ -298,6 +298,7 @@ test('test finalizes replay video exactly once when cancellation arrives after s
   if (!video) throw new Error('Expected replay video owner');
 
   const responsePromise = runReplayTestCommand({
+    commitArtifact: (artifact) => artifact,
     ...splitReplayCommandRequest(request),
     host: sessionStore.host,
     session: createReplaySession('default', path.join(root, 'daemon.log'), sessionStore),

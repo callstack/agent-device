@@ -21,7 +21,6 @@ import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   cleanupDownloadableArtifact,
   settleCommittedFileOutputs,
-  trackDownloadableArtifact,
 } from '../../resources/artifact-tracking.ts';
 import { makeRecordRuntimeHarness } from '../../sessions/handlers/__tests__/record-runtime.fixtures.ts';
 import { runBatchCommands } from '../../sessions/handlers/session-batch.ts';
@@ -53,7 +52,6 @@ test.each(['caller destination', 'remote placeholder', 'public remote', 'public 
         return { displayRotation: 'landscape-left' };
       },
     });
-    const legacyRegistration = vi.fn(trackDownloadableArtifact);
     const handler = createRequestHandler({
       host: createTestHostEnvironment(),
       createCommandSurface: screenshotCommandSurface,
@@ -63,7 +61,6 @@ test.each(['caller destination', 'remote placeholder', 'public remote', 'public 
       leaseRegistry: new LeaseRegistry(),
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       deviceRuntimeGateway: runtime.gateway,
-      trackDownloadableArtifact: legacyRegistration,
     });
     await withHttp(handler, async (post, base) => {
       const capture = { command: 'screenshot', session: 'capture', positionals: [destination] };
@@ -104,7 +101,6 @@ test.each(['caller destination', 'remote placeholder', 'public remote', 'public 
         localPath: '/client/first.png',
       });
       expect(first.artifacts?.[0]).not.toHaveProperty('path');
-      expect(legacyRegistration).not.toHaveBeenCalled();
       const inventory = await fetch(`${base}/artifacts`, {
         headers: { authorization: 'Bearer test-token' },
       });
@@ -170,7 +166,6 @@ test.each(['failure', 'cancellation'] as const)(
           };
         },
       },
-      trackDownloadableArtifact,
     });
     await withHttp(handler, async (post, base) => {
       const reply = post({
@@ -224,7 +219,6 @@ test('a leased screenshot uses the admitted tenant when the capture omits the te
     leaseRegistry,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: screenshotRuntimeFixture().gateway,
-    trackDownloadableArtifact,
   });
   await withHttp(handler, async (post, base) => {
     const shot = successfulData(
@@ -425,7 +419,6 @@ test.each(['leased at start', 'unleased'])(
       sessionStore,
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact,
     });
     await withHttp(handler, async (post, base) => {
       const trace = (action: string, meta = {}) =>

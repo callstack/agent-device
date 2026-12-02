@@ -48,7 +48,7 @@ async function remoteDaemon(answer: Answer = OK_ANSWER, pinned = false) {
           JSON.stringify({
             ok: true,
             service: 'agent-device-daemon',
-            rpcProtocolVersion: 3,
+            rpcProtocolVersion: DAEMON_RPC_PROTOCOL_VERSION,
             ...(pinned ? { instanceId: 'daemon-1' } : {}),
           }),
         );
@@ -536,7 +536,7 @@ test('after a stale-instance retry onto a daemon with no instance ID, the next o
           JSON.stringify({
             ok: true,
             service: 'agent-device-daemon',
-            rpcProtocolVersion: 3,
+            rpcProtocolVersion: DAEMON_RPC_PROTOCOL_VERSION,
             ...(replaced ? {} : { instanceId: 'old' }),
           }),
         );

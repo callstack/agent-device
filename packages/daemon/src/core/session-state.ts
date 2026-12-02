@@ -1,3 +1,4 @@
+import type { reserveFileOutput } from '../resources/artifact-tracking.ts';
 import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import type { SnapshotDiagnosticsState } from '@agent-device/contracts/capture';
 import type { AppLogFailure, AppLogLiveHandle } from '@agent-device/contracts/app-log-runtime';
@@ -242,8 +243,8 @@ export type SessionState = {
   snapshotDiagnostics?: SnapshotDiagnosticsState;
   /** Remote traces accept request-scoped diagnostics instead of persistent runner streams. */
   trace?: {
+    outputReservation?: ReturnType<typeof reserveFileOutput>;
     clientOutPath?: string;
-    remoteCaptureTenantId?: string;
     leaseVerifier?: string | null;
     startedAt: number;
   } & (

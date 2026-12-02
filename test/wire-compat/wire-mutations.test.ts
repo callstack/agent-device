@@ -53,7 +53,7 @@ const MUTATIONS: readonly WireMutation[] = [
     breakClass: 'upload control: Fetch drops authentication headers and the JSON body',
     file: 'packages/remote/src/upload-client.ts',
     name: 'requestUploadControl',
-    from: '...init,',
+    from: 'headers: uploadControlHeaders(options),',
     to: '',
   },
   {

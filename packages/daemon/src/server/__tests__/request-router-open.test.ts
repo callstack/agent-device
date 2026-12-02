@@ -111,7 +111,7 @@ function createOpenHandler(
     leaseRegistry,
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     ...capabilities,
   });
 }

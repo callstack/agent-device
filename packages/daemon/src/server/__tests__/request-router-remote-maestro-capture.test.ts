@@ -41,7 +41,6 @@ function harness(simulatorSetPath?: string) {
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   const run = async (steps: string) => {
     const flowPath = path.join(root, 'flow.yaml');

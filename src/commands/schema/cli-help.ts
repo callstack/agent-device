@@ -682,7 +682,7 @@ Rules:
   To replace a hosted connection, pass --session <name> --force with the existing session name.
   Prefer short-lived AWS role credentials in CI. Generated connection profiles store app/device selectors and ARNs, not Limrun API keys or instance tokens, BrowserStack or TestMu AI access keys, or AWS credentials.
   Limrun Android supports direct ADB port reverse for local Metro. Limrun iOS requires a public Metro URL because it cannot reach local host ports directly.
-  After closing a device cloud session, run agent-device artifacts --json to retrieve provider video/log/dashboard URLs when the provider has made them available.
+  After closing a device cloud session, keep the same cloud connection and producing lease scope when you run agent-device artifacts --json. A provider session ID alone does not grant access. Without lease scope, daemon inventory lists only unleased output.
   connect proxy stores the connection profile and client identity. Proxy device leases are acquired on open and expire after five minutes without commands; when a lease expires or is released, the daemon ends the session opened under it and frees its device; devices may inspect proxy inventory without allocating.
   Multiple agents can share one proxy when each uses connect proxy, open, commands, close, and disconnect.
   Use disconnect to end a hosted session. For direct proxy connections, close also releases the device lease.

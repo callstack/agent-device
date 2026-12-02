@@ -295,7 +295,7 @@ function makeRouterHarness(gateway: DeviceRuntimeGateway<PlatformRuntimeOperatio
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     deviceRuntimeGateway: gateway,
   });
   return { sessionStore, handler };

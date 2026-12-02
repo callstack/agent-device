@@ -23,7 +23,10 @@ function acceptedWrite(): { promise: Promise<void>; resolve: () => void } {
 }
 
 test('finalizing an unknown upload reports expiry with a recovery hint', async () => {
-  const error = await finalizeResumableUpload('missing-upload-id').then(
+  const error = await finalizeResumableUpload('missing-upload-id', {
+    tenantId: undefined,
+    leaseVerifier: null,
+  }).then(
     () => null,
     (error: unknown) => error,
   );
@@ -35,11 +38,34 @@ test('finalizing an unknown upload reports expiry with a recovery hint', async (
   assert.equal(typeof appError.details?.hint, 'string');
 });
 
+test('resumable upload refuses another producer without consuming the ticket', async () => {
+  const bytes = Buffer.from('leased-upload');
+  const owner = { tenantId: 'tenant-a', leaseVerifier: 'producing-lease' };
+  const uploadId = beginResumableUpload({ ...uploadOptions(bytes), owner }).uploadId;
+  await assert.rejects(
+    receiveResumableUploadChunk({
+      uploadId,
+      owner: { ...owner, leaseVerifier: null },
+      req: request(bytes),
+    }),
+    /belongs to a device lease/,
+  );
+  await receiveResumableUploadChunk({ uploadId, owner, req: request(bytes) });
+  await assert.rejects(
+    finalizeResumableUpload(uploadId, { ...owner, tenantId: 'tenant-b' }),
+    /belongs to a device lease/,
+  );
+  const finalized = await finalizeResumableUpload(uploadId, owner);
+  assert.equal(fs.readFileSync(finalized.artifactPath, 'utf8'), 'leased-upload');
+  fs.rmSync(finalized.tempDir, { recursive: true, force: true });
+});
+
 test('oversized ranged chunks roll back atomically and can be retried and finalized', async () => {
   const bytes = Buffer.from('ABCDE');
   const uploadId = beginUpload(bytes).uploadId;
   await assert.rejects(
     receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: request(Buffer.from('ABC'), { 'content-range': 'bytes 0-1/5' }),
     }),
@@ -47,16 +73,21 @@ test('oversized ranged chunks roll back atomically and can be retried and finali
   );
   assert.deepEqual(
     await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: request(Buffer.from('AB'), { 'content-range': 'bytes 0-1/5' }),
     }),
     { complete: false, offset: 2 },
   );
   await receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
     uploadId,
     req: request(Buffer.from('CDE'), { 'content-range': 'bytes 2-4/5' }),
   });
-  const finalized = await finalizeResumableUpload(uploadId);
+  const finalized = await finalizeResumableUpload(uploadId, {
+    tenantId: undefined,
+    leaseVerifier: null,
+  });
   try {
     assert.equal(fs.readFileSync(finalized.artifactPath, 'utf8'), 'ABCDE');
   } finally {
@@ -82,9 +113,16 @@ test('finalize extracts a gzip-compressed app bundle upload', async () => {
       platform: 'ios',
       contentType: 'application/gzip',
     }).uploadId;
-    await receiveResumableUploadChunk({ uploadId, req: request(archive) });
+    await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
+      uploadId,
+      req: request(archive),
+    });
 
-    const finalized = await finalizeResumableUpload(uploadId);
+    const finalized = await finalizeResumableUpload(uploadId, {
+      tenantId: undefined,
+      leaseVerifier: null,
+    });
     try {
       assert.equal(
         fs.readFileSync(path.join(finalized.artifactPath, 'payload.txt'), 'utf8'),
@@ -101,9 +139,19 @@ test('finalize extracts a gzip-compressed app bundle upload', async () => {
 test('an early finalize keeps the upload resumable', async () => {
   const bytes = Buffer.from('resume');
   const uploadId = beginUpload(bytes).uploadId;
-  await assert.rejects(finalizeResumableUpload(uploadId), /incomplete/i);
-  await receiveResumableUploadChunk({ uploadId, req: request(bytes) });
-  const finalized = await finalizeResumableUpload(uploadId);
+  await assert.rejects(
+    finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+    /incomplete/i,
+  );
+  await receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    uploadId,
+    req: request(bytes),
+  });
+  const finalized = await finalizeResumableUpload(uploadId, {
+    tenantId: undefined,
+    leaseVerifier: null,
+  });
   fs.rmSync(finalized.tempDir, { recursive: true, force: true });
 });
 
@@ -112,8 +160,16 @@ test('per-ticket operations serialize while an earlier chunk is paused', async (
   const uploadId = beginUpload(bytes).uploadId;
   const first = requestStream({ 'content-range': 'bytes 0-1/4' });
   const second = requestStream({ 'content-range': 'bytes 2-3/4' });
-  const firstResult = receiveResumableUploadChunk({ uploadId, req: first });
-  const secondResult = receiveResumableUploadChunk({ uploadId, req: second });
+  const firstResult = receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    uploadId,
+    req: first,
+  });
+  const secondResult = receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    uploadId,
+    req: second,
+  });
   second.end('CD');
   let secondSettled = false;
   void secondResult.finally(() => {
@@ -124,7 +180,10 @@ test('per-ticket operations serialize while an earlier chunk is paused', async (
   first.end('AB');
   assert.deepEqual(await firstResult, { complete: false, offset: 2 });
   assert.deepEqual(await secondResult, { complete: true, offset: 4 });
-  const finalized = await finalizeResumableUpload(uploadId);
+  const finalized = await finalizeResumableUpload(uploadId, {
+    tenantId: undefined,
+    leaseVerifier: null,
+  });
   fs.rmSync(finalized.tempDir, { recursive: true, force: true });
 });
 
@@ -134,12 +193,57 @@ test('expiry aborts an active receive and invalidates the ticket after rollback'
     const bytes = Buffer.from('AB');
     const uploadId = beginUpload(bytes).uploadId;
     const body = requestStream();
-    const receiving = receiveResumableUploadChunk({ uploadId, req: body });
+    const receiving = receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
+      uploadId,
+      req: body,
+    });
     body.write('A');
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     await assert.rejects(receiving, /expired/i);
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('expiry owns staged removal when active receive rollback fails', async () => {
+  vi.useFakeTimers();
+  const accepted = acceptedWrite();
+  const truncate = vi.spyOn(fs.promises, 'truncate').mockRejectedValueOnce(new Error('busy'));
+  const remove = vi.spyOn(fs.promises, 'rm').mockRejectedValueOnce(new Error('busy'));
+  const retry = vi.spyOn(fs, 'rmSync');
+  const uploadId = beginUpload(Buffer.from('AB')).uploadId;
+  const body = requestStream();
+  const receiving = receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    uploadId,
+    req: body,
+    onAcceptedBytes: accepted.resolve,
+  });
+  const rolledBack = assert.rejects(
+    receiving,
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'UPLOAD_ROLLBACK_FAILED',
+  );
+  try {
+    body.write('A');
+    await accepted.promise;
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    await rolledBack;
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(truncate.mock.calls.length, 1);
+    assert.equal(remove.mock.calls.length, 1);
+    assert.equal(retry.mock.calls.length, 0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    assert.equal(retry.mock.calls.length, 1);
+  } finally {
+    body.destroy();
+    await vi.advanceTimersByTimeAsync(30_000);
+    vi.restoreAllMocks();
     vi.useRealTimers();
   }
 });
@@ -153,6 +257,7 @@ test('an ignored out-of-order chunk does not extend upload expiry', async () => 
 
     assert.deepEqual(
       await receiveResumableUploadChunk({
+        owner: { tenantId: undefined, leaseVerifier: null },
         uploadId,
         req: request(Buffer.from('B'), { 'content-range': 'bytes 1-1/2' }),
       }),
@@ -160,7 +265,10 @@ test('an ignored out-of-order chunk does not extend upload expiry', async () => 
     );
 
     await vi.advanceTimersByTimeAsync(60 * 1000);
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
   } finally {
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     vi.useRealTimers();
@@ -173,18 +281,26 @@ test('an ignored un-ranged retry does not extend upload expiry', async () => {
     const bytes = Buffer.from('ABC');
     const uploadId = beginUpload(bytes).uploadId;
     await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: request(Buffer.from('A'), { 'content-range': 'bytes 0-0/3' }),
     });
     await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
 
     assert.deepEqual(
-      await receiveResumableUploadChunk({ uploadId, req: request(Buffer.from('A')) }),
+      await receiveResumableUploadChunk({
+        owner: { tenantId: undefined, leaseVerifier: null },
+        uploadId,
+        req: request(Buffer.from('A')),
+      }),
       { complete: false, offset: 1 },
     );
 
     await vi.advanceTimersByTimeAsync(60 * 1000);
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
   } finally {
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     vi.useRealTimers();
@@ -201,6 +317,7 @@ test('accepted body progress renews the ticket idle lifetime mid-chunk', async (
     const uploadId = beginResumableUpload(options).uploadId;
     let accepted = acceptedWrite();
     const receiving = receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: body,
       onAcceptedBytes: () => accepted.resolve(),
@@ -224,7 +341,10 @@ test('accepted body progress renews the ticket idle lifetime mid-chunk', async (
     }
     // Idle after the last accepted byte: the ticket expires on schedule.
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
   } finally {
     vi.useRealTimers();
   }
@@ -236,8 +356,15 @@ test('finalize is not expired by the idle timer during its post-write checks', a
     const bytes = Buffer.from('AB');
     const options = uploadOptions(bytes);
     const uploadId = beginResumableUpload(options).uploadId;
-    await receiveResumableUploadChunk({ uploadId, req: request(bytes) });
-    const finalizing = finalizeResumableUpload(uploadId);
+    await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
+      uploadId,
+      req: request(bytes),
+    });
+    const finalizing = finalizeResumableUpload(uploadId, {
+      tenantId: undefined,
+      leaseVerifier: null,
+    });
     // The idle timer armed at the last accepted chunk must not fire mid-finalize:
     // past the deadline the ticket still resolves to the finalizing entry.
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);
@@ -248,7 +375,10 @@ test('finalize is not expired by the idle timer during its post-write checks', a
     } finally {
       fs.rmSync(finalized.tempDir, { recursive: true, force: true });
     }
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
   } finally {
     vi.useRealTimers();
   }
@@ -262,9 +392,15 @@ test('an incomplete finalize leaves the original idle lifetime intact', async ()
     await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
     // The incomplete finalize is not terminal and must not disarm the idle timer:
     // the ticket still expires at the original deadline, 5 minutes after creation.
-    await assert.rejects(finalizeResumableUpload(uploadId), /incomplete/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /incomplete/i,
+    );
     await vi.advanceTimersByTimeAsync(60 * 1000 + 1);
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
   } finally {
     vi.useRealTimers();
   }
@@ -281,6 +417,7 @@ test('an aborted ingress signal maps to its owned typed reason and rolls back th
     const controller = new AbortController();
     const body = requestStream({ 'content-range': 'bytes 0-3/4' });
     const receiving = receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: body,
       signal: controller.signal,
@@ -305,12 +442,16 @@ test('an aborted ingress signal maps to its owned typed reason and rolls back th
     // a full retry completes the upload.
     assert.deepEqual(
       await receiveResumableUploadChunk({
+        owner: { tenantId: undefined, leaseVerifier: null },
         uploadId,
         req: request(bytes, { 'content-range': 'bytes 0-3/4' }),
       }),
       { complete: true, offset: 4 },
     );
-    const finalized = await finalizeResumableUpload(uploadId);
+    const finalized = await finalizeResumableUpload(uploadId, {
+      tenantId: undefined,
+      leaseVerifier: null,
+    });
     try {
       assert.equal(fs.readFileSync(finalized.artifactPath, 'utf8'), 'ABCD');
     } finally {
@@ -328,6 +469,7 @@ test('an earlier classified pipeline failure survives a later abort of the same 
   const body = requestStream({ 'content-range': 'bytes 0-0/2' });
   const accepted = acceptedWrite();
   const receiving = receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
     uploadId,
     req: body,
     signal: controller.signal,
@@ -364,13 +506,21 @@ test('an ingress owner aborted while finalize waits in the admission queue owns 
   const uploadId = beginUpload(bytes).uploadId;
   // Occupy the serialized admission queue with a receive that stays open.
   const blocker = requestStream({ 'content-range': 'bytes 0-1/2' });
-  const receiving = receiveResumableUploadChunk({ uploadId, req: blocker });
+  const receiving = receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    uploadId,
+    req: blocker,
+  });
   blocker.write('A');
   await flushIO();
   const controller = new AbortController();
-  const finalizing = finalizeResumableUpload(uploadId, undefined, {
-    signal: controller.signal,
-  }).then(
+  const finalizing = finalizeResumableUpload(
+    uploadId,
+    { tenantId: undefined, leaseVerifier: null },
+    {
+      signal: controller.signal,
+    },
+  ).then(
     () => null,
     (error: unknown) => error,
   );
@@ -390,7 +540,10 @@ test('an ingress owner aborted while finalize waits in the admission queue owns 
   assert.equal(error?.details?.reason, 'transfer_ingress_deadline_exceeded');
   // Ownership is preserved: the aborted admission did not close the ticket, so a
   // fresh finalize without the owner still succeeds (recovery).
-  const finalized = await finalizeResumableUpload(uploadId);
+  const finalized = await finalizeResumableUpload(uploadId, {
+    tenantId: undefined,
+    leaseVerifier: null,
+  });
   try {
     assert.equal(fs.readFileSync(finalized.artifactPath, 'utf8'), 'AB');
   } finally {
@@ -405,11 +558,16 @@ test('an aborted queued PUT releases at once while later work still waits for th
   const bytes = Buffer.from('AB');
   const uploadId = beginUpload(bytes).uploadId;
   const blocker = requestStream({ 'content-range': 'bytes 0-1/2' });
-  const receiving = receiveResumableUploadChunk({ uploadId, req: blocker });
+  const receiving = receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    uploadId,
+    req: blocker,
+  });
   blocker.write('A');
   await flushIO();
   const controller = new AbortController();
   const queued = receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
     uploadId,
     req: requestStream({ 'content-range': 'bytes 0-1/2' }),
     signal: controller.signal,
@@ -417,7 +575,10 @@ test('an aborted queued PUT releases at once while later work still waits for th
     () => null,
     (error: unknown) => error,
   );
-  const finalizing = finalizeResumableUpload(uploadId);
+  const finalizing = finalizeResumableUpload(uploadId, {
+    tenantId: undefined,
+    leaseVerifier: null,
+  });
   let finalizeSettled = false;
   void finalizing.then(
     () => {
@@ -472,6 +633,7 @@ test('a chunk cancelled during its final offset check rolls back and never advan
   }) as typeof fs.promises.stat);
   try {
     const error = (await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: request(bytes, { 'content-range': 'bytes 0-3/4' }),
       signal: controller.signal,
@@ -488,12 +650,16 @@ test('a chunk cancelled during its final offset check rolls back and never advan
   // The cancelled chunk rolled back: a full retry from offset zero completes.
   assert.deepEqual(
     await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: request(bytes, { 'content-range': 'bytes 0-3/4' }),
     }),
     { complete: true, offset: 4 },
   );
-  const finalized = await finalizeResumableUpload(uploadId);
+  const finalized = await finalizeResumableUpload(uploadId, {
+    tenantId: undefined,
+    leaseVerifier: null,
+  });
   fs.rmSync(finalized.tempDir, { recursive: true, force: true });
 });
 
@@ -506,9 +672,17 @@ test('an ingress owner aborted mid-hash cancels the finalize with its typed reas
     // synthetic owner can fire mid-hash.
     const bytes = Buffer.alloc(64 * 1024 * 1024, 0x61);
     const uploadId = beginUpload(bytes).uploadId;
-    await receiveResumableUploadChunk({ uploadId, req: request(bytes) });
+    await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
+      uploadId,
+      req: request(bytes),
+    });
     const controller = new AbortController();
-    const finalizing = finalizeResumableUpload(uploadId, undefined, { signal: controller.signal });
+    const finalizing = finalizeResumableUpload(
+      uploadId,
+      { tenantId: undefined, leaseVerifier: null },
+      { signal: controller.signal },
+    );
     await new Promise((resolve) => setTimeout(resolve, 5));
     controller.abort(
       new AppError('COMMAND_FAILED', 'Upload transfer deadline exceeded', {
@@ -525,7 +699,10 @@ test('an ingress owner aborted mid-hash cancels the finalize with its typed reas
     assert.equal(error?.details?.reason, 'transfer_ingress_deadline_exceeded');
     // Semantic cleanup: the terminal failure closed the ticket and removed its temp
     // dir, so a retry reports expiry and the temp root is empty.
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
     assert.deepEqual(fs.readdirSync(tempRoot), []);
   } finally {
     if (previousTmpDir === undefined) delete process.env.TMPDIR;
@@ -537,11 +714,19 @@ test('an ingress owner aborted mid-hash cancels the finalize with its typed reas
 test('finalize with a live ingress signal succeeds through the owned post-body phases', async () => {
   const bytes = Buffer.from('OWNED');
   const uploadId = beginUpload(bytes).uploadId;
-  await receiveResumableUploadChunk({ uploadId, req: request(bytes) });
-  const controller = new AbortController();
-  const finalized = await finalizeResumableUpload(uploadId, undefined, {
-    signal: controller.signal,
+  await receiveResumableUploadChunk({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    uploadId,
+    req: request(bytes),
   });
+  const controller = new AbortController();
+  const finalized = await finalizeResumableUpload(
+    uploadId,
+    { tenantId: undefined, leaseVerifier: null },
+    {
+      signal: controller.signal,
+    },
+  );
   try {
     assert.equal(controller.signal.aborted, false);
     assert.equal(fs.readFileSync(finalized.artifactPath, 'utf8'), 'OWNED');
@@ -557,6 +742,7 @@ test('idempotent preflight does not extend upload expiry', async () => {
     const options = uploadOptions(bytes);
     const uploadId = beginResumableUpload(options).uploadId;
     await receiveResumableUploadChunk({
+      owner: { tenantId: undefined, leaseVerifier: null },
       uploadId,
       req: request(Buffer.from('A'), { 'content-range': 'bytes 0-0/2' }),
     });
@@ -565,8 +751,80 @@ test('idempotent preflight does not extend upload expiry', async () => {
     assert.equal(beginResumableUpload(options).uploadId, uploadId);
 
     await vi.advanceTimersByTimeAsync(60 * 1000);
-    await assert.rejects(finalizeResumableUpload(uploadId), /not found or expired/i);
+    await assert.rejects(
+      finalizeResumableUpload(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      /not found or expired/i,
+    );
   } finally {
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    vi.useRealTimers();
+  }
+});
+
+test('upload preflights reserve tenant capacity and preserve idempotent tickets', async () => {
+  vi.useFakeTimers();
+  try {
+    const options = {
+      ...uploadOptions(Buffer.alloc(0)),
+      owner: { tenantId: 'quota-tenant', leaseVerifier: null },
+      sizeBytes: 2 * 1024 * 1024 * 1024,
+    };
+    const first = beginResumableUpload(options);
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    assert.equal(beginResumableUpload(options).uploadId, first.uploadId);
+    assert.throws(
+      () => beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() }),
+      (error: unknown) =>
+        error instanceof AppError && error.details?.reason === 'UPLOAD_CAPACITY_EXCEEDED',
+    );
+  } finally {
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    vi.useRealTimers();
+  }
+});
+
+test('expired upload keeps staged capacity through a failed removal and retry', async () => {
+  vi.useFakeTimers();
+  const cleanupStarted = acceptedWrite();
+  const cleanupAllowed = acceptedWrite();
+  const cleanupFinished = acceptedWrite();
+  vi.spyOn(fs.promises, 'rm').mockImplementationOnce(async () => {
+    cleanupStarted.resolve();
+    await cleanupAllowed.promise;
+    cleanupFinished.resolve();
+    throw Object.assign(new Error('staging directory is busy'), { code: 'EBUSY' });
+  });
+  try {
+    const options = {
+      ...uploadOptions(Buffer.alloc(0)),
+      owner: { tenantId: 'expiry-capacity-tenant', leaseVerifier: null },
+      sizeBytes: 2 * 1024 * 1024 * 1024,
+    };
+    beginResumableUpload(options);
+    await vi.advanceTimersByTimeAsync(60 * 1000);
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+    await cleanupStarted.promise;
+    const beginNext = () =>
+      beginResumableUpload({ ...options, uploadAttemptId: crypto.randomUUID() });
+    const assertCapacityHeld = () =>
+      assert.throws(
+        beginNext,
+        (error: unknown) =>
+          error instanceof AppError && error.details?.reason === 'UPLOAD_CAPACITY_EXCEEDED',
+      );
+    assertCapacityHeld();
+    cleanupAllowed.resolve();
+    await cleanupFinished.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    assertCapacityHeld();
+    await vi.advanceTimersByTimeAsync(30_000);
+    beginNext();
+  } finally {
+    cleanupAllowed.resolve();
+    vi.restoreAllMocks();
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     vi.useRealTimers();
   }
@@ -578,6 +836,7 @@ function beginUpload(bytes: Buffer): ReturnType<typeof beginResumableUpload> {
 
 function uploadOptions(bytes: Buffer): Parameters<typeof beginResumableUpload>[0] {
   return {
+    owner: { tenantId: undefined, leaseVerifier: null },
     baseUrl: 'http://127.0.0.1:1234',
     tokenHeaders: {},
     uploadAttemptId: crypto.randomUUID(),

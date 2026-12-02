@@ -183,7 +183,6 @@ test('request router joins viewport admission to execution, recording, and ref i
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: harness.gateway,
-    trackDownloadableArtifact: () => 'artifact',
   });
 
   const response = await handler({

@@ -87,7 +87,6 @@ function setup(): Harness {
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { root, sessionStore, session, handleRequest };
 }

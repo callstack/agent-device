@@ -76,7 +76,7 @@ function makeHandler() {
       sessionStore,
       leaseRegistry: new LeaseRegistry(),
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: () => 'artifact-id',
+
       // Both subjects reach bound runtimes now — `app-switcher` through R56 and `scroll` through
       // R53 — so the handler needs an owner admitting `appSwitcher` and `scrollDirection` alike.
       deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,

@@ -24,7 +24,6 @@ function createHandler() {
     sessionStore: makeSessionStore('agent-device-router-record-flags-'),
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 }
 

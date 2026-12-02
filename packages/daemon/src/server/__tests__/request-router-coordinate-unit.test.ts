@@ -189,7 +189,7 @@ function makeHandler(device: DeviceInfo | null = ANDROID_EMULATOR) {
     deviceInventoryGateways: createTestDeviceInventoryGateways({
       local: async () => [ANDROID_EMULATOR, IOS_SIMULATOR],
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     deviceRuntimeGateway: gateway,
     androidObservation: clearAndroidObservationFixture,
   });

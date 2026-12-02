@@ -1,3 +1,5 @@
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { assertReplayScriptSourcesWithinLimit } from '@agent-device/replay-port/script-source';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { validateAndNormalizeBatchSteps } from '@agent-device/command-registry/batch';
@@ -9,6 +11,8 @@ const REMOTE_HOST_INPUT_REASONS = {
   // A remote request supplied a host path or other host input (`details.field`), which a remote
   // daemon refuses.
   denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
+  // The managed browser cannot confine a remote tenant's network traffic.
+  webBrowserUnconfined: { reason: 'remote_web_browser_unconfined' },
 } as const satisfies ReasonTable<'remote daemon'>;
 
 const HOST_PATH_FIELDS = [
@@ -27,6 +31,8 @@ const HOST_PATH_FIELDS = [
 
 /** Remote callers choose client destinations; only the daemon chooses host output paths. */
 export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest {
+  if (request.command === 'replay' || request.command === 'test')
+    assertReplayScriptSourcesWithinLimit(request.flags as Record<string, unknown> | undefined);
   if (!request.internal?.publicNetworkOnly) return request;
   const { cwd: _cwd, ...meta } = request.meta ?? {};
   const command = request.command;
@@ -214,4 +220,18 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
     retriable: false,
     hint,
   });
+}
+
+export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+  if (
+    !request.internal?.publicNetworkOnly ||
+    device.platform !== 'web' ||
+    request.command === 'close'
+  )
+    return;
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'Remote web sessions require a browser that confines public-network traffic.',
+    { reason: REMOTE_HOST_INPUT_REASONS.webBrowserUnconfined.reason, retriable: false },
+  );
 }

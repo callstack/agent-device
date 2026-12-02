@@ -130,6 +130,11 @@ test('the rpc boundary never accepts internal request fields from the wire', asy
           command: 'snapshot',
           positionals: [],
           internal: {
+            principal: 'attested',
+            admittedArtifactScope: {
+              principal: 'attested',
+              owner: { tenantId: 'forged', leaseVerifier: 'forged' },
+            },
             observationOnly: true,
             replayPlanStep: true,
             replayTargetGuard: { ref: '@e1' },
@@ -140,9 +145,9 @@ test('the rpc boundary never accepts internal request fields from the wire', asy
 
     assert.equal(response.status, 200);
     assert.equal(received.length, 1);
-    assert.equal(
+    assert.deepEqual(
       received[0]?.internal,
-      undefined,
+      { principal: 'local' },
       'a wire-supplied `internal` must never reach the daemon request',
     );
   } finally {
@@ -271,14 +276,18 @@ test('remote HTTP accepts an uploaded path artifact without resolving the client
   const root = mkdtempForTestSync('agent-device-http-uploaded-path-');
   const artifactPath = path.join(root, 'uploaded.apk');
   fs.writeFileSync(artifactPath, 'uploaded');
-  const uploadedArtifactId = trackUploadedArtifact({ artifactPath, tempDir: root });
+  const uploadedArtifactId = trackUploadedArtifact({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    artifactPath,
+    tempDir: root,
+  });
   const hookPath = writeAllowingAuthHook(root);
   const received: DaemonRequest[] = [];
   const server = await createDaemonHttpServer({
     env: remoteHttpEnvironment(hookPath),
     handleRequest: async (request): Promise<DaemonResponse> => {
       received.push(request);
-      const resolved = resolveInstallSource(request);
+      const resolved = resolveInstallSource(request, { tenantId: undefined, leaseVerifier: null });
       try {
         assert.equal(resolved.source.kind, 'path');
         assert.equal(resolved.source.path, artifactPath);
@@ -336,7 +345,7 @@ test('local command RPC keeps host paths unrestricted', async (t) => {
       kind: 'path',
       path: '/tmp/local.apk',
     });
-    assert.equal(received[0]?.internal, undefined);
+    assert.deepEqual(received[0]?.internal, { principal: 'local' });
   } finally {
     await closeLoopbackServer(server);
   }

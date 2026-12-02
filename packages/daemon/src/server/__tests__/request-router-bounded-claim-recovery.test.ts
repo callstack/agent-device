@@ -176,7 +176,6 @@ function route(
           ? options.inventory(request)
           : (options.inventory ?? [device]),
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, runtime, recovery, sessionStore };
 }

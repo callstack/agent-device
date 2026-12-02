@@ -65,7 +65,6 @@ function selectionHandler(
         }),
       },
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, sessionStore, inspectFacts };
 }

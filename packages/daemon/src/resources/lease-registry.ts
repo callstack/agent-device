@@ -515,10 +515,7 @@ export class LeaseRegistry {
     return Array.from(this.leases.values()).map((entry) => ({ ...entry }));
   }
 
-  recordProviderSession(
-    lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'leaseProvider' | 'expiresAt'>,
-    providerSessionId: string,
-  ): void {
+  recordProviderSession(lease: DeviceLease, providerSessionId: string): void {
     this.cleanupExpiredLeases();
     const releasedAt = lease.expiresAt <= this.now() ? lease.expiresAt : undefined;
     this.providerSessionOwnership.record(lease, providerSessionId);
@@ -531,6 +528,8 @@ export class LeaseRegistry {
     provider?: string;
     providerSessionId?: string;
     tenantId?: string;
+    leaseId?: string;
+    runId?: string;
   }): ProviderSessionOwnership | undefined {
     this.cleanupExpiredLeases();
     return this.providerSessionOwnership.resolve(params);

@@ -1,3 +1,9 @@
+import {
+  assertArtifactOwner,
+  type ArtifactOwner,
+  removeStagedUpload,
+  removeStagedUploadAsync,
+} from '../resources/artifact-tracking.ts';
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -7,7 +13,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { extractTarInstallableArtifact } from './artifact-archive.ts';
 import {
-  requireTenantOwnedEntry,
+  expiredTenantOwnedEntryError,
   TENANT_RESOURCE_REASONS,
   type TenantOwnedResourceKind,
 } from '../core/tenant-owned-entry.ts';
@@ -18,11 +24,14 @@ import {
 } from './artifact-download.ts';
 import { computeUploadHash, receiveResumableTransfer } from './resumable-upload-transfer.ts';
 import { resolveIngressFailure, throwIfIngressAborted } from './upload-ingress.ts';
+import { reserveUploadCapacity, type UploadCapacityReservation } from './upload-capacity.ts';
 
 const UPLOAD_FINALIZE_REASONS = {
   // Finalizing the upload failed, and removing its staged files failed too; `details.originalError`
   // holds the first failure.
   cleanupFailed: { reason: 'UPLOAD_FINALIZE_CLEANUP_FAILED' },
+  // A staged upload belongs to another lease of the same tenant.
+  leaseMismatch: { reason: 'RESUMABLE_UPLOAD_LEASE_MISMATCH' },
 } as const satisfies ReasonTable<'uploads'>;
 
 const RESUMABLE_UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000;
@@ -43,11 +52,7 @@ const resumableUploads = (): ResumableUploadState =>
     (state) => {
       for (const entry of state.byId.values()) {
         clearTimeout(entry.timer);
-        try {
-          fs.rmSync(entry.tempDir, { recursive: true, force: true });
-        } catch {
-          // best-effort cleanup only
-        }
+        removeStagedUpload(entry.tempDir, entry.reservation.release);
       }
     },
   );
@@ -64,7 +69,7 @@ export type BeginResumableUploadOptions = {
   artifactType: 'file' | 'app-bundle';
   platform?: string;
   contentType?: string;
-  tenantId?: string;
+  owner: ArtifactOwner;
 };
 
 type ResumableUploadEntry = {
@@ -77,14 +82,14 @@ type ResumableUploadEntry = {
   sha256: string;
   artifactType: 'file' | 'app-bundle';
   platform?: string;
-  tenantId?: string;
+  owner: ArtifactOwner;
   timer?: ReturnType<typeof setTimeout>;
   generation: number;
   tail: Promise<void>;
   /** Aborts the active receive with the ticket's typed expiry. */
   activeReceive?: AbortController;
   closed: boolean;
-  finalized: boolean;
+  reservation: UploadCapacityReservation;
 };
 
 type ResumableUploadTicket = {
@@ -113,9 +118,8 @@ export function beginResumableUpload(
   try {
     publish(ticket);
   } catch (error) {
-    if (!existing) {
-      closeEntry(entry);
-      fs.rmSync(entry.tempDir, { recursive: true, force: true });
+    if (!existing && closeEntry(entry)) {
+      removeStagedUpload(entry.tempDir, entry.reservation.release);
     }
     throw error;
   }
@@ -145,14 +149,14 @@ function describeResumableUploadTicket(
 export async function receiveResumableUploadChunk(params: {
   uploadId: string;
   req: IncomingMessage;
-  tenantId?: string;
+  owner: ArtifactOwner;
   signal?: AbortSignal;
   /** The request owner's commit gate; the chunk offset commits through it. */
   commit?: <T>(work: () => T) => T;
   onAcceptedBytes?: (bytes: number) => void;
   onBodyComplete?: () => void;
 }): Promise<{ complete: boolean; offset: number }> {
-  const entry = requireResumableUpload(params.uploadId, params.tenantId);
+  const entry = requireResumableUpload(params.uploadId, params.owner);
   // The ticket's own expiry reaches the receive through this controller, never by
   // destroying the request: the request owner ends the exchange in response order.
   const ticketExpiry = new AbortController();
@@ -200,10 +204,10 @@ export type FinalizeUploadIngressLink = {
 
 export async function finalizeResumableUpload(
   uploadId: string,
-  tenantId?: string,
+  owner: ArtifactOwner,
   ingress?: FinalizeUploadIngressLink,
-): Promise<{ artifactPath: string; tempDir: string }> {
-  const entry = requireResumableUpload(uploadId, tenantId);
+): Promise<{ artifactPath: string; tempDir: string; releaseReservation: () => void }> {
+  const entry = requireResumableUpload(uploadId, owner);
   const signal = ingress?.signal;
   // The owner's typed expiry, including a recorded deadline whose timer has not run yet.
   const ensureActive = () => {
@@ -231,7 +235,8 @@ export async function finalizeResumableUpload(
       }
       // A complete finalize is active work that owns the entry: disarm the idle timer so
       // expiry cannot fire during the post-write checks (hash, extraction, rename). Both
-      // terminal outcomes close the entry and clean up through closeEntry (#4441).
+      // terminal outcomes close the entry; failed finalize removes staged bytes before
+      // releasing capacity (#4441).
       disarmResumableUploadTimer(entry);
       try {
         ensureActive();
@@ -246,8 +251,12 @@ export async function finalizeResumableUpload(
         ensureActive();
         const artifactPath = await materializeFinalArtifact(entry, signal);
         ensureActive();
-        markFinalized(entry);
-        return { artifactPath, tempDir: entry.tempDir };
+        closeEntry(entry);
+        return {
+          artifactPath,
+          tempDir: entry.tempDir,
+          releaseReservation: entry.reservation.release,
+        };
       } catch (error) {
         // Joined cleanup runs on every terminal failure; the typed first failure —
         // including an abort-owned one mapped back to the owner's reason — is rethrown.
@@ -263,29 +272,37 @@ function createResumableUploadEntry(
   key: string,
 ): ResumableUploadEntry {
   const id = crypto.randomUUID();
-  const tempDir = createArtifactTempDir('upload');
-  const payloadPath = path.join(tempDir, 'payload');
-  fs.writeFileSync(payloadPath, '');
-  const entry: ResumableUploadEntry = {
-    id,
-    key,
-    tempDir,
-    payloadPath,
-    fileName: sanitizeArtifactFilename(options.fileName),
-    sizeBytes: options.sizeBytes,
-    sha256: options.sha256.toLowerCase(),
-    artifactType: options.artifactType,
-    platform: options.platform,
-    tenantId: options.tenantId,
-    generation: 0,
-    tail: Promise.resolve(),
-    closed: false,
-    finalized: false,
-  };
-  RESUMABLE_UPLOADS_BY_ID().set(id, entry);
-  RESUMABLE_UPLOADS_BY_KEY().set(key, id);
-  refreshResumableUploadTimer(entry);
-  return entry;
+  const reservation = reserveUploadCapacity(options.owner.tenantId, options.sizeBytes);
+  let tempDir: string | undefined;
+  try {
+    tempDir = createArtifactTempDir('upload');
+    const payloadPath = path.join(tempDir, 'payload');
+    fs.writeFileSync(payloadPath, '');
+    const entry: ResumableUploadEntry = {
+      id,
+      key,
+      tempDir,
+      payloadPath,
+      fileName: sanitizeArtifactFilename(options.fileName),
+      sizeBytes: options.sizeBytes,
+      sha256: options.sha256.toLowerCase(),
+      artifactType: options.artifactType,
+      platform: options.platform,
+      owner: options.owner,
+      generation: 0,
+      tail: Promise.resolve(),
+      closed: false,
+      reservation,
+    };
+    RESUMABLE_UPLOADS_BY_ID().set(id, entry);
+    RESUMABLE_UPLOADS_BY_KEY().set(key, id);
+    refreshResumableUploadTimer(entry);
+    return entry;
+  } catch (error) {
+    if (tempDir) removeStagedUpload(tempDir, reservation.release);
+    else reservation.release();
+    throw error;
+  }
 }
 
 function refreshResumableUploadTimer(entry: ResumableUploadEntry): void {
@@ -310,15 +327,14 @@ function disarmResumableUploadTimer(entry: ResumableUploadEntry): void {
 }
 
 function expireEntry(entry: ResumableUploadEntry, generation: number): void {
-  if (entry.generation !== generation || entry.closed) return;
-  closeEntry(entry);
+  if (entry.generation !== generation || !closeEntry(entry)) return;
   entry.activeReceive?.abort(
     new AppError('COMMAND_FAILED', 'Upload expired while receiving data', {
       reason: TENANT_RESOURCE_REASONS.expired.reason,
     }),
   );
   const cleanup = entry.tail.then(async () => {
-    if (!entry.finalized) await fs.promises.rm(entry.tempDir, { recursive: true, force: true });
+    await removeStagedUploadAsync(entry.tempDir, entry.reservation.release);
   });
   entry.tail = cleanup.catch(() => {});
 }
@@ -341,7 +357,7 @@ async function runExclusive<T>(
         throwIfIngressAborted(signal);
       },
     );
-    if (entry.closed) requireResumableUpload(entry.id, entry.tenantId);
+    if (entry.closed) requireResumableUpload(entry.id, entry.owner);
     // The close check above runs first, so a close/cancel race keeps the close side's
     // typed expiry error, and the entry's ownership is untouched either way (#4441).
     throwIfIngressAborted(signal);
@@ -370,29 +386,30 @@ async function materializeFinalArtifact(
     await fs.promises.rename(entry.payloadPath, artifactPath);
     return artifactPath;
   }
+  let expandedBytes = 0;
   const artifactPath = await extractTarInstallableArtifact({
     archivePath: entry.payloadPath,
     tempDir: entry.tempDir,
     platform: entry.platform === 'android' ? 'android' : 'ios',
     expectedRootName: entry.fileName,
     signal,
+    reserveExpandedBytes: (bytes) => {
+      expandedBytes = bytes;
+      entry.reservation.addBytes(bytes);
+    },
   });
   await fs.promises.rm(entry.payloadPath, { force: true });
+  entry.reservation.setBytes(expandedBytes);
   return artifactPath;
-}
-
-function markFinalized(entry: ResumableUploadEntry): void {
-  entry.finalized = true;
-  closeEntry(entry);
 }
 
 async function cleanupTerminalFinalizeFailure(
   entry: ResumableUploadEntry,
   originalError: unknown,
 ): Promise<unknown> {
-  closeEntry(entry);
+  if (!closeEntry(entry)) return originalError;
   try {
-    await fs.promises.rm(entry.tempDir, { recursive: true, force: true });
+    await removeStagedUploadAsync(entry.tempDir, entry.reservation.release);
     return originalError;
   } catch (cleanupError) {
     return new AppError(
@@ -408,27 +425,24 @@ async function cleanupTerminalFinalizeFailure(
 }
 
 async function terminateEntry(entry: ResumableUploadEntry): Promise<void> {
-  closeEntry(entry);
-  await fs.promises.rm(entry.tempDir, { recursive: true, force: true }).catch(() => {});
+  if (!closeEntry(entry)) return;
+  await removeStagedUploadAsync(entry.tempDir, entry.reservation.release).catch(() => {});
 }
 
-function closeEntry(entry: ResumableUploadEntry): void {
+function closeEntry(entry: ResumableUploadEntry): boolean {
+  if (entry.closed) return false;
   entry.closed = true;
   if (entry.timer) clearTimeout(entry.timer);
   RESUMABLE_UPLOADS_BY_ID().delete(entry.id);
   RESUMABLE_UPLOADS_BY_KEY().delete(entry.key);
+  return true;
 }
 
-function requireResumableUpload(
-  uploadId: string,
-  tenantId: string | undefined,
-): ResumableUploadEntry {
-  return requireTenantOwnedEntry(
-    RESUMABLE_UPLOADS_BY_ID(),
-    uploadId,
-    tenantId,
-    RESUMABLE_UPLOAD_RESOURCE,
-  );
+function requireResumableUpload(uploadId: string, owner: ArtifactOwner): ResumableUploadEntry {
+  const entry = RESUMABLE_UPLOADS_BY_ID().get(uploadId);
+  if (!entry) throw expiredTenantOwnedEntryError(RESUMABLE_UPLOAD_RESOURCE, uploadId);
+  assertArtifactOwner(entry.owner, owner);
+  return entry;
 }
 
 function validateResumableUploadOptions(options: BeginResumableUploadOptions): void {
@@ -447,7 +461,8 @@ function validateResumableUploadOptions(options: BeginResumableUploadOptions): v
 
 function buildResumableUploadKey(options: BeginResumableUploadOptions): string {
   return [
-    options.tenantId ?? '',
+    options.owner.tenantId ?? '',
+    options.owner.leaseVerifier ?? '',
     options.uploadAttemptId,
     options.sha256.toLowerCase(),
     String(options.sizeBytes),

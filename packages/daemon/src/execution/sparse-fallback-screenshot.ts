@@ -1,3 +1,5 @@
+import { admittedArtifactOwner, commitProducedOutput } from '../resources/artifact-tracking.ts';
+import type { DaemonArtifact } from '@agent-device/kernel/contracts';
 import type { DeviceRotation } from '@agent-device/contracts/device';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import type { SnapshotQualityVerdict } from '@agent-device/kernel/snapshot';
@@ -13,13 +15,7 @@ import type { SessionState } from '../core/session-state.ts';
 
 export type SparseFallbackScreenshot = {
   path: string;
-  artifact: {
-    field: 'fallbackScreenshotPath';
-    artifactType: 'screenshot';
-    path: string;
-    fileName: string;
-    displayRotation?: DeviceRotation;
-  };
+  artifact: DaemonArtifact;
 };
 
 /**
@@ -52,15 +48,19 @@ export async function captureSparseFallbackScreenshot(
   const captured = await captureFallbackScreenshot({ ...params, session });
   if (captured === undefined) return undefined;
   const { path, displayRotation } = captured;
+  const owner = admittedArtifactOwner(params.req);
   return {
     path,
-    artifact: {
-      field: 'fallbackScreenshotPath',
-      artifactType: 'screenshot',
-      path,
-      fileName: 'snapshot-fallback.png',
-      ...(displayRotation ? { displayRotation } : {}),
-    },
+    artifact: commitProducedOutput(
+      {
+        artifactPath: path,
+        artifactType: 'screenshot',
+        fileName: 'snapshot-fallback.png',
+        displayRotation,
+      },
+      owner,
+      { field: 'fallbackScreenshotPath', fileName: 'snapshot-fallback.png' },
+    ),
   };
 }
 

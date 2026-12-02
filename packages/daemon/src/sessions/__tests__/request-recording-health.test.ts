@@ -220,7 +220,6 @@ test.each(['rebuild', 'retire'] as const)(
       prepareLockedRequestScope({
         scope,
         sessionStore: store,
-        trackDownloadableArtifact: () => 'artifact',
       }),
     );
     const outcome = prepared.then(

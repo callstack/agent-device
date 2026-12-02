@@ -1,3 +1,4 @@
+import { admittedArtifactOwner, commitProducedOutput } from '../../resources/artifact-tracking.ts';
 import {
   getRequestDeadlineMs,
   getRequestSignal,
@@ -168,7 +169,14 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
           },
         }
       : req;
+  const outputOwner = admittedArtifactOwner(req);
   return await runReplayTestCommand({
+    commitArtifact: ({ path: artifactPath, ...delivery }) =>
+      commitProducedOutput(
+        { artifactPath, artifactType: delivery.artifactType, fileName: delivery.fileName },
+        outputOwner,
+        delivery,
+      ),
     ...splitReplayCommandRequest(suiteRequest),
     host,
     session: createReplaySession(sessionName, logPath, sessionStore, capture),

@@ -43,7 +43,6 @@ export function createHumanControlHarness() {
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     androidObservation: clearAndroidObservationFixture,
     platformResourceCleanup: platformResourceCleanupFixture(),
-    trackDownloadableArtifact: () => 'artifact-1',
   });
   return { registry, lease, sessionStore, sessionName, handleRequest };
 }

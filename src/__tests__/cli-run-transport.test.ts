@@ -25,6 +25,212 @@ afterEach(() => {
 
 class ProcessExit extends Error {}
 
+test.each(['artifact-lookup', 'default'])('artifact query scope in %s', async (session) => {
+  const { root, home, project } = makeTempWorkspace();
+  const stateDir = path.join(root, 'state');
+  const remoteConfigPath = path.join(project, 'remote.json');
+  fs.writeFileSync(
+    remoteConfigPath,
+    JSON.stringify({ leaseId: 'b'.repeat(32), runId: 'current-run' }),
+  );
+  const now = new Date().toISOString();
+  writeRemoteConnectionState({
+    stateDir,
+    state: {
+      version: 1,
+      session: 'default',
+      remoteConfigPath,
+      remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
+      daemon: { baseUrl: 'http://127.0.0.1:7001', transport: 'http' },
+      tenant: 'tenant',
+      runId: 'current-run',
+      leaseId: 'b'.repeat(32),
+      leaseProvider: 'browserstack',
+      connectedAt: now,
+      updatedAt: now,
+    },
+  });
+  const sent: Array<Omit<DaemonRequest, 'token'>> = [];
+  const transportForHost = () => async (request: Omit<DaemonRequest, 'token'>) => {
+    sent.push(request);
+    return {
+      ok: true,
+      data: { source: 'daemon', status: 'ready', artifacts: [] },
+    } satisfies DaemonResponse;
+  };
+  const host = {
+    env: {
+      HOME: home,
+      PATH: process.env.PATH,
+      ...(session === 'artifact-lookup'
+        ? { AGENT_DEVICE_DAEMON_BASE_URL: 'http://127.0.0.1:7001' }
+        : {}),
+    },
+    cwd: project,
+  };
+  vi.spyOn(process, 'exit').mockImplementation((() => {
+    throw new ProcessExit();
+  }) as never);
+  vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const owningLeaseId = 'a'.repeat(32);
+  const args = [
+    'artifacts',
+    '--state-dir',
+    stateDir,
+    '--session',
+    session,
+    '--tenant',
+    'tenant',
+    '--json',
+  ];
+  const owningRunArgs = [...args, '--run-id', 'owning-run'];
+  const deps = { sendToDaemon: vi.fn(), transportForHost };
+
+  await runCli(
+    [
+      ...args,
+      ...(session === 'artifact-lookup' ? ['--provider', 'browserstack'] : []),
+      '--provider-session',
+      'current-provider-session',
+    ],
+    deps,
+    host,
+  );
+  await runCli(
+    [...args, '--provider', 'testmu', '--provider-session', 'different-provider-session'],
+    deps,
+    host,
+  );
+  await runCli([...owningRunArgs, '--lease-id', owningLeaseId], deps, host);
+  await runCli(
+    [
+      ...owningRunArgs,
+      '--provider',
+      'browserstack',
+      '--provider-session',
+      'historical-provider-session',
+    ],
+    deps,
+    host,
+  );
+  await runCli(
+    [
+      ...owningRunArgs,
+      'historical-provider-session',
+      '--provider',
+      'testmu',
+      '--lease-id',
+      owningLeaseId,
+    ],
+    deps,
+    host,
+  );
+  const configPath = path.join(project, 'operator.json');
+  fs.writeFileSync(configPath, JSON.stringify({ leaseId: owningLeaseId, runId: 'config-run' }));
+  await runCli(
+    [...args, '--config', configPath, '--provider', 'browserstack', 'historical-provider-session'],
+    deps,
+    host,
+  );
+  await runCli([...args, '--config', configPath], deps, host);
+  await runCli(
+    [
+      ...args,
+      ...(session === 'artifact-lookup' ? ['--provider', 'browserstack'] : []),
+      'historical-provider-session',
+    ],
+    deps,
+    { ...host, env: { ...host.env, AGENT_DEVICE_RUN_ID: 'env-run' } },
+  );
+
+  assert.deepEqual(
+    sent.map((request) => ({
+      command: request.command,
+      daemonBaseUrl: request.flags?.daemonBaseUrl,
+      tenantId: request.meta?.tenantId,
+      runId: request.meta?.runId,
+      leaseId: request.meta?.leaseId,
+      provider: request.meta?.leaseProvider,
+      providerSessionId: request.flags?.providerSessionId,
+    })),
+    [
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: session === 'default' ? 'current-run' : undefined,
+        leaseId: session === 'default' ? 'b'.repeat(32) : undefined,
+        provider: 'browserstack',
+        providerSessionId: 'current-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: undefined,
+        leaseId: undefined,
+        provider: 'testmu',
+        providerSessionId: 'different-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'owning-run',
+        leaseId: owningLeaseId,
+        provider: undefined,
+        providerSessionId: undefined,
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'owning-run',
+        leaseId: undefined,
+        provider: 'browserstack',
+        providerSessionId: 'historical-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'owning-run',
+        leaseId: owningLeaseId,
+        provider: 'testmu',
+        providerSessionId: 'historical-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'config-run',
+        leaseId: owningLeaseId,
+        provider: 'browserstack',
+        providerSessionId: 'historical-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'config-run',
+        leaseId: owningLeaseId,
+        provider: undefined,
+        providerSessionId: undefined,
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'env-run',
+        leaseId: undefined,
+        provider: 'browserstack',
+        providerSessionId: 'historical-provider-session',
+      },
+    ],
+  );
+});
+
 test('a CLI run builds one transport, shared by the remote-materialization client and the command client', async () => {
   const { root, home, project } = makeTempWorkspace();
   const stateDir = path.join(root, 'state');

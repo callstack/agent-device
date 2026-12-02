@@ -275,3 +275,20 @@ function makeRequest(overrides: Partial<DaemonRequest> = {}): DaemonRequest {
     ...overrides,
   };
 }
+
+test('detached output release keeps presented proof after the producing lease ends', () => {
+  const req = admitRequestLeaseForLockedScope({
+    env: process.env,
+    leaseRegistry: new LeaseRegistry(),
+    session: undefined,
+    req: makeRequest({
+      command: 'release_materialized_paths',
+      meta: { tenantId: 'tenant-a', leaseId: 'a'.repeat(32) },
+    }),
+  });
+  expect(req.internal?.admittedLease).toBeUndefined();
+  expect(req.internal?.admittedArtifactScope).toMatchObject({
+    principal: 'declared',
+    owner: { tenantId: 'tenant-a', leaseVerifier: expect.any(String) },
+  });
+});

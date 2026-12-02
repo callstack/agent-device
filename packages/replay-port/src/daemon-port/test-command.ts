@@ -310,6 +310,7 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
         data: attachRemoteReplayTestArtifacts(
           outcome.data,
           req,
+          command.commitArtifact,
           command.recordingOutputs?.(),
           command.publicNetworkOnly,
         ),
@@ -371,6 +372,7 @@ function withOriginalTestRefusalGuidance(
 export function attachRemoteReplayTestArtifacts(
   data: ReplaySuiteResult,
   req: DaemonWireRequest,
+  commitArtifact: ReplayTestCommand['commitArtifact'],
   recordings: readonly ReplaySuiteRecordingArtifact[] = [],
   publicNetworkOnly = false,
 ): DaemonResponseData {
@@ -434,7 +436,7 @@ export function attachRemoteReplayTestArtifacts(
   return {
     ...rewritten,
     artifacts: [
-      {
+      commitArtifact({
         field: 'artifactsDir',
         artifactType: 'test-artifacts',
         path: daemonRoot,
@@ -442,7 +444,7 @@ export function attachRemoteReplayTestArtifacts(
         // top-level entry already supplies the invocation-id segment on extraction.
         localPath: clientRoot,
         fileName: path.basename(daemonRoot),
-      },
+      }),
     ],
   };
 }

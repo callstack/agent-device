@@ -1,3 +1,4 @@
+import { admittedArtifactOwner } from '../../resources/artifact-tracking.ts';
 import { resolveCommandAndroidAvdSelection } from '../../core/daemon-command-registry.ts';
 import { INSTALL_SOURCE_DEPLOY_LEDGER_RESERVE_MS } from '@agent-device/command-registry/timeout-policy';
 import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
@@ -69,7 +70,7 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
   let retained: RetainedMaterializedPaths | undefined;
   try {
     const retention = resolveRetention(req);
-    resolvedSource = resolveInstallSource(req);
+    resolvedSource = resolveInstallSource(req, admittedArtifactOwner(req));
     let device = await resolveInstallDevice(
       session,
       req,
@@ -132,9 +133,10 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     return { ok: true, data };
   } catch (error) {
     if (retained) {
-      await cleanupRetainedMaterializedPaths(retained.materializationId, req.meta?.tenantId).catch(
-        () => {},
-      );
+      await cleanupRetainedMaterializedPaths(
+        retained.materializationId,
+        admittedArtifactOwner(req),
+      ).catch(() => {});
     }
     return { ok: false, error: normalizeError(error) };
   } finally {
@@ -152,7 +154,7 @@ export async function handleReleaseMaterializedPathsCommand(params: {
     if (!materializationId) {
       throw new AppError('INVALID_ARGS', 'release_materialized_paths requires a materializationId');
     }
-    await cleanupRetainedMaterializedPaths(materializationId, req.meta?.tenantId);
+    await cleanupRetainedMaterializedPaths(materializationId, admittedArtifactOwner(req));
     return { ok: true, data: { released: true, materializationId } };
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
@@ -220,7 +222,7 @@ async function retainIfRequested(params: {
   return await retainMaterializedPaths({
     archivePath: params.artifact.archivePath,
     installablePath: params.artifact.installablePath,
-    tenantId: params.req.meta?.tenantId,
+    owner: admittedArtifactOwner(params.req),
     sessionName: params.session ? params.sessionName : undefined,
     ttlMs: params.retention.ttlMs,
   });

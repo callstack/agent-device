@@ -69,7 +69,7 @@ async function scrollWhileRecording(params: {
     sessionStore: params.sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     deviceRuntimeGateway: gestureDeviceRuntimeGateway,
     androidObservation: params.observation,
   });

@@ -13,7 +13,11 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 test.each([1.5, Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 2_147_483_648])(
   'retainMaterializedPaths rejects unsupported TTL %s',
   async (ttlMs) => {
-    const failure = await retainMaterializedPaths({ installablePath: '/missing', ttlMs }).then(
+    const failure = await retainMaterializedPaths({
+      owner: { tenantId: undefined, leaseVerifier: null },
+      installablePath: '/missing',
+      ttlMs,
+    }).then(
       () => null,
       (error: unknown) => error,
     );
@@ -31,6 +35,7 @@ test('maximum TTL schedules the supported delay and reports matching expiry', as
   fs.mkdirSync(appPath);
   try {
     const retained = await retainMaterializedPaths({
+      owner: { tenantId: undefined, leaseVerifier: null },
       installablePath: appPath,
       ttlMs: 2_147_483_647,
     });
@@ -54,6 +59,7 @@ test('retainMaterializedPaths copies file and directory artifacts into managed s
   fs.writeFileSync(path.join(appPath, 'Info.plist'), 'plist');
 
   const retained = await retainMaterializedPaths({
+    owner: { tenantId: undefined, leaseVerifier: null },
     archivePath,
     installablePath: appPath,
     ttlMs: 60_000,
@@ -66,7 +72,10 @@ test('retainMaterializedPaths copies file and directory artifacts into managed s
   assert.equal(fs.readFileSync(retained.archivePath ?? '', 'utf8'), 'archive-bytes');
   assert.equal(fs.readFileSync(path.join(retained.installablePath, 'Info.plist'), 'utf8'), 'plist');
 
-  await cleanupRetainedMaterializedPaths(retained.materializationId);
+  await cleanupRetainedMaterializedPaths(retained.materializationId, {
+    tenantId: undefined,
+    leaseVerifier: null,
+  });
   assert.equal(fs.existsSync(retained.archivePath ?? ''), false);
   assert.equal(fs.existsSync(retained.installablePath), false);
 
@@ -80,6 +89,7 @@ test('cleanupRetainedMaterializedPathsForSession removes retained paths bound to
   fs.writeFileSync(path.join(appPath, 'Info.plist'), 'plist');
 
   const retained = await retainMaterializedPaths({
+    owner: { tenantId: undefined, leaseVerifier: null },
     installablePath: appPath,
     sessionName: 'session-one',
     ttlMs: 60_000,
@@ -93,7 +103,10 @@ test('cleanupRetainedMaterializedPathsForSession removes retained paths bound to
 });
 
 test('cleanup of unknown materialization reports expiry with a recovery hint', async () => {
-  const error = await cleanupRetainedMaterializedPaths('missing-id').then(
+  const error = await cleanupRetainedMaterializedPaths('missing-id', {
+    tenantId: undefined,
+    leaseVerifier: null,
+  }).then(
     () => null,
     (error: unknown) => error,
   );
@@ -111,12 +124,16 @@ test('cleanup of tenant-owned materialization rejects other tenants', async () =
   fs.mkdirSync(appPath, { recursive: true });
 
   const retained = await retainMaterializedPaths({
+    owner: { tenantId: 'tenant-a', leaseVerifier: null },
     installablePath: appPath,
-    tenantId: 'tenant-a',
+
     ttlMs: 60_000,
   });
 
-  const error = await cleanupRetainedMaterializedPaths(retained.materializationId, 'tenant-b').then(
+  const error = await cleanupRetainedMaterializedPaths(retained.materializationId, {
+    tenantId: 'tenant-b',
+    leaseVerifier: null,
+  }).then(
     () => null,
     (error: unknown) => error,
   );
@@ -124,7 +141,10 @@ test('cleanup of tenant-owned materialization rejects other tenants', async () =
   assert.equal((error as AppError).code, 'UNAUTHORIZED');
   assert.equal(fs.existsSync(retained.installablePath), true);
 
-  await cleanupRetainedMaterializedPaths(retained.materializationId, 'tenant-a');
+  await cleanupRetainedMaterializedPaths(retained.materializationId, {
+    tenantId: 'tenant-a',
+    leaseVerifier: null,
+  });
   assert.equal(fs.existsSync(retained.installablePath), false);
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -135,8 +155,9 @@ test('TTL expiry cleans up tenant-owned materializations without a tenant contex
   fs.mkdirSync(appPath, { recursive: true });
 
   const retained = await retainMaterializedPaths({
+    owner: { tenantId: 'tenant-a', leaseVerifier: null },
     installablePath: appPath,
-    tenantId: 'tenant-a',
+
     ttlMs: 20,
   });
 

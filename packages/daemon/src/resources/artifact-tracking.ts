@@ -83,7 +83,7 @@ export function requestHoldsOutputLease(
   ownerVerifier: string | undefined,
   presentedLeaseId: string | undefined,
 ): boolean {
-  if (ownerVerifier === undefined) return true;
+  if (ownerVerifier === undefined) return presentedLeaseId === undefined;
   return (
     presentedLeaseId !== undefined &&
     timingSafeStringEqual(leaseVerifier(presentedLeaseId), ownerVerifier)
@@ -200,6 +200,7 @@ type ArtifactTrackingState = {
   artifacts: Map<string, ArtifactEntry>;
   reservations: Set<() => void>;
   uploads: Map<string, UploadEntry>;
+  onStagedUploadCleanupDeferred?: (tempDir: string, error: unknown, retryDelayMs: number) => void;
   retainedPerformanceSources: Map<
     string,
     { output: string; leaseVerifier: string | null; birthtimeMs: number }
@@ -224,7 +225,7 @@ const artifactTracking = (): ArtifactTrackingState =>
       }
       for (const entry of state.uploads.values()) {
         clearTimeout(entry.timer);
-        removeBestEffort(entry.tempDir);
+        removeStagedUpload(entry.tempDir, entry.releaseReservation);
       }
     },
   );
@@ -313,16 +314,41 @@ export function reserveFileOutput(
         { directory, lifetimeId },
       );
       reservations.delete(discard);
-      const artifact = { ...delivery, artifactType, artifactId: id };
-      committedFileOutputDeliveries.set(artifact, (delivered) => {
-        const entry = artifacts.get(id);
-        if (!entry) return;
-        if (delivered) entry.awaitingDelivery = false;
-        else requestArtifactCleanup(artifacts, id, entry);
-      });
-      return artifact;
+      return commitOutputDelivery(id, { ...delivery, artifactType, artifactId: id });
     },
   };
+}
+
+export function commitProducedOutput(
+  registration: Omit<DownloadableArtifactRegistration, 'tenantId' | 'leaseVerifier'>,
+  owner: ArtifactOwner,
+  delivery: Omit<DaemonArtifact, 'artifactType' | 'artifactId' | 'path'>,
+): DaemonArtifact {
+  const artifactId = trackDownloadableArtifact({
+    ...registration,
+    tenantId: owner.tenantId,
+    leaseVerifier: owner.leaseVerifier ?? undefined,
+  });
+  return commitOutputDelivery(artifactId, {
+    ...delivery,
+    artifactType: registration.artifactType,
+    artifactId,
+  });
+}
+
+function commitOutputDelivery(
+  id: string,
+  artifact: DaemonArtifact & { artifactId: string },
+): DaemonArtifact & { artifactId: string } {
+  const artifacts = pendingArtifacts();
+  artifacts.get(id)!.awaitingDelivery = true;
+  committedFileOutputDeliveries.set(artifact, (delivered) => {
+    const entry = artifacts.get(id);
+    if (!entry) return;
+    if (delivered) entry.awaitingDelivery = false;
+    else requestArtifactCleanup(artifacts, id, entry);
+  });
+  return artifact;
 }
 
 type RecordingFile = DaemonArtifact & { path: string; artifactId: string; sourceIdentity: string };
@@ -904,8 +930,27 @@ function cleanupDirectoryArchive(entry: ArtifactEntry): void {
   entry.directoryArchive = undefined;
 }
 
+export type ArtifactOwner = Readonly<{
+  tenantId: string | undefined;
+  leaseVerifier: string | null;
+}>;
+
+export function admittedArtifactOwner(req: DaemonRequest): ArtifactOwner {
+  const owner = req.internal?.admittedArtifactScope?.owner;
+  if (!owner)
+    throw new AppError('COMMAND_FAILED', 'Artifact operation has no admitted producer scope.');
+  return owner;
+}
+
+export function assertArtifactOwner(owner: ArtifactOwner, reader: ArtifactOwner): void {
+  if (owner.tenantId !== reader.tenantId || owner.leaseVerifier !== reader.leaseVerifier) {
+    throw leasedOutputRefusal('Artifact');
+  }
+}
+
 // --- Upload artifact tracking ---
 
+const STAGED_UPLOAD_RETRY_DELAY_MS = 30_000;
 const UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 const UPLOADED_ARTIFACT_RESOURCE: TenantOwnedResourceKind = {
@@ -916,14 +961,16 @@ const UPLOADED_ARTIFACT_RESOURCE: TenantOwnedResourceKind = {
 type UploadEntry = {
   artifactPath: string;
   tempDir: string;
-  tenantId?: string;
+  owner: ArtifactOwner;
+  releaseReservation?: () => void;
   timer: ReturnType<typeof setTimeout>;
 };
 
 export function trackUploadedArtifact(params: {
   artifactPath: string;
   tempDir: string;
-  tenantId?: string;
+  owner: ArtifactOwner;
+  releaseReservation?: () => void;
 }): string {
   const uploadId = crypto.randomUUID();
   const timer = setTimeout(() => {
@@ -933,19 +980,17 @@ export function trackUploadedArtifact(params: {
   pendingUploads().set(uploadId, {
     artifactPath: params.artifactPath,
     tempDir: params.tempDir,
-    tenantId: params.tenantId,
+    owner: params.owner,
+    releaseReservation: params.releaseReservation,
     timer,
   });
   return uploadId;
 }
 
-export function prepareUploadedArtifact(uploadId: string, tenantId?: string): string {
-  const entry = requireTenantOwnedEntry(
-    pendingUploads(),
-    uploadId,
-    tenantId,
-    UPLOADED_ARTIFACT_RESOURCE,
-  );
+export function prepareUploadedArtifact(uploadId: string, owner: ArtifactOwner): string {
+  const entry = pendingUploads().get(uploadId);
+  if (!entry) throw expiredTenantOwnedEntryError(UPLOADED_ARTIFACT_RESOURCE, uploadId);
+  assertArtifactOwner(entry.owner, owner);
   clearTimeout(entry.timer);
   return entry.artifactPath;
 }
@@ -955,5 +1000,55 @@ export function cleanupUploadedArtifact(uploadId: string): void {
   if (!entry) return;
   clearTimeout(entry.timer);
   pendingUploads().delete(uploadId);
-  fs.rmSync(entry.tempDir, { recursive: true, force: true });
+  removeStagedUpload(entry.tempDir, entry.releaseReservation);
+}
+
+export function removeStagedUpload(tempDir: string, releaseReservation?: () => void): void {
+  removeStagedUploadSync(tempDir, releaseReservation, true);
+}
+
+function removeStagedUploadSync(
+  tempDir: string,
+  releaseReservation: (() => void) | undefined,
+  firstAttempt: boolean,
+): void {
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch (error) {
+    retryRemoval(tempDir, releaseReservation);
+    if (firstAttempt) reportStagedUploadCleanupDeferred(tempDir, error);
+    return;
+  }
+  releaseReservation?.();
+}
+
+export async function removeStagedUploadAsync(
+  tempDir: string,
+  releaseReservation: () => void,
+): Promise<void> {
+  try {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  } catch (error) {
+    retryRemoval(tempDir, releaseReservation);
+    reportStagedUploadCleanupDeferred(tempDir, error);
+    throw error;
+  }
+  releaseReservation();
+}
+
+function retryRemoval(tempDir: string, releaseReservation?: () => void): void {
+  setTimeout(
+    () => removeStagedUploadSync(tempDir, releaseReservation, false),
+    STAGED_UPLOAD_RETRY_DELAY_MS,
+  ).unref();
+}
+
+function reportStagedUploadCleanupDeferred(tempDir: string, error: unknown): void {
+  artifactTracking().onStagedUploadCleanupDeferred?.(tempDir, error, STAGED_UPLOAD_RETRY_DELAY_MS);
+}
+
+export function setStagedUploadCleanupDiagnostic(
+  emit: NonNullable<ArtifactTrackingState['onStagedUploadCleanupDeferred']>,
+): void {
+  artifactTracking().onStagedUploadCleanupDeferred = emit;
 }

@@ -2,10 +2,11 @@ import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { updateDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import {
   admittedOutputLeaseVerifier,
+  admittedArtifactOwner,
+  reserveFileOutput,
   leasedOutputRefusal,
 } from '../../resources/artifact-tracking.ts';
 import path from 'node:path';
@@ -20,7 +21,6 @@ import { requestCwd } from '../../core/context.ts';
 import type { SessionRef } from '../../core/session-state.ts';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
-import { withCaptureOutputOwnership } from '../../core/capture-output-ownership.ts';
 
 export function handleTraceCommand(params: {
   host: HostEnvironment;
@@ -46,8 +46,14 @@ function startTrace(
   const session = sessionStore.requireCurrent(ref);
   if (session.trace) return errorResponse('INVALID_ARGS', 'trace already in progress');
   const daemonOwned = req.internal?.publicNetworkOnly === true;
-  const outPath = daemonOwned
-    ? path.join(sessionStore.ensureSessionDir(ref.address), `trace-${randomUUID()}.log`)
+  const reservation = daemonOwned
+    ? reserveFileOutput('trace-log', 'trace.log', {
+        ...admittedArtifactOwner(req),
+        lifetimeId: ref.lifetime.journalId,
+      })
+    : undefined;
+  const outPath = reservation
+    ? reservation.path
     : expandSessionPath(
         req.positionals?.[1] ?? sessionStore.defaultTracePath(session),
         requestCwd(req, host),
@@ -56,9 +62,9 @@ function startTrace(
   fs.appendFileSync(outPath, '');
   session.trace = {
     ...(daemonOwned ? { remoteCaptureOutputPath: outPath } : { outPath }),
+    outputReservation: reservation,
     startedAt: Date.now(),
     clientOutPath: req.meta?.clientArtifactPaths?.outPath,
-    remoteCaptureTenantId: req.internal?.admittedLease?.tenantId ?? req.meta?.tenantId,
     leaseVerifier: admittedOutputLeaseVerifier(req),
   };
   recordSessionAction(sessionStore, ref, req, req.command, { action: 'start', outPath });
@@ -79,39 +85,33 @@ function stopTrace(
   const owner = session.trace.leaseVerifier ?? null;
   if (owner && owner !== admittedOutputLeaseVerifier(req)) throw leasedOutputRefusal('Trace');
   updateDiagnosticsScope({ traceLogPath: undefined });
-  const outPath = relocateTraceOutput(
-    requestCwd(req, host),
-    session.trace.remoteCaptureOutputPath ?? session.trace.outPath,
-    req.positionals?.[1],
-  );
-  const daemonOwned = session.trace.remoteCaptureOutputPath === outPath;
-  const tenantId = session.trace.remoteCaptureTenantId;
-  const clientOutPath =
-    req.meta?.clientArtifactPaths?.outPath ??
-    session.trace.clientOutPath ??
-    (req.internal?.publicNetworkOnly ? undefined : outPath);
+  const outPath =
+    session.trace.remoteCaptureOutputPath ??
+    relocateTraceOutput(
+      requestCwd(req, host),
+      session.trace.remoteCaptureOutputPath ?? session.trace.outPath,
+      req.positionals?.[1],
+    );
+  const trace = session.trace;
+  const clientOutPath = req.meta?.clientArtifactPaths?.outPath ?? trace.clientOutPath;
+  const artifact = trace.outputReservation
+    ? trace.outputReservation.commit({
+        field: 'outPath',
+        localPath: clientOutPath,
+        fileName: path.basename(clientOutPath ?? outPath),
+      })
+    : {
+        field: 'outPath',
+        artifactType: 'trace-log' as const,
+        path: outPath,
+        localPath: clientOutPath,
+        fileName: path.basename(clientOutPath ?? outPath),
+      };
   session.trace = undefined;
   recordSessionAction(sessionStore, ref, req, req.command, { action: 'stop', outPath });
   return {
     ok: true,
-    data: withCaptureOutputOwnership(
-      {
-        trace: 'stopped',
-        outPath,
-        artifacts: [
-          {
-            field: 'outPath',
-            artifactType: 'trace-log',
-            path: outPath,
-            localPath: clientOutPath,
-            fileName: path.basename(clientOutPath ?? outPath),
-          },
-        ],
-      } satisfies TraceCommandResult,
-      daemonOwned ? 'daemon' : 'caller',
-      tenantId,
-      owner,
-    ),
+    data: { trace: 'stopped', outPath, artifacts: [artifact] } satisfies TraceCommandResult,
   };
 }
 

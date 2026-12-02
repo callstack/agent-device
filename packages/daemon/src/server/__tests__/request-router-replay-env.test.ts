@@ -21,7 +21,6 @@ function createHarness() {
       sessionStore: makeSessionStore('agent-device-router-replay-env-store-'),
       leaseRegistry: new LeaseRegistry(),
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: () => 'artifact-id',
     }),
   };
 }

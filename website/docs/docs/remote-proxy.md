@@ -347,7 +347,7 @@ stop that daemon first. A denied request fails with `UNAUTHORIZED` and
 
 ## What the proxy exposes
 
-The proxy serves only the daemon HTTP contract: `/health`, `/rpc`, `/rpc/checked` (which requires the `x-agent-device-rpc-protocol` header), `/upload` plus resumable `/upload/*` routes, and `/artifacts/*`, with the same routes also available under `/agent-device/*`. Health checks are unauthenticated; command, upload, and artifact routes require the bearer token. `GET /artifacts` lists the caller tenant's downloadable artifacts. An entry has `sessionName` when the daemon registered it outside a request reply, for example a recording kept when its leased session ended. `session list` shows a leased session only to a request that sends its lease ID. Without tenant isolation, the proxy lists only sessions whose lease ID you send. See [session visibility](/docs/sessions#session-visibility).
+The proxy serves only the daemon HTTP contract: `/health`, `/rpc`, `/rpc/checked` (which requires the `x-agent-device-rpc-protocol` header), `/upload` plus resumable `/upload/*` routes, and `/artifacts/*`, with the same routes also available under `/agent-device/*`. Health checks are unauthenticated; command, upload, and artifact routes require the bearer token. `GET /artifacts` lists artifacts in the authenticated tenant's producing scope. Without a lease ID, it lists only unleased artifacts. To list or download leased output, send the original `x-agent-device-lease-id`, including after close; an empty list does not mean that another lease has no retained output. An entry has `sessionName` when the daemon registered it outside a request reply, for example a recording kept when its leased session ended. `session list` shows a leased session only to a request that sends its lease ID. Without tenant isolation, the proxy lists only sessions whose lease ID you send. See [session visibility](/docs/sessions#session-visibility).
 
 The proxy passes the daemon's HTTP status through. Most failed upload and artifact requests answer
 a JSON body `{ "ok": false, "error": "...", "code": "..." }`. When the daemon writes this body, it
@@ -412,3 +412,13 @@ daemons omit it.
 ## Clean up
 
 Run `agent-device disconnect` when you finish the remote session. Stop the tunnel and the `agent-device proxy` process only when the host should stop accepting remote clients. Restarting the proxy generates a fresh token unless you supplied `--daemon-auth-token` explicitly.
+
+### Stage an app for a leased session
+
+Keep the same remote connection and `--session` when you upload and install an app. Staging names the consuming session with `x-agent-device-session`. For a leased session, it also sends the original lease ID and tenant; the run ID may be omitted, but any supplied run must match. A session name alone does not grant lease access. The daemon refuses missing or mismatched authority before accepting file bytes. A hookless daemon accepts a declared tenant only with its valid daemon credential and a matching active lease credential. An auth hook's attested tenant takes precedence over a client declaration.
+
+Ordinary unleased staging remains available. An upload belongs to its original tenant and lease. Replacing the session or changing scope after staging does not transfer the upload to the new owner; upload again for that owner.
+
+Upgrade the client and daemon together for RPC protocol 4. Finish active captures before upgrading. Retained artifacts keep their existing expiry windows. Upload capacity failures return `UPLOAD_CAPACITY_EXCEEDED` with the exhausted count or byte limit; retry after earlier uploads finish or expire.
+
+RPC receipt and authentication have a five-second deadline. A preauthorization timeout returns a retriable 408 with `dispatched: no`. A full preauthorization pool returns a retriable 503 before dispatch. Command execution uses its own deadline after admission.

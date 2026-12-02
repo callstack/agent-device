@@ -1,13 +1,16 @@
+import type { SessionLease } from '../core/lease-context.ts';
 import type { DeviceLease } from '@agent-device/contracts/device';
 
 const DEFAULT_PROVIDER_SESSION_RETENTION_MS = 5 * 60_000;
 
-export type ProviderSessionOwnership = Readonly<{
-  provider: string;
-  providerSessionId: string;
-  leaseId: string;
-  tenantId: string;
-}>;
+export type ProviderSessionOwnership = SessionLease &
+  Readonly<{
+    provider: string;
+    providerSessionId: string;
+    leaseId: string;
+    tenantId: string;
+    runId?: string;
+  }>;
 
 type ProviderSessionRecord = ProviderSessionOwnership & {
   retainedUntil?: number;
@@ -34,16 +37,18 @@ export class ProviderSessionOwnershipRegistry {
       : DEFAULT_PROVIDER_SESSION_RETENTION_MS;
   }
 
-  record(lease: Pick<DeviceLease, 'leaseId' | 'tenantId' | 'leaseProvider'>, rawId: string): void {
+  record(lease: SessionLease, rawId: string): void {
     const provider = lease.leaseProvider?.trim();
     const providerSessionId = rawId.trim();
     if (!provider || !providerSessionId) return;
     this.prune();
     const ownership: ProviderSessionOwnership = {
+      ...lease,
       provider,
       providerSessionId,
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
+      runId: lease.runId,
     };
     this.records.set(this.key(provider, providerSessionId), ownership);
   }
@@ -66,13 +71,19 @@ export class ProviderSessionOwnershipRegistry {
     provider?: string;
     providerSessionId?: string;
     tenantId?: string;
+    leaseId?: string;
+    runId?: string;
   }): ProviderSessionOwnership | undefined {
     const provider = params.provider?.trim();
     const providerSessionId = params.providerSessionId?.trim();
     const tenantId = params.tenantId?.trim();
-    if (!provider || !providerSessionId || !tenantId) return undefined;
+    if (!provider || (!providerSessionId && !params.leaseId) || !tenantId) return undefined;
     this.prune();
-    const record = this.records.get(this.key(provider, providerSessionId));
+    const record = providerSessionId
+      ? this.records.get(this.key(provider, providerSessionId))
+      : [...this.records.values()].find(
+          (entry) => entry.provider === provider && entry.leaseId === params.leaseId,
+        );
     if (!record || record.tenantId !== tenantId) return undefined;
     return { ...record };
   }

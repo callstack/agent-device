@@ -28,7 +28,10 @@ test('requireTenantOwnedEntry returns entries readable by the tenant', () => {
     ['owned', { tenantId: 'tenant-a' }],
   ]);
   assert.equal(requireTenantOwnedEntry(map, 'shared', undefined, RESOURCE), map.get('shared'));
-  assert.equal(requireTenantOwnedEntry(map, 'shared', 'tenant-b', RESOURCE), map.get('shared'));
+  assert.throws(
+    () => requireTenantOwnedEntry(map, 'shared', 'tenant-b', RESOURCE),
+    /different tenant/,
+  );
   assert.equal(requireTenantOwnedEntry(map, 'owned', 'tenant-a', RESOURCE), map.get('owned'));
 });
 

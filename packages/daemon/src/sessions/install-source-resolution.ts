@@ -3,6 +3,7 @@ import type { DaemonInstallSource } from '@agent-device/kernel/contracts';
 import {
   cleanupUploadedArtifact,
   prepareUploadedArtifact,
+  type ArtifactOwner,
 } from '../resources/artifact-tracking.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 
@@ -36,7 +37,10 @@ function requireInstallSource(req: DaemonRequest): DaemonInstallSource {
   }
 }
 
-export function resolveInstallSource(req: DaemonRequest): {
+export function resolveInstallSource(
+  req: DaemonRequest,
+  owner: ArtifactOwner,
+): {
   source: DaemonInstallSource;
   cleanup: () => void;
 } {
@@ -48,7 +52,7 @@ export function resolveInstallSource(req: DaemonRequest): {
   return {
     source: {
       kind: 'path',
-      path: prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId),
+      path: prepareUploadedArtifact(uploadedArtifactId, owner),
     },
     cleanup: () => {
       cleanupUploadedArtifact(uploadedArtifactId);

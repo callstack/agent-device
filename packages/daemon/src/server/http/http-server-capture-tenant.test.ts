@@ -101,9 +101,6 @@ test.each([
         bind: async ({ device }) => await recordingBinding(device),
         shutdown: async () => {},
       },
-      trackDownloadableArtifact: () => {
-        throw new Error('Recording must be committed before request finalization');
-      },
     });
     const hookPath = path.join(root, 'auth-hook.mjs');
     fs.writeFileSync(

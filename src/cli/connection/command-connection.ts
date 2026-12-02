@@ -1,3 +1,5 @@
+import { leaseProviderRequiringRuntime } from '@agent-device/contracts/lease-scope';
+import type { ResolvedCliOptions } from '../resolve-cli-options.ts';
 import fs from 'node:fs';
 import {
   admitDaemonStateRoot,
@@ -35,6 +37,7 @@ type CommandConnectionOptions = {
   readDefaults: boolean;
   materializes: boolean;
   command?: string;
+  artifactQuery?: ResolvedCliOptions['artifactQuery'];
 };
 
 type CommandConnectionContext = {
@@ -80,6 +83,34 @@ export function resolveCommandConnection(
     state: storedState,
   });
   const merged = defaults ? mergeConnectionFlags(flags, defaults.flags, explicitFlagKeys) : flags;
+  if (options.artifactQuery) {
+    const query = options.artifactQuery;
+    const connectionProvider =
+      defaults?.connection && leaseProviderRequiringRuntime(defaults.connection);
+    const inheritsNamedOwner =
+      query.leaseId === undefined &&
+      query.runId === undefined &&
+      explicitFlagKeys.has('session') &&
+      connectionProvider &&
+      (merged.provider ?? connectionProvider) === connectionProvider &&
+      merged.tenant === defaults?.flags.tenant &&
+      merged.daemonBaseUrl === defaults?.flags.daemonBaseUrl &&
+      merged.daemonTransport === defaults?.flags.daemonTransport;
+    return {
+      daemonPaths: paths,
+      defaults,
+      connection: null,
+      effectiveFlags: {
+        ...merged,
+        provider: query.providerSessionId
+          ? (merged.provider ?? connectionProvider)
+          : merged.provider,
+        leaseId: inheritsNamedOwner ? defaults?.flags.leaseId : query.leaseId,
+        runId: inheritsNamedOwner ? defaults?.flags.runId : query.runId,
+        leaseBackend: undefined,
+      },
+    };
+  }
   if (!options.materializes || !merged.remoteConfig) {
     return { daemonPaths: paths, effectiveFlags: merged, defaults, connection: null };
   }

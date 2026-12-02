@@ -39,7 +39,7 @@ function makeHandler() {
     leaseRegistry: new LeaseRegistry(),
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways({ local: async () => [] }),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     hostDiagnostics: hostDiagnosticsFixture(),
   });
 }

@@ -88,7 +88,7 @@ function makeHandler(
           }
         : undefined,
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     hostDiagnostics: hostDiagnosticsFixture(),
     daemonPolicy,
   });

@@ -152,7 +152,11 @@ test.for(['disconnect and resume', 'uninterrupted'] as const)(
           });
           expect(finalize.status).toBe(200);
           tracked = ((await finalize.json()) as { uploadId: string }).uploadId;
-          expect(fs.readFileSync(prepareUploadedArtifact(tracked))).toEqual(content);
+          expect(
+            fs.readFileSync(
+              prepareUploadedArtifact(tracked, { tenantId: undefined, leaseVerifier: null }),
+            ),
+          ).toEqual(content);
         } finally {
           if (tracked) cleanupUploadedArtifact(tracked);
           await closeLoopbackServer(proxy);

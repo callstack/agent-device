@@ -135,7 +135,6 @@ test('direct daemon requests cannot bypass reject lock policy for existing sessi
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -176,7 +175,6 @@ test('a fresh named session with a matching explicit serial waits for the holder
       makeAndroidSession('inventory').device,
     ]),
     deviceRuntimeGateway: snapshotDeviceRuntimeGateway(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const first = handler({
@@ -256,7 +254,6 @@ test('fresh named sessions with the same name serialize first binding before rej
       secondDevice,
     ]),
     deviceRuntimeGateway: snapshotDeviceRuntimeGateway(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const first = handler({
@@ -330,7 +327,6 @@ test('a fresh named session with only a lock platform default waits for the hold
       makeAndroidSession('inventory').device,
     ]),
     deviceRuntimeGateway: snapshotDeviceRuntimeGateway(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const first = handler({
@@ -438,7 +434,6 @@ test('fresh named sessions reject incompatible selector combinations before bind
       deviceInventoryGateways: createTestDeviceInventoryGatewaysFromProvider(async () => [
         makeIosSession('inventory').device,
       ]),
-      trackDownloadableArtifact: () => 'artifact-id',
     });
 
     const response = await handler({
@@ -476,7 +471,6 @@ test('batch steps cannot bypass reject lock policy on nested direct requests', a
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -524,7 +518,6 @@ test('direct daemon requests apply strip lock policy for existing sessions befor
     leaseRegistry: new LeaseRegistry(),
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -568,7 +561,6 @@ test('strip lock policy still refuses a request naming a different device, befor
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -609,7 +601,6 @@ test('batch preserves tenant-scoped session names across nested requests', async
     leaseRegistry,
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({

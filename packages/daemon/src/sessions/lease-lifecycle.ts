@@ -1,3 +1,6 @@
+import { ignoresSessionLease } from '../core/daemon-command-registry.ts';
+import { resolveLeaseScope } from '../core/lease-context.ts';
+import { leaseVerifier } from '../resources/artifact-tracking.ts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -90,8 +93,22 @@ export function admitRequestLeaseForLockedScope(params: {
       daemonPolicy: params.daemonPolicy,
     },
   );
-  if (!activeLease) return params.req;
-  return { ...params.req, internal: { ...params.req.internal, admittedLease: activeLease } };
+  const presented = resolveLeaseScope(params.req);
+  const tenantId = activeLease?.tenantId ?? presented.tenantId;
+  const outputLeaseId =
+    activeLease?.leaseId ??
+    (ignoresSessionLease(params.req.command) ? presented.leaseId : undefined);
+  return {
+    ...params.req,
+    internal: {
+      ...params.req.internal,
+      admittedLease: activeLease,
+      admittedArtifactScope: {
+        principal: params.req.internal?.principal ?? (tenantId ? 'declared' : 'local'),
+        owner: { tenantId, leaseVerifier: outputLeaseId ? leaseVerifier(outputLeaseId) : null },
+      },
+    },
+  };
 }
 
 function closeLeaseDecision(

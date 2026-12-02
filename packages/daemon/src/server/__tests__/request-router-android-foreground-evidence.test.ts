@@ -30,7 +30,6 @@ function createOpenHandler(sessionStore: ReturnType<typeof makeSessionStore>) {
     leaseRegistry: new LeaseRegistry(),
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 }
 

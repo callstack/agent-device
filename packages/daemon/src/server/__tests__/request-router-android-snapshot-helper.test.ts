@@ -51,7 +51,6 @@ function snapshotHandler(
       local: async () => [ANDROID_EMULATOR],
     }),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, sessionStore, leaseRegistry, runtime };
 }

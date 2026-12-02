@@ -596,7 +596,12 @@ test('Provider-backed integration daemon HTTP server resumes direct uploads befo
     const finalizeBody = (await finalize.json()) as { uploadId?: string };
     trackedUploadId = finalizeBody.uploadId ?? '';
     assert.equal(typeof trackedUploadId, 'string');
-    assert.deepEqual(fs.readFileSync(prepareUploadedArtifact(trackedUploadId)), content);
+    assert.deepEqual(
+      fs.readFileSync(
+        prepareUploadedArtifact(trackedUploadId, { tenantId: undefined, leaseVerifier: null }),
+      ),
+      content,
+    );
   } finally {
     if (trackedUploadId) cleanupUploadedArtifact(trackedUploadId);
     await closeLoopbackServer(server);
@@ -668,7 +673,12 @@ test('Provider-backed integration daemon HTTP server isolates same-artifact uplo
 
     const secondFinalize = await finalizeUpload(port, second.uploadId);
     trackedUploadIds.push(secondFinalize);
-    assert.deepEqual(fs.readFileSync(prepareUploadedArtifact(secondFinalize)), content);
+    assert.deepEqual(
+      fs.readFileSync(
+        prepareUploadedArtifact(secondFinalize, { tenantId: undefined, leaseVerifier: null }),
+      ),
+      content,
+    );
 
     const firstComplete = await fetch(first.uploadUrl, {
       method: 'PUT',
@@ -682,7 +692,12 @@ test('Provider-backed integration daemon HTTP server isolates same-artifact uplo
 
     const firstFinalize = await finalizeUpload(port, first.uploadId);
     trackedUploadIds.push(firstFinalize);
-    assert.deepEqual(fs.readFileSync(prepareUploadedArtifact(firstFinalize)), content);
+    assert.deepEqual(
+      fs.readFileSync(
+        prepareUploadedArtifact(firstFinalize, { tenantId: undefined, leaseVerifier: null }),
+      ),
+      content,
+    );
   } finally {
     for (const uploadId of trackedUploadIds) cleanupUploadedArtifact(uploadId);
     await closeLoopbackServer(server);

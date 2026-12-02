@@ -73,7 +73,6 @@ function makeHandler(sessionStore = makeSessionStore('agent-device-router-typed-
       leaseRegistry: new LeaseRegistry(),
       deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: () => 'artifact-id',
     }),
   };
 }

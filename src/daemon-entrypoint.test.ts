@@ -151,7 +151,7 @@ test('daemon runtime publishes dual transport metadata', async () => {
   }
 });
 
-test('daemon rejects unowned cloud artifacts over RPC', async () => {
+test('daemon reports missing run for cloud artifacts over RPC', async () => {
   const stateDir = mkdtempForTestSync('agent-device-daemon-provider-');
   let runtime: DaemonRuntimeController | null = null;
 
@@ -190,7 +190,7 @@ test('daemon rejects unowned cloud artifacts over RPC', async () => {
       error?: { code?: number; message?: string; data?: { code?: string; details?: unknown } };
     };
 
-    assert.equal(response.status, 401);
+    assert.equal(response.status, 400);
     assert.equal(body.error?.code, -32000);
     assert.equal(body.error?.data?.code, 'UNAUTHORIZED');
     assert.deepEqual(body.error?.data?.details, { reason: 'PROVIDER_SESSION_NOT_OWNED' });

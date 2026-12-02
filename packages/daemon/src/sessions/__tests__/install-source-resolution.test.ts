@@ -13,6 +13,12 @@ function makeRequest(meta?: DaemonRequest['meta']): DaemonRequest {
     command: 'install_source',
     positionals: [],
     flags: { platform: 'android' },
+    internal: {
+      admittedArtifactScope: {
+        principal: 'local',
+        owner: { tenantId: undefined, leaseVerifier: null },
+      },
+    },
     meta,
   };
 }
@@ -21,7 +27,11 @@ test('resolveInstallSource uses uploaded artifact path for uploaded path sources
   const tempRoot = mkdtempForTestSync('agent-device-install-source-upload-');
   const artifactPath = path.join(tempRoot, 'Sample.apk');
   fs.writeFileSync(artifactPath, 'apk-binary');
-  const uploadedArtifactId = trackUploadedArtifact({ artifactPath, tempDir: tempRoot });
+  const uploadedArtifactId = trackUploadedArtifact({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    artifactPath,
+    tempDir: tempRoot,
+  });
 
   const resolved = resolveInstallSource(
     makeRequest({
@@ -31,6 +41,7 @@ test('resolveInstallSource uses uploaded artifact path for uploaded path sources
         path: '/Users/dev/Downloads/Sample.apk',
       },
     }),
+    { tenantId: undefined, leaseVerifier: null },
   );
 
   expect(resolved.source.kind).toBe('path');
@@ -52,6 +63,7 @@ test('resolveInstallSource leaves URL sources unchanged even when upload metadat
         headers: {},
       },
     }),
+    { tenantId: undefined, leaseVerifier: null },
   );
 
   expect(resolved.source).toEqual({
@@ -73,6 +85,7 @@ test('resolveInstallSource rejects a source kind it cannot materialize', () => {
           artifactId: 1234567890,
         } as never,
       }),
+      { tenantId: undefined, leaseVerifier: null },
     ),
   ).toThrow(/must be "url" or "path"/);
 });
@@ -84,6 +97,7 @@ test('resolveInstallSource refuses an unknown upload id rather than reading the 
         uploadedArtifactId: 'not-a-real-upload',
         installSource: { kind: 'path', path: '/etc/passwd' },
       }),
+      { tenantId: undefined, leaseVerifier: null },
     ),
   ).toThrow();
 });

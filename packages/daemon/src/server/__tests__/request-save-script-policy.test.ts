@@ -142,7 +142,6 @@ test.each([
     deviceInventoryGateways: createTestDeviceInventoryGateways({
       local: async () => [ANDROID_EMULATOR],
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   Object.defineProperty(process, 'platform', { value: 'win32' });

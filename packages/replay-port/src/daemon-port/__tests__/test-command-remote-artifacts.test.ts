@@ -90,7 +90,11 @@ test('rewrites the suite, every test, and every failure to the caller-local root
   const clientRoot = '/Users/ci/work/installer-app/remote-device-artifacts/ad-test';
   const clientSuiteRoot = path.join(clientRoot, SUITE_INVOCATION_ID);
 
-  const data = attachRemoteReplayTestArtifacts(suiteResult(daemonRoot), req(clientRoot));
+  const data = attachRemoteReplayTestArtifacts(
+    suiteResult(daemonRoot),
+    req(clientRoot),
+    (artifact) => artifact,
+  );
 
   assert.equal(data.artifactsDir, clientSuiteRoot);
   const tests = data.tests as ReplaySuiteResult['tests'];
@@ -133,7 +137,7 @@ test('a local daemon (no clientArtifactPaths hint) returns the suite result unch
   fs.mkdirSync(path.join(daemonRoot, 'qa-flows__open.ad', 'attempt-1'), { recursive: true });
   const result = suiteResult(daemonRoot);
 
-  const data = attachRemoteReplayTestArtifacts(result, req(undefined));
+  const data = attachRemoteReplayTestArtifacts(result, req(undefined), (artifact) => artifact);
 
   assert.equal(data, result);
 });
@@ -149,6 +153,7 @@ test('a public suite without a client destination returns relative paths and sta
   const data = attachRemoteReplayTestArtifacts(
     suiteResult(daemonRoot),
     req(undefined),
+    (artifact) => artifact,
     [{ ...recording, path: path.join(daemonRoot, 'recording.mp4') }],
     true,
   );
@@ -187,7 +192,7 @@ test('a suite directory that was never created (all sources skipped) still repor
     ],
   };
 
-  const data = attachRemoteReplayTestArtifacts(result, req(clientRoot));
+  const data = attachRemoteReplayTestArtifacts(result, req(clientRoot), (artifact) => artifact);
 
   // Nothing to download, but the reported root is still the caller-local one the suite WOULD
   // have used — not the unreachable daemon-local temp path.

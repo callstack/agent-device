@@ -29,7 +29,6 @@ import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   cleanupDownloadableArtifact,
   listDownloadableArtifacts,
-  trackDownloadableArtifact,
 } from '../../resources/artifact-tracking.ts';
 
 // One proxy token and one tenant label for every client, as a host with many sandboxes has.
@@ -84,7 +83,6 @@ async function startProxiedDaemon() {
     leaseRegistry,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: screenshotRuntimeFixture().gateway,
-    trackDownloadableArtifact,
   });
   const daemon = await createDaemonHttpServer({
     token: 'daemon-token',

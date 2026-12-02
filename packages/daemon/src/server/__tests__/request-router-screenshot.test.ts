@@ -95,7 +95,6 @@ function screenshotRouter(
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, sessionStore, runtime };
 }
@@ -253,7 +252,6 @@ test('router serializes concurrent commands for the same device across sessions'
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const screenshotRequest = handler({
@@ -685,7 +683,6 @@ function sessionlessScreenshotHandler(prefix: string) {
       local: async () => [ANDROID_EMULATOR],
     }),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, runtime };
 }

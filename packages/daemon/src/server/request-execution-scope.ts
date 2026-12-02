@@ -1,6 +1,9 @@
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
-import { restrictRemoteHostInputs } from './remote-host-input-policy.ts';
+import {
+  assertRemoteWebDeviceAdmitted,
+  restrictRemoteHostInputs,
+} from './remote-host-input-policy.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { heldKeyedLockKeys } from '@agent-device/kernel/keyed-lock';
@@ -811,8 +814,12 @@ function createRequestDeviceAccess(params: {
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
       admitDevice:
-        params.admitDevicePin || daemonPolicy || claimPolicy === 'require-owner'
+        params.admitDevicePin ||
+        daemonPolicy ||
+        claimPolicy === 'require-owner' ||
+        params.req.internal?.publicNetworkOnly
           ? (device) => {
+              assertRemoteWebDeviceAdmitted(params.req, device);
               params.admitDevicePin?.(device);
               if (daemonPolicy) {
                 assertDaemonPolicyAdmitsDevice(daemonPolicy, device);
@@ -863,9 +870,8 @@ function preparedSessionRef(
 export async function prepareLockedRequestScope(params: {
   scope: RequestExecutionScope;
   sessionStore: SessionStore;
-  trackDownloadableArtifact: output.TrackDownloadableArtifact;
 }): Promise<LockedRequestScopeResult> {
-  const { scope, sessionStore, trackDownloadableArtifact } = params;
+  const { scope, sessionStore } = params;
   const logPath = scope.runnerLogPath;
   scope.throwIfCanceled();
   const ref = scope.admittedRef;
@@ -891,7 +897,7 @@ export async function prepareLockedRequestScope(params: {
   const existingSession = existingRef?.session;
   updateDiagnosticsScope(output.requestTraceDiagnostics(lockedReq, existingRef, sessionStore));
   const finalize = (handled: DaemonResponse): DaemonResponse => {
-    const finalized = finalizeDaemonResponse(lockedReq, handled, trackDownloadableArtifact);
+    const finalized = finalizeDaemonResponse(handled);
     scope.recordFinished(lockedReq, finalized);
     return finalized;
   };

@@ -93,7 +93,6 @@ function sendToWebSession(
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   const response = handler({
     token: 'test-token',

@@ -7,7 +7,7 @@ import type {
   ReplayBackendSession,
 } from '@agent-device/contracts/replay-backend';
 import type { SessionAction, SessionScope } from '@agent-device/contracts/session';
-import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import type { DaemonArtifact, DaemonResponse } from '@agent-device/kernel/contracts';
 
 /** Immutable read projection of the repair-transaction fields the coordinator's writers touch. */
 export type ReplaySessionView = Readonly<{
@@ -101,6 +101,7 @@ export type ReplayTestVideoOwner = Readonly<{
 
 export type ReplayTestCommand = ReplayCommand &
   Readonly<{
+    commitArtifact: (artifact: DaemonArtifact & { path: string }) => DaemonArtifact;
     createSession: ReplayTestSessionFactory;
     runAttempt: <T>(
       sessionName: string,

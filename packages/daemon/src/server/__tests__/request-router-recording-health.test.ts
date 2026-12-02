@@ -97,7 +97,7 @@ test('router blocks non-record commands when recording was invalidated', async (
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     platformServices,
   });
 
@@ -150,7 +150,7 @@ test('bounded record refusal does not let the outer request invalidate recording
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     platformServices,
   });
 
@@ -211,7 +211,7 @@ test('router allows canonical iOS simulator gestures during overlay recording af
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     deviceRuntimeGateway: gestureDeviceRuntimeGateway,
     platformServices,
   });

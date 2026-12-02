@@ -50,7 +50,6 @@ import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { requestCwd } from '../../core/context.ts';
 import type { SessionRef, SessionState } from '../../core/session-state.ts';
 import { sessionHasOwnersBeyondRecording } from '../../core/session-state.ts';
-import { withCaptureOutputOwnership } from '../../core/capture-output-ownership.ts';
 import { resolveLeaseScope } from '../../core/lease-context.ts';
 import {
   leasedOutputRefusal,
@@ -474,18 +473,7 @@ async function stopRecording(
         kind === 'stop-live',
       )
     : undefined;
-  const response = buildRecordingStopResponse(completion, artifacts, remote);
-  return !remote && response.ok && response.data
-    ? {
-        ...response,
-        data: withCaptureOutputOwnership(
-          response.data,
-          'caller',
-          undefined,
-          recordingOutputLeaseVerifier(envelope.metadata),
-        ),
-      }
-    : response;
+  return buildRecordingStopResponse(completion, artifacts, remote);
 }
 
 /**

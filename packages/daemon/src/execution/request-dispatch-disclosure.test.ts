@@ -158,7 +158,7 @@ async function route(
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     deviceRuntimeGateway: routeDeviceRuntimeGateway,
     androidObservation,
   });

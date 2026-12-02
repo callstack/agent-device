@@ -1,8 +1,16 @@
-import fs from 'node:fs';
+import type { SessionStore } from '../core/session-store.ts';
+import type { LeaseRegistry } from '../resources/lease-registry.ts';
+import type { TenantSessionNamespace } from '../core/session-tenant-scope.ts';
+import { admitUploadAuthority, type UploadAuthority } from './upload-authority.ts';
+import { reserveUploadCapacity } from './upload-capacity.ts';
 import http from 'node:http';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import { trackUploadedArtifact } from '../resources/artifact-tracking.ts';
+import {
+  trackUploadedArtifact,
+  removeStagedUpload,
+  type ArtifactOwner,
+} from '../resources/artifact-tracking.ts';
 import {
   type BeginResumableUploadOptions,
   beginResumableUpload,
@@ -45,7 +53,10 @@ type AuxiliaryHttpAuthorizer = (params: {
   signal: AbortSignal;
   /** The upload ingress commit gate: a refusal after the hook answers through it. */
   commit: <T>(work: () => T) => T;
-}) => Promise<{ tenantId?: string } | null>;
+}) => Promise<{ tenantId?: string; sessionNamespace?: TenantSessionNamespace } | null>;
+type AdmittedUploadAuthorizer = (
+  request: Parameters<AuxiliaryHttpAuthorizer>[0],
+) => Promise<UploadAuthority | null>;
 
 export function tryHandleUploadHttpRoute(params: {
   req: http.IncomingMessage;
@@ -53,12 +64,18 @@ export function tryHandleUploadHttpRoute(params: {
   authorize: AuxiliaryHttpAuthorizer;
   token: string;
   origin: string;
+  leaseRegistry?: LeaseRegistry;
+  sessionStore?: SessionStore;
 }): boolean {
   const { req, res, authorize, token, origin } = params;
   const route = resolveUploadHttpRoute(req);
   if (route === null) return false;
 
-  void handleUploadHttpRoute(route, req, res, authorize, token, origin);
+  const admit: AdmittedUploadAuthorizer = async (request) => {
+    const auth = await authorize(request);
+    return auth ? admitUploadAuthority({ ...params, req, auth, signal: request.signal }) : null;
+  };
+  void handleUploadHttpRoute(route, req, res, admit, token, origin);
   return true;
 }
 
@@ -66,7 +83,7 @@ async function handleUploadHttpRoute(
   route: UploadHttpRoute,
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  authorize: AuxiliaryHttpAuthorizer,
+  authorize: AdmittedUploadAuthorizer,
   token: string,
   origin: string,
 ): Promise<void> {
@@ -108,30 +125,40 @@ function resolveUploadHttpRoute(req: http.IncomingMessage): UploadHttpRoute | nu
 async function runUploadRoute(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  authorize: AuxiliaryHttpAuthorizer,
+  authorize: AdmittedUploadAuthorizer,
   positionals: string[],
-  handle: (auth: { tenantId?: string }, ingress: UploadTransferIngress) => Promise<void>,
+  handle: (auth: UploadAuthority, ingress: UploadTransferIngress) => Promise<void>,
 ): Promise<void> {
   const ingress = beginUploadTransferIngress({ req, res });
+  let auth: UploadAuthority | null = null;
   try {
-    const auth = await authorizeUpload(authorize, req, res, ingress, positionals);
+    auth = await authorizeUpload(authorize, req, res, ingress, positionals);
     if (!auth) return;
-    await handle(auth, ingress);
+    const admitted = auth;
+    await handle(admitted, {
+      ...ingress,
+      commit: (work) =>
+        ingress.commit(() => {
+          admitted.assertCurrent();
+          return work();
+        }),
+    });
   } catch (error) {
     answerUploadFailure(res, error, ingress.commit);
   } finally {
+    auth?.release();
     ingress.dispose();
   }
 }
 
 /** The upload command and positionals the auth hook sees, under the ingress signal. */
 async function authorizeUpload(
-  authorize: AuxiliaryHttpAuthorizer,
+  authorize: AdmittedUploadAuthorizer,
   req: http.IncomingMessage,
   res: http.ServerResponse,
   ingress: { signal: AbortSignal; commit: <T>(work: () => T) => T },
   positionals: string[],
-): Promise<{ tenantId?: string } | null> {
+): Promise<UploadAuthority | null> {
   return await authorize({
     req,
     res,
@@ -144,17 +171,18 @@ async function authorizeUpload(
 async function handleUpload(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  authorize: AuxiliaryHttpAuthorizer,
+  authorize: AdmittedUploadAuthorizer,
 ): Promise<void> {
   await runUploadRoute(req, res, authorize, [], async (auth, ingress) => {
     sendUploadedArtifactResponse(
       res,
       await receiveUpload(req, {
+        reserveCapacity: (bytes) => reserveUploadCapacity(auth.owner.tenantId, bytes),
         signal: ingress.signal,
         onBodyBytes: (bytes) => ingress.onAcceptedBodyBytes(bytes),
         onBodyComplete: () => ingress.bodyComplete(),
       }),
-      auth.tenantId,
+      auth.owner,
       ingress.commit,
     );
   });
@@ -163,7 +191,7 @@ async function handleUpload(
 async function handleUploadPreflight(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  authorize: AuxiliaryHttpAuthorizer,
+  authorize: AdmittedUploadAuthorizer,
   token: string,
   origin: string,
 ): Promise<void> {
@@ -181,7 +209,7 @@ async function handleUploadPreflight(
         baseUrl: origin,
         tokenHeaders: buildUploadTicketAuthHeaders(token),
         ...preflight,
-        tenantId: auth.tenantId,
+        owner: auth.owner,
       },
       (upload) => ingress.commit(() => sendJson(res, { ok: true, ...upload })),
     );
@@ -192,13 +220,13 @@ async function handleResumableUpload(
   uploadId: string,
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  authorize: AuxiliaryHttpAuthorizer,
+  authorize: AdmittedUploadAuthorizer,
 ): Promise<void> {
   await runUploadRoute(req, res, authorize, ['direct', uploadId], async (auth, ingress) => {
     const result = await receiveResumableUploadChunk({
       uploadId,
       req,
-      tenantId: auth.tenantId,
+      owner: auth.owner,
       signal: ingress.signal,
       commit: ingress.commit,
       onAcceptedBytes: (bytes) => ingress.onAcceptedBodyBytes(bytes),
@@ -223,7 +251,7 @@ async function handleResumableUpload(
 async function handleUploadFinalize(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  authorize: AuxiliaryHttpAuthorizer,
+  authorize: AdmittedUploadAuthorizer,
 ): Promise<void> {
   await runUploadRoute(req, res, authorize, ['finalize'], async (auth, ingress) => {
     const body = await readRestJsonBody(req, 64 * 1024, ingress.onAcceptedBodyBytes);
@@ -235,11 +263,11 @@ async function handleUploadFinalize(
       res,
       // The request's ingress signal is threaded through the serialized admission into
       // the post-body hash, the owned extraction stream and artifact materialization.
-      await finalizeResumableUpload(finalize.uploadId, auth.tenantId, {
+      await finalizeResumableUpload(finalize.uploadId, auth.owner, {
         signal: ingress.signal,
         commit: ingress.commit,
       }),
-      auth.tenantId,
+      auth.owner,
       ingress.commit,
     );
   });
@@ -258,8 +286,8 @@ function sendJson(res: http.ServerResponse, body: Record<string, unknown>): void
  */
 function sendUploadedArtifactResponse(
   res: http.ServerResponse,
-  result: { artifactPath: string; tempDir: string },
-  tenantId: string | undefined,
+  result: { artifactPath: string; tempDir: string; releaseReservation?: () => void },
+  owner: ArtifactOwner,
   commit: <T>(work: () => T) => T,
 ): void {
   let registered = false;
@@ -268,13 +296,14 @@ function sendUploadedArtifactResponse(
       const uploadId = trackUploadedArtifact({
         artifactPath: result.artifactPath,
         tempDir: result.tempDir,
-        tenantId,
+        owner,
+        releaseReservation: result.releaseReservation,
       });
       registered = true;
       sendJson(res, { ok: true, uploadId });
     });
   } catch (error) {
-    if (!registered) fs.rmSync(result.tempDir, { recursive: true, force: true });
+    if (!registered) removeStagedUpload(result.tempDir, result.releaseReservation);
     throw error;
   }
 }

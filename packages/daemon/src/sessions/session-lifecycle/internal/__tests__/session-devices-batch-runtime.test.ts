@@ -389,6 +389,7 @@ test('close clears retained materialized install paths bound to the session', as
   fs.mkdirSync(appPath, { recursive: true });
   fs.writeFileSync(path.join(appPath, 'Info.plist'), 'plist');
   const retained = await retainMaterializedPaths({
+    owner: { tenantId: undefined, leaseVerifier: null },
     installablePath: appPath,
     sessionName,
     ttlMs: 60_000,
@@ -422,7 +423,11 @@ test('release_materialized_paths removes retained install artifacts', async () =
   const appPath = path.join(tempRoot, 'Sample.app');
   fs.mkdirSync(appPath, { recursive: true });
   fs.writeFileSync(path.join(appPath, 'Info.plist'), 'plist');
-  const retained = await retainMaterializedPaths({ installablePath: appPath, ttlMs: 60_000 });
+  const retained = await retainMaterializedPaths({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    installablePath: appPath,
+    ttlMs: 60_000,
+  });
 
   const response = await handleReleaseMaterializedPathsCommand({
     req: {

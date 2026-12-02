@@ -34,7 +34,6 @@ test.for([
           return {};
         },
       },
-      trackDownloadableArtifact: () => 'artifact-id',
     });
 
     const response = await handler({

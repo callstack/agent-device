@@ -33,7 +33,6 @@ test('events reads the daemon-owned session timeline without appending poll nois
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -80,7 +79,6 @@ test('events accepts a blank limit placeholder for cursor-only reads', async () 
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -122,7 +120,6 @@ test('events returns structured errors for invalid limit and cursor', async () =
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const invalidLimit = await handler({
@@ -172,7 +169,6 @@ test('events flushes pending event writes before reading', async () => {
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -214,7 +210,6 @@ test('events reads the daemon-owned session timeline for a web-backed session', 
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -249,7 +244,6 @@ test('request timeline records thrown request failures after scope creation', as
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -293,7 +287,6 @@ test.each([
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({

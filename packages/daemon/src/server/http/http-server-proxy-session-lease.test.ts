@@ -106,7 +106,6 @@ async function startProxiedDaemon(
       local: async () => [IOS_SIMULATOR],
     }),
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   const daemon = await createDaemonHttpServer({
     token: 'daemon-token',

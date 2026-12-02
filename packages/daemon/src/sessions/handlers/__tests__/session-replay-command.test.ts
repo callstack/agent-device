@@ -34,6 +34,12 @@ test('replay test handler threads the complete video owner into the application 
       token: 'token',
       session: 'default',
       command: 'test',
+      internal: {
+        admittedArtifactScope: {
+          principal: 'local',
+          owner: { tenantId: undefined, leaseVerifier: null },
+        },
+      },
       positionals: [path.join(root, 'suite.ad')],
       flags: { recordVideo: true },
       meta: { cwd: root, requestId: 'replay-handler-video' },
@@ -87,6 +93,12 @@ test.each([false, true])(
       token: 'token',
       session: 'default',
       command: 'test',
+      internal: {
+        admittedArtifactScope: {
+          principal: 'local',
+          owner: { tenantId: undefined, leaseVerifier: null },
+        },
+      },
       positionals: [scriptPath],
       flags: {},
       meta: { cwd: root, requestId: 'replay-handler-ended-lease', leaseId: lease.leaseId },
@@ -96,7 +108,13 @@ test.each([false, true])(
       createCommandSurface: fakeCreateCommandSurface,
       req: {
         ...wireReq,
-        internal: { endedLeases },
+        internal: {
+          endedLeases,
+          admittedArtifactScope: {
+            principal: 'declared',
+            owner: { tenantId: lease.tenantId, leaseVerifier: null },
+          },
+        },
       },
       deviceShutdownDenied: shutdownDenied,
       sessionName: 'default',

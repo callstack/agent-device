@@ -1,3 +1,4 @@
+import { setStagedUploadCleanupDiagnostic } from '../../resources/artifact-tracking.ts';
 import type { ExpiryProviderSettlement } from '../lease-session-end.ts';
 import type { ComposeDaemonRuntimeDeps } from './daemon-runtime-deps.ts';
 import { recoverAppLogResourcesAfterDaemonLock } from '@agent-device/capture-kit/app-log-resource-recovery';
@@ -18,7 +19,6 @@ import {
   resolveDaemonServerMode,
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
-import { trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import {
   loadDaemonPolicy,
@@ -265,6 +265,13 @@ async function startDaemonRuntimeOnHost(
     : undefined;
 
   const sessionStore = new SessionStore(sessionsDir, host);
+  setStagedUploadCleanupDiagnostic((tempDir, error, retryDelayMs) => {
+    void emitDaemonDiagnostic(logPath, 'staged_upload_cleanup_deferred', {
+      tempDir,
+      error: String(error),
+      retryDelayMs,
+    }).catch(() => {});
+  });
   const deps = await options.composeDeps({
     host,
     hostedAttachment: attachment?.hostedAttachment,
@@ -415,7 +422,6 @@ async function startDaemonRuntimeOnHost(
     hostDiagnostics: deps.hostDiagnostics,
     screenRecordingAdmissionLedger,
     daemonPolicy,
-    trackDownloadableArtifact,
     // The facts the deps declare at the top level, offered to the router from that one place.
     deviceRuntimeGateway,
     claimRecoveryGateway: deps.claimRecoveryGateway,
@@ -715,6 +721,7 @@ async function startDaemonRuntimeOnHost(
       startupRecovered,
       hostAdminEnabled: !attachment,
       admitAuxiliary,
+      sessionStore,
       leaseLifecycleProvider: deps.leaseLifecycleProvider,
       leaseRegistry,
       endSessionsForLease: async (leaseId) => await endSessionsForLease(leaseId, 'LEASE_RELEASED'),

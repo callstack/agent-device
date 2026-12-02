@@ -366,6 +366,7 @@ type CliRunContext = {
   daemonPaths: ReturnType<typeof resolveDaemonPaths>;
   sessionName: string;
   hadConnectionDefaults: boolean;
+  explicitArtifactQuery: boolean;
   claimedConnection?: RemoteConnectionState | null;
   commandConnection: CommandConnection | null;
   cloudSession?: CloudSessionBinding;
@@ -418,7 +419,11 @@ async function resolveRunContextOrExit(
     const leasedRemoteConfig =
       parsed.remoteConfigLeaseProvider && runsOnRemoteConnection(base.command);
     const leasedConnect = base.command === 'connect' && !flags.remoteConfig;
-    if (flags.session === undefined && (leasedRemoteConfig || leasedConnect)) {
+    if (
+      !parsed.artifactQuery &&
+      flags.session === undefined &&
+      (leasedRemoteConfig || leasedConnect)
+    ) {
       throw remoteSessionRequiredError(parsed.remoteConfigLeaseProvider);
     }
     const { resolveCommandConnection } = await import('./cli/connection/command-connection.ts');
@@ -431,17 +436,18 @@ async function resolveRunContextOrExit(
         base.command !== 'connection' &&
         runsOnRemoteConnection(base.command),
       materializes: shouldMaterializeRemoteConnection(base.command),
+      artifactQuery: parsed.artifactQuery,
       command: base.command,
     });
     const { resolveCloudAdmission } = await import('./cli/connection/active-connection.ts');
-    const cloudSession = defaults?.cloudSession;
+    const cloudSession = parsed.artifactQuery ? undefined : defaults?.cloudSession;
     const admitConnection = await resolveCloudAdmission({
       releaseProxyFrontLease: (state, attachment) =>
         import('./cli/connection/proxy-front-release.ts').then((module) =>
           module.releaseExpiredProxyFrontLease(base.host, state, attachment),
         ),
       command: base.command,
-      usesSessions: runsOnRemoteConnection(base.command),
+      usesSessions: !parsed.artifactQuery && runsOnRemoteConnection(base.command),
       forget: effectiveFlags.forget,
       stateDir: daemonPaths.baseDir,
       host: base.host,
@@ -463,12 +469,13 @@ async function resolveRunContextOrExit(
       daemonPaths,
       sessionName: flags.session ?? 'default',
       hadConnectionDefaults: defaults !== null,
+      explicitArtifactQuery: parsed.artifactQuery !== undefined,
       claimedConnection: defaults?.claimed,
       commandConnection: connection,
       explicitFlagKeys,
       effectiveFlags,
-      resolvedRuntime: defaults?.runtime,
-      connectionMetadata: defaults?.connection,
+      resolvedRuntime: parsed.artifactQuery ? undefined : defaults?.runtime,
+      connectionMetadata: parsed.artifactQuery ? undefined : defaults?.connection,
       parsedBatchSteps: undefined,
       devicePin: parsed.devicePin,
     };
@@ -890,6 +897,7 @@ function shouldWarnOpenMayMissRemoteRuntime(options: {
   runtime?: SessionRuntimeHints;
   explicitFlagKeys: Set<FlagKey>;
   hadConnectionDefaults: boolean;
+  explicitArtifactQuery: boolean;
   claimedConnection?: RemoteConnectionState | null;
 }): boolean {
   if (options.command !== 'open') return false;

@@ -570,11 +570,14 @@ async function listCloudArtifactsForRequest(
   const activeLeaseId = leaseScope.leaseId
     ? assertRequestHoldsActiveProviderLease(leaseRegistry, req, leaseScope.leaseId)
     : undefined;
-  const providerSession = resolveProviderSession(req, leaseRegistry, leaseScope, providerSessionId);
+  const providerSession =
+    !activeLeaseId || providerSessionId
+      ? resolveProviderSession(req, leaseRegistry, leaseScope, providerSessionId)
+      : undefined;
   const result = await cloudArtifactProvider?.listCloudArtifacts?.({
     provider: leaseScope.leaseProvider,
     leaseId: providerSession?.leaseId ?? activeLeaseId ?? leaseScope.leaseId,
-    providerSessionId,
+    providerSessionId: providerSessionId ?? providerSession?.providerSessionId,
   });
   if (!result) {
     throw new AppError(
@@ -591,14 +594,16 @@ function resolveProviderSession(
   leaseScope: ReturnType<typeof resolveLeaseScope>,
   providerSessionId: string | undefined,
 ): ReturnType<LeaseRegistry['resolveProviderSession']> {
-  if (!providerSessionId) return undefined;
+  if (!providerSessionId && !leaseScope.leaseId) return undefined;
   const providerSession = leaseRegistry.resolveProviderSession({
     provider: leaseScope.leaseProvider,
     providerSessionId,
     tenantId: leaseScope.tenantId,
+    leaseId: leaseScope.leaseId,
+    runId: leaseScope.runId,
   });
   if (providerSession) {
-    assertRequestHoldsActiveProviderLease(leaseRegistry, req, providerSession.leaseId);
+    assertRequestPresentsLease(req, providerSession);
     return providerSession;
   }
   throw new AppError('UNAUTHORIZED', 'Provider session is not owned by the request tenant', {

@@ -45,7 +45,6 @@ test('artifacts lists a daemon-tracked artifact produced during a web session', 
       sessionStore,
       leaseRegistry: new LeaseRegistry(),
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: () => 'unused-artifact-id',
     });
 
     const response = await handler({

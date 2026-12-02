@@ -1,3 +1,4 @@
+import { assertArtifactOwner, type ArtifactOwner } from '../resources/artifact-tracking.ts';
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import { AppError } from '@agent-device/kernel/errors';
 import crypto from 'node:crypto';
@@ -6,7 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  requireTenantOwnedEntry,
+  expiredTenantOwnedEntryError,
   type TenantOwnedResourceKind,
 } from '../core/tenant-owned-entry.ts';
 
@@ -24,7 +25,7 @@ type RetainedEntry = {
   rootPath: string;
   installablePath: string;
   archivePath?: string;
-  tenantId?: string;
+  owner: ArtifactOwner;
   sessionName?: string;
   expiresAt: number;
   timer: ReturnType<typeof setTimeout>;
@@ -57,7 +58,7 @@ const retainedPaths = (): Map<string, RetainedEntry> =>
 export async function retainMaterializedPaths(params: {
   installablePath: string;
   archivePath?: string;
-  tenantId?: string;
+  owner: ArtifactOwner;
   sessionName?: string;
   ttlMs?: number;
 }): Promise<RetainedMaterializedPaths> {
@@ -80,7 +81,7 @@ export async function retainMaterializedPaths(params: {
       rootPath,
       installablePath: retainedInstallablePath,
       archivePath: retainedArchivePath,
-      tenantId: params.tenantId,
+      owner: params.owner,
       sessionName: params.sessionName,
       expiresAt,
       timer,
@@ -116,14 +117,11 @@ export function resolveMaterializedPathRetentionMs(
 
 export async function cleanupRetainedMaterializedPaths(
   materializationId: string,
-  tenantId?: string,
+  owner: ArtifactOwner,
 ): Promise<void> {
-  const entry = requireTenantOwnedEntry(
-    retainedPaths(),
-    materializationId,
-    tenantId,
-    MATERIALIZED_PATHS_RESOURCE,
-  );
+  const entry = retainedPaths().get(materializationId);
+  if (!entry) throw expiredTenantOwnedEntryError(MATERIALIZED_PATHS_RESOURCE, materializationId);
+  assertArtifactOwner(entry.owner, owner);
   await removeRetainedEntry(materializationId, entry);
 }
 

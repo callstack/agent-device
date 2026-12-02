@@ -33,7 +33,6 @@ import {
   cleanupDownloadableArtifact,
   listDownloadableArtifacts,
   settleCommittedFileOutputs,
-  trackDownloadableArtifact,
 } from '../../resources/artifact-tracking.ts';
 import { makeRecordRuntimeHarness } from '../../sessions/handlers/__tests__/record-runtime.fixtures.ts';
 import { localEnv, successfulData, withHttp } from './http-output.fixtures.ts';
@@ -174,7 +173,6 @@ test.each(['marker', 'auth-hook', 'batch'] as const)(
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       deviceRuntimeGateway: runtime.gateway,
-      trackDownloadableArtifact,
     });
     const env = localEnv();
     if (route === 'auth-hook') {
@@ -387,7 +385,6 @@ test.each(['local', 'remote'] as const)(
       sessionStore,
       leaseRegistry: new LeaseRegistry(),
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact,
     });
     await withHttp(handler, async (post, base) => {
       const started = await post(
@@ -434,7 +431,6 @@ test('nested remote dispatch normalizes host outputs again below HTTP', async ()
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact,
   });
   const response = await handler({
     token: 'test-token',
@@ -589,7 +585,6 @@ test.each([
           };
         },
       },
-      trackDownloadableArtifact,
     });
     await withHttp(handler, async (post, baseUrl) => {
       const positionals = (action: string) =>
@@ -730,7 +725,6 @@ test('remote perf memory output reaches the runtime only as a session artifact a
         };
       },
     },
-    trackDownloadableArtifact,
   });
   await withHttp(handler, async (post, baseUrl) => {
     const body = await post({
@@ -744,8 +738,8 @@ test('remote perf memory output reaches the runtime only as a session artifact a
     expect(body.result?.ok).toBe(true);
     expect(fs.readFileSync(victim, 'utf8')).toBe('protected-content');
     const data = body.result?.data;
-    expect((data!.artifact as { path: string }).path).toBe(
-      path.join(sessionStore.resolveSessionDir('capture'), 'artifacts', 'memory.hprof'),
+    expect((data!.artifact as { path: string }).path).toMatch(
+      /agent-device-output-[^/]+\/memory\.hprof$/,
     );
     const download = await fetch(`${baseUrl}/artifacts/${data?.artifacts?.[0]?.artifactId}`, {
       headers: { authorization: 'Bearer test-token' },
@@ -770,7 +764,6 @@ test.each(['./capture.log', undefined])(
       sessionStore,
       leaseRegistry: new LeaseRegistry(),
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact,
     });
     await withHttp(handler, async (post, baseUrl) => {
       const req = {
@@ -834,7 +827,6 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         }),
       ]),
     );
-    const registrations: Array<{ path: string; tenant?: string }> = [];
     const handler = createRequestHandler({
       host: createTestHostEnvironment({ cwd: root }),
       createCommandSurface: screenshotCommandSurface,
@@ -843,10 +835,6 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
       sessionStore,
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: (entry) => {
-        registrations.push({ path: entry.artifactPath, tenant: entry.tenantId });
-        return trackDownloadableArtifact(entry);
-      },
     });
     const hook = path.join(root, 'hook.mjs');
     fs.writeFileSync(hook, "export default ({ headers }) => ({ tenantId: headers['x-tenant'] });");
@@ -856,6 +844,11 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
       async (post, baseUrl) => {
         const runSuite = async (tenant: string) => {
           const lease = leases.get(tenant)!;
+          const artifactsRoot = path.join(
+            sessionStore.resolveSessionDir(`${tenant}:capture`),
+            'test-artifacts',
+          );
+          const before = new Set(fs.existsSync(artifactsRoot) ? fs.readdirSync(artifactsRoot) : []);
           const body = await post(
             {
               command: 'test',
@@ -880,13 +873,18 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
           expect(body.result?.ok, JSON.stringify(body)).toBe(true);
           expect(body.result?.data?.executed).toBe(1);
           expect(body.result?.data?.artifacts?.[0]?.artifactId).toBeTypeOf('string');
-          return body.result!.data!.artifacts![0]!;
+          const created = fs.readdirSync(artifactsRoot).filter((entry) => !before.has(entry));
+          expect(created).toHaveLength(1);
+          return {
+            ...body.result!.data!.artifacts![0]!,
+            storagePath: path.join(artifactsRoot, created[0]!),
+          };
         };
         const first = await runSuite('tenant-a');
-        const firstPath = registrations[0]!.path;
+        const firstPath = first.storagePath;
         fs.writeFileSync(path.join(firstPath, 'private-a.txt'), 'tenant-a-private-marker');
         const second = await runSuite('tenant-b');
-        const secondPath = registrations[1]!.path;
+        const secondPath = second.storagePath;
         expect(secondPath).not.toBe(firstPath);
         expect(path.dirname(firstPath)).toBe(
           path.join(sessionStore.resolveSessionDir('tenant-a:capture'), 'test-artifacts'),
@@ -909,7 +907,7 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
           'tenant-a-private-marker',
         );
         const third = await runSuite('tenant-a');
-        expect(registrations[2]!.path).not.toBe(firstPath);
+        expect(third.storagePath).not.toBe(firstPath);
         const forbidden = await fetch(`${baseUrl}/artifacts/${first.artifactId}`, {
           headers: { authorization: 'Bearer test-token', 'x-tenant': 'tenant-b' },
         });
@@ -927,7 +925,7 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         }
         await vi.waitFor(() => {
           expect(fs.existsSync(firstPath)).toBe(false);
-          expect(fs.existsSync(registrations[2]!.path)).toBe(false);
+          expect(fs.existsSync(third.storagePath)).toBe(false);
         });
       },
       env,

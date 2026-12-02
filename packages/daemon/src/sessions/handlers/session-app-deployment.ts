@@ -16,6 +16,7 @@ import { parseInlineNotificationPayload, readNotificationPayload } from '../disp
 import {
   cleanupUploadedArtifact,
   prepareUploadedArtifact,
+  admittedArtifactOwner,
 } from '../../resources/artifact-tracking.ts';
 import { expireRefFrame } from '../../core/ref-frame.ts';
 import type {
@@ -77,7 +78,7 @@ export async function handleAppDeploymentCommand(params: {
   const uploadedArtifactId = req.meta?.uploadedArtifactId;
   // Acquire before the cleanup scope: a rejected foreign upload ID must not delete that upload.
   const appPath = uploadedArtifactId
-    ? prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId)
+    ? prepareUploadedArtifact(uploadedArtifactId, admittedArtifactOwner(req))
     : expandSessionPath(target.appPathInput, requestCwd(req, params.host));
   try {
     if (!fs.existsSync(appPath)) {

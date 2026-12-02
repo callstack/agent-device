@@ -153,7 +153,6 @@ function makeHandler(gateway: DeviceRuntimeGateway<PlatformRuntimeOperations>) {
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       deviceRuntimeGateway: gateway,
-      trackDownloadableArtifact: () => 'artifact',
     }),
   };
 }

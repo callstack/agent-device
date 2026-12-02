@@ -105,7 +105,6 @@ test.each([false, true])(
         { version: 1, capabilities: { deny: ['device-shutdown'] } },
         path.join(root, 'policy.json'),
       ),
-      trackDownloadableArtifact: () => 'artifact-id',
     });
     const response = await handler({
       token: 'test-token',
@@ -145,7 +144,6 @@ test('replay runs active-session actions inside the parent request provider scop
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     requestPlatformProviders: providerScopes.providers,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -187,7 +185,6 @@ test('replay routes session-changing actions through the full request path', asy
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     requestPlatformProviders: providerScopes.providers,
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({
@@ -224,7 +221,6 @@ test('session list includes a cwd-scoped session opened by replay', async () => 
     leaseRegistry: new LeaseRegistry(),
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const replayResponse = await handler({
@@ -288,7 +284,6 @@ test('fresh replay retains a dynamically selected device through finalization', 
     leaseRegistry,
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   const replayResponse = handler({
     token: 'test-token',
@@ -339,7 +334,6 @@ test('test runs a one-case suite whose script leaves a session open, passes, and
     leaseRegistry: new LeaseRegistry(),
     deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   const response = await handler({

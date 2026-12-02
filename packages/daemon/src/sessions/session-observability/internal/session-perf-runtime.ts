@@ -39,12 +39,14 @@ import type {
 import type { SessionStore } from '../../../core/session-store.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { requestCwd } from '../../../core/context.ts';
-import { LEASE_FIELD_NORMALIZERS, resolveLeaseScope } from '../../../core/lease-context.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { bindSessionPerfCapture } from '../../../core/session-capture-binding.ts';
-import { withCaptureOutputOwnership } from '../../../core/capture-output-ownership.ts';
 import {
   admittedOutputLeaseVerifier,
+  admittedArtifactOwner,
+  reserveFileOutput,
+  commitProducedOutput,
+  type ArtifactOwner,
   assertTrackedPerformanceSourceLease,
   leasedOutputRefusal,
   retainPerfReportSource,
@@ -155,25 +157,40 @@ async function executeAdmittedPerfPlan(
     }
     case 'memory-snapshot': {
       const runtime = await bindDevice(device, plan.use);
-      const result = await runtime.operations.perfMemorySnapshot({
-        appId: session.appBundleId,
-        kind: plan.request.kind,
-        outPath: plan.request.outPath
-          ? expandSessionPath(plan.request.outPath, requestCwd(params.req, params.host))
-          : undefined,
-        artifactsDir: path.join(
-          params.sessionStore.ensureSessionDir(params.sessionName),
-          'artifacts',
-        ),
-      });
-      return {
-        ok: true,
-        data: withCaptureOutputOwnership(
-          buildMemorySnapshotResponse(session, result),
-          params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
-          session.lease?.tenantId ?? params.req.meta?.tenantId,
-        ),
-      };
+      const reservation = reservePerfFile(
+        params,
+        plan.request.kind === 'android-hprof' || session.device.platform === 'android'
+          ? 'memory.hprof'
+          : 'memory.memgraph',
+      );
+      try {
+        const result = await runtime.operations.perfMemorySnapshot({
+          appId: session.appBundleId,
+          kind: plan.request.kind,
+          outPath:
+            reservation?.path ??
+            (plan.request.outPath
+              ? expandSessionPath(plan.request.outPath, requestCwd(params.req, params.host))
+              : undefined),
+          artifactsDir: path.join(
+            params.sessionStore.ensureSessionDir(params.sessionName),
+            'artifacts',
+          ),
+        });
+        return {
+          ok: true,
+          data: {
+            ...buildMemorySnapshotResponse(session, result),
+            ...commitPerfFile(
+              params,
+              reservation,
+              isRecord(result.artifact) ? result.artifact.path : undefined,
+            ),
+          },
+        };
+      } finally {
+        reservation?.discard();
+      }
     }
     case 'capture-start': {
       const runtime = await bindDevice(device, plan.use);
@@ -216,24 +233,25 @@ async function executeAdmittedPerfPlan(
         isXctrace || requestedPath ? (explicit ?? readPerfSource(tracePath)) : undefined;
       if (source) assertPerfSourceLease(params, source);
       const runtime = await bindDevice(device, plan.use);
-      const outPath = resolveNativeOutPath(params, plan.request.outPath, 'cpu-report.json');
-      const data = await runtime.operations.perfProfileReport({
-        appId: session.appBundleId,
-        kind: plan.request.kind,
-        tracePath: isXctrace ? (source?.path ?? tracePath) : tracePath,
-        outPath,
-        template: plan.request.template ?? (last?.kind === 'xctrace' ? last.template : undefined),
-        profile: last,
-      });
-      return {
-        ok: true,
-        data: withCaptureOutputOwnership(
-          { perf: 'reported', ...data },
-          params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
-          params.req.internal?.admittedLease?.tenantId ??
-            LEASE_FIELD_NORMALIZERS.tenantId(resolveLeaseScope(params.req).tenantId),
-        ),
-      };
+      const reservation = reservePerfFile(params, 'cpu-report.json');
+      const outPath =
+        reservation?.path ?? resolveNativeOutPath(params, plan.request.outPath, 'cpu-report.json');
+      try {
+        const data = await runtime.operations.perfProfileReport({
+          appId: session.appBundleId,
+          kind: plan.request.kind,
+          tracePath: isXctrace ? (source?.path ?? tracePath) : tracePath,
+          outPath,
+          template: plan.request.template ?? (last?.kind === 'xctrace' ? last.template : undefined),
+          profile: last,
+        });
+        return {
+          ok: true,
+          data: { perf: 'reported', ...data, ...commitPerfFile(params, reservation, data.outPath) },
+        };
+      } finally {
+        reservation?.discard();
+      }
     }
   }
 }
@@ -255,6 +273,9 @@ async function startPerfCapture(
       hint: 'Run open <app> first so perf can resolve the app process identity.',
     });
   }
+  const producer = params.req.internal?.publicNetworkOnly
+    ? admittedArtifactOwner(params.req)
+    : undefined;
   const fallback =
     request.kind === 'xctrace'
       ? `perf-${request.area === 'cpu' ? 'cpu-profile' : 'trace'}.trace`
@@ -309,7 +330,7 @@ async function startPerfCapture(
       }
       throw error;
     });
-  const tenantId = params.req.internal?.admittedLease?.tenantId ?? params.req.meta?.tenantId;
+
   await adoptStartedPerfCapture({
     admissionLedger,
     binding,
@@ -322,8 +343,13 @@ async function startPerfCapture(
       metadata: {
         ...started.envelope.metadata,
         ...(params.req.internal?.publicNetworkOnly ? { remoteCaptureOutputPath: outPath } : {}),
-        ...(tenantId ? { remoteCaptureTenantId: tenantId } : {}),
-        remoteCaptureLease: admittedOutputLeaseVerifier(params.req),
+        ...(producer
+          ? {
+              remoteCaptureOwner: { ...producer, tenantId: producer.tenantId ?? null },
+              remoteCaptureLifetime: params.ref.lifetime.journalId,
+            }
+          : {}),
+        ...(!producer ? { remoteCaptureLease: admittedOutputLeaseVerifier(params.req) } : {}),
       },
     },
     throwIfCanceled: params.throwIfCanceled,
@@ -348,17 +374,18 @@ async function stopPerfCapture(
   const capture = session.perfCapture;
   if (!capture) return errorResponse('INVALID_ARGS', 'no active native perf capture');
   const metadata = capture.envelope.metadata;
-  const owner = readString(metadata?.remoteCaptureLease) ?? null;
+  const producer =
+    metadata?.remoteCaptureOutputPath !== undefined
+      ? readPerfProducer(metadata, params.ref)
+      : undefined;
+  const owner = producer
+    ? producer.leaseVerifier
+    : (readString(metadata?.remoteCaptureLease) ?? null);
   assertPerfOutputOwner(params.req, owner);
-  const tenantId = resolveStoppedCaptureTenant(
-    params.req,
-    session,
-    metadata?.remoteCaptureTenantId,
-  );
   const snapshot = capture.handle.inspect();
   const mismatchMessage = perfCaptureStopMismatch(snapshot, request);
   if (mismatchMessage) return errorResponse('INVALID_ARGS', mismatchMessage);
-  if (request.outPath) {
+  if (request.outPath && !params.req.internal?.publicNetworkOnly) {
     capture.handle.setOutputPath(
       expandSessionPath(request.outPath, requestCwd(params.req, params.host)),
     );
@@ -377,27 +404,92 @@ async function stopPerfCapture(
     });
   }
   const clientOutPath = params.req.meta?.clientArtifactPaths?.outPath ?? capture.clientOutPath;
-  const artifacts =
-    daemonOwned && completion.kind === 'xctrace'
-      ? [await publishXctraceDownload(outPath, clientOutPath, request.area === 'cpu')]
-      : undefined;
+  let artifacts: DaemonArtifact[] | undefined;
+  if (daemonOwned) {
+    const artifact =
+      completion.kind === 'xctrace'
+        ? await publishXctraceDownload(outPath, clientOutPath, request.area === 'cpu')
+        : {
+            field: 'outPath',
+            artifactType: 'performance' as const,
+            path: outPath,
+            localPath: clientOutPath,
+            fileName: path.basename(outPath),
+            ...(request.area === 'cpu' ? { deleteAfterDownload: false } : {}),
+          };
+    artifacts = [commitPerfArtifact(artifact, producer!)];
+  }
   return {
     ok: true,
-    data: withCaptureOutputOwnership(
-      {
-        ...completion,
-        ...(clientOutPath ? { clientOutPath } : {}),
-        ...(artifacts ? { artifacts } : {}),
-      },
-      daemonOwned ? 'daemon' : 'caller',
-      tenantId,
-      owner,
-    ),
+    data: {
+      ...completion,
+      ...(clientOutPath ? { clientOutPath } : {}),
+      ...(artifacts ? { artifacts } : {}),
+    },
   };
 }
 
-function resolveStoppedCaptureTenant(req: DaemonRequest, session: SessionState, stored: unknown) {
-  return readString(stored) ?? session.lease?.tenantId ?? req.meta?.tenantId;
+function readPerfProducer(
+  metadata: Record<string, unknown> | undefined,
+  ref: SessionRef,
+): ArtifactOwner {
+  const owner = metadata?.remoteCaptureOwner;
+  if (
+    metadata?.remoteCaptureLifetime !== ref.lifetime.journalId ||
+    !isRecord(owner) ||
+    !(owner.tenantId === null || typeof owner.tenantId === 'string') ||
+    !(owner.leaseVerifier === null || typeof owner.leaseVerifier === 'string')
+  )
+    throw leasedOutputRefusal('Performance capture');
+  return {
+    tenantId: owner.tenantId === null ? undefined : owner.tenantId,
+    leaseVerifier: owner.leaseVerifier,
+  };
+}
+
+function reservePerfFile(params: PerfRuntimeHandlerParams & { ref: SessionRef }, filename: string) {
+  return params.req.internal?.publicNetworkOnly
+    ? reserveFileOutput('performance', filename, {
+        ...admittedArtifactOwner(params.req),
+        lifetimeId: params.ref.lifetime.journalId,
+      })
+    : undefined;
+}
+
+function commitPerfFile(
+  params: PerfRuntimeHandlerParams,
+  reservation: ReturnType<typeof reserveFileOutput> | undefined,
+  producedPath: unknown,
+) {
+  if (!reservation || producedPath === undefined) return {};
+  if (producedPath !== reservation.path) throw leasedOutputRefusal('Performance output');
+  return {
+    artifacts: [
+      reservation.commit({
+        field: 'outPath',
+        fileName: path.basename(reservation.path),
+        localPath: params.req.meta?.clientArtifactPaths?.outPath,
+      }),
+    ],
+  };
+}
+
+function commitPerfArtifact(
+  artifact: DaemonArtifact & { deleteAfterDownload?: boolean },
+  owner: ArtifactOwner,
+): DaemonArtifact {
+  const { path: artifactPath, deleteAfterDownload, ...delivery } = artifact;
+  if (!artifactPath) throw leasedOutputRefusal('Performance capture');
+  return commitProducedOutput(
+    {
+      artifactPath,
+      artifactType: artifact.artifactType,
+      fileName: artifact.fileName,
+      deleteAfterDownload,
+    },
+    owner,
+    delivery,
+  );
 }
 
 function resolveExplicitPerfSource(tracePath: string) {
@@ -430,7 +522,13 @@ function assertPerfSourceLease(params: PerfRuntimeHandlerParams, source: PerfRep
       throw leasedOutputRefusal('Performance capture');
     }
     const capture = session.perfCapture;
-    const captureOwner = readString(capture?.envelope.metadata?.remoteCaptureLease);
+    const capturedProducer = capture?.envelope.metadata?.remoteCaptureOwner;
+    const captureOwner =
+      capture?.envelope.metadata?.remoteCaptureOutputPath !== undefined
+        ? isRecord(capturedProducer)
+          ? readString(capturedProducer.leaseVerifier)
+          : undefined
+        : readString(capture?.envelope.metadata?.remoteCaptureLease);
     if (capture && captureOwner && captureOwner !== owner) {
       const capturePath = readString(capture.handle.inspect().outPath);
       if (capturePath && samePerfSource(source, capturePath)) {

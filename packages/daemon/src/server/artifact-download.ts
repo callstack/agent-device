@@ -20,7 +20,9 @@ export function createArtifactTempDir(requestId?: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `${TEMP_PREFIX}${scope}-`));
 }
 
-export function validateArtifactContentLength(rawLength: string | number | undefined): void {
+export function validateArtifactContentLength(
+  rawLength: string | number | undefined,
+): number | undefined {
   if (rawLength === undefined) return;
   const raw = String(rawLength);
   if (!/^\d+$/.test(raw)) {
@@ -36,6 +38,7 @@ export function validateArtifactContentLength(rawLength: string | number | undef
       `Upload exceeds maximum size of ${MAX_ARTIFACT_COMPRESSED_BYTES} bytes`,
     );
   }
+  return parsed;
 }
 
 function sanitizeRequestId(raw: string | undefined): string {

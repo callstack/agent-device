@@ -1,3 +1,4 @@
+import type { ArtifactOwner } from '../resources/artifact-tracking.ts';
 import type { ExecutionPlan } from './execution-plan.ts';
 import type { PreresolvedInteractionTarget } from '@agent-device/contracts/interaction';
 import type { DeviceLease } from '@agent-device/contracts/device';
@@ -50,6 +51,8 @@ type DaemonRequestInternal = ReplayDispatchOptions & {
    */
   retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
   admittedLease?: DeviceLease;
+  admittedArtifactScope?: { principal: 'local' | 'declared' | 'attested'; owner: ArtifactOwner };
+  principal?: 'local' | 'declared' | 'attested';
   sessionAuthorityActive?: () => boolean;
   snapshotObservation?: Readonly<{
     device: DeviceInfo;

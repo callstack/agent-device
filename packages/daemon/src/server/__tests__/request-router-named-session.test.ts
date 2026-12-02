@@ -57,7 +57,6 @@ function makeHandler(
         return BOOTED_SIMULATORS;
       },
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, sessionStore };
 }

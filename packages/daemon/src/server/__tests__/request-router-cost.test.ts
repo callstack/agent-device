@@ -62,7 +62,7 @@ function makeHandler(sessionStore = makeSessionStore('agent-device-router-cost-'
       sessionStore,
       leaseRegistry: new LeaseRegistry(),
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: () => 'artifact-id',
+
       deviceRuntimeGateway: gestureDeviceRuntimeGateway,
     }),
   };

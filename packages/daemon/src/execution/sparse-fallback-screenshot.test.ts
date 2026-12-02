@@ -6,8 +6,10 @@ import { makeIosSession } from '../__tests__/support/session-factories.ts';
 import { createLiveTestHostEnvironment, mkdtempForTest } from '@agent-device/test-kit';
 import { SessionStore } from '../core/session-store.ts';
 import { dispatchSnapshotViaRuntime } from '../sessions/snapshot-runtime.ts';
-import type { DownloadableArtifactRegistration } from '../resources/artifact-tracking.ts';
-import { finalizeDaemonResponse } from '../server/request-finalization.ts';
+import {
+  settleCommittedFileOutputs,
+  listDownloadableArtifacts,
+} from '../resources/artifact-tracking.ts';
 import {
   screenshotRuntimeFixture,
   writeSolidPng,
@@ -68,7 +70,13 @@ async function dispatch(
       positionals: [],
       token: 't',
       session: input.sessionName,
-      ...(internalObservation ? { internal: { observationOnly: true } } : {}),
+      internal: {
+        admittedArtifactScope: {
+          principal: 'local',
+          owner: { tenantId: undefined, leaseVerifier: null },
+        },
+        ...(internalObservation ? { observationOnly: true } : {}),
+      },
     },
     sessionName: input.sessionName,
     logPath: input.logPath,
@@ -91,7 +99,7 @@ test('a sparse snapshot captures the screenshot its own remedy asks for and link
     {
       field: 'fallbackScreenshotPath',
       artifactType: 'screenshot',
-      path: data.fallbackScreenshotPath,
+      artifactId: expect.any(String),
       fileName: 'snapshot-fallback.png',
     },
   ]);
@@ -139,21 +147,13 @@ test('the fallback screenshot reaches the artifact inventory with its display ro
   });
 
   const data = await dispatch(input, runtime);
-  const tracked: DownloadableArtifactRegistration[] = [];
-  finalizeDaemonResponse(
-    { command: 'snapshot', positionals: [], token: 't', session: input.sessionName },
-    { ok: true, data },
-    (registration) => {
-      tracked.push(registration);
-      return 'artifact-id';
-    },
-  );
-
-  expect(tracked).toEqual([
+  settleCommittedFileOutputs(data.artifacts, true);
+  const tracked = await listDownloadableArtifacts({}, process.env);
+  expect(tracked).toContainEqual(
     expect.objectContaining({
+      id: data.artifacts?.[0]?.artifactId,
       artifactType: 'screenshot',
-      fileName: 'snapshot-fallback.png',
       displayRotation: 'landscape-left',
     }),
-  ]);
+  );
 });

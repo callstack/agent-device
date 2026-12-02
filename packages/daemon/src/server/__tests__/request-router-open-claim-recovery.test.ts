@@ -56,7 +56,6 @@ test('open composes claim recovery from the foreign owner state directory', asyn
       deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
       claimRecoveryGateway: composeClaimRecovery,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: () => 'artifact-id',
     });
 
     const response = await handler(

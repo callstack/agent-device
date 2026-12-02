@@ -7,10 +7,7 @@ import { createRequestHandler } from '../../__tests__/support/test-device-runtim
 import { screenshotCommandSurface } from '../../__tests__/support/screenshot-command-surface-fake.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
-import {
-  cleanupDownloadableArtifact,
-  trackDownloadableArtifact,
-} from '../../resources/artifact-tracking.ts';
+import { cleanupDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { successfulData, withHttp } from './http-output.fixtures.ts';
 
 test('trusted remote suites with a repeated request ID download distinct archives', async () => {
@@ -25,7 +22,6 @@ test('trusted remote suites with a repeated request ID download distinct archive
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact,
   });
   await withHttp(handler, async (post, base) => {
     const run = async (marker: string) => {

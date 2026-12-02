@@ -77,7 +77,11 @@ test('HTTP install rejection leaves an uploaded artifact available', async (t) =
   fs.mkdirSync(tempDir);
   const artifactPath = path.join(tempDir, 'app.apk');
   fs.writeFileSync(artifactPath, 'uploaded-apk');
-  const uploadId = trackUploadedArtifact({ artifactPath, tempDir });
+  const uploadId = trackUploadedArtifact({
+    owner: { tenantId: undefined, leaseVerifier: null },
+    artifactPath,
+    tempDir,
+  });
   const sessionStore = new SessionStore(path.join(root, 'sessions'), host);
   const server = await createDaemonHttpServer({
     token: 'test-token',
@@ -105,7 +109,10 @@ test('HTTP install rejection leaves an uploaded artifact available', async (t) =
     assert.equal(response.status, 400);
     const body = (await response.json()) as { error?: { data?: { code?: string } } };
     assert.equal(body.error?.data?.code, 'INVALID_ARGS');
-    assert.equal(prepareUploadedArtifact(uploadId), artifactPath);
+    assert.equal(
+      prepareUploadedArtifact(uploadId, { tenantId: undefined, leaseVerifier: null }),
+      artifactPath,
+    );
     assert.equal(fs.readFileSync(artifactPath, 'utf8'), 'uploaded-apk');
   } finally {
     cleanupUploadedArtifact(uploadId);

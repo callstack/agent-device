@@ -60,7 +60,6 @@ function handlerForDevice(device: DeviceInfo) {
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: snapshotDeviceRuntimeGateway(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 }
 

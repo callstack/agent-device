@@ -64,6 +64,7 @@ function testCommand(
   invoke: (request: DaemonRequest) => Promise<DaemonResponse>,
 ): ReplayTestCommand {
   return {
+    commitArtifact: (artifact) => artifact,
     ...replayCommand(req, root, sessionStore, invoke),
     createSession: (sessionName, logPath) =>
       createReplaySession(sessionName, logPath, sessionStore),

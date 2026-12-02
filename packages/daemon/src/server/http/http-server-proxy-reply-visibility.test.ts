@@ -176,7 +176,6 @@ async function startProxiedDaemon() {
         };
       },
     },
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   const daemon = await createDaemonHttpServer({
     token: 'daemon-token',

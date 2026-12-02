@@ -99,7 +99,6 @@ test.for(remoteCases)(
       sessionStore: new SessionStore(path.join(root, 'sessions'), host),
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      trackDownloadableArtifact: () => 'artifact-id',
     });
     const hookPath = path.join(root, 'auth-hook.mjs');
     if (origin === 'auth-hook') {

@@ -69,7 +69,7 @@ test('a Maestro replay error comes back unchanged after its inputText registered
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
+
     deviceRuntimeGateway: typingDeviceRuntimeGateway,
   });
 

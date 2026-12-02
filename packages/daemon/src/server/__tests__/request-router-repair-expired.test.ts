@@ -38,7 +38,6 @@ function makeHandler(prefix: string) {
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { sessionStore, handler };
 }

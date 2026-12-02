@@ -23,7 +23,9 @@ export function statusCodeForNormalizedError(error: {
     case 'COMMAND_FAILED':
       // A TTL registry cannot tell an expired id from one that never existed,
       // so a gone resource is 404 rather than 410.
-      return error.details?.reason === 'RESOURCE_EXPIRED' ? 404 : 500;
+      if (error.details?.reason === 'RESOURCE_EXPIRED') return 404;
+      if (error.details?.reason === 'UPLOAD_CAPACITY_EXCEEDED') return 503;
+      return 500;
     default:
       return 500;
   }

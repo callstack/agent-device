@@ -9,6 +9,7 @@ function rejectedTestCommand(flags: CommandFlags) {
     throw new Error('test must not start a suite attempt when a replay-only flag is rejected');
   });
   const command: ReplayTestCommand = {
+    commitArtifact: (artifact) => artifact,
     request: {
       token: 'token',
       session: 'default',

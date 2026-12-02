@@ -190,22 +190,21 @@ function toReleaseMaterializedPathsDaemonRequest(
   if (!materializationId) {
     throw new AppError('INVALID_ARGS', 'Invalid params: materializationId is required');
   }
-  return {
-    token: resolveToken(params, headers),
-    ...resolveRequestSessionAtIntake({ session: readStringParam(params, 'session') }),
-    command: 'release_materialized_paths',
-    positionals: [],
-    meta: {
-      requestId: readStringParam(params, 'requestId'),
-      // The install that retained the paths recorded this tenant as their owner.
-      tenantId: readTenantParam(params),
-      materializationId,
+  const leaseLabels = readLeaseLabelParams(params);
+  return withDisplacedLeaseClaims(
+    {
+      token: resolveToken(params, headers),
+      ...resolveRequestSessionAtIntake({ session: readStringParam(params, 'session') }),
+      command: 'release_materialized_paths',
+      positionals: [],
+      meta: {
+        requestId: readStringParam(params, 'requestId'),
+        ...leaseLabels.meta,
+        materializationId,
+      },
     },
-  };
-}
-
-function readTenantParam(params: Record<string, unknown>): string | undefined {
-  return readStringParam(params, 'tenantId') ?? readStringParam(params, 'tenant');
+    leaseLabels.displaced,
+  );
 }
 
 const LEASE_LABEL_PARAMS = {

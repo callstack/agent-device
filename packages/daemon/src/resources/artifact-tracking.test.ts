@@ -686,7 +686,11 @@ test('disposing a runtime removes the temporary files it still tracks', () => {
       artifactType: 'runtime-artifact',
       fileName: 'artifact.txt',
     });
-    trackUploadedArtifact({ artifactPath: path.join(uploadDir, 'payload'), tempDir: uploadDir });
+    trackUploadedArtifact({
+      owner: { tenantId: undefined, leaseVerifier: null },
+      artifactPath: path.join(uploadDir, 'payload'),
+      tempDir: uploadDir,
+    });
   });
   runtime.dispose();
 

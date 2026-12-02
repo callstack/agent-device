@@ -308,7 +308,6 @@ function createHandler(
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway,
     platformServices: daemonPlatformServicesFixture(platformServiceOverrides),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 }
 

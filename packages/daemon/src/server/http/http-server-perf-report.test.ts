@@ -78,7 +78,6 @@ function reportFixture() {
         };
       },
     },
-    trackDownloadableArtifact,
   });
   const profilePath = path.join(root, 'retained.trace');
   fs.mkdirSync(profilePath);

@@ -7,7 +7,11 @@ import type {
 } from '@agent-device/kernel/contracts';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import type { AuthorizedSession } from './session-store.ts';
-import { asDaemonDeliveredArtifact } from './capture-output-ownership.ts';
+import {
+  leaseVerifier,
+  commitProducedOutput,
+  type ArtifactOwner,
+} from '../resources/artifact-tracking.ts';
 import type { SessionState } from './session-state.ts';
 import {
   NO_SCRIPT_PUBLICATION,
@@ -230,6 +234,7 @@ type RemoteScriptVersion =
 export type RemoteCloseScript = Readonly<{
   delivery: RemoteScriptDelivery;
   version?: RemoteScriptVersion;
+  owner: ArtifactOwner;
 }>;
 
 /** Numbers the next version of a remote recording, so the caller keeps the newest one. */
@@ -252,6 +257,7 @@ function withRemoteScriptVersion(
   response: DaemonResponse,
   delivery: RemoteScriptDelivery,
   version: RemoteScriptVersion,
+  owner: ArtifactOwner,
 ): DaemonResponse {
   if (!response.ok) return response;
   const { publicationId } = delivery;
@@ -271,16 +277,19 @@ function withRemoteScriptVersion(
       },
     };
   }
-  const artifact = asDaemonDeliveredArtifact(
+  const artifact = commitProducedOutput(
+    {
+      artifactPath: version.path,
+      artifactType: 'session-script',
+      fileName: path.basename(version.path),
+    },
+    owner,
     {
       field: 'savedScript',
-      artifactType: 'session-script',
-      path: version.path,
       fileName: path.basename(version.path),
       scriptPublicationId: publicationId,
       scriptRevision: delivery.revision,
     },
-    delivery.tenantId,
   );
   const artifacts = Array.isArray(data.artifacts) ? data.artifacts : [];
   return { ok: true, data: { ...data, artifacts: [...artifacts, artifact] } };
@@ -305,16 +314,26 @@ export function remoteScriptVersionDelivery(
     const result = authorized.writeScriptVersion();
     if (result.written) {
       const stamped = stampNextRevision(ref.session) ?? delivery;
-      return withRemoteScriptVersion(response, stamped, { path: result.path });
+      return withRemoteScriptVersion(
+        response,
+        stamped,
+        { path: result.path },
+        scriptProducer(ref.session, delivery),
+      );
     }
     if (!result.error) return response;
     // The daemon diagnostic keeps the cause; its daemon-host path stays out of the response.
-    return withRemoteScriptVersion(response, delivery, {
-      failure: {
-        message: 'The action succeeded, but the daemon could not write the remote recording.',
-        hint: 'The --save-script file keeps the previous version. The next recorded action or close delivers the full recording again.',
+    return withRemoteScriptVersion(
+      response,
+      delivery,
+      {
+        failure: {
+          message: 'The action succeeded, but the daemon could not write the remote recording.',
+          hint: 'The --save-script file keeps the previous version. The next recorded action or close delivers the full recording again.',
+        },
       },
-    });
+      scriptProducer(ref.session, delivery),
+    );
   };
 }
 
@@ -333,11 +352,19 @@ export function remoteCloseScript(
   if (writeFailed) {
     const message = 'The session was closed, but the daemon could not write its final script.';
     const hint = 'The --save-script file keeps the version from the last recorded action.';
-    return { delivery, version: { failure: { message, hint } } };
+    return {
+      delivery,
+      owner: scriptProducer(session, delivery),
+      version: { failure: { message, hint } },
+    };
   }
   const writtenPath = state.status === 'published' ? scriptTargetPath(state) : undefined;
-  if (!writtenPath) return { delivery };
-  return { delivery: stampNextRevision(session) ?? delivery, version: { path: writtenPath } };
+  if (!writtenPath) return { delivery, owner: scriptProducer(session, delivery) };
+  return {
+    delivery: stampNextRevision(session) ?? delivery,
+    owner: scriptProducer(session, delivery),
+    version: { path: writtenPath },
+  };
 }
 
 /**
@@ -354,5 +381,14 @@ export function remoteCloseScriptDelivery(
     ok: true,
     data: { ...response.data, scriptPublicationId: close.delivery.publicationId },
   };
-  return close.version ? withRemoteScriptVersion(named, close.delivery, close.version) : named;
+  return close.version
+    ? withRemoteScriptVersion(named, close.delivery, close.version, close.owner)
+    : named;
+}
+
+function scriptProducer(session: SessionState, delivery: RemoteScriptDelivery): ArtifactOwner {
+  return {
+    tenantId: delivery.tenantId,
+    leaseVerifier: session.lease ? leaseVerifier(session.lease.leaseId) : null,
+  };
 }

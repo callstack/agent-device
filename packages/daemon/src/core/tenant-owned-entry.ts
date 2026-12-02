@@ -12,9 +12,7 @@ export function matchesTenantOwnedEntry(
   entry: TenantOwnedEntry,
   tenantId: string | undefined,
 ): boolean {
-  return entry.tenantId === null
-    ? tenantId === undefined
-    : !entry.tenantId || entry.tenantId === tenantId;
+  return (entry.tenantId ?? undefined) === tenantId;
 }
 
 export type TenantOwnedResourceKind = {

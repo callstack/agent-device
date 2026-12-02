@@ -690,7 +690,6 @@ test('prepareLockedRequestScope preserves existing-session selector validation',
       prepareLockedRequestScope({
         scope,
         sessionStore,
-        trackDownloadableArtifact: () => 'artifact-id',
       }),
     ),
   ).rejects.toThrow(/already bound to android device "Pixel" \(emulator-5554\).*--platform=ios/i);
@@ -720,7 +719,6 @@ test('prepareLockedRequestScope blocks commands for invalidated recordings befor
         prepareLockedRequestScope({
           scope,
           sessionStore,
-          trackDownloadableArtifact: () => 'artifact-id',
         }),
       ),
   );
@@ -747,7 +745,6 @@ test('prepareLockedRequestScope passes the session runner log path into handler 
     prepareLockedRequestScope({
       scope,
       sessionStore,
-      trackDownloadableArtifact: () => 'artifact-id',
     }),
   );
 
@@ -778,7 +775,6 @@ test('prepareLockedRequestScope streams ordinary diagnostics into the active tra
       const result = await prepareLockedRequestScope({
         scope,
         sessionStore,
-        trackDownloadableArtifact: () => 'artifact-id',
       });
       expect(result.type).toBe('scope');
       emitDiagnostic({ phase: 'trace_regression_canary' });

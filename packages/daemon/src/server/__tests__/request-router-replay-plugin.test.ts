@@ -34,7 +34,6 @@ async function fixture(storeEnv?: NodeJS.ProcessEnv) {
     sessionStore: store,
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways({ local: discover }),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
   return { registry, discover, handler, store };
 }

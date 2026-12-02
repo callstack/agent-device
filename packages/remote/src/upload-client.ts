@@ -2,8 +2,12 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import { randomUUID } from 'node:crypto';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  DAEMON_HTTP_UPLOAD_SESSION_HEADER,
   buildDaemonHttpAuthHeaders,
   buildDaemonHttpLeaseHeaders,
+  buildDaemonHttpRunHeaders,
+  buildDaemonHttpTenantHeaders,
+  UPLOAD_CAPACITY_REASONS,
 } from '@agent-device/contracts/daemon-http';
 import { prepareUploadArtifact, type PreparedUploadArtifact } from './upload-client-artifact.ts';
 import {
@@ -32,6 +36,9 @@ type UploadArtifactOptions = {
   env: Readonly<EnvMap>;
   /** The lease this upload is for; every request to the daemon names it in a header. */
   leaseId?: string;
+  runId?: string;
+  tenantId?: string;
+  session?: string;
   onProgress?: UploadProgressSink;
   /**
    * Ends the upload when the thing it is uploading for stops being worth finishing — today, a beat
@@ -92,6 +99,9 @@ async function uploadArtifactWithinBudget(
       normalizedBase,
       token: options.token,
       leaseId: options.leaseId,
+      runId: options.runId,
+      tenantId: options.tenantId,
+      session: options.session,
       artifact: prepared,
       uploadAttemptId,
       env: options.env,
@@ -107,6 +117,9 @@ async function uploadArtifactWithinBudget(
         normalizedBase,
         token: options.token,
         leaseId: options.leaseId,
+        runId: options.runId,
+        tenantId: options.tenantId,
+        session: options.session,
         artifact: prepared,
         preflight,
         uploadAttemptId,
@@ -126,6 +139,9 @@ async function uploadArtifactWithinBudget(
         normalizedBase,
         token: options.token,
         leaseId: options.leaseId,
+        runId: options.runId,
+        tenantId: options.tenantId,
+        session: options.session,
         artifact: prepared,
         onProgress: options.onProgress,
         signal: options.signal,
@@ -137,6 +153,9 @@ async function uploadArtifactWithinBudget(
       normalizedBase,
       token: options.token,
       leaseId: options.leaseId,
+      runId: options.runId,
+      tenantId: options.tenantId,
+      session: options.session,
       artifact: prepared,
       onProgress: options.onProgress,
       signal: options.signal,
@@ -151,6 +170,9 @@ async function tryDirectUploadWithResume(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
+  tenantId?: string;
+  session?: string;
   artifact: PreparedUploadArtifact;
   preflight: Extract<UploadPreflightResult, { kind: 'direct-upload' }>;
   uploadAttemptId: string;
@@ -167,6 +189,9 @@ async function tryDirectUploadWithResume(options: {
       normalizedBase: options.normalizedBase,
       token: options.token,
       leaseId: options.leaseId,
+      runId: options.runId,
+      tenantId: options.tenantId,
+      session: options.session,
       uploadId: preflight.uploadId,
       signal: options.signal,
       handoff: options.handoff,
@@ -181,6 +206,11 @@ async function tryDirectUploadWithResume(options: {
     if (options.signal.aborted) throw error;
     // An expired phase is this client's own deadline, never a transport break to retry.
     if (isTransferPhaseTimeoutError(error)) throw error;
+    if (
+      error instanceof AppError &&
+      error.details?.reason === UPLOAD_CAPACITY_REASONS.exceeded.reason
+    )
+      throw error;
     if (!shouldRetryDirectUpload(error)) return undefined;
     return await retryDirectUpload(options, uploadOnce);
   }
@@ -198,6 +228,9 @@ async function retryDirectUpload(
     normalizedBase: string;
     token: string;
     leaseId?: string;
+    runId?: string;
+    tenantId?: string;
+    session?: string;
     artifact: PreparedUploadArtifact;
     uploadAttemptId: string;
     env: HostEnvironment['env'];
@@ -213,6 +246,9 @@ async function retryDirectUpload(
     normalizedBase: options.normalizedBase,
     token: options.token,
     leaseId: options.leaseId,
+    runId: options.runId,
+    tenantId: options.tenantId,
+    session: options.session,
     artifact: options.artifact,
     uploadAttemptId: options.uploadAttemptId,
     env: options.env,
@@ -228,6 +264,11 @@ async function retryDirectUpload(
     } catch (error) {
       options.signal.throwIfAborted();
       if (isTransferPhaseTimeoutError(error)) throw error;
+      if (
+        error instanceof AppError &&
+        error.details?.reason === UPLOAD_CAPACITY_REASONS.exceeded.reason
+      )
+        throw error;
       return undefined;
     }
   }
@@ -243,12 +284,15 @@ async function uploadLegacyArtifact(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
+  tenantId?: string;
+  session?: string;
   artifact: PreparedUploadArtifact;
   onProgress?: UploadProgressSink;
   signal: AbortSignal;
   handoff?: UploadHandoff;
 }): Promise<string> {
-  const { normalizedBase, token, leaseId, artifact } = options;
+  const { normalizedBase, token, artifact } = options;
   const uploadUrl = new URL('upload', normalizedBase);
 
   const headers: Record<string, string> = {
@@ -257,9 +301,11 @@ async function uploadLegacyArtifact(options: {
     'x-artifact-filename': artifact.fileName,
     'x-artifact-hash': artifact.sha256,
     'x-artifact-hash-algorithm': ARTIFACT_HASH_ALGORITHM,
-    'transfer-encoding': 'chunked',
+    ...(artifact.artifactType === 'file'
+      ? { 'transfer-encoding': 'chunked' }
+      : { 'content-length': String(artifact.sizeBytes) }),
   };
-  Object.assign(headers, buildDaemonHttpAuthHeaders(token), buildDaemonHttpLeaseHeaders(leaseId));
+  Object.assign(headers, buildDaemonHttpAuthHeaders(token), uploadScopeHeaders(options));
 
   const response = await streamFileToHttpRequest({
     url: uploadUrl,
@@ -278,7 +324,13 @@ async function uploadLegacyArtifact(options: {
   });
 
   try {
-    const parsed = JSON.parse(response.body) as UploadResponse;
+    const parsed = JSON.parse(response.body) as Partial<UploadResponse> & { reason?: unknown };
+    if (response.statusCode === 503 && parsed.reason === UPLOAD_CAPACITY_REASONS.exceeded.reason) {
+      throw new AppError('COMMAND_FAILED', 'Upload capacity exceeded', {
+        reason: UPLOAD_CAPACITY_REASONS.exceeded.reason,
+        retriable: true,
+      });
+    }
     if (!parsed.ok || !parsed.uploadId) {
       throw new AppError('COMMAND_FAILED', `Upload failed: ${response.body}`);
     }
@@ -289,40 +341,59 @@ async function uploadLegacyArtifact(options: {
   }
 }
 
+function uploadScopeHeaders(scope: {
+  tenantId?: string;
+  leaseId?: string;
+  runId?: string;
+  session?: string;
+}) {
+  return {
+    ...(scope.session ? { [DAEMON_HTTP_UPLOAD_SESSION_HEADER]: scope.session } : {}),
+    ...buildDaemonHttpTenantHeaders(scope.tenantId),
+    ...buildDaemonHttpLeaseHeaders(scope.leaseId),
+    ...buildDaemonHttpRunHeaders(scope.runId),
+  };
+}
+
+function uploadControlHeaders(scope: {
+  token: string;
+  tenantId?: string;
+  session?: string;
+  leaseId?: string;
+  runId?: string;
+}) {
+  return {
+    'content-type': 'application/json',
+    ...buildDaemonHttpAuthHeaders(scope.token),
+    ...uploadScopeHeaders(scope),
+  };
+}
+
 async function requestUploadPreflight(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
+  tenantId?: string;
+  session?: string;
   artifact: PreparedUploadArtifact;
   uploadAttemptId: string;
   env: HostEnvironment['env'];
   signal?: AbortSignal;
   handoff?: UploadHandoff;
 }): Promise<UploadPreflightResult | undefined> {
-  const preflightUrl = new URL('upload/preflight', options.normalizedBase);
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-  };
-  Object.assign(
-    headers,
-    buildDaemonHttpAuthHeaders(options.token),
-    buildDaemonHttpLeaseHeaders(options.leaseId),
-  );
-
   const result = await requestUploadControl(
-    preflightUrl,
-    {
-      headers,
-      body: JSON.stringify({
-        uploadAttemptId: options.uploadAttemptId,
-        sha256: options.artifact.sha256,
-        fileName: options.artifact.fileName,
-        sizeBytes: options.artifact.sizeBytes,
-        artifactType: options.artifact.artifactType,
-        ...(options.artifact.platform ? { platform: options.artifact.platform } : {}),
-        contentType: options.artifact.contentType,
-      }),
-    },
+    new URL('upload/preflight', options.normalizedBase),
+    options,
+    JSON.stringify({
+      uploadAttemptId: options.uploadAttemptId,
+      sha256: options.artifact.sha256,
+      fileName: options.artifact.fileName,
+      sizeBytes: options.artifact.sizeBytes,
+      artifactType: options.artifact.artifactType,
+      ...(options.artifact.platform ? { platform: options.artifact.platform } : {}),
+      contentType: options.artifact.contentType,
+    }),
     'preflight',
     options.signal,
     options.handoff,
@@ -333,6 +404,21 @@ async function requestUploadPreflight(options: {
     return undefined;
   });
 
+  throwIfUploadCapacityRefused(result);
+  if (
+    result &&
+    result.response.status >= 400 &&
+    result.response.status < 500 &&
+    result.response.status !== 404
+  ) {
+    throw new AppError(
+      result.response.status === 401 || result.response.status === 403
+        ? 'UNAUTHORIZED'
+        : 'INVALID_ARGS',
+      'Upload preflight was refused before transfer',
+      result.body as Record<string, unknown>,
+    );
+  }
   if (!result?.response.ok) {
     return undefined;
   }
@@ -348,7 +434,15 @@ async function requestUploadPreflight(options: {
 
 async function requestUploadControl(
   url: URL,
-  init: { headers: Record<string, string>; body: string },
+  options: {
+    token: string;
+    leaseId?: string;
+    runId?: string;
+    tenantId?: string;
+    session?: string;
+    signal?: AbortSignal;
+  },
+  requestBody: string,
   phase: 'preflight' | 'finalize',
   callerSignal?: AbortSignal,
   handoff?: UploadHandoff,
@@ -360,14 +454,15 @@ async function requestUploadControl(
       watchdog.signal.throwIfAborted();
       watchdog.arm(phase, UPLOAD_CONTROL_PLANE_TIMEOUT_MS);
       return fetch(url, {
-        ...init,
+        headers: uploadControlHeaders(options),
+        body: requestBody,
         method: 'POST',
         redirect: 'error',
         signal: watchdog.signal,
       });
     };
     const response = await (handoff?.(start) ?? start());
-    const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined;
+    const body: unknown = await response.json().catch(() => undefined);
     watchdog.signal.throwIfAborted();
     return { response, body };
   } catch (error) {
@@ -375,6 +470,21 @@ async function requestUploadControl(
     throw error;
   } finally {
     watchdog.dispose();
+  }
+}
+
+function throwIfUploadCapacityRefused(
+  result: { response: Response; body: unknown } | undefined,
+): void {
+  if (
+    result?.response.status === 503 &&
+    (result.body as { reason?: unknown } | undefined)?.reason ===
+      UPLOAD_CAPACITY_REASONS.exceeded.reason
+  ) {
+    throw new AppError('COMMAND_FAILED', 'Upload capacity exceeded', {
+      reason: UPLOAD_CAPACITY_REASONS.exceeded.reason,
+      retriable: true,
+    });
   }
 }
 
@@ -420,6 +530,9 @@ async function uploadDirectArtifact(
   options: {
     normalizedBase: string;
     leaseId?: string;
+    runId?: string;
+    tenantId?: string;
+    session?: string;
     artifact: PreparedUploadArtifact;
     onProgress?: UploadProgressSink;
     signal: AbortSignal;
@@ -436,7 +549,10 @@ async function uploadDirectArtifact(
     // too; a ticket elsewhere (a signed storage URL) gets only the headers the daemon handed out.
     headers:
       url.origin === new URL(options.normalizedBase).origin
-        ? { ...ticket.headers, ...buildDaemonHttpLeaseHeaders(options.leaseId) }
+        ? {
+            ...ticket.headers,
+            ...uploadScopeHeaders(options),
+          }
         : ticket.headers,
     payloadPath: artifact.payloadPath,
     errorMessage: 'Failed to upload artifact with direct upload ticket',
@@ -462,26 +578,17 @@ async function finalizeDirectUpload(options: {
   normalizedBase: string;
   token: string;
   leaseId?: string;
+  runId?: string;
+  tenantId?: string;
+  session?: string;
   uploadId: string;
   signal?: AbortSignal;
   handoff?: UploadHandoff;
 }): Promise<string> {
-  const finalizeUrl = new URL('upload/finalize', options.normalizedBase);
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-  };
-  Object.assign(
-    headers,
-    buildDaemonHttpAuthHeaders(options.token),
-    buildDaemonHttpLeaseHeaders(options.leaseId),
-  );
-
   const result = await requestUploadControl(
-    finalizeUrl,
-    {
-      headers,
-      body: JSON.stringify({ uploadId: options.uploadId }),
-    },
+    new URL('upload/finalize', options.normalizedBase),
+    options,
+    JSON.stringify({ uploadId: options.uploadId }),
     'finalize',
     options.signal,
     options.handoff,
@@ -491,6 +598,8 @@ async function finalizeDirectUpload(options: {
     if (options.signal?.aborted || isTransferPhaseTimeoutError(error)) throw error;
     throw new AppError('COMMAND_FAILED', 'Failed to finalize direct artifact upload', {}, error);
   });
+
+  throwIfUploadCapacityRefused(result);
 
   if (!result.response.ok) {
     throw new AppError('COMMAND_FAILED', 'Direct artifact upload finalize failed', {

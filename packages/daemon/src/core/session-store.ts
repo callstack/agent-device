@@ -208,6 +208,7 @@ export class SessionStore {
         lease: { ...session.lease },
       });
     }
+    session.trace?.outputReservation?.discard();
     this.runtimeHints.delete(ref.address);
     if (isSafeSessionSegment(ref.address)) {
       removeEmptySessionDirectory(this.resolveSessionDir(ref.address));

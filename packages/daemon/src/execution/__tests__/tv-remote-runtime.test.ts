@@ -234,7 +234,6 @@ test('request router joins tv-remote admission to execution and ref invalidation
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: harness.gateway,
-    trackDownloadableArtifact: () => 'artifact',
   });
 
   const response = await handler({

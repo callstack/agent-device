@@ -10,9 +10,15 @@ import type { ReasonTable } from '@agent-device/kernel/errors';
 export const DAEMON_HTTP_BASE_PATH = '/agent-device';
 export const DAEMON_HTTP_TENANT_HEADER = 'x-agent-device-tenant';
 // Names the lease a non-RPC request (upload, artifact download, request diagnostics) belongs to,
-// as RPC calls name it in their body. Neither the daemon nor the proxy reads it; it lets a gateway
-// in front of many daemons route those requests to the one holding the lease.
+// as RPC calls name it in their body. The daemon reads it for lease admission and a gateway
+// can route the request to the daemon holding the lease. The header is caller-declared.
 export const DAEMON_HTTP_LEASE_HEADER = 'x-agent-device-lease-id';
+/** Why an upload is refused before its staging directory is created. */
+export const UPLOAD_CAPACITY_REASONS = {
+  // A new upload would exceed the active upload count or reserved byte budget.
+  exceeded: { reason: 'UPLOAD_CAPACITY_EXCEEDED' },
+} as const satisfies ReasonTable<'uploads'>;
+export const DAEMON_HTTP_RUN_HEADER = 'x-agent-device-run-id';
 export const DAEMON_HTTP_NETWORK_ACCESS_HEADER = 'x-agent-device-network-access';
 export const DAEMON_HTTP_PUBLIC_NETWORK_ACCESS = 'public-only';
 
@@ -120,11 +126,17 @@ export function buildDaemonHttpLeaseHeaders(leaseId: string | undefined): Record
   return { [DAEMON_HTTP_LEASE_HEADER]: normalizedLeaseId };
 }
 
+export function buildDaemonHttpRunHeaders(runId: string | undefined): Record<string, string> {
+  const normalizedRunId = runId?.trim();
+  if (!normalizedRunId) return {};
+  return { [DAEMON_HTTP_RUN_HEADER]: normalizedRunId };
+}
+
 // See docs/adr/0006-daemon-rpc-protocol-version.md before changing this value.
 // Enforced, not just documented: `test/wire-compat/` digests the declarations
 // that cross this boundary and fails when one changes shape without a bump or
 // an acknowledged-compatible entry (#1432).
-export const DAEMON_RPC_PROTOCOL_VERSION = 3;
+export const DAEMON_RPC_PROTOCOL_VERSION = 4;
 
 /**
  * The largest serialized daemon request, in UTF-8 bytes, that any transport reads: the socket
@@ -134,6 +146,10 @@ export const DAEMON_RPC_PROTOCOL_VERSION = 3;
  * worst-case escaping. It also bounds the memory one unauthenticated connection can hold.
  */
 export const DAEMON_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
+/** Time for receiving and authenticating an RPC before command execution begins. */
+export const DAEMON_RPC_PREAUTH_TIMEOUT_MS = 5_000;
+/** Maximum string ID length echoed in an RPC preauthorization timeout. */
+export const DAEMON_RPC_PREAUTH_MAX_ID_LENGTH = 128;
 
 export const DAEMON_HTTP_INSTANCE_HEADER = 'x-agent-device-instance';
 export const DAEMON_HTTP_UPSTREAM_INSTANCE_HEADER = 'x-agent-device-upstream-instance';
@@ -352,3 +368,5 @@ function dottedExtension(extension: string): string {
 function remoteTempArtifactStem(prefix: string): string {
   return `agent-device-${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
+
+export const DAEMON_HTTP_UPLOAD_SESSION_HEADER = 'x-agent-device-session';

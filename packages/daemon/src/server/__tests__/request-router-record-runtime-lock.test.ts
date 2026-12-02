@@ -53,7 +53,6 @@ test('a fresh session record start waits for the holder, then is refused before 
     leaseRegistry: new LeaseRegistry(),
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact',
   });
 
   const first = handler(recordStartRequest('session-a', 'record-start-a'));

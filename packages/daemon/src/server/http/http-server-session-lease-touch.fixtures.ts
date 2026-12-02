@@ -139,7 +139,7 @@ export async function startDaemon(daemonPolicy?: DaemonPolicy) {
       },
     }),
     deviceRuntimeGateway: runtime.gateway,
-    trackDownloadableArtifact: () => 'artifact-id',
+
     hostDiagnostics,
     daemonPolicy,
     platformResourceCleanup: requestTeardown,

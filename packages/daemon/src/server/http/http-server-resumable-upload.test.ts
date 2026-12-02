@@ -79,7 +79,12 @@ test('chunked ranged overflow rolls back before an exact retry and finalize', as
     assert.equal(finalized.status, 200);
     const body = (await finalized.json()) as { uploadId?: string };
     trackedUploadId = body.uploadId ?? '';
-    assert.deepEqual(fs.readFileSync(prepareUploadedArtifact(trackedUploadId)), content);
+    assert.deepEqual(
+      fs.readFileSync(
+        prepareUploadedArtifact(trackedUploadId, { tenantId: undefined, leaseVerifier: null }),
+      ),
+      content,
+    );
   } finally {
     if (trackedUploadId) cleanupUploadedArtifact(trackedUploadId);
     await closeLoopbackServer(server);

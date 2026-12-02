@@ -68,7 +68,6 @@ test('batches in two app sessions that each open the other app finish instead of
     deviceInventoryGateways: createTestDeviceInventoryGateways({
       local: async () => [MACOS_DEVICE],
     }),
-    trackDownloadableArtifact: () => 'artifact-id',
   });
 
   // Each batch holds its own app device's lock for its whole run, so each step that opens the

@@ -226,20 +226,27 @@ test('a daemon health payload without an upstream link or host arch parses as be
   );
 });
 
-test.for(['daemon', 'upstream'] as const)(
-  'released protocol-2 %s cannot silently omit batch receipt delivery',
-  async (link, t) => {
+test.for([
+  ['daemon', 2],
+  ['upstream', 2],
+  ['daemon', 3],
+  ['upstream', 3],
+] as const)(
+  'released protocol-%s %s is refused before command RPC',
+  async ([link, releasedProtocol], t) => {
     if (await skipWhenLoopbackUnavailable(t)) return;
 
     const payload =
-      link === 'upstream' ? proxyHealth(2) : { ...DAEMON_LINK, rpcProtocolVersion: 2 };
+      link === 'upstream'
+        ? proxyHealth(releasedProtocol)
+        : { ...DAEMON_LINK, rpcProtocolVersion: releasedProtocol };
     await withHealthServer(payload, async (baseUrl) => {
       await assert.rejects(
         readRemoteDaemonHealth({ baseUrl, token: 't', pid: 0 }),
         (error: unknown) => {
           const failure = error as { code?: string; details?: Record<string, unknown> };
           assert.equal(failure.code, 'COMMAND_FAILED');
-          assert.equal(failure.details?.remoteRpcProtocolVersion, 2);
+          assert.equal(failure.details?.remoteRpcProtocolVersion, releasedProtocol);
           assert.equal(failure.details?.supportedRpcProtocolVersion, DAEMON_RPC_PROTOCOL_VERSION);
           return true;
         },
