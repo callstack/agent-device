@@ -1,8 +1,9 @@
-import { rm } from 'node:fs/promises';
+import { chmod, rm, stat } from 'node:fs/promises';
 import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 import { createAdapterHost } from './adapter.fixtures.ts';
 import { createSnapshotSourceDeadline } from './deadline.ts';
+import { PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS } from './prebuilt.ts';
 import {
   createSnapshotBridgePreparation,
   SNAPSHOT_BRIDGE_PREPARATION_RETRY_AFTER_MS,
@@ -82,6 +83,59 @@ test('closing during the generation read refuses preparation before staging byte
     expect(stageBridge).not.toHaveBeenCalled();
   } finally {
     resume.resolve();
+    await preparation.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('staging that finishes after the verification deadline removes the private copy immediately', async () => {
+  const root = await mkdtempForTest('preparation-stage-timeout-');
+  const { host } = await createAdapterHost(root);
+  let clockMs = 0;
+  let stagedDirectory: string | undefined;
+  const now = () => clockMs;
+  const preparation = createSnapshotBridgePreparation({
+    host: {
+      ...host,
+      stageBridge: async (bytes, digest) => {
+        const result = await host.stageBridge(bytes, digest);
+        stagedDirectory = result.directory;
+        clockMs = PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS;
+        return result;
+      },
+    },
+    producer: 'test',
+    now,
+  });
+  try {
+    await expect(
+      preparation.readyBinary(createSnapshotSourceDeadline(6_000, undefined, now), 'test-deadline'),
+    ).rejects.toMatchObject({ failureCode: 'packaged-bridge-deadline' });
+    expect(stagedDirectory).toBeDefined();
+    await expect(stat(stagedDirectory!)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await preparation.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a replaced package with the same digest reuses its verified staged bytes', async () => {
+  const root = await mkdtempForTest('preparation-same-digest-');
+  const fixture = await createAdapterHost(root);
+  const stageBridge = vi.fn(fixture.host.stageBridge);
+  const preparation = createSnapshotBridgePreparation({
+    host: { ...fixture.host, stageBridge },
+    producer: 'test',
+  });
+  const prepare = () =>
+    preparation.readyBinary(createSnapshotSourceDeadline(5_000, undefined), 'test-deadline');
+  try {
+    const original = await prepare();
+    await chmod(fixture.binaryPath, 0o700);
+    await expect(prepare()).resolves.toEqual(original);
+    expect(fixture.binaryReads).toBe(2);
+    expect(stageBridge).toHaveBeenCalledOnce();
+  } finally {
     await preparation.close();
     await rm(root, { recursive: true, force: true });
   }

@@ -30,6 +30,7 @@ export function createSnapshotBridgePreparation(
 ): SnapshotBridgePreparation {
   const now = deps.now ?? Date.now;
   const running = new Set<Promise<SnapshotSourceBridgeBinary>>();
+  // Earlier requests can still be launching guests with their verified copy.
   const stagedDirectories = new Set<string>();
   let closed = false;
   let verified: { generation: string; binary: SnapshotSourceBridgeBinary } | undefined;
@@ -59,16 +60,41 @@ export function createSnapshotBridgePreparation(
     if ((await readPackagedSnapshotBridgeGeneration(deps.host, root, deadline)) !== generation) {
       throw snapshotSourceError('preparing', 'packaged-bridge-changed');
     }
+    const binary =
+      verified?.binary.binarySha256 === artifact.binarySha256
+        ? verified.binary
+        : await stageVerifiedBridge(artifact, deadline);
+    deps.host.emitDiagnostic({ phase: 'ios.snapshot-source.binary', data: { origin: 'package' } });
+    verified = { generation, binary };
+    return binary;
+  }
+
+  async function stageVerifiedBridge(
+    artifact: Readonly<{ bytes: Uint8Array; binarySha256: string }>,
+    deadline: SnapshotSourceDeadline,
+  ): Promise<SnapshotSourceBridgeBinary> {
     const { directory, ...binary } = await deps.host
       .stageBridge(artifact.bytes, artifact.binarySha256)
       .catch((error: unknown) => {
         throw snapshotSourceError('unsupported', 'packaged-bridge-stage-failed', {}, error);
       });
     stagedDirectories.add(directory);
-    remainingSnapshotSourceMs(deadline, 'packaged-bridge-deadline');
-    deps.host.emitDiagnostic({ phase: 'ios.snapshot-source.binary', data: { origin: 'package' } });
-    verified = { generation, binary };
-    return binary;
+    try {
+      remainingSnapshotSourceMs(deadline, 'packaged-bridge-deadline');
+      return binary;
+    } catch (error) {
+      try {
+        await deps.host.remove(directory);
+        stagedDirectories.delete(directory);
+      } catch (cleanupError) {
+        deps.host.emitDiagnostic({
+          level: 'warn',
+          phase: 'ios.snapshot-source.stage-cleanup-failed',
+          data: { error: String(cleanupError) },
+        });
+      }
+      throw error;
+    }
   }
 
   function assertOpen(): void {
