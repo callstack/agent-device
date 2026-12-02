@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import {
   PACKAGED_BRIDGE_ARCHITECTURES,
+  PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS,
   readPackagedSnapshotBridge,
 } from '../src/snapshot-source/prebuilt.ts';
 import { SNAPSHOT_BRIDGE_MINIMUM_OS } from '../src/snapshot-source/compile-arguments.ts';
@@ -20,7 +21,7 @@ const bridge = await readPackagedSnapshotBridge({
     readBinary: readFile,
   },
   projectRoot: installedRoot,
-  deadline: createSnapshotSourceDeadline(5_000, undefined),
+  deadline: createSnapshotSourceDeadline(PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, undefined),
 });
 const architectures = execFileSync('xcrun', ['lipo', '-archs', bridge.path], { encoding: 'utf8' });
 assert.deepEqual(

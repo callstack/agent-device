@@ -5,7 +5,7 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 import { createSnapshotSourceDeadline } from './deadline.ts';
-import { readPackagedSnapshotBridge } from './prebuilt.ts';
+import { PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, readPackagedSnapshotBridge } from './prebuilt.ts';
 import type { SnapshotSourceHost } from './types.ts';
 import { writePackagedBridgeFixture } from './prebuilt.fixtures.ts';
 
@@ -21,11 +21,11 @@ async function setup() {
   const projectRoot = await mkdtempForTest('prebuilt-bridge-');
   return {
     ...(await writePackagedBridgeFixture(projectRoot)),
-    resolve: (overrides: Partial<typeof host> = {}, signal?: AbortSignal) =>
+    resolve: (overrides: Partial<typeof host> = {}, signal?: AbortSignal, now = Date.now) =>
       readPackagedSnapshotBridge({
         host: { ...host, ...overrides },
         projectRoot,
-        deadline: createSnapshotSourceDeadline(5_000, signal),
+        deadline: createSnapshotSourceDeadline(PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, signal, now),
       }),
   };
 }
@@ -109,22 +109,25 @@ test('distinguishes an incomplete package, an invalid file, and an absent bridge
   await expect(resolve()).rejects.toMatchObject({ failureCode: 'packaged-bridge-missing' });
 });
 
-test('classifies a failed file read and preserves request cancellation during that read', async () => {
+test('keeps a late read failure specific and preserves request cancellation', async () => {
   const { binaryPath, resolve } = await setup();
   const controller = new AbortController();
+  let now = 0;
   const readBinary = async (filePath: string, options?: { signal?: AbortSignal }) => {
     if (filePath === binaryPath) {
+      now = PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS;
       if (options?.signal) controller.abort();
       throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
     }
     return await readFile(filePath);
   };
-  await expect(resolve({ readBinary })).rejects.toMatchObject({
+  await expect(resolve({ readBinary }, undefined, () => now)).rejects.toMatchObject({
     failureKind: 'unsupported',
     failureCode: 'packaged-bridge-file-unreadable',
     details: { filePath: binaryPath },
   });
-  await expect(resolve({ readBinary }, controller.signal)).rejects.toMatchObject({
+  now = 0;
+  await expect(resolve({ readBinary }, controller.signal, () => now)).rejects.toMatchObject({
     failureKind: 'cancelled',
     failureCode: 'abort-signal',
   });

@@ -12,6 +12,7 @@ import {
   PACKAGED_BRIDGE_DIRECTORY,
   PACKAGED_BRIDGE_FILENAME,
   PACKAGED_BRIDGE_MANIFEST,
+  PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS,
   type PackagedSnapshotBridgeManifest,
 } from '../src/snapshot-source/prebuilt.ts';
 import {
@@ -50,7 +51,7 @@ try {
       host,
       sourceRoot,
       SNAPSHOT_BRIDGE_SOURCE_FILENAMES,
-      createSnapshotSourceDeadline(5_000, undefined),
+      createSnapshotSourceDeadline(PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, undefined),
     ),
     binarySha256: await sha256NativeBuildFile(host, binaryPath),
     architectures: PACKAGED_BRIDGE_ARCHITECTURES,

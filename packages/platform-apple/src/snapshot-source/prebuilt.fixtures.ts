@@ -9,6 +9,7 @@ import {
   PACKAGED_BRIDGE_DIRECTORY,
   PACKAGED_BRIDGE_FILENAME,
   PACKAGED_BRIDGE_MANIFEST,
+  PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS,
   type PackagedSnapshotBridgeManifest,
 } from './prebuilt.ts';
 import { SNAPSHOT_SOURCE_PROTOCOL_VERSION, SNAPSHOT_SOURCE_VERSION } from './protocol.ts';
@@ -32,7 +33,7 @@ export async function writePackagedBridgeFixture(root: string) {
       { exists: existsSync, readBinary: readFile },
       sources,
       SNAPSHOT_BRIDGE_SOURCE_FILENAMES,
-      createSnapshotSourceDeadline(5_000, undefined),
+      createSnapshotSourceDeadline(PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, undefined),
     ),
     binarySha256: createHash('sha256').update(bytes).digest('hex'),
     architectures: ['arm64', 'x86_64'],

@@ -10,6 +10,7 @@ export const PACKAGED_BRIDGE_DIRECTORY = path.join('dist', 'apple', 'snapshot-br
 export const PACKAGED_BRIDGE_FILENAME = 'snapshot-bridge';
 export const PACKAGED_BRIDGE_MANIFEST = 'manifest.json';
 export const PACKAGED_BRIDGE_ARCHITECTURES = ['arm64', 'x86_64'] as const;
+export const PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS = 5_000;
 
 export type PackagedSnapshotBridgeManifest = Readonly<{
   protocolVersion: number;
@@ -149,7 +150,7 @@ async function artifactOperation<T>(
   try {
     value = await operation();
   } catch (error) {
-    remainingSnapshotSourceMs(deadline, 'packaged-bridge-deadline');
+    if (deadline.signal?.aborted) throw snapshotSourceError('cancelled', 'abort-signal', {}, error);
     const failure = asSnapshotSourceError(error);
     if (
       failure.failureKind !== 'transport-failure' &&

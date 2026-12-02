@@ -1,4 +1,4 @@
-import { readPackagedSnapshotBridge } from './prebuilt.ts';
+import { PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, readPackagedSnapshotBridge } from './prebuilt.ts';
 import { createDetachedAttempts } from '../detached-attempt.ts';
 import {
   createSnapshotSourceDeadline,
@@ -9,7 +9,6 @@ import {
 import { snapshotSourceError } from './errors.ts';
 import type { SnapshotSourceBridgeBinary, SnapshotSourceHost } from './types.ts';
 
-const PREPARATION_DEADLINE_MS = 5_000;
 const SNAPSHOT_BRIDGE_PREPARATION_WAIT_BUDGET_MS = 2_000;
 export const SNAPSHOT_BRIDGE_PREPARATION_RETRY_AFTER_MS = 60_000;
 
@@ -36,7 +35,7 @@ export function createSnapshotBridgePreparation(
   });
 
   async function verify(signal: AbortSignal): Promise<SnapshotSourceBridgeBinary> {
-    const deadline = createSnapshotSourceDeadline(PREPARATION_DEADLINE_MS, signal, now);
+    const deadline = createSnapshotSourceDeadline(PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, signal, now);
     const binary = await deps.host.withDiagnosticTimer(
       'ios.snapshot-source.prepare',
       () =>
