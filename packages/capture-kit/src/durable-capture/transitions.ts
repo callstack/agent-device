@@ -474,8 +474,8 @@ function cleanupPendingError(
             "provider's device, update that provider's integration so it can remove recording " +
             'files, then retry the same command.'
           : outcome.reason === DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason
-            ? 'Retrying cannot settle this capture. Keep the output it produced, and remove what it ' +
-              'left on the device yourself.'
+            ? 'Retrying alone cannot settle this capture. Keep the output it produced, and remove ' +
+              'what it left on the device yourself.'
             : definition.messages.cleanupPendingHint,
     },
   );

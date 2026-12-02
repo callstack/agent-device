@@ -124,7 +124,7 @@ test('an uncertain finish preserves its error after confirmed compensating clean
 
 /** What a refused stop tells its caller: only a refusal a retry can clear is retriable. */
 test.each([
-  { reason: 'manual-recovery-required', retriable: false, hint: /^Retrying cannot settle/ },
+  { reason: 'manual-recovery-required', retriable: false, hint: /^Retrying alone cannot settle/ },
   { reason: 'ownership-fence-lost', retriable: false, hint: 'definition' },
   { reason: 'runner-update-required', retriable: true, hint: /^Update the runner/ },
   { reason: 'cleanup-unconfirmed', retriable: true, hint: 'definition' },
