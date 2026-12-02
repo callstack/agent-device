@@ -29,6 +29,7 @@ export type AppleReadinessOptions = Readonly<{
    */
   onColdBootStart?: () => void;
   ownsRunnerWarmup?: true;
+  showSimulator?: false;
   onBootAccepted?: (interval: SimulatorBootInterval) => void;
 }>;
 
@@ -62,7 +63,7 @@ export async function ensureAppleReady(
     keepHot();
     const boot = await bootSimulator(host, device, signal, options.deadlineAtMs);
     if (boot) options.onBootAccepted?.(boot);
-    await showSimulator(host, signal);
+    if (options.showSimulator !== false) await showSimulator(host, signal);
   }
   keepHot();
   // Publish the fresh observation so the boot checks later in this flow skip their own listing.

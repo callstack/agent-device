@@ -39,11 +39,7 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     });
 
     const keepHot = vi.spyOn(host.deviceReadiness.appleAutomation, 'keepHot');
-    const show = host.commands.run;
-    vi.spyOn(host.commands, 'run').mockImplementation(async (...args) => {
-      vi.setSystemTime(Date.now() + 10);
-      return await show(...args);
-    });
+    const showSimulator = vi.spyOn(host.commands, 'run');
 
     const result = await bindPrepare(host)();
 
@@ -52,7 +48,8 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     expect(events).toEqual(['artifact', 'boot', expect.stringMatching(/^prepare:/)]);
     // One deadline for both phases: what the runner gets is the budget the boot left.
     const runnerTimeoutMs = Number(events.find((event) => event.startsWith('prepare:'))!.slice(8));
-    expect(runnerTimeoutMs).toBe(PREPARE_INPUT.timeoutMs - BOOT_MS - 10);
+    expect(runnerTimeoutMs).toBe(PREPARE_INPUT.timeoutMs - BOOT_MS);
+    expect(showSimulator).not.toHaveBeenCalled();
     expect(keepHot).not.toHaveBeenCalled();
     expect(calls.filter((call) => call.args.includes('bootstatus'))).toHaveLength(1);
     // A prepare that booted the target reports that phase; it is not hidden inside connect.

@@ -890,7 +890,11 @@ process.exit(142);
   };
 }
 
-function bootActionRun(waitForBoot?: string, mode: 'ready' | 'failed' = 'ready') {
+function bootActionRun(
+  waitForBoot?: string,
+  mode: 'ready' | 'failed' = 'ready',
+  startBoot?: 'true' | 'false',
+) {
   const fixture = simulatorBootFixture(mode);
   const doc = parse(
     fs.readFileSync(
@@ -911,6 +915,7 @@ function bootActionRun(waitForBoot?: string, mode: 'ready' | 'failed' = 'ready')
     cwd: repoRoot,
     env: {
       ...fixture.env,
+      START_BOOT: startBoot ?? doc.inputs['start-boot']!.default,
       WAIT_FOR_BOOT: waitForBoot ?? doc.inputs['wait-for-boot']!.default,
       GITHUB_OUTPUT: path.join(fixture.directory, 'outputs'),
     },
@@ -919,6 +924,13 @@ function bootActionRun(waitForBoot?: string, mode: 'ready' | 'failed' = 'ready')
   });
   return { result, calls: fixture.calls() };
 }
+
+test('selection for owned prepare leaves the Simulator untouched', () => {
+  const { result, calls } = bootActionRun(undefined, 'failed', 'false');
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+  expect(calls).toEqual([['simctl', 'list', 'devices', '-j']]);
+});
 
 test('deferred boot starts the selected simulator without waiting on its readiness', () => {
   const { result, calls } = bootActionRun('false', 'failed');

@@ -149,7 +149,10 @@ runs:
         set -euo pipefail
         test "$(cat .tmp/ios-host-focus-before)" = "com.apple.finder"
         FRONTMOST="$(osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true')"
-        test "$FRONTMOST" = "com.apple.finder"
+        if [[ "$FRONTMOST" != "com.apple.finder" ]]; then
+          echo "Expected Finder to retain focus, found $FRONTMOST" >&2
+          exit 1
+        fi
       shell: bash
     - name: Run iOS physical device smoke replay
       if: env.IOS_UDID != ''

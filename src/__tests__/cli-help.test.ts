@@ -58,7 +58,8 @@ test('prepare help documents iOS runner CI setup', async () => {
   assert.equal(result.calls.length, 0);
   assert.match(result.stdout, /prepare ios-runner --platform ios\|macos/);
   assert.match(result.stdout, /health-checks the XCTest runner/);
-  assert.match(result.stdout, /after boot\/install and before replay\/test/);
+  assert.match(result.stdout, /it boots a shut-down Simulator itself/);
+  assert.match(result.stdout, /before the first runner-dependent command/);
 });
 
 test('connect help documents cloud auth environment origins', async () => {

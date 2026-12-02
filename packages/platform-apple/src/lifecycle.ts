@@ -513,6 +513,7 @@ async function prepareAppleRunner(
         const readied = await host.ensureReady(device, signal, {
           deadlineAtMs,
           ownsRunnerWarmup: true,
+          showSimulator: false,
           onBootAccepted: (boot) => {
             acceptedBoot = boot;
           },
