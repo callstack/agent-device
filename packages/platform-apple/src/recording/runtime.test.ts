@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { SCREEN_RECORDING_OUTPUT_REASONS } from '@agent-device/contracts/screen-recording-runtime';
 import type { AppleScreenRecordingRunnerRequest } from '@agent-device/contracts/screen-recording-runtime-host';
+import type { JsonObject } from '@agent-device/contracts/client';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';

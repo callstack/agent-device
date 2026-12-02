@@ -225,7 +225,8 @@ function isOptionalText(value: unknown): value is string | undefined {
   return value === undefined || typeof value === 'string';
 }
 
-function isNativeRecordingPath(value: unknown): value is string {
+/** Whether a value is a canonical path of a file the Android recorder writes on the device. */
+export function isNativeRecordingPath(value: unknown): value is string {
   return typeof value === 'string' && nativeRecordingPath.test(value);
 }
 

@@ -346,10 +346,15 @@ test.each([
         subject.runtime.screenRecordingCleanup({ envelope: record.envelope }),
       ).resolves.toMatchObject({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' });
       // The video is finished from the journal first, but the device still holds the chunk the journal
-      // names, and nothing proves whose it is now, so the stop stays pending and removes nothing.
+      // names, and nothing proves whose it is now, so the stop removes nothing and asks for its
+      // removal by hand instead of a retry that could not settle it.
       const pending = subject.recording.finishRecovered(subject.runtime);
       const refused = expect(pending).rejects.toMatchObject({
-        details: { reason: 'cleanup-unconfirmed', cleanupStatus: 'cleanup-pending' },
+        details: {
+          reason: 'manual-recovery-required',
+          cleanupStatus: 'cleanup-pending',
+          retriable: false,
+        },
       });
       await vi.advanceTimersByTimeAsync(5_000);
       await refused;

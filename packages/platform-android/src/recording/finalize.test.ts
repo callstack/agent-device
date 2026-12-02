@@ -180,7 +180,7 @@ test('keeps the export and stays pending while the device still shows its chunks
   expect(files.exists('/tmp/capture.mp4')).toBe(true);
 });
 
-test('keeps the export and stays pending when the device refuses to remove its chunks', async () => {
+test('keeps the export and reports the refused removal itself when the device refuses it', async () => {
   const files = recordingFileStore();
   const host = recordingHost({ files, remove: async () => false });
   const transport = await host.screenRecording.android.resolve(androidRecordingDevice);
@@ -194,7 +194,15 @@ test('keeps the export and stays pending when the device refuses to remove its c
     startedAtMs: 1,
   });
 
-  expect(outcome).toMatchObject({ status: 'cleanup-pending', reason: 'cleanup-unconfirmed' });
+  // The device was never asked whether the chunks remain, so the refusal is not reported as their
+  // presence: the removal's own failure is.
+  expect(outcome).toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+    message: expect.stringContaining(
+      'removing its chunks failed: failed to remove Android recording',
+    ),
+  });
   expect(files.exists('/tmp/capture.mp4')).toBe(true);
 });
 

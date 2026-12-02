@@ -27,6 +27,7 @@ import {
   waitForStableArtifacts,
 } from './chunks.ts';
 import { createCompletedNativeManifest, type NativeManifest } from './manifest.ts';
+import { isNativeRecordingPath } from './manifest-validation.ts';
 import { persistNativeManifest } from './manifest-store.ts';
 import { endFinishByBootOrThrow } from './boot-proof.ts';
 
@@ -217,7 +218,7 @@ export async function finishFromJournal(
   if (
     !Array.isArray(remotePaths) ||
     remotePaths.length !== chunkCount ||
-    !remotePaths.every((path) => typeof path === 'string')
+    !remotePaths.every(isNativeRecordingPath)
   ) {
     return {
       status: 'cleanup-pending',
@@ -231,16 +232,22 @@ export async function finishFromJournal(
       .exists(remotePath, params.signal)
       .catch(() => 'uncertain' as const);
     if (exists === false) continue;
-    return {
-      status: 'cleanup-pending',
-      reason:
-        exists === true
-          ? DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason
-          : DURABLE_RESOURCE_REASONS.ownerUnavailable.reason,
-      message: `The Android recording was exported, but the device ${
-        exists === true ? 'still holds' : 'did not answer for'
-      } ${remotePath}.`,
-    };
+    // Without the marker nothing proves whose a listed file is now, so this stop removes nothing and
+    // no retry of it can settle the file: only its removal by hand can.
+    return exists === true
+      ? {
+          status: 'cleanup-pending',
+          reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
+          message:
+            `The Android recording was exported, but the device still holds ${remotePath}, and ` +
+            "without its marker nothing proves the file is this recording's. Remove it yourself, " +
+            'then run record stop again.',
+        }
+      : {
+          status: 'cleanup-pending',
+          reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason,
+          message: `The Android recording was exported, but the device did not answer for ${remotePath}.`,
+        };
   }
   return {
     status: 'completed',
@@ -381,11 +388,16 @@ async function recordCompletionAndDisposeChunks(
   // Disposal is over once the device stops showing the chunks. A removal the device refused, or one it
   // reported but did not perform, stays owed instead of failing the export, and the next stop replays
   // the journaled export and removes them again.
-  const disposition = await cleanupChunks(transport, evidence.chunks).then(
-    async () => await nativeChunksDisposition(transport, evidence.chunks),
-    () => 'retirable' as const,
-  );
-  if (disposition !== 'retired') {
+  try {
+    await cleanupChunks(transport, evidence.chunks);
+  } catch (error) {
+    return {
+      status: 'cleanup-pending',
+      reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
+      message: `The Android recording was exported, but removing its chunks failed: ${errorMessage(error)}`,
+    };
+  }
+  if ((await nativeChunksDisposition(transport, evidence.chunks)) !== 'retired') {
     return {
       status: 'cleanup-pending',
       reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
