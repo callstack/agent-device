@@ -23,6 +23,7 @@ function proxyFor(upstreamBaseUrl: string, upstreamFetch?: DaemonProxyOptions['u
 test('the default upstream refuses non-loopback http even with the client override', async () => {
   vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+  const setHeader = vi.spyOn(Headers.prototype, 'set');
 
   const response = await proxyFor('http://upstream.example.test:4310').handle(health());
 
@@ -30,10 +31,42 @@ test('the default upstream refuses non-loopback http even with the client overri
   expect(await response.json()).toEqual({
     ok: false,
     code: 'INVALID_ARGS',
-    error: 'Refusing to send a credential in cleartext to http://upstream.example.test:4310.',
+    error: 'Refusing insecure credential transport.',
     details: { reason: 'insecure_credential_transport' },
     hint: 'Use https, a loopback upstream, or your own upstreamFetch.',
   });
+  expect(setHeader).not.toHaveBeenCalledWith('authorization', 'Bearer daemon-secret');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('rpc refuses before building upstream credentials and masks the origin', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+  const setHeader = vi.spyOn(Headers.prototype, 'set');
+  const proxy = proxyFor('http://upstream.example.test:4310');
+  const response = await proxy.handle(
+    new Request('https://gateway.example.test/agent-device/rpc', {
+      method: 'POST',
+      headers: { authorization: 'Bearer client-secret', 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'execute', params: {} }),
+    }),
+  );
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    jsonrpc: '2.0',
+    id: 7,
+    error: {
+      code: -32602,
+      message: 'Refusing insecure credential transport.',
+      data: {
+        code: 'INVALID_ARGS',
+        message: 'Refusing insecure credential transport.',
+        details: { reason: 'insecure_credential_transport' },
+        hint: 'Use https, a loopback upstream, or your own upstreamFetch.',
+      },
+    },
+  });
+  expect(setHeader).not.toHaveBeenCalledWith('authorization', 'Bearer daemon-secret');
   expect(fetch).not.toHaveBeenCalled();
 });
 

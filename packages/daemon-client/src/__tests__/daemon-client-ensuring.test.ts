@@ -1,9 +1,11 @@
+import { createServer } from 'node:http';
 import { setImmediate } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
 import {
   closeLoopbackServer,
   createTestHostEnvironment,
+  listenOnLoopback,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
@@ -225,11 +227,12 @@ test('a daemon that disappears between requests is ensured again before the next
 test('a registered daemon that answers nothing is replaced and reported as unreachable', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const { stateDir, paths } = stateDirAndPaths();
-  // Both are bound before the dead one is closed, so the fresh daemon cannot be handed its port.
-  const closed = await startScriptedDaemon(okResult({}));
+  const stale = createServer((req) => req.socket.destroy());
+  const stalePort = await listenOnLoopback(stale);
+  t.onTestFinished(() => closeLoopbackServer(stale));
   const fresh = await startScriptedDaemon(okResult({}));
-  await closeLoopbackServer(closed.server);
-  const { child } = await registerDaemon(paths, { httpPort: closed.port });
+  t.onTestFinished(() => closeLoopbackServer(fresh.server));
+  const { child } = await registerDaemon(paths, { httpPort: stalePort });
   launchesFreshDaemonAt(spawn, paths, fresh.port);
   const { transport } = recordingTransport();
   const replaced: string[] = [];
@@ -237,13 +240,9 @@ test('a registered daemon that answers nothing is replaced and reported as unrea
     onReplaced: (event) => replaced.push(`${event.reason}:${event.previous.pid}`),
   });
 
-  try {
-    await ensuring(request('devices', { stateDir, daemonTransport: 'http' }));
+  await ensuring(request('devices', { stateDir, daemonTransport: 'http' }));
 
-    assert.deepEqual(replaced, [`unreachable:${child.pid}`]);
-  } finally {
-    await closeLoopbackServer(fresh.server);
-  }
+  assert.deepEqual(replaced, [`unreachable:${child.pid}`]);
 });
 
 test('a failed ensure is retried by the next request instead of being remembered', async (t) => {
