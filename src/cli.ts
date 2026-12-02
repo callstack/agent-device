@@ -871,31 +871,7 @@ function resolveConnectionRunScope(
     }
   }
   if (artifactQuery) {
-    const connection = defaults?.flags;
-    const connectionProvider = defaults?.connection
-      ? leaseProviderRequiringRuntime(defaults.connection)
-      : undefined;
-    effectiveFlags.leaseId = artifactQuery.leaseId;
-    effectiveFlags.runId = artifactQuery.runId;
-    effectiveFlags.leaseBackend = undefined;
-    if (artifactQuery.providerSessionId) {
-      effectiveFlags.provider ??= connectionProvider;
-      if (
-        artifactQuery.leaseId === undefined &&
-        artifactQuery.runId === undefined &&
-        explicitFlagKeys.has('session') &&
-        connection?.leaseId &&
-        connection.runId &&
-        connectionProvider &&
-        effectiveFlags.provider === connectionProvider &&
-        effectiveFlags.tenant === connection.tenant &&
-        effectiveFlags.daemonBaseUrl === connection.daemonBaseUrl &&
-        effectiveFlags.daemonTransport === connection.daemonTransport
-      ) {
-        effectiveFlags.leaseId = connection.leaseId;
-        effectiveFlags.runId = connection.runId;
-      }
-    }
+    applyArtifactRunScope(artifactQuery, effectiveFlags, defaults, explicitFlagKeys);
   }
   const sessionDefaults = artifactQuery ? undefined : defaults;
   return {
@@ -904,6 +880,39 @@ function resolveConnectionRunScope(
     resolvedRuntime: sessionDefaults?.runtime,
     connectionMetadata: sessionDefaults?.connection,
   };
+}
+
+function applyArtifactRunScope(
+  artifactQuery: NonNullable<ReturnType<typeof resolveCliOptions>['artifactQuery']>,
+  effectiveFlags: CliFlags,
+  defaults: CliRunContext['connectionDefaults'],
+  explicitFlagKeys: Set<FlagKey>,
+): void {
+  const connection = defaults?.flags;
+  const connectionProvider = defaults?.connection
+    ? leaseProviderRequiringRuntime(defaults.connection)
+    : undefined;
+  effectiveFlags.leaseId = artifactQuery.leaseId;
+  effectiveFlags.runId = artifactQuery.runId;
+  effectiveFlags.leaseBackend = undefined;
+  if (artifactQuery.providerSessionId) {
+    effectiveFlags.provider ??= connectionProvider;
+    if (
+      artifactQuery.leaseId === undefined &&
+      artifactQuery.runId === undefined &&
+      explicitFlagKeys.has('session') &&
+      connection?.leaseId &&
+      connection.runId &&
+      connectionProvider &&
+      effectiveFlags.provider === connectionProvider &&
+      effectiveFlags.tenant === connection.tenant &&
+      effectiveFlags.daemonBaseUrl === connection.daemonBaseUrl &&
+      effectiveFlags.daemonTransport === connection.daemonTransport
+    ) {
+      effectiveFlags.leaseId = connection.leaseId;
+      effectiveFlags.runId = connection.runId;
+    }
+  }
 }
 
 function hasExplicitMetroRuntimeOverrides(explicitFlagKeys: Set<FlagKey>): boolean {
