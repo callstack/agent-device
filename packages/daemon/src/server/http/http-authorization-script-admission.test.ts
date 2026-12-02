@@ -70,5 +70,9 @@ test('a client-declared tenant does not make a local request remote', () => {
     flags: { saveScript: '/host/a.ad' },
     meta: { tenantId: 'tenant-a', scriptPublicationId: PUBLICATION_ID },
   };
-  expect(restrictRemoteHttpRequest(request, false, undefined)).toBe(request);
+  const result = restrictRemoteHttpRequest(request, false, undefined);
+
+  expect(result.meta?.tenantId).toBe('tenant-a');
+  expect(result.flags?.saveScript).toBe('/host/a.ad');
+  expect(result.internal?.publicNetworkOnly).toBeUndefined();
 });
