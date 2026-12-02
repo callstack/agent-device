@@ -5,8 +5,11 @@ import { prepareAppleRunnerRuntimeUse } from '@agent-device/contracts/applicatio
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { PREPARE_STARTUP_BUDGET_MS } from '@agent-device/command-registry/timeout-policy';
-import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
-import { resolveRunnerLogicalLeaseContext } from '../../core/lease-context.ts';
+import { isIosFamily, publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  buildSessionLeaseFromRequest,
+  resolveRunnerLogicalLeaseContext,
+} from '../../core/lease-context.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { SessionStore } from '../../core/session-store.ts';
 import type {
@@ -14,6 +17,7 @@ import type {
   InspectDeviceRuntimeFacts,
 } from '../../core/request-runtime-binding.ts';
 import { admitRuntimeUse } from '../../core/runtime-admission.ts';
+import type { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   requireSessionOrExplicitSelector,
   resolveCommandDevice,
@@ -48,6 +52,8 @@ export async function handlePrepareCommand(params: {
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
+  retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
+  leaseRegistry?: Pick<LeaseRegistry, 'assertLeaseActive'>;
 }): Promise<DaemonResponse> {
   const { req, sessionName, logPath, sessionStore } = params;
   const action = req.positionals?.[0] ?? '';
@@ -88,9 +94,23 @@ export async function handlePrepareCommand(params: {
   );
   if (admission.type === 'response') return admission.response;
 
+  await params.retainDeviceExecutionLock?.(device.id);
+  const retainUnclaimedRunner =
+    admission.runtime.owner.kind === 'local-family' &&
+    isIosFamily(device) &&
+    device.kind === 'simulator' &&
+    !sessionStore.findByDevice(device.id);
+  const admittedLease = req.internal?.admittedLease;
+  if (retainUnclaimedRunner && admittedLease) {
+    params.leaseRegistry?.assertLeaseActive(admittedLease.leaseId);
+    const lease = buildSessionLeaseFromRequest(req, admittedLease);
+    if (lease) sessionStore.retainExecutionHost({ address: sessionName, device, lease });
+  }
+
   const startedAtMs = Date.now();
   const result = await admission.runtime.operations.prepareAppleRunner({
     timeoutMs: readPrepareIosRunnerTimeoutMs(req),
+    ...(retainUnclaimedRunner ? { retainUnclaimedRunner: true as const } : {}),
     execution: {
       requestId: req.meta?.requestId,
       logPath,
@@ -99,7 +119,9 @@ export async function handlePrepareCommand(params: {
       iosXctestrunFile: req.flags?.iosXctestrunFile,
       iosXctestDerivedDataPath: req.flags?.iosXctestDerivedDataPath,
       iosXctestEnvDir: req.flags?.iosXctestEnvDir,
-      runnerLeaseContext: resolveRunnerLogicalLeaseContext(req),
+      runnerLeaseContext: resolveRunnerLogicalLeaseContext({
+        meta: admittedLease ? { ...req.meta, ...admittedLease } : req.meta,
+      }),
     },
   });
   const durationMs = Math.max(0, Date.now() - startedAtMs);
@@ -122,6 +144,7 @@ function prepareIosRunnerResponseData(
   durationMs: number,
   result: Awaited<ReturnType<PrepareRuntime['operations']['prepareAppleRunner']>>,
 ): Record<string, unknown> {
+  const { buildOverlappedBoot, ...publicResult } = result;
   return {
     action,
     platform: publicPlatformString(device),
@@ -129,8 +152,8 @@ function prepareIosRunnerResponseData(
     deviceName: device.name,
     kind: device.kind,
     durationMs,
-    ...result,
-    timing: prepareIosRunnerTiming(durationMs, result),
+    ...publicResult,
+    timing: prepareIosRunnerTiming(durationMs, publicResult, buildOverlappedBoot === true),
     message: `Prepared Apple runner: ${device.name}`,
   };
 }
@@ -138,34 +161,26 @@ function prepareIosRunnerResponseData(
 function prepareIosRunnerTiming(
   durationMs: number,
   result: Awaited<ReturnType<PrepareRuntime['operations']['prepareAppleRunner']>>,
+  buildOverlappedBoot: boolean,
 ): Record<string, unknown> {
   const bootMs = normalizeOptionalTimingMs(result.bootMs);
   const buildMs = normalizeOptionalTimingMs(result.buildMs);
   const connectMs = normalizeTimingMs(result.connectMs);
   const healthCheckMs = normalizeTimingMs(result.healthCheckMs);
-  // Two shapes reach here. A prepare that found the target booted ran its build inside connect, the
-  // shape this projection has always reported. A prepare that booted the target started its build
-  // with that boot: the build then spans two phases, so it is reported as a diagnostic phase only,
-  // and connect keeps its whole wait. The three remaining phases are strictly sequential, so they
-  // stay additive.
-  const buildOverlappedBoot = bootMs !== undefined && (buildMs ?? 0) > 0;
+  const buildInConnect =
+    buildMs !== undefined && !buildOverlappedBoot && (bootMs === undefined || buildMs > 0);
 
   return {
     totalMs: durationMs,
     additiveParts: {
       ...(bootMs === undefined ? {} : { bootMs }),
-      ...(buildOverlappedBoot || buildMs === undefined ? {} : { buildMs }),
-      connectAfterBuildMs: buildOverlappedBoot
-        ? connectMs
-        : Math.max(0, connectMs - (buildMs ?? 0)),
+      ...(buildInConnect ? { buildMs } : {}),
+      connectAfterBuildMs: buildInConnect ? Math.max(0, connectMs - buildMs) : connectMs,
       healthCheckMs,
     },
-    // The build sits inside connect only when nothing overlapped it with the boot. Claiming it
-    // against `bootMs` too would report one build as wholly inside two phases.
-    containment:
-      buildMs === undefined || buildOverlappedBoot
-        ? { healthCheckMs: [] }
-        : { connectMs: ['buildMs'], healthCheckMs: [] },
+    containment: buildInConnect
+      ? { connectMs: ['buildMs'], healthCheckMs: [] }
+      : { healthCheckMs: [] },
     note: buildOverlappedBoot
       ? `${PREPARE_IOS_RUNNER_TIMING_NOTE} The runner artifact build overlapped the Simulator boot this prepare started, so buildMs is a diagnostic phase, not an additive one.`
       : PREPARE_IOS_RUNNER_TIMING_NOTE,

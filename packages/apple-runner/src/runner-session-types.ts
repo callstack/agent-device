@@ -111,6 +111,7 @@ export type RunnerSession = {
    * release it; the first real command clears the mark and the session stays under idle-stop.
    */
   speculative?: boolean;
+  preparedUnclaimed?: true;
   startupTimings?: Record<string, number>;
   startupTimingsReported?: boolean;
   /**

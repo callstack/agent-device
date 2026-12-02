@@ -85,15 +85,26 @@ test('a prepared runner arms the idle window that releases it unused', async () 
   mockEnsureRunnerSession.mockResolvedValueOnce(session);
   mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
 
-  await prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 });
+  await prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000, retainUnclaimedRunner: true });
 
-  assert.deepEqual(mockRetainPreparedIosRunnerSession.mock.calls, [[IOS_SIMULATOR.id]]);
+  assert.deepEqual(mockRetainPreparedIosRunnerSession.mock.calls, [[session]]);
 });
 
 test('a prepare that never reached a healthy runner arms no idle window', async () => {
   mockEnsureRunnerSession.mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'boot failed'));
 
-  await assert.rejects(() => prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 }));
+  await assert.rejects(() =>
+    prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000, retainUnclaimedRunner: true }),
+  );
+
+  assert.equal(mockRetainPreparedIosRunnerSession.mock.calls.length, 0);
+});
+
+test('preparing a runner already owned by an app session leaves its retention alone', async () => {
+  mockEnsureRunnerSession.mockResolvedValueOnce(makeRunnerSession({ port: 8100 }));
+  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
+
+  await prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 });
 
   assert.equal(mockRetainPreparedIosRunnerSession.mock.calls.length, 0);
 });

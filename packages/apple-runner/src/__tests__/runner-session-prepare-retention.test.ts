@@ -169,8 +169,11 @@ function deviceNamed(id: string): DeviceInfo {
 }
 
 /** A runner that started and answered its health check: the state a prepare leaves behind. */
-async function preparedRunner(device: DeviceInfo) {
-  const session = await ensureRunnerSession(device, {});
+async function preparedRunner(
+  device: DeviceInfo,
+  options: Parameters<typeof ensureRunnerSession>[1] = {},
+) {
+  const session = await ensureRunnerSession(device, options);
   await executeRunnerCommandWithSession(
     device,
     session,
@@ -204,11 +207,11 @@ test('two callers during setup join one runner startup', async () => {
 
 test('a prepare-started runner nobody claimed expires on the idle window with no session ever opened', async () => {
   const device = deviceNamed('prepare-retention-idle-expiry');
-  await preparedRunner(device);
+  const session = await preparedRunner(device);
   process.env.AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS = '40';
 
   const diagnostics = await captureDiagnostics(async () => {
-    await retainPreparedIosRunnerSession(device.id);
+    await retainPreparedIosRunnerSession(session);
     // Past the window: nothing else runs here, so only the armed timer can stop the runner.
     await new Promise((resolve) => setTimeout(resolve, 250));
   });
@@ -223,7 +226,7 @@ test('a prepare-started runner nobody claimed expires on the idle window with no
 test('a prepare-started runner is not the speculative work an observation-only plan releases', async () => {
   const device = deviceNamed('prepare-retention-not-speculative');
   const session = await preparedRunner(device);
-  await retainPreparedIosRunnerSession(device.id);
+  await retainPreparedIosRunnerSession(session);
 
   assert.equal(await releaseSpeculativeIosRunnerSession(device.id), false);
   assert.deepEqual(readRunnerSessionLiveness(device.id), {
@@ -237,7 +240,7 @@ test('a prepare-started runner is not the speculative work an observation-only p
 test('a prepared runner whose artifact no longer matches the expected cache is replaced', async () => {
   const device = deviceNamed('prepare-retention-new-package');
   const session = await preparedRunner(device);
-  await retainPreparedIosRunnerSession(device.id);
+  await retainPreparedIosRunnerSession(session);
 
   // What a new package or toolchain changes first is the derived directory the runner was built in.
   mockResolveRunnerDerivedPath.mockReturnValue('/tmp/derived-from-a-newer-package');
@@ -256,7 +259,7 @@ test('a runner the next caller reuses leaves the idle window the prepare armed',
   const device = deviceNamed('prepare-retention-reuse-cancels');
   const session = await preparedRunner(device);
   process.env.AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS = '40';
-  await retainPreparedIosRunnerSession(device.id);
+  await retainPreparedIosRunnerSession(session);
 
   // The first command of the flow that follows the prepare takes the same runner.
   const reused = await ensureRunnerSession(device, {});
@@ -268,6 +271,17 @@ test('a runner the next caller reuses leaves the idle window the prepare armed',
     sessionId: session.sessionId,
     liveness: 'ready',
   });
+});
+
+test('a different lease cannot reuse a sessionless prepared generation', async () => {
+  const device = deviceNamed('prepare-retention-other-lease');
+  const session = await preparedRunner(device, { runnerLeaseContext: { leaseId: 'first' } });
+  await retainPreparedIosRunnerSession(session);
+
+  const next = await ensureRunnerSession(device, { runnerLeaseContext: { leaseId: 'second' } });
+
+  assert.notEqual(next.sessionId, session.sessionId);
+  assert.equal(mockRunCmdBackground.mock.calls.length, 2);
 });
 
 test('a stop that lands while a runner is still starting retires that startup instead of leaking it', async () => {

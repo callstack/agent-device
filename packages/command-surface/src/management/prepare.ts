@@ -45,6 +45,7 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
       runner: objectSchema({}, []),
       cache: enumSchema(['exact', 'miss', 'external']),
       artifact: enumSchema(['valid', 'rebuilt']),
+      bootMs: numberSchema(),
       buildMs: numberSchema(),
       connectMs: numberSchema(),
       healthCheckMs: numberSchema(),
@@ -65,7 +66,6 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
           ),
           containment: objectSchema(
             {
-              bootMs: { type: 'array', items: stringSchema() },
               connectMs: { type: 'array', items: constSchema('buildMs') },
               healthCheckMs: { type: 'array', items: stringSchema() },
             },

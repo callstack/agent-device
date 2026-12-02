@@ -130,10 +130,18 @@ export async function ensureRunnerSession(
       const existing = runnerSessions().get(device.id);
       if (existing) {
         assertExpectedRunnerSession(existing, options.expectedRunnerSessionId);
-        const reusable = await resolveReusableRunnerSession(device, existing, budget.phase);
-        if (reusable) {
-          reusable.retention?.cancel();
-          return reusable;
+        if (
+          existing.preparedUnclaimed &&
+          existing.logicalLeaseContext?.leaseId !== options.runnerLeaseContext?.leaseId
+        ) {
+          assertRunnerSessionMayStart(options.expectedRunnerSessionId);
+          await stopRunnerSessionInternal(device.id, existing);
+        } else {
+          const reusable = await resolveReusableRunnerSession(device, existing, budget.phase);
+          if (reusable) {
+            reusable.retention?.cancel();
+            return reusable;
+          }
         }
       }
 
@@ -667,42 +675,32 @@ async function stopRetainedRunner(
   });
 }
 
-/**
- * Arms the bounded idle stop for a runner prepare started that no app session has claimed yet.
- * Close's retention owns that timer for a runner which served a session; this is the entry for one
- * which never did, so `prepare` during setup cannot hold a device open past its idle window when
- * the flow stops before `open`. Only a local iOS-family Simulator runner is bounded here: a
- * physical device's runner is expensive to restart and keeps its existing lifecycle. The first
- * command reuses this session through the start path, which cancels the timer.
- */
-export async function retainPreparedIosRunnerSession(
-  deviceId: string,
-  env?: NodeJS.ProcessEnv,
-): Promise<void> {
+/** Retains only the Simulator generation that passed the sessionless prepare health check. */
+export async function retainPreparedIosRunnerSession(session: RunnerSession): Promise<void> {
+  const { deviceId, device } = session;
+  if (device.kind !== 'simulator' || !isIosFamily(device)) return;
   await withRunnerSessionLock(deviceId, async () => {
-    const session = runnerSessions().get(deviceId);
-    if (!session || !isIdleBoundedSimulatorRunner(session.device)) return;
+    if (runnerSessions().get(deviceId) !== session) return;
+    session.preparedUnclaimed = true;
     const { retainRunnerSession } = await import('./runner-retention.ts');
-    await retainRunnerSession(
-      session,
-      (retention, reason) => stopRetainedRunner(session, retention, reason),
-      env,
+    await retainRunnerSession(session, (retention, reason) =>
+      stopRetainedRunner(session, retention, reason),
     );
   });
 }
 
-function isIdleBoundedSimulatorRunner(device: DeviceInfo): boolean {
-  return device.kind === 'simulator' && isIosFamily(device);
-}
-
 /** The first command that is not a readiness probe makes the session the caller's, not a guess. */
 export function markRunnerSessionServed(
-  session: Pick<RunnerSession, 'speculative'>,
+  session: Pick<RunnerSession, 'speculative' | 'preparedUnclaimed'>,
   command: RunnerCommand,
 ): void {
-  if (session.speculative && !isRunnerReadinessProbeCommand(command)) {
-    session.speculative = false;
-  }
+  if (
+    (!session.speculative && !session.preparedUnclaimed) ||
+    isRunnerReadinessProbeCommand(command)
+  )
+    return;
+  if (session.speculative) session.speculative = false;
+  delete session.preparedUnclaimed;
 }
 
 /**

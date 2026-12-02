@@ -181,6 +181,8 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
     inspectFacts,
     bindDevice,
     platformServices,
+    retainDeviceExecutionLock,
+    leaseRegistry,
   }) =>
     await handlePrepareCommand({
       req,
@@ -190,6 +192,8 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
       inspectFacts,
       bindDevice,
       platformServices,
+      retainDeviceExecutionLock,
+      leaseRegistry,
     }),
   install: handleSessionAppDeploymentCommand,
   reinstall: handleSessionAppDeploymentCommand,

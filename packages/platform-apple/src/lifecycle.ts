@@ -498,38 +498,73 @@ async function prepareAppleRunner(
   return await withDiagnosticTimer(
     'prepare_apple_runner',
     async () => {
+      const buildCancellation = new AbortController();
+      const buildSignal = AbortSignal.any([signal, buildCancellation.signal]);
       let bootStartedAtMs: number | undefined;
-      const readied = await host.ensureReady(device, signal, {
-        deadlineAtMs,
-        // The runner artifact build is the slow part of a first prepare and needs no booted
-        // Simulator, so it starts with the boot and the later connect joins the same build
-        // under the artifact lock. A booted target never reaches this hook and goes straight
-        // to prepare.
-        onColdBootStart: () => {
-          bootStartedAtMs = Date.now();
-          void host.appleApplications
-            .prewarmRunnerCache(device, input.execution, signal)
-            .catch(() => {});
-        },
-      });
-      const bootMs =
-        bootStartedAtMs === undefined ? undefined : Math.max(0, Date.now() - bootStartedAtMs);
-      const timeoutMs = Math.max(1, deadlineAtMs - Date.now());
-      emitDiagnostic({
-        phase: 'prepare_apple_runner',
-        durationMs: performance.now() - traceStarted,
-        data: {
-          event: 'runner_start',
-          timeoutMs: input.timeoutMs,
-          remainingMs: deadlineAtMs - Date.now(),
-        },
-      });
-      const prepared = await host.appleApplications.prepareRunner(
-        readied,
-        { ...input, timeoutMs },
-        signal,
-      );
-      return { readied, prepared: bootMs === undefined ? prepared : { ...prepared, bootMs } };
+      let artifactPreparation:
+        | ReturnType<AppleLifecycleServices['appleApplications']['prewarmRunnerCache']>
+        | undefined;
+      let buildTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const readied = await host.ensureReady(device, signal, {
+          deadlineAtMs,
+          onColdBootStart: () => {
+            bootStartedAtMs = Date.now();
+            const remainingMs = Math.max(0, deadlineAtMs - bootStartedAtMs);
+            buildTimer = setTimeout(
+              () => buildCancellation.abort(),
+              Math.min(remainingMs, 2_147_483_647),
+            );
+            buildTimer.unref();
+            artifactPreparation = host.appleApplications
+              .prewarmRunnerCache(device, input.execution, buildSignal, remainingMs)
+              .catch(() => undefined);
+          },
+        });
+        const bootFinishedAtMs = Date.now();
+        const bootMs =
+          bootStartedAtMs === undefined
+            ? undefined
+            : Math.max(0, bootFinishedAtMs - bootStartedAtMs);
+        const timeoutMs = Math.max(1, deadlineAtMs - Date.now());
+        emitDiagnostic({
+          phase: 'prepare_apple_runner',
+          durationMs: performance.now() - traceStarted,
+          data: {
+            event: 'runner_start',
+            timeoutMs: input.timeoutMs,
+            remainingMs: deadlineAtMs - Date.now(),
+          },
+        });
+        const prepared = await host.appleApplications.prepareRunner(
+          readied,
+          { ...input, timeoutMs },
+          signal,
+        );
+        buildCancellation.abort();
+        const prebuilt = await artifactPreparation;
+        const usedPrebuilt =
+          prebuilt &&
+          prebuilt.buildMs > 0 &&
+          prebuilt.buildStartedAtMs !== undefined &&
+          prebuilt.buildStartedAtMs < bootFinishedAtMs &&
+          prepared.cache === 'exact' &&
+          prepared.xctestrunPath === prebuilt.xctestrunPath;
+        return {
+          readied,
+          prepared: {
+            ...prepared,
+            ...(bootMs === undefined ? {} : { bootMs }),
+            ...(usedPrebuilt
+              ? { buildMs: prebuilt.buildMs, buildOverlappedBoot: true as const }
+              : {}),
+          },
+        };
+      } finally {
+        clearTimeout(buildTimer);
+        buildCancellation.abort();
+        await artifactPreparation;
+      }
     },
     () => ({ timeoutMs: input.timeoutMs, remainingMs: deadlineAtMs - Date.now() }),
     'readiness_start',

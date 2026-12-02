@@ -21,6 +21,7 @@ import {
   executeRunnerCommandWithSession,
   markRunnerSessionServed,
   readRunnerSessionLiveness,
+  retainPreparedIosRunnerSession,
 } from './runner-session.ts';
 import {
   assertRunnerRequestActive,
@@ -606,6 +607,7 @@ async function runPrepareHealthCheck(
     timeoutMs,
     signal,
   );
+  if (options.retainUnclaimedRunner) await retainPreparedIosRunnerSession(session);
   return buildPrepareIosRunnerResult(
     runner,
     session,

@@ -466,6 +466,7 @@ export type RunnerXctestrunArtifact = {
   derived: string;
   artifact: RunnerXctestrunArtifactState;
   buildMs: number;
+  buildStartedAtMs?: number;
   xctestrunPathSource: 'manifest' | 'build' | 'external';
   reason?: string;
 } & (
@@ -512,20 +513,25 @@ export async function ensureXctestrunArtifact(
     options.budget,
   );
   const derived = resolveRunnerDerivedPath(device, expectedCacheMetadata);
-  const artifact = await withKeyedLock(runnerXctestrunBuildLocks, derived, async () => {
-    return await withProcessLock({
-      acquire: () => acquireRunnerXctestrunCacheLock(derived),
-      task: () =>
-        ensureXctestrunUnderCacheLock({
-          device,
-          options,
-          projectRoot,
-          expectedCacheMetadata,
-          derived,
-          forceRebuild: options.forceRunnerXctestrunRebuild === true,
-        }),
-    });
-  });
+  const signal = options.budget?.signal;
+  const artifact = await withKeyedLock(
+    runnerXctestrunBuildLocks,
+    derived,
+    async () =>
+      await withProcessLock({
+        acquire: () => acquireRunnerXctestrunCacheLock(derived, undefined, signal),
+        task: () =>
+          ensureXctestrunUnderCacheLock({
+            device,
+            options,
+            projectRoot,
+            expectedCacheMetadata,
+            derived,
+            forceRebuild: options.forceRunnerXctestrunRebuild === true,
+          }),
+      }),
+    signal,
+  );
   if (artifact.artifact === 'rebuilt' || artifact.cache === 'release') {
     void evictStaleRunnerCachesBestEffort(derived);
   }
@@ -750,6 +756,7 @@ async function buildXctestrunArtifact(params: {
     cacheKey: resolveRunnerCacheKey(expectedCacheMetadata),
     artifact: 'rebuilt',
     buildMs,
+    buildStartedAtMs: buildStartedAt,
     xctestrunPathSource: 'build',
     reason,
   };

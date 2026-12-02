@@ -1,6 +1,8 @@
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 import { expect, test, vi } from 'vitest';
 import type { CommandFlags } from '@agent-device/contracts/command';
+import type { DeviceLease } from '@agent-device/contracts/device';
+import type { PrepareAppleRunnerInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { resolveCommandTimeoutPolicy } from '@agent-device/command-registry/registry';
 import { resolveCommandRequestTimeoutMs } from '@agent-device/command-registry/timeout-policy';
 import {
@@ -130,13 +132,12 @@ async function invokePrepare(params: {
   device: DeviceInfo;
   flags?: CommandFlags;
   positionals?: string[];
-  prepareAppleRunner?: (input: {
-    timeoutMs: number;
-    execution: { requestId?: string; logPath?: string };
-  }) => Promise<PrepareRunnerResult>;
+  sessionStore?: ReturnType<typeof makeSessionStore>;
+  admittedLease?: DeviceLease;
+  prepareAppleRunner?: (input: PrepareAppleRunnerInput) => Promise<PrepareRunnerResult>;
 }) {
   const { device } = params;
-  const sessionStore = makeSessionStore('agent-device-prepare-handler-');
+  const sessionStore = params.sessionStore ?? makeSessionStore('agent-device-prepare-handler-');
   const unavailableFacts = createUnavailableRuntimeFactsForTest(device, localRuntimeOwner('apple'));
   const facts: RuntimeFacts<PlatformRuntimeOperations> = {
     ...unavailableFacts,
@@ -175,6 +176,7 @@ async function invokePrepare(params: {
       positionals: params.positionals ?? ['ios-runner'],
       flags: params.flags ?? { udid: device.id },
       meta: { requestId: 'prepare-request' },
+      internal: { admittedLease: params.admittedLease },
     },
     sessionName: 'prepare-session',
     logPath: '/dev/null',
@@ -222,6 +224,51 @@ test.each([
     expect(sessionStore.get('prepare-session')).toBeUndefined();
   },
 );
+
+test('preparing through a different session name preserves the existing app owner', async () => {
+  const sessionStore = makeSessionStore('agent-device-owned-prepare-');
+  sessionStore.publish('already-open', {
+    name: 'already-open',
+    device: IOS_SIMULATOR,
+    createdAt: Date.now(),
+    actions: [],
+  });
+
+  const { prepareAppleRunner } = await invokePrepare({ device: IOS_SIMULATOR, sessionStore });
+
+  expect(prepareAppleRunner.mock.calls[0]?.[0]).not.toHaveProperty('retainUnclaimedRunner');
+});
+
+test('sessionless native prepare registers the execution host before starting the leased runner', async () => {
+  const sessionStore = makeSessionStore('agent-device-leased-prepare-');
+  const admittedLease: DeviceLease = {
+    leaseId: 'lease-prepare',
+    tenantId: 'tenant',
+    runId: 'run',
+    backend: 'ios-simulator',
+    leaseProvider: 'proxy',
+    deviceKey: IOS_SIMULATOR.id,
+    createdAt: 0,
+    heartbeatAt: 0,
+    expiresAt: 60_000,
+  };
+
+  const { response } = await invokePrepare({
+    device: IOS_SIMULATOR,
+    sessionStore,
+    admittedLease,
+    prepareAppleRunner: async (input) => {
+      expect(input.retainUnclaimedRunner).toBe(true);
+      expect(input.execution.runnerLeaseContext?.leaseId).toBe(admittedLease.leaseId);
+      expect(sessionStore.listRetainedExecutionHosts(admittedLease.leaseId)).toEqual([
+        expect.objectContaining({ address: 'prepare-session', device: IOS_SIMULATOR }),
+      ]);
+      return { runner: {}, connectMs: 1, healthCheckMs: 1 };
+    },
+  });
+
+  expect(response.ok).toBe(true);
+});
 
 test('prepare ios-runner explains overlapping timing fields with additive parts', async () => {
   vi.useFakeTimers();
@@ -283,6 +330,7 @@ test('prepare ios-runner reports the boot phase its artifact build overlapped', 
         return {
           runner: { currentUptimeMs: 42 },
           bootMs: 15_000,
+          buildOverlappedBoot: true,
           buildMs: 14_000,
           connectMs: 2_000,
           healthCheckMs: 2_000,
@@ -309,6 +357,9 @@ test('prepare ios-runner reports the boot phase its artifact build overlapped', 
         containment: { healthCheckMs: [] },
       },
     });
+    expect(data).not.toHaveProperty('buildOverlappedBoot');
+    expect(data.timing.additiveParts).not.toHaveProperty('buildMs');
+    expect(data.timing.containment).not.toHaveProperty('connectMs');
     expect(String(data.timing.note)).toMatch(/overlapped the Simulator boot/i);
     const additiveParts = data.timing.additiveParts as Record<string, number>;
     const additiveTotalMs = Object.values(additiveParts).reduce((sum, value) => sum + value, 0);
@@ -317,6 +368,31 @@ test('prepare ios-runner reports the boot phase its artifact build overlapped', 
     vi.useRealTimers();
   }
 });
+
+test.each([undefined, 0])(
+  'a cold prepare with buildMs %s claims no build containment',
+  async (buildMs) => {
+    const { response } = await invokePrepare({
+      device: IOS_SIMULATOR,
+      prepareAppleRunner: async () => ({
+        runner: {},
+        bootMs: 40,
+        buildMs,
+        connectMs: 5,
+        healthCheckMs: 1,
+      }),
+    });
+
+    expect(response.ok).toBe(true);
+    if (!response.ok) return;
+    expect(response.data?.timing).toMatchObject({
+      additiveParts: { bootMs: 40, connectAfterBuildMs: 5, healthCheckMs: 1 },
+      containment: { healthCheckMs: [] },
+    });
+    expect(response.data?.timing).not.toHaveProperty('containment.connectMs');
+    expect(response.data?.timing).not.toHaveProperty('additiveParts.buildMs');
+  },
+);
 
 test('prepare ios-runner rejects a device whose owner publishes no runner preparation', async () => {
   const { response, inspectFacts, bindDevice, prepareAppleRunner } = await invokePrepare({

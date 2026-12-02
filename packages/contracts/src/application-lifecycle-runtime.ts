@@ -316,6 +316,7 @@ export type CloseApplicationFinalizationResult = Readonly<{
 export type PrepareAppleRunnerInput = Readonly<{
   timeoutMs: number;
   execution: ApplicationLifecycleExecution;
+  retainUnclaimedRunner?: true;
 }>;
 
 export type PrepareAppleRunnerResult = Readonly<{
@@ -324,12 +325,19 @@ export type PrepareAppleRunnerResult = Readonly<{
   artifact?: string;
   /** Wall-clock time this prepare spent bringing the Simulator up; absent when it was already booted. */
   bootMs?: number;
+  buildOverlappedBoot?: true;
   buildMs?: number;
   connectMs: number;
   healthCheckMs: number;
   xctestrunPath?: string;
   recoveryReason?: string;
   failureReason?: string;
+}>;
+
+export type AppleRunnerArtifactPreparation = Readonly<{
+  xctestrunPath: string;
+  buildMs: number;
+  buildStartedAtMs?: number;
 }>;
 
 /** Controls whether an opportunistic runner session prewarm also proves readiness. */
@@ -435,7 +443,8 @@ export type AppleApplicationTools = Readonly<{
     device: DeviceInfo,
     execution: ApplicationLifecycleExecution,
     signal: AbortSignal,
-  ): Promise<void>;
+    buildTimeoutMs?: number,
+  ): Promise<AppleRunnerArtifactPreparation | void>;
   prewarmRunnerSession(
     device: DeviceInfo,
     execution: ApplicationLifecycleExecution,

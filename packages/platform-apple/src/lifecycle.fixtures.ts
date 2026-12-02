@@ -229,7 +229,9 @@ export function coldSimulatorLifecycleHost(
     return { stdout: '', stderr: '', exitCode: 0 };
   });
   const prepareRunner = vi.fn(async () => ({ runner: {}, connectMs: 0, healthCheckMs: 0 }));
-  const prewarmRunnerCache = vi.fn(async () => {});
+  const prewarmRunnerCache = vi.fn<PlatformRuntimeHost['appleApplications']['prewarmRunnerCache']>(
+    async () => {},
+  );
   const prewarmRunnerSession = vi.fn(async () => {});
   const interactor = { open: async () => {}, close: async () => {} } as unknown as Interactor;
   const resolveInteractor = vi.fn(async (_device: DeviceInfo) => interactor);

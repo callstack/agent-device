@@ -169,7 +169,7 @@ export class SessionStore {
     const session = this.resolveCurrent(ref);
     if (!session) return false;
     if (options.retainExecutionHost && session.lease) {
-      this.retainedExecutionHosts.set(session.device.id, {
+      this.retainExecutionHost({
         address: ref.address,
         device: session.device,
         lease: { ...session.lease },
@@ -177,6 +177,10 @@ export class SessionStore {
     }
     this.runtimeHints.delete(ref.address);
     return this.sessions.delete(ref.address);
+  }
+
+  retainExecutionHost(host: RetainedExecutionHost): void {
+    this.retainedExecutionHosts.set(host.device.id, host);
   }
 
   listRetainedExecutionHosts(leaseId: string): RetainedExecutionHost[] {

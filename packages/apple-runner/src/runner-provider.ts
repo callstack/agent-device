@@ -41,6 +41,7 @@ export type AppleRunnerPrewarmOptions = AppleRunnerLifecycleOptions & {
 export type AppleRunnerPrepareOptions = AppleRunnerLifecycleOptions & {
   healthTimeoutMs: number;
   prepareDeadline?: Deadline;
+  retainUnclaimedRunner?: true;
 };
 
 export type AppleRunnerPrepareResult = {

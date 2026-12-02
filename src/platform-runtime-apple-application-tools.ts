@@ -51,9 +51,12 @@ const loadRetry = () => (retryModule ??= import('@agent-device/host-kit/retry'))
 export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplicationTools {
   return Object.freeze({
     resolveOpenTarget: async (device, input) => await resolveAppleOpenTarget(device, input, env),
-    prewarmRunnerCache: async (device, execution, signal) => {
+    prewarmRunnerCache: async (device, execution, signal, buildTimeoutMs) => {
       const { prewarmAppleRunnerCache } = await loadRunnerOperations();
-      await prewarmAppleRunnerCache(device, appleRunnerOptions(execution, signal));
+      return await prewarmAppleRunnerCache(device, {
+        ...appleRunnerOptions(execution, signal),
+        buildTimeoutMs,
+      });
     },
     prewarmRunnerSession: async (
       device,
@@ -98,6 +101,7 @@ export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplica
       return await prepareIosRunner(device, {
         ...appleRunnerOptions(input.execution, signal),
         cleanStaleBundles: true,
+        retainUnclaimedRunner: input.retainUnclaimedRunner,
         buildTimeoutMs: input.timeoutMs,
         healthTimeoutMs: input.timeoutMs,
         prepareDeadline: Deadline.fromTimeoutMs(input.timeoutMs, startedAtMs),

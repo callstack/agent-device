@@ -132,6 +132,7 @@ export async function markRunnerXctestrunArtifactBadForRun(
 export async function acquireRunnerXctestrunCacheLock(
   derived: string,
   timeoutMs: number = RUNNER_XCTESTRUN_CACHE_LOCK_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<() => Promise<void>> {
   return await acquireProcessLock({
     lockDirPath: resolveRunnerXctestrunCacheLockPath(derived),
@@ -142,6 +143,7 @@ export async function acquireRunnerXctestrunCacheLock(
     },
     timeoutMs,
     pollMs: RUNNER_XCTESTRUN_CACHE_LOCK_POLL_MS,
+    signal,
     description: 'iOS runner cache lock',
   });
 }
