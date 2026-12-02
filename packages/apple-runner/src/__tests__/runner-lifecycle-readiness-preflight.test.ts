@@ -228,6 +228,38 @@ test('a boot that exited early does not wipe a restored runner artifact', async 
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
 });
 
+test('an already-ready session that exits early before send restarts and replays the command', async () => {
+  const staleReadySession = makeRunnerSession({ port: 8100, state: 'ready' });
+  const restartedSession = makeRunnerSession({ port: 8101, state: 'starting' });
+
+  mockReadRunnerSessionLiveness.mockReturnValueOnce({
+    sessionId: staleReadySession.sessionId,
+    liveness: 'ready',
+  });
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(staleReadySession)
+    .mockResolvedValueOnce(restartedSession);
+  mockInvalidateRunnerSession.mockResolvedValue(undefined);
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(
+      runnerConnectFailure(
+        'xcodebuild_exited_early',
+        'Runner did not accept connection (xcodebuild exited early)',
+        { dispatched: 'no' },
+      ),
+    )
+    .mockResolvedValueOnce({ ok: true });
+
+  const result = await executeRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 10, y: 20 }, {});
+
+  assert.deepEqual(result, { ok: true });
+  assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
+  assert.equal(mockInvalidateRunnerSession.mock.calls[0]?.[0], staleReadySession);
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], restartedSession);
+});
+
 for (const status of [502, 503, 504]) {
   for (const operation of ['mutation preflight', 'cold read', 'preparation'] as const) {
     test(`forwarding ${status} exhaustion retains the run during ${operation}`, async () => {

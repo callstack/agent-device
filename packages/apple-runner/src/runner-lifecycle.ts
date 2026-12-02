@@ -412,7 +412,12 @@ async function executeRunnerCommandAttempt(
     }
     const forwardingFailure = runnerPreSendFailureToRetain(appErr);
     if (forwardingFailure) throw forwardingFailure;
-    if (shouldRestartRunnerBeforeCommandSend(appErr, command) && session) {
+    if (
+      session &&
+      shouldRestartRunnerBeforeCommandSend(appErr, command, {
+        sessionWasReady: livenessAtEntry === 'ready' && session.state === 'ready',
+      })
+    ) {
       assertRunnerRequestActive(options.requestId);
       return await restartSessionAndRunCommand({
         device,

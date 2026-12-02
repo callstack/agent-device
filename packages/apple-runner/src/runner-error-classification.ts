@@ -797,8 +797,14 @@ export function resolveRunnerFatalErrorReason(error: unknown): string | undefine
 export function shouldRestartRunnerBeforeCommandSend(
   error: unknown,
   command: RunnerCommand,
+  options?: { sessionWasReady?: boolean },
 ): boolean {
-  if (!isRunnerConnectRefusal(error)) return false;
+  const earlyExitOnReady =
+    options?.sessionWasReady === true &&
+    error instanceof AppError &&
+    error.code === 'COMMAND_FAILED' &&
+    error.details?.runnerConnectFailureReason === 'xcodebuild_exited_early';
+  if (!isRunnerConnectRefusal(error) && !earlyExitOnReady) return false;
   return resolveFirstAttemptDispatch(error) === 'no' || isReadOnlyRunnerCommand(command);
 }
 
@@ -960,13 +966,10 @@ export function enrichRunnerStartupFailureWithDeviceStates(
  */
 function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReason | undefined {
   const reason = error.details?.reason;
-  if (
-    typeof reason !== 'string' ||
-    reason === RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason
-  ) {
-    return undefined;
-  }
-  return reason as RunnerStartupFailureReason;
+  const unclassified = RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason;
+  return typeof reason === 'string' && reason !== unclassified
+    ? (reason as RunnerStartupFailureReason)
+    : undefined;
 }
 
 /**
@@ -980,8 +983,7 @@ function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReaso
  */
 function startupFailureHostDeadlineHit(error: AppError): boolean {
   const published = error.details?.startupHostDeadlineHit;
-  if (typeof published === 'boolean') return published;
-  return isCommandTimeoutError(error);
+  return typeof published === 'boolean' ? published : isCommandTimeoutError(error);
 }
 
 /**

@@ -629,6 +629,34 @@ test('a registered runner whose process died is recycled instead of reused', asy
   });
 });
 
+test('a registered runner whose listener was lost is recycled instead of reused', async () => {
+  const device = { ...IOS_SIMULATOR, id: 'runner-lifecycle-lost-listener' };
+  const first = await ensureRunnerSession(device, {});
+  const firstPid = first.launch.local?.child?.pid;
+  assert.ok(firstPid);
+  runnerStateTransitions.length = 0;
+
+  first.state = 'ready';
+  first.listenerWatch = {
+    lost: true,
+    ready: Promise.resolve(false),
+    close() {},
+  };
+
+  mockGetFreePort.mockResolvedValueOnce(8124);
+  mockRunCmdBackground.mockReturnValueOnce(makeBackgroundRunner(firstPid + 1));
+  const second = await ensureRunnerSession(device, {});
+
+  assert.notEqual(second.sessionId, first.sessionId);
+  assert.equal(second.launch.local?.child?.pid, firstPid + 1);
+  assert.equal(first.state, 'stopped');
+  assert.deepEqual(runnerStateTransitions, ['draining', 'stopped']);
+  assert.deepEqual(readRunnerSessionLiveness(device.id), {
+    sessionId: second.sessionId,
+    liveness: 'starting',
+  });
+});
+
 test('the same udid in another simulator set starts its own runner instead of reusing this one', async () => {
   const tenantA = {
     ...IOS_SIMULATOR,
