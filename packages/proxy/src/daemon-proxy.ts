@@ -20,6 +20,7 @@ import {
   normalizeTenantId,
   normalizeDaemonPublicOrigin,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_MAX_ID_LENGTH,
   DAEMON_RPC_PREAUTH_TIMEOUT_MS,
   DAEMON_INSTANCE_REASONS,
   DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
@@ -254,7 +255,7 @@ async function handleRpcRoute(
       preauth.signal.aborted &&
       refusal === preauth.signal.reason &&
       typeof id === 'string' &&
-      id.length > 128;
+      id.length > DAEMON_RPC_PREAUTH_MAX_ID_LENGTH;
     return rpcErrorResponse(oversizedTimeoutId ? null : id, refusal);
   } finally {
     clearTimeout(deadline);

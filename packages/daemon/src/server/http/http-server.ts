@@ -41,6 +41,7 @@ import {
   DAEMON_HTTP_NETWORK_ACCESS_HEADER,
   type CheckedRpcProtocolRefusal,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_MAX_ID_LENGTH,
   DAEMON_RPC_PREAUTH_TIMEOUT_MS,
 } from '@agent-device/contracts/daemon-http';
 import { readVersion } from '@agent-device/host-kit/version';
@@ -425,7 +426,7 @@ function readCompletedRpcId(body: string): string | number | null {
     const parsed: unknown = JSON.parse(body);
     if (!isRecord(parsed)) return null;
     const id = parsed.id;
-    if (typeof id === 'string') return id.length <= 128 ? id : null;
+    if (typeof id === 'string') return id.length <= DAEMON_RPC_PREAUTH_MAX_ID_LENGTH ? id : null;
     if (typeof id === 'number') return Number.isFinite(id) ? id : null;
   } catch {
     // An incomplete or malformed body has no request id to preserve.

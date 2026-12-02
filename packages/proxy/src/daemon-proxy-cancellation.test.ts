@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { expect, onTestFinished, test, vi } from 'vitest';
+import { DAEMON_RPC_PREAUTH_MAX_ID_LENGTH } from '@agent-device/contracts/daemon-http';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   createDaemonProxy,
@@ -106,18 +107,25 @@ test('a pending RPC authentication does not block another caller', async () => {
   await Promise.all(pending);
 });
 
-test('an RPC authentication that never settles reaches the ingress deadline', async () => {
+test('RPC authentication that completes after the ingress deadline cannot dispatch', async () => {
   vi.useFakeTimers();
   try {
+    const entered = signalled();
+    const auth = Promise.withResolvers<{ tenantId: string }>();
+    const upstreamFetch = vi.fn(async () => Response.json({ ok: true }));
     const proxy = createDaemonProxy({
       upstreamBaseUrl: 'http://daemon.internal:4310',
       upstreamToken: 'daemon-secret',
-      upstreamFetch: async () => Response.json({ ok: true }),
-      authenticate: () => new Promise<never>(() => {}),
+      upstreamFetch,
+      authenticate: () => {
+        entered.resolve();
+        return auth.promise;
+      },
     });
     const pending = proxy.handle(
       rpcRequest({ jsonrpc: '2.0', id: 1, method: 'agent-device.command' }),
     );
+    await entered.promise;
     await vi.advanceTimersByTimeAsync(5_001);
     const response = await pending;
     const body = (await response.json()) as {
@@ -130,6 +138,9 @@ test('an RPC authentication that never settles reaches the ingress deadline', as
       reason: 'PROXY_RPC_PREAUTH_DEADLINE_EXCEEDED',
       dispatched: 'no',
     });
+    auth.resolve({ tenantId: 'tenant-a' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(upstreamFetch).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
   }
@@ -137,7 +148,7 @@ test('an RPC authentication that never settles reaches the ingress deadline', as
 
 test.each([
   ['object', { nested: 'untrusted' }],
-  ['oversized string', 'x'.repeat(4_096)],
+  ['oversized string', 'x'.repeat(DAEMON_RPC_PREAUTH_MAX_ID_LENGTH + 1)],
 ])('RPC authentication timeout drops an %s request id', async (_label, id) => {
   vi.useFakeTimers();
   try {
