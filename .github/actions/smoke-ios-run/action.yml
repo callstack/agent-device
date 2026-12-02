@@ -1,12 +1,10 @@
 name: Run iOS smoke tests
 description: Run iOS smoke tests
 
-# The caller boots the simulator, builds the runner, and restores the fixture app as one parallel
-# group before it calls this action, because none of those three needs a booted simulator. Their
-# outputs arrive as inputs: a composite cannot read the caller's step context.
+# The caller selects the Simulator, builds the platform test runner and restores the fixture app.
 inputs:
   simulator-udid:
-    description: 'UDID of the iOS simulator the caller booted'
+    description: 'UDID of the iOS Simulator selected by the caller'
     required: true
   boot-timeout-seconds:
     description: 'Boot wait budget the caller-owned readiness check must honor'
@@ -31,11 +29,47 @@ runs:
       run: |
         node --experimental-strip-types scripts/apple-ci-impact.ts xctest
       shell: bash
-    # The caller recorded the host focus canary before its boot started, so a simulator that takes
-    # focus during boot is still measured against the pre-boot frontmost app.
-    # The caller booted this simulator and built this runner alongside the fixture restore, so
-    # both are already in flight when this action starts. Readiness stays mandatory here: no step
-    # below may reach the device before it boots.
+    - name: Prepare and reuse the iOS runner from a stopped Simulator
+      env:
+        SIMULATOR_UDID: ${{ inputs.simulator-udid }}
+        AGENT_DEVICE_STATE_DIR: ${{ github.workspace }}/.tmp/ios-prepare-smoke/state
+        AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ github.workspace }}/.tmp/ios-prepare-smoke/derived
+      run: |
+        set -euo pipefail
+        receipt="$GITHUB_WORKSPACE/test/artifacts/ios-prepare-smoke.json"
+        mkdir -p "$(dirname "$receipt")"
+        cli=(node bin/agent-device.mjs)
+        device=(--platform ios --udid "$SIMULATOR_UDID" --session ios-prepare-smoke)
+        stop_prepare_daemon() {
+          "${cli[@]}" daemon stop --clean
+        }
+        trap stop_prepare_daemon EXIT
+        xcrun simctl shutdown "$SIMULATOR_UDID" || true
+        "${cli[@]}" prepare ios-runner "${device[@]}" --timeout "$AGENT_DEVICE_IOS_PREPARE_TIMEOUT_MS" --debug --json > "$receipt"
+        node --input-type=module -e '
+          import { readFileSync } from "node:fs";
+          const response = JSON.parse(readFileSync(process.argv[1], "utf8"));
+          if (!response.success || !(response.data.bootMs > 0) || !(response.data.buildMs > 0)
+              || response.data.timing.additiveParts.buildMs !== undefined) {
+            throw new Error("Expected a runner build overlapping this Simulator boot");
+          }
+          console.log(JSON.stringify(response.data.timing));
+        ' "$receipt" | tee -a "$GITHUB_STEP_SUMMARY"
+        "${cli[@]}" open settings "${device[@]}"
+        "${cli[@]}" snapshot --actions "${device[@]}" --debug
+        node --input-type=module -e '
+          import { readFileSync, readdirSync } from "node:fs";
+          import { join } from "node:path";
+          const dir = join(process.env.AGENT_DEVICE_STATE_DIR, "sessions", "ios-prepare-smoke", "requests");
+          const events = readdirSync(dir).filter(name => name.endsWith(".ndjson")).flatMap(name =>
+            readFileSync(join(dir, name), "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)));
+          const prepared = events.find(event => event.command === "prepare" && event.phase === "ios_runner_session_startup_timings");
+          const reused = events.some(event => event.command === "snapshot" && event.phase === "ios_runner_session_reuse"
+            && event.data.sessionId === prepared?.data.sessionId);
+          if (!reused) throw new Error("The snapshot must reuse the prepared runner generation");
+        '
+        "${cli[@]}" close "${device[@]}"
+      shell: bash
     - name: Wait for iOS test simulator
       run: |
         bash scripts/wait-for-ios-simulator.sh \

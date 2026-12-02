@@ -14,6 +14,10 @@ inputs:
     required: false
     default: '300'
 
+  start-boot:
+    description: 'Start the selected Simulator before returning'
+    required: false
+    default: 'true'
   wait-for-boot:
     description: 'Wait for boot completion before returning'
     required: false
@@ -24,7 +28,7 @@ outputs:
     description: 'Boot wait budget for a deferred readiness check'
     value: ${{ inputs.boot-timeout-seconds }}
   simulator-udid:
-    description: 'UDID of the booted iOS simulator'
+    description: 'UDID of the selected iOS Simulator'
     value: ${{ steps.boot.outputs.simulator-udid }}
 
 runs:
@@ -33,6 +37,7 @@ runs:
     - name: Resolve and boot iOS test simulator
       id: boot
       env:
+        START_BOOT: ${{ inputs.start-boot }}
         WAIT_FOR_BOOT: ${{ inputs.wait-for-boot }}
       run: |
         set -euo pipefail
@@ -70,6 +75,9 @@ runs:
           '
         )"
         echo "simulator-udid=$UDID" >> "$GITHUB_OUTPUT"
+        if [[ "$START_BOOT" == 'false' ]]; then
+          exit 0
+        fi
         xcrun simctl shutdown all || true
         xcrun simctl boot "$UDID" || true
         if [ "$WAIT_FOR_BOOT" = 'true' ]; then

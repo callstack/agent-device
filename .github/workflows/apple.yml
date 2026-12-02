@@ -115,21 +115,17 @@ jobs:
           fi
           echo "wait-seconds=$WAIT_SECONDS" >> "$GITHUB_OUTPUT"
         shell: bash
-      # None of these needs a booted simulator, and the iOS phase cannot start XCTest, preflight,
-      # or the fixture replays until all three finish. The phase ran them in sequence, so the
-      # runner paid the boot, the native build, and the fixture restore one after another while the
-      # simulator sat idle. They share no outputs and write disjoint paths (the simulator, the
-      # runner DerivedData, and .tmp/fixture-app through examples/test-app/node_modules), so they
-      # run as one parallel group and the phase pays the slowest instead of all three. The boot
-      # keeps its deferred readiness so it still overlaps the build it now starts beside.
+      # The smoke action owns the cold boot through public prepare. The Simulator selection,
+      # XCTest test artifacts, and fixture app restore can run independently.
       - parallel:
-          - name: Boot iOS test simulator
+          - name: Select iOS test simulator
             id: ios-simulator
             if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
             uses: ./.github/actions/boot-ios-test-simulator
             with:
               runtime-version: ${{ env.IOS_RUNTIME_VERSION }}
               preferred-device-name: iPhone 17 Pro
+              start-boot: 'false'
               wait-for-boot: 'false'
 
           - name: Restore and build iOS XCTest runner
