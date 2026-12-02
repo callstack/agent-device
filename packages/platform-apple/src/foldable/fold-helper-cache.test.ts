@@ -7,9 +7,7 @@ import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 import { execKillTimeoutError } from '../native-build/__tests__/exec-timeout-fixture.ts';
 import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
-import { createSnapshotSourceHost } from '../snapshot-source/host.ts';
-import type { SnapshotSourceHost } from '../snapshot-source/types.ts';
-import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
+import { createNativeBuildHost, type NativeBuildHost } from '../native-build/host.ts';
 import {
   buildFoldHelperCompileArgv,
   ensureFoldHelperBinary,
@@ -19,8 +17,8 @@ import {
 function fakeFoldHelperHost(
   binary: () => string,
   xcodeVersion: () => string = () => 'Xcode 16.4\nBuild version 16F6',
-): SnapshotSourceHost {
-  const real = createSnapshotSourceHost(createLiveTestHostEnvironment());
+): NativeBuildHost {
+  const real = createNativeBuildHost(runCmd);
   return {
     ...real,
     cpuArch: async () => 'arm64',
@@ -54,7 +52,7 @@ test('a cache hit does not build, and a source or toolchain change does', async 
     () => xcodeVersion,
   );
   const probes: string[] = [];
-  const host: SnapshotSourceHost = {
+  const host: NativeBuildHost = {
     ...fake,
     run: async (command, args, options) => {
       if (command !== 'xcrun') probes.push([command, ...args].join(' '));
@@ -100,7 +98,7 @@ test('a failed compile reports fold-helper-build-failed with the compiler output
   await (await import('@agent-device/host-kit/host-file')).ensureHostDirectory(sourceRoot);
   await writeFile(path.join(sourceRoot, 'Fold.m'), 'fold source');
   const okHost = fakeFoldHelperHost(() => 'binary');
-  const host: SnapshotSourceHost = {
+  const host: NativeBuildHost = {
     ...okHost,
     run: async (command, args, options) => {
       if (command === 'xcrun' && args.includes('clang')) {
@@ -134,7 +132,7 @@ test('a compile exec killed at its budget reports the fold-helper build, not the
   await (await import('@agent-device/host-kit/host-file')).ensureHostDirectory(sourceRoot);
   await writeFile(path.join(sourceRoot, 'Fold.m'), 'fold source');
   const okHost = fakeFoldHelperHost(() => 'binary');
-  const host: SnapshotSourceHost = {
+  const host: NativeBuildHost = {
     ...okHost,
     run: async (command, args, options) => {
       if (command === 'xcrun' && args.includes('clang')) throw await execKillTimeoutError();
@@ -180,7 +178,7 @@ test('an abort while a second caller waits on the fold-helper lock reports a can
     clangStarted = resolve;
   });
   const host = fakeFoldHelperHost(() => 'binary');
-  const holdingHost: SnapshotSourceHost = {
+  const holdingHost: NativeBuildHost = {
     ...host,
     run: async (command, args, options) => {
       if (command === 'xcrun' && args.includes('clang')) {

@@ -6,12 +6,12 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
-import { BUILD_TIMEOUT_MS } from './cache.ts';
 
 // The bridge guest refuses a capture while a registered system surface host runs for the Simulator,
 // because the bridge serves the occluded app tree under a sheet (#2438). The scan reads the process
 // table in place (#2751), so these cases run it against real decoy processes: a host binary is
 // matched by its executable path, and only SIMULATOR_UDID places it on a device.
+const BUILD_TIMEOUT_MS = 120_000;
 const COMPILE_HOOK_TIMEOUT_MS = BUILD_TIMEOUT_MS + 30_000;
 const SIMULATOR = 'FIXTURE-SIMULATOR-A';
 

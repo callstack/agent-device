@@ -336,55 +336,62 @@ test('a bridge that cannot place a host process discloses the skipped bridge', a
   });
 });
 
-test('typed bridge failure falls back once and disables retries for that app generation', async () => {
-  const source = sourceReturning({
-    stage: 'failed',
-    failure: { kind: 'transport-failure', code: 'bridge-disconnected' },
-  });
-  const fallback = vi.fn(async () => runnerResult());
-  const route = createAppleSnapshotRoute(platformRuntimeHostFixture(), {
-    source,
-    targets: targetsResolvedBy(vi.fn(async () => target)),
-  });
+test.for([
+  { kind: 'transport-failure', code: 'bridge-disconnected' },
+  { kind: 'unsupported', code: 'packaged-bridge-incomplete' },
+] as const)(
+  '$code falls back once and disables retries for that app generation',
+  async (failure) => {
+    const { code } = failure;
+    const source = sourceReturning({
+      stage: 'failed',
+      failure,
+    });
+    const fallback = vi.fn(async () => runnerResult());
+    const route = createAppleSnapshotRoute(platformRuntimeHostFixture(), {
+      source,
+      targets: targetsResolvedBy(vi.fn(async () => target)),
+    });
 
-  const logPath = path.join(await mkdtempForTest('ios-route-'), 'request.ndjson');
-  const [first, second] = await withDiagnosticsScope(
-    { command: 'snapshot', debug: true, logPath },
-    async () => {
-      const first = await route.capture(ios, input, signal(), fallback);
-      const second = await route.capture(ios, input, signal(), fallback);
-      return [first, second] as const;
-    },
-  );
+    const logPath = path.join(await mkdtempForTest('ios-route-'), 'request.ndjson');
+    const [first, second] = await withDiagnosticsScope(
+      { command: 'snapshot', debug: true, logPath },
+      async () => {
+        const first = await route.capture(ios, input, signal(), fallback);
+        const second = await route.capture(ios, input, signal(), fallback);
+        return [first, second] as const;
+      },
+    );
 
-  expect(
-    fs
-      .readFileSync(logPath, 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-      .filter((event) => event.phase === 'ios_snapshot_route_fallback')
-      .map((event) => event.data),
-  ).toEqual([
-    { reason: 'bridge-disconnected', deviceId: ios.id, generation: target.generation },
-    { reason: 'circuit-disabled', deviceId: ios.id, generation: target.generation },
-  ]);
+    expect(
+      fs
+        .readFileSync(logPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .filter((event) => event.phase === 'ios_snapshot_route_fallback')
+        .map((event) => event.data),
+    ).toEqual([
+      { reason: code, deviceId: ios.id, generation: target.generation },
+      { reason: 'circuit-disabled', deviceId: ios.id, generation: target.generation },
+    ]);
 
-  expect(source.acquire).toHaveBeenCalledOnce();
-  expect(fallback).toHaveBeenCalledTimes(2);
-  expect(first.warnings).toEqual([
-    'Simulator AX snapshot unavailable (bridge-disconnected); used XCTest for this app generation.',
-  ]);
-  expect(first.comparisonIdentity).toMatchObject({
-    producer: 'apple-runner',
-    lineage: { generation: target.generation },
-    residue: [{ kind: 'fallback-source', producer: 'apple-runner' }],
-  });
-  expect(second.comparisonIdentity).toMatchObject({
-    producer: 'apple-runner',
-    lineage: { generation: target.generation },
-  });
-});
+    expect(source.acquire).toHaveBeenCalledOnce();
+    expect(fallback).toHaveBeenCalledTimes(2);
+    expect(first.warnings).toEqual([
+      `Simulator AX snapshot unavailable (${code}); used XCTest for this app generation.`,
+    ]);
+    expect(first.comparisonIdentity).toMatchObject({
+      producer: 'apple-runner',
+      lineage: { generation: target.generation },
+      residue: [{ kind: 'fallback-source', producer: 'apple-runner' }],
+    });
+    expect(second.comparisonIdentity).toMatchObject({
+      producer: 'apple-runner',
+      lineage: { generation: target.generation },
+    });
+  },
+);
 
 // The local guest channel reads through no runner session, so its circuit lives as long as the
 // route. A runner restart that the surface proof reports must not reopen a retired generation.

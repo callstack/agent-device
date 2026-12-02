@@ -1,0 +1,131 @@
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
+import { createSnapshotSourceDeadline } from './deadline.ts';
+import { readPackagedSnapshotBridge } from './prebuilt.ts';
+import type { SnapshotSourceHost } from './types.ts';
+import { writePackagedBridgeFixture } from './prebuilt.fixtures.ts';
+
+const host: Pick<SnapshotSourceHost, 'exists' | 'stat' | 'readText' | 'readBinary'> = {
+  exists: existsSync,
+  readBinary: readFile,
+  readText: (filePath: string, options?: { signal?: AbortSignal }) =>
+    readFile(filePath, { ...options, encoding: 'utf8' }),
+  stat,
+};
+
+async function setup() {
+  const projectRoot = await mkdtempForTest('prebuilt-bridge-');
+  return {
+    ...(await writePackagedBridgeFixture(projectRoot)),
+    resolve: (overrides: Partial<typeof host> = {}, signal?: AbortSignal) =>
+      readPackagedSnapshotBridge({
+        host: { ...host, ...overrides },
+        projectRoot,
+        deadline: createSnapshotSourceDeadline(5_000, signal),
+      }),
+  };
+}
+
+test('the verified binary digest is the identity even when sources are identical', async () => {
+  const { manifest, binaryPath, manifestPath, resolve } = await setup();
+  await expect(resolve()).resolves.toEqual({
+    path: binaryPath,
+    binarySha256: manifest.binarySha256,
+  });
+
+  const otherBytes = 'built and signed with another toolchain';
+  const binarySha256 = createHash('sha256').update(otherBytes).digest('hex');
+  await writeFile(binaryPath, otherBytes);
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, binarySha256 }));
+  await expect(resolve()).resolves.toEqual({ path: binaryPath, binarySha256 });
+});
+
+test.each([
+  { architectures: ['arm64', 'arm64'] },
+  { architectures: ['arm64'] },
+  { architectures: ['arm64', 'x86_64', 'powerpc'] },
+  { sourceHash: 'invalid' },
+  { binarySha256: 'invalid' },
+  { protocolVersion: '1' },
+  { sourceVersion: null },
+  { build: { xcode: 'Xcode 26.2' } },
+])('refuses a malformed manifest with %j', async (override) => {
+  const { manifest, manifestPath, resolve } = await setup();
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, ...override }));
+  await expect(resolve()).rejects.toMatchObject({
+    failureCode: 'packaged-bridge-manifest-invalid',
+  });
+});
+
+test.each(['{ malformed', 'null'])('refuses manifest contents %s', async (contents) => {
+  const { manifestPath, resolve } = await setup();
+  await writeFile(manifestPath, contents);
+  await expect(resolve()).rejects.toMatchObject({
+    failureCode: 'packaged-bridge-manifest-invalid',
+  });
+});
+
+test.each([{ protocolVersion: 999 }, { sourceVersion: 'outdated' }])(
+  'refuses a stale bridge with %j',
+  async (override) => {
+    const { manifest, manifestPath, resolve } = await setup();
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, ...override }));
+    await expect(resolve()).rejects.toMatchObject({
+      failureCode: 'packaged-bridge-identity-mismatch',
+    });
+  },
+);
+
+test('a change to a shared reader header invalidates the packaged bridge', async () => {
+  const { sources, resolve } = await setup();
+  await writeFile(path.join(sources, 'ForegroundApplicationGeometry.h'), 'edited header');
+  await expect(resolve()).rejects.toMatchObject({
+    failureCode: 'packaged-bridge-identity-mismatch',
+  });
+});
+
+test('refuses changed binary bytes and a binary without execute permissions', async () => {
+  const { binaryPath, resolve } = await setup();
+  await writeFile(binaryPath, 'corrupted');
+  await expect(resolve()).rejects.toMatchObject({
+    failureCode: 'packaged-bridge-checksum-mismatch',
+  });
+  await chmod(binaryPath, 0o644);
+  await expect(resolve()).rejects.toMatchObject({ failureCode: 'packaged-bridge-not-executable' });
+});
+
+test('distinguishes an incomplete package, an invalid file, and an absent bridge', async () => {
+  const { binaryPath, manifestPath, resolve } = await setup();
+  await rm(binaryPath);
+  await expect(resolve()).rejects.toMatchObject({ failureCode: 'packaged-bridge-incomplete' });
+  await mkdir(binaryPath);
+  await expect(resolve()).rejects.toMatchObject({ failureCode: 'packaged-bridge-file-invalid' });
+  await rm(binaryPath, { recursive: true });
+  await rm(manifestPath);
+  await expect(resolve()).rejects.toMatchObject({ failureCode: 'packaged-bridge-missing' });
+});
+
+test('classifies a failed file read and preserves request cancellation during that read', async () => {
+  const { binaryPath, resolve } = await setup();
+  const controller = new AbortController();
+  const readBinary = async (filePath: string, options?: { signal?: AbortSignal }) => {
+    if (filePath === binaryPath) {
+      if (options?.signal) controller.abort();
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    }
+    return await readFile(filePath);
+  };
+  await expect(resolve({ readBinary })).rejects.toMatchObject({
+    failureKind: 'unsupported',
+    failureCode: 'packaged-bridge-file-unreadable',
+    details: { filePath: binaryPath },
+  });
+  await expect(resolve({ readBinary }, controller.signal)).rejects.toMatchObject({
+    failureKind: 'cancelled',
+    failureCode: 'abort-signal',
+  });
+});

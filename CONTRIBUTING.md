@@ -43,6 +43,10 @@ process inspection or stop the verified owner before retrying. Its `--prune-dev`
 dev state directories whose newest observed modification is at least 14 days old. It retires
 confirmed abandoned registrations and keeps session artifacts and state directories for inspection.
 
+For native iOS Simulator captures from a checkout, run `pnpm package:snapshot-bridge:npm` with
+Xcode after a clean CLI build or a change to the native bridge sources. Restart the worktree
+daemon with `pnpm clean:daemon` so it uses the rebuilt bridge.
+
 Build only the Apple runner target you changed:
 
 ```bash

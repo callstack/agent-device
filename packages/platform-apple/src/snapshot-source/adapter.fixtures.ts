@@ -1,8 +1,7 @@
 import { EventEmitter } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { writePackagedBridgeFixture } from './prebuilt.fixtures.ts';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
 import { simulatorAddressFor } from '../core/simctl.ts';
-import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 import { createSnapshotSourceHost } from './host.ts';
 import { MAXIMUM_REQUEST_LEVELS } from './limits.ts';
 import {
@@ -14,8 +13,8 @@ import type { SnapshotSourceHost, SnapshotSourceProcess, SnapshotSourceSocket } 
 
 export type AdapterFixture = {
   host: SnapshotSourceHost;
-  builds: number;
-  runs: number;
+  binaryReads: number;
+  binaryPath: string;
   responsePid: number;
   requestedDepths: number[];
   requestedHints: (number | undefined)[];
@@ -57,12 +56,13 @@ export function targetForTest(simulatorSetPath?: string) {
   };
 }
 
-export function createAdapterHost(buildDelayMs = 0): AdapterFixture {
+export async function createAdapterHost(root: string, readDelayMs = 0): Promise<AdapterFixture> {
+  const { binaryPath } = await writePackagedBridgeFixture(root);
   const realHost = createSnapshotSourceHost(createLiveTestHostEnvironment());
   const fixture: AdapterFixture = {
     host: undefined as never,
-    builds: 0,
-    runs: 0,
+    binaryReads: 0,
+    binaryPath,
     responsePid: 321,
     requestedDepths: [],
     requestedHints: [],
@@ -81,29 +81,17 @@ export function createAdapterHost(buildDelayMs = 0): AdapterFixture {
   };
   const host: SnapshotSourceHost = {
     ...realHost,
-    cpuArch: async () => 'arm64',
+    projectRoot: () => root,
     emitDiagnostic: (event) => {
       if (event.phase === 'ios_snapshot_source_recovery')
         fixture.diagnostics.push(event.data ?? {});
     },
-    run: async (command, args) => {
-      fixture.runs += 1;
-      if (command === 'xcrun' && args.includes('clang')) {
-        fixture.builds += 1;
-        if (buildDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, buildDelayMs));
-        await writeFile(args.at(-1)!, 'bridge-binary');
-        return { stdout: '', stderr: '', exitCode: 0 };
+    readBinary: async (filePath, options) => {
+      if (filePath === binaryPath) {
+        fixture.binaryReads += 1;
+        if (readDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, readDelayMs));
       }
-      return {
-        stdout:
-          command === 'xcodebuild'
-            ? 'Xcode 16.4\nBuild version 16F6'
-            : command === 'sw_vers'
-              ? SW_VERS_OUTPUT
-              : '26.2',
-        stderr: '',
-        exitCode: 0,
-      };
+      return await realHost.readBinary(filePath, options);
     },
     start: (target) => {
       fixture.startedTargets.push(target);

@@ -107,6 +107,16 @@ Some Fire TV devices ship with Vega OS instead of Fire OS. Vega OS is a differen
 - `agent-device` builds the helper on first use and after updates, and caches it under `~/.agent-device/macos-helper/current/`.
 - To use your own helper build, set `AGENT_DEVICE_MACOS_HELPER_BIN` to its absolute executable path.
 
+## iOS Simulator snapshots
+
+The npm package includes a prebuilt snapshot bridge for native iOS Simulator captures. On a
+remote Mac, the daemon uses the bridge from its own installed version. Xcode is still required
+to run the Simulator and the XCTest runner.
+
+If the bridge files are missing, stale, unreadable, or damaged, debug diagnostics report a
+`packaged-bridge-*` refusal. Reinstall `agent-device` on the Mac that runs the daemon. Captures
+that allow fallback can use the XCTest runner while the bridge is unavailable.
+
 ## iOS physical device prerequisites
 
 Run `agent-device help physical-device` for the same setup guidance from the CLI.

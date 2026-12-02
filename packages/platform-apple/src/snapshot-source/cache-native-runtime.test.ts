@@ -4,12 +4,10 @@ import path from 'node:path';
 import { beforeAll, describe, test } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
-import { buildSnapshotBridgeCompileArgv, BUILD_TIMEOUT_MS } from './cache.ts';
+import { buildSnapshotBridgeCompileArgv } from './compile-arguments.ts';
 import { createSnapshotSourceDeadline, remainingSnapshotSourceMs } from './deadline.ts';
 
-// The host bridge compile is budgeted from a deadline sized to production's build ceiling, not a
-// stricter warm-host constant, so a cold runner's first `xcrun` (signature-scan stall plus clang)
-// is not tripped before the compile finishes (#2439). The hook budget leaves headroom beyond that.
+const BUILD_TIMEOUT_MS = 120_000;
 const COMPILE_HOOK_TIMEOUT_MS = BUILD_TIMEOUT_MS + 30_000;
 
 async function compileSnapshotBridgeFixture(clangArgs: readonly string[]): Promise<void> {

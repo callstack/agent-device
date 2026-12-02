@@ -32,6 +32,10 @@ import {
 } from './lib/shipped-imports.ts';
 import { assertInstalledSnapshotBridge } from './size-report-install.mjs';
 import {
+  PACKAGED_BRIDGE_DIRECTORY,
+  PACKAGED_BRIDGE_FILENAME,
+} from '../packages/platform-apple/src/snapshot-source/prebuilt.ts';
+import {
   assertBundledLicenseNotices,
   parseNpmPackOutput,
   type NpmPackEntry,
@@ -49,6 +53,8 @@ const packDestinationFlag = '--pack-destination';
 const verifySnapshotBridgePreparation = process.argv.includes(
   '--verify-snapshot-bridge-preparation',
 );
+const requireSnapshotBridge =
+  verifySnapshotBridgePreparation || process.argv.includes('--require-snapshot-bridge');
 const suppliedPackDestination = process.argv
   .slice(2)
   .find((arg, index, args) => (args[index - 1] === packDestinationFlag ? arg : undefined));
@@ -112,6 +118,18 @@ function packTarball(): { tarball: string; packedEntries: readonly NpmPackEntry[
     tarball: path.join(packDestination, packed.filename),
     packedEntries: packed.files,
   };
+}
+
+function assertPackedSnapshotBridgeMode(tarball: string): void {
+  const entry = path.posix.join('package', PACKAGED_BRIDGE_DIRECTORY, PACKAGED_BRIDGE_FILENAME);
+  const listing = run('tar', ['-tvzf', tarball, entry], repoRoot).trim();
+  if (
+    !listing.startsWith('-rwxr-xr-x ') ||
+    listing.includes('\n') ||
+    !listing.endsWith(` ${entry}`)
+  ) {
+    throw new Error(`Expected one regular 0755 bridge entry in ${tarball}: ${listing}`);
+  }
 }
 
 function lintTarball(tarball: string): void {
@@ -248,6 +266,7 @@ try {
     context: `The build packed from ${repoRoot}`,
   });
   const packedPaths = packedEntries.map((file) => file.path);
+  if (requireSnapshotBridge) assertPackedSnapshotBridgeMode(tarball);
   lintTarball(tarball);
   const installedRoot = installIntoCleanConsumer(tarball);
   // A user's machine is the tree that has to carry the attribution, so the content policy runs again
@@ -271,11 +290,10 @@ try {
         'run',
         'verify-installed-snapshot-bridge',
         installedRoot,
-        path.join(workDir, 'snapshot-bridge-cache'),
       ],
       repoRoot,
     );
-    step('Prepared the Simulator snapshot bridge from the clean-installed package.');
+    step('Verified the prebuilt Simulator snapshot bridge in the clean-installed package.');
   }
   const manifest = JSON.parse(
     fs.readFileSync(path.join(installedRoot, 'package.json'), 'utf8'),

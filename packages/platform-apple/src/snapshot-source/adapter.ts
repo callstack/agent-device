@@ -5,7 +5,6 @@ import {
   type SnapshotBridgeSource,
 } from './bridge-source.ts';
 import { SnapshotBridgeManager } from './lifecycle.ts';
-import { resolveSnapshotSourceLimits } from './limits.ts';
 import { createSnapshotSourceDeadline, remainingSnapshotSourceMs } from './deadline.ts';
 import { createSnapshotBridgePreparation } from './preparation.ts';
 import type { SnapshotSourceHost, SnapshotSourceLimits, SnapshotSourceTarget } from './types.ts';
@@ -13,8 +12,6 @@ import type { SnapshotSourceHost, SnapshotSourceLimits, SnapshotSourceTarget } f
 export type SimulatorSnapshotSourceOptions = Readonly<{
   host: SnapshotSourceHost;
   limits?: Partial<SnapshotSourceLimits>;
-  sourceRoot?: string;
-  cacheRoot?: string;
 }>;
 
 export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget>;
@@ -25,15 +22,7 @@ export function createSimulatorSnapshotSource(
 ): SimulatorBridgeSnapshotSource {
   const host = options.host;
   const manager = new SnapshotBridgeManager(host);
-  // Preparation is daemon-scoped work: it reads the toolchain identity, fingerprints the bridge
-  // source and may compile it. It runs detached so no capture's deadline pays for it (#2491).
-  const preparation = createSnapshotBridgePreparation({
-    host,
-    limits: resolveSnapshotSourceLimits(options.limits),
-    producer: SNAPSHOT_BRIDGE_PRODUCER,
-    sourceRoot: options.sourceRoot,
-    cacheRoot: options.cacheRoot,
-  });
+  const preparation = createSnapshotBridgePreparation({ host, producer: SNAPSHOT_BRIDGE_PRODUCER });
   return createSnapshotBridgeSource({
     diagnostics: host,
     ...(options.limits ? { limits: options.limits } : {}),
@@ -46,7 +35,6 @@ export function createSimulatorSnapshotSource(
           deadline.signal,
         );
         const bridge = await preparation.readyBinary(
-          target.runtime,
           deadline,
           'bridge-preparation-deadline',
           readinessDeadline,
@@ -55,8 +43,6 @@ export function createSimulatorSnapshotSource(
           await manager.request({ ...read, target, bridge, readinessDeadline });
       },
       close: async () => {
-        // A bridge build that outlives this source answers to nobody: no request is waiting on it
-        // and its cache write would land after the source is gone (#2491).
         await Promise.all([preparation.close(), manager.close()]);
       },
     },

@@ -1,26 +1,44 @@
-import path from 'node:path';
-import { ensureSnapshotBridgeBinary } from '../src/snapshot-source/cache.ts';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import {
+  PACKAGED_BRIDGE_ARCHITECTURES,
+  readPackagedSnapshotBridge,
+} from '../src/snapshot-source/prebuilt.ts';
+import { SNAPSHOT_BRIDGE_MINIMUM_OS } from '../src/snapshot-source/compile-arguments.ts';
 import { createSnapshotSourceDeadline } from '../src/snapshot-source/deadline.ts';
-import { createSnapshotSourceHost } from '../src/snapshot-source/host.ts';
-import { resolveSnapshotSourceLimits } from '../src/snapshot-source/limits.ts';
 
-const [installedRoot, cacheRoot] = process.argv.slice(2);
-if (!installedRoot || !cacheRoot) {
-  throw new Error('Usage: verify-installed-snapshot-bridge <installed-root> <cache-root>');
-}
+const [installedRoot] = process.argv.slice(2);
+if (!installedRoot) throw new Error('Usage: verify-installed-snapshot-bridge <installed-root>');
 
-const host = {
-  ...createSnapshotSourceHost(),
-  projectRoot: () => installedRoot,
-};
-const limits = resolveSnapshotSourceLimits({ maxDurationMs: 120_000 });
-const prepared = await ensureSnapshotBridgeBinary({
-  host,
-  runtime: 'installed-package-verification',
-  limits,
-  deadline: createSnapshotSourceDeadline(limits.maxDurationMs, undefined),
-  cacheRoot,
+const bridge = await readPackagedSnapshotBridge({
+  host: {
+    exists: existsSync,
+    stat,
+    readText: (filePath, options) => readFile(filePath, { ...options, encoding: 'utf8' }),
+    readBinary: readFile,
+  },
+  projectRoot: installedRoot,
+  deadline: createSnapshotSourceDeadline(5_000, undefined),
 });
-if (!prepared.path.startsWith(`${cacheRoot}${path.sep}`) || !host.exists(prepared.path)) {
-  throw new Error('Installed snapshot bridge preparation did not publish its compiled binary.');
+const architectures = execFileSync('xcrun', ['lipo', '-archs', bridge.path], { encoding: 'utf8' });
+assert.deepEqual(
+  architectures.trim().split(/\s+/).sort(),
+  [...PACKAGED_BRIDGE_ARCHITECTURES].sort(),
+);
+for (const architecture of PACKAGED_BRIDGE_ARCHITECTURES) {
+  const build = execFileSync(
+    'xcrun',
+    ['vtool', '-arch', architecture, '-show-build', bridge.path],
+    {
+      encoding: 'utf8',
+    },
+  );
+  assert.match(build, /^\s*platform\s+IOSSIMULATOR\s*$/m);
+  assert.equal(build.match(/^\s*minos\s+(\S+)/m)?.[1], SNAPSHOT_BRIDGE_MINIMUM_OS);
 }
+execFileSync('codesign', ['--verify', '--strict', '--all-architectures', bridge.path], {
+  stdio: 'inherit',
+});
+console.log(`Verified signed Simulator bridge ${bridge.binarySha256}.`);

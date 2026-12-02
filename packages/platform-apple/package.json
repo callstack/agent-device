@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Apple-family platform runtime metadata and implementations for agent-device.",
   "scripts": {
+    "package:snapshot-bridge": "node --experimental-strip-types scripts/package-snapshot-bridge.ts",
     "verify-installed-snapshot-bridge": "node --experimental-strip-types scripts/verify-installed-snapshot-bridge.ts"
   },
   "dependencies": {

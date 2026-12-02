@@ -1,7 +1,14 @@
 import type { ExecResult } from '@agent-device/host-kit/command';
 import type { CaptureHint, IosViewportEvidence } from '@agent-device/contracts/ios-snapshot';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import type { NativeBuildHost } from '../native-build/host.ts';
+import type {
+  ensureHostDirectory,
+  hostFileExistsSync,
+  hostFileStat,
+  readHostBinaryFile,
+  readHostTextFile,
+  removeHostPath,
+} from '@agent-device/host-kit/host-file';
 import type { SimulatorAddress } from '../core/simctl.ts';
 
 export type SnapshotSourceLimits = Readonly<{
@@ -59,47 +66,45 @@ export type SnapshotSourceSocket = Readonly<{
   destroy(error?: Error): void;
 }>;
 
-/**
- * The shared native-build host (file access, exec, lock, process identity) plus what a bridge
- * session needs beyond a build: socket start/connect, diagnostics, and target inspection (#2970).
- */
-export type SnapshotSourceHost = NativeBuildHost &
-  Readonly<{
-    projectRoot(): string;
-    homeDirectory(): string;
-    start(
-      simulator: SimulatorAddress,
-      bridgePath: string,
-      socketPath: string,
-      options?: { signal?: AbortSignal },
-    ): SnapshotSourceProcess;
-    connect(
-      socketPath: string,
-      options: { signal?: AbortSignal; timeoutMs: number },
-    ): Promise<SnapshotSourceSocket>;
-    emitDiagnostic(event: {
-      level?: 'debug' | 'info' | 'warn' | 'error';
-      phase: string;
-      durationMs?: number;
-      data?: Record<string, unknown>;
-    }): void;
-    withDiagnosticTimer<T>(
-      phase: string,
-      action: () => Promise<T> | T,
-      data?: Record<string, unknown>,
-    ): Promise<T>;
-    readTargetProcessStartTime(
-      pid: number,
-      options: { signal?: AbortSignal; timeoutMs: number },
-    ): Promise<string | null>;
-  }>;
+export type SnapshotSourceHost = Readonly<{
+  projectRoot(): string;
+  processId(): number;
+  exists: typeof hostFileExistsSync;
+  stat: typeof hostFileStat;
+  readText: typeof readHostTextFile;
+  readBinary: typeof readHostBinaryFile;
+  ensureDirectory: typeof ensureHostDirectory;
+  remove: typeof removeHostPath;
+  start(
+    simulator: SimulatorAddress,
+    bridgePath: string,
+    socketPath: string,
+    options?: { signal?: AbortSignal },
+  ): SnapshotSourceProcess;
+  connect(
+    socketPath: string,
+    options: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<SnapshotSourceSocket>;
+  emitDiagnostic(event: {
+    level?: 'debug' | 'info' | 'warn' | 'error';
+    phase: string;
+    durationMs?: number;
+    data?: Record<string, unknown>;
+  }): void;
+  withDiagnosticTimer<T>(
+    phase: string,
+    action: () => Promise<T> | T,
+    data?: Record<string, unknown>,
+  ): Promise<T>;
+  readTargetProcessStartTime(
+    pid: number,
+    options: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<string | null>;
+}>;
 
 export type SnapshotSourceBridgeBinary = Readonly<{
   path: string;
-  sourceHash: string;
-  cacheKey: string;
-  protocolVersion: number;
-  sourceVersion: string;
+  binarySha256: string;
 }>;
 
 export type SnapshotSourceDecodedTree = Readonly<{

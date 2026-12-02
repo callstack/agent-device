@@ -31,7 +31,7 @@ const SHUTDOWN_KILL_TIMEOUT_MS = 500;
 
 type BridgeSession = {
   readonly udid: string;
-  readonly bridgePath: string;
+  readonly binarySha256: string;
   readonly socketPath: string;
   readonly process: SnapshotSourceProcess;
   socket?: SnapshotSourceSocket;
@@ -256,7 +256,7 @@ export class SnapshotBridgeManager {
   ): Promise<BridgeSession> {
     const existing = liveSession(this.entries.get(udid));
     if (existing) {
-      if (existing.bridgePath === input.bridge.path && existing.process.isAlive()) {
+      if (existing.binarySha256 === input.bridge.binarySha256 && existing.process.isAlive()) {
         if (!existing.socket || existing.socket.destroyed) {
           await this.connectUntilReady(existing, deadline, turn.interrupt.signal);
         }
@@ -276,7 +276,7 @@ export class SnapshotBridgeManager {
         deadline.signal,
       );
     return await this.readiness
-      .value(`${udid}:${input.bridge.path}`, {
+      .value(`${udid}:${input.bridge.binarySha256}`, {
         start: (signal) =>
           this.createSession(udid, input, signal).catch((error: unknown) => {
             const failure = asSnapshotSourceError(error);
@@ -357,7 +357,7 @@ export class SnapshotBridgeManager {
       assertOpen();
       const session: BridgeSession = {
         udid,
-        bridgePath: input.bridge.path,
+        binarySha256: input.bridge.binarySha256,
         socketPath,
         process: this.host.start(input.target.simulator, input.bridge.path, socketPath, {
           signal: deadline.signal,

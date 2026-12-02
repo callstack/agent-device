@@ -44,10 +44,7 @@ export const target = {
 
 export const bridge = {
   path: '/tmp/snapshot-bridge',
-  sourceHash: 'source-hash',
-  cacheKey: 'cache-key',
-  protocolVersion: SNAPSHOT_SOURCE_PROTOCOL_VERSION,
-  sourceVersion: SNAPSHOT_SOURCE_VERSION,
+  binarySha256: 'verified-fixture-digest',
 };
 
 export type LifecycleFixture = {

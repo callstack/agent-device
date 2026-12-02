@@ -60,7 +60,7 @@ export async function ensureNativeBuildCacheEntry(
         await input.build(outputPath);
         remainingNativeBuildMs(deadline, 'native-build-deadline');
         await host.chmod(outputPath, 0o755);
-        const binarySha256 = await sha256File(host, outputPath);
+        const binarySha256 = await sha256NativeBuildFile(host, outputPath);
         const manifest = { ...input.keyInputs, cacheKey, binarySha256 };
         await host.writeText(
           path.join(temporaryPath, MANIFEST_FILENAME),
@@ -93,7 +93,7 @@ async function readValidCacheEntry(
       return undefined;
     }
     remainingNativeBuildMs(deadline, 'native-cache-hash-deadline');
-    const matchesBinary = (await sha256File(host, binaryPath)) === manifest.binarySha256;
+    const matchesBinary = (await sha256NativeBuildFile(host, binaryPath)) === manifest.binarySha256;
     return matchesBinary ? binaryPath : undefined;
   } catch (error) {
     if (isCacheReadCancellationOrTimeout(error)) throw error;
@@ -109,7 +109,10 @@ function isCacheReadCancellationOrTimeout(error: unknown): boolean {
   );
 }
 
-async function sha256File(host: NativeBuildHost, filePath: string): Promise<string> {
+export async function sha256NativeBuildFile(
+  host: Pick<NativeBuildHost, 'readBinary'>,
+  filePath: string,
+): Promise<string> {
   return createHash('sha256')
     .update(await host.readBinary(filePath))
     .digest('hex');
@@ -121,7 +124,7 @@ async function sha256File(host: NativeBuildHost, filePath: string): Promise<stri
  * way, over its own filename list (#2796).
  */
 export async function fingerprintNativeBuildSource(
-  host: NativeBuildHost,
+  host: Pick<NativeBuildHost, 'exists' | 'readBinary'>,
   root: string,
   sourceFilenames: readonly string[],
   deadline: NativeBuildDeadline,

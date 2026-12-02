@@ -36,6 +36,26 @@ test('the bridge manager reuses a healthy per-device helper and stops it exactly
   assert.deepEqual(fixture.processes[0]!.signals, ['SIGTERM']);
 });
 
+test('a different verified digest replaces a healthy bridge at the same path', async () => {
+  const fixture = createLifecycleFixture();
+  const manager = new SnapshotBridgeManager(fixture.host);
+  try {
+    await manager.request({ target, bridge, limits, maxDepth: 10, deadline: deadline() });
+    await manager.request({
+      target,
+      bridge: { ...bridge, binarySha256: 'new-digest' },
+      limits,
+      maxDepth: 10,
+      deadline: deadline(),
+    });
+
+    assert.equal(fixture.processes.length, 2);
+    assert.deepEqual(fixture.processes[0]!.signals, ['SIGTERM']);
+  } finally {
+    await manager.close();
+  }
+});
+
 test('the helper starts inside the simulator set that owns the target', async () => {
   const fixture = createLifecycleFixture();
   const manager = new SnapshotBridgeManager(fixture.host);
