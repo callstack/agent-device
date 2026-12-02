@@ -11,14 +11,31 @@ cli() {
   node bin/agent-device.mjs "$@" --session smoke-native-perf --platform android --serial "$serial" --json
 }
 
+wait_for_root_shell() {
+  local deadline=$((SECONDS + 30))
+  local remaining uid
+  while (( (remaining = deadline - SECONDS) > 0 )); do
+    if uid=$(timeout "$remaining" adb -s "$serial" wait-for-device shell id -u); then
+      if [[ ${uid//$'\r'/} == 0 ]]; then
+        return 0
+      fi
+      if (( (remaining = deadline - SECONDS) > 0 )) &&
+        ! timeout "$remaining" adb -s "$serial" root; then
+        echo "adb root request failed; checking the transport and shell UID again." >&2
+      fi
+    fi
+    sleep 0.25
+  done
+  echo "Android emulator $serial did not provide a root shell within 30 seconds." >&2
+  return 1
+}
+
 jq -n --arg sha "$(git rev-parse HEAD)" --arg serial "$serial" \
   --arg model "$(adb -s "$serial" shell getprop ro.product.model | tr -d '\r')" \
   --arg api "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" \
   --arg app "$app" '{ $sha, $serial, $model, $api, $app }' | tee "$out/target.json"
 
-adb -s "$serial" root
-adb -s "$serial" wait-for-device
-test "$(adb -s "$serial" shell id -u | tr -d '\r')" = 0
+wait_for_root_shell
 adb -s "$serial" install -r "$apk"
 cli open "$app"
 trap 'cli close' EXIT
