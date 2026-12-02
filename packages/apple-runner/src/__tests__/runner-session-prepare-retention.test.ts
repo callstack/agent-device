@@ -232,6 +232,26 @@ test('a prepare-started runner is not the speculative work an observation-only p
   });
 });
 
+// Readiness the prepare reported is tied to the artifact it started from: a new package changes the
+// cache the next caller expects, and that generation is replaced rather than reused.
+test('a prepared runner whose artifact no longer matches the expected cache is replaced', async () => {
+  const device = deviceNamed('prepare-retention-new-package');
+  const session = await preparedRunner(device);
+  await retainPreparedIosRunnerSession(device.id);
+
+  // What a new package or toolchain changes first is the derived directory the runner was built in.
+  mockResolveRunnerDerivedPath.mockReturnValue('/tmp/derived-from-a-newer-package');
+
+  const next = await ensureRunnerSession(device, {});
+
+  assert.notEqual(next.sessionId, session.sessionId, 'the stale generation was replaced');
+  assert.equal(
+    mockRunCmdBackground.mock.calls.length,
+    2,
+    'and a runner was launched for the new one',
+  );
+});
+
 test('a runner the next caller reuses leaves the idle window the prepare armed', async () => {
   const device = deviceNamed('prepare-retention-reuse-cancels');
   const session = await preparedRunner(device);
