@@ -240,6 +240,36 @@ test('scroll replay script preserves an explicit long-search budget', () => {
   assert.deepEqual(reparsed?.flags, { until: 'id="row-512"', maxPasses: 90 });
 });
 
+test('scroll replay script round-trips explicit pixels distance and preserves bare scrolls', () => {
+  const actions: SessionAction[] = [
+    {
+      ts: Date.now(),
+      command: 'scroll',
+      positionals: ['down'],
+      flags: { pixels: 316 },
+    },
+    {
+      ts: Date.now(),
+      command: 'scroll',
+      positionals: ['up'],
+      flags: {},
+    },
+  ];
+  const script = formatReplayScriptForTest(actions);
+  assert.match(script, /scroll "down" --pixels 316/);
+  assert.match(script, /scroll "up"(?! --pixels)/);
+  const reparsed = parseReplayScriptDetailed(script).actions;
+  assert.deepEqual(reparsed[0]?.positionals, ['down']);
+  assert.deepEqual(reparsed[0]?.flags, { pixels: 316 });
+  assert.deepEqual(reparsed[1]?.positionals, ['up']);
+  assert.deepEqual(reparsed[1]?.flags, {});
+
+  for (const invalid of ['0', '100001', '12.5']) {
+    const parsedInvalid = parseReplayScriptDetailed(`scroll down --pixels ${invalid}\n`).actions[0];
+    assert.equal(parsedInvalid?.flags.pixels, undefined);
+  }
+});
+
 test('a scroll --until value with spaces survives as one selector when quoted', () => {
   const parsed = parseReplayScriptDetailed(
     String.raw`scroll down --until "label=\"Sign in\" || label=\"Log in\""`,
