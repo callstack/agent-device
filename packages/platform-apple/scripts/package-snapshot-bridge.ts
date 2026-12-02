@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -32,9 +33,10 @@ try {
     return outputPath;
   });
   run('xcrun', ['lipo', '-create', ...slices, '-output', binaryPath]);
-  for (const architecture of PACKAGED_BRIDGE_ARCHITECTURES) {
-    run('xcrun', ['lipo', '-verify_arch', architecture, binaryPath]);
-  }
+  assert.deepEqual(
+    toolOutput('xcrun', ['lipo', '-archs', binaryPath]).split(/\s+/).sort(),
+    [...PACKAGED_BRIDGE_ARCHITECTURES].sort(),
+  );
   run('codesign', ['--force', '--sign', '-', binaryPath]);
   run('codesign', ['--verify', '--strict', '--all-architectures', binaryPath]);
   await chmod(binaryPath, 0o755);

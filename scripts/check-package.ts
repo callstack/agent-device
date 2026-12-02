@@ -32,10 +32,6 @@ import {
 } from './lib/shipped-imports.ts';
 import { assertInstalledSnapshotBridge } from './size-report-install.mjs';
 import {
-  PACKAGED_BRIDGE_DIRECTORY,
-  PACKAGED_BRIDGE_FILENAME,
-} from '../packages/platform-apple/src/snapshot-source/prebuilt.ts';
-import {
   assertBundledLicenseNotices,
   parseNpmPackOutput,
   type NpmPackEntry,
@@ -121,7 +117,7 @@ function packTarball(): { tarball: string; packedEntries: readonly NpmPackEntry[
 }
 
 function assertPackedSnapshotBridgeMode(tarball: string): void {
-  const entry = path.posix.join('package', PACKAGED_BRIDGE_DIRECTORY, PACKAGED_BRIDGE_FILENAME);
+  const entry = 'package/dist/apple/snapshot-bridge/snapshot-bridge';
   const listing = run('tar', ['-tvzf', tarball, entry], repoRoot).trim();
   if (
     !listing.startsWith('-rwxr-xr-x ') ||
