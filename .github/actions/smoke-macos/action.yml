@@ -77,7 +77,7 @@ runs:
       if: github.event_name == 'pull_request' && steps.bridge-impact.outputs.run != 'false'
       run: |
         pnpm exec vitest run \
-          packages/platform-apple/src/snapshot-source/cache-native-runtime.test.ts \
+          packages/platform-apple/src/snapshot-source/bridge-source-native-runtime.test.ts \
           packages/platform-apple/src/foldable/fold-helper-cache.test.ts \
           packages/platform-apple/src/foldable/simulator-hid-native.test.ts \
           packages/host-swift/src/__tests__/swift-cache-recording-scripts.test.ts
