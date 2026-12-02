@@ -175,6 +175,32 @@ test('openIosApp emits a clean simctl launch when launchArgs is an empty array',
   );
 });
 
+test('openIosApp passes --terminate-running-process on iOS simulator when launchArgs is non-empty', async () => {
+  mockEnsureBootedSimulator.mockResolvedValue();
+
+  await withFakeAppleTool(
+    () => '',
+    async ({ calls }) => {
+      await openIosApp(IOS_TEST_SIMULATOR, 'MyApp', {
+        appBundleId: 'com.example.app',
+        launchArgs: ['-FeatureFlag', 'YES'],
+      });
+      assert.deepEqual(calls, [
+        accessibilityWrite,
+        [
+          'simctl',
+          'launch',
+          '--terminate-running-process',
+          'sim-1',
+          'com.example.app',
+          '-FeatureFlag',
+          'YES',
+        ],
+      ]);
+    },
+  );
+});
+
 test('openIosApp appends launchArgs after the bundle id on iOS device', async () => {
   await withFakeAppleTool(
     () => '',
@@ -262,7 +288,15 @@ test('openIosApp launches iOS simulator app before opening custom-scheme URL wit
   assert.deepEqual(mockRunCmd.mock.calls[2]?.[1], accessibilityWrite);
   assert.deepEqual(mockRunCmd.mock.calls[1], [
     'xcrun',
-    ['simctl', 'launch', 'sim-1', 'com.example.app', '-FeatureFlag', 'YES'],
+    [
+      'simctl',
+      'launch',
+      '--terminate-running-process',
+      'sim-1',
+      'com.example.app',
+      '-FeatureFlag',
+      'YES',
+    ],
     {
       allowFailure: true,
     },
@@ -289,7 +323,15 @@ test('openIosApp launches iOS simulator app before opening https URL with launch
   assert.deepEqual(mockRunCmd.mock.calls[2]?.[1], accessibilityWrite);
   assert.deepEqual(mockRunCmd.mock.calls[1], [
     'xcrun',
-    ['simctl', 'launch', 'sim-1', 'com.example.app', '-FeatureFlag', 'YES'],
+    [
+      'simctl',
+      'launch',
+      '--terminate-running-process',
+      'sim-1',
+      'com.example.app',
+      '-FeatureFlag',
+      'YES',
+    ],
     {
       allowFailure: true,
     },

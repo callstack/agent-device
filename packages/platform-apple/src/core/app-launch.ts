@@ -351,15 +351,19 @@ function buildIosSimulatorLaunchArgs(
   options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
 ): string[] {
   const args = ['launch'];
+  const launchArgs = options?.launchArgs;
+  const hasLaunchArgs = Boolean(launchArgs && launchArgs.length > 0);
   // `--console-pty` is the console mode this path needs: simctl writes the app's bytes to its own
   // stdout through a PTY, which is what the caller redirects. `--stdout=<path>`/`--stderr=<path>`
   // cannot substitute, because they resolve the given path inside the device's data container
   // rather than on the host. Verified on Xcode 27.1.
   if (options?.launchConsole) args.push('--console-pty');
-  if (options?.terminateRunningApp) args.push('--terminate-running-process');
+  // `simctl launch` on an already-running app brings the existing process forward and ignores
+  // launch arguments unless `--terminate-running-process` restarts it with the new argv.
+  if (options?.terminateRunningApp || hasLaunchArgs) args.push('--terminate-running-process');
   args.push(deviceId, bundleId);
-  if (options?.launchArgs && options.launchArgs.length > 0) {
-    args.push(...options.launchArgs);
+  if (launchArgs && launchArgs.length > 0) {
+    args.push(...launchArgs);
   }
   return args;
 }
