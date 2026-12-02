@@ -11,7 +11,7 @@ import {
 } from './host.ts';
 import { isApplePlatform, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
-import type { AppleRunnerLifecycleOptions } from './runner-provider.ts';
+import type { AppleRunnerLifecycleOptions, AppleRunnerPrepareOptions } from './runner-provider.ts';
 import { flushRunnerLogAppends, getFreePort, resolveRunnerLaunchLogPath } from './runner-io.ts';
 import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
 import {
@@ -65,6 +65,7 @@ import {
   buildRunnerSessionId,
   canWorkWithRunnerSession,
   isRunnerMainThreadOccupied,
+  markRunnerSessionServed,
   resolveRunnerSessionLiveness,
   RunnerCommandAccounting,
   type RunnerSession,
@@ -80,7 +81,8 @@ import type { RunnerStartBudget } from './runner-start-budget.ts';
 
 export type { RunnerSession } from './runner-session-types.ts';
 
-export type RunnerSessionOptions = AppleRunnerLifecycleOptions;
+export type RunnerSessionOptions = AppleRunnerLifecycleOptions &
+  Pick<AppleRunnerPrepareOptions, 'retainUnclaimedRunner'>;
 
 const RUNNER_SESSIONS_SLOT = Symbol('apple-runner-sessions');
 const RUNNER_SESSION_LOCKS_SLOT = Symbol('apple-runner-session-locks');
@@ -371,6 +373,7 @@ async function startRunnerSessionWithLease(
     startupDeviceStates: deviceStates,
     logicalLeaseContext,
     speculative: options.speculative === true,
+    preparedUnclaimed: options.retainUnclaimedRunner,
   };
   if (signal?.aborted) {
     await disposeRunnerSession(session, {
@@ -507,7 +510,7 @@ async function resolveReusableRunnerSession(
 
   const existingArtifact = existing.xctestrunArtifact;
   if (!existing.launch.local || existingArtifact?.cache === 'external') {
-    return reuseRunnerSession(existing, true);
+    return reuseRunnerSession(existing, options, true);
   }
 
   const expectedMetadata = resolveExpectedRunnerCacheMetadata(device, undefined, startupBudget);
@@ -536,11 +539,15 @@ async function resolveReusableRunnerSession(
     return null;
   }
 
-  return reuseRunnerSession(existing);
+  return reuseRunnerSession(existing, options);
 }
 
-function reuseRunnerSession(session: RunnerSession, includeCache = false): RunnerSession {
-  if (!session.preparedUnclaimed) session.retention?.cancel();
+function reuseRunnerSession(
+  session: RunnerSession,
+  options: RunnerSessionOptions,
+  includeCache = false,
+): RunnerSession {
+  if (!session.preparedUnclaimed && !options.retainUnclaimedRunner) session.retention?.cancel();
   emitDiagnostic({
     level: 'debug',
     phase: 'ios_runner_session_reuse',
@@ -672,22 +679,25 @@ async function stopRetainedRunner(
   });
 }
 
-/** Retains the exact prepared generation or disposes it if it cannot be retained. */
+/** Bounds the idle lifetime of an unclaimed generation started by prepare. */
 export async function retainPreparedIosRunnerSession(session: RunnerSession): Promise<boolean> {
   const { deviceId, device } = session;
   if (device.kind !== 'simulator' || !isIosFamily(device)) return false;
   return await withRunnerSessionLock(deviceId, async () => {
     if (runnerSessions().get(deviceId) !== session) return false;
+    if (!session.preparedUnclaimed) return true;
     const { retainRunnerSession } = await import('./runner-retention.ts');
-    if (
-      await retainRunnerSession(session, (retention, reason) =>
-        stopRetainedRunner(session, retention, reason),
-      )
-    ) {
-      session.preparedUnclaimed = true;
+    const retained = await retainRunnerSession(session, (retention, reason) =>
+      stopRetainedRunner(session, retention, reason),
+    );
+    if (!session.preparedUnclaimed) {
+      if (retained) session.retention?.cancel();
       return true;
     }
-    await stopRunnerSessionInternal(deviceId, session);
+    if (retained) return true;
+    if (!isRunnerMainThreadOccupied(session) && !session.commandCharges.hasOutstandingCharges) {
+      await stopRunnerSessionInternal(deviceId, session);
+    }
     return false;
   });
 }
@@ -933,6 +943,7 @@ export async function executeRunnerCommandWithSession(
   signal?: AbortSignal,
   foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
+  markRunnerSessionServed(session, command);
   if (session.startupTimings && !session.startupTimingsReported) {
     const { emitRunnerStartupTimings } = await import('./runner-startup-timings.ts');
     emitRunnerStartupTimings(session, command.command);

@@ -69,32 +69,35 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     );
   });
 
-  test('reports the build that finished during boot and was reused during connect', async () => {
-    const { host, prewarmRunnerCache } = coldSimulatorLifecycleHost({
-      onBoot: () => vi.setSystemTime(1_000_040),
-    });
-    const xctestrunPath = '/tmp/prepared.xctestrun';
-    prewarmRunnerCache.mockResolvedValue({
-      xctestrunPath,
-      buildMs: 20,
-      buildStartedAtMs: 1_000_000,
-    });
-    vi.mocked(host.appleApplications.prepareRunner).mockResolvedValue({
-      runner: {},
-      cache: 'exact',
-      xctestrunPath,
-      buildMs: 0,
-      connectMs: 5,
-      healthCheckMs: 1,
-    });
+  test.each([
+    { connectBuildMs: 0, buildMs: 20, overlapped: true },
+    { connectBuildMs: 8, buildMs: 8, overlapped: undefined },
+  ])(
+    'reports overlap only when connect reused the prebuilt artifact ($connectBuildMs ms build)',
+    async ({ connectBuildMs, buildMs, overlapped }) => {
+      const { host, prewarmRunnerCache } = coldSimulatorLifecycleHost({
+        onBoot: () => vi.setSystemTime(1_000_040),
+      });
+      const xctestrunPath = '/tmp/prepared.xctestrun';
+      prewarmRunnerCache.mockResolvedValue({
+        xctestrunPath,
+        buildMs: 20,
+        buildStartedAtMs: 1_000_000,
+      });
+      vi.mocked(host.appleApplications.prepareRunner).mockResolvedValue({
+        runner: {},
+        cache: 'exact',
+        xctestrunPath,
+        buildMs: connectBuildMs,
+        connectMs: 5,
+        healthCheckMs: 1,
+      });
 
-    await expect(bindPrepare(host)()).resolves.toMatchObject({
-      bootMs: 40,
-      buildMs: 20,
-      buildOverlappedBoot: true,
-      connectMs: 5,
-    });
-  });
+      const result = await bindPrepare(host)();
+      expect(result).toMatchObject({ bootMs: 40, buildMs, connectMs: 5 });
+      expect(result.buildOverlappedBoot).toBe(overlapped);
+    },
+  );
 
   test('failing boot cancels and joins its own pending artifact build', async () => {
     const { host, prepareRunner, prewarmRunnerCache } = coldSimulatorLifecycleHost({

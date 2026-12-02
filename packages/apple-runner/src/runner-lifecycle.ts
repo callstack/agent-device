@@ -22,7 +22,6 @@ import {
   readRunnerSessionLiveness,
   retainPreparedIosRunnerSession,
 } from './runner-session.ts';
-import { markRunnerSessionServed } from './runner-session-types.ts';
 import {
   assertRunnerRequestActive,
   callerDeadlineExpired,
@@ -367,7 +366,6 @@ async function executeRunnerCommandAttempt(
     }
     session = await ensureRunnerSession(device, options);
     assertExpectedRunnerSession(session, options.expectedRunnerSessionId);
-    markRunnerSessionServed(session, command);
     if (recycleBootBegun) {
       commitRunnerRecycle(recycleKey);
     }

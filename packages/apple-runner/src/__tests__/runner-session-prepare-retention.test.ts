@@ -18,11 +18,11 @@ import {
   ensureRunnerSession,
   executeRunnerCommandWithSession,
   readRunnerSessionLiveness,
+  releaseIosRunnerOnClose,
   releaseSpeculativeIosRunnerSession,
   retainPreparedIosRunnerSession,
   stopIosRunnerSession,
 } from '../runner-session.ts';
-import { markRunnerSessionServed } from '../runner-session-types.ts';
 
 // The lifetime of a runner that `prepare ios-runner` started during owned setup: no app session was
 // ever opened against it, so no `close` will ever arm its idle stop or hand it off. Two callers
@@ -156,6 +156,7 @@ beforeEach(async () => {
     pid === process.pid ? TEST_OWNER_START_TIME : null,
   );
   mockWaitForRunner.mockImplementation(async () => runnerResponse({ uptimeMs: 1 }));
+  mockSendRunnerCommandOnce.mockImplementation(async () => runnerResponse({ uptimeMs: 1 }));
 });
 
 afterEach(async () => {
@@ -174,7 +175,7 @@ async function preparedRunner(
   device: DeviceInfo,
   options: Parameters<typeof ensureRunnerSession>[1] = {},
 ) {
-  const session = await ensureRunnerSession(device, options);
+  const session = await ensureRunnerSession(device, { retainUnclaimedRunner: true, ...options });
   await executeRunnerCommandWithSession(
     device,
     session,
@@ -265,12 +266,47 @@ test('readiness leaves a prepared idle timer armed until a real command claims i
 
   const reused = await ensureRunnerSession(device, {});
   assert.equal(reused.sessionId, session.sessionId);
-  markRunnerSessionServed(reused, { command: 'uptime' });
+  await executeRunnerCommandWithSession(device, reused, { command: 'uptime' }, undefined, 5_000);
   assert.equal(reused.retention, retention);
 
-  markRunnerSessionServed(reused, { command: 'tap', x: 1, y: 1 });
+  await executeRunnerCommandWithSession(
+    device,
+    reused,
+    { command: 'tap', x: 1, y: 1 },
+    undefined,
+    5_000,
+  );
   assert.equal(reused.retention, undefined);
   assert.equal(reused.preparedUnclaimed, undefined);
+});
+
+test.each([false, true])(
+  'prepare preserves an existing runner’s retention (idle=%s)',
+  async (idle) => {
+    const device = deviceNamed('prepare-retention-existing');
+    const session = await preparedRunner(device, { retainUnclaimedRunner: undefined });
+    if (idle) await releaseIosRunnerOnClose(device.id, { retain: true });
+    const originalRetention = session.retention;
+    assert.equal(Boolean(originalRetention), idle);
+
+    const reused = await ensureRunnerSession(device, { retainUnclaimedRunner: true });
+    assert.equal(reused, session);
+    assert.equal(await retainPreparedIosRunnerSession(reused), true);
+    assert.equal(reused.retention, originalRetention);
+  },
+);
+
+test('a busy prepare-started runner stays registered when it cannot be retained', async () => {
+  const device = deviceNamed('prepare-retention-busy');
+  const session = await preparedRunner(device);
+  session.runnerMainThreadBusy = true;
+
+  assert.equal(await retainPreparedIosRunnerSession(session), false);
+  assert.equal(session.retention, undefined);
+  assert.deepEqual(readRunnerSessionLiveness(device.id), {
+    sessionId: session.sessionId,
+    liveness: 'ready',
+  });
 });
 
 test('a prepared runner whose listener was lost is disposed when retention refuses it', async () => {

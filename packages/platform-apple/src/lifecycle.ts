@@ -549,6 +549,7 @@ async function prepareAppleRunner(
           prebuilt.buildStartedAtMs !== undefined &&
           prebuilt.buildStartedAtMs < bootFinishedAtMs &&
           prepared.cache === 'exact' &&
+          prepared.buildMs === 0 &&
           prepared.xctestrunPath === prebuilt.xctestrunPath;
         return {
           readied,
