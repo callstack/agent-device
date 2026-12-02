@@ -46,6 +46,7 @@ const CONFINED_BROWSER_HOST_PLATFORMS: ReadonlySet<NodeJS.Platform> =
 const MINIMUM_WEB_NODE_MAJOR = 24;
 const SETUP_TIMEOUT_MS = 5 * 60_000;
 const DOCTOR_TIMEOUT_MS = 60_000;
+const CONFINED_BROWSER_CLEANUP_TIMEOUT_MS = 30_000;
 const CONFINED_RUNTIME_ID = crypto.randomBytes(6).toString('hex');
 const CONFINED_PROXIES = Symbol('confinedWebProxies');
 type ConfinedBrowserLease = { proxy: Promise<PublicNetworkProxy>; retiring: boolean };
@@ -102,7 +103,11 @@ export async function runManagedAgentBrowser(
   if (command === 'open') {
     const retiring = confinedProxies().get(key);
     const closeArgs = ['close', ...args.slice(2)];
-    const cleanupOptions = { ...options, signal: undefined };
+    const cleanupOptions = {
+      ...options,
+      signal: undefined,
+      timeoutMs: CONFINED_BROWSER_CLEANUP_TIMEOUT_MS,
+    };
     if (retiring?.retiring) {
       await stopConfinedBrowser(status, retiring, closeArgs, cleanupOptions);
     }
@@ -121,6 +126,7 @@ export async function runManagedAgentBrowser(
         throw unconfinedBrowserError({ routeProofExitCode: result.exitCode, routeProofObserved });
       }
     } catch (error) {
+      lease.retiring = true;
       await stopConfinedBrowser(status, lease, closeArgs, cleanupOptions).catch(() => {
         emitDiagnostic({ level: 'warn', phase: 'confined_browser_proof_cleanup_unconfirmed' });
       });
@@ -180,8 +186,8 @@ async function stopConfinedBrowser(
   args: readonly string[],
   options: ManagedAgentBrowserRunOptions,
 ): Promise<ExecResult> {
-  lease.retiring = true;
   if (!options.interpretClose) throw unconfinedBrowserError();
+  lease.retiring = true;
   const proxies = confinedProxies();
   const proxy = await lease.proxy;
   const result = await spawnManagedAgentBrowser(status, args, options, proxy.url);

@@ -15,7 +15,7 @@ import {
   setupManagedAgentBrowser,
 } from './agent-browser-tool.ts';
 import { mkdtempForTestSync, writeFakeNpmCliScript } from './__tests__/test-utils.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { createAgentBrowserWebProvider } from './agent-browser-provider.ts';
 
@@ -196,15 +196,70 @@ test('confined open closes the browser when it cannot prove the proxy route', as
   }
 });
 
+test('confined proof cancellation keeps the caller error and allows shutdown to be retried', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-confined-proof-cancel-');
+  installFakeManagedAgentBrowser(stateDir);
+  const controller = new AbortController();
+  const aborted = createRequestCanceledError();
+  const run = {
+    host: { env: process.env, cwd: process.cwd() },
+    stateDir,
+    publicNetworkOnly: true as const,
+    session: 'tenant-session',
+    timeoutMs: 1,
+    interpretClose: ({ stdout }: { stdout: string }): unknown => JSON.parse(stdout),
+  };
+  const closeProxies: (string | undefined)[] = [];
+  let proofArgs: readonly string[] = [];
+  await withCommandExecutorOverride(
+    async (_cmd, args, options) => {
+      if (args[1] === 'open') {
+        proofArgs = args;
+        assert.equal(options.signal, controller.signal);
+        controller.abort();
+        throw aborted;
+      }
+      assert.equal(args[1], 'close');
+      assert.equal(options.signal, undefined);
+      assert.ok(options.timeoutMs && options.timeoutMs > run.timeoutMs);
+      assert.equal(await visitProxyProofRoute(proofArgs, options.env), true);
+      closeProxies.push(options.env?.AGENT_BROWSER_PROXY);
+      return {
+        stdout: JSON.stringify({ closed: closeProxies.length > 1 }),
+        stderr: '',
+        exitCode: 0,
+      };
+    },
+    async () => {
+      await assert.rejects(
+        runManagedAgentBrowser(['open', 'https://example.test'], {
+          ...run,
+          signal: controller.signal,
+        }),
+        (error: unknown) => error === aborted,
+      );
+      await assert.rejects(runManagedAgentBrowser(['snapshot'], run), {
+        code: 'UNSUPPORTED_OPERATION',
+      });
+      const retry = { ...run, timeoutMs: 30_000 };
+      await runManagedAgentBrowser(['close'], retry);
+      await runManagedAgentBrowser(['close'], retry);
+    },
+  );
+  assert.equal(closeProxies.length, 2);
+  assert.equal(closeProxies[0], closeProxies[1]);
+});
+
 test('confined browser retains its proxy through failed navigation and unconfirmed close', async () => {
   const stateDir = mkdtempForTestSync('agent-device-confined-close-');
   installFakeManagedAgentBrowser(stateDir);
-  const provider = createAgentBrowserWebProvider({
+  const options = {
     host: { env: process.env, cwd: process.cwd() },
     stateDir,
-    publicNetworkOnly: true,
+    publicNetworkOnly: true as const,
     session: 'tenant-session',
-  });
+  };
+  const provider = createAgentBrowserWebProvider(options);
   const closeProxies: (string | undefined)[] = [];
   let proofArgs: readonly string[] = [];
   let navigationFails = false;
@@ -227,6 +282,9 @@ test('confined browser retains its proxy through failed navigation and unconfirm
     },
     async () => {
       await provider.open('https://example.test');
+      await assert.rejects(runManagedAgentBrowser(['close'], { ...options, timeoutMs: 1_000 }), {
+        code: 'UNSUPPORTED_OPERATION',
+      });
       navigationFails = true;
       await assert.rejects(provider.open('https://example.test'), /Navigation failed/u);
       await assert.rejects(
