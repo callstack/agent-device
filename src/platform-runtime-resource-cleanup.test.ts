@@ -5,11 +5,6 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   return { ...actual, runCmd: vi.fn() };
 });
 
-const { startPublicNetworkProxy } = vi.hoisted(() => ({ startPublicNetworkProxy: vi.fn() }));
-vi.mock('../packages/platform-web/src/public-network-proxy.ts', () => ({
-  startPublicNetworkProxy,
-}));
-
 import { runCmd } from '@agent-device/host-kit/command';
 import {
   webSessionBackendKey,
@@ -24,6 +19,7 @@ import {
   createLiveTestHostEnvironment,
   installFakeManagedAgentBrowser,
   mkdtempForTestSync,
+  visitProxyProofRoute,
 } from '@agent-device/test-kit';
 import { createPlatformResourceCleanup } from './platform-runtime-resource-cleanup.ts';
 
@@ -74,19 +70,18 @@ test.skipIf(process.platform === 'win32')(
     const stateDir = mkdtempForTestSync('agent-device-resource-cleanup-web-close-');
     installFakeManagedAgentBrowser(stateDir);
     const session = { name: 'remote-web' };
-    const closeProxy = vi.fn(async () => {});
-    startPublicNetworkProxy.mockResolvedValueOnce({
-      url: 'http://127.0.0.1:12345',
-      beginRouteProof: () => ({
-        url: 'http://agent-device-proxy-proof.invalid/fixture',
-        observed: () => true,
-      }),
-      close: closeProxy,
-    });
-    mockRunCmd.mockResolvedValue({
-      stdout: JSON.stringify({ success: true, data: { closed: true } }),
-      stderr: '',
-      exitCode: 0,
+    let proofArgs: readonly string[] = [];
+    let proofEnv: NodeJS.ProcessEnv | undefined;
+    mockRunCmd.mockImplementation(async (_command, args, options) => {
+      if (await visitProxyProofRoute(args, options?.env)) {
+        proofArgs = args;
+        proofEnv = options?.env;
+      }
+      return {
+        stdout: JSON.stringify({ success: true, data: { closed: true } }),
+        stderr: '',
+        exitCode: 0,
+      };
     });
     const provider = await createAgentBrowserWebProvider({
       host,
@@ -94,18 +89,22 @@ test.skipIf(process.platform === 'win32')(
       publicNetworkOnly: true,
       stateDir,
     });
-    await provider.open('https://example.test');
-    await platformResourceCleanup.closeManagedBrowser({
-      device: webSessionDevice(WEB_DESKTOP_DEVICE, session),
-      publicNetworkOnly: true,
-      stateDir,
-      openSessionNames: () => [],
-    });
-    const closeCall = mockRunCmd.mock.calls.find(([, args]) =>
-      (args as string[]).includes('close'),
-    );
-    expect(closeCall?.[2]?.env?.AGENT_BROWSER_SOCKET_DIR).toMatch(/[\\/]adwc[\\/]/u);
-    expect(closeProxy).toHaveBeenCalledOnce();
+    try {
+      await provider.open('https://example.test');
+      await platformResourceCleanup.closeManagedBrowser({
+        device: webSessionDevice(WEB_DESKTOP_DEVICE, session),
+        publicNetworkOnly: true,
+        stateDir,
+        openSessionNames: () => [],
+      });
+      const closeCall = mockRunCmd.mock.calls.find(([, args]) => args[1] === 'close');
+      expect(closeCall?.[2]?.env?.AGENT_BROWSER_SOCKET_DIR).toMatch(/[\\/]adwc[\\/]/u);
+      await expect(visitProxyProofRoute(proofArgs, proofEnv)).rejects.toMatchObject({
+        code: 'ECONNREFUSED',
+      });
+    } finally {
+      await provider.close();
+    }
   },
 );
 

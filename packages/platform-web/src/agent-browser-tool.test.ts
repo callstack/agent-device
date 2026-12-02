@@ -1,6 +1,7 @@
 import {
   bindTestCommandHost,
   installFakeManagedAgentBrowser,
+  visitProxyProofRoute,
   withNodeRuntime,
   writeFakeManagedAgentBrowserPackage,
 } from '@agent-device/test-kit';
@@ -13,11 +14,7 @@ import {
   runManagedAgentBrowser,
   setupManagedAgentBrowser,
 } from './agent-browser-tool.ts';
-import {
-  mkdtempForTestSync,
-  visitProxyProofRoute,
-  writeFakeNpmCliScript,
-} from './__tests__/test-utils.ts';
+import { mkdtempForTestSync, writeFakeNpmCliScript } from './__tests__/test-utils.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { createAgentBrowserWebProvider } from './agent-browser-provider.ts';

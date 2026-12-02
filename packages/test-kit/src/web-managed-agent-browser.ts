@@ -15,6 +15,31 @@ export function installFakeManagedAgentBrowser(stateDir: string): FakeManagedAge
   return install;
 }
 
+/** Simulates the managed browser's proof navigation in command-executor tests. */
+export async function visitProxyProofRoute(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<boolean> {
+  const [, command, target] = args;
+  if (command !== 'open' || !target?.startsWith('http://agent-device-proxy-proof.invalid/'))
+    return false;
+  const proxy = env?.AGENT_BROWSER_PROXY;
+  if (!proxy) throw new Error('Missing confined proxy');
+  const http = await import('node:http');
+  await new Promise<void>((resolve, reject) => {
+    const request = http.get(
+      proxy,
+      { path: target, headers: { Host: 'agent-device-proxy-proof.invalid' } },
+      (response) => {
+        response.resume();
+        response.once('end', () => resolve());
+      },
+    );
+    request.once('error', reject);
+  });
+  return true;
+}
+
 /** The package tree `npm install` leaves behind, without the setup manifest. */
 export function writeFakeManagedAgentBrowserPackage(
   stateDir: string,

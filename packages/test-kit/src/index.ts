@@ -160,6 +160,7 @@ export {
 export { likelyPlayableWebmContainer } from './video-fixtures.ts';
 export {
   installFakeManagedAgentBrowser,
+  visitProxyProofRoute,
   withNodeRuntime,
   writeFakeManagedAgentBrowserPackage,
 } from './web-managed-agent-browser.ts';

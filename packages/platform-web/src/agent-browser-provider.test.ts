@@ -1,4 +1,4 @@
-import { bindTestCommandHost, withNodeRuntime } from '@agent-device/test-kit';
+import { bindTestCommandHost, visitProxyProofRoute, withNodeRuntime } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { beforeEach, test, vi } from 'vitest';
@@ -6,7 +6,6 @@ import {
   agentBrowserJsonResult,
   managedAgentBrowserCliArgs,
   mkdtempForTestSync,
-  visitProxyProofRoute,
   withManagedAgentBrowserProvider,
 } from './__tests__/test-utils.ts';
 
