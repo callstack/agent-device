@@ -87,6 +87,13 @@ export type SessionOpenResult =
 type OpenTiming = OpenApplicationTiming & { totalDurationMs?: number };
 
 type NewSessionOpenEffects = { mayHaveStarted: boolean };
+type NewSessionBrowserCleanup = {
+  req: DaemonRequest;
+  device: DeviceInfo;
+  sessionName: string;
+  sessionStore: SessionStore;
+  platformResourceCleanup?: PlatformResourceCleanup;
+};
 
 export type OpenApplicationRuntime = BoundDeviceRuntime<typeof openApplicationRuntimeUse>;
 export type RuntimeHintApplyOperation = BoundDeviceRuntime<
@@ -194,7 +201,7 @@ export async function renewOpenSessionClaim(
   );
 }
 
-export async function completeOpenCommand(params: {
+type CompleteOpenCommandParams = {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
@@ -214,7 +221,11 @@ export async function completeOpenCommand(params: {
   /** The stale claim this open released before taking the device, when there was one. */
   tookOverDeviceClaim?: TakenOverDeviceClaim;
   selection?: DeviceSelectionResult;
-}): Promise<SessionOpenResult> {
+};
+
+export async function completeOpenCommand(
+  params: CompleteOpenCommandParams,
+): Promise<SessionOpenResult> {
   const {
     req,
     sessionName,
@@ -227,19 +238,14 @@ export async function completeOpenCommand(params: {
     surface,
     appBundleId,
     runtimeHints,
-    replacedRuntimeHints,
     lifecycle,
     applyRuntimeHints,
     existingRef,
-    deviceClaim,
-    tookOverDeviceClaim,
-    selection,
   } = params;
   requireOpenSessionAdmission(sessionStore, sessionName, existingRef);
   const existingSession = existingRef ? sessionStore.requireCurrent(existingRef) : undefined;
   const freshnessBaseline = existingSession?.snapshot;
   const shouldRelaunch = req.flags?.relaunch === true;
-  let sessionAppBundleId = appBundleId;
   const openCommandStartedAtMs = Date.now();
 
   const provisionalSession = await prepareOpenDispatchSession({
@@ -248,7 +254,7 @@ export async function completeOpenCommand(params: {
     sessionStore,
     device,
     surface,
-    sessionAppBundleId,
+    sessionAppBundleId: appBundleId,
     appName,
     existingRef,
   });
@@ -270,7 +276,7 @@ export async function completeOpenCommand(params: {
       positionals: openPositionals,
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
-      appBundleId: sessionAppBundleId,
+      appBundleId,
       surface,
       hasExistingSession: existingSession !== undefined,
       relaunch: shouldRelaunch,
@@ -290,24 +296,75 @@ export async function completeOpenCommand(params: {
       if (!effectsConfirmedOrUndispatched) markUnconfirmedRelaunch();
       throw error;
     });
-  // One id feeds the session and the hint binding, so a later open compares one resolution. Each
-  // platform reports the prepared id back when there is one; Android reports the app it saw for a
-  // target without one, such as a deep link with no current app.
-  sessionAppBundleId ??= outcome.appBundleId;
+  if (isRequestCanceled(req.meta?.requestId)) {
+    markUnconfirmedRelaunch();
+    return canceledOpenResponse();
+  }
+
+  return await finishOpenCommand(params, {
+    outcome,
+    sessionReused: existingSession !== undefined,
+    freshnessBaseline,
+    openDispatchRef,
+    openDispatchSession,
+    openStartedAtMs,
+    openCommandStartedAtMs,
+  });
+}
+
+function canceledOpenResponse(): SessionOpenResult {
+  const canceled = createRequestCanceledError();
+  return {
+    type: 'response',
+    response: errorResponse(canceled.code, canceled.message, canceled.details),
+  };
+}
+
+async function finishOpenCommand(
+  params: CompleteOpenCommandParams,
+  dispatch: {
+    outcome: Awaited<ReturnType<OpenApplicationRuntime['operations']['openApplication']>>;
+    sessionReused: boolean;
+    freshnessBaseline: SessionState['snapshot'];
+    openDispatchRef: SessionRef | undefined;
+    openDispatchSession: SessionState | undefined;
+    openStartedAtMs: number;
+    openCommandStartedAtMs: number;
+  },
+): Promise<SessionOpenResult> {
+  const {
+    req,
+    sessionName,
+    sessionStore,
+    device,
+    openTarget,
+    openPositionals,
+    appName,
+    surface,
+    appBundleId,
+    runtimeHints,
+    replacedRuntimeHints,
+    existingRef,
+    deviceClaim,
+    tookOverDeviceClaim,
+    selection,
+  } = params;
+  const {
+    outcome,
+    sessionReused,
+    freshnessBaseline,
+    openDispatchRef,
+    openDispatchSession,
+    openStartedAtMs,
+    openCommandStartedAtMs,
+  } = dispatch;
+  // Use one app id for publication and hint binding, including when Android resolves a deep link.
+  const sessionAppBundleId = appBundleId ?? outcome.appBundleId;
   const timing: OpenTiming = { ...outcome.timing };
   const preparedSelection = markSelectionBootOccurred(selection);
   const startupSample = openTarget
     ? buildStartupPerfSample(openStartedAtMs, openTarget, sessionAppBundleId)
     : undefined;
-  if (isRequestCanceled(req.meta?.requestId)) {
-    markUnconfirmedRelaunch();
-    const canceled = createRequestCanceledError();
-    return {
-      type: 'response',
-      response: errorResponse(canceled.code, canceled.message, canceled.details),
-    };
-  }
-
   requireOpenSessionAdmission(sessionStore, sessionName, openDispatchRef);
   const replacedRuntimeHintsWarning = await clearReplacedRuntimeHints(
     replacedRuntimeHints,
@@ -318,11 +375,7 @@ export async function completeOpenCommand(params: {
     req.internal?.publicNetworkOnly &&
     isRequestCanceled(req.meta?.requestId)
   ) {
-    const canceled = createRequestCanceledError();
-    return {
-      type: 'response',
-      response: errorResponse(canceled.code, canceled.message, canceled.details),
-    };
+    return canceledOpenResponse();
   }
   if (existingRef) {
     markDeferredInteractionOutcome({
@@ -359,7 +412,7 @@ export async function completeOpenCommand(params: {
     device,
     runtime: runtimeHints,
     runtimeHintCount: countConfiguredRuntimeHints,
-    sessionReused: existingSession !== undefined,
+    sessionReused,
     selection: preparedSelection,
     outcome,
     tookOverDeviceClaim,
@@ -497,25 +550,22 @@ async function acquireDeviceClaimForOwner(params: {
   }
 }
 
-export async function openNewSessionWithDeviceClaim(params: {
-  host: HostEnvironment;
-  req: DaemonRequest;
-  startupDeadlineAtMs: number | undefined;
-  sessionName: string;
-  logPath: string;
-  sessionStore: SessionStore;
-  device: DeviceInfo;
-  surface: SessionSurface;
-  openTarget: string | undefined;
-  lifecycle: OpenApplicationRuntime;
-  runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
-  applyRuntimeHints?: RuntimeHintApplyOperation;
-  clearRuntimeHints?: OpenRuntimeHintClearOperation;
-  reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
-  selection?: DeviceSelectionResult;
-  platformServices: DaemonPlatformServices;
-  platformResourceCleanup?: PlatformResourceCleanup;
-}): Promise<SessionOpenResult> {
+export async function openNewSessionWithDeviceClaim(
+  params: NewSessionBrowserCleanup & {
+    host: HostEnvironment;
+    startupDeadlineAtMs: number | undefined;
+    logPath: string;
+    surface: SessionSurface;
+    openTarget: string | undefined;
+    lifecycle: OpenApplicationRuntime;
+    runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
+    applyRuntimeHints?: RuntimeHintApplyOperation;
+    clearRuntimeHints?: OpenRuntimeHintClearOperation;
+    reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
+    selection?: DeviceSelectionResult;
+    platformServices: DaemonPlatformServices;
+  },
+): Promise<SessionOpenResult> {
   const {
     req,
     sessionName,
@@ -554,13 +604,7 @@ export async function openNewSessionWithDeviceClaim(params: {
   const deviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.ownership : undefined;
   const tookOverDeviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.tookOver : undefined;
   const effects: NewSessionOpenEffects = { mayHaveStarted: false };
-  const firstConfinedOpen = device.platform === 'web' && req.internal?.publicNetworkOnly === true;
-  if (firstConfinedOpen && !params.platformResourceCleanup) {
-    throw new AppError(
-      'INTERNAL_ERROR',
-      'Platform resource cleanup was not supplied by root runtime composition',
-    );
-  }
+  const confinedCleanup = confinedOpenCleanup(params);
   const rollbackClaim = async () =>
     await rollbackNewSessionClaim({
       ownership: deviceClaim,
@@ -628,23 +672,36 @@ export async function openNewSessionWithDeviceClaim(params: {
     await rollbackClaim();
     throw error;
   } finally {
-    if (firstConfinedOpen && effects.mayHaveStarted && !sessionStore.get(sessionName)) {
-      await params.platformResourceCleanup
-        ?.closeManagedBrowser({
-          device,
-          publicNetworkOnly: true,
-          stateDir: sessionStore.resolveDaemonStateDir(),
-          openSessionNames: () => openWebSessionNames(sessionStore),
-        })
-        .catch((error: unknown) => {
-          emitDiagnostic({
-            level: 'warn',
-            phase: 'confined_browser_open_rollback_unconfirmed',
-            data: { session: sessionName, error: asAppError(error).message },
-          });
-        });
-    }
+    if (effects.mayHaveStarted) await confinedCleanup?.();
   }
+}
+
+function confinedOpenCleanup(params: NewSessionBrowserCleanup): (() => Promise<void>) | undefined {
+  const { req, device, sessionName, sessionStore, platformResourceCleanup } = params;
+  if (device.platform !== 'web' || !req.internal?.publicNetworkOnly) return;
+  if (!platformResourceCleanup) {
+    throw new AppError(
+      'INTERNAL_ERROR',
+      'Platform resource cleanup was not supplied by root runtime composition',
+    );
+  }
+  return async () => {
+    if (sessionStore.get(sessionName)) return;
+    try {
+      await platformResourceCleanup.closeManagedBrowser({
+        device,
+        publicNetworkOnly: true,
+        stateDir: sessionStore.resolveDaemonStateDir(),
+        openSessionNames: () => openWebSessionNames(sessionStore),
+      });
+    } catch (error) {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'confined_browser_open_rollback_unconfirmed',
+        data: { session: sessionName, error: asAppError(error).message },
+      });
+    }
+  };
 }
 
 async function rollbackNewSessionClaim(params: {

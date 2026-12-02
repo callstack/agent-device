@@ -252,6 +252,7 @@ test.each(['navigation failure', 'cancellation'] as const)(
       },
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       platformResourceCleanup,
+      trackDownloadableArtifact: () => 'artifact-id',
       requestPlatformProviders: {
         hasConfiguredResolvers: true,
         run: async (_context, task) => await task({ confinedWebProvider: true }),
