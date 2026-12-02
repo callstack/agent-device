@@ -18,6 +18,7 @@ import {
   screenRecordingStartUse,
 } from '@agent-device/contracts/screen-recording-runtime-plan';
 import { isWholeScreenRecordingScope } from '@agent-device/contracts/recording';
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { namesSessionExplicitly } from '@agent-device/kernel/contracts';
 import {
@@ -249,6 +250,13 @@ async function startRecording(
   if (session.screenRecording) {
     return { ok: false, error: { code: 'INVALID_ARGS', message: 'recording already in progress' } };
   }
+  const { tenantId, leaseId } = resolveRecordingOwner(params.req, session);
+  if (leaseId !== undefined && !tenantId) {
+    throw new AppError('UNAUTHORIZED', 'Leased recording requires a tenant owner', {
+      reason: LEASE_REASONS.scopeRequired.reason,
+      field: 'tenantId',
+    });
+  }
   const draft = ref
     ? undefined
     : bindRecordOnlyScreenRecording(params.sessionStore, params.sessionName, session);
@@ -277,7 +285,6 @@ async function startRecording(
   const started = await runtime.operations.screenRecordingStart(
     screenRecordingStartInput(params, session, prepared, fence, outputPaths),
   );
-  const { tenantId, leaseId } = resolveRecordingOwner(params.req, session);
   await adoptStartedScreenRecording({
     admissionLedger: params.admissionLedger,
     binding,

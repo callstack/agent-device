@@ -105,6 +105,26 @@ test('record stop after a daemon restart replays the completed export with an em
   );
 });
 
+test.each([undefined, ''])(
+  'record start requires a tenant for lease metadata (%s)',
+  async (tenantId) => {
+    const harness = makeRecordRuntimeHarness('record-runtime-lease-owner-', {
+      appBundleId: 'com.example.app',
+    });
+
+    const response = await harness.run(['start'], { tenantId, leaseId: 'a'.repeat(32) });
+
+    expect(response).toMatchObject({
+      ok: false,
+      error: {
+        code: 'UNAUTHORIZED',
+        details: { reason: 'LEASE_SCOPE_REQUIRED', field: 'tenantId' },
+      },
+    });
+    expect(harness.runtime.start).not.toHaveBeenCalled();
+  },
+);
+
 test('record stop recovery after a daemon restart keeps the request host-scoping selectors', async () => {
   // --android-device-allowlist says WHERE to look, not which device. A recovery that dropped it
   // would resolve (or fail) outside the allowlist the recording was started under.
@@ -195,7 +215,9 @@ test('record stop recovery carries the request lease and discovery context', asy
   );
   fs.writeFileSync(outPath, 'mp4');
   const leaseFlags = {
-    leaseId: 'lease-1',
+    tenant: 'tenant-1',
+    runId: 'run-1',
+    leaseId: 'b'.repeat(32),
     leaseProvider: 'proxy',
     deviceKey: 'android:mobile:emulator-5554',
     clientId: 'client-1',
@@ -203,7 +225,7 @@ test('record stop recovery carries the request lease and discovery context', asy
   expect(await harness.run(['start', outPath], undefined, { ...leaseFlags })).toMatchObject({
     ok: true,
   });
-  expect(await harness.run(['stop'])).toMatchObject({ ok: true });
+  expect(await harness.run(['stop'], undefined, { ...leaseFlags })).toMatchObject({ ok: true });
   expectDecodedCompletedRecording(harness.sessionStore, harness.sessionName);
   const ref = harness.sessionStore.lookup(harness.sessionName);
   if (!ref) throw new Error('Expected the stopped recording session');
