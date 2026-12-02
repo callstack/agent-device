@@ -206,7 +206,17 @@ async function handleProxyRequest(
     return new Response(new TextEncoder().encode('Not found'), { status: 404 });
   }
 
-  if (!isRpcRoute(route)) return await handleDaemonRoute(request, route, options, instanceId);
+  return isRpcRoute(route)
+    ? await handleRpcRoute(request, route, options, instanceId)
+    : await handleDaemonRoute(request, route, options, instanceId);
+}
+
+async function handleRpcRoute(
+  request: Request,
+  route: string,
+  options: NormalizedProxyOptions,
+  instanceId: string,
+): Promise<Response> {
   const { refuseInvalidRpcEnvelope, rpcErrorResponse, rpcPreauthDeadlineError } =
     await import('./rpc-refusals.ts');
   const preauth = new AbortController();
