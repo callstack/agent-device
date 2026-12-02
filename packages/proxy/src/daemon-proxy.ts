@@ -151,6 +151,7 @@ const FORWARDED_REQUEST_HEADERS = [
   'x-artifact-hash-algorithm',
   DAEMON_HTTP_TENANT_HEADER,
   DAEMON_HTTP_RUN_HEADER,
+  DAEMON_HTTP_LEASE_HEADER,
   DAEMON_HTTP_UPLOAD_SESSION_HEADER,
 ];
 const FORWARDED_RESPONSE_HEADERS = [
@@ -260,7 +261,7 @@ async function handleRpcRoute(
       refusal === preauth.signal.reason &&
       typeof id === 'string' &&
       id.length > DAEMON_RPC_PREAUTH_MAX_ID_LENGTH;
-    return rpcErrorResponse(oversizedTimeoutId ? null : id, refusal);
+    return rpcErrorResponse(oversizedTimeoutId ? null : id, publicProxyError(refusal));
   } finally {
     clearTimeout(deadline);
     ingress?.release();

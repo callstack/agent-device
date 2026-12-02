@@ -224,7 +224,6 @@ export async function createDaemonHttpServer(options: {
       tryHandleUploadHttpRoute({
         req,
         res,
-        leaseRegistry: options.leaseRegistry,
         token: resolveToken({}, req.headers),
         origin: publicOrigin ?? ingressUrl.origin,
         leaseRegistry: options.leaseRegistry,
@@ -239,7 +238,6 @@ export async function createDaemonHttpServer(options: {
       tryHandleDownloadableArtifactHttpRoute({
         req,
         res,
-        leaseRegistry: options.leaseRegistry,
         retainArtifacts,
         hostEnv: environment,
         authorize: authorizeAuxiliary,

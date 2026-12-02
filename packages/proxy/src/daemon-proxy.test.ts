@@ -1,5 +1,8 @@
 import { expect, test, vi } from 'vitest';
-import { buildDaemonHttpAuthHeaders } from '@agent-device/contracts/daemon-http';
+import {
+  DAEMON_HTTP_LEASE_HEADER,
+  buildDaemonHttpAuthHeaders,
+} from '@agent-device/contracts/daemon-http';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   createDaemonProxy,
@@ -793,3 +796,25 @@ test('unsuccessful plain-text preflight responses pass through', async () => {
   expect(response.status).toBe(503);
   expect(await response.text()).toBe('unavailable');
 });
+
+test.each(['/upload', '/artifacts', '/artifacts/owned-output'])(
+  'forwards the presenting lease credential through %s',
+  async (path) => {
+    const upstream = recordingUpstream(() => Response.json({ ok: true }));
+    const response = await proxyWith(upstream.fetch).handle(
+      new Request(`${PROXY_ORIGIN}${path}`, {
+        ...(path === '/upload' ? { method: 'POST', body: 'payload' } : {}),
+        headers: {
+          authorization: 'Bearer client-secret',
+          [DAEMON_HTTP_LEASE_HEADER]: 'producing-lease-credential',
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(upstream.requests).toHaveLength(1);
+    expect(upstream.requests[0]?.headers.get(DAEMON_HTTP_LEASE_HEADER)).toBe(
+      'producing-lease-credential',
+    );
+    expect(upstream.requests[0]?.headers.get('authorization')).toBe('Bearer daemon-secret');
+  },
+);
