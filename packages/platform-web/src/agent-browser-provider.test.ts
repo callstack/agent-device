@@ -71,6 +71,10 @@ test.skipIf(process.platform === 'win32')(
             if (await visitProxyProofRoute(args, options.env))
               return agentBrowserJsonResult({ success: true, data: {} });
             environments.push(options.env ?? {});
+            if (managedAgentBrowserCliArgs(args)[0] === 'close') {
+              recordAgentBrowserCall(calls, cmd, args, options.stdin);
+              return agentBrowserJsonResult({ success: true, data: { closed: true } });
+            }
             return await execute(cmd, args, options);
           },
           async () => {

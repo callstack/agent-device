@@ -128,6 +128,7 @@ test('open routes only its lifecycle input through its owner', async () => {
       'createCommandSurface',
       'inspectFacts',
       'logPath',
+      'platformResourceCleanup',
       'platformServices',
       'reconcileOrphanedDeviceClaim',
       'req',
