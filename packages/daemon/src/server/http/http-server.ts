@@ -104,7 +104,7 @@ const DAEMON_RPC_INGRESS_REASONS = {
   preauthCapacityExceeded: { reason: 'RPC_PREAUTH_CAPACITY_EXCEEDED' },
   // The RPC body or authentication did not finish before its preauthorization deadline, so nothing was dispatched.
   preauthDeadlineExceeded: { reason: 'RPC_PREAUTH_DEADLINE_EXCEEDED' },
-} as const satisfies ReasonTable<'daemon RPC ingress'>;
+} as const satisfies ReasonTable<'RPC ingress'>;
 type RpcIngressBudget = { bytes: number; preauthRequests: number };
 /** What this daemon serves over HTTP beyond the base RPC contract, as `/health` advertises it. */
 const DAEMON_HTTP_CAPABILITIES = [

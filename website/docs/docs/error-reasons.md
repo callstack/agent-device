@@ -456,6 +456,13 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 
 These reasons can come from more than one command.
 
+### RPC ingress
+
+| Reason | Meaning |
+| --- | --- |
+| `RPC_PREAUTH_CAPACITY_EXCEEDED` | The daemon has no free slot to receive and authenticate another RPC request. |
+| `RPC_PREAUTH_DEADLINE_EXCEEDED` | The RPC body or authentication did not finish before its preauthorization deadline, so nothing was dispatched. |
+
 ### Swift helper cache
 
 | Reason | Meaning |
@@ -598,13 +605,6 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `coordinate_unit_density_unknown` | No density is known before dispatch: the device answered no density read and no `coordinateDensity` came with the request, so its dp geometry cannot be converted. Nothing was dispatched. |
-
-### Daemon RPC ingress
-
-| Reason | Meaning |
-| --- | --- |
-| `RPC_PREAUTH_CAPACITY_EXCEEDED` | The daemon has no free slot to receive and authenticate another RPC request. |
-| `RPC_PREAUTH_DEADLINE_EXCEEDED` | The RPC body or authentication did not finish before its preauthorization deadline, so nothing was dispatched. |
 
 ### Daemon lifecycle
 
