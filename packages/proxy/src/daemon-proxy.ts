@@ -593,8 +593,7 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
       );
   // A refusal reaches every request that waits for the verdict.
   upstreamAdmission?.catch(() => {});
-  const upstreamFetch: DaemonProxyUpstreamFetch =
-    customUpstreamFetch ?? ((request) => fetch(request));
+  const upstreamFetch = customUpstreamFetch ?? ((request: Request) => fetch(request));
   return {
     upstreamBaseUrl,
     publicOrigin:
