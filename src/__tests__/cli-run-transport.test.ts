@@ -43,7 +43,10 @@ test('historical artifact lookups can use an unused session with explicit scope'
   const sent: Array<Omit<DaemonRequest, 'token'>> = [];
   const transportForHost = () => async (request: Omit<DaemonRequest, 'token'>) => {
     sent.push(request);
-    return { ok: true, data: { source: 'daemon', status: 'ready', artifacts: [] } } as const;
+    return {
+      ok: true,
+      data: { source: 'daemon', status: 'ready', artifacts: [] },
+    } satisfies DaemonResponse;
   };
   const host = { env: { HOME: home, PATH: process.env.PATH }, cwd: project };
   vi.spyOn(process, 'exit').mockImplementation((() => {
