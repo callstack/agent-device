@@ -1,0 +1,131 @@
+{
+  "servingDaemonSourceCommit": "6dfb47291bf67175799a5fe016f4cd0ecf9f740e",
+  "tarball": "agent-device-0.21.47-dev.tgz",
+  "tarballSha256": "bdf10be6017d38a1cd32c939ef109115498c8de0a1b52aef32e73b9e88654591",
+  "bridgeSha256": "d0835e73f75362d2323e42353a6caec1d042507902fe3d23d21ea436a5d06bdb",
+  "verifiedSlices": [
+    "arm64",
+    "x86_64"
+  ],
+  "hostArchitecture": "arm64",
+  "simulatorArchitecture": "arm64",
+  "simulator": "perf-report-9017 (iPhone 17 Pro)",
+  "runtime": "iOS 27.0",
+  "xcode": "27.1 (27A9275)",
+  "method": "Two clean npm installs of the same tarball. Device-bound CLI routed to isolated serving daemons started from the installed package. The fallback fixture temporarily had the binary and manifest moved aside. The restart run used a new daemon state directory after stopping the first daemon.",
+  "cases": {
+    "first-debug": {
+      "snapshots": {
+        "snapshot": {
+          "success": true,
+          "nodeCount": 58,
+          "generalRows": 2,
+          "warnings": []
+        },
+        "warm": {
+          "success": true,
+          "nodeCount": 58,
+          "generalRows": 2,
+          "warnings": []
+        }
+      },
+      "diagnostics": [
+        {
+          "id": "e684e44290dab45d",
+          "command": "snapshot",
+          "phase": "ios.snapshot-source.acquire",
+          "result": {
+            "transport": "guest-process",
+            "durationMs": 830
+          }
+        },
+        {
+          "id": "e684e44290dab45d",
+          "command": "snapshot",
+          "phase": "ios.snapshot-source.acquire",
+          "result": {
+            "transport": "guest-process",
+            "durationMs": 42
+          }
+        },
+        {
+          "id": "6be0e5244fde0272",
+          "command": "snapshot",
+          "phase": "ios.snapshot-source.acquire",
+          "result": {
+            "transport": "guest-process",
+            "durationMs": 38
+          }
+        },
+        {
+          "id": "3b4d2e496c134e24",
+          "command": "open",
+          "phase": "ios.snapshot-source.binary",
+          "result": {
+            "origin": "package"
+          }
+        }
+      ]
+    },
+    "restart-debug": {
+      "snapshots": {
+        "snapshot": {
+          "success": true,
+          "nodeCount": 58,
+          "generalRows": 2,
+          "warnings": []
+        }
+      },
+      "diagnostics": [
+        {
+          "id": "05e4df2bd232a53d",
+          "command": "snapshot",
+          "phase": "ios.snapshot-source.acquire",
+          "result": {
+            "transport": "guest-process",
+            "durationMs": 805
+          }
+        },
+        {
+          "id": "05e4df2bd232a53d",
+          "command": "snapshot",
+          "phase": "ios.snapshot-source.acquire",
+          "result": {
+            "transport": "guest-process",
+            "durationMs": 41
+          }
+        },
+        {
+          "id": "c869af06c1a13bc8",
+          "command": "open",
+          "phase": "ios.snapshot-source.binary",
+          "result": {
+            "origin": "package"
+          }
+        }
+      ]
+    },
+    "missing-debug": {
+      "snapshots": {
+        "snapshot": {
+          "success": true,
+          "nodeCount": 72,
+          "generalRows": 4,
+          "warnings": [
+            "Simulator AX snapshot unavailable (circuit-disabled); used XCTest for this app generation."
+          ]
+        }
+      },
+      "diagnostics": [
+        {
+          "id": "f5f47bd48c257b8c",
+          "command": "snapshot",
+          "phase": "ios_snapshot_route_fallback",
+          "result": {
+            "reason": "packaged-bridge-missing"
+          }
+        }
+      ]
+    }
+  }
+}
