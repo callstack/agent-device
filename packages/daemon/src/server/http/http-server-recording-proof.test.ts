@@ -428,9 +428,10 @@ test('an unleased caller downloads the export a recovered stop made after the da
       },
     });
     return {
-      ...outcome,
-      result: { ...result, ...outcome.result, scope: 'app', nativePathDisposition: 'retired' },
-    };
+      status: 'completed',
+      result: { ...result, ...outcome, scope: 'app', nativePathDisposition: 'retired' },
+      cleanup: { status: 'cleaned' },
+    } as const;
   });
   await withHttp(
     (request) => harness.run(request.positionals, request.meta, request.flags, request.internal),
