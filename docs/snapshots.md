@@ -357,11 +357,14 @@ node field or expansion selector.
 
 ## Android node metadata
 
-Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
+By default, Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
 `press`, `fill`, and the gesture commands take. `androidSnapshot.pixelDensity` on a helper capture
 is the display's physical pixels per density-independent pixel (a 420 dpi phone reports `2.625`,
-including any `wm density` override). To work in dp, divide rects by it and multiply your points by
-it. An older helper omits it. iOS already reports points, so iOS snapshots have no such factor.
+including any `wm density` override). An older helper omits it. To work in dp, set the Node.js
+client's `coordinateUnit: 'dp'`: the daemon then publishes rects in dp and reads your points as dp,
+and the response names its unit in `coordinates` (see
+[Coordinate units](/docs/client-api#coordinate-units)). iOS already reports points, so iOS snapshots
+have no such factor.
 
 `androidSnapshot.missingRootWindowTypes` lists the `AccessibilityWindowInfo` types of windows the
 helper listed but could not serialize, for example because the window's root was null or reading its
