@@ -6,6 +6,7 @@ import {
   defaultHintForCode,
   discloseDispatch,
   discloseDispatchAfterSteps,
+  discloseUnclassifiedDispatch,
   normalizeError,
   PRE_DISPATCH_REFUSAL_REASONS,
   sessionAppRequiredDetails,
@@ -208,4 +209,14 @@ test('bundled plugin errors preserve codes and details without changing subclass
   class SpecificError extends AppError {}
   assert.ok(new SpecificError('COMMAND_FAILED', 'specific') instanceof SpecificError);
   assert.equal(foreign instanceof SpecificError, false);
+});
+
+test('a producer verdict overwrites; the seam verdict fills only an unclassified failure', () => {
+  const error = new AppError('COMMAND_FAILED', 'tap failed', { hint: 'retry' });
+  assert.equal(discloseUnclassifiedDispatch(error, 'unknown'), error);
+  assert.equal(error.details?.dispatched, 'unknown');
+  assert.equal(discloseDispatch(error, 'no', { dispatchedSteps: 2 }), error);
+  assert.deepEqual(error.details, { hint: 'retry', dispatchedSteps: 2, dispatched: 'no' });
+  discloseUnclassifiedDispatch(error, 'unknown');
+  assert.equal(error.details?.dispatched, 'no');
 });
