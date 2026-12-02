@@ -99,8 +99,8 @@ export async function chmodHostFile(filePath: string, mode: number): Promise<voi
   await fsPromises.chmod(filePath, mode);
 }
 
-export async function accessHostFile(filePath: string, mode?: number): Promise<void> {
-  await fsPromises.access(filePath, mode);
+export async function accessHostFile(filePath: string, mode?: 'execute'): Promise<void> {
+  await fsPromises.access(filePath, mode === 'execute' ? fs.constants.X_OK : fs.constants.F_OK);
 }
 
 export async function removeHostDirectory(directoryPath: string): Promise<void> {

@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
 import path from 'node:path';
 import { fingerprintNativeBuildSource } from '../native-build/cache.ts';
 import { SNAPSHOT_BRIDGE_SOURCE_FILENAMES } from './cache-identity.ts';
@@ -77,7 +76,7 @@ export async function readPackagedSnapshotBridge(input: {
 
   await artifactOperation(binaryPath, deadline, async () => {
     try {
-      await host.access(binaryPath, constants.X_OK);
+      await host.access(binaryPath, 'execute');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EACCES') {
         throw snapshotSourceError(

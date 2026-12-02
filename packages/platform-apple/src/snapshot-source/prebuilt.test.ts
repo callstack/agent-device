@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { access, chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from 'vitest';
@@ -11,7 +11,7 @@ import { writePackagedBridgeFixture } from './prebuilt.fixtures.ts';
 
 const host: Pick<SnapshotSourceHost, 'exists' | 'stat' | 'access' | 'readText' | 'readBinary'> = {
   exists: existsSync,
-  access,
+  access: (filePath) => access(filePath, constants.X_OK),
   readBinary: readFile,
   readText: (filePath: string, options?: { signal?: AbortSignal }) =>
     readFile(filePath, { ...options, encoding: 'utf8' }),

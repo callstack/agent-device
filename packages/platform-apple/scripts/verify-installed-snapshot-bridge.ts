@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
 import {
   PACKAGED_BRIDGE_ARCHITECTURES,
@@ -16,7 +16,7 @@ if (!installedRoot) throw new Error('Usage: verify-installed-snapshot-bridge <in
 const bridge = await readPackagedSnapshotBridge({
   host: {
     exists: existsSync,
-    access,
+    access: (filePath) => access(filePath, constants.X_OK),
     stat,
     readText: (filePath, options) => readFile(filePath, { ...options, encoding: 'utf8' }),
     readBinary: readFile,
