@@ -301,6 +301,54 @@ test('confined browser retains its proxy through failed navigation and unconfirm
   assert.equal(closeProxies[1], closeProxies[0]);
 });
 
+test('confined browser retries unconfirmed first-open rollback without another request', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-confined-rollback-');
+  installFakeManagedAgentBrowser(stateDir);
+  const provider = createAgentBrowserWebProvider({
+    host: { env: process.env, cwd: process.cwd() },
+    stateDir,
+    publicNetworkOnly: true,
+    session: 'tenant-session',
+  });
+  const closeProxies: (string | undefined)[] = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await withCommandExecutorOverride(
+      async (_cmd, args, options) => {
+        if (args[1] === 'open') {
+          const proof = await visitProxyProofRoute(args, options.env);
+          return {
+            stdout: proof ? '{"success":true}' : '{"success":false,"error":"Navigation failed"}',
+            stderr: '',
+            exitCode: 0,
+          };
+        }
+        assert.equal(args[1], 'close');
+        closeProxies.push(options.env?.AGENT_BROWSER_PROXY);
+        const data = closeProxies.length === 1 ? { confirmation_required: true } : { closed: true };
+        return { stdout: JSON.stringify({ success: true, data }), stderr: '', exitCode: 0 };
+      },
+      async () => {
+        await assert.rejects(provider.open('https://example.test'), /Navigation failed/u);
+        await assert.rejects(
+          provider.close(),
+          (error: unknown) =>
+            error instanceof AppError && error.details?.confirmationRequired === true,
+        );
+        assert.equal(closeProxies.length, 1);
+        await vi.advanceTimersByTimeAsync(30_000);
+        assert.equal(closeProxies.length, 2);
+        await provider.close();
+        await vi.advanceTimersByTimeAsync(30_000);
+      },
+    );
+    assert.match(closeProxies[0] ?? '', /^http:\/\/127\.0\.0\.1:[0-9]+$/u);
+    assert.deepEqual(closeProxies, [closeProxies[0], closeProxies[0]]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('managed agent-browser status ignores a bin shim without the backend package', () => {
   const stateDir = mkdtempForTestSync('agent-device-web-tool-');
   try {

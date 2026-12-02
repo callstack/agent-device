@@ -47,19 +47,28 @@ const MINIMUM_WEB_NODE_MAJOR = 24;
 const SETUP_TIMEOUT_MS = 5 * 60_000;
 const DOCTOR_TIMEOUT_MS = 60_000;
 const CONFINED_BROWSER_CLEANUP_TIMEOUT_MS = 30_000;
+const CONFINED_BROWSER_CLEANUP_RETRY_MS = 30_000;
 const CONFINED_RUNTIME_ID = crypto.randomBytes(6).toString('hex');
 const CONFINED_PROXIES = Symbol('confinedWebProxies');
-type ConfinedBrowserLease = { proxy: Promise<PublicNetworkProxy>; retiring: boolean };
+type ConfinedBrowserLease = {
+  proxy: Promise<PublicNetworkProxy>;
+  retiring: boolean;
+  stopping?: Promise<ExecResult>;
+  retry?: NodeJS.Timeout;
+};
 const confinedProxies = () =>
   runtimeSlot(
     CONFINED_PROXIES,
     () => new Map<string, ConfinedBrowserLease>(),
     (proxies) => {
-      for (const { proxy } of proxies.values())
-        void proxy.then(
+      for (const lease of proxies.values()) {
+        clearTimeout(lease.retry);
+        void lease.proxy.then(
           (value) => value.close(),
           () => undefined,
         );
+      }
+      proxies.clear();
     },
   );
 
@@ -103,11 +112,7 @@ export async function runManagedAgentBrowser(
   if (command === 'open') {
     const retiring = confinedProxies().get(key);
     const closeArgs = ['close', ...args.slice(2)];
-    const cleanupOptions = {
-      ...options,
-      signal: undefined,
-      timeoutMs: CONFINED_BROWSER_CLEANUP_TIMEOUT_MS,
-    };
+    const cleanupOptions = confinedCleanupOptions(options);
     if (retiring?.retiring) {
       await stopConfinedBrowser(status, retiring, closeArgs, cleanupOptions);
     }
@@ -186,9 +191,52 @@ async function stopConfinedBrowser(
   args: readonly string[],
   options: ManagedAgentBrowserRunOptions,
 ): Promise<ExecResult> {
-  if (!options.interpretClose) throw unconfinedBrowserError();
+  const interpretClose = options.interpretClose;
+  if (!interpretClose) throw unconfinedBrowserError();
+  if (lease.stopping) return await lease.stopping;
+  clearTimeout(lease.retry);
+  lease.retry = undefined;
   lease.retiring = true;
   const proxies = confinedProxies();
+  lease.stopping = confirmConfinedBrowserStop(status, lease, args, { ...options, interpretClose });
+  try {
+    const result = await lease.stopping;
+    if (proxies.get(status.socketDir) === lease) proxies.delete(status.socketDir);
+    return result;
+  } catch (error) {
+    if (proxies.get(status.socketDir) === lease) {
+      lease.retry = setTimeout(() => {
+        void stopConfinedBrowser(status, lease, args, confinedCleanupOptions(options)).catch(
+          () => undefined,
+        );
+      }, CONFINED_BROWSER_CLEANUP_RETRY_MS).unref();
+    }
+    throw error;
+  } finally {
+    lease.stopping = undefined;
+  }
+}
+
+function confinedCleanupOptions(
+  options: ManagedAgentBrowserRunOptions,
+): ManagedAgentBrowserRunOptions {
+  return {
+    host: options.host,
+    session: options.session,
+    interpretClose: options.interpretClose,
+    allowFailure: options.allowFailure,
+    timeoutMs: CONFINED_BROWSER_CLEANUP_TIMEOUT_MS,
+  };
+}
+
+async function confirmConfinedBrowserStop(
+  status: AgentBrowserToolStatus,
+  lease: ConfinedBrowserLease,
+  args: readonly string[],
+  options: ManagedAgentBrowserRunOptions & {
+    interpretClose: NonNullable<ManagedAgentBrowserRunOptions['interpretClose']>;
+  },
+): Promise<ExecResult> {
   const proxy = await lease.proxy;
   const result = await spawnManagedAgentBrowser(status, args, options, proxy.url);
   const data = options.interpretClose(result, args);
@@ -200,7 +248,6 @@ async function stopConfinedBrowser(
     });
   }
   await proxy.close();
-  if (proxies.get(status.socketDir) === lease) proxies.delete(status.socketDir);
   return result;
 }
 
