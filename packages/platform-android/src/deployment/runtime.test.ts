@@ -224,6 +224,45 @@ test('cleans the prepared artifact when the reinstall uninstall fails', async ()
   expect(cleanup).toHaveBeenCalledOnce();
 });
 
+test('reinstall installs without an uninstall when the package was never installed', async () => {
+  const resolveAppPackage = vi.fn(notInstalled);
+  const operations = createAndroidAppDeploymentOperations({
+    host: hostFixture({
+      resolveAppPackage,
+      prepareArtifact: async () => ({ installablePath: '/tmp/new.apk', cleanup: async () => {} }),
+    }),
+    device,
+    signal: new AbortController().signal,
+  });
+
+  await expect(
+    operations.deployApp?.({
+      app: 'com.example.fresh',
+      appPath: '/tmp/new.apk',
+      replaceExisting: true,
+    }),
+  ).resolves.toEqual({ packageName: 'com.example.fresh', launchTarget: 'com.example.fresh' });
+
+  expect(resolveAppPackage).toHaveBeenCalledWith(device, 'com.example.fresh', {
+    installedOnly: true,
+  });
+  expect(native.uninstallAndroidPackage).not.toHaveBeenCalled();
+  expect(native.installAndroidArtifact).toHaveBeenCalledOnce();
+});
+
+test('reinstall refuses a name that matches no installed package', async () => {
+  const operations = createAndroidAppDeploymentOperations({
+    host: hostFixture({ resolveAppPackage: notInstalled }),
+    device,
+    signal: new AbortController().signal,
+  });
+
+  await expect(
+    operations.deployApp?.({ app: 'Demo', appPath: '/tmp/new.apk', replaceExisting: true }),
+  ).rejects.toMatchObject({ code: 'APP_NOT_INSTALLED' });
+  expect(native.installAndroidArtifact).not.toHaveBeenCalled();
+});
+
 test('keeps ordinary Android install successful when identity is unavailable', async () => {
   native.installAndroidArtifact.mockResolvedValueOnce(undefined);
   const operations = createAndroidAppDeploymentOperations({

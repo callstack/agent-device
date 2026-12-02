@@ -80,21 +80,26 @@ async function uninstallAndroidApp(
       ? device
       : await ensureAndroidReady(host, device, { headless: false }, signal);
   return await host.androidDeployment.withInvalidatedAppResolutionCache(ready, async () => {
-    let packageName: string;
-    try {
-      packageName = await host.androidDeployment.resolveAppPackage(ready, input.app, {
-        installedOnly: true,
-      });
-    } catch (error) {
-      const notInstalled = error instanceof AppError && error.code === 'APP_NOT_INSTALLED';
-      if (notInstalled && classifyAndroidAppTarget(input.app) === 'package') {
-        return { wasInstalled: false };
-      }
-      throw error;
-    }
+    const packageName = await resolveInstalledAndroidPackage(host, ready, input.app);
+    if (packageName === undefined) return { wasInstalled: false };
     await uninstallAndroidPackage(host, ready, packageName, signal);
     return { wasInstalled: true, packageName };
   });
+}
+
+/** Answers undefined for a package id that is not installed; any other unresolved target throws. */
+async function resolveInstalledAndroidPackage(
+  host: PlatformRuntimeHost,
+  device: DeviceInfo,
+  app: string,
+): Promise<string | undefined> {
+  try {
+    return await host.androidDeployment.resolveAppPackage(device, app, { installedOnly: true });
+  } catch (error) {
+    const notInstalled = error instanceof AppError && error.code === 'APP_NOT_INSTALLED';
+    if (notInstalled && classifyAndroidAppTarget(app) === 'package') return undefined;
+    throw error;
+  }
 }
 
 async function deployAndroidApp(
@@ -111,14 +116,17 @@ async function deployAndroidApp(
         if (device.booted !== true) {
           await ensureAndroidReady(host, device, { headless: false }, signal);
         }
-        const packageName = await host.androidDeployment.resolveAppPackage(device, input.app);
+        const installed = await resolveInstalledAndroidPackage(host, device, input.app);
+        const packageName = installed ?? input.app.trim();
         // Prepare before the destructive uninstall so a materialization failure keeps the app.
         artifact = await host.androidDeployment.prepareArtifact(
           { source: { kind: 'path', path: input.appPath } },
           { resolveIdentity: false, signal },
         );
         signal.throwIfAborted();
-        await uninstallAndroidPackage(host, device, packageName, signal);
+        if (installed !== undefined) {
+          await uninstallAndroidPackage(host, device, packageName, signal);
+        }
         if (install) await install(artifact, signal);
         else
           await installAndroidArtifact(host, device, artifact.installablePath, undefined, signal);
