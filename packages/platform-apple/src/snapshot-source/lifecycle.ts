@@ -263,18 +263,7 @@ export class SnapshotBridgeManager {
   ): Promise<BridgeSession> {
     await input.bridge.assertCurrent?.(deadline);
     if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
-    const previous = this.entries.get(udid);
-    if (previous?.phase === 'creating' && previous.binarySha256 !== input.bridge.binarySha256) {
-      previous.work.interrupt.abort(snapshotSourceError('preparing', 'packaged-bridge-changed'));
-      const joined = await settleWithin(
-        () => previous.work.settled,
-        remainingSnapshotSourceMs(deadline, 'bridge-readiness-deadline'),
-      );
-      if (joined.kind === 'deadline') {
-        throw snapshotSourceError('preparing', 'bridge-readiness-pending');
-      }
-      await input.bridge.assertCurrent?.(deadline);
-    }
+    await this.joinSupersededCreation(udid, input.bridge, deadline);
     const existing = liveSession(this.entries.get(udid));
     if (existing) {
       if (existing.binarySha256 === input.bridge.binarySha256 && existing.process.isAlive()) {
@@ -342,6 +331,24 @@ export class SnapshotBridgeManager {
       });
   }
 
+  private async joinSupersededCreation(
+    udid: string,
+    bridge: SnapshotBridgeRequest['bridge'],
+    deadline: SnapshotSourceDeadline,
+  ): Promise<void> {
+    const previous = this.entries.get(udid);
+    if (previous?.phase !== 'creating' || previous.binarySha256 === bridge.binarySha256) return;
+    previous.work.interrupt.abort(snapshotSourceError('preparing', 'packaged-bridge-changed'));
+    const joined = await settleWithin(
+      () => previous.work.settled,
+      remainingSnapshotSourceMs(deadline, 'bridge-readiness-deadline'),
+    );
+    if (joined.kind === 'deadline') {
+      throw snapshotSourceError('preparing', 'bridge-readiness-pending');
+    }
+    await bridge.assertCurrent?.(deadline);
+  }
+
   private async createSession(
     udid: string,
     input: SnapshotBridgeRequest,
@@ -388,23 +395,13 @@ export class SnapshotBridgeManager {
         }),
       };
       entry.session = session;
-      try {
-        await this.connectUntilReady(session, deadline, creation.interrupt.signal);
-        await input.bridge.assertCurrent?.(deadline);
-        assertOpen();
-        this.entries.set(udid, { phase: 'live', session });
-        return session;
-      } catch (error) {
-        const failure = expiry.signal.aborted
-          ? snapshotSourceError('timeout', 'bridge-startup-deadline')
-          : asSnapshotSourceError(error);
-        await this.removeSession(session, true);
-        if (failure.failureKind !== 'process-crash' && this.closed) {
-          throw closedSourceRefusal();
-        }
-        throw failure;
-      }
+      await this.connectUntilReady(session, deadline, creation.interrupt.signal);
+      await input.bridge.assertCurrent?.(deadline);
+      assertOpen();
+      this.entries.set(udid, { phase: 'live', session });
+      return session;
     } catch (error) {
+      if (entry.session) await this.removeSession(entry.session, true);
       if (!this.closed && creation.interrupt.signal.aborted) {
         throw creation.interrupt.signal.reason;
       }
