@@ -10,6 +10,10 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 import { writeCommandOutput } from '../commands/shared.ts';
 import { resolveCloudCatalogAccess } from './cloud-catalog-access.ts';
 
+const MAX_CATALOG_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_CATALOG_JSON_DEPTH = 32;
+const MAX_CATALOG_OUTPUT_LENGTH = 4 * 1024 * 1024;
+
 /** The catalog filters the cloud service applies. Each one is sent as a query parameter. */
 export type CloudCatalogFilters = {
   platform?: string;
@@ -45,7 +49,10 @@ export async function runCloudCatalog(options: {
     filters,
     catalogCredentials,
   });
-  await writeCommandOutput({ json }, view.data, () => renderCloudCatalogView(view.nodes));
+  await writeCommandOutput({ json }, view.data, () => {
+    const rendered = renderCloudCatalogView(view.nodes);
+    return rendered.trim() ? rendered : 'No cloud catalog offers to display.';
+  });
 }
 
 /** The authenticated catalog view for the filters. */
@@ -71,6 +78,7 @@ export async function fetchCloudCatalogView(
   const body = await readCloudJsonResponse<unknown>(response, {
     origin: url.origin,
     rejectedMessage: 'Cloud session API could not list the catalog.',
+    maxBytes: MAX_CATALOG_RESPONSE_BYTES,
   });
   const view = asCloudRecord(body);
   if (
@@ -78,6 +86,7 @@ export async function fetchCloudCatalogView(
     typeof view.version !== 'number' ||
     !Array.isArray(view.nodes) ||
     !Array.isArray(view.data) ||
+    !hasCatalogJsonDepth(body, 0) ||
     containsCloudCredential(body, [accessToken, ...(options.catalogCredentials ?? [])])
   ) {
     throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid catalog view.');
@@ -85,15 +94,37 @@ export async function fetchCloudCatalogView(
   return { version: view.version, nodes: view.nodes, data: view.data };
 }
 
+function hasCatalogJsonDepth(value: unknown, depth: number): boolean {
+  if (depth > MAX_CATALOG_JSON_DEPTH) return false;
+  if (Array.isArray(value)) {
+    return value.every((item) => hasCatalogJsonDepth(item, depth + 1));
+  }
+  const record = asCloudRecord(value);
+  return !record || Object.values(record).every((item) => hasCatalogJsonDepth(item, depth + 1));
+}
+
 const INDENT = '  ';
+
+type CatalogOutput = {
+  lines: string[];
+  length: number;
+};
+
+function appendLine(output: CatalogOutput, line: string): void {
+  output.length += line.length + 1;
+  if (output.length > MAX_CATALOG_OUTPUT_LENGTH) {
+    throw new AppError('COMMAND_FAILED', 'Cloud catalog display exceeds the output limit.');
+  }
+  output.lines.push(line);
+}
 
 type CatalogRow = { cells: string[]; book?: string };
 
 /** Renders the node kinds `heading`, `group`, `row`, `text` and `note`. Other kinds are skipped. */
 export function renderCloudCatalogView(nodes: readonly unknown[]): string {
-  const lines: string[] = [];
-  renderNodes(nodes, 0, undefined, lines);
-  return lines.join('\n');
+  const output: CatalogOutput = { lines: [], length: 0 };
+  renderNodes(nodes, 0, undefined, output);
+  return output.lines.join('\n');
 }
 
 /** Server text never reaches the terminal as a control sequence. */
@@ -115,12 +146,12 @@ function renderNodes(
   nodes: readonly unknown[],
   depth: number,
   columns: string[] | undefined,
-  lines: string[],
+  output: CatalogOutput,
 ): void {
   const pad = INDENT.repeat(depth);
   const rows: CatalogRow[] = [];
   const flushRows = () => {
-    lines.push(...table(columns, rows).map((line) => pad + line));
+    for (const line of table(columns, rows)) appendLine(output, pad + line);
     rows.length = 0;
   };
   for (const value of nodes) {
@@ -132,7 +163,7 @@ function renderNodes(
       continue;
     }
     flushRows();
-    renderNode(node, depth, lines);
+    renderNode(node, depth, output);
   }
   flushRows();
 }
@@ -143,32 +174,32 @@ function catalogRow(node: Record<string, unknown>): CatalogRow | undefined {
   return { cells: node.cells.map(printable), ...(book !== undefined && { book }) };
 }
 
-function renderNode(node: Record<string, unknown>, depth: number, lines: string[]): void {
+function renderNode(node: Record<string, unknown>, depth: number, output: CatalogOutput): void {
   const pad = INDENT.repeat(depth);
   const text = textOf(node, 'text');
   if (node.kind === 'heading' && text !== undefined) {
-    if (lines.length > 0) lines.push('');
-    lines.push(pad + text);
+    if (output.lines.length > 0) appendLine(output, '');
+    appendLine(output, pad + text);
   } else if (node.kind === 'text' && text !== undefined) {
-    lines.push(pad + text);
+    appendLine(output, pad + text);
   } else if (node.kind === 'note' && text !== undefined) {
-    lines.push(`${pad}Note: ${text}`);
+    appendLine(output, `${pad}Note: ${text}`);
   } else if (node.kind === 'group') {
-    renderGroup(node, depth, lines);
+    renderGroup(node, depth, output);
   }
 }
 
-function renderGroup(node: Record<string, unknown>, depth: number, lines: string[]): void {
+function renderGroup(node: Record<string, unknown>, depth: number, output: CatalogOutput): void {
   const title = textOf(node, 'title');
   if (title === undefined || !Array.isArray(node.children)) return;
-  lines.push(INDENT.repeat(depth) + title);
+  appendLine(output, INDENT.repeat(depth) + title);
   const columns = isTextArray(node.columns) ? node.columns.map(printable) : undefined;
-  renderNodes(node.children, depth + 1, columns, lines);
+  renderNodes(node.children, depth + 1, columns, output);
 }
 
 /** Left-aligned columns. A row's `book` hint is the last column. */
-function table(columns: string[] | undefined, rows: readonly CatalogRow[]) {
-  if (rows.length === 0) return [];
+function* table(columns: string[] | undefined, rows: readonly CatalogRow[]) {
+  if (rows.length === 0) return;
   const withBook = rows.some((row) => row.book !== undefined);
   const header = columns ? [...columns, ...(withBook ? ['book'] : [])] : undefined;
   const body = rows.map((row) => [...row.cells, ...(withBook ? [row.book ?? ''] : [])]);
@@ -179,12 +210,12 @@ function table(columns: string[] | undefined, rows: readonly CatalogRow[]) {
       widths[index] = Math.max(widths[index] ?? 0, cell.length);
     });
   }
-  return all.map((cells) =>
-    cells
+  for (const cells of all) {
+    yield cells
       .map((cell, index) => (index === cells.length - 1 ? cell : cell.padEnd(widths[index]!)))
       .join('  ')
-      .trimEnd(),
-  );
+      .trimEnd();
+  }
 }
 
 function isTextArray(value: unknown): value is string[] {

@@ -95,6 +95,39 @@ test('rejects a view that echoes a credential', async () => {
   });
 });
 
+test.each(['nodes', 'data'])(
+  'rejects deeply nested catalog %s before serialization',
+  async (field) => {
+    const nested = '['.repeat(10_000) + '0' + ']'.repeat(10_000);
+    const nodes = field === 'nodes' ? nested : '[]';
+    const data = field === 'data' ? nested : '[]';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(`{"version":1,"nodes":${nodes},"data":${data}}`)),
+    );
+    await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: 'Cloud session API returned an invalid catalog view.',
+    });
+  },
+);
+
+test('rejects an oversized catalog response', async () => {
+  stubView({ version: 1, nodes: [], data: ['x'.repeat(2 * 1024 * 1024)] });
+  await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { tooLarge: true },
+  });
+});
+
+test('rejects a table whose column padding would exceed the display limit', () => {
+  const label = 'x'.repeat(64 * 1024);
+  const rows = Array.from({ length: 64 }, () => ({ kind: 'row', cells: ['a', 'b'] }));
+  expect(() => renderCloudCatalogView([{ kind: 'row', cells: [label, 'b'] }, ...rows])).toThrow(
+    'Cloud catalog display exceeds the output limit.',
+  );
+});
+
 test('reports a rejected request and an unreachable server without raw response text', async () => {
   vi.stubGlobal(
     'fetch',

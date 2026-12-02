@@ -214,6 +214,26 @@ test('renders the cloud catalog view in text, prints its data as JSON and sends 
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
+test('catalog applies configured filters and gives explicit CLI filters precedence', async () => {
+  const config = path.join(mkdtempForTestSync('agent-device-catalog-filters-'), 'config.json');
+  fs.writeFileSync(
+    config,
+    JSON.stringify({ platform: 'android', device: 'tablet', osVersion: '14' }),
+  );
+  const fetchMock = vi.fn(async (_url: URL) => Response.json(emptyView));
+  vi.stubGlobal('fetch', fetchMock);
+  const env = {
+    AGENT_DEVICE_CONFIG: config,
+    AGENT_DEVICE_CLOUD_API_KEY: 'catalog-fixture-key',
+  };
+
+  const result = await runCliCapture(['connect', 'cloud', 'list', '--device', 'tv'], { env });
+
+  expect(result.code, result.stdout + result.stderr).toBeNull();
+  expect(fetchMock.mock.calls[0]?.[0].search).toBe('?platform=android&os=14&device=tv');
+  expect(result.stdout).toBe('No cloud catalog offers to display.\n');
+});
+
 test('an ambient self-hosted token does not hide a stored default-cloud login', async () => {
   const stateDir = storeSession(DEFAULT_CLOUD_BASE_URL);
   const fetchMock = vi.fn(async (url: URL, _init: RequestInit) =>
