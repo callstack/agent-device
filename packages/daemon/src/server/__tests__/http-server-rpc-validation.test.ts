@@ -601,3 +601,46 @@ async function postCommandRpc(
   });
   return { status: response.status, body: (await response.json()) as RpcErrorResponse };
 }
+
+test.for(['install_from_source', 'release_materialized_paths'])(
+  '%s validates every backend alias before dispatch',
+  async (method, t) => {
+    if (await skipWhenLoopbackUnavailable(t)) return;
+    let dispatched = 0;
+    const server = await createDaemonHttpServer({
+      cwd: process.cwd(),
+      env: {},
+      handleRequest: async () => {
+        dispatched++;
+        return { ok: true };
+      },
+    });
+    try {
+      const port = await listenOnLoopback(server);
+      for (const backend of ['not-a-backend', 42]) {
+        const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: method,
+            method: `agent_device.${method}`,
+            params: {
+              platform: 'android',
+              source: { kind: 'url', url: 'https://example.com/app.apk' },
+              materializationId: 'retained-output',
+              backend,
+              leaseBackend: 'android-instance',
+            },
+          }),
+        });
+        const body = (await response.json()) as RpcErrorResponse;
+        assert.equal(response.status, 400);
+        assert.equal(body.error?.data?.code, 'INVALID_ARGS');
+      }
+      assert.equal(dispatched, 0);
+    } finally {
+      await closeLoopbackServer(server);
+    }
+  },
+);

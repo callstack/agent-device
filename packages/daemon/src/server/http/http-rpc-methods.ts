@@ -5,7 +5,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { readDevicePin } from '@agent-device/contracts/device';
 import { AppError } from '@agent-device/kernel/errors';
 import type { CommandRpcParams, DaemonInstallSource } from '@agent-device/kernel/contracts';
-import { commandRpcParamsSchema } from '@agent-device/kernel/contracts';
+import { commandRpcParamsSchema, readLeaseBackend } from '@agent-device/kernel/contracts';
 import {
   readLeaseAllocateProviderFlags,
   type LeaseScope,
@@ -226,6 +226,16 @@ function readLeaseLabelParams(params: Record<string, unknown>) {
   const displaced: Record<string, unknown[]> = {};
   for (const [field, keys] of Object.entries(LEASE_LABEL_PARAMS)) {
     const values = keys.map((key) => params[key]).filter((value) => value !== undefined);
+    if (
+      field === 'leaseBackend' &&
+      values.some(
+        (value) =>
+          typeof value !== 'string' ||
+          (value.trim() !== '' && readLeaseBackend(value) === undefined),
+      )
+    ) {
+      throw new AppError('INVALID_ARGS', 'Invalid lease backend.', { field: 'leaseBackend' });
+    }
     const label = values.findIndex((value) => typeof value === 'string');
     if (label >= 0) meta[field] = values[label] as string;
     displaced[field] = values.filter((_, index) => index !== label);
