@@ -250,13 +250,7 @@ async function startRecording(
   if (session.screenRecording) {
     return { ok: false, error: { code: 'INVALID_ARGS', message: 'recording already in progress' } };
   }
-  const { tenantId, leaseId } = resolveRecordingOwner(params.req, session);
-  if (leaseId !== undefined && !tenantId) {
-    throw new AppError('UNAUTHORIZED', 'Leased recording requires a tenant owner', {
-      reason: LEASE_REASONS.scopeRequired.reason,
-      field: 'tenantId',
-    });
-  }
+  const { tenantId, leaseId } = resolveRecordingStartOwner(params.req, session);
   const draft = ref
     ? undefined
     : bindRecordOnlyScreenRecording(params.sessionStore, params.sessionName, session);
@@ -541,6 +535,17 @@ function resolveRecordingOwner(
 ): { tenantId?: string; leaseId?: string } {
   const owner = req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(req, session);
   if (owner.tenantId === '' && owner.leaseId === undefined) return {};
+  return owner;
+}
+
+function resolveRecordingStartOwner(req: DaemonRequest, session: SessionState) {
+  const owner = resolveRecordingOwner(req, session);
+  if (owner.leaseId !== undefined && !owner.tenantId) {
+    throw new AppError('UNAUTHORIZED', 'Leased recording requires a tenant owner', {
+      reason: LEASE_REASONS.scopeRequired.reason,
+      field: 'tenantId',
+    });
+  }
   return owner;
 }
 
