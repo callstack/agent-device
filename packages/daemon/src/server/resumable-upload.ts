@@ -87,7 +87,6 @@ type ResumableUploadEntry = {
   /** Aborts the active receive with the ticket's typed expiry. */
   activeReceive?: AbortController;
   closed: boolean;
-  finalized: boolean;
   reservation: UploadCapacityReservation;
 };
 
@@ -117,8 +116,7 @@ export function beginResumableUpload(
   try {
     publish(ticket);
   } catch (error) {
-    if (!existing) {
-      closeEntry(entry);
+    if (!existing && closeEntry(entry)) {
       removeStagedUpload(entry.tempDir, entry.reservation.release);
     }
     throw error;
@@ -253,7 +251,7 @@ export async function finalizeResumableUpload(
         ensureActive();
         const artifactPath = await materializeFinalArtifact(entry, signal);
         ensureActive();
-        markFinalized(entry);
+        closeEntry(entry);
         return {
           artifactPath,
           tempDir: entry.tempDir,
@@ -295,7 +293,6 @@ function createResumableUploadEntry(
       generation: 0,
       tail: Promise.resolve(),
       closed: false,
-      finalized: false,
       reservation,
     };
     RESUMABLE_UPLOADS_BY_ID().set(id, entry);
@@ -331,17 +328,14 @@ function disarmResumableUploadTimer(entry: ResumableUploadEntry): void {
 }
 
 function expireEntry(entry: ResumableUploadEntry, generation: number): void {
-  if (entry.generation !== generation || entry.closed) return;
-  closeEntry(entry);
+  if (entry.generation !== generation || !closeEntry(entry)) return;
   entry.activeReceive?.abort(
     new AppError('COMMAND_FAILED', 'Upload expired while receiving data', {
       reason: TENANT_RESOURCE_REASONS.expired.reason,
     }),
   );
   const cleanup = entry.tail.then(async () => {
-    if (!entry.finalized) {
-      await removeStagedUploadAsync(entry.tempDir, entry.reservation.release);
-    }
+    await removeStagedUploadAsync(entry.tempDir, entry.reservation.release);
   });
   entry.tail = cleanup.catch(() => {});
 }
@@ -410,16 +404,11 @@ async function materializeFinalArtifact(
   return artifactPath;
 }
 
-function markFinalized(entry: ResumableUploadEntry): void {
-  entry.finalized = true;
-  closeEntry(entry);
-}
-
 async function cleanupTerminalFinalizeFailure(
   entry: ResumableUploadEntry,
   originalError: unknown,
 ): Promise<unknown> {
-  closeEntry(entry);
+  if (!closeEntry(entry)) return originalError;
   try {
     await removeStagedUploadAsync(entry.tempDir, entry.reservation.release);
     return originalError;
@@ -437,16 +426,17 @@ async function cleanupTerminalFinalizeFailure(
 }
 
 async function terminateEntry(entry: ResumableUploadEntry): Promise<void> {
-  closeEntry(entry);
+  if (!closeEntry(entry)) return;
   await removeStagedUploadAsync(entry.tempDir, entry.reservation.release).catch(() => {});
 }
 
-function closeEntry(entry: ResumableUploadEntry): void {
-  if (entry.closed) return;
+function closeEntry(entry: ResumableUploadEntry): boolean {
+  if (entry.closed) return false;
   entry.closed = true;
   if (entry.timer) clearTimeout(entry.timer);
   RESUMABLE_UPLOADS_BY_ID().delete(entry.id);
   RESUMABLE_UPLOADS_BY_KEY().delete(entry.key);
+  return true;
 }
 
 function requireResumableUpload(

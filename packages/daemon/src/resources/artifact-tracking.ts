@@ -80,6 +80,7 @@ type ArtifactEntry = {
 type ArtifactTrackingState = {
   artifacts: Map<string, ArtifactEntry>;
   uploads: Map<string, UploadEntry>;
+  onStagedUploadCleanupDeferred?: (tempDir: string, error: unknown, retryDelayMs: number) => void;
 };
 
 const ARTIFACT_TRACKING_SLOT = Symbol('artifactTracking');
@@ -100,6 +101,12 @@ const artifactTracking = (): ArtifactTrackingState =>
   );
 const pendingArtifacts = () => artifactTracking().artifacts;
 const pendingUploads = () => artifactTracking().uploads;
+
+export function setStagedUploadCleanupDiagnostic(
+  emit: NonNullable<ArtifactTrackingState['onStagedUploadCleanupDeferred']>,
+): void {
+  artifactTracking().onStagedUploadCleanupDeferred = emit;
+}
 
 /** What a finished request registers for each artifact it hands back to the client. */
 export type DownloadableArtifactRegistration = {
@@ -600,10 +607,19 @@ export function cleanupUploadedArtifact(uploadId: string): void {
 }
 
 export function removeStagedUpload(tempDir: string, releaseReservation?: () => void): void {
+  removeStagedUploadSync(tempDir, releaseReservation, true);
+}
+
+function removeStagedUploadSync(
+  tempDir: string,
+  releaseReservation: (() => void) | undefined,
+  firstAttempt: boolean,
+): void {
   try {
     fs.rmSync(tempDir, { recursive: true, force: true });
-  } catch {
+  } catch (error) {
     retryRemoval(tempDir, releaseReservation);
+    if (firstAttempt) reportStagedUploadCleanupDeferred(tempDir, error);
     return;
   }
   releaseReservation?.();
@@ -617,6 +633,7 @@ export async function removeStagedUploadAsync(
     await fs.promises.rm(tempDir, { recursive: true, force: true });
   } catch (error) {
     retryRemoval(tempDir, releaseReservation);
+    reportStagedUploadCleanupDeferred(tempDir, error);
     throw error;
   }
   releaseReservation();
@@ -624,7 +641,11 @@ export async function removeStagedUploadAsync(
 
 function retryRemoval(tempDir: string, releaseReservation?: () => void): void {
   setTimeout(
-    () => removeStagedUpload(tempDir, releaseReservation),
+    () => removeStagedUploadSync(tempDir, releaseReservation, false),
     STAGED_UPLOAD_RETRY_DELAY_MS,
   ).unref();
+}
+
+function reportStagedUploadCleanupDeferred(tempDir: string, error: unknown): void {
+  artifactTracking().onStagedUploadCleanupDeferred?.(tempDir, error, STAGED_UPLOAD_RETRY_DELAY_MS);
 }

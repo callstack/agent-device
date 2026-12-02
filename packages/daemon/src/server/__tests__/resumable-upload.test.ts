@@ -172,6 +172,43 @@ test('expiry aborts an active receive and invalidates the ticket after rollback'
   }
 });
 
+test('expiry owns staged removal when active receive rollback fails', async () => {
+  vi.useFakeTimers();
+  const accepted = acceptedWrite();
+  const truncate = vi.spyOn(fs.promises, 'truncate').mockRejectedValueOnce(new Error('busy'));
+  const remove = vi.spyOn(fs.promises, 'rm').mockRejectedValueOnce(new Error('busy'));
+  const retry = vi.spyOn(fs, 'rmSync');
+  const uploadId = beginUpload(Buffer.from('AB')).uploadId;
+  const body = requestStream();
+  const receiving = receiveResumableUploadChunk({
+    uploadId,
+    req: body,
+    onAcceptedBytes: accepted.resolve,
+  });
+  const rolledBack = assert.rejects(
+    receiving,
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'UPLOAD_ROLLBACK_FAILED',
+  );
+  try {
+    body.write('A');
+    await accepted.promise;
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    await rolledBack;
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(truncate.mock.calls.length, 1);
+    assert.equal(remove.mock.calls.length, 1);
+    assert.equal(retry.mock.calls.length, 0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    assert.equal(retry.mock.calls.length, 1);
+  } finally {
+    body.destroy();
+    await vi.advanceTimersByTimeAsync(30_000);
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
 test('an ignored out-of-order chunk does not extend upload expiry', async () => {
   vi.useFakeTimers();
   try {

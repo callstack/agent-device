@@ -21,7 +21,10 @@ import {
   resolveDaemonServerMode,
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
-import { trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
+import {
+  setStagedUploadCleanupDiagnostic,
+  trackDownloadableArtifact,
+} from '../../resources/artifact-tracking.ts';
 import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import {
   loadDaemonPolicy,
@@ -216,6 +219,13 @@ async function startDaemonRuntimeOnHost(
   const { baseDir, infoPath, logPath, sessionsDir } = daemonPaths;
   // A daemon from another build, or embedded, reaches the root without the launcher's admission.
   admitDaemonStateRoot({ paths: daemonPaths, mode: 'establish' });
+  setStagedUploadCleanupDiagnostic((tempDir, error, retryDelayMs) => {
+    void emitDaemonDiagnostic(logPath, 'staged_upload_cleanup_deferred', {
+      tempDir,
+      error: normalizeError(error),
+      retryDelayMs,
+    }).catch(() => {});
+  });
   const daemonServerMode = resolveDaemonServerMode(env.AGENT_DEVICE_DAEMON_SERVER_MODE);
   const retainArtifacts = isEnvTruthy(env.AGENT_DEVICE_RETAIN_ARTIFACTS);
   // ADR 0029: a policy that cannot be read or validated stops startup; the daemon never runs
