@@ -110,6 +110,37 @@ if ('cloudArtifacts' in result) {
 }
 ```
 
+## Coordinate units
+
+Android reports geometry in physical pixels by default. Set `coordinateUnit: 'dp'` on the client config, or on one call, to work in density-independent pixels instead. Check `coordinates.unit` before you use a result's geometry:
+
+```ts
+import { createAgentDeviceClient } from 'agent-device';
+
+// Assumes a session is already open on the device, for example with client.apps.open().
+const client = createAgentDeviceClient({ coordinateUnit: 'dp' });
+const snapshot = await client.capture.snapshot();
+if (snapshot.coordinates?.unit === 'dp') {
+  await client.interactions.press({ x: 120, y: 340 }); // dp
+}
+await client.capture.snapshot({ coordinateUnit: 'native' }); // the native unit for this call
+```
+
+With `coordinateUnit: 'dp'`:
+
+- Node rects, `viewport`, the keyboard `frame`, the points that press, find, swipe, gesture, and scroll report, audit finding rects, screenshot overlay `rect`s, and the geometry in error `details` are in dp. Values keep their fraction. An overlay's `overlayRect` and `center` stay in image pixels. An Android screenshot also reports `pixelDensity`, `logicalWidth`, and `logicalHeight`, except a `--scale`d capture, whose image is not at the display's pixels.
+- On Android, the points, gesture deltas, fling `distance`, scroll `pixels`, and press `jitterPx` you send are dp, rounded to whole pixels, in a batch step too. They may carry a fraction, and a positive amount becomes at least one pixel. On every other platform, dp is the native unit, so the request goes as sent. Without `coordinateUnit: 'dp'`, nothing changes: fling `distance` and `jitterPx` must be whole numbers, and a native batch refuses a fractional amount before it sends any step. The `jitterPx` limit of 100 pixels applies after the conversion, so the dp limit is 100 divided by the density. A `.ad` script recorded in dp mode keeps physical pixels, and a replay or Maestro flow never inherits the unit.
+- A command that carries screen geometry names its unit in `coordinates` once the request reached a device, and an error in `details.coordinates`: `{ unit: 'dp', pixelDensity }`; `{ unit: 'px' }`, physical pixels on an Android device with no density source, and the native pixels of the web, Linux, HarmonyOS, and Vega, where nothing is converted; or `{ unit: 'pt' }` on Apple targets. Other commands, and requests refused before a device was chosen, carry no label. Text in `message` and `warning` fields stays in the native unit.
+- When no density is known for a request before dispatch, a dp request that sends points, deltas, distances, or pixel amounts is refused with `coordinate_unit_density_unknown` before anything reaches the device. Pass `coordinateDensity`, or send native pixels. A dp batch on a hosted device without `coordinateDensity` is refused this way before its first step runs. A read or a request with no geometry of its own still answers, in pixels labeled `px`.
+
+Each request finds its own density, and nothing carries over to the next request:
+
+- A request that captures, such as `snapshot`, `find`, a cropped screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
+- Otherwise, the device answers one density read made for the request: `adb shell wm density` on a local device or a Limrun emulator, and UiAutomator2's `mobile: deviceInfo` on a WebDriver device such as BrowserStack or TestMu AI. A request that sends coordinates makes this read before it dispatches.
+- When neither answers, it uses the `coordinateDensity` you pass, the `pixelDensity` of an earlier `coordinates` label. A Revyl device has no density read, so its geometry is labeled `px` and a dp request that sends geometry needs `coordinateDensity`.
+
+So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request. A `coordinateDensity` you pass is used only when the device answers no read, and it stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
+
 ## Daemon lifecycle
 
 A client talks to one local daemon per state directory. `daemonLifecycle` says who owns that daemon.

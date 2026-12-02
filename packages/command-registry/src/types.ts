@@ -213,6 +213,8 @@ export type TargetIdentityVerification = 'pre-dispatch' | 'post-resolution';
  *                   command-owned fields in daemon responses. This keeps
  *                   response shaping on the same descriptor surface as other
  *                   command traits.
+ *  - `carriesScreenGeometry` — set when the command carries screen geometry,
+ *                   which the daemon converts for `coordinateUnit: 'dp'`.
  *  - `catalog` — command identity projection metadata. Every descriptor
  *                   declares its catalog group explicitly.
  *  - `frameworkTier` — which default tool set a framework adapter includes a
@@ -234,6 +236,11 @@ type CommandDescriptorBase = {
   deviceClaimPolicy: DeviceClaimPolicy;
   postActionObservation?: PostActionObservationSupport;
   responseDataTransform?: CommandResponseDataTransform;
+  /**
+   * The command's request or response carries screen geometry, which the daemon converts between
+   * Android physical pixels and dp for a `coordinateUnit: 'dp'` request.
+   */
+  carriesScreenGeometry?: true;
   catalog: CommandCatalogFacet;
   /** Required iff `catalog.group === 'public'`; see {@link CommandFrameworkTier}. */
   frameworkTier?: CommandFrameworkTier;

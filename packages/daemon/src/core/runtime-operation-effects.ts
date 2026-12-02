@@ -84,6 +84,7 @@ export const RUNTIME_OPERATION_EFFECTS: Readonly<
   querySelector: 'repeatable',
   readAlert: 'repeatable',
   readClipboard: 'repeatable',
+  readDisplayDensity: 'repeatable',
   readSetting: 'repeatable',
   readTextAtPoint: 'repeatable',
   resolveOpenTarget: 'repeatable',

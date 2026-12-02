@@ -388,11 +388,16 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     providerScope: RequestPlatformProviderScope;
     allowReplayActions: boolean;
   }): Promise<DaemonResponse> {
-    const { lockedScope, providerScope, allowReplayActions } = params;
-    return await discloseRequestDispatch(
-      lockedScope.req,
-      lockedScope.dispatchLedger,
-      async () => await routeLockedRequest({ lockedScope, providerScope, allowReplayActions }),
+    const { providerScope, allowReplayActions } = params;
+    const { runInCoordinateUnit } = await import('./coordinate-unit.ts');
+    return await runInCoordinateUnit(
+      params.lockedScope,
+      async (lockedScope) =>
+        await discloseRequestDispatch(
+          lockedScope.req,
+          lockedScope.dispatchLedger,
+          async () => await routeLockedRequest({ lockedScope, providerScope, allowReplayActions }),
+        ),
     );
   }
 
@@ -933,18 +938,23 @@ function applyResponseLevelView(
   const view = RESPONSE_VIEWS[req.command];
   if (!view) return response;
   const data = response.data ?? {};
-  // A view narrows a command's own result; remote script delivery facts are not part of it.
-  const delivery = Object.fromEntries(
-    SCRIPT_DELIVERY_FIELDS.filter((field) => data[field] !== undefined).map((field) => [
+  // A view narrows a command's own result; remote script delivery facts and the coordinate unit
+  // label are not part of it.
+  const kept = Object.fromEntries(
+    LEVEL_INDEPENDENT_FIELDS.filter((field) => data[field] !== undefined).map((field) => [
       field,
       data[field],
     ]),
   );
-  return { ok: true, data: { ...view(data, level), ...delivery } };
+  return { ok: true, data: { ...view(data, level), ...kept } };
 }
 
-/** The remote recording facts (ADR 0016) that every response level keeps. */
-const SCRIPT_DELIVERY_FIELDS = ['scriptPublicationId', 'scriptDeliveryFailure'] as const;
+/** The remote recording facts (ADR 0016) and the coordinate unit label every level keeps. */
+const LEVEL_INDEPENDENT_FIELDS = [
+  'scriptPublicationId',
+  'scriptDeliveryFailure',
+  'coordinates',
+] as const;
 
 // Diagnostic phases emitted once per real iOS-runner round-trip. `..._command_send`
 // is the command itself; `..._readiness_preflight` is the pre-command uptime probe

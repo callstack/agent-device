@@ -1,5 +1,6 @@
 import type { DaemonConnection, EnsureDaemonOptions } from '@agent-device/contracts/client';
 import {
+  assertDpCoordinatesCapability,
   assertLeaseAdmissionCapability,
   type DaemonPaths,
 } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -165,6 +166,8 @@ async function sendToDaemonOnHost(
     daemon,
     settings,
     async () => {
+      // Inside the cleanup-managed send, so a one-shot daemon still retires when this refuses.
+      if (req.meta?.coordinateUnit === 'dp') assertDpCoordinatesCapability(info.capabilities);
       const response = await withDiagnosticTimer(
         'daemon_request',
         async () => {

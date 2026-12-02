@@ -347,6 +347,7 @@ async function captureAndroidUiHierarchyWithHelper(
   );
   try {
     return await captureAndroidHelperContentWithinWindow({
+      device,
       options,
       adb,
       adbProvider: resolveAndroidAdbProvider(device, options.helperAdb),
@@ -365,6 +366,7 @@ async function captureAndroidUiHierarchyWithHelper(
  * window has closed by the time the next attempt would start.
  */
 async function captureAndroidHelperContentWithinWindow(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
@@ -574,6 +576,7 @@ type AndroidHelperContentAttempt =
   | { outcome: 'unusable'; decision: AndroidHelperContentRecoveryDecision };
 
 async function captureAndroidHelperContentAttempt(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
@@ -618,6 +621,10 @@ async function captureAndroidHelperContentAttempt(params: {
     };
   }
 
+  // Every parsed reply measured the display, even one whose tree is about to be rejected. Loaded
+  // here, on the capture path, to keep the module out of this package's eager import closure.
+  const { recordDisplayDensity } = await import('@agent-device/host-kit/display-density-scope');
+  recordDisplayDensity(params.device.id, helperCapture.metadata.pixelDensity);
   const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
     foregroundAppPackage: options.appBundleId,
   });

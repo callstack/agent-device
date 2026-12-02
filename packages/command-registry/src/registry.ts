@@ -439,6 +439,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   // -- snapshot (route: snapshot) --
   {
     name: 'snapshot',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/capture/snapshot.ts'] as const }
@@ -481,6 +482,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'audit',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/capture/snapshot.ts'] as const }
@@ -496,6 +498,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   ...DEVICE_OPERATION_COMMAND_DESCRIPTORS.captureAndSystem,
   {
     name: 'find',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -838,6 +841,11 @@ export function resolveCommandResponseDataTransform(
 ): CommandResponseDataTransform | undefined {
   if (command === undefined) return undefined;
   return RESPONSE_DATA_TRANSFORM_BY_COMMAND.get(command);
+}
+
+/** Whether a command carries screen geometry (see `carriesScreenGeometry`). */
+export function commandCarriesScreenGeometry(command: string): boolean {
+  return COMMAND_DESCRIPTOR_BY_NAME.get(command)?.carriesScreenGeometry === true;
 }
 
 export function resolveCommandRecordsSessionAction(command: string | undefined): boolean {

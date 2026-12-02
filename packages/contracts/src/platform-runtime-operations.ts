@@ -319,6 +319,9 @@ const gestureTargetAuthoredDragUse = defineUse({
  */
 export const gestureViewportRuntimeUse = defineUse({ required: ['gestureViewport'] });
 
+/** The owner's own display density read, for converting dp at the coordinate boundary. */
+export const displayDensityRuntimeUse = defineUse({ required: ['readDisplayDensity'] });
+
 /**
  * `scroll <direction>` executes one pass, and the capture that lets it answer with the movement it
  * observed (#2714) is CONDITIONAL — not `preferred`, not `required` (ADR 0019 §2). Not preferred:

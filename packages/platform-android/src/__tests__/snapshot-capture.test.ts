@@ -7,6 +7,7 @@ import {
   androidSnapshotPublicationInput,
   androidSnapshotViewportFromHelperMetadata,
 } from '../snapshot-capture.ts';
+import { openDisplayDensityScope } from '@agent-device/host-kit/display-density-scope';
 import { snapshotAndroid } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
@@ -32,6 +33,7 @@ function helperAdbServing(
   xml: string = SCREEN_XML,
   counts: { windowCount: number; nodeCount: number } = { windowCount: 1, nodeCount: 1 },
   resultLines: readonly string[] = [],
+  pixelDensity: string | null = '2.625',
 ): AndroidAdbExecutor {
   const displayKeys =
     display.width !== undefined && display.height !== undefined
@@ -62,7 +64,7 @@ function helperAdbServing(
     `INSTRUMENTATION_RESULT: nodeCount=${counts.nodeCount}`,
     'INSTRUMENTATION_RESULT: truncated=false',
     'INSTRUMENTATION_RESULT: elapsedMs=12',
-    'INSTRUMENTATION_RESULT: pixelDensity=2.625',
+    ...(pixelDensity === null ? [] : [`INSTRUMENTATION_RESULT: pixelDensity=${pixelDensity}`]),
     ...displayKeys,
     ...resultLines,
     'INSTRUMENTATION_CODE: 0',
@@ -98,6 +100,48 @@ test('snapshotAndroid publishes the display the helper measured (#3182)', async 
     false,
     'the backend metadata carries no second copy of the display read',
   );
+});
+
+test('each helper capture records its density, and one without a density records none', async () => {
+  const captured = { ...device, id: 'emulator-density-capture' };
+  const densities = openDisplayDensityScope();
+
+  await densities.run(
+    async () => await snapshotAndroid(captured, { helperAdb: helperAdbServing(), helperArtifact }),
+  );
+  assert.equal(densities.measured(captured.id), 2.625);
+
+  await densities.run(
+    async () =>
+      await snapshotAndroid(captured, {
+        helperAdb: helperAdbServing({}, SCREEN_XML, { windowCount: 1, nodeCount: 1 }, [], null),
+        helperArtifact,
+      }),
+  );
+  assert.equal(densities.measured(captured.id), undefined);
+});
+
+test('a helper reply whose tree is rejected still records the density it measured', async () => {
+  const rejected = { ...device, id: 'emulator-density-rejected' };
+  const densities = openDisplayDensityScope();
+
+  await expect(
+    densities.run(
+      async () =>
+        await snapshotAndroid(rejected, {
+          helperAdb: helperAdbServing(
+            {},
+            '<?xml version="1.0"?><hierarchy rotation="0"></hierarchy>',
+            { windowCount: 0, nodeCount: 0 },
+            ['INSTRUMENTATION_RESULT: rootPresent=false'],
+            '3',
+          ),
+          helperArtifact,
+          transient: { settleBy: Date.now() },
+        }),
+    ),
+  ).rejects.toThrow();
+  assert.equal(densities.measured(rejected.id), 3);
 });
 
 test('the Android viewport survives the publication adapter into the daemon capture (#3182)', async () => {

@@ -215,6 +215,7 @@ export function createUnavailablePlatformRuntimeFacts(
       performMultiTouchGesturePlan: frozen.gesture,
       performTargetAuthoredDrag: frozen.gesture,
       gestureViewport: frozen.gesture,
+      readDisplayDensity: frozen.gesture,
       scrollDirection: frozen.scroll,
       typeText: frozen.typeText,
       tapPoint: frozen.touch,

@@ -97,6 +97,9 @@ const DAEMON_CAPABILITY_REFUSAL_REASONS = {
   scriptArtifactsUnsupported: { reason: 'remote_script_artifacts_unsupported' },
   // The daemon reports no lease-admission capability, so it cannot check a lease no heartbeat checked.
   leaseAdmissionUnsupported: { reason: 'lease_admission_unsupported' },
+  // The daemon reports no android-dp-coordinates capability, so the client refuses the dp request
+  // before sending it; nothing reached the daemon.
+  dpCoordinatesUnsupported: { reason: 'dp_coordinates_unsupported' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 /** What the operator is told, per problem: how the component fails, and what ends it. */
@@ -309,11 +312,14 @@ export function resolveDaemonTransportPreference(
 // `checked-rpc`: the daemon's HTTP server serves the checked RPC route (ADR 0006). Every daemon that
 // serves it also serves `script-artifacts`. `lease-admission`: request admission refuses an inactive or
 // unknown lease before dispatch with `dispatched: no`, so a client may skip its lease heartbeat.
+// `android-dp-coordinates`: the daemon honors `meta.coordinateUnit: 'dp'` and labels each converted
+// response with `coordinates`.
 export const DAEMON_CAPABILITIES = [
   'quiesce',
   'script-artifacts',
   'checked-rpc',
   'lease-admission',
+  'android-dp-coordinates',
 ] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
@@ -457,6 +463,20 @@ export function assertScriptArtifactsCapability(capabilities: readonly string[] 
     reason: DAEMON_CAPABILITY_REFUSAL_REASONS.scriptArtifactsUnsupported.reason,
     daemonRequestSent: false,
     hint: 'Upgrade the daemon that owns the session. Through a proxy, the upstream daemon must report the script-artifacts capability in its /health response.',
+  });
+}
+
+/**
+ * Refuses, before the send, a `coordinateUnit: 'dp'` request to a daemon that does not report
+ * `android-dp-coordinates`: such a daemon ignores the unit and reads the request's points as pixels.
+ */
+export function assertDpCoordinatesCapability(capabilities: readonly string[] | undefined): void {
+  if (capabilities?.includes('android-dp-coordinates')) return;
+  throw new AppError('UNSUPPORTED_OPERATION', 'The daemon does not convert coordinates to dp.', {
+    reason: DAEMON_CAPABILITY_REFUSAL_REASONS.dpCoordinatesUnsupported.reason,
+    daemonRequestSent: false,
+    dispatched: 'no',
+    hint: 'Upgrade the daemon, or send coordinateUnit native and convert with androidSnapshot.pixelDensity. Through a proxy, the upstream daemon must report android-dp-coordinates in its /health response.',
   });
 }
 

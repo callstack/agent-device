@@ -77,6 +77,7 @@ export const RUNTIME_OPERATION_NAMES = [
   'querySelector',
   'readAlert',
   'readClipboard',
+  'readDisplayDensity',
   'readSetting',
   'readTextAtPoint',
   'resolveOpenTarget',

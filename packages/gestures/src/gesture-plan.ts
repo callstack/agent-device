@@ -664,7 +664,7 @@ function trajectoryOutOfBounds(
       ...details,
       viewport,
       reason: GESTURE_PLAN_REFUSAL_REASONS.trajectoryOutOfBounds.reason,
-      hint: `${point ? 'Use the coordinate units snapshot reports: points on Apple platforms, not screenshot pixels. ' : ''}Move the gesture away from the edge or reduce its translation, scale, or rotation.`,
+      hint: `${point ? 'Use the coordinate units snapshot reports: points on Apple platforms, physical pixels on Android (dp under coordinateUnit dp), not screenshot pixels. ' : ''}Move the gesture away from the edge or reduce its translation, scale, or rotation.`,
     },
   );
 }

@@ -345,7 +345,11 @@ export type { AndroidImeHelperArtifact, AndroidImeHelperManifest } from './helpe
 export type { AndroidAdbEnvironment, AndroidAdbFileHost, AndroidAdbHost } from './adb-host.ts';
 export { ensureAndroidSdkPathConfigured } from './sdk.ts';
 export { fillAndroid, typeAndroid } from './text-input.ts';
-export { executeAndroidTouchPlan, readAndroidGestureViewport } from './touch-executor.ts';
+export {
+  executeAndroidTouchPlan,
+  readAndroidDisplayDensity,
+  readAndroidGestureViewport,
+} from './touch-executor.ts';
 export {
   ANDROID_TOUCH_HELPER_GESTURE_PHASE,
   ANDROID_TOUCH_PLAN_PROTOCOL,

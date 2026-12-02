@@ -97,6 +97,7 @@ const DAEMON_HTTP_CAPABILITIES = [
   'script-artifacts',
   DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
   'lease-admission',
+  'android-dp-coordinates',
 ];
 
 export async function createDaemonHttpServer(options: {

@@ -224,6 +224,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     // stuck Apple runner work.
     {
       name: 'click',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -248,6 +249,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'fill',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -263,6 +265,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'longpress',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -283,6 +286,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'hover',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -304,6 +308,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'press',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -340,6 +345,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'get',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -391,6 +397,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'gesture',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -480,6 +487,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'scroll',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/daemon/src/execution/scroll-runtime.ts'] as const }
         : {}),
@@ -496,6 +504,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'swipe',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -519,6 +528,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'focus',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -532,6 +542,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'screenshot',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? {

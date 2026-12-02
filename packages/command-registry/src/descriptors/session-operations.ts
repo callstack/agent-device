@@ -382,6 +382,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'open',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'acquire-session',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/management/app.ts'] as const }

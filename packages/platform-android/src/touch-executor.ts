@@ -1,6 +1,7 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { resolveAndroidTouchProvider } from './adb-executor.ts';
+import { runAndroidShell } from './adb.ts';
 import {
   executeAndroidTouchHelperPlan,
   readAndroidTouchHelperViewportReading,
@@ -58,4 +59,35 @@ export async function readAndroidGestureViewportReading(
     return { viewport: validateAndroidGestureViewport(await provider.gestureViewport()) };
   }
   return await readAndroidTouchHelperViewportReading(device, helper);
+}
+
+/** A `wm density` read answers in milliseconds; this bounds one that stalls. */
+const DISPLAY_DENSITY_READ_TIMEOUT_MS = 5_000;
+
+/**
+ * Physical pixels per dp of the device's display, from one `adb shell wm density` read through the
+ * device's adb (local, or the provider's own route when one is in scope); `undefined` when the read
+ * fails or prints no density.
+ */
+export async function readAndroidDisplayDensity(
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  const result = await runAndroidShell(device, ['wm', 'density'], {
+    allowFailure: true,
+    timeoutMs: DISPLAY_DENSITY_READ_TIMEOUT_MS,
+    signal,
+  });
+  return result.exitCode === 0 ? parseAndroidWmDensity(result.stdout) : undefined;
+}
+
+/**
+ * Reads `adb shell wm density`. With an override set it prints `Override density:` beside
+ * `Physical density:`, and the override is what apps lay out with, so it wins. Android defines one
+ * dp as one pixel at 160 dpi.
+ */
+export function parseAndroidWmDensity(stdout: string): number | undefined {
+  const line = /Override density:\s*(\d+)/.exec(stdout) ?? /Physical density:\s*(\d+)/.exec(stdout);
+  const dpi = Number(line?.[1]);
+  return Number.isFinite(dpi) && dpi > 0 ? dpi / 160 : undefined;
 }

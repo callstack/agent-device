@@ -3,6 +3,7 @@ import type { SettleObservation } from './interaction.ts';
 import type { ScrollDirection } from './scroll-gesture.ts';
 import { SCROLL_REASONS } from './scroll-reasons.ts';
 import type { Rect } from '@agent-device/kernel/snapshot';
+import type { ResponseCoordinates } from '@agent-device/kernel/contracts';
 
 export const SCROLL_DURATION_MAX_MS = 10_000;
 export const SCROLL_UNTIL_MAX_PASSES = 200;
@@ -192,4 +193,6 @@ export type ScrollCommandResult = {
   keyboardAvoided?: true;
   /** The keyboard's edge in the same unit as the gesture coordinates, when the swipe was clipped. */
   keyboardMinY?: number;
+  /** The unit of `pixels` and `keyboardMinY`, present when the request asked for `coordinateUnit: 'dp'`. */
+  coordinates?: ResponseCoordinates;
 };

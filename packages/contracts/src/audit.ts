@@ -1,6 +1,7 @@
 import type { DeviceTarget, PublicPlatform } from '@agent-device/kernel/device';
 import type { RunnerContext } from './interactor-types.ts';
 import type { Rect } from '@agent-device/kernel/snapshot';
+import type { ResponseCoordinates } from '@agent-device/kernel/contracts';
 import type { SnapshotProducerIdentity } from './snapshot-producers.ts';
 
 export type AuditFindingKind =
@@ -33,7 +34,7 @@ export type AuditNameDetail = {
 type AuditFindingBase = {
   /** Plain ref (`@e7`) of the node. It is valid only with the response's `refsGeneration`. */
   ref: string;
-  /** The node's rect in snapshot coordinates (points on iOS, physical pixels on Android). */
+  /** The node's rect in snapshot coordinates: points on iOS; on Android, physical pixels, or dp when the request asked for `coordinateUnit: 'dp'`. */
   rect?: Rect;
   /** Control role as the snapshot presents it, such as `button`. */
   role: string;
@@ -129,6 +130,8 @@ export type AuditSnapshotCommandResult = Omit<AuditResult, 'findings'> & {
    */
   refsGeneration?: number;
   warnings?: string[];
+  /** The unit of the finding rects, present when the request asked for `coordinateUnit: 'dp'`. */
+  coordinates?: ResponseCoordinates;
 };
 
 export type AccessibilityAuditInput = Readonly<RunnerContext>;

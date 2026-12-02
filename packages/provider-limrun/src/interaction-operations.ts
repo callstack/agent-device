@@ -88,6 +88,8 @@ export function limrunAndroidInteractionFacts(device: DeviceInfo) {
       plan: available,
       directionalFling: available,
       viewport: available,
+      // The Android interactor reads `wm density` through this session's own adb route.
+      displayDensity: available,
       multiTouch: tv
         ? unavailableFact(
             PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,

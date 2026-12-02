@@ -613,6 +613,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/host-kit/command',
     '@agent-device/host-kit/credential-admission',
     '@agent-device/host-kit/diagnostics',
+    '@agent-device/host-kit/display-density-scope',
     '@agent-device/host-kit/doctor-lines',
     '@agent-device/host-kit/file',
     '@agent-device/host-kit/gzip-tar',

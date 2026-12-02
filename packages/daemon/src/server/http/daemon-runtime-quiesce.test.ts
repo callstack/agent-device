@@ -236,6 +236,7 @@ test('an idle daemon accepts a quiesce, drains and releases its state directory'
     'script-artifacts',
     'checked-rpc',
     'lease-admission',
+    'android-dp-coordinates',
   ]);
 
   expect(await daemon.quiesce()).toEqual({ ok: true, data: { outcome: 'draining' } });

@@ -13,6 +13,7 @@ import type {
   SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
 import {
+  displayDensityRuntimeUse,
   gestureViewportRuntimeUse,
   resolveGestureRuntimePlan,
   type GestureRuntimePlan,
@@ -81,6 +82,26 @@ export async function resolveBoundGestureViewportRuntime(
   });
   if (admission.type === 'response') return { ok: false, response: admission.response };
   return { ok: true, read: selectGestureFrame(admission.runtime).gestureViewport };
+}
+
+/**
+ * The admitted owner's own display density, read now through the gesture family's owner seam;
+ * `undefined` when the owner declares no read or its read answers none. A refusal is not an error
+ * here: the caller asked for a unit, not for this read.
+ */
+export async function readBoundDisplayDensity(
+  params: { device: DeviceInfo } & RuntimeAdmissionBindings,
+): Promise<number | undefined> {
+  const admission = await admitRuntimeUse({
+    command: 'runtime display-density',
+    device: params.device,
+    use: displayDensityRuntimeUse,
+    inspectFacts: params.inspectFacts,
+    platformServices: params.platformServices,
+    bindDevice: params.bindDevice,
+  });
+  if (admission.type === 'response') return undefined;
+  return await admission.runtime.operations.readDisplayDensity({});
 }
 
 /**

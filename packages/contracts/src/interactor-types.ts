@@ -419,6 +419,12 @@ export type Interactor = {
     found: boolean;
   }>;
   gestureViewport?(scope?: GestureViewportScope): Promise<Rect>;
+  /**
+   * Physical pixels per density-independent pixel of the display the gesture frame is measured
+   * on, read from the device now; `undefined` when the owner could not read one. The owner bounds
+   * the read and stops it when `signal` aborts.
+   */
+  readDisplayDensity?(options?: { signal?: AbortSignal }): Promise<number | undefined>;
   back(mode?: BackMode): Promise<void>;
   /**
    * Optional (parity with `actionButton`): opens the springboard, a control not every owner
