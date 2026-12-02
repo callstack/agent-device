@@ -26,7 +26,7 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
   test('a cold prepare starts the artifact build with the boot and reports the boot phase', async () => {
     const events: string[] = [];
     const BOOT_MS = 40;
-    const { host, calls, prepareRunner } = coldSimulatorLifecycleHost({
+    const { host, calls, prepareRunner, prewarmRunnerCache } = coldSimulatorLifecycleHost({
       onBoot: () => {
         events.push('boot');
         // The fixture's tool calls resolve at once, so the boot is held long enough that the
@@ -34,7 +34,7 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
         busyWaitMs(BOOT_MS);
       },
     });
-    host.appleApplications.prewarmRunnerCache = vi.fn(async () => {
+    prewarmRunnerCache.mockImplementation(async () => {
       events.push('artifact');
     });
     vi.mocked(host.appleApplications.prepareRunner).mockImplementation(async (_device, input) => {
@@ -58,9 +58,9 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
   });
 
   test('a prepare that finds the Simulator booted starts no artifact work and reports no boot phase', async () => {
-    const { host, calls, prepareRunner } = coldSimulatorLifecycleHost({ initialState: 'Booted' });
-    const prewarmRunnerCache = vi.fn(async () => {});
-    host.appleApplications.prewarmRunnerCache = prewarmRunnerCache;
+    const { host, calls, prepareRunner, prewarmRunnerCache } = coldSimulatorLifecycleHost({
+      initialState: 'Booted',
+    });
 
     const result = await bindPrepare(host)();
 
@@ -69,12 +69,14 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     expect(prepareRunner).toHaveBeenCalledTimes(1);
     expect(result.bootMs).toBeUndefined();
     // With no boot to spend, the runner gets the whole budget.
-    expect(prepareRunner.mock.calls[0]![1].timeoutMs).toBe(PREPARE_INPUT.timeoutMs);
+    expect(vi.mocked(host.appleApplications.prepareRunner).mock.calls[0]![1].timeoutMs).toBe(
+      PREPARE_INPUT.timeoutMs,
+    );
   });
 
   test('failing artifact work does not decide the prepare: its own connect reports the outcome', async () => {
-    const { host, prepareRunner } = coldSimulatorLifecycleHost();
-    host.appleApplications.prewarmRunnerCache = vi.fn(async () => {
+    const { host, prepareRunner, prewarmRunnerCache } = coldSimulatorLifecycleHost();
+    prewarmRunnerCache.mockImplementation(async () => {
       throw new Error('fixture build failure');
     });
 
