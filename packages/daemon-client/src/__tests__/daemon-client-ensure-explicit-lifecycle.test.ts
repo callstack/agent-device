@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
-import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
+import {
+  closeLoopbackServer,
+  skipWhenLoopbackUnavailable,
+  startHttpDaemonFixture,
+} from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_TEARDOWN_GRACE_MS } from '@agent-device/daemon-contracts/daemon-process';
 import { DAEMON_QUIESCE_COMMAND } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -235,25 +239,29 @@ test('attach reports an incompatible daemon with both identities and leaves it r
 });
 
 for (const ownership of ['detached', 'embedded'] as const)
-  test(`attach leaves an unreachable ${ownership} daemon and names its owner recovery`, async (t) => {
+  test(`attach leaves an unhealthy ${ownership} daemon and names its owner recovery`, async (t) => {
     if (!(await withLoopback(t))) return;
     const { stateDir, paths } = stateDirAndPaths();
-    const closed = await startScriptedDaemon(okResult({}));
-    await closeLoopbackServer(closed.server);
-    const { child } = await registerDaemon(paths, { httpPort: closed.port, ownership });
+    const unhealthy = await startHttpDaemonFixture({}, { ready: () => false });
 
-    const error = await failureOf(sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' }));
+    try {
+      const { child } = await registerDaemon(paths, { httpPort: unhealthy.port, ownership });
+      const error = await failureOf(sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' }));
 
-    assert.equal(error.details?.reason, 'daemon-not-running');
-    assert.equal(identityIn(error, 'daemon').pid, child.pid);
-    assert.match(
-      String(error.details?.hint),
-      ownership === 'embedded'
-        ? /owned by host process \d+\. Close it there/
-        : /agent-device daemon stop/,
-    );
-    assert.equal(isProcessAlive(child.pid), true);
-    assert.equal(spawn.mock.calls.length, 0);
+      assert.equal(error.details?.reason, 'daemon-not-running');
+      assert.equal(identityIn(error, 'daemon').pid, child.pid);
+      assert.match(
+        String(error.details?.hint),
+        ownership === 'embedded'
+          ? /owned by host process \d+\. Close it there/
+          : /agent-device daemon stop/,
+      );
+      assert.equal(isProcessAlive(child.pid), true);
+      assert.equal(spawn.mock.calls.length, 0);
+      assert.deepEqual(unhealthy.rpcRequests, []);
+    } finally {
+      await closeLoopbackServer(unhealthy.server);
+    }
   });
 
 test('attach uses a compatible daemon and never lets a timeout retire it', async (t) => {
