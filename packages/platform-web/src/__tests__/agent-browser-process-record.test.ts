@@ -7,6 +7,7 @@ import type {
   OwnedProcessRecordStore,
 } from '@agent-device/host-kit/process';
 import {
+  CONFINED_WEB_BROWSER_PROCESS_PURPOSE,
   MANAGED_WEB_BROWSER_PROCESS_PURPOSE,
   managedWebBrowserProcessRecordIsDead,
   managedWebBrowserProcessRecordIsLive,
@@ -113,6 +114,15 @@ test('a record whose every managed process is alive under its recorded identity 
   // The probe is one batched same-pid snapshot, not a scan of every host process.
   assert.equal(mockObservations.mock.calls.length, 1);
   assert.deepEqual([...mockObservations.mock.calls[0]![0]], [11, 12]);
+});
+
+test('confined browser records participate in fleet liveness and death', async () => {
+  const confined = { ...record(21), purpose: `${CONFINED_WEB_BROWSER_PROCESS_PURPOSE}:session` };
+  const store = storeReturning([daemonEntry([confined])]);
+  hostNamesEveryRequestedPid();
+  assert.equal(await managedWebBrowserProcessRecordIsLive(store), true);
+  hostAnswers(new Map());
+  assert.equal(await managedWebBrowserProcessRecordIsDead(store), true);
 });
 
 test('a process the host cannot name makes the record not-live', async () => {

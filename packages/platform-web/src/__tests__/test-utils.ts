@@ -108,6 +108,32 @@ export function managedAgentBrowserCliArgs(args: readonly string[]): string[] {
   return args.slice(1);
 }
 
+/** Simulates the managed browser's proof navigation in command-executor tests. */
+export async function visitProxyProofRoute(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<boolean> {
+  const cliArgs = managedAgentBrowserCliArgs(args);
+  const target = cliArgs[1];
+  if (cliArgs[0] !== 'open' || !target?.startsWith('http://agent-device-proxy-proof.invalid/'))
+    return false;
+  const proxy = env?.AGENT_BROWSER_PROXY;
+  if (!proxy) throw new Error('Missing confined proxy');
+  const http = await import('node:http');
+  await new Promise<void>((resolve, reject) => {
+    const request = http.get(
+      proxy,
+      { path: target, headers: { Host: 'agent-device-proxy-proof.invalid' } },
+      (response) => {
+        response.resume();
+        response.once('end', () => resolve());
+      },
+    );
+    request.once('error', reject);
+  });
+  return true;
+}
+
 export type ManagedAgentBrowserExecutor = {
   override: CommandExecutorOverride;
   /** The agent-browser CLI arguments the provider asked for, in order, prefix stripped. */

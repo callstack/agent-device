@@ -44,7 +44,12 @@ export function publishOpenSession(params: {
     deviceClaim,
   } = params;
   requireOpenSessionAdmission(store, sessionName, existingRef);
+  const webConfinement =
+    device.platform === 'web' && req.internal?.publicNetworkOnly
+      ? ('public-network' as const)
+      : undefined;
   if (existingRef) {
+    store.setWebConfinement(existingRef, webConfinement);
     const session = store.update(existingRef, {
       device,
       surface,
@@ -60,6 +65,7 @@ export function publishOpenSession(params: {
     name: resolvePublicSessionName(req),
     sessionScope: req.internal?.resolvedSessionScope ?? resolveSessionScope(req),
     device,
+    webConfinement,
     surface,
     appBundleId,
     appName,

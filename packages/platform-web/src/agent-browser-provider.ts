@@ -40,6 +40,7 @@ import { agentBrowserFleetOf } from './agent-browser-fleet.ts';
 import { cleanupManagedAgentBrowserOrphansForProviderStartup } from './agent-browser-lifecycle.ts';
 import {
   managedWebBrowserProcessRecordIsLive,
+  clearManagedBrowserProcessRecords,
   recordManagedAgentBrowserProcesses,
 } from './agent-browser-process-record.ts';
 import { uniqueStrings } from '@agent-device/kernel/collections';
@@ -607,13 +608,18 @@ async function runAgentBrowserCommand(
   interpret: (result: { stdout: string; stderr: string; exitCode: number }) => unknown,
   run: AgentBrowserRunOptions,
 ): Promise<unknown> {
-  assertManagedAgentBrowserNetworkPolicy(cliArgs, options.publicNetworkOnly);
+  assertManagedAgentBrowserNetworkPolicy(cliArgs, options.publicNetworkOnly, options.session);
   let stdout = '';
   let stderr = '';
   let exitCode = 0;
   let commandCompleted = false;
   let semanticSuccess = false;
-  const status = getManagedAgentBrowserStatus({ host: options.host, stateDir: options.stateDir });
+  const status = getManagedAgentBrowserStatus({
+    host: options.host,
+    stateDir: options.stateDir,
+    publicNetworkOnly: options.publicNetworkOnly,
+    session: options.session,
+  });
   try {
     const startingSession = cliArgs[0] === 'open' ? fleetSessionOf(options) : undefined;
     if (options.ownedProcessRecords && startingSession !== undefined) {
@@ -626,6 +632,7 @@ async function runAgentBrowserCommand(
       allowFailure: true,
       timeoutMs: AGENT_BROWSER_TIMEOUT_MS,
       ...(options.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
+      session: options.session,
       signal: run.signal,
       stdin: run.stdin,
     });
@@ -687,7 +694,7 @@ async function finalizeAgentBrowserProcessRecord(params: {
         ...fleet.sessions(),
       ]);
       if (closeConfirmed && otherSessions.length === 0) {
-        store.clear({ kind: 'daemon' });
+        clearManagedBrowserProcessRecords(store, params.status);
         return;
       }
       if (await shouldRefreshAgentBrowserProcessRecord(params, store)) {

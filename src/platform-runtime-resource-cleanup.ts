@@ -37,7 +37,6 @@ export async function cleanupManagedWebRuntimeOrphans(
 ): Promise<void> {
   const { getManagedAgentBrowserStatus } = await import('@agent-device/platform-web');
   const status = await getManagedAgentBrowserStatus({ stateDir: params.stateDir, host });
-  if (!status.installed) return;
   const { cleanupManagedAgentBrowserOrphans } = await import('@agent-device/platform-web');
   await cleanupManagedAgentBrowserOrphans(status, 'daemon-startup', {
     env: host.env,
@@ -51,6 +50,7 @@ export async function cleanupManagedWebRuntimeOrphans(
 async function closeManagedWebRuntimeSession(
   params: {
     backendKey: string;
+    publicNetworkOnly?: true;
     stateDir: string;
     openWebSessionNames: () => readonly string[];
     ownedProcessRecords?: OwnedProcessRecordStore;
@@ -61,6 +61,7 @@ async function closeManagedWebRuntimeSession(
   const provider = await createAgentBrowserWebProvider({
     host,
     session: params.backendKey,
+    ...(params.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
     stateDir: params.stateDir,
     openWebSessionNames: params.openWebSessionNames,
     ownedProcessRecords: params.ownedProcessRecords,
@@ -84,6 +85,7 @@ export function createPlatformResourceCleanup(
       await closeManagedWebRuntimeSession(
         {
           backendKey,
+          ...(params.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
           stateDir: params.stateDir,
           openWebSessionNames: params.openSessionNames,
           ownedProcessRecords,

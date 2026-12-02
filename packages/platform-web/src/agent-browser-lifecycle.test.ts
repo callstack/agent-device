@@ -73,16 +73,14 @@ vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
 });
 
 import {
-  DEFAULT_AGENT_BROWSER_IDLE_TIMEOUT_MS,
   agentBrowserChromeLaunchMarker,
-  appendAgentDeviceChromeArgs,
   cleanupManagedAgentBrowserOrphans,
-  resolveAgentBrowserIdleTimeoutMs,
   summarizeAgentBrowserProcesses,
 } from './agent-browser-lifecycle.ts';
 import { agentBrowserFleetOf } from './agent-browser-fleet.ts';
 import { managedInstallPaths } from './agent-browser-install-paths.ts';
 import {
+  MANAGED_WEB_BROWSER_PROCESS_PURPOSE,
   managedWebBrowserProcessRecordIsLive,
   recordManagedAgentBrowserProcesses,
 } from './agent-browser-process-record.ts';
@@ -108,47 +106,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-});
-
-test('managed Chrome launch args include a stable agent-device ownership marker once', () => {
-  const stateDir = mkdtempForTestSync('agent-device-web-life-');
-  try {
-    installFakeManagedAgentBrowser(stateDir);
-    const status = getManagedAgentBrowserStatus({
-      stateDir,
-      host: { env: process.env, cwd: process.cwd() },
-    });
-    const marker = agentBrowserChromeLaunchMarker(status);
-
-    assert.match(marker, /^--agent-device-managed-web=[a-f0-9]{16}$/);
-    assert.equal(appendAgentDeviceChromeArgs(undefined, status), marker);
-    assert.equal(appendAgentDeviceChromeArgs('--no-sandbox', status), `--no-sandbox,${marker}`);
-    assert.equal(
-      appendAgentDeviceChromeArgs(`--no-sandbox,${marker}`, status),
-      `--no-sandbox,${marker}`,
-    );
-  } finally {
-    fs.rmSync(stateDir, { recursive: true, force: true });
-  }
-});
-
-test('managed agent-browser idle timeout defaults to five minutes and respects overrides', () => {
-  assert.equal(resolveAgentBrowserIdleTimeoutMs({}), DEFAULT_AGENT_BROWSER_IDLE_TIMEOUT_MS);
-  assert.equal(
-    resolveAgentBrowserIdleTimeoutMs({ AGENT_DEVICE_WEB_IDLE_TIMEOUT_MS: '1200' }),
-    1200,
-  );
-  assert.equal(
-    resolveAgentBrowserIdleTimeoutMs({
-      AGENT_BROWSER_IDLE_TIMEOUT_MS: '900',
-      AGENT_DEVICE_WEB_IDLE_TIMEOUT_MS: '1200',
-    }),
-    900,
-  );
-  assert.equal(
-    resolveAgentBrowserIdleTimeoutMs({ AGENT_BROWSER_IDLE_TIMEOUT_MS: '0' }),
-    DEFAULT_AGENT_BROWSER_IDLE_TIMEOUT_MS,
-  );
 });
 
 function matchChrome(
@@ -543,6 +500,82 @@ function observeProcesses(processes: ProcessFixture[]) {
   );
 }
 
+test('confined browser records own only their marked Chrome and native daemon', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-confined-record-');
+  try {
+    installFakeManagedAgentBrowser(stateDir);
+    const host = { env: process.env, cwd: process.cwd() };
+    const local = getManagedAgentBrowserStatus({ stateDir, host });
+    const confined = getManagedAgentBrowserStatus({
+      stateDir,
+      host,
+      session: 'tenant-web',
+      publicNetworkOnly: true,
+    });
+    const binary = nativeBinary(local.installDir);
+    const chrome = path.join(
+      confined.homeDir,
+      '.agent-browser',
+      'browsers',
+      'chrome',
+      'Google Chrome for Testing',
+    );
+    fs.mkdirSync(path.dirname(chrome), { recursive: true });
+    fs.writeFileSync(chrome, 'fixture');
+    observeProcesses([
+      { pid: 101, ppid: 1, command: binary, executable: binary },
+      {
+        pid: 102,
+        ppid: 101,
+        command: `${chrome} ${agentBrowserChromeLaunchMarker(confined)}`,
+        executable: chrome,
+      },
+      { pid: 201, ppid: 1, command: binary, executable: binary },
+      {
+        pid: 202,
+        ppid: 201,
+        command: `${chrome} ${agentBrowserChromeLaunchMarker(local)}`,
+        executable: chrome,
+      },
+    ]);
+    const prior = {
+      pid: 201,
+      startTime: startToken(201),
+      command: binary,
+      purpose: 'verified-managed-web-browser',
+    };
+    const store = {
+      replace: vi.fn(),
+      clear: vi.fn(),
+      read: vi.fn(() => [
+        {
+          scope: { kind: 'daemon' as const },
+          path: '',
+          status: 'decoded' as const,
+          records: [prior],
+        },
+      ]),
+    };
+    const result = await recordManagedAgentBrowserProcesses(confined, store, testHost);
+    assert.deepEqual(result.pids.sort(), [101, 102]);
+    const recorded = store.replace.mock.calls[0]?.[1] as Array<{ pid: number; purpose: string }>;
+    assert.deepEqual(recorded.map(({ pid }) => pid).sort(), [101, 102, 201]);
+    assert.deepEqual(
+      recorded
+        .filter(({ purpose }) => purpose.startsWith('verified-confined-web-browser:'))
+        .map(({ pid }) => pid)
+        .sort(),
+      [101, 102],
+    );
+    assert.deepEqual(
+      (await recordManagedAgentBrowserProcesses(local, store, testHost)).pids.sort(),
+      [201, 202],
+    );
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 test.each([
   ['win32', 'same', [101]],
   ['win32', 'different-file', []],
@@ -798,9 +831,28 @@ test('recording refuses a scanned command that differs from the bracketed identi
           [101, { startTime: startToken(101), command: 'different command', zombie: false }],
         ]),
     );
-    const store = { replace: vi.fn(), clear: vi.fn(), read: vi.fn(() => []) };
+    const store = {
+      replace: vi.fn(),
+      clear: vi.fn(),
+      read: vi.fn(() => [
+        {
+          scope: { kind: 'daemon' as const },
+          path: '/state/owned-processes.json',
+          status: 'decoded' as const,
+          records: [
+            {
+              pid: 101,
+              startTime: startToken(101),
+              command: `${binary} daemon`,
+              purpose: MANAGED_WEB_BROWSER_PROCESS_PURPOSE,
+            },
+          ],
+        },
+      ]),
+    };
     expect((await recordManagedAgentBrowserProcesses(status, store, testHost)).pids).toEqual([]);
     expect(store.replace).not.toHaveBeenCalled();
+    expect(store.clear).not.toHaveBeenCalled();
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }

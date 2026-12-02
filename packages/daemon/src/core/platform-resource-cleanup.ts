@@ -7,6 +7,7 @@ export type PlatformResourceCleanup = Readonly<{
     params: Readonly<{
       /** The web session device whose browser closes; its id carries the backend key. */
       device: DeviceInfo;
+      publicNetworkOnly?: true;
       stateDir: string;
       /** The backend keys of the published web sessions. */
       openSessionNames: () => readonly string[];

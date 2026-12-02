@@ -30,6 +30,7 @@ export async function resolvePlatformProviderRequestContext(params: {
 
   return {
     device,
+    command: params.req.command,
     ...(params.req.session !== undefined ? { requestedSession: params.req.session } : {}),
     ...(params.req.meta?.requestId !== undefined ? { requestId: params.req.meta.requestId } : {}),
     ...(params.existingSession
@@ -37,6 +38,9 @@ export async function resolvePlatformProviderRequestContext(params: {
           session: {
             name: params.existingSession.name,
             device: params.existingSession.device,
+            ...(params.existingSession.webConfinement
+              ? { webConfinement: params.existingSession.webConfinement }
+              : {}),
             ...(params.existingSession.appBundleId
               ? { appBundleId: params.existingSession.appBundleId }
               : {}),
@@ -46,7 +50,10 @@ export async function resolvePlatformProviderRequestContext(params: {
         }
       : {}),
     ...(params.useDefaultWebProvider ? { useDefaultWebProvider: true } : {}),
-    ...(params.req.internal?.publicNetworkOnly === true ? { publicNetworkOnly: true } : {}),
+    ...(params.req.internal?.publicNetworkOnly === true ||
+    params.existingSession?.webConfinement === 'public-network'
+      ? { publicNetworkOnly: true }
+      : {}),
   };
 }
 

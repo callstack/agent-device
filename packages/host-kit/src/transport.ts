@@ -1,3 +1,8 @@
+import os from 'node:os';
+
+/** Read the current host interfaces at admission time. */
+export const currentHostNetworkInterfaces = () => os.networkInterfaces();
+
 export {
   consumeTextLines,
   createTransferPhaseWatchdog,

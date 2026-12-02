@@ -42,7 +42,6 @@ export const AGENT_BROWSER_TIMEOUT_MS = 30_000;
 export type { WebProvider } from './provider.ts';
 export type { AgentBrowserProcessSummary } from './agent-browser-process-record.ts';
 export type { AgentBrowserToolStatus } from './agent-browser-tool.ts';
-
 export const createAgentBrowserWebProvider = deferred<
   (typeof import('./agent-browser-provider.ts'))['createAgentBrowserWebProvider']
 >(async () => (await import('./agent-browser-provider.ts')).createAgentBrowserWebProvider);

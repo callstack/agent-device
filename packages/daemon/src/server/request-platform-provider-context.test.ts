@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { IOS_SIMULATOR, WEB_DESKTOP_DEVICE } from '@agent-device/test-kit';
 import { withTestDeviceInventoryProvider } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { makeIosSession } from '../__tests__/support/session-factories.ts';
+import { makeIosSession, makeSession } from '../__tests__/support/session-factories.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import { seedWebSessionIdentity } from '../__tests__/support/web-session-request-fixture.ts';
 import { resolvePlatformProviderRequestContext } from './request-platform-provider-context.ts';
@@ -90,6 +90,22 @@ test('request provider context carries only the daemon-owned network policy', as
 
   assert.equal(local?.publicNetworkOnly, undefined);
   assert.equal(remote?.publicNetworkOnly, true);
+  assert.equal(remote?.command, 'snapshot');
+});
+
+test('closing a confined web session keeps its stored network policy', async () => {
+  const context = await resolvePlatformProviderRequestContext({
+    req: request('close'),
+    existingSession: {
+      ...makeSession('confined-web', { device: WEB_DESKTOP_DEVICE }),
+      webConfinement: 'public-network',
+    },
+    env: process.env,
+    useDefaultWebProvider: true,
+  });
+  assert.equal(context?.command, 'close');
+  assert.equal(context?.publicNetworkOnly, true);
+  assert.equal(context?.session?.webConfinement, 'public-network');
 });
 
 function request(command: string): DaemonRequest {

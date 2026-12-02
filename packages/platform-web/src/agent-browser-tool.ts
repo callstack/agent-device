@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { runCmd, type ExecResult } from '@agent-device/host-kit/command';
 import { acquireProcessLock, withProcessLock } from '@agent-device/host-kit/file';
@@ -19,6 +20,8 @@ import {
   readProcessStartTime,
 } from '@agent-device/host-kit/process';
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
+import { currentHostNetworkInterfaces } from '@agent-device/host-kit/transport';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { ManagedWebBackendStatus } from '@agent-device/contracts/managed-web-backend';
 import {
@@ -30,13 +33,31 @@ import {
   appendAgentDeviceChromeArgs,
   resolveAgentBrowserIdleTimeoutMs,
 } from './agent-browser-lifecycle.ts';
+import { startPublicNetworkProxy, type PublicNetworkProxy } from './public-network-proxy.ts';
 
 const MANAGED_AGENT_BROWSER_VERSION = '0.42.0';
 
 const AGENT_BROWSER = 'agent-browser';
+type ConfinedBrowserHostPlatform = 'darwin' | 'linux';
+const CONFINED_BROWSER_HOST_PLATFORMS: ReadonlySet<NodeJS.Platform> =
+  new Set<ConfinedBrowserHostPlatform>(['darwin', 'linux']);
 const MINIMUM_WEB_NODE_MAJOR = 24;
 const SETUP_TIMEOUT_MS = 5 * 60_000;
 const DOCTOR_TIMEOUT_MS = 60_000;
+const CONFINED_RUNTIME_ID = crypto.randomBytes(6).toString('hex');
+const CONFINED_PROXIES = Symbol('confinedWebProxies');
+const confinedProxies = () =>
+  runtimeSlot(
+    CONFINED_PROXIES,
+    () => new Map<string, Promise<PublicNetworkProxy>>(),
+    (proxies) => {
+      for (const proxy of proxies.values())
+        void proxy.then(
+          (value) => value.close(),
+          () => undefined,
+        );
+    },
+  );
 
 export type AgentBrowserToolStatus = ManagedWebBackendStatus;
 
@@ -48,6 +69,7 @@ export type ManagedAgentBrowserRunOptions = {
   allowFailure?: boolean;
   signal?: AbortSignal;
   publicNetworkOnly?: true;
+  session?: string;
   /** Written to the backend's stdin, for the command that reads its work from it (`batch`). */
   stdin?: string;
 };
@@ -61,21 +83,84 @@ export async function runManagedAgentBrowser(
   args: readonly string[],
   options: ManagedAgentBrowserRunOptions,
 ): Promise<ExecResult> {
-  assertManagedAgentBrowserNetworkPolicy(args, options.publicNetworkOnly);
-  const status = getManagedAgentBrowserStatus({ host: options.host, stateDir: options.stateDir });
+  assertManagedAgentBrowserNetworkPolicy(args, options.publicNetworkOnly, options.session);
+  const status = getManagedAgentBrowserStatus(options);
   if (!status.installed) throw missingManagedToolError(status);
-  return await spawnManagedAgentBrowser(status, args, options);
+  const key = status.socketDir;
+  try {
+    const proxy = status.publicNetworkOnly
+      ? args[0] === 'close'
+        ? await activeConfinedProxy(key)
+        : await confinedProxy(key, args[0] === 'open')
+      : undefined;
+    if (proxy && args[0] === 'open') {
+      const proof = proxy.beginRouteProof();
+      const result = await spawnManagedAgentBrowser(
+        status,
+        ['open', proof.url, ...args.slice(2)],
+        options,
+        proxy.url,
+      );
+      if (result.exitCode !== 0 || !proof.observed()) throw unconfinedBrowserError();
+    }
+    return await spawnManagedAgentBrowser(status, args, options, proxy?.url);
+  } catch (error) {
+    if (args[0] === 'open' && status.publicNetworkOnly) await closeConfinedProxy(key);
+    throw error;
+  } finally {
+    if (args[0] === 'close' && status.publicNetworkOnly) await closeConfinedProxy(key);
+  }
 }
 
 export function assertManagedAgentBrowserNetworkPolicy(
   args: readonly string[],
   publicNetworkOnly: true | undefined,
+  session?: string,
 ): void {
   if (!publicNetworkOnly || args[0] === 'close') return;
-  throw new AppError('UNSUPPORTED_OPERATION', 'Remote web browser network access is unavailable.', {
-    reason: AGENT_BROWSER_REFUSAL_REASONS.remoteNetworkUnenforced.reason,
-    retriable: false,
-  });
+  if (!session || !CONFINED_BROWSER_HOST_PLATFORMS.has(hostPlatform()))
+    throw unconfinedBrowserError();
+}
+
+function unconfinedBrowserError(): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'Remote web browser network access is unavailable.',
+    {
+      reason: AGENT_BROWSER_REFUSAL_REASONS.remoteNetworkUnenforced.reason,
+      retriable: false,
+    },
+  );
+}
+
+async function confinedProxy(key: string, start: boolean): Promise<PublicNetworkProxy> {
+  const proxies = confinedProxies();
+  let pending = proxies.get(key);
+  if (!pending && start) {
+    pending = startPublicNetworkProxy({ currentHostInterfaces: currentHostNetworkInterfaces });
+    proxies.set(key, pending);
+    void pending.catch(() => {
+      if (proxies.get(key) === pending) proxies.delete(key);
+    });
+  }
+  if (!pending) throw unconfinedBrowserError();
+  return await pending;
+}
+
+async function activeConfinedProxy(key: string): Promise<PublicNetworkProxy | undefined> {
+  const pending = confinedProxies().get(key);
+  return pending ? await pending.catch(() => undefined) : undefined;
+}
+
+export async function closeConfinedProxy(key: string): Promise<void> {
+  const proxies = confinedProxies();
+  const pending = proxies.get(key);
+  proxies.delete(key);
+  if (pending)
+    await pending.then(
+      (proxy) => proxy.close(),
+      () => undefined,
+    );
 }
 
 export async function setupManagedAgentBrowser(options: {
@@ -148,6 +233,8 @@ export async function doctorManagedAgentBrowser(options: {
 export function getManagedAgentBrowserStatus(options: {
   host: HostEnvironment;
   stateDir?: string;
+  publicNetworkOnly?: true;
+  session?: string;
 }): AgentBrowserToolStatus {
   const stateDir =
     options.stateDir ?? options.host.env.AGENT_DEVICE_STATE_DIR ?? defaultStateDir(options.host);
@@ -160,7 +247,7 @@ export function getManagedAgentBrowserStatus(options: {
   const entryScript = resolveManagedEntryScript(packageDir);
   const installed = entryScript !== undefined && hasManifest(installDir);
   const nodeMajor = Number.parseInt(hostNodeVersion().replace(/^v/, '').split('.')[0] ?? '0', 10);
-  return {
+  const status: AgentBrowserToolStatus = {
     version: MANAGED_AGENT_BROWSER_VERSION,
     stateDir,
     installDir,
@@ -174,6 +261,28 @@ export function getManagedAgentBrowserStatus(options: {
     nodeMajor,
     nodeSupported: nodeMajor >= MINIMUM_WEB_NODE_MAJOR,
   };
+  if (!options.publicNetworkOnly) return status;
+  if (!options.session) throw unconfinedBrowserError();
+  const key = crypto.createHash('sha256').update(options.session).digest('hex').slice(0, 12);
+  const namespace = path.join('confined', CONFINED_RUNTIME_ID, key);
+  const socketKey = crypto
+    .createHash('sha256')
+    .update(status.stateDir)
+    .update(CONFINED_RUNTIME_ID)
+    .update(options.session)
+    .digest('hex')
+    .slice(0, 16);
+  return {
+    ...status,
+    publicNetworkOnly: true,
+    homeDir: path.join(status.homeDir, namespace),
+    runtimeHomeDir: path.join(status.runtimeHomeDir, namespace),
+    socketDir: path.join(
+      hostPlatform() === 'win32' ? path.dirname(status.socketDir) : '/tmp',
+      'adwc',
+      socketKey,
+    ),
+  };
 }
 
 // `node <entry>`, never the `node_modules/.bin` shim: that shim is a `.cmd` on
@@ -182,11 +291,13 @@ async function spawnManagedAgentBrowser(
   status: AgentBrowserToolStatus,
   args: readonly string[],
   options: Omit<ManagedAgentBrowserRunOptions, 'stateDir'>,
+  proxyUrl?: string,
 ): Promise<ExecResult> {
   if (!status.entryScript) throw missingManagedToolError(status);
   return await runCmd(hostNodeExecutablePath(), [status.entryScript, ...args], {
     allowFailure: options.allowFailure,
-    env: managedAgentBrowserEnv(status, options.host.env),
+    env: managedAgentBrowserEnv(status, options.host.env, proxyUrl, args[0] !== 'close'),
+    ...(status.publicNetworkOnly ? { cwd: status.homeDir } : {}),
     timeoutMs: options.timeoutMs,
     signal: options.signal,
     stdin: options.stdin,
@@ -196,17 +307,50 @@ async function spawnManagedAgentBrowser(
 function managedAgentBrowserEnv(
   status: AgentBrowserToolStatus,
   env: NodeJS.ProcessEnv,
+  proxyUrl?: string,
+  launchBrowser = true,
 ): NodeJS.ProcessEnv {
   ensureHostDirectorySync(status.homeDir);
+  if (status.publicNetworkOnly && launchBrowser) ensureConfinedBrowserBinary(status);
   ensureRuntimeHomeDir(status);
   ensureHostDirectorySync(status.socketDir);
+  const inherited = status.publicNetworkOnly
+    ? Object.fromEntries(
+        ['PATH', 'Path', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot', 'WINDIR', 'XDG_RUNTIME_DIR']
+          .filter((key) => env[key] !== undefined)
+          .map((key) => [key, env[key]]),
+      )
+    : env;
   return {
-    ...env,
+    ...inherited,
     HOME: status.runtimeHomeDir,
     AGENT_BROWSER_SOCKET_DIR: status.socketDir,
     AGENT_BROWSER_IDLE_TIMEOUT_MS: String(resolveAgentBrowserIdleTimeoutMs(env)),
-    AGENT_BROWSER_ARGS: appendAgentDeviceChromeArgs(env.AGENT_BROWSER_ARGS, status),
+    AGENT_BROWSER_ARGS: appendAgentDeviceChromeArgs(
+      proxyUrl
+        ? '--disable-quic,--webrtc-ip-handling-policy=disable_non_proxied_udp'
+        : inherited.AGENT_BROWSER_ARGS,
+      status,
+    ),
+    ...(proxyUrl
+      ? { AGENT_BROWSER_PROXY: proxyUrl, AGENT_BROWSER_PROXY_BYPASS: '<-loopback>' }
+      : {}),
   };
+}
+
+function ensureConfinedBrowserBinary(status: AgentBrowserToolStatus): void {
+  const source = path.join(status.installDir, 'home', '.agent-browser', 'browsers');
+  const target = path.join(status.homeDir, '.agent-browser', 'browsers');
+  if (!hostFileStatSync(source).isDirectory()) throw unconfinedBrowserError();
+  ensureHostDirectorySync(path.dirname(target));
+  try {
+    const existing = hostFileLstatSync(target);
+    if (existing.isSymbolicLink() && readHostSymbolicLinkSync(target) === source) return;
+    throw unconfinedBrowserError();
+  } catch (error) {
+    if (!isNoEntryError(error)) throw error;
+  }
+  createHostDirectoryLinkSync(source, target);
 }
 
 function ensureRuntimeHomeDir(status: AgentBrowserToolStatus): void {

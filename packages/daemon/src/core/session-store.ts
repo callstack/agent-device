@@ -165,6 +165,10 @@ export class SessionStore {
     return next;
   }
 
+  setWebConfinement(ref: SessionRef, confinement: SessionState['webConfinement']): void {
+    this.update(ref, { webConfinement: confinement });
+  }
+
   retire(ref: SessionRef, options: { retainExecutionHost?: boolean } = {}): boolean {
     const session = this.resolveCurrent(ref);
     if (!session) return false;

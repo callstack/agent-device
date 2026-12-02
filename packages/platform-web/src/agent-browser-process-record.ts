@@ -30,6 +30,7 @@ const AGENT_DEVICE_BROWSER_MARKER_PREFIX = '--agent-device-managed-web=';
 
 /** The `purpose` every owned-process record for the managed web fleet carries. */
 export const MANAGED_WEB_BROWSER_PROCESS_PURPOSE = 'verified-managed-web-browser';
+export const CONFINED_WEB_BROWSER_PROCESS_PURPOSE = 'verified-confined-web-browser';
 
 export type AgentBrowserProcessMatch = {
   process: HostProcessInfo;
@@ -43,12 +44,18 @@ export type AgentBrowserProcessSummary = {
 };
 
 export function agentBrowserChromeLaunchMarker(
-  status: Pick<ManagedInstallPaths, 'stateDir' | 'installDir'>,
+  status: Pick<ManagedInstallPaths, 'stateDir' | 'installDir' | 'socketDir'> & {
+    publicNetworkOnly?: true;
+  },
 ): string {
   const hash = crypto.createHash('sha256');
   hash.update(path.resolve(status.stateDir));
   hash.update('\0');
   hash.update(path.resolve(status.installDir));
+  if (status.publicNetworkOnly) {
+    hash.update('\0');
+    hash.update(path.resolve(status.socketDir));
+  }
   return `${AGENT_DEVICE_BROWSER_MARKER_PREFIX}${hash.digest('hex').slice(0, 16)}`;
 }
 
@@ -83,6 +90,13 @@ function matchManagedAgentBrowserProcess(
     ownership.launchMarkers.some((marker) => processInfo.command.includes(marker))
   ) {
     return { process: processInfo, reason: 'launch-marker' };
+  }
+  if (
+    ownership.confined ||
+    (processInfo.command.includes(AGENT_DEVICE_BROWSER_MARKER_PREFIX) &&
+      !ownership.launchMarkers.some((marker) => processInfo.command.includes(marker)))
+  ) {
+    return undefined;
   }
   if (isManagedBrowserExecutable(executable, ownership.browserExecutableRoots)) {
     return { process: processInfo, reason: 'managed-browser-home' };
@@ -166,7 +180,34 @@ export async function recordManagedAgentBrowserProcesses(
   const roots = summarizeMatches(processes, (processInfo) =>
     matchManagedAgentBrowserProcess(processInfo, ownership, executablePaths.get(processInfo.pid)),
   );
-  const ownedProcesses = expandProcessTree(roots.pids, processes);
+  const foreignBrowserDaemons = new Set(
+    processes
+      .filter(
+        ({ command }) =>
+          command.includes(AGENT_DEVICE_BROWSER_MARKER_PREFIX) &&
+          !ownership.launchMarkers.some((marker) => command.includes(marker)),
+      )
+      .map(({ ppid }) => ppid),
+  );
+  const rootPids = status.publicNetworkOnly
+    ? [
+        ...roots.pids,
+        ...processes
+          .filter(
+            ({ pid }) =>
+              roots.pids.some(
+                (childPid) =>
+                  processes.find((candidate) => candidate.pid === childPid)?.ppid === pid,
+              ) &&
+              matchesManagedDaemonExecutable(
+                executablePaths.get(pid) ?? '',
+                ownership.daemonEntries,
+              ),
+          )
+          .map(({ pid }) => pid),
+      ]
+    : roots.pids.filter((pid) => !foreignBrowserDaemons.has(pid));
+  const ownedProcesses = expandProcessTree(rootPids, processes);
   const summary: AgentBrowserProcessSummary = {
     count: ownedProcesses.length,
     pids: ownedProcesses.map(({ pid }) => pid),
@@ -184,10 +225,39 @@ export async function recordManagedAgentBrowserProcesses(
     pid,
     startTime: before.get(pid)!.startTime!,
     command,
-    purpose: MANAGED_WEB_BROWSER_PROCESS_PURPOSE,
+    purpose: managedBrowserRecordPurpose(status),
   }));
-  if (records.length > 0) store.replace({ kind: 'daemon' }, records);
+  if (records.length > 0) replaceManagedBrowserRecords(store, status, records);
   return summary;
+}
+
+export function clearManagedBrowserProcessRecords(
+  store: OwnedProcessRecordStore,
+  status: AgentBrowserToolStatus,
+): void {
+  replaceManagedBrowserRecords(store, status, []);
+}
+
+function managedBrowserRecordPurpose(status: AgentBrowserToolStatus): string {
+  return status.publicNetworkOnly
+    ? `${CONFINED_WEB_BROWSER_PROCESS_PURPOSE}:${path.basename(status.socketDir)}`
+    : MANAGED_WEB_BROWSER_PROCESS_PURPOSE;
+}
+
+function replaceManagedBrowserRecords(
+  store: OwnedProcessRecordStore,
+  status: AgentBrowserToolStatus,
+  records: readonly OwnedProcessRecord[],
+): void {
+  const purpose = managedBrowserRecordPurpose(status);
+  const existing = store
+    .read()
+    .filter((entry) => entry.scope.kind === 'daemon' && entry.status === 'decoded')
+    .flatMap((entry) => entry.records)
+    .filter((record) => record.purpose !== purpose);
+  const next = [...existing, ...records];
+  if (next.length > 0) store.replace({ kind: 'daemon' }, next);
+  else store.clear({ kind: 'daemon' });
 }
 
 /**
@@ -259,7 +329,11 @@ function readDaemonManagedWebBrowserRecords(store: OwnedProcessRecordStore): Own
   return entries
     .filter((entry) => entry.scope.kind === 'daemon' && entry.status === 'decoded')
     .flatMap((entry) => entry.records)
-    .filter((record) => record.purpose === MANAGED_WEB_BROWSER_PROCESS_PURPOSE);
+    .filter(
+      (record) =>
+        record.purpose === MANAGED_WEB_BROWSER_PROCESS_PURPOSE ||
+        record.purpose.startsWith(`${CONFINED_WEB_BROWSER_PROCESS_PURPOSE}:`),
+    );
 }
 
 async function listRealHostProcesses(): Promise<HostProcessInfo[]> {
@@ -302,6 +376,7 @@ function isChromeLikeCommand(command: string): boolean {
  * matches after an upgrade moves the current install.
  */
 type ManagedFleetOwnership = {
+  confined: boolean;
   launchMarkers: string[];
   browserHomeRoots: string[];
   browserExecutableRoots: string[];
@@ -312,9 +387,12 @@ function managedFleetOwnership(status: AgentBrowserToolStatus): ManagedFleetOwne
   const siblings = listManagedInstallPaths(status.stateDir).filter(
     (install) => path.resolve(install.installDir) !== path.resolve(status.installDir),
   );
-  const installs: ManagedInstallPaths[] = [status, ...siblings];
+  const installs: ManagedInstallPaths[] = status.publicNetworkOnly
+    ? [status]
+    : [status, ...siblings];
   const browserHomeRoots = uniqueStrings(installs.flatMap(managedBrowserHomeMarkers));
   return {
+    confined: status.publicNetworkOnly === true,
     launchMarkers: installs.map(agentBrowserChromeLaunchMarker),
     browserHomeRoots,
     browserExecutableRoots: uniqueStrings(

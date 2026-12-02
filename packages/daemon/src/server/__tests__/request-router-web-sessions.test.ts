@@ -194,7 +194,32 @@ test('remote web open is refused before a browser runtime binds', async () => {
   expect(store.toArray()).toEqual([]);
 });
 
-test('remote requests cannot use an existing web session without a platform flag', async () => {
+test('remote web open binds only with a confined provider scope', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-remote-web-confined-');
+  const handler = createRequestHandler({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    token: 'test-token',
+    sessionStore: store,
+    leaseRegistry: new LeaseRegistry(),
+    deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+    deviceInventoryGateways: createTestDeviceInventoryGateways(),
+    trackDownloadableArtifact: () => 'artifact-id',
+    requestPlatformProviders: {
+      hasConfiguredResolvers: true,
+      run: async (_context, task) => await task({ confinedWebProvider: true }),
+    },
+  });
+  const result = await handler({
+    ...openWebRequest('remote-web-confined'),
+    internal: { publicNetworkOnly: true },
+  });
+  expect(result).toMatchObject({ ok: true });
+});
+
+test('remote requests cannot adopt an existing local web session', async () => {
   mockResolveTargetDevice.mockImplementation(webSessionResolution);
   const store = makeSessionStore('agent-device-remote-web-existing-');
   store.publish('existing-web', makeSession('existing-web', { device: WEB_DESKTOP_DEVICE }));
@@ -218,9 +243,90 @@ test('remote requests cannot use an existing web session without a platform flag
   });
   expect(result).toMatchObject({
     ok: false,
-    error: { details: { reason: 'remote_web_public_network_unenforced' } },
+    error: { details: { reason: 'remote_web_session_confinement_mismatch' } },
   });
   expect(binds).toBe(0);
+});
+
+test('local requests cannot adopt an existing confined web session', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-confined-web-existing-');
+  store.publish('confined-web', {
+    ...makeSession('confined-web', { device: WEB_DESKTOP_DEVICE }),
+    webConfinement: 'public-network',
+  });
+  const handler = createOpenHandler(store);
+  const result = await handler({
+    token: 'test-token',
+    session: 'confined-web',
+    command: 'snapshot',
+    positionals: [],
+    flags: {},
+    meta: { requestId: 'local-existing-confined-web', sessionExplicit: true },
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: { details: { reason: 'remote_web_session_confinement_mismatch' } },
+  });
+});
+
+test('a queued local request cannot adopt a confined session published while it waits', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-confined-web-race-');
+  let releaseOpen!: () => void;
+  let signalOpenBound!: () => void;
+  let firstBind = true;
+  const openBound = new Promise<void>((resolve) => {
+    signalOpenBound = resolve;
+  });
+  const holdOpen = new Promise<void>((resolve) => {
+    releaseOpen = resolve;
+  });
+  const handler = createRequestHandler({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    token: 'test-token',
+    sessionStore: store,
+    leaseRegistry: new LeaseRegistry(),
+    deviceRuntimeGateway: {
+      ...lifecycleDeviceRuntimeGateway,
+      bind: async (request) => {
+        if (firstBind) {
+          firstBind = false;
+          signalOpenBound();
+          await holdOpen;
+        }
+        return await lifecycleDeviceRuntimeGateway.bind(request);
+      },
+    },
+    deviceInventoryGateways: createTestDeviceInventoryGateways(),
+    trackDownloadableArtifact: () => 'artifact-id',
+    requestPlatformProviders: {
+      hasConfiguredResolvers: true,
+      run: async (_context, task) => await task({ confinedWebProvider: true }),
+    },
+  });
+  const opening = handler({
+    ...openWebRequest('raced-web'),
+    meta: { requestId: 'confined-open', sessionExplicit: true },
+    internal: { publicNetworkOnly: true },
+  });
+  await openBound;
+  const local = handler({
+    token: 'test-token',
+    session: 'raced-web',
+    command: 'snapshot',
+    positionals: [],
+    flags: {},
+    meta: { requestId: 'local-after-open', sessionExplicit: true },
+  });
+  releaseOpen();
+  expect(await opening).toMatchObject({ ok: true });
+  expect(await local).toMatchObject({
+    ok: false,
+    error: { details: { reason: 'remote_web_session_confinement_mismatch' } },
+  });
 });
 
 test('remote close can release an existing web session', async () => {

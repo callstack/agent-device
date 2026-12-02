@@ -138,6 +138,8 @@ export type SessionRef = Readonly<{
 
 export type SessionState = {
   name: string;
+  /** Managed browser network policy fixed when this web session was opened. */
+  webConfinement?: 'public-network';
   sessionScope?: SessionScope;
   lease?: {
     leaseId: string;

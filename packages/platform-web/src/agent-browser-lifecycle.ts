@@ -12,6 +12,7 @@ import { agentBrowserFleetOf } from './agent-browser-fleet.ts';
 import type { AgentBrowserToolStatus } from './agent-browser-tool.ts';
 import {
   MANAGED_WEB_BROWSER_PROCESS_PURPOSE,
+  CONFINED_WEB_BROWSER_PROCESS_PURPOSE,
   managedWebBrowserProcessRecordIsDead,
 } from './agent-browser-process-record.ts';
 import type { AgentBrowserProcessSummary } from './agent-browser-process-record.ts';
@@ -64,6 +65,24 @@ export async function cleanupManagedAgentBrowserOrphans(
   reason: 'daemon-startup' | 'provider-startup',
   options: AgentBrowserCleanupOptions,
 ): Promise<AgentBrowserCleanupResult> {
+  const store = options.ownedProcessRecords;
+  if (reason === 'daemon-startup' && store) {
+    const confinedPurposes = uniqueStrings(
+      store
+        .read()
+        .filter((entry) => entry.scope.kind === 'daemon' && entry.status === 'decoded')
+        .flatMap((entry) => entry.records)
+        .map((record) => record.purpose)
+        .filter((purpose) => purpose.startsWith(`${CONFINED_WEB_BROWSER_PROCESS_PURPOSE}:`)),
+    );
+    if (confinedPurposes.length > 0) {
+      await reapOwnedProcessRecordsAtStartup(store, {
+        purposes: confinedPurposes,
+        termTimeoutMs: WEB_BROWSER_REAP_TERM_TIMEOUT_MS,
+        killTimeoutMs: WEB_BROWSER_REAP_KILL_TIMEOUT_MS,
+      });
+    }
+  }
   const openWebSessionNames = uniqueStrings(
     (options.openWebSessionNames ?? []).filter((value) => value.length > 0),
   );
@@ -76,7 +95,6 @@ export async function cleanupManagedAgentBrowserOrphans(
   if (latestActivityMs !== undefined && Date.now() - latestActivityMs < idleTimeoutMs) {
     return skippedCleanupResult('recent-browser-activity', { idleTimeoutMs, latestActivityMs });
   }
-  const store = options.ownedProcessRecords;
   if (!store) return emptyCleanupResult();
   const fleet = agentBrowserFleetOf(store);
   return await fleet.updateRecord(async () => {

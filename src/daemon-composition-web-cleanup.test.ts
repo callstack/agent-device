@@ -51,7 +51,7 @@ test('daemon-startup web cleanup passes open web sessions to the reaper', async 
   }
 });
 
-test('daemon-startup web cleanup does not run when the managed backend is absent', async () => {
+test('daemon-startup web cleanup can reap stale browser records when the backend is absent', async () => {
   const stateDir = mkdtempForTestSync('agent-device-web-daemon-cleanup-');
   try {
     await cleanupWebBrowserOrphansForDaemonStartup({
@@ -59,7 +59,7 @@ test('daemon-startup web cleanup does not run when the managed backend is absent
       openWebSessionNames: [],
     });
 
-    assert.equal(mockCleanupManagedAgentBrowserOrphans.mock.calls.length, 0);
+    assert.equal(mockCleanupManagedAgentBrowserOrphans.mock.calls.length, 1);
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }

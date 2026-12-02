@@ -27,6 +27,8 @@ import {
 
 let testRunTmpDir: string | undefined;
 let previousTmpDir: string | undefined;
+let previousTemp: string | undefined;
+let previousTmp: string | undefined;
 let unsharedRunDir: string | undefined;
 let previousUnsharedDir: string | undefined;
 let previousUnsharedUnavailable: string | undefined;
@@ -48,6 +50,8 @@ const UNSHARED_TEST_ROOT = path.join(
 // fallow-ignore-next-line unused-export
 export function setup(): void {
   previousTmpDir = process.env.TMPDIR;
+  previousTemp = process.env.TEMP;
+  previousTmp = process.env.TMP;
   previousUnsharedDir = process.env.AGENT_DEVICE_TEST_UNSHARED_DIR;
   previousUnsharedUnavailable = process.env.AGENT_DEVICE_TEST_UNSHARED_UNAVAILABLE;
   const consumers = liveRunDirectoryConsumers();
@@ -68,6 +72,10 @@ export function setup(): void {
     path.join(TEST_RUN_TMP_ROOT, `${TEST_RUN_TMP_PREFIX}${process.pid}-`),
   );
   process.env.TMPDIR = testRunTmpDir;
+  if (process.platform === 'win32') {
+    process.env.TEMP = testRunTmpDir;
+    process.env.TMP = testRunTmpDir;
+  }
   if (unshared.swept) {
     unsharedRunDir = path.join(UNSHARED_TEST_ROOT, path.basename(testRunTmpDir));
     fs.mkdirSync(unsharedRunDir, { mode: 0o700 });
@@ -89,6 +97,10 @@ export async function teardown(): Promise<void> {
     if (testRunTmpDir) fs.rmSync(testRunTmpDir, { recursive: true, force: true });
     if (unsharedRunDir) fs.rmSync(unsharedRunDir, { recursive: true, force: true });
     restoreEnv('TMPDIR', previousTmpDir);
+    if (process.platform === 'win32') {
+      restoreEnv('TEMP', previousTemp);
+      restoreEnv('TMP', previousTmp);
+    }
     restoreEnv('AGENT_DEVICE_TEST_UNSHARED_DIR', previousUnsharedDir);
     restoreEnv('AGENT_DEVICE_TEST_UNSHARED_UNAVAILABLE', previousUnsharedUnavailable);
   }

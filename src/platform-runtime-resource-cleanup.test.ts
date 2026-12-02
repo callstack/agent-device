@@ -27,11 +27,12 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function closeBrowser(device: DeviceInfo): Promise<void> {
+async function closeBrowser(device: DeviceInfo, publicNetworkOnly?: true): Promise<void> {
   const stateDir = mkdtempForTestSync('agent-device-resource-cleanup-web-close-');
   await installFakeManagedAgentBrowser(stateDir);
   await platformResourceCleanup.closeManagedBrowser({
     device,
+    ...(publicNetworkOnly ? { publicNetworkOnly: true } : {}),
     stateDir,
     openSessionNames: () => [],
   });
@@ -55,6 +56,17 @@ test('closing a web session tells agent-browser to close right away', async () =
     '--session',
     'p_web-session',
   ]);
+});
+
+test('closing a confined web session targets the separate browser socket', async () => {
+  mockRunCmd.mockResolvedValue({
+    stdout: JSON.stringify({ success: true, data: {} }),
+    stderr: '',
+    exitCode: 0,
+  });
+  await closeBrowser(webSessionDevice(WEB_DESKTOP_DEVICE, { name: 'remote-web' }), true);
+  const closeCall = mockRunCmd.mock.calls.find(([, args]) => (args as string[]).includes('close'));
+  expect(closeCall?.[2]?.env?.AGENT_BROWSER_SOCKET_DIR).toMatch(/[\\/]adwc[\\/]/u);
 });
 
 test('a refused web close rejects so the caller can report it', async () => {

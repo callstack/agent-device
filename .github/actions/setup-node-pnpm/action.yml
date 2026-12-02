@@ -29,7 +29,7 @@ runs:
       id: package-manager
       run: |
         set -euo pipefail
-        spec="$(node -p "require('$GITHUB_WORKSPACE/package.json').packageManager ?? ''")"
+        spec="$(node -p "require(require('node:path').join(process.env.GITHUB_WORKSPACE, 'package.json')).packageManager ?? ''")"
         case "$spec" in
           pnpm@[0-9]*) ;;
           *)

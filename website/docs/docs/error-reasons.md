@@ -958,6 +958,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `REMOTE_HOST_INPUT_DENIED` | A remote request supplied a host path or other host input (`details.field`), which a remote daemon refuses. |
 | `remote_web_public_network_unenforced` | The managed browser cannot confine a remote tenant's requests to public destinations. |
+| `remote_web_session_confinement_mismatch` | A request tried to reuse a web session opened under the other browser network policy. |
 
 ### Remote transfer
 
@@ -1092,6 +1093,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `web-provider-missing` | A web-device request arrived with no composed provider for it. |
+| `remote_web_provider_unconfined` | A remote request cannot use an externally supplied or absent managed browser provider. |
 
 ### Web session naming
 

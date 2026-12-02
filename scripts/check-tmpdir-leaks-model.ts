@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { runCmdSync } from '@agent-device/host-kit/command';
 import {
@@ -21,7 +22,7 @@ import {
 // here rather than recomputing them, so they can't drift onto different
 // directories (os.tmpdir() != /tmp on macOS, where TMPDIR is a deep per-user
 // path).
-export const TEST_RUN_TMP_ROOT = '/tmp';
+export const TEST_RUN_TMP_ROOT = process.platform === 'win32' ? os.tmpdir() : '/tmp';
 export const TEST_RUN_TMP_PREFIX = 'agent-device-test-run-';
 
 const PID_SUFFIX = new RegExp(`^${TEST_RUN_TMP_PREFIX}(\\d+)-`);
@@ -108,9 +109,9 @@ export function reportStoppedRunDirectoryConsumers(
 
 /** `/tmp/agent-device-test-run-123-abc/nested` → `agent-device-test-run-123-abc`; else undefined. */
 export function runDirectoryNameOf(tmpdir: string): string | undefined {
-  const rootPrefix = `${TEST_RUN_TMP_ROOT}/`;
-  if (!tmpdir.startsWith(rootPrefix)) return undefined;
-  const name = tmpdir.slice(rootPrefix.length).split('/')[0] ?? '';
+  const relative = path.relative(TEST_RUN_TMP_ROOT, tmpdir);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return undefined;
+  const name = relative.split(path.sep)[0] ?? '';
   return name.startsWith(TEST_RUN_TMP_PREFIX) ? name : undefined;
 }
 

@@ -6,6 +6,7 @@ import {
   agentBrowserJsonResult,
   managedAgentBrowserCliArgs,
   mkdtempForTestSync,
+  visitProxyProofRoute,
   withManagedAgentBrowserProvider,
 } from './__tests__/test-utils.ts';
 
@@ -56,29 +57,51 @@ test('agent-browser provider keys its browser on its backend key as given', asyn
   });
 });
 
-test('a confined remote provider refuses before browser cleanup or backend spawn', async () => {
-  await withManagedAgentBrowserProvider(
-    { session: 't_remote-session', publicNetworkOnly: true, openWebSessionNames: () => [] },
-    async (provider) => {
-      const calls: AgentBrowserCall[] = [];
-      await withCommandExecutorOverride(recordingExecutor(calls), async () => {
-        await assert.rejects(
-          provider.open('https://example.test'),
-          (error: unknown) =>
-            error instanceof AppError &&
-            error.code === 'UNSUPPORTED_OPERATION' &&
-            error.details?.reason === 'remote_web_browser_unconfined',
+test.skipIf(process.platform === 'win32')(
+  'a confined remote provider owns a proxy across commands and isolates its backend',
+  async () => {
+    await withManagedAgentBrowserProvider(
+      { session: 't_remote-session', publicNetworkOnly: true, openWebSessionNames: () => [] },
+      async (provider) => {
+        const calls: AgentBrowserCall[] = [];
+        const environments: NodeJS.ProcessEnv[] = [];
+        const execute = recordingExecutor(calls);
+        await withCommandExecutorOverride(
+          async (cmd, args, options) => {
+            if (await visitProxyProofRoute(args, options.env))
+              return agentBrowserJsonResult({ success: true, data: {} });
+            environments.push(options.env ?? {});
+            return await execute(cmd, args, options);
+          },
+          async () => {
+            await provider.open('https://example.test');
+            await provider.setViewport(800, 600);
+            await provider.close();
+          },
         );
-        assert.equal(mockProviderStartupCleanup.mock.calls.length, 0);
-        await provider.close();
-      });
-      assert.deepEqual(
-        calls.map((call) => call.args),
-        [['close', '--json', '--session', 't_remote-session']],
-      );
-    },
-  );
-});
+        assert.deepEqual(
+          calls.map((call) => call.args),
+          [
+            ['open', 'https://example.test', '--json', '--session', 't_remote-session'],
+            ['set', 'viewport', '800', '600', '--json', '--session', 't_remote-session'],
+            ['close', '--json', '--session', 't_remote-session'],
+          ],
+        );
+        assert.equal(environments[0]?.AGENT_BROWSER_PROXY_BYPASS, '<-loopback>');
+        assert.match(environments[0]?.AGENT_BROWSER_PROXY ?? '', /^http:\/\/127\.0\.0\.1:[0-9]+$/u);
+        assert.equal(environments[1]?.AGENT_BROWSER_PROXY, environments[0]?.AGENT_BROWSER_PROXY);
+        assert.match(environments[0]?.AGENT_BROWSER_SOCKET_DIR ?? '', /\/adwc\//u);
+        assert.equal(environments[0]?.AGENT_BROWSER_ARGS?.includes('--disable-quic'), true);
+        assert.equal(environments[2]?.AGENT_BROWSER_PROXY, environments[0]?.AGENT_BROWSER_PROXY);
+        await assert.rejects(
+          provider.setViewport(800, 600),
+          (error: unknown) =>
+            error instanceof AppError && error.details?.reason === 'remote_web_browser_unconfined',
+        );
+      },
+    );
+  },
+);
 
 test('agent-browser provider maps supported operations to session-scoped JSON commands', async () => {
   await withManagedAgentBrowserProvider({ session: 'web-session' }, async (provider) => {

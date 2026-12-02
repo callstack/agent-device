@@ -14,7 +14,13 @@ import type { AppleToolProvider } from '@agent-device/platform-apple/tool-provid
 import type { LinuxToolProvider } from '@agent-device/platform-linux';
 import type { VegaToolProvider } from '@agent-device/platform-vega';
 import { webBackendKeyOf, type DeviceInfo } from '@agent-device/kernel/device';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
+
+const WEB_PROVIDER_REASONS = {
+  // A remote request cannot use an externally supplied or absent managed browser provider.
+  unconfined: { reason: 'remote_web_provider_unconfined' },
+} as const satisfies ReasonTable<'web provider'>;
 import type { AppleSimulatorScreenRecordingTransport } from '../platform-runtime-screen-recording-apple-transport.ts';
 import type { AppleRunnerScreenRecordingTransport } from '../platform-runtime-screen-recording-apple-runner-transport.ts';
 import { type OwnedProcessRecordStore } from '@agent-device/host-kit/process';
@@ -131,6 +137,9 @@ export function createComposedRequestPlatformProviders(
       const scopedProviders = resolveRequestPlatformProviders(effectiveProviders, context);
       const scope: RequestPlatformProviderScope = {
         androidAdbExecutor: scopedProviders.androidAdb?.executor,
+        ...(context.publicNetworkOnly && scopedProviders.web?.provider && !providers.webProvider
+          ? { confinedWebProvider: true }
+          : {}),
       };
       const wrappers = await requestPlatformProviderScopeWrappers(scopedProviders);
       return await runRequestPlatformProviderScopes(wrappers, async () => await task(scope));
@@ -143,28 +152,57 @@ async function providersForContext(
   defaultWebProvider: DefaultWebProviderOptions | undefined,
   context: PlatformProviderRequestContext,
 ): Promise<PlatformProviderResolvers> {
-  const session = webBackendKeyOf(context.device.id);
+  const managed = managedWebProviderForContext(providers, defaultWebProvider, context);
   if (
-    providers.webProvider ||
-    !context.useDefaultWebProvider ||
-    !defaultWebProvider ||
-    session === undefined
+    context.publicNetworkOnly &&
+    context.device.platform === 'web' &&
+    context.command !== 'close' &&
+    !managed
   ) {
-    return providers;
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'Remote web browser network access is unavailable.',
+      {
+        reason: WEB_PROVIDER_REASONS.unconfined.reason,
+        retriable: false,
+      },
+    );
   }
+  if (!managed) return providers;
   const { createAgentBrowserWebProvider } = await import('@agent-device/platform-web');
   const defaultProvider = await createAgentBrowserWebProvider({
-    host: defaultWebProvider.host,
-    session,
-    stateDir: defaultWebProvider.stateDir,
-    openWebSessionNames: defaultWebProvider.openWebSessionNames,
-    ownedProcessRecords: defaultWebProvider.ownedProcessRecords,
-    ...(context.publicNetworkOnly === true ? { publicNetworkOnly: true } : {}),
+    host: managed.defaultWebProvider.host,
+    session: managed.session,
+    stateDir: managed.defaultWebProvider.stateDir,
+    openWebSessionNames: managed.defaultWebProvider.openWebSessionNames,
+    ownedProcessRecords: managed.defaultWebProvider.ownedProcessRecords,
+    ...((
+      context.command === 'close'
+        ? managed.closingConfinedSession
+        : context.publicNetworkOnly === true
+    )
+      ? { publicNetworkOnly: true }
+      : {}),
   });
   return {
     ...providers,
     webProvider: () => defaultProvider,
   };
+}
+
+function managedWebProviderForContext(
+  providers: PlatformProviderResolvers,
+  defaultWebProvider: DefaultWebProviderOptions | undefined,
+  context: PlatformProviderRequestContext,
+) {
+  const closingConfinedSession =
+    context.command === 'close' && context.session?.webConfinement === 'public-network';
+  if ((providers.webProvider && !closingConfinedSession) || !context.useDefaultWebProvider)
+    return undefined;
+  if (!defaultWebProvider) return undefined;
+  const session = webBackendKeyOf(context.device.id);
+  if (session === undefined) return undefined;
+  return { defaultWebProvider, session, closingConfinedSession };
 }
 
 const REQUEST_PLATFORM_PROVIDER_DESCRIPTORS = [

@@ -6,7 +6,7 @@ import {
   authoringPublication,
   makeIosSession,
 } from '../../../../__tests__/support/session-factories.ts';
-import { IOS_SIMULATOR } from '@agent-device/test-kit';
+import { IOS_SIMULATOR, WEB_DESKTOP_DEVICE } from '@agent-device/test-kit';
 import { isSessionRecording } from '../../../../core/session-script-publication-capability.ts';
 
 // --- #1533: a re-open cannot resurrect a terminal authoring lifecycle ---
@@ -55,4 +55,23 @@ test('a re-open of a session that never armed records nothing', () => {
 
   assert.equal(next.scriptPublication, undefined);
   assert.equal(isSessionRecording(next), false);
+});
+
+test('a remote web open records its browser confinement on the session', () => {
+  const store = makeSessionStore();
+  const ref = publishOpenSession({
+    req: {
+      token: 't',
+      command: 'open',
+      positionals: ['https://example.test'],
+      session: 'remote-web',
+      flags: { platform: 'web' },
+      internal: { publicNetworkOnly: true },
+    },
+    sessionStore: store,
+    sessionName: 'remote-web',
+    device: WEB_DESKTOP_DEVICE,
+    surface: 'app',
+  });
+  assert.equal(store.requireCurrent(ref).webConfinement, 'public-network');
 });

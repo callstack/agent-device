@@ -13,7 +13,11 @@ import {
   runManagedAgentBrowser,
   setupManagedAgentBrowser,
 } from './agent-browser-tool.ts';
-import { mkdtempForTestSync, writeFakeNpmCliScript } from './__tests__/test-utils.ts';
+import {
+  mkdtempForTestSync,
+  visitProxyProofRoute,
+  writeFakeNpmCliScript,
+} from './__tests__/test-utils.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 
@@ -101,6 +105,95 @@ test('managed agent-browser passes the managed runtime home and socket dir to th
     assert.notEqual(install.runtimeHomeDir, install.homeDir);
     assert.ok(fs.existsSync(install.runtimeHomeDir));
     assert.ok(fs.existsSync(install.socketDir));
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('confined browser launch ignores inherited browser connection settings', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-confined-web-');
+  installFakeManagedAgentBrowser(stateDir);
+  const environments: NodeJS.ProcessEnv[] = [];
+  const host = {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGENT_BROWSER_CDP: '9222',
+      AGENT_BROWSER_AUTO_CONNECT: '1',
+      AGENT_BROWSER_PROVIDER: 'remote',
+      AGENT_BROWSER_ARGS: '--no-proxy-server',
+      HTTP_PROXY: 'http://127.0.0.1:99',
+    },
+  };
+  try {
+    await withCommandExecutorOverride(
+      async (_cmd, args, options) => {
+        if (await visitProxyProofRoute(args, options.env))
+          return { stdout: '', stderr: '', exitCode: 0 };
+        environments.push(options.env ?? {});
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+      async () => {
+        await runManagedAgentBrowser(['open', 'https://example.test'], {
+          host,
+          stateDir,
+          publicNetworkOnly: true,
+          session: 'tenant-session',
+          timeoutMs: 1_000,
+        });
+        await runManagedAgentBrowser(['close'], {
+          host,
+          stateDir,
+          publicNetworkOnly: true,
+          session: 'tenant-session',
+          timeoutMs: 1_000,
+        });
+      },
+    );
+    const launch = environments[0];
+    assert.ok(launch);
+    assert.equal(launch.AGENT_BROWSER_CDP, undefined);
+    assert.equal(launch.AGENT_BROWSER_AUTO_CONNECT, undefined);
+    assert.equal(launch.AGENT_BROWSER_PROVIDER, undefined);
+    assert.equal(launch.HTTP_PROXY, undefined);
+    assert.equal(launch.AGENT_BROWSER_PROXY_BYPASS, '<-loopback>');
+    assert.match(launch.AGENT_BROWSER_PROXY ?? '', /^http:\/\/127\.0\.0\.1:[0-9]+$/u);
+    assert.equal(launch.AGENT_BROWSER_ARGS?.includes('--no-proxy-server'), false);
+    assert.match(launch.AGENT_BROWSER_SOCKET_DIR ?? '', /\/adwc\//u);
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('confined open refuses when the browser does not reach its owned proxy', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-confined-proof-');
+  installFakeManagedAgentBrowser(stateDir);
+  const commands: string[][] = [];
+  try {
+    await withCommandExecutorOverride(
+      async (_cmd, args) => {
+        commands.push(args.slice(1));
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+      async () => {
+        await assert.rejects(
+          runManagedAgentBrowser(['open', 'https://example.test'], {
+            host: { env: process.env, cwd: process.cwd() },
+            stateDir,
+            publicNetworkOnly: true,
+            session: 'tenant-session',
+            timeoutMs: 1_000,
+          }),
+          (error: unknown) =>
+            error instanceof AppError && error.details?.reason === 'remote_web_browser_unconfined',
+        );
+      },
+    );
+    assert.equal(commands.length, 1);
+    assert.match(
+      commands[0]?.[1] ?? '',
+      /^http:\/\/agent-device-proxy-proof\.invalid\/[a-f0-9]{32}$/u,
+    );
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }

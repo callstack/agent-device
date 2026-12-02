@@ -13,10 +13,33 @@ const REMOTE_HOST_INPUT_REASONS = {
   denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
   // The managed browser cannot confine a remote tenant's requests to public destinations.
   webNetworkUnenforced: { reason: 'remote_web_public_network_unenforced' },
+  // A request tried to reuse a web session opened under the other browser network policy.
+  webConfinementMismatch: { reason: 'remote_web_session_confinement_mismatch' },
 } as const satisfies ReasonTable<'remote daemon'>;
 
-/** Remote browser traffic cannot be restricted at connection time by the managed web backend. */
-export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+export function assertWebSessionConfinement(
+  request: DaemonRequest,
+  device: DeviceInfo,
+  existing: { webConfinement?: 'public-network' } | undefined,
+): void {
+  if (device.platform !== 'web' || request.command === 'close' || !existing) return;
+  if (
+    (existing.webConfinement === 'public-network') ===
+    (request.internal?.publicNetworkOnly === true)
+  )
+    return;
+  throw new AppError('UNSUPPORTED_OPERATION', 'The web session has a different network policy.', {
+    reason: REMOTE_HOST_INPUT_REASONS.webConfinementMismatch.reason,
+    retriable: false,
+  });
+}
+
+/** Require the trusted request scope to bind the managed confined web provider. */
+export function assertRemoteWebDeviceAdmitted(
+  request: DaemonRequest,
+  device: DeviceInfo,
+  confinedWebProviderBound = false,
+): void {
   if (
     !request.internal?.publicNetworkOnly ||
     device.platform !== 'web' ||
@@ -24,6 +47,7 @@ export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: De
   ) {
     return;
   }
+  if (confinedWebProviderBound) return;
   throw new AppError(
     'UNSUPPORTED_OPERATION',
     'Remote web sessions are unavailable because the managed browser cannot enforce public-network access.',

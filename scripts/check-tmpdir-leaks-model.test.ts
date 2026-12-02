@@ -9,6 +9,7 @@ import {
   pruneAbandonedRunDirectories,
   runDirectoryNameOf,
   sweepUnsharedRunDirectories,
+  TEST_RUN_TMP_ROOT,
 } from './check-tmpdir-leaks-model.ts';
 
 const NONE: ReadonlySet<string> = new Set();
@@ -164,16 +165,17 @@ test('a directory whose owner is dead but which some live process still holds as
 });
 
 test('a consumer is identified by the run directory its TMPDIR sits inside, at any depth', () => {
+  const run = path.join(TEST_RUN_TMP_ROOT, 'agent-device-test-run-123-abc');
+  assert.equal(runDirectoryNameOf(run), 'agent-device-test-run-123-abc');
   assert.equal(
-    runDirectoryNameOf('/tmp/agent-device-test-run-123-abc'),
+    runDirectoryNameOf(path.join(run, 'nested', 'deeper')),
     'agent-device-test-run-123-abc',
   );
+  assert.equal(runDirectoryNameOf(path.join(TEST_RUN_TMP_ROOT, 'other-123-abc')), undefined);
   assert.equal(
-    runDirectoryNameOf('/tmp/agent-device-test-run-123-abc/nested/deeper'),
-    'agent-device-test-run-123-abc',
+    runDirectoryNameOf(path.resolve(TEST_RUN_TMP_ROOT, '..', 'agent-device-test-run-1-a')),
+    undefined,
   );
-  assert.equal(runDirectoryNameOf('/tmp/other-123-abc'), undefined);
-  assert.equal(runDirectoryNameOf('/var/folders/x/T/agent-device-test-run-1-a'), undefined);
 });
 
 test('the checkout-local sweep prunes a dead run and keeps a name with no pid', () => {

@@ -10,6 +10,7 @@ export type ManagedWebBackendStatus = Readonly<{
   homeDir: string;
   runtimeHomeDir: string;
   socketDir: string;
+  publicNetworkOnly?: true;
   installed: boolean;
   nodeMajor: number;
   nodeSupported: boolean;

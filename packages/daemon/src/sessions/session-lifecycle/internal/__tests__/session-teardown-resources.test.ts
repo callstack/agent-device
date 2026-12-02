@@ -307,6 +307,29 @@ test('daemon session teardown closes an open web session immediately, not on age
   });
 });
 
+test('daemon teardown closes a confined browser in its confined namespace', async () => {
+  const sessionName = 'remote-web-teardown';
+  const sessionStore = makeSessionStore();
+  const device = webSessionDevice(WEB_DESKTOP_DEVICE, { name: sessionName });
+  sessionStore.publish(sessionName, {
+    ...makeSession(sessionName, device),
+    webConfinement: 'public-network',
+  });
+  const platformCleanup = platformResourceCleanupFixture();
+  await teardownSessionResources({
+    appLog: 'already-settled',
+    ref: sessionStore.lookup(sessionName)!,
+    sessionStore,
+    platformCleanup,
+  });
+  expect(platformCleanup.closeManagedBrowser).toHaveBeenCalledWith({
+    device,
+    publicNetworkOnly: true,
+    stateDir: sessionStore.resolveDaemonStateDir(),
+    openSessionNames: expect.any(Function),
+  });
+});
+
 test('daemon session teardown closes the browser its session device names, and no other', async () => {
   const sessionStore = makeSessionStore();
   const address = 'cwd:0123456789abcdef:web';

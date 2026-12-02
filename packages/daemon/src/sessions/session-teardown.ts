@@ -57,6 +57,7 @@ async function stopSessionWebBrowser(params: {
   const session = sessionStore.resolveCurrent(ref) ?? ref.session;
   await platformCleanup.closeManagedBrowser({
     device: session.device,
+    ...(session.webConfinement === 'public-network' ? { publicNetworkOnly: true } : {}),
     stateDir: sessionStore.resolveDaemonStateDir(),
     openSessionNames: () => openWebSessionNames(sessionStore),
   });

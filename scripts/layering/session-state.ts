@@ -119,6 +119,7 @@ export const STORE_OWNED_SESSION_STATE_FIELDS: ReadonlySet<string> = new Set([
   'recordOnlySession',
   'sessionScope',
   'snapshotDiagnostics',
+  'webConfinement',
 ]);
 
 export function sessionStateFieldCount(): number {

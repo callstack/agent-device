@@ -467,3 +467,46 @@ jobs:
           if-no-files-found: ignore
           path: |
             test/artifacts/web/**
+
+  web-confinement-platforms:
+    name: Web Confinement (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-latest]
+    steps:
+      - name: Checkout
+        uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Fetch the PR base for web smoke selection
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git fetch origin "$BASE_SHA" --depth=1 || echo "Base fetch failed; web smoke selection will fail open."
+
+      - name: Select web smoke tests
+        id: web-impact
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node --experimental-strip-types scripts/device-lane-impact.ts web-smoke
+
+      - name: Run confined browser host-boundary smoke
+        if: steps.web-impact.outputs.run != 'false' && matrix.os != 'windows-latest'
+        shell: bash
+        env:
+          AGENT_DEVICE_WEB_E2E: '1'
+        run: pnpm test:smoke:web
+
+      - name: Prove Windows remote web refusal
+        if: steps.web-impact.outputs.run != 'false' && matrix.os == 'windows-latest'
+        shell: bash
+        env:
+          AGENT_DEVICE_WEB_E2E: '1'
+        run: node --test packages/platform-web/test/integration/smoke-web-confinement.test.ts

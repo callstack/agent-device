@@ -51,6 +51,7 @@ const testRunTmpDir = fs.mkdtempSync(
 const childEnv: NodeJS.ProcessEnv = {
   ...process.env,
   TMPDIR: testRunTmpDir,
+  ...(process.platform === 'win32' ? { TEMP: testRunTmpDir, TMP: testRunTmpDir } : {}),
   // Match Vitest's hermetic-env setup: integration daemons must exercise the
   // real advisory-claim mechanism without scanning, locking, or pruning the
   // host user's live device claims. The wrapper already owns cleanup of this

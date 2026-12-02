@@ -11,6 +11,7 @@ import type { SessionSurface } from './session-surface.ts';
 export type PlatformProviderRequestSession = Readonly<{
   name: string;
   device: DeviceInfo;
+  webConfinement?: 'public-network';
   appBundleId?: string;
   appName?: string;
   surface?: SessionSurface;
@@ -22,6 +23,7 @@ export type PlatformProviderRequestContext = Readonly<{
   session?: PlatformProviderRequestSession;
   requestedSession?: string;
   requestId?: string;
+  command?: string;
   /** Daemon policy says that the root may construct its managed Web provider for this request. */
   useDefaultWebProvider?: boolean;
   /** The daemon's trusted remote-tenant policy for this request. */
@@ -36,6 +38,8 @@ export type PlatformProviderRequestContext = Readonly<{
  */
 export type RequestPlatformProviderScope = Readonly<{
   androidAdbExecutor?: unknown;
+  /** The root bound the daemon-owned confined managed browser for this web request. */
+  confinedWebProvider?: true;
 }>;
 
 /** Root-composed provider wrappers; device selection remains a daemon policy. */

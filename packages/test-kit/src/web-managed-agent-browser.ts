@@ -10,6 +10,7 @@ type FakeManagedAgentBrowserInstall = ReturnType<typeof expectedManagedAgentBrow
 
 export function installFakeManagedAgentBrowser(stateDir: string): FakeManagedAgentBrowserInstall {
   const install = writeFakeManagedAgentBrowserPackage(stateDir);
+  fs.mkdirSync(path.join(install.homeDir, '.agent-browser', 'browsers'), { recursive: true });
   fs.writeFileSync(path.join(install.installDir, 'manifest.json'), '{}');
   return install;
 }

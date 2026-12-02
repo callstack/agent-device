@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { webSessionDevice } from '@agent-device/kernel/device';
-import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import type {
   PlatformProviderRequestContext,
   RequestPlatformProviderScope,
@@ -14,7 +14,10 @@ import {
   WEB_DESKTOP_DEVICE,
   bindTestCommandHost,
   createTestHostEnvironment,
+  installFakeManagedAgentBrowser,
+  mkdtempForTestSync,
 } from '@agent-device/test-kit';
+import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { createLocalAppleToolProvider, runXcrun } from '@agent-device/platform-apple/tool-provider';
 import { buildSimctlArgsForDevice } from '@agent-device/platform-apple/simctl';
 import type { AndroidAdbExecutor } from '@agent-device/platform-android/mechanics';
@@ -183,38 +186,75 @@ test('web provider scope uses the context device', async () => {
   assert.deepEqual(calls, ['web-session:agent-browser-chrome', 'open:https://example.test']);
 });
 
-test('default web provider carries remote confinement through composition before browser work', async () => {
+test('remote web refuses a configured provider outside the managed proxy', async () => {
   const browserCalls: string[] = [];
   const providers = createRequestPlatformProviders({
+    providers: {
+      webProvider: () =>
+        makeWebProvider({
+          async open() {
+            browserCalls.push('unconfined');
+          },
+        }),
+    },
     defaultWebProvider: {
       host: createTestHostEnvironment(),
       openWebSessionNames: () => [],
     },
   });
   const device = webSessionDevice(WEB_DESKTOP_DEVICE, { name: 'remote-web' });
-  await withCommandExecutorOverride(
-    async (cmd) => {
-      browserCalls.push(cmd);
-      throw new Error('confined browser must refuse before command execution');
+  await assert.rejects(
+    providers.run(
+      {
+        ...context(device, 'remote-web'),
+        command: 'open',
+        useDefaultWebProvider: true,
+        publicNetworkOnly: true,
+      },
+      async () => await (await scopedWebProvider()).open('https://example.test'),
+    ),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'UNSUPPORTED_OPERATION' &&
+      error.details?.reason === 'remote_web_provider_unconfined',
+  );
+  assert.deepEqual(browserCalls, []);
+});
+
+test('remote close of a local web session uses the local browser namespace', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-close-local-web-');
+  installFakeManagedAgentBrowser(stateDir);
+  const environments: NodeJS.ProcessEnv[] = [];
+  const providers = createRequestPlatformProviders({
+    defaultWebProvider: {
+      host: createTestHostEnvironment(),
+      stateDir,
+      openWebSessionNames: () => [],
     },
-    async () => {
-      await assert.rejects(
-        providers.run(
+  });
+  const device = webSessionDevice(WEB_DESKTOP_DEVICE, { name: 'local-web' });
+  try {
+    await withCommandExecutorOverride(
+      async (_cmd, _args, options) => {
+        environments.push(options.env ?? {});
+        return { stdout: JSON.stringify({ success: true, data: {} }), stderr: '', exitCode: 0 };
+      },
+      async () =>
+        await providers.run(
           {
-            ...context(device, 'remote-web'),
+            ...context(device, 'local-web'),
+            command: 'close',
             useDefaultWebProvider: true,
             publicNetworkOnly: true,
           },
-          async () => await (await scopedWebProvider()).open('https://example.test'),
+          async () => await (await scopedWebProvider()).close(),
         ),
-        (error: unknown) =>
-          error instanceof AppError &&
-          error.code === 'UNSUPPORTED_OPERATION' &&
-          error.details?.reason === 'remote_web_browser_unconfined',
-      );
-    },
-  );
-  assert.deepEqual(browserCalls, []);
+    );
+    assert.equal(environments.length, 1);
+    assert.doesNotMatch(environments[0]?.AGENT_BROWSER_SOCKET_DIR ?? '', /[\\/]adwc[\\/]/u);
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
 });
 
 test('generic Apple runner provider cannot borrow local recording authority', async () => {
