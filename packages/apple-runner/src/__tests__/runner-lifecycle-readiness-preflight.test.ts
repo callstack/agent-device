@@ -255,9 +255,18 @@ test('an already-ready session that exits early before send restarts and replays
   assert.deepEqual(result, { ok: true });
   assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
   assert.equal(mockInvalidateRunnerSession.mock.calls[0]?.[0], staleReadySession);
+  assert.equal(
+    mockInvalidateRunnerSession.mock.calls[0]?.[1],
+    'runner_connect_failed_before_command_send',
+  );
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], restartedSession);
+  assert.deepEqual(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[2], {
+    command: 'tap',
+    x: 10,
+    y: 20,
+  });
 });
 
 for (const status of [502, 503, 504]) {
