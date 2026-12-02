@@ -80,7 +80,7 @@ export async function dispatchSnapshotViaRuntime(
         data,
         record: {
           kind: 'snapshot',
-          nodes: result.nodes.length,
+          nodeCount: result.nodes.length,
           truncated: result.truncated,
         },
       };
