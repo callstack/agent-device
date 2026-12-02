@@ -146,6 +146,32 @@ test('a long pattern requires an exact match within the selected parent', () => 
   );
 });
 
+test('an empty relation scope skips later relations with uncertain matches', () => {
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, identifier: 'empty' },
+      { index: 1, identifier: 'orders' },
+      { index: 2, label: 'Order pending', textClipped: true, parentIndex: 1 },
+    ]),
+  );
+  const uncertain = { text: 'Order.*ready' };
+
+  expect(resolver.resolve({ childOf: { id: 'empty' }, containsChild: uncertain }).matches).toEqual(
+    [],
+  );
+  expect(resolver.resolve({ containsDescendants: [{ id: 'missing' }, uncertain] }).matches).toEqual(
+    [],
+  );
+  expect(resolver.resolve({ containsDescendants: [uncertain, { id: 'missing' }] }).matches).toEqual(
+    [],
+  );
+  expect(() => resolver.resolve({ containsChild: uncertain })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+});
+
 test('clipped field text leaves matching uncertain while complete fields still decide', () => {
   const resolver = createMaestroSnapshotResolver({
     ...makeSnapshot([

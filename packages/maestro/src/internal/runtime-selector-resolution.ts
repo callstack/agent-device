@@ -183,48 +183,58 @@ function resolveWithoutOwnIndex(
     containsDescendants,
     ...leaf
   } = selector;
-  let scope: readonly SnapshotNode[] = snapshot.nodes;
+  let narrowed: SnapshotNode[] | undefined;
+  let relationUncertainty: AppError | undefined;
+  const narrow = (resolveFilter: () => (node: SnapshotNode) => boolean): void => {
+    if (narrowed?.length === 0) return;
+    try {
+      narrowed = (narrowed ?? snapshot.nodes).filter(resolveFilter());
+    } catch (error) {
+      if (!isIndeterminateRegexError(error)) throw error;
+      relationUncertainty ??= error;
+    }
+  };
   if (childOf) {
-    const parentIndexes = new Set(resolve(childOf).indexed.map((node) => node.index));
-    scope = scope.filter((node) => setsIntersect(ancestorIndexes(node), parentIndexes));
+    narrow(() => {
+      const parentIndexes = new Set(resolve(childOf).indexed.map((node) => node.index));
+      return (node) => setsIntersect(ancestorIndexes(node), parentIndexes);
+    });
   }
   if (containsChild) {
-    const matchedParentIndexes = new Set(
-      resolve(containsChild)
-        .indexed.map(parentOf)
-        .filter((node): node is SnapshotNode => node !== undefined)
-        .map((node) => node.index),
-    );
-    scope = scope.filter((node) => matchedParentIndexes.has(node.index));
+    narrow(() => {
+      const matchedParentIndexes = new Set(
+        resolve(containsChild)
+          .indexed.map(parentOf)
+          .filter((node): node is SnapshotNode => node !== undefined)
+          .map((node) => node.index),
+      );
+      return (node) => matchedParentIndexes.has(node.index);
+    });
   }
-  if (containsDescendants) {
-    const containingAncestorSets = containsDescendants.map((nested) =>
-      collectContainingAncestorIndexes(resolve(nested).indexed, ancestorIndexes),
-    );
-    scope = scope.filter((node) =>
-      containingAncestorSets.every((indexes) => indexes.has(node.index)),
-    );
+  for (const nested of containsDescendants ?? []) {
+    narrow(() => {
+      const indexes = collectContainingAncestorIndexes(resolve(nested).indexed, ancestorIndexes);
+      return (node) => indexes.has(node.index);
+    });
   }
   for (const [relation, anchor] of positionalSelectors(selector)) {
-    const relatedIndexes = resolvePositionIndexes(relation, anchor);
-    scope = scope.filter((node) => relatedIndexes.has(node.index));
+    narrow(() => {
+      const relatedIndexes = resolvePositionIndexes(relation, anchor);
+      return (node) => relatedIndexes.has(node.index);
+    });
   }
-  if (scope.length === 0 || !hasMaestroLeafSelectorFields(leaf)) {
-    return { matches: [...scope] };
-  }
+  const scope = narrowed ?? snapshot.nodes;
+  if (scope.length === 0) return { matches: [] };
+  if (relationUncertainty) throw relationUncertainty;
+  if (!hasMaestroLeafSelectorFields(leaf)) return { matches: [...scope] };
   let uncertain: AppError | undefined;
   const matches = scope.filter((node) => {
     try {
       return matchesMaestroTypedSelector(node, leaf);
     } catch (error) {
-      if (
-        error instanceof AppError &&
-        error.details?.reason === MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason
-      ) {
-        uncertain ??= error;
-        return false;
-      }
-      throw error;
+      if (!isIndeterminateRegexError(error)) throw error;
+      uncertain ??= error;
+      return false;
     }
   });
   if (matches.length === 0) {
@@ -235,6 +245,13 @@ function resolveWithoutOwnIndex(
   }
   if (uncertain && (!confirmedUnindexedExistence || matches.length === 0)) throw uncertain;
   return { matches, ...(uncertain ? { uncertain } : {}) };
+}
+
+function isIndeterminateRegexError(error: unknown): error is AppError {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === MAESTRO_SELECTOR_REGEX_REASONS.indeterminate.reason
+  );
 }
 
 function collectContainingAncestorIndexes(

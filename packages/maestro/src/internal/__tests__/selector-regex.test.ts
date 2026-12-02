@@ -158,8 +158,14 @@ test('invalid regex syntax uses whole-value literal equality', () => {
   expect(matchesMaestroRegex('prefix\n[\nsuffix', '[')).toBe(false);
 });
 
-test('dense multiline values retain complete-line matches when span search exceeds its work limit', () => {
+test('dense multiline values skip starts that cannot match the leading literal', () => {
   const entries = 'Log\n'.repeat(1_500);
+  expect(matchesMaestroRegex(`${entries}order\nready`, 'Order.*ready')).toBe(true);
+  expect(matchesMaestroRegex(`${entries}Log\nclosed`, 'Order.*ready')).toBe(false);
+});
+
+test('dense multiline values retain complete-line matches when span search exceeds its work limit', () => {
+  const entries = `Log\n${'Order pending\n'.repeat(900)}`;
   expect(matchesMaestroRegex(`${entries}Order ready`, 'Order.*ready')).toBe(true);
   expect(() => matchesMaestroRegex(`${entries}Order\nready`, 'Order.*ready')).toThrow(
     expect.objectContaining({

@@ -20,7 +20,12 @@ const MAX_ORDERED_WORK = 1_000_000;
 const parser = new RegExpParser();
 type RegexElement = AST.Alternative['elements'][number];
 type LiteralMatcher = { literal: string; wholeOnly: boolean; lineRegex?: RegExp };
-type GenericMatcher = { regex: RegExp; multilineRegex: RegExp; canSpanLines: boolean };
+type GenericMatcher = {
+  regex: RegExp;
+  multilineRegex: RegExp;
+  canSpanLines: boolean;
+  initialLiteral?: RegExp;
+};
 type Matcher = LiteralMatcher | { runs: RegExp[] } | GenericMatcher;
 const matcherCache = new Map<string, Matcher>();
 
@@ -52,7 +57,7 @@ export function matchesMaestroRegex(
 function matchesGenericRegex(value: string, matcher: GenericMatcher): boolean {
   if (!hasLineTerminator(value)) return matcher.regex.test(value);
   if (value.length <= MAX_MULTILINE_VALUE_LENGTH) {
-    if (!matcher.canSpanLines || withinMultilineWorkLimit(value)) {
+    if (!matcher.canSpanLines || withinMultilineWorkLimit(value, matcher.initialLiteral)) {
       return matcher.multilineRegex.test(value);
     }
     if (matcher.regex.test(value)) return true;
@@ -114,11 +119,15 @@ function hasLineTerminator(value: string): boolean {
   return /[\n\r\u2028\u2029]/.test(value);
 }
 
-function withinMultilineWorkLimit(value: string): boolean {
+function withinMultilineWorkLimit(value: string, initialLiteral?: RegExp): boolean {
   // With the multiline start anchor, each line boundary can restart a scan of the remaining suffix.
   let work = value.length;
   for (let index = 0; index < value.length; index += 1) {
     if (!isLineTerminator(value[index])) continue;
+    if (initialLiteral) {
+      initialLiteral.lastIndex = index + 1;
+      if (!initialLiteral.test(value)) continue;
+    }
     work += value.length - index - 1;
     if (work > MAX_MULTILINE_WORK) return false;
   }
@@ -196,13 +205,13 @@ function matcherForPattern(pattern: string): Matcher {
     const bounded = assertBoundedMaestroPattern(pattern);
     try {
       matcher =
-        typeof bounded === 'boolean'
-          ? {
+        'runs' in bounded
+          ? bounded
+          : {
               regex: new RegExp(`^(?:${pattern})$`, 'is'),
               multilineRegex: new RegExp(`^(?:${pattern})$`, 'ims'),
-              canSpanLines: bounded,
-            }
-          : { runs: bounded };
+              ...bounded,
+            };
     } catch {
       unsafeMaestroRegex();
     }
@@ -214,7 +223,9 @@ function matcherForPattern(pattern: string): Matcher {
   return matcher;
 }
 
-function assertBoundedMaestroPattern(pattern: string): boolean | RegExp[] {
+function assertBoundedMaestroPattern(
+  pattern: string,
+): Pick<GenericMatcher, 'canSpanLines' | 'initialLiteral'> | { runs: RegExp[] } {
   let parsed: AST.Pattern;
   try {
     parsed = parser.parsePattern(pattern);
@@ -255,11 +266,17 @@ function assertBoundedMaestroPattern(pattern: string): boolean | RegExp[] {
     },
   });
   const ordered = orderedLiteralRuns(parsed);
-  if (ordered) return ordered;
+  if (ordered) return { runs: ordered };
   for (const alternative of parsed.alternatives) {
     for (const path of expandedPaths(alternative.elements)) assertDisjointQuantifiers(path);
   }
-  return parsed.alternatives.some((alternative) => alternative.elements.some(elementCanSpanLines));
+  const first = parsed.alternatives.length === 1 ? parsed.alternatives[0]?.elements[0] : undefined;
+  return {
+    canSpanLines: parsed.alternatives.some((alternative) =>
+      alternative.elements.some(elementCanSpanLines),
+    ),
+    ...(first?.type === 'Character' ? { initialLiteral: new RegExp(first.raw, 'iy') } : {}),
+  };
 }
 
 function orderedLiteralRuns(pattern: AST.Pattern): RegExp[] | undefined {
