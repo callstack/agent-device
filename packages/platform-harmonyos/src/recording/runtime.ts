@@ -1,15 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
-import type { CleanupOutcome, FinishOutcome } from '@agent-device/contracts/durable-resource';
+import {
+  type CleanupOutcome,
+  type FinishOutcome,
+  isConfirmedCleanup,
+} from '@agent-device/contracts/durable-resource';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import {
+  type ResourceOwnershipFence,
   type RuntimeOwnerRef,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import type {
   ScreenRecordingCompletion,
+  ScreenRecordingLiveHandle,
   ScreenRecordingLiveSnapshot,
+  ScreenRecordingReattachInput,
   ScreenRecordingRuntimeOperations,
   ScreenRecordingStartInput,
 } from '@agent-device/contracts/screen-recording-runtime';
@@ -33,6 +40,42 @@ import {
 import type { HarmonyToolbox } from '../toolbox.ts';
 
 const HARMONY_SCREEN_RECORDING_BACKEND = 'HarmonyOS ScreenRecorder';
+
+/**
+ * The recordings this process started whose device cleanup is still owed, by record fence. A record
+ * that names one is this process's own recording, so a later stop or cleanup finishes it through
+ * that handle even after its session closed. After a daemon restart none is held, and the recorder's
+ * ownership cannot be proven.
+ */
+export type HarmonyLiveRecordings = Map<
+  string,
+  Readonly<{ handle: ScreenRecordingLiveHandle; descriptor: HarmonyRecordingDescriptor }>
+>;
+
+export function createHarmonyLiveRecordings(): HarmonyLiveRecordings {
+  return new Map();
+}
+
+function fenceKey(fence: ResourceOwnershipFence): string {
+  return `${fence.token}:${fence.generation}`;
+}
+
+/** The handle this process holds for exactly the recording the record names, or none. */
+function heldRecording(
+  liveRecordings: HarmonyLiveRecordings,
+  device: DeviceInfo,
+  envelope: ScreenRecordingReattachInput['envelope'],
+): ScreenRecordingLiveHandle | undefined {
+  const held = liveRecordings.get(fenceKey(envelope.fence));
+  const body = envelope.descriptor.body;
+  return held &&
+    envelope.device.id === device.id &&
+    body.backend === held.descriptor.backend &&
+    body.fileName === held.descriptor.fileName &&
+    body.remotePath === held.descriptor.remotePath
+    ? held.handle
+    : undefined;
+}
 
 /**
  * The host the HarmonyOS recording operations consume: output preparation and video finalization
@@ -71,20 +114,30 @@ export function createHarmonyScreenRecordingOperations(params: {
   host: HarmonyScreenRecordingOperationHost;
   device: DeviceInfo;
   owner: RuntimeOwnerRef;
+  liveRecordings: HarmonyLiveRecordings;
   signal: AbortSignal;
 }): ScreenRecordingRuntimeOperations {
-  const { host, device, owner, signal } = params;
+  const { host, device, owner, liveRecordings, signal } = params;
   const { recorder } = host;
   return Object.freeze({
     screenRecordingStart: async (input) =>
-      await startHarmonyRecording({ host, recorder, device, owner, input, signal }),
-    screenRecordingReattach: async () => ({
-      status: 'unreattachable' as const,
-      reason: DURABLE_RESOURCE_REASONS.transportNotReattachable.reason,
-      message: 'HarmonyOS recordings cannot be reattached after daemon restart.',
-    }),
-    screenRecordingCleanup: async (input) =>
-      cleanupRecoveredHarmonyRecording(input.envelope.descriptor.body),
+      await startHarmonyRecording({ host, recorder, device, owner, liveRecordings, input, signal }),
+    screenRecordingReattach: async ({ envelope }) => {
+      const handle = heldRecording(liveRecordings, device, envelope);
+      return handle
+        ? { status: 'active' as const, handle }
+        : {
+            status: 'unreattachable' as const,
+            reason: DURABLE_RESOURCE_REASONS.transportNotReattachable.reason,
+            message: 'HarmonyOS recordings cannot be reattached after daemon restart.',
+          };
+    },
+    screenRecordingCleanup: async ({ envelope }) => {
+      const handle = heldRecording(liveRecordings, device, envelope);
+      return handle
+        ? await handle.forceCleanup()
+        : cleanupRecoveredHarmonyRecording(envelope.descriptor.body);
+    },
   } satisfies ScreenRecordingRuntimeOperations);
 }
 
@@ -93,10 +146,11 @@ async function startHarmonyRecording(params: {
   recorder: HarmonyScreenRecorder;
   device: DeviceInfo;
   owner: RuntimeOwnerRef;
+  liveRecordings: HarmonyLiveRecordings;
   input: ScreenRecordingStartInput;
   signal: AbortSignal;
 }) {
-  const { host, recorder, device, owner, input, signal } = params;
+  const { host, recorder, device, owner, liveRecordings, input, signal } = params;
   if (input.scope === 'app') {
     throw new AppError(
       'INVALID_ARGS',
@@ -158,15 +212,25 @@ async function startHarmonyRecording(params: {
         exported = undefined;
         throw error;
       });
-      return await completeHarmonyRecording(host, await exported);
+      const outcome = await completeHarmonyRecording(host, await exported);
+      if (outcome.status !== 'cleanup-pending') liveRecordings.delete(key);
+      return outcome;
     },
-    forceCleanup: async () =>
-      await cleanupLiveHarmonyDescriptor(recorder, device, descriptor, stopRecorder),
+    forceCleanup: async () => {
+      const outcome = await cleanupLiveHarmonyDescriptor(
+        recorder,
+        device,
+        descriptor,
+        stopRecorder,
+      );
+      if (isConfirmedCleanup(outcome)) liveRecordings.delete(key);
+      return outcome;
+    },
   });
-  return Object.freeze({
-    pendingHandle: new PendingTransferGuard(handle),
-    envelope: createHarmonyRecordingEnvelope({ device, owner, input, descriptor }),
-  });
+  const envelope = createHarmonyRecordingEnvelope({ device, owner, input, descriptor });
+  const key = fenceKey(envelope.fence);
+  liveRecordings.set(key, { handle, descriptor });
+  return Object.freeze({ pendingHandle: new PendingTransferGuard(handle), envelope });
 }
 
 type HarmonyRecordingExport = Readonly<{

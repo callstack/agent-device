@@ -49,6 +49,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createHarmonyAppLogRuntime } from './logs/runtime.ts';
 import { createHarmonyPerfOperations } from './perf/runtime.ts';
 import {
+  createHarmonyLiveRecordings,
   createHarmonyRecordingHost,
   createHarmonyScreenRecordingOperations,
   harmonyScreenRecordingFacts,
@@ -234,6 +235,7 @@ export function createHarmonyPlatformRuntime(
   toolbox: HarmonyToolbox,
 ): PlatformRuntimeOwner {
   const appLogs = createHarmonyAppLogRuntime(host, toolbox);
+  const liveRecordings = createHarmonyLiveRecordings();
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
     const logs = await appLogs.inspectFacts(device);
     const deployment = harmonyAppDeploymentFacts(device);
@@ -386,6 +388,7 @@ export function createHarmonyPlatformRuntime(
                 host: createHarmonyRecordingHost(host, toolbox),
                 device: request.device,
                 owner,
+                liveRecordings,
                 signal: request.scope.signal,
               })
             : {}),

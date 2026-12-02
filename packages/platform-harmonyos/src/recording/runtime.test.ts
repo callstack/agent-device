@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
-import { createHarmonyScreenRecordingOperations, harmonyScreenRecordingFacts } from './runtime.ts';
+import {
+  createHarmonyLiveRecordings,
+  createHarmonyScreenRecordingOperations,
+  harmonyScreenRecordingFacts,
+} from './runtime.ts';
 import {
   harmonyCommandSuccess as success,
   harmonyDevice as device,
@@ -15,6 +19,7 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 test('runs whole-screen capture and finalizes through the closed Harmony host', async () => {
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost(),
     device,
     owner: localRuntimeOwner('harmonyos'),
@@ -52,6 +57,7 @@ test.each([
       throw new Error('must not start');
     };
     const operations = createHarmonyScreenRecordingOperations({
+      liveRecordings: createHarmonyLiveRecordings(),
       host: harmonyHost({ start }),
       device,
       owner: localRuntimeOwner('harmonyos'),
@@ -75,6 +81,7 @@ test.each([
 test('forced cleanup stops the recorder and removes exact media before reporting cleaned', async () => {
   const calls: string[] = [];
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       stop: async () => {
         calls.push('stop');
@@ -115,6 +122,7 @@ test('forced cleanup stops the recorder and removes exact media before reporting
 
 test('stop failure keeps Harmony cleanup pending', async () => {
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       stop: async () => ({ stdout: 'ability failed', stderr: '', exitCode: 0 }),
     }),
@@ -139,6 +147,7 @@ test.each([
   'keeps cleanup pending after removals HDC accepted when %s',
   async (_label, stagedPresence, mediaPresence) => {
     const operations = createHarmonyScreenRecordingOperations({
+      liveRecordings: createHarmonyLiveRecordings(),
       host: harmonyHost({
         // Every removal command exits zero; only the device's own lookups can confirm it.
         remove: async () => true,
@@ -166,6 +175,7 @@ test('retries zero-byte Harmony staging and retains media when finalization fail
   const removeMedia = vi.fn(async () => true);
   const stageMedia = vi.fn(async () => true);
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       stageMedia,
       stagedFileSize: async () => sizes[sizeReads++] ?? 12,
@@ -192,6 +202,7 @@ test('an export whose device artifacts were not removed stays pending and retrie
   const remove = vi.fn(async () => true);
   const removeMedia = vi.fn(async () => true);
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       stop,
       pull,
@@ -231,6 +242,7 @@ test('a retry whose export is no longer readable keeps the recording on the devi
   const removeMedia = vi.fn(async () => true);
   let exportReadable = true;
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       removeMedia,
       mediaPresence: async () => 'present',
@@ -258,6 +270,7 @@ test('compensates finalizer failure without stopping the native recorder twice',
   const stop = vi.fn(async () => success());
   const removeMedia = vi.fn(async () => true);
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       stop,
       findMedia: async () => 'file://media/video',
@@ -285,6 +298,7 @@ test('cancellation after Harmony acquisition stops the recorder and preserves it
   const reason = new Error('cancel Harmony acquisition');
   const stop = vi.fn(async () => success());
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       start: async () => {
         controller.abort(reason);
@@ -305,6 +319,7 @@ test('Harmony start rejection after cancellation preserves the exact reason', as
   const controller = new AbortController();
   const reason = new Error('cancelled during HDC start');
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({
       start: async () => {
         controller.abort(reason);
@@ -325,6 +340,7 @@ test('invalid Harmony options leave an existing output untouched', async () => {
   fs.writeFileSync(outputPath, 'keep me');
   const prepare = vi.fn(async (pathname: string) => fs.rmSync(pathname, { force: true }));
   const operations = createHarmonyScreenRecordingOperations({
+    liveRecordings: createHarmonyLiveRecordings(),
     host: harmonyHost({ prepare }),
     device,
     owner: localRuntimeOwner('harmonyos'),
