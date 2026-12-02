@@ -26,6 +26,10 @@
       "consequence": "bridge-preparation"
     },
     {
+      "code": "packaged-bridge-changed",
+      "consequence": "bridge-preparation"
+    },
+    {
       "code": "bridge-readiness-pending",
       "consequence": "bridge-preparation"
     },
@@ -89,6 +93,7 @@
     "packaged-bridge-manifest-invalid",
     "packaged-bridge-missing",
     "packaged-bridge-not-executable",
+    "packaged-bridge-stage-failed",
     "pid-required",
     "private-api-exception",
     "protocol-version-mismatch",
