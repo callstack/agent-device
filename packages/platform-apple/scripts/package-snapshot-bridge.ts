@@ -20,6 +20,8 @@ import {
   SNAPSHOT_SOURCE_VERSION,
 } from '../src/snapshot-source/protocol.ts';
 
+const NATIVE_TOOL_TIMEOUT_MS = 120_000;
+
 const projectRoot = path.resolve(import.meta.dirname, '../../..');
 const sourceRoot = path.join(projectRoot, 'apple', 'snapshot-bridge');
 const outputRoot = path.join(projectRoot, PACKAGED_BRIDGE_DIRECTORY);
@@ -73,9 +75,9 @@ try {
 }
 
 function run(command: string, args: readonly string[]): void {
-  execFileSync(command, args, { stdio: 'inherit' });
+  execFileSync(command, args, { stdio: 'inherit', timeout: NATIVE_TOOL_TIMEOUT_MS });
 }
 
 function toolOutput(command: string, args: string[]): string {
-  return execFileSync(command, args, { encoding: 'utf8' }).trim();
+  return execFileSync(command, args, { encoding: 'utf8', timeout: NATIVE_TOOL_TIMEOUT_MS }).trim();
 }

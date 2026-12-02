@@ -36,6 +36,10 @@ import {
   parseNpmPackOutput,
   type NpmPackEntry,
 } from './size-report-package.mjs';
+import {
+  PACKED_SNAPSHOT_BRIDGE_ENTRIES,
+  assertPackedSnapshotBridgeEntries,
+} from './lib/packed-snapshot-bridge.ts';
 import { testOnlyContentFailures, testOnlyPathFailures } from './lib/shipped-test-code.ts';
 import { DAEMON_SOURCE_ENTRY, isSourceCheckoutProjectRoot } from '@agent-device/host-kit/version';
 
@@ -114,18 +118,6 @@ function packTarball(): { tarball: string; packedEntries: readonly NpmPackEntry[
     tarball: path.join(packDestination, packed.filename),
     packedEntries: packed.files,
   };
-}
-
-function assertPackedSnapshotBridgeMode(tarball: string): void {
-  const entry = 'package/dist/apple/snapshot-bridge/snapshot-bridge';
-  const listing = run('tar', ['-tvzf', tarball, entry], repoRoot).trim();
-  if (
-    !listing.startsWith('-rwxr-xr-x ') ||
-    listing.includes('\n') ||
-    !listing.endsWith(` ${entry}`)
-  ) {
-    throw new Error(`Expected one regular 0755 bridge entry in ${tarball}: ${listing}`);
-  }
 }
 
 function lintTarball(tarball: string): void {
@@ -262,7 +254,10 @@ try {
     context: `The build packed from ${repoRoot}`,
   });
   const packedPaths = packedEntries.map((file) => file.path);
-  if (requireSnapshotBridge) assertPackedSnapshotBridgeMode(tarball);
+  if (requireSnapshotBridge) {
+    const listing = run('tar', ['-tvzf', tarball, ...PACKED_SNAPSHOT_BRIDGE_ENTRIES], repoRoot);
+    assertPackedSnapshotBridgeEntries(listing, tarball);
+  }
   lintTarball(tarball);
   const installedRoot = installIntoCleanConsumer(tarball);
   // A user's machine is the tree that has to carry the attribution, so the content policy runs again

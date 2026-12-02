@@ -147,6 +147,7 @@ test('a replaced installation starts a new guest from its own verified bytes', a
     expect(await readFile(startedPaths[1]!)).toEqual(newBytes);
   } finally {
     await source.close();
+    await rm(root, { recursive: true, force: true });
   }
   for (const filePath of startedPaths) {
     await expect(readFile(filePath)).rejects.toMatchObject({ code: 'ENOENT' });

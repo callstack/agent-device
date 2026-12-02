@@ -68,7 +68,7 @@ jobs:
         uses: ./.github/actions/setup-android-sdk
 
       - name: Download the base and head Simulator bridges
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: size-snapshot-bridge-*
           path: ${{ runner.temp }}/size-snapshot-bridge

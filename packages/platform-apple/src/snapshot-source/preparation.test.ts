@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest';
+import { rm } from 'node:fs/promises';
+import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 import { createAdapterHost } from './adapter.fixtures.ts';
 import { createSnapshotSourceDeadline } from './deadline.ts';
@@ -47,5 +48,41 @@ test('a failed package read retries after the existing preparation retry interva
     expect(fixture.binaryReads).toBe(1);
   } finally {
     await preparation.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('closing during the generation read refuses preparation before staging bytes', async () => {
+  const root = await mkdtempForTest('preparation-closed-');
+  const { host } = await createAdapterHost(root);
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const stageBridge = vi.fn(host.stageBridge);
+  const preparation = createSnapshotBridgePreparation({
+    host: {
+      ...host,
+      stat: async (filePath) => {
+        entered.resolve();
+        await resume.promise;
+        return await host.stat(filePath);
+      },
+      stageBridge,
+    },
+    producer: 'test',
+  });
+  const result = preparation.readyBinary(
+    createSnapshotSourceDeadline(5_000, undefined),
+    'test-deadline',
+  );
+  try {
+    await entered.promise;
+    await preparation.close();
+    resume.resolve();
+    await expect(result).rejects.toMatchObject({ failureCode: 'source-closed' });
+    expect(stageBridge).not.toHaveBeenCalled();
+  } finally {
+    resume.resolve();
+    await preparation.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

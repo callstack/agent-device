@@ -14,6 +14,8 @@ import {
   parseNpmPackOutput,
 } from '../size-report-package.mjs';
 
+import { assertPackedSnapshotBridgeEntries } from '../lib/packed-snapshot-bridge.ts';
+
 const fixturePack: { files: NpmPackEntry[] } = JSON.parse(
   await readFile(join(import.meta.dirname, 'fixtures', 'size-report-npm-pack.json'), 'utf8'),
 );
@@ -920,4 +922,26 @@ test('npm pack parser shares validated file entries across both output shapes', 
   const pack = { filename: 'fixture.tgz', ...fixturePack };
   assert.deepEqual(parseNpmPackOutput(JSON.stringify([pack])).files, fixturePack.files);
   assert.deepEqual(parseNpmPackOutput(JSON.stringify(pack)).files, fixturePack.files);
+});
+
+test('required bridge archives contain a regular executable and manifest exactly once', () => {
+  const binary =
+    '-rwxr-xr-x  0 root   root     42 Dec  2 00:00 package/dist/apple/snapshot-bridge/snapshot-bridge';
+  const manifest =
+    '-rw-r--r--  0 root   root     21 Dec  2 00:00 package/dist/apple/snapshot-bridge/manifest.json';
+  assert.doesNotThrow(() =>
+    assertPackedSnapshotBridgeEntries(`${manifest}\n${binary}`, 'package.tgz'),
+  );
+  for (const listing of [
+    manifest,
+    binary,
+    `${binary}\n${binary}\n${manifest}`,
+    `${binary.replace('-rwxr-xr-x', '-rw-r--r--')}\n${manifest}`,
+    `${binary}\n${manifest.replace('-rw-r--r--', 'lrwxrwxrwx')}`,
+  ]) {
+    assert.throws(
+      () => assertPackedSnapshotBridgeEntries(listing, 'package.tgz'),
+      /Expected one regular/,
+    );
+  }
 });

@@ -43,6 +43,7 @@ export function createSimulatorSnapshotSource(
           await manager.request({ ...read, target, bridge, readinessDeadline });
       },
       close: async () => {
+        // Guest teardown can still need the staged executable. Remove it after the manager settles.
         try {
           await manager.close();
         } finally {

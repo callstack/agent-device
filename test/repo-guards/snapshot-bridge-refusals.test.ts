@@ -47,10 +47,15 @@ const RUNNER_SWIFT =
   'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotBridge.swift';
 
 /**
- * Codes the scans below cannot see. `unknown` and `guest-error` are one-word defaults for a refusal
+ * Codes passed through helpers or used as defaults. `unknown` and `guest-error` are one-word defaults for a refusal
  * that names no code. Each must still appear as its literal, so a removed default fails here.
  */
-const DEFAULT_CODE_LITERALS = [
+const INDIRECT_CODE_LITERALS = [
+  {
+    code: 'packaged-bridge-deadline',
+    file: 'packages/platform-apple/src/snapshot-source/prebuilt.ts',
+    literal: "remainingSnapshotSourceMs(deadline, 'packaged-bridge-deadline')",
+  },
   { code: 'unknown', file: 'apple/snapshot-bridge/SnapshotBridgeRequest.m', literal: '@"unknown"' },
   {
     code: 'guest-error',
@@ -89,7 +94,7 @@ function emittedCodes(): Map<string, string> {
       add(code!, file);
     }
   }
-  for (const { code, file, literal } of DEFAULT_CODE_LITERALS) {
+  for (const { code, file, literal } of INDIRECT_CODE_LITERALS) {
     assert.ok(read(file).includes(literal), `${file} no longer carries ${literal}`);
     add(code, file);
   }

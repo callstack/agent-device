@@ -7,6 +7,7 @@ import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 import { buildSnapshotBridgeCompileArgv } from './compile-arguments.ts';
 import { createSnapshotSourceDeadline, remainingSnapshotSourceMs } from './deadline.ts';
 
+// Budget for compiling the native fixture with a cold Xcode toolchain (#2439).
 const BUILD_TIMEOUT_MS = 120_000;
 const COMPILE_HOOK_TIMEOUT_MS = BUILD_TIMEOUT_MS + 30_000;
 

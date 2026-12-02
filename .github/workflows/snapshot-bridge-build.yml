@@ -27,9 +27,8 @@ jobs:
       - name: Check if this revision packages the bridge
         id: support
         run: |
-          if node -e "process.exit(require('./package.json').scripts['package:snapshot-bridge:npm'] ? 0 : 1)"; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          fi
+          build=$(node -p "Boolean(require('./package.json').scripts?.['package:snapshot-bridge:npm'])")
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-node-pnpm
         if: steps.support.outputs.build == 'true'
       - name: Build and archive the bridge

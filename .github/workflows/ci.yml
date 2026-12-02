@@ -32,15 +32,13 @@ jobs:
       ref: ${{ github.sha }}
       artifact: package-snapshot-bridge
 
-  # Lint, typecheck, and package verification share one checkout and install. The lint gates
-  # and typecheck are independent reads of the tree, so they run as one parallel group.
+  # The lint gates and typecheck are independent reads, so they run as one parallel group.
   #
   # The Swift trailing-comma assertion is text-only and runs before the toolchain setup, so a
   # grep failure does not wait on an install. The DI-seams check below needs a real TypeScript
   # runtime (#1976 / PR #2006), so it runs after Setup toolchain instead.
-  lint-typecheck-package:
-    name: Lint, Typecheck & Package
-    needs: snapshot-bridge
+  lint-typecheck:
+    name: Lint & Typecheck
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
@@ -112,8 +110,24 @@ jobs:
         uses: ./.github/actions/run-gate
         with: { gate: bundle-owner-files }
 
+  package:
+    name: Verify Published Package
+    needs: snapshot-bridge
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Build CLI
+        uses: ./.github/actions/run-gate
+        with: { gate: build }
+
       - name: Download the signed Simulator bridge
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: package-snapshot-bridge
           path: ${{ runner.temp }}/package-snapshot-bridge

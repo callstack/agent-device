@@ -31,6 +31,7 @@ export function createSnapshotBridgePreparation(
   const now = deps.now ?? Date.now;
   const running = new Set<Promise<SnapshotSourceBridgeBinary>>();
   const stagedDirectories = new Set<string>();
+  let closed = false;
   let verified: { generation: string; binary: SnapshotSourceBridgeBinary } | undefined;
   const attempts = createDetachedAttempts<SnapshotSourceBridgeBinary>({
     waitMs: SNAPSHOT_BRIDGE_PREPARATION_WAIT_BUDGET_MS,
@@ -70,10 +71,16 @@ export function createSnapshotBridgePreparation(
     return binary;
   }
 
+  function assertOpen(): void {
+    if (closed) throw snapshotSourceError('unsupported', 'source-closed');
+  }
+
   return {
     readyBinary: async (deadline, code, readinessDeadline = deadline) => {
+      assertOpen();
       const root = deps.host.projectRoot();
       const generation = await readPackagedSnapshotBridgeGeneration(deps.host, root, deadline);
+      assertOpen();
       if (verified?.generation === generation) return verified.binary;
       return await attempts.value(generation, {
         start: (signal) => {
@@ -87,6 +94,7 @@ export function createSnapshotBridgePreparation(
       });
     },
     close: async () => {
+      closed = true;
       verified = undefined;
       attempts.close();
       await Promise.allSettled(running);

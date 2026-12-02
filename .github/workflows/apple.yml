@@ -115,13 +115,8 @@ jobs:
           fi
           echo "wait-seconds=$WAIT_SECONDS" >> "$GITHUB_OUTPUT"
         shell: bash
-      # None of these needs a booted simulator, and the iOS phase cannot start XCTest, preflight,
-      # or the fixture replays until all three finish. The phase ran them in sequence, so the
-      # runner paid the boot, the native build, and the fixture restore one after another while the
-      # simulator sat idle. They share no outputs and write disjoint paths (the simulator, the
-      # runner DerivedData, and .tmp/fixture-app through examples/test-app/node_modules), so they
-      # run as one parallel group and the phase pays the slowest instead of all three. The boot
-      # keeps its deferred readiness so it still overlaps the build it now starts beside.
+      # Boot, native builds, and fixture restore use disjoint paths. Start them together before
+      # the iOS tests so the Simulator boot overlaps the XCTest and snapshot bridge builds.
       - parallel:
           - name: Boot iOS test simulator
             id: ios-simulator
@@ -148,6 +143,13 @@ jobs:
             env:
               AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
               AGENT_DEVICE_XCUITEST_ARCHS: arm64
+
+          # This lane uses the Simulator host's Xcode. The release builder separately pins Xcode.
+          - name: Package the Simulator snapshot bridge
+            id: ios-snapshot-bridge
+            if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+            run: pnpm package:snapshot-bridge:npm
+            shell: bash
 
           - name: Restore fixture app
             id: fixture-app
@@ -180,7 +182,7 @@ jobs:
           AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
           AGENT_DEVICE_XCUITEST_ARCHS: arm64
           AGENT_DEVICE_IOS_APP_EVENT_URL_TEMPLATE: agent-device-test-app:///automation?event={event}&payload={payload}
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.ios-snapshot-bridge.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
       - name: Clean the iOS host
         id: ios-cleanup
         if: ${{ always() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
@@ -225,7 +227,7 @@ jobs:
       - name: Diagnose the Apple host after a phase failure
         # The canary, boot, runner build, and fixture restore can now fail outside the phase, where
         # the phase's own outcome reads as skipped rather than failed.
-        if: ${{ always() && (steps.ios.outcome == 'failure' || steps.macos.outcome == 'failure' || steps.macos-runner-build.outcome == 'failure' || steps.macos-sources.outcome == 'failure' || steps.ios-cleanup.outcome == 'failure' || steps.host-focus-canary.outcome == 'failure' || steps.ios-simulator.outcome == 'failure' || steps.ios-runner-build.outcome == 'failure' || steps.fixture-app.outcome == 'failure') }}
+        if: ${{ always() && (steps.ios.outcome == 'failure' || steps.macos.outcome == 'failure' || steps.macos-runner-build.outcome == 'failure' || steps.macos-sources.outcome == 'failure' || steps.ios-cleanup.outcome == 'failure' || steps.host-focus-canary.outcome == 'failure' || steps.ios-simulator.outcome == 'failure' || steps.ios-runner-build.outcome == 'failure' || steps.ios-snapshot-bridge.outcome == 'failure' || steps.fixture-app.outcome == 'failure') }}
         continue-on-error: true
         shell: bash
         run: |
@@ -251,7 +253,7 @@ jobs:
           MACOS_SOURCES_OUTCOME: ${{ steps.macos-sources.outcome }}
           IOS_CLEANUP_OUTCOME: ${{ steps.ios-cleanup.outcome }}
           MACOS_CLEANUP_OUTCOME: ${{ steps.macos-cleanup.outcome }}
-          IOS_SETUP_OUTCOMES: 'canary=${{ steps.host-focus-canary.outcome }} boot=${{ steps.ios-simulator.outcome }} runner=${{ steps.ios-runner-build.outcome }} fixture=${{ steps.fixture-app.outcome }}'
+          IOS_SETUP_OUTCOMES: 'canary=${{ steps.host-focus-canary.outcome }} boot=${{ steps.ios-simulator.outcome }} runner=${{ steps.ios-runner-build.outcome }} bridge=${{ steps.ios-snapshot-bridge.outcome }} fixture=${{ steps.fixture-app.outcome }}'
         shell: bash
         run: |
           set -euo pipefail

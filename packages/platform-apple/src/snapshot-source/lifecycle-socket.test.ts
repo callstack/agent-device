@@ -131,15 +131,23 @@ test('a different verified digest replaces a healthy bridge at the same path', a
   const fixture = createLifecycleFixture();
   const manager = new SnapshotBridgeManager(fixture.host);
   try {
-    await manager.request({ target, bridge, limits, maxDepth: 10, deadline: deadline() });
     await manager.request({
+      target,
+      bridge,
+      limits,
+      maxDepth: 10,
+      deadline: deadline(undefined, 5000),
+    });
+    const replacement = await manager.request({
       target,
       bridge: { ...bridge, binarySha256: 'new-digest' },
       limits,
       maxDepth: 10,
-      deadline: deadline(),
+      deadline: deadline(undefined, 5000),
     });
 
+    assert.equal(replacement.ok, true);
+    assert.equal(fixture.sockets[1]?.writes, 1);
     assert.equal(fixture.processes.length, 2);
     assert.deepEqual(fixture.processes[0]!.signals, ['SIGTERM']);
   } finally {

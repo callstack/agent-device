@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { writePackagedBridgeFixture } from './prebuilt.fixtures.ts';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
 import { simulatorAddressFor } from '../core/simctl.ts';
@@ -89,7 +90,7 @@ export async function createAdapterHost(root: string, readDelayMs = 0): Promise<
     readBinary: async (filePath, options) => {
       if (filePath === binaryPath) {
         fixture.binaryReads += 1;
-        if (readDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, readDelayMs));
+        if (readDelayMs > 0) await delay(readDelayMs, undefined, { signal: options?.signal });
       }
       return await realHost.readBinary(filePath, options);
     },

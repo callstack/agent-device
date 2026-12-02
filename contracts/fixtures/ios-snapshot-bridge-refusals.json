@@ -86,6 +86,7 @@
     "node-contains-unknown-field",
     "node-limit-exceeded",
     "packaged-bridge-checksum-mismatch",
+    "packaged-bridge-deadline",
     "packaged-bridge-file-invalid",
     "packaged-bridge-file-unreadable",
     "packaged-bridge-identity-mismatch",
