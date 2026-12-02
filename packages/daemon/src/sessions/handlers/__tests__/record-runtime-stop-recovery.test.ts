@@ -74,7 +74,7 @@ vi.mock('@agent-device/device-selection/dispatch-resolve', () => ({
     resolveTargetDeviceMock(...(args as Parameters<typeof resolveTargetDeviceMock>)),
 }));
 
-test('record stop after a daemon restart replays the completed export for the named session', async () => {
+test('record stop after a daemon restart replays the completed export with an empty tenant', async () => {
   // The #3674 state itself: sessions are memory-only, so a restart drops `recording`, while the
   // on-disk manifest survives. The caller still names the session (the only address that finds
   // the manifest at all), and `help record` promises the completed recording on that stop — even
@@ -85,14 +85,14 @@ test('record stop after a daemon restart replays the completed export for the na
     'capture.mp4',
   );
   fs.writeFileSync(outPath, 'mp4');
-  await harness.run(['start', outPath]);
+  await harness.run(['start', outPath], { tenantId: '' });
   await harness.run(['stop']);
   const ref = harness.sessionStore.lookup(harness.sessionName);
   if (!ref) throw new Error('Expected the stopped recording session');
   harness.sessionStore.retire(ref);
   resolveTargetDeviceMock.mockClear();
 
-  const recovered = await harness.run(['stop'], { sessionExplicit: true });
+  const recovered = await harness.run(['stop'], { sessionExplicit: true, tenantId: '' });
 
   expect(recovered).toMatchObject({
     ok: true,

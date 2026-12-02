@@ -528,8 +528,13 @@ async function finishRecovered(
   return { completion, recordsSessionAction: true };
 }
 
-function resolveRecordingOwner(req: DaemonRequest, session: SessionState) {
-  return req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(req, session);
+function resolveRecordingOwner(
+  req: DaemonRequest,
+  session: SessionState,
+): { tenantId?: string; leaseId?: string } {
+  const owner = req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(req, session);
+  if (owner.tenantId === '' && owner.leaseId === undefined) return {};
+  return owner;
 }
 
 /**
