@@ -134,7 +134,13 @@ test('a runner recording completes only once the runner removed its device file'
     owner: localRuntimeOwner('apple'),
     signal: new AbortController().signal,
   });
-  const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
+  // A remote caller's path holds nothing until a stop delivers the export, so a refusal never names it.
+  const handle = (
+    await operations.screenRecordingStart({
+      ...input(),
+      clientOutputPath: '/client/capture.mp4',
+    })
+  ).pendingHandle.transfer();
 
   // A runner build without the removal command keeps the export and never reports clean.
   await expect(handle.finish(progress)).resolves.toEqual({
@@ -143,6 +149,7 @@ test('a runner recording completes only once the runner removed its device file'
     message: expect.stringContaining(`The export at ${recordingOutputPath()} is kept`),
   });
   expect(files.exists(recordingOutputPath())).toBe(true);
+  expect(files.exists('/client/capture.mp4')).toBe(false);
 
   retirement = 'removed';
   await expect(handle.finish(progress)).resolves.toMatchObject({

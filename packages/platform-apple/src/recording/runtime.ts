@@ -452,8 +452,10 @@ async function exportAndRetireRunnerRecording(
   if (retired.status === 'cleanup-pending') {
     return {
       ...retired,
+      // The export is written at the daemon-side path; a remote caller's own path gets it only once a
+      // stop delivers it.
       message: `${retired.message ?? 'The runner recording file was not removed.'} The export at ${
-        current.clientOutPath ?? current.outPath
+        current.outPath
       } is kept, and the next record stop serves it.`,
     };
   }
