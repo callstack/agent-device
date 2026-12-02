@@ -39,7 +39,10 @@ import { requestCwd } from '../../../core/context.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { bindSessionPerfCapture } from '../../../core/session-capture-binding.ts';
 import { withCaptureOutputOwnership } from '../../../core/capture-output-ownership.ts';
-import { captureIdentityRefusal } from '../../../core/capture-identity-refusal.ts';
+import {
+  captureIdentityRefusal,
+  captureStartReceipt,
+} from '../../../core/capture-identity-refusal.ts';
 import { recordSessionAction } from '../../../core/session-action-recorder.ts';
 import {
   admitRuntimePlan,
@@ -304,7 +307,7 @@ async function startPerfCapture(
     ok: true,
     data: {
       ...started.response,
-      ...(clientCaptureId ? { clientCaptureId } : {}),
+      ...captureStartReceipt(clientCaptureId),
     },
   };
 }

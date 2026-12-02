@@ -806,51 +806,59 @@ test('a confirmed stop retires a capture before its start reply arrives', async 
   });
 });
 
-test('a later capture can stop while an older start is still unsettled', async () => {
-  const stateDir = mkdtempForTestSync('capture-destination-');
-  let releaseFirst!: () => void;
-  const firstStarted = new Promise<void>((resolve) => (releaseFirst = resolve));
-  let finishFirst!: () => void;
-  const firstCanFinish = new Promise<void>((resolve) => (finishFirst = resolve));
-  const first = sendRemoteCapture(
-    endpoint,
-    request('start', '/client/old.trace'),
-    stateDir,
-    async (req) => {
-      releaseFirst();
-      await firstCanFinish;
-      return confirmed(req);
-    },
-  );
-  await firstStarted;
-  let newerCaptureId: string | undefined;
-  await sendRemoteCapture(
-    endpoint,
-    request('start', '/client/new.trace'),
-    stateDir,
-    async (req) => {
-      newerCaptureId = req.meta?.captureId;
-      return confirmed(req);
-    },
-  );
-  try {
+test.each(['before', 'after'] as const)(
+  'a start reserved first and admitted %s a later reservation settles in daemon order',
+  async (admission) => {
+    const stateDir = mkdtempForTestSync('capture-destination-');
+    let releaseFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => (releaseFirst = resolve));
+    let finishFirst!: () => void;
+    const firstCanFinish = new Promise<void>((resolve) => (finishFirst = resolve));
+    const first = sendRemoteCapture(
+      endpoint,
+      request('start', '/client/old.trace'),
+      stateDir,
+      async (req) => {
+        const earlyReply = admission === 'before' ? confirmed(req) : undefined;
+        releaseFirst();
+        await firstCanFinish;
+        return earlyReply ?? confirmed(req);
+      },
+    );
+    await firstStarted;
+    let newerCaptureId: string | undefined;
+    await sendRemoteCapture(
+      endpoint,
+      request('start', '/client/new.trace'),
+      stateDir,
+      async (req) => {
+        newerCaptureId = req.meta?.captureId;
+        return confirmed(req);
+      },
+    );
+    try {
+      await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
+        expect(req.meta?.captureId).toBe(newerCaptureId);
+        const answer = confirmed(req);
+        expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
+          '/client/new.trace',
+        );
+        return answer;
+      });
+    } finally {
+      finishFirst();
+      await first;
+    }
     await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
-      expect(req.meta?.captureId).toBe(newerCaptureId);
       const answer = confirmed(req);
-      expect((await settleCaptureStop(req, answer)).meta?.clientArtifactPaths?.outPath).toBe(
-        '/client/new.trace',
+      const stop = await settleCaptureStop(req, answer);
+      expect(stop.meta?.clientArtifactPaths?.outPath).toBe(
+        admission === 'before' ? undefined : '/client/old.trace',
       );
       return answer;
     });
-  } finally {
-    finishFirst();
-    await first;
-  }
-  await sendRemoteCapture(endpoint, request('stop'), stateDir, async (req) => {
-    expect(req.meta?.captureId).toBeUndefined();
-    return success;
-  });
-});
+  },
+);
 
 test('scope and explicit stop path cannot borrow or override another capture destination', async () => {
   const stateDir = mkdtempForTestSync('capture-destination-');

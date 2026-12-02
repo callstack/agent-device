@@ -28,3 +28,13 @@ export function captureIdentityRefusal(
     ...(refusal === 'already-active' ? { clientCaptureId } : {}),
   });
 }
+
+let lastCaptureStartOrder = 0;
+
+/** Orders successful capture starts even when their HTTP replies arrive out of order. */
+export function captureStartReceipt(clientCaptureId: string | undefined) {
+  if (!clientCaptureId) return {};
+  const now = Math.floor((performance.timeOrigin + performance.now()) * 1_000);
+  lastCaptureStartOrder = Math.max(lastCaptureStartOrder + 1, now);
+  return { clientCaptureId, captureStartOrder: lastCaptureStartOrder };
+}

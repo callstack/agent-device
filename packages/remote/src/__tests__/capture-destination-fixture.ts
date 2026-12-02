@@ -4,9 +4,14 @@ import type { DaemonWireRequest } from '@agent-device/contracts/command';
 
 export const endpoint = 'https://capture.example.test/api';
 export const success = { ok: true as const, data: {} };
+let daemonStartOrder = 0;
+
 export const confirmed = (req: DaemonWireRequest) => ({
   ok: true as const,
-  data: { clientCaptureId: req.meta?.captureId },
+  data: {
+    clientCaptureId: req.meta?.captureId,
+    ...(req.positionals?.includes('start') ? { captureStartOrder: ++daemonStartOrder } : {}),
+  },
 });
 
 export function request(

@@ -95,7 +95,10 @@ test('a stale client capture identity cannot stop a reopened trace', () => {
     sessionName: session.name,
     sessionStore,
   });
-  expect(started).toMatchObject({ ok: true, data: { clientCaptureId: 'capture-b' } });
+  expect(started).toMatchObject({
+    ok: true,
+    data: { clientCaptureId: 'capture-b', captureStartOrder: expect.any(Number) },
+  });
   const stale = handleTraceCommand({
     host,
     req: request(['stop'], undefined, 'capture-a'),

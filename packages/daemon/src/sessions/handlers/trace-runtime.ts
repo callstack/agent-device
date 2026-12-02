@@ -15,7 +15,10 @@ import type { SessionRef } from '../../core/session-state.ts';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { withCaptureOutputOwnership } from '../../core/capture-output-ownership.ts';
-import { captureIdentityRefusal } from '../../core/capture-identity-refusal.ts';
+import {
+  captureIdentityRefusal,
+  captureStartReceipt,
+} from '../../core/capture-identity-refusal.ts';
 
 export function handleTraceCommand(params: {
   host: HostEnvironment;
@@ -61,7 +64,7 @@ function startTrace(
     data: {
       trace: 'started',
       outPath,
-      ...(req.meta?.captureId ? { clientCaptureId: req.meta.captureId } : {}),
+      ...captureStartReceipt(req.meta?.captureId),
     } satisfies TraceCommandResult,
   };
 }

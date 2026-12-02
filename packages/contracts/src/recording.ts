@@ -70,6 +70,7 @@ export type TraceCommandResult =
       trace: 'started';
       outPath: string;
       clientCaptureId?: string;
+      captureStartOrder?: number;
     }
   | {
       trace: 'stopped';

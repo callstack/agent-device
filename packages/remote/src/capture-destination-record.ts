@@ -12,18 +12,24 @@ import {
   isRequestCanceledDetails,
 } from '@agent-device/kernel/errors';
 import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
-import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
+import {
+  isProcessAlive,
+  isProcessPid,
+  readCurrentOwnerIdentity,
+} from '@agent-device/host-kit/process';
 
 type Capture = { action: 'start' | 'stop'; family: string };
 type Send = (req: DaemonWireRequest) => Promise<DaemonResponse>;
 type Active = { generation: string; destination?: string; order: number };
-type Pending = { generation: string; order: number };
+type Pending = { generation: string; order: number; pid?: number };
 type CaptureCertainty = 'settled' | 'unknown' | 'foreign';
 type RecordState = {
   active?: Active;
   pending: Pending[];
   certainty: CaptureCertainty;
   nextOrder: number;
+  confirmedOrder?: number;
+  daemonStartOrder?: number;
 };
 const stopRecords = new WeakMap<
   DaemonWireRequest,
@@ -105,6 +111,7 @@ function isPending(value: unknown): value is Pending {
   const pending = value as Partial<Pending>;
   return (
     typeof pending.generation === 'string' &&
+    (pending.pid === undefined || isProcessPid(pending.pid)) &&
     Number.isSafeInteger(pending.order) &&
     (pending.order ?? 0) > 0
   );
@@ -133,6 +140,8 @@ function isRecordState(value: unknown): value is RecordState {
       record.certainty === 'foreign') &&
     Number.isSafeInteger(record.nextOrder) &&
     (record.nextOrder ?? -1) >= 0 &&
+    (record.confirmedOrder === undefined || Number.isSafeInteger(record.confirmedOrder)) &&
+    (record.daemonStartOrder === undefined || Number.isSafeInteger(record.daemonStartOrder)) &&
     (record.active === undefined || isActive(record.active))
   );
 }
@@ -155,6 +164,11 @@ function settleRecord(file: string, record: RecordState): void {
   if (!record.active && record.pending.length === 0 && record.certainty === 'settled')
     fs.rmSync(file, { force: true });
   else writeRecord(file, record);
+}
+
+function hasUnconfirmedStart(record: RecordState): boolean {
+  const confirmedOrder = record.confirmedOrder ?? record.active?.order ?? 0;
+  return record.pending.some((pending) => pending.order > confirmedOrder);
 }
 
 function refusalDetails(response: DaemonResponse | undefined, failure: unknown) {
@@ -186,18 +200,39 @@ function recordAfterStart(
 ): RecordState {
   const pending = current.pending.filter((candidate) => candidate.generation !== generation);
   const next = { ...current, pending };
-  if (order < (current.active?.order ?? 0)) return next;
+  const confirmedOrder = current.confirmedOrder ?? current.active?.order ?? 0;
   const uncertain = current.certainty === 'foreign' ? 'foreign' : 'unknown';
   if (response?.ok === true) {
     const active = confirmedStartCapture(response, generation, destination, order);
-    if (!active) return { ...next, active: undefined, certainty: uncertain };
+    if (!active)
+      return order < confirmedOrder ? next : { ...next, active: undefined, certainty: uncertain };
+    const reportedOrder = response.data?.captureStartOrder;
+    const daemonStartOrder =
+      typeof reportedOrder === 'number' && Number.isSafeInteger(reportedOrder)
+        ? reportedOrder
+        : undefined;
+    if (
+      daemonStartOrder !== undefined && current.daemonStartOrder !== undefined
+        ? daemonStartOrder <= current.daemonStartOrder
+        : order < confirmedOrder
+    )
+      return next;
+    const latestConfirmedOrder = Math.max(confirmedOrder, order);
     return {
       ...next,
       active,
-      pending: pending.filter((candidate) => candidate.order > order),
+      // Older live reservations can arrive at the daemon after this start has stopped.
+      pending: pending.filter(
+        (candidate) =>
+          candidate.order > latestConfirmedOrder ||
+          (candidate.pid !== undefined && isProcessAlive(candidate.pid)),
+      ),
       certainty: 'settled',
+      confirmedOrder: latestConfirmedOrder,
+      daemonStartOrder,
     };
   }
+  if (order < confirmedOrder) return next;
   const details = refusalDetails(response, failure);
   if (details?.reason !== CAPTURE_IDENTITY_REASONS.alreadyActive.reason)
     return { ...next, certainty: uncertain };
@@ -280,7 +315,7 @@ async function sendCaptureStop(
         });
       return {
         active:
-          current?.pending.length === 0 && current.certainty === 'settled'
+          current?.certainty === 'settled' && !hasUnconfirmedStart(current)
             ? current.active
             : undefined,
         foreignBeforeStop: current?.certainty === 'foreign' ? JSON.stringify(current) : undefined,
@@ -327,7 +362,9 @@ async function sendCaptureStart(
       const nextOrder = (current?.nextOrder ?? 0) + 1;
       writeRecord(file, {
         ...(current?.active ? { active: current.active } : {}),
-        pending: [...(current?.pending ?? []), { generation, order: nextOrder }],
+        confirmedOrder: current?.confirmedOrder,
+        daemonStartOrder: current?.daemonStartOrder,
+        pending: [...(current?.pending ?? []), { generation, order: nextOrder, pid: process.pid }],
         certainty: current?.certainty ?? 'settled',
         nextOrder,
       });
@@ -396,7 +433,7 @@ export async function settleCaptureStop(
     return active &&
       active.generation === owned.generation &&
       confirmedId === owned.generation &&
-      current.pending.length === 0 &&
+      !hasUnconfirmedStart(current) &&
       current.certainty === 'settled' &&
       typeof req.meta?.clientArtifactPaths?.outPath !== 'string'
       ? active.destination

@@ -223,6 +223,7 @@ test.each([
     });
     assert.equal(startResponse?.ok, true, JSON.stringify(startResponse));
     assert.equal(startResponse?.data?.clientCaptureId, 'capture-b');
+    assert.ok(Number.isSafeInteger(startResponse?.data?.captureStartOrder));
     assert.ok(sessionStore.get('android')?.perfCapture);
     assert.deepEqual(
       sessionStore.get('android')?.actions.map(({ command }) => command),
