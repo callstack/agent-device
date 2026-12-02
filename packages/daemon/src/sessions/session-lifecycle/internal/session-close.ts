@@ -457,6 +457,9 @@ async function runCloseTeardownAndRelease(params: {
     platformResourceCleanup: params.platformResourceCleanup,
   });
   let session = sessionStore.requireCurrent(ref);
+  if (session.webConfinement === 'public-network' && platformCloseError) {
+    throw platformCloseError;
+  }
   // Each cleanup report is built where the session's fate is decided, so its diagnostic and hint
   // describe what actually happened to the session. It is built even when a platform-close error
   // takes precedence, so that error never hides the cleanup failures.

@@ -49,18 +49,14 @@ export async function startPublicNetworkProxy(
   const { admitPublicDestinationAddress } = await import('./public-network-addresses.ts');
   let routeProof: { url: string; observed: boolean } | undefined;
   const connections = new Map<net.Socket, Connection>();
-  const usedHttpSockets = new WeakSet<net.Socket>();
   const admission: Admission = {
     currentHostInterfaces: options.currentHostInterfaces,
     admitPublicDestinationAddress,
     pendingResolutions: 0,
   };
   const server = http.createServer({ maxHeaderSize: MAX_HEADERS_BYTES }, (request, response) => {
-    if (usedHttpSockets.has(request.socket)) {
-      request.socket.destroy();
-      return;
-    }
-    usedHttpSockets.add(request.socket);
+    const connection = connections.get(request.socket);
+    if (!connection?.claim()) return;
     if (
       request.method === 'GET' &&
       routeProof &&
@@ -76,8 +72,6 @@ export async function startPublicNetworkProxy(
       response.end('<!doctype html><title>Managed proxy route</title>');
       return;
     }
-    const connection = connections.get(request.socket);
-    if (!connection) return;
     void forwardHttp(request, response, admission, connection).catch(() => {
       if (!response.headersSent) refuseResponse(response, 502, 'upstream_unavailable');
       else response.destroy();
@@ -113,7 +107,7 @@ export async function startPublicNetworkProxy(
     server.on(event, (request, stream, head) => {
       const client = request.socket;
       const connection = connections.get(client);
-      if (!connection || client.destroyed) return;
+      if (!connection?.claim()) return;
       if (stream !== client) stream.on('error', () => client.destroy());
       connection.takeOver();
       void forward(request, connection, head, admission).catch(() => {
@@ -161,6 +155,7 @@ function ownConnection(client: net.Socket, release: () => void) {
   const upstreams = new Set<net.Socket>();
   const { promise: closed, resolve } = Promise.withResolvers<void>();
   let clientClosed = false;
+  let claimed = false;
   const releaseIfClosed = () => {
     if (!clientClosed || upstreams.size) return;
     release();
@@ -175,6 +170,15 @@ function ownConnection(client: net.Socket, release: () => void) {
   return {
     client,
     closed,
+    claim() {
+      if (client.destroyed) return false;
+      if (claimed) {
+        client.destroy();
+        return false;
+      }
+      claimed = true;
+      return true;
+    },
     takeOver() {
       client.on('error', destroyClient);
       client.once('end', destroyClient);
@@ -295,7 +299,10 @@ async function forwardWebSocket(
   });
   const fail = () => refuseSocket(client, 502, 'upstream_unavailable');
   upstream.once('error', fail);
-  upstream.once('timeout', () => upstream.destroy());
+  upstream.once('timeout', () => {
+    upstream.destroy();
+    fail();
+  });
   upstream.once('response', () => {
     upstream.destroy();
     fail();
@@ -420,7 +427,12 @@ function requestUpstream(
     ...options,
     createConnection: ({ port }) =>
       connection.track(
-        net.createConnection({ host: options.host, family: options.family, port: Number(port) }),
+        net.createConnection({
+          host: options.host,
+          family: options.family,
+          port: Number(port),
+          timeout: options.timeout,
+        }),
       ),
   });
 }

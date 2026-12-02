@@ -59,6 +59,7 @@ import {
 import { requireOpenSessionAdmission } from './session-open-state.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
+import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 
 export type SessionOpenCommandInput = Readonly<{
   host: HostEnvironment;
@@ -71,6 +72,7 @@ export type SessionOpenCommandInput = Readonly<{
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
+  platformResourceCleanup?: PlatformResourceCleanup;
 }>;
 
 // One lock table per session store, which is to say per daemon runtime.
@@ -446,6 +448,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
         clearRuntimeHints: admission.clearRuntimeHints,
         reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
         platformServices: params.platformServices,
+        platformResourceCleanup: params.platformResourceCleanup,
         selection,
       }),
   );

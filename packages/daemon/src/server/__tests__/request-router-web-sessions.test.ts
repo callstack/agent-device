@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import { AppError } from '@agent-device/kernel/errors';
+import { markRequestCanceled } from '@agent-device/host-kit/request';
 import {
   webSessionDevice,
   type DeviceInfo,
@@ -27,6 +29,7 @@ import {
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
+import { platformResourceCleanupFixture } from '../../__tests__/support/platform-resource-cleanup-fixture.ts';
 import { resolveCommandDevice } from '../../resources/session-device-resolution.ts';
 import { resolveRequestExecutionLockPlan } from '../request-binding.ts';
 import { createDaemonHttpServer } from '../http/http-server.ts';
@@ -217,6 +220,84 @@ test('remote web open binds only with a confined provider scope', async () => {
     internal: { publicNetworkOnly: true },
   });
   expect(result).toMatchObject({ ok: true });
+});
+
+test.each(['navigation failure', 'cancellation'] as const)(
+  'an unpublished confined open rolls back on %s',
+  async (outcome) => {
+    mockResolveTargetDevice.mockImplementation(webSessionResolution);
+    const store = makeSessionStore('agent-device-confined-web-rollback-');
+    const req = openWebRequest(outcome === 'cancellation' ? 'canceled-web' : 'failed-web');
+    const platformResourceCleanup = platformResourceCleanupFixture();
+    const openApplication = vi.fn(async () => {
+      if (outcome === 'navigation failure') {
+        throw new AppError('COMMAND_FAILED', 'Navigation failed');
+      }
+      markRequestCanceled(req.meta?.requestId);
+      return { timing: {} };
+    });
+    const handler = createRequestHandler({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+      token: 'test-token',
+      sessionStore: store,
+      leaseRegistry: new LeaseRegistry(),
+      deviceRuntimeGateway: {
+        ...lifecycleDeviceRuntimeGateway,
+        bind: async (request) => {
+          const bound = await lifecycleDeviceRuntimeGateway.bind(request);
+          return { ...bound, operations: { ...bound.operations, openApplication } };
+        },
+      },
+      deviceInventoryGateways: createTestDeviceInventoryGateways(),
+      platformResourceCleanup,
+      requestPlatformProviders: {
+        hasConfiguredResolvers: true,
+        run: async (_context, task) => await task({ confinedWebProvider: true }),
+      },
+    });
+    const result = await handler({ ...req, internal: { publicNetworkOnly: true } });
+    expect(result).toMatchObject({ ok: false });
+    expect(openApplication).toHaveBeenCalledOnce();
+    expect(store.toArray()).toEqual([]);
+    expect(platformResourceCleanup.closeManagedBrowser).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        device: expect.objectContaining({ platform: 'web' }),
+        publicNetworkOnly: true,
+      }),
+    );
+  },
+);
+
+test('a confined session remains available for a retried close after backend failure', async () => {
+  const store = makeSessionStore('agent-device-confined-web-close-retry-');
+  const name = 'confined-web';
+  store.publish(name, {
+    ...makeSession(name, { device: WEB_DESKTOP_DEVICE }),
+    webConfinement: 'public-network',
+  });
+  const closeApplication = vi.fn(async () => {});
+  closeApplication.mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'Close unconfirmed'));
+  const handler = createOpenHandler(store, new LeaseRegistry(), {
+    ...lifecycleDeviceRuntimeGateway,
+    bind: async (request) => {
+      const bound = await lifecycleDeviceRuntimeGateway.bind(request);
+      return { ...bound, operations: { ...bound.operations, closeApplication } };
+    },
+  });
+  const request = {
+    ...openWebRequest(name),
+    command: 'close',
+    positionals: [],
+    flags: {},
+  } satisfies DaemonRequest;
+
+  expect(await handler(request)).toMatchObject({ ok: false });
+  expect(store.get(name)).toMatchObject({ webConfinement: 'public-network' });
+  expect(await handler(request)).toMatchObject({ ok: true });
+  expect(closeApplication).toHaveBeenCalledTimes(2);
+  expect(store.get(name)).toBeUndefined();
 });
 
 test('remote requests cannot adopt an existing local web session', async () => {

@@ -72,6 +72,8 @@ import { appendResponseWarning } from './session-open-warnings.ts';
 import { buildDeviceClaimConflictError } from '../../../resources/device/device-claim-conflict.ts';
 import { deviceClaimRuleForOwner } from '../../../resources/device/device-claim-rule.ts';
 import { errorResponse, type DaemonResponse } from '@agent-device/kernel/contracts';
+import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
+import { openWebSessionNames } from '../../web-session-names.ts';
 
 const OPEN_CLAIM_REASONS = {
   // The device lost the claim this open was made with; close the session and open the device again.
@@ -311,6 +313,17 @@ export async function completeOpenCommand(params: {
     replacedRuntimeHints,
     sessionAppBundleId,
   );
+  if (
+    device.platform === 'web' &&
+    req.internal?.publicNetworkOnly &&
+    isRequestCanceled(req.meta?.requestId)
+  ) {
+    const canceled = createRequestCanceledError();
+    return {
+      type: 'response',
+      response: errorResponse(canceled.code, canceled.message, canceled.details),
+    };
+  }
   if (existingRef) {
     markDeferredInteractionOutcome({
       session: sessionStore.requireCurrent(existingRef),
@@ -501,6 +514,7 @@ export async function openNewSessionWithDeviceClaim(params: {
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
   selection?: DeviceSelectionResult;
   platformServices: DaemonPlatformServices;
+  platformResourceCleanup?: PlatformResourceCleanup;
 }): Promise<SessionOpenResult> {
   const {
     req,
@@ -540,6 +554,13 @@ export async function openNewSessionWithDeviceClaim(params: {
   const deviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.ownership : undefined;
   const tookOverDeviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.tookOver : undefined;
   const effects: NewSessionOpenEffects = { mayHaveStarted: false };
+  const firstConfinedOpen = device.platform === 'web' && req.internal?.publicNetworkOnly === true;
+  if (firstConfinedOpen && !params.platformResourceCleanup) {
+    throw new AppError(
+      'INTERNAL_ERROR',
+      'Platform resource cleanup was not supplied by root runtime composition',
+    );
+  }
   const rollbackClaim = async () =>
     await rollbackNewSessionClaim({
       ownership: deviceClaim,
@@ -606,6 +627,23 @@ export async function openNewSessionWithDeviceClaim(params: {
   } catch (error) {
     await rollbackClaim();
     throw error;
+  } finally {
+    if (firstConfinedOpen && effects.mayHaveStarted && !sessionStore.get(sessionName)) {
+      await params.platformResourceCleanup
+        ?.closeManagedBrowser({
+          device,
+          publicNetworkOnly: true,
+          stateDir: sessionStore.resolveDaemonStateDir(),
+          openSessionNames: () => openWebSessionNames(sessionStore),
+        })
+        .catch((error: unknown) => {
+          emitDiagnostic({
+            level: 'warn',
+            phase: 'confined_browser_open_rollback_unconfirmed',
+            data: { session: sessionName, error: asAppError(error).message },
+          });
+        });
+    }
   }
 }
 

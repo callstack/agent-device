@@ -632,6 +632,12 @@ async function runAgentBrowserCommand(
       allowFailure: true,
       timeoutMs: AGENT_BROWSER_TIMEOUT_MS,
       ...(options.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
+      interpretClose: (result, args) =>
+        unwrapAgentBrowserJson(
+          parseAgentBrowserJson(result.stdout, result.stderr, args, result.exitCode),
+          result,
+          args,
+        ),
       session: options.session,
       signal: run.signal,
       stdin: run.stdin,
@@ -788,7 +794,7 @@ async function cleanupProviderStartupOrphans(
 function unwrapAgentBrowserJson(
   parsed: unknown,
   result: { stdout: string; stderr: string; exitCode: number },
-  cliArgs: string[],
+  cliArgs: readonly string[],
 ): unknown {
   if (!isJsonObject(parsed)) return parsed;
 
@@ -831,7 +837,7 @@ function unwrapAgentBrowserJson(
 function parseAgentBrowserJson(
   stdout: string,
   stderr: string,
-  args: string[],
+  args: readonly string[],
   exitCode: number,
 ): unknown {
   try {

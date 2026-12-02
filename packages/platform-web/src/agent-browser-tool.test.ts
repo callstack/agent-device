@@ -20,6 +20,7 @@ import {
 } from './__tests__/test-utils.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
+import { createAgentBrowserWebProvider } from './agent-browser-provider.ts';
 
 bindTestCommandHost();
 
@@ -131,23 +132,17 @@ test('confined browser launch ignores inherited browser connection settings', as
         if (await visitProxyProofRoute(args, options.env))
           return { stdout: '', stderr: '', exitCode: 0 };
         environments.push(options.env ?? {});
-        return { stdout: '', stderr: '', exitCode: 0 };
+        return { stdout: '{"success":true,"data":{"closed":true}}', stderr: '', exitCode: 0 };
       },
       async () => {
-        await runManagedAgentBrowser(['open', 'https://example.test'], {
+        const provider = createAgentBrowserWebProvider({
           host,
           stateDir,
           publicNetworkOnly: true,
           session: 'tenant-session',
-          timeoutMs: 1_000,
         });
-        await runManagedAgentBrowser(['close'], {
-          host,
-          stateDir,
-          publicNetworkOnly: true,
-          session: 'tenant-session',
-          timeoutMs: 1_000,
-        });
+        await provider.open('https://example.test');
+        await provider.close();
       },
     );
     const launch = environments[0];
@@ -165,7 +160,7 @@ test('confined browser launch ignores inherited browser connection settings', as
   }
 });
 
-test('confined open refuses when the browser does not reach its owned proxy', async () => {
+test('confined open closes the browser when it cannot prove the proxy route', async () => {
   const stateDir = mkdtempForTestSync('agent-device-confined-proof-');
   installFakeManagedAgentBrowser(stateDir);
   const commands: string[][] = [];
@@ -173,17 +168,16 @@ test('confined open refuses when the browser does not reach its owned proxy', as
     await withCommandExecutorOverride(
       async (_cmd, args) => {
         commands.push(args.slice(1));
-        return { stdout: '', stderr: '', exitCode: 0 };
+        return { stdout: '{"success":true,"data":{"closed":true}}', stderr: '', exitCode: 0 };
       },
       async () => {
         await assert.rejects(
-          runManagedAgentBrowser(['open', 'https://example.test'], {
+          createAgentBrowserWebProvider({
             host: { env: process.env, cwd: process.cwd() },
             stateDir,
             publicNetworkOnly: true,
             session: 'tenant-session',
-            timeoutMs: 1_000,
-          }),
+          }).open('https://example.test'),
           (error: unknown) =>
             error instanceof AppError &&
             error.details?.reason === 'remote_web_browser_unconfined' &&
@@ -192,7 +186,10 @@ test('confined open refuses when the browser does not reach its owned proxy', as
         );
       },
     );
-    assert.equal(commands.length, 1);
+    assert.deepEqual(
+      commands.map(([command]) => command),
+      ['open', 'close'],
+    );
     assert.match(
       commands[0]?.[1] ?? '',
       /^http:\/\/agent-device-proxy-proof\.invalid\/[a-f0-9]{32}$/u,
@@ -200,6 +197,53 @@ test('confined open refuses when the browser does not reach its owned proxy', as
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
+});
+
+test('confined browser retains its proxy through failed navigation and unconfirmed close', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-confined-close-');
+  installFakeManagedAgentBrowser(stateDir);
+  const provider = createAgentBrowserWebProvider({
+    host: { env: process.env, cwd: process.cwd() },
+    stateDir,
+    publicNetworkOnly: true,
+    session: 'tenant-session',
+  });
+  const closeProxies: (string | undefined)[] = [];
+  let proofArgs: readonly string[] = [];
+  let navigationFails = false;
+  await withCommandExecutorOverride(
+    async (_cmd, args, options) => {
+      if (args[1] !== 'close') {
+        if (await visitProxyProofRoute(args, options.env)) proofArgs = args;
+        else if (navigationFails)
+          return {
+            stdout: '{"success":false,"error":"Navigation failed"}',
+            stderr: '',
+            exitCode: 0,
+          };
+        return { stdout: '{"success":true}', stderr: '', exitCode: 0 };
+      }
+      assert.equal(await visitProxyProofRoute(proofArgs, options.env), true);
+      closeProxies.push(options.env?.AGENT_BROWSER_PROXY);
+      const data = closeProxies.length === 1 ? { confirmation_required: true } : { closed: true };
+      return { stdout: JSON.stringify({ success: true, data }), stderr: '', exitCode: 0 };
+    },
+    async () => {
+      await provider.open('https://example.test');
+      navigationFails = true;
+      await assert.rejects(provider.open('https://example.test'), /Navigation failed/u);
+      await assert.rejects(
+        provider.close(),
+        (error: unknown) =>
+          error instanceof AppError && error.details?.confirmationRequired === true,
+      );
+      await provider.close();
+      await provider.close();
+    },
+  );
+  assert.equal(closeProxies.length, 2);
+  assert.match(closeProxies[0] ?? '', /^http:\/\/127\.0\.0\.1:[0-9]+$/u);
+  assert.equal(closeProxies[1], closeProxies[0]);
 });
 
 test('managed agent-browser status ignores a bin shim without the backend package', () => {

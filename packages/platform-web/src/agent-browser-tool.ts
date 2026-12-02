@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { runCmd, type ExecResult } from '@agent-device/host-kit/command';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { acquireProcessLock, withProcessLock } from '@agent-device/host-kit/file';
 import {
   createHostDirectoryLinkSync,
@@ -34,6 +35,7 @@ import {
   resolveAgentBrowserIdleTimeoutMs,
 } from './agent-browser-lifecycle.ts';
 import { startPublicNetworkProxy, type PublicNetworkProxy } from './public-network-proxy.ts';
+import { readProperty } from './json-utils.ts';
 
 const MANAGED_AGENT_BROWSER_VERSION = '0.42.0';
 
@@ -46,12 +48,13 @@ const SETUP_TIMEOUT_MS = 5 * 60_000;
 const DOCTOR_TIMEOUT_MS = 60_000;
 const CONFINED_RUNTIME_ID = crypto.randomBytes(6).toString('hex');
 const CONFINED_PROXIES = Symbol('confinedWebProxies');
+type ConfinedBrowserLease = { proxy: Promise<PublicNetworkProxy>; retiring: boolean };
 const confinedProxies = () =>
   runtimeSlot(
     CONFINED_PROXIES,
-    () => new Map<string, Promise<PublicNetworkProxy>>(),
+    () => new Map<string, ConfinedBrowserLease>(),
     (proxies) => {
-      for (const proxy of proxies.values())
+      for (const { proxy } of proxies.values())
         void proxy.then(
           (value) => value.close(),
           () => undefined,
@@ -70,6 +73,7 @@ export type ManagedAgentBrowserRunOptions = {
   signal?: AbortSignal;
   publicNetworkOnly?: true;
   session?: string;
+  interpretClose?: (result: ExecResult, args: readonly string[]) => unknown;
   /** Written to the backend's stdin, for the command that reads its work from it (`batch`). */
   stdin?: string;
 };
@@ -86,14 +90,25 @@ export async function runManagedAgentBrowser(
   assertManagedAgentBrowserNetworkPolicy(args, options.publicNetworkOnly, options.session);
   const status = getManagedAgentBrowserStatus(options);
   if (!status.installed) throw missingManagedToolError(status);
+  if (!status.publicNetworkOnly) return await spawnManagedAgentBrowser(status, args, options);
   const key = status.socketDir;
-  try {
-    const proxy = status.publicNetworkOnly
-      ? args[0] === 'close'
-        ? await activeConfinedProxy(key)
-        : await confinedProxy(key, args[0] === 'open')
-      : undefined;
-    if (proxy && args[0] === 'open') {
+  const command = args[0];
+  if (command === 'close') {
+    const lease = confinedProxies().get(key);
+    if (lease) return await stopConfinedBrowser(status, lease, args, options);
+    // A confined browser can only launch while this namespace has a lease.
+    return { exitCode: 0, stdout: '{"success":true,"data":{"closed":true}}', stderr: '' };
+  }
+  if (command === 'open') {
+    const retiring = confinedProxies().get(key);
+    const closeArgs = ['close', ...args.slice(2)];
+    const cleanupOptions = { ...options, signal: undefined };
+    if (retiring?.retiring) {
+      await stopConfinedBrowser(status, retiring, closeArgs, cleanupOptions);
+    }
+    const lease = confinedLease(key, true);
+    const proxy = await lease.proxy;
+    try {
       const proof = proxy.beginRouteProof();
       const result = await spawnManagedAgentBrowser(
         status,
@@ -105,14 +120,17 @@ export async function runManagedAgentBrowser(
       if (result.exitCode !== 0 || !routeProofObserved) {
         throw unconfinedBrowserError({ routeProofExitCode: result.exitCode, routeProofObserved });
       }
+    } catch (error) {
+      await stopConfinedBrowser(status, lease, closeArgs, cleanupOptions).catch(() => {
+        emitDiagnostic({ level: 'warn', phase: 'confined_browser_proof_cleanup_unconfirmed' });
+      });
+      throw error;
     }
-    return await spawnManagedAgentBrowser(status, args, options, proxy?.url);
-  } catch (error) {
-    if (args[0] === 'open' && status.publicNetworkOnly) await closeConfinedProxy(key);
-    throw error;
-  } finally {
-    if (args[0] === 'close' && status.publicNetworkOnly) await closeConfinedProxy(key);
+    return await spawnManagedAgentBrowser(status, args, options, proxy.url);
   }
+  const lease = confinedLease(key, false);
+  if (lease.retiring) throw unconfinedBrowserError();
+  return await spawnManagedAgentBrowser(status, args, options, (await lease.proxy).url);
 }
 
 export function assertManagedAgentBrowserNetworkPolicy(
@@ -140,34 +158,44 @@ function unconfinedBrowserError(proof?: {
   );
 }
 
-async function confinedProxy(key: string, start: boolean): Promise<PublicNetworkProxy> {
+function confinedLease(key: string, start: boolean): ConfinedBrowserLease {
   const proxies = confinedProxies();
-  let pending = proxies.get(key);
-  if (!pending && start) {
-    pending = startPublicNetworkProxy({ currentHostInterfaces: currentHostNetworkInterfaces });
-    proxies.set(key, pending);
-    void pending.catch(() => {
-      if (proxies.get(key) === pending) proxies.delete(key);
+  let lease = proxies.get(key);
+  if (!lease && start) {
+    const proxy = startPublicNetworkProxy({ currentHostInterfaces: currentHostNetworkInterfaces });
+    const started = { proxy, retiring: false };
+    proxies.set(key, started);
+    void proxy.catch(() => {
+      if (proxies.get(key) === started) proxies.delete(key);
+    });
+    lease = started;
+  }
+  if (!lease) throw unconfinedBrowserError();
+  return lease;
+}
+
+async function stopConfinedBrowser(
+  status: AgentBrowserToolStatus,
+  lease: ConfinedBrowserLease,
+  args: readonly string[],
+  options: ManagedAgentBrowserRunOptions,
+): Promise<ExecResult> {
+  lease.retiring = true;
+  if (!options.interpretClose) throw unconfinedBrowserError();
+  const proxies = confinedProxies();
+  const proxy = await lease.proxy;
+  const result = await spawnManagedAgentBrowser(status, args, options, proxy.url);
+  const data = options.interpretClose(result, args);
+  if (result.exitCode !== 0 || readProperty(data, 'closed') !== true) {
+    throw new AppError('COMMAND_FAILED', 'agent-browser did not confirm browser shutdown', {
+      cmd: AGENT_BROWSER,
+      args,
+      hint: 'Retry close after the managed backend can close the browser session.',
     });
   }
-  if (!pending) throw unconfinedBrowserError();
-  return await pending;
-}
-
-async function activeConfinedProxy(key: string): Promise<PublicNetworkProxy | undefined> {
-  const pending = confinedProxies().get(key);
-  return pending ? await pending.catch(() => undefined) : undefined;
-}
-
-export async function closeConfinedProxy(key: string): Promise<void> {
-  const proxies = confinedProxies();
-  const pending = proxies.get(key);
-  proxies.delete(key);
-  if (pending)
-    await pending.then(
-      (proxy) => proxy.close(),
-      () => undefined,
-    );
+  await proxy.close();
+  if (proxies.get(status.socketDir) === lease) proxies.delete(status.socketDir);
+  return result;
 }
 
 export async function setupManagedAgentBrowser(options: {
