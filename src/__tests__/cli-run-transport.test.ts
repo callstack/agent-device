@@ -81,6 +81,21 @@ test.each(['artifact-lookup', 'default'])('artifact query scope in %s', async (s
   const owningRunArgs = [...args, '--run-id', 'owning-run'];
   const deps = { sendToDaemon: vi.fn(), transportForHost };
 
+  await runCli(
+    [
+      ...args,
+      ...(session === 'artifact-lookup' ? ['--provider', 'browserstack'] : []),
+      '--provider-session',
+      'current-provider-session',
+    ],
+    deps,
+    host,
+  );
+  await runCli(
+    [...args, '--provider', 'testmu', '--provider-session', 'different-provider-session'],
+    deps,
+    host,
+  );
   await runCli([...owningRunArgs, '--lease-id', owningLeaseId], deps, host);
   await runCli(
     [
@@ -134,6 +149,24 @@ test.each(['artifact-lookup', 'default'])('artifact query scope in %s', async (s
       providerSessionId: request.flags?.providerSessionId,
     })),
     [
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: session === 'default' ? 'current-run' : undefined,
+        leaseId: session === 'default' ? 'b'.repeat(32) : undefined,
+        provider: 'browserstack',
+        providerSessionId: 'current-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: undefined,
+        leaseId: undefined,
+        provider: 'testmu',
+        providerSessionId: 'different-provider-session',
+      },
       {
         command: 'artifacts',
         daemonBaseUrl: 'http://127.0.0.1:7001',

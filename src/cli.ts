@@ -871,11 +871,30 @@ function resolveConnectionRunScope(
     }
   }
   if (artifactQuery) {
+    const connection = defaults?.flags;
+    const connectionProvider = defaults?.connection
+      ? leaseProviderRequiringRuntime(defaults.connection)
+      : undefined;
     effectiveFlags.leaseId = artifactQuery.leaseId;
     effectiveFlags.runId = artifactQuery.runId;
     effectiveFlags.leaseBackend = undefined;
-    if (artifactQuery.providerSessionId && defaults?.connection) {
-      effectiveFlags.provider ??= leaseProviderRequiringRuntime(defaults.connection);
+    if (artifactQuery.providerSessionId) {
+      effectiveFlags.provider ??= connectionProvider;
+      if (
+        artifactQuery.leaseId === undefined &&
+        artifactQuery.runId === undefined &&
+        explicitFlagKeys.has('session') &&
+        connection?.leaseId &&
+        connection.runId &&
+        connectionProvider &&
+        effectiveFlags.provider === connectionProvider &&
+        effectiveFlags.tenant === connection.tenant &&
+        effectiveFlags.daemonBaseUrl === connection.daemonBaseUrl &&
+        effectiveFlags.daemonTransport === connection.daemonTransport
+      ) {
+        effectiveFlags.leaseId = connection.leaseId;
+        effectiveFlags.runId = connection.runId;
+      }
     }
   }
   const sessionDefaults = artifactQuery ? undefined : defaults;
