@@ -60,7 +60,9 @@ Use `snapshot -i` to confirm the target. If the driver does not support the `/el
 
 ## Retrieve artifacts after close
 
-Before `close`, save the lease ID and run ID from the connection you used. Use the same daemon and tenant that produced the artifacts. An explicit `--lease-id` or provider session ID uses the saved connection's endpoint when you name its session. Pass the producing `--run-id` with either selector. For a standalone lookup, choose an unused `--session` name and set `AGENT_DEVICE_DAEMON_BASE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN` for the producing daemon.
+Before `close`, save the lease ID and run ID from the connection you used. Use the same daemon and tenant that produced the artifacts. An explicit `--lease-id` or provider session ID uses the saved connection's endpoint when you name its session. A provider-session lookup uses the named cloud connection's provider unless you pass `--provider`. Pass the producing `--run-id` with either selector.
+
+For a standalone lookup, choose an unused `--session` name. For a remote daemon, set `AGENT_DEVICE_DAEMON_BASE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN` for the producing daemon. For a local provider profile, use the producing daemon's state directory. If you used `--state-dir` to select it, pass the same value again.
 
 Pass the producing lease and run IDs to list retained daemon artifacts. For provider-hosted artifacts by lease, also pass `--provider <provider>` (see [Compare providers](#compare-providers)). If `close --json` returns a provider session ID, use that ID with the provider and original run:
 

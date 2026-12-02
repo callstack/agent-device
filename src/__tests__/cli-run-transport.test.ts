@@ -39,7 +39,7 @@ test.each(['artifact-lookup', 'default'])('artifact query scope in %s', async (s
       tenant: 'tenant',
       runId: 'current-run',
       leaseId: 'b'.repeat(32),
-      leaseProvider: 'proxy',
+      leaseProvider: 'browserstack',
       connectedAt: now,
       updatedAt: now,
     },
@@ -76,29 +76,51 @@ test.each(['artifact-lookup', 'default'])('artifact query scope in %s', async (s
     session,
     '--tenant',
     'tenant',
-    '--run-id',
-    'owning-run',
     '--json',
   ];
+  const owningRunArgs = [...args, '--run-id', 'owning-run'];
   const deps = { sendToDaemon: vi.fn(), transportForHost };
 
-  await runCli([...args, '--lease-id', owningLeaseId], deps, host);
+  await runCli([...owningRunArgs, '--lease-id', owningLeaseId], deps, host);
   await runCli(
-    [...args, '--provider', 'browserstack', '--provider-session', 'historical-provider-session'],
+    [
+      ...owningRunArgs,
+      '--provider',
+      'browserstack',
+      '--provider-session',
+      'historical-provider-session',
+    ],
     deps,
     host,
   );
   await runCli(
     [
-      ...args,
+      ...owningRunArgs,
       'historical-provider-session',
       '--provider',
-      'browserstack',
+      'testmu',
       '--lease-id',
       owningLeaseId,
     ],
     deps,
     host,
+  );
+  const configPath = path.join(project, 'operator.json');
+  fs.writeFileSync(configPath, JSON.stringify({ leaseId: owningLeaseId, runId: 'config-run' }));
+  await runCli(
+    [...args, '--config', configPath, '--provider', 'browserstack', 'historical-provider-session'],
+    deps,
+    host,
+  );
+  await runCli([...args, '--config', configPath], deps, host);
+  await runCli(
+    [
+      ...args,
+      ...(session === 'artifact-lookup' ? ['--provider', 'browserstack'] : []),
+      'historical-provider-session',
+    ],
+    deps,
+    { ...host, env: { ...host.env, AGENT_DEVICE_RUN_ID: 'env-run' } },
   );
 
   assert.deepEqual(
@@ -136,6 +158,33 @@ test.each(['artifact-lookup', 'default'])('artifact query scope in %s', async (s
         tenantId: 'tenant',
         runId: 'owning-run',
         leaseId: owningLeaseId,
+        provider: 'testmu',
+        providerSessionId: 'historical-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'config-run',
+        leaseId: owningLeaseId,
+        provider: 'browserstack',
+        providerSessionId: 'historical-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'config-run',
+        leaseId: owningLeaseId,
+        provider: undefined,
+        providerSessionId: undefined,
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'env-run',
+        leaseId: undefined,
         provider: 'browserstack',
         providerSessionId: 'historical-provider-session',
       },

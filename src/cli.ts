@@ -60,6 +60,7 @@ import {
 import { resolveRemoteAuthForCli } from './cli/auth-session.ts';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
 import type { CliFlags } from '@agent-device/contracts/command';
+import { leaseProviderRequiringRuntime } from '@agent-device/contracts/lease-scope';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
 import type * as LeaseAdmission from './cli/commands/connection-lease-admission.ts';
@@ -437,7 +438,12 @@ async function resolveRunContextOrExit(
       sessionName,
       connectionDefaults,
       explicitFlagKeys,
-      ...resolveConnectionRunScope(base, flags, connectionDefaults, explicitFlagKeys),
+      ...resolveConnectionRunScope(
+        parsed.artifactQuery,
+        flags,
+        connectionDefaults,
+        explicitFlagKeys,
+      ),
       parsedBatchSteps: undefined,
       devicePin: parsed.devicePin,
     };
@@ -853,28 +859,28 @@ function hasExplicitRemoteScopeFlags(explicitFlagKeys: Set<FlagKey>): boolean {
 }
 
 function resolveConnectionRunScope(
-  { command, positionals }: Pick<CliRunContext, 'command' | 'positionals'>,
+  artifactQuery: ReturnType<typeof resolveCliOptions>['artifactQuery'],
   flags: CliFlags,
   defaults: CliRunContext['connectionDefaults'],
   explicitFlagKeys: Set<FlagKey>,
 ) {
-  const explicitArtifactQuery =
-    command === 'artifacts' &&
-    (explicitFlagKeys.has('leaseId') || Boolean(positionals[0] ?? flags.providerSessionId));
   const effectiveFlags = { ...flags };
   for (const [key, value] of Object.entries(defaults?.flags ?? {}) as Array<[FlagKey, unknown]>) {
     if (value !== undefined && !explicitFlagKeys.has(key)) {
       (effectiveFlags as Record<string, unknown>)[key] = value;
     }
   }
-  if (explicitArtifactQuery) {
-    effectiveFlags.leaseId = explicitFlagKeys.has('leaseId') ? flags.leaseId : undefined;
-    effectiveFlags.runId = explicitFlagKeys.has('runId') ? flags.runId : undefined;
+  if (artifactQuery) {
+    effectiveFlags.leaseId = artifactQuery.leaseId;
+    effectiveFlags.runId = artifactQuery.runId;
     effectiveFlags.leaseBackend = undefined;
+    if (artifactQuery.providerSessionId && defaults?.connection) {
+      effectiveFlags.provider ??= leaseProviderRequiringRuntime(defaults.connection);
+    }
   }
-  const sessionDefaults = explicitArtifactQuery ? undefined : defaults;
+  const sessionDefaults = artifactQuery ? undefined : defaults;
   return {
-    explicitArtifactQuery,
+    explicitArtifactQuery: Boolean(artifactQuery),
     effectiveFlags,
     resolvedRuntime: sessionDefaults?.runtime,
     connectionMetadata: sessionDefaults?.connection,
