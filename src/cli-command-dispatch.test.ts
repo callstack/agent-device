@@ -5,37 +5,42 @@ import { fileURLToPath } from 'node:url';
 import { parseSync } from 'oxc-parser';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
 
-test('cli.ts command dispatch checks are recognized by parser-level unknown-command handling', () => {
-  const commands = collectCliDispatchCommandLiterals();
-  // The exact set, so a reader that collects nothing, or stops collecting, fails here instead
-  // of passing over an empty loop.
-  assert.deepEqual([...commands].sort(), [
-    'artifacts',
-    'batch',
-    'cdp',
-    'close',
-    'connect',
-    'connection',
-    'disconnect',
-    'help',
-    'mcp',
-    'open',
-    'react-devtools',
-    'runtime',
-    'test',
-    'web',
-  ]);
+test.each([
+  {
+    source: './cli.ts',
+    expected: [
+      'batch',
+      'cdp',
+      'close',
+      'connect',
+      'connection',
+      'disconnect',
+      'help',
+      'mcp',
+      'open',
+      'react-devtools',
+      'runtime',
+      'test',
+      'web',
+    ],
+  },
+  { source: './cli/resolve-cli-options.ts', expected: ['artifacts'] },
+])('$source command checks are recognized by parser-level unknown-command handling', (fixture) => {
+  const { source, expected } = fixture;
+  const commands = collectCliCommandLiterals(source);
+  // The exact set catches a reader that stops collecting checks from this source.
+  assert.deepEqual([...commands].sort(), expected);
   for (const command of commands) {
     assert.equal(
       isKnownCliCommandName(command),
       true,
-      `cli.ts checks command "${command}" but the parser does not recognize it`,
+      `${source} checks command "${command}" but the parser does not recognize it`,
     );
   }
 });
 
-function collectCliDispatchCommandLiterals(): Set<string> {
-  const cliPath = fileURLToPath(new URL('./cli.ts', import.meta.url));
+function collectCliCommandLiterals(source: string): Set<string> {
+  const cliPath = fileURLToPath(new URL(source, import.meta.url));
   const sourceText = fs.readFileSync(cliPath, 'utf8');
   const parsed = parseSync(cliPath, sourceText);
   const commands = new Set<string>();
