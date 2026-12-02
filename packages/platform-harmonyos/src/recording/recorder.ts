@@ -125,14 +125,16 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
       if (!lines.includes(`${LIST_EXIT}0`)) return 'unavailable';
       return lines.includes(path.posix.basename(remotePath)) ? 'present' : 'absent';
     },
-    // The media tool's own exit status is printed by the device, so a lookup that failed is never
-    // read as an empty answer.
+    // The device prints the media tool's own count and, after it, the marker that the lookup ran to
+    // its end, so silence or a failed lookup is never read as an empty answer. The tool exits 255 when
+    // it finds nothing, so only its printed count proves absence, never its exit status.
     mediaPresence: async (device, fileName, signal) => {
       const script = `mediatool query ${shellQuote(fileName)} -u; echo ${MEDIA_QUERY_EXIT}$?`;
       const { stdout } = await hdcShell(device, ['sh', '-c', script], signal);
-      const exit = stdout.match(/agent-device-media-query-exit=(\d+)/)?.[1];
-      if (exit !== '0') return 'unavailable';
-      return /file:\/\/[^\s"']+/.test(stdout) ? 'present' : 'absent';
+      const lines = stdout.split(/\r?\n/);
+      if (!lines.some((line) => line.startsWith(MEDIA_QUERY_EXIT))) return 'unavailable';
+      if (/file:\/\/[^\s"']+/.test(stdout)) return 'present';
+      return lines.includes('find 0 result') ? 'absent' : 'unavailable';
     },
   });
 }

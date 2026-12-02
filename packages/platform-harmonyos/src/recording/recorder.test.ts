@@ -51,19 +51,29 @@ describe('the HarmonyOS screen recorder', () => {
     ]);
   });
 
-  test('reports media absence only when the media tool itself succeeded and listed nothing', async () => {
+  test('reports media absence only from the count the media tool printed', async () => {
+    // The replies a HarmonyOS handset printed: a lookup that finds nothing exits 255.
     const hdc = createHarmonyHdcRunnerStub([
-      { stdout: 'agent-device-media-query-exit=0\n' },
-      { stdout: 'FileID: 12 file://media/Video/record.mp4\nagent-device-media-query-exit=0\n' },
+      { stdout: 'find 0 result\nagent-device-media-query-exit=255\n' },
+      {
+        stdout:
+          'find 1 result\nuri\n"file://media/Photo/26/VID_1/record.mp4"\nagent-device-media-query-exit=0\n',
+      },
+      { stdout: 'find 0 result\r\nagent-device-media-query-exit=255\r\n' },
+      // A failed lookup prints no count, and a cut-off reply prints no marker.
       { stdout: 'query failed\nagent-device-media-query-exit=1\n' },
+      { stdout: 'agent-device-media-query-exit=0\n' },
+      { stdout: 'find 0 result\n' },
       { stdout: '' },
     ]);
     const recorder = createHarmonyScreenRecorder(hdc);
 
     await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('absent');
     await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('present');
-    await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('unavailable');
-    await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('unavailable');
+    await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('absent');
+    for (let reply = 0; reply < 4; reply += 1) {
+      await expect(recorder.mediaPresence(device, 'record.mp4')).resolves.toBe('unavailable');
+    }
     expect(hdc.calls[0]?.args).toEqual([
       'sh',
       '-c',
