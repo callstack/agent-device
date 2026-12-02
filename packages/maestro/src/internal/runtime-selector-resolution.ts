@@ -263,7 +263,7 @@ function resolveWithoutOwnIndex(
     narrow(() => resolvePosition(relation, anchor).match);
   }
   return {
-    ...resolveLeafMatches(narrowed ?? snapshot.nodes, leaf, selector.index, uncertainNodes),
+    ...resolveLeafMatches(narrowed ?? snapshot.nodes, leaf, uncertainNodes),
     parentMatched,
   };
 }
@@ -271,39 +271,33 @@ function resolveWithoutOwnIndex(
 function resolveLeafMatches(
   scope: readonly SnapshotNode[],
   leaf: MaestroFlatSelector,
-  index: MaestroSelector['index'],
   uncertainNodes: Set<SnapshotNode> | undefined,
 ): Omit<ReturnType<typeof resolveWithoutOwnIndex>, 'parentMatched'> {
   if (scope.length === 0) return { matches: [] };
   const hasLeaf = hasMaestroLeafSelectorFields(leaf);
-  const matches: SnapshotNode[] = [];
-  let possible: SnapshotNode[] | undefined;
   let leafMatched = false;
-  for (const node of scope) {
+  const possible = scope.filter((node) => {
     const result = hasLeaf ? matchLeaf(node, leaf) : true;
     if (result === false) {
       uncertainNodes?.delete(node);
-      continue;
+      return false;
     }
     if (result === true) leafMatched = true;
     if (result === 'uncertain') (uncertainNodes ??= new Set()).add(node);
-    if (uncertainNodes?.has(node)) {
-      if (index !== undefined) (possible ??= [...matches]).push(node);
-    } else {
-      matches.push(node);
-      possible?.push(node);
-    }
-  }
+    return true;
+  });
   if (!leafMatched) {
     const longPattern = [leaf.id, leaf.text].find(
       (pattern) => pattern !== undefined && requiresExactMaestroRegexMatch(pattern),
     );
     if (longPattern !== undefined) matchesMaestroRegex('', longPattern);
   }
+  const unresolved = uncertainNodes;
+  if (!unresolved?.size) return { matches: possible };
   return {
-    matches,
+    matches: possible.filter((node) => !unresolved.has(node)),
     possible,
-    uncertainNodes: uncertainNodes?.size ? uncertainNodes : undefined,
+    uncertainNodes: unresolved,
   };
 }
 
