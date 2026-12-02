@@ -498,7 +498,7 @@ async function prepareAppleRunner(
   return await withDiagnosticTimer(
     'prepare_apple_runner',
     async () => {
-      const bootStartedAtMs = Date.now();
+      let bootStartedAtMs: number | undefined;
       const readied = await host.ensureReady(device, signal, {
         deadlineAtMs,
         // The runner artifact build is the slow part of a first prepare and needs no booted
@@ -506,12 +506,14 @@ async function prepareAppleRunner(
         // under the artifact lock. A booted target never reaches this hook and goes straight
         // to prepare.
         onColdBootStart: () => {
+          bootStartedAtMs = Date.now();
           void host.appleApplications
             .prewarmRunnerCache(device, input.execution, signal)
             .catch(() => {});
         },
       });
-      const bootMs = Math.max(0, Date.now() - bootStartedAtMs);
+      const bootMs =
+        bootStartedAtMs === undefined ? undefined : Math.max(0, Date.now() - bootStartedAtMs);
       const timeoutMs = Math.max(1, deadlineAtMs - Date.now());
       emitDiagnostic({
         phase: 'prepare_apple_runner',
@@ -527,7 +529,7 @@ async function prepareAppleRunner(
         { ...input, timeoutMs },
         signal,
       );
-      return { readied, prepared: bootMs === 0 ? prepared : { ...prepared, bootMs } };
+      return { readied, prepared: bootMs === undefined ? prepared : { ...prepared, bootMs } };
     },
     () => ({ timeoutMs: input.timeoutMs, remainingMs: deadlineAtMs - Date.now() }),
     'readiness_start',
