@@ -104,7 +104,14 @@ test('a url open launches with arguments before opening the url', async () => {
     launchArgs: ['--flag', 'value'],
   });
   const calls = simctl.mock.calls.map((call) => call[0]);
-  expect(calls).toContainEqual(['launch', 'booted', 'com.example.app', '--flag', 'value']);
+  expect(calls).toContainEqual([
+    'launch',
+    '--terminate-running-process',
+    'booted',
+    'com.example.app',
+    '--flag',
+    'value',
+  ]);
   expect(calls).toContainEqual(['openurl', 'booted', 'myapp://home']);
   expect(calls[calls.findIndex((args) => args[0] === 'openurl') - 1]).toEqual([
     'spawn',
