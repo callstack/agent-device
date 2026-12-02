@@ -44,7 +44,7 @@ async function admitPrepareRuntime(params: {
   });
 }
 
-export async function handlePrepareCommand(params: {
+type PrepareCommandInput = {
   req: DaemonRequest;
   sessionName: string;
   logPath: string;
@@ -54,7 +54,9 @@ export async function handlePrepareCommand(params: {
   bindDevice?: BindDeviceRuntime;
   retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
   leaseRegistry?: Pick<LeaseRegistry, 'assertLeaseActive'>;
-}): Promise<DaemonResponse> {
+};
+
+export async function handlePrepareCommand(params: PrepareCommandInput): Promise<DaemonResponse> {
   const { req, sessionName, logPath, sessionStore } = params;
   const action = req.positionals?.[0] ?? '';
   if (action !== 'ios-runner') {
@@ -94,23 +96,13 @@ export async function handlePrepareCommand(params: {
   );
   if (admission.type === 'response') return admission.response;
 
-  await params.retainDeviceExecutionLock?.(device.id);
-  const retainUnclaimedRunner =
-    admission.runtime.owner.kind === 'local-family' &&
-    isIosFamily(device) &&
-    device.kind === 'simulator' &&
-    !sessionStore.findByDevice(device.id);
+  const retainUnclaimedRunner = await retainSessionlessRunner(params, admission.runtime);
   const admittedLease = req.internal?.admittedLease;
-  if (retainUnclaimedRunner && admittedLease) {
-    params.leaseRegistry?.assertLeaseActive(admittedLease.leaseId);
-    const lease = buildSessionLeaseFromRequest(req, admittedLease);
-    if (lease) sessionStore.retainExecutionHost({ address: sessionName, device, lease });
-  }
 
   const startedAtMs = Date.now();
   const result = await admission.runtime.operations.prepareAppleRunner({
     timeoutMs: readPrepareIosRunnerTimeoutMs(req),
-    ...(retainUnclaimedRunner ? { retainUnclaimedRunner: true as const } : {}),
+    ...(retainUnclaimedRunner ? { retainUnclaimedRunner } : {}),
     execution: {
       requestId: req.meta?.requestId,
       logPath,
@@ -129,6 +121,24 @@ export async function handlePrepareCommand(params: {
     ok: true,
     data: prepareIosRunnerResponseData(action, device, durationMs, result),
   };
+}
+
+async function retainSessionlessRunner(
+  params: PrepareCommandInput,
+  { device, owner }: PrepareRuntime,
+): Promise<true | undefined> {
+  if (owner.kind !== 'local-family' || device.kind !== 'simulator' || !isIosFamily(device)) return;
+  await params.retainDeviceExecutionLock?.(device.id);
+  if (params.sessionStore.findByDevice(device.id)) return;
+
+  const admittedLease = params.req.internal?.admittedLease;
+  if (admittedLease) {
+    params.leaseRegistry?.assertLeaseActive(admittedLease.leaseId);
+    const lease = buildSessionLeaseFromRequest(params.req, admittedLease);
+    if (lease)
+      params.sessionStore.retainExecutionHost({ address: params.sessionName, device, lease });
+  }
+  return true;
 }
 
 function readPrepareIosRunnerTimeoutMs(req: DaemonRequest): number {

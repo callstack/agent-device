@@ -156,19 +156,11 @@ async function runPrepareAttempt(params: {
     ...sessionPhaseTimeouts,
   });
   assertExpectedRunnerSession(session, options.expectedRunnerSessionId);
-  const connectMs = Date.now() - connectStartedAt;
+  const connect = readPrepareConnectTiming(session, connectStartedAt);
   try {
-    const result = await runPrepareHealthCheck(
-      device,
-      session,
-      command,
-      options,
-      signal,
-      connectMs,
-      {
-        recoveryReason,
-      },
-    );
+    const result = await runPrepareHealthCheck(device, session, command, options, signal, connect, {
+      recoveryReason,
+    });
     return { kind: 'prepared', result: recordPrepareResult(device, result) };
   } catch (error) {
     return await handlePrepareHealthFailure({
@@ -269,7 +261,7 @@ async function recoverBadCachedRunnerArtifact(params: {
     forceRunnerXctestrunRebuild: true,
     ...readPrepareDeadlinePhaseTimeouts(options, 'runner_rebuild'),
   });
-  const connectMs = Date.now() - connectStartedAt;
+  const connect = readPrepareConnectTiming(rebuiltSession, connectStartedAt);
   try {
     const recovered = await runPrepareHealthCheck(
       device,
@@ -277,7 +269,7 @@ async function recoverBadCachedRunnerArtifact(params: {
       command,
       options,
       signal,
-      connectMs,
+      connect,
       { recoveryReason: reason },
     );
     emitDiagnostic({
@@ -298,8 +290,7 @@ async function recoverBadCachedRunnerArtifact(params: {
     emitPrepareDiagnostic(device, {
       cache: rebuiltSession.xctestrunArtifact?.cache,
       artifact: rebuiltSession.xctestrunArtifact?.artifact,
-      buildMs: rebuiltSession.xctestrunArtifact?.buildMs,
-      connectMs,
+      ...connect,
       healthCheckMs: 0,
       xctestrunPath: rebuiltSession.xctestrunArtifact?.xctestrunPath,
       failureReason: wrapped.message,
@@ -584,13 +575,33 @@ function discloseRestartDispatch(
   return discloseUnclassifiedDispatch(error, isRunnerPreSendRefusal(error) ? 'no' : 'unknown');
 }
 
+function readPrepareConnectTiming(
+  session: RunnerSession,
+  startedAtMs: number,
+): Pick<PrepareIosRunnerResult, 'buildMs' | 'connectMs'> {
+  const finishedAtMs = Date.now();
+  const connectMs = Math.max(0, finishedAtMs - startedAtMs);
+  const artifact = session.xctestrunArtifact;
+  if (!artifact) return { connectMs };
+  const { buildStartedAtMs, buildMs } = artifact;
+  if (buildMs === 0) return { connectMs, buildMs };
+  if (
+    buildStartedAtMs !== undefined &&
+    buildStartedAtMs >= startedAtMs &&
+    buildStartedAtMs + buildMs <= finishedAtMs
+  ) {
+    return { connectMs, buildMs };
+  }
+  return { connectMs };
+}
+
 async function runPrepareHealthCheck(
   device: DeviceInfo,
   session: RunnerSession,
   command: RunnerCommand,
   options: PrepareIosRunnerOptions,
   signal: AbortSignal | undefined,
-  connectMs: number,
+  connect: ReturnType<typeof readPrepareConnectTiming>,
   reason?: { recoveryReason?: string; failureReason?: string },
 ): Promise<PrepareIosRunnerResult> {
   const healthStartedAt = Date.now();
@@ -607,14 +618,9 @@ async function runPrepareHealthCheck(
     timeoutMs,
     signal,
   );
+  const healthCheckMs = Date.now() - healthStartedAt;
   if (options.retainUnclaimedRunner) await retainPreparedIosRunnerSession(session);
-  return buildPrepareIosRunnerResult(
-    runner,
-    session,
-    connectMs,
-    Date.now() - healthStartedAt,
-    reason,
-  );
+  return buildPrepareIosRunnerResult(runner, session, connect, healthCheckMs, reason);
 }
 
 function readPrepareDeadlinePhaseTimeouts(
@@ -693,7 +699,7 @@ function wrapPrepareHealthFailure(
 function buildPrepareIosRunnerResult(
   runner: Record<string, unknown>,
   session: RunnerSession,
-  connectMs: number,
+  connect: ReturnType<typeof readPrepareConnectTiming>,
   healthCheckMs: number,
   reason: { recoveryReason?: string; failureReason?: string } | undefined,
 ): PrepareIosRunnerResult {
@@ -705,7 +711,7 @@ function buildPrepareIosRunnerResult(
   if (!artifact) {
     return {
       runner,
-      connectMs: Math.max(0, connectMs),
+      ...connect,
       healthCheckMs: Math.max(0, healthCheckMs),
       ...reasonFields,
     };
@@ -714,8 +720,7 @@ function buildPrepareIosRunnerResult(
     runner,
     cache: artifact.cache,
     artifact: artifact.artifact,
-    buildMs: artifact.buildMs,
-    connectMs: Math.max(0, connectMs),
+    ...connect,
     healthCheckMs: Math.max(0, healthCheckMs),
     xctestrunPath: artifact.xctestrunPath,
     ...reasonFields,

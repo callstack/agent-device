@@ -109,6 +109,37 @@ test('preparing a runner already owned by an app session leaves its retention al
   assert.equal(mockRetainPreparedIosRunnerSession.mock.calls.length, 0);
 });
 
+test('a second prepare reusing a runner does not report its earlier build as connect work', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(1_000);
+    const artifact = makeRunnerArtifact({
+      cache: 'miss',
+      artifact: 'rebuilt',
+      buildMs: 120,
+      buildStartedAtMs: 1_001,
+    });
+    const runner = makeRunnerSession({ xctestrunArtifact: artifact });
+    mockEnsureRunnerSession
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(1_130);
+        return runner;
+      })
+      .mockResolvedValueOnce(runner);
+    mockExecuteRunnerCommandWithSession.mockResolvedValue({ uptimeMs: 42 });
+
+    const first = await prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 });
+    const reused = await prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 });
+
+    assert.equal(first.buildMs, 120);
+    assert.equal(first.connectMs, 130);
+    assert.equal(reused.buildMs, undefined);
+    assert.equal(reused.xctestrunPath, first.xctestrunPath);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('a prepare deadline spent during boot keeps the restored artifact and retries', async () => {
   vi.useFakeTimers();
   try {
@@ -219,25 +250,34 @@ test('a refused restored artifact whose retry runs out of prepare deadline is cl
 test.each(['exact', 'release'] as const)(
   'prepareIosRunner rebuilds a %s artifact whose runner refuses the connection twice',
   async (cache) => {
-    const fixtures = makeBadCacheRecoveryFixtures(cache);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const fixtures = makeBadCacheRecoveryFixtures(cache);
 
-    mockEnsureRunnerSession
-      .mockResolvedValueOnce(fixtures.restoredSession)
-      .mockResolvedValueOnce(fixtures.retrySession)
-      .mockResolvedValueOnce(fixtures.rebuiltSession);
-    mockExecuteRunnerCommandWithSession
-      .mockRejectedValueOnce(runnerConnectFailure('runner_connect_refused'))
-      .mockRejectedValueOnce(runnerConnectFailure('runner_connect_refused'))
-      .mockResolvedValueOnce({ uptimeMs: 42 });
+      mockEnsureRunnerSession
+        .mockResolvedValueOnce(fixtures.restoredSession)
+        .mockResolvedValueOnce(fixtures.retrySession)
+        .mockImplementationOnce(async () => {
+          fixtures.rebuiltArtifact.buildStartedAtMs = Date.now();
+          vi.setSystemTime(Date.now() + fixtures.rebuiltArtifact.buildMs);
+          return fixtures.rebuiltSession;
+        });
+      mockExecuteRunnerCommandWithSession
+        .mockRejectedValueOnce(runnerConnectFailure('runner_connect_refused'))
+        .mockRejectedValueOnce(runnerConnectFailure('runner_connect_refused'))
+        .mockResolvedValueOnce({ uptimeMs: 42 });
 
-    const result = await prepareIosRunner(IOS_SIMULATOR, {
-      healthTimeoutMs: 90_000,
-      buildTimeoutMs: 300_000,
-    });
+      const result = await prepareIosRunner(IOS_SIMULATOR, {
+        healthTimeoutMs: 90_000,
+        buildTimeoutMs: 300_000,
+      });
 
-    assertRecoveredPrepareResult(result);
-    assertBadCacheRecoverySideEffects(fixtures);
-    assertRecoveredPrepareDiagnostics();
+      assertRecoveredPrepareResult(result);
+      assertBadCacheRecoverySideEffects(fixtures);
+      assertRecoveredPrepareDiagnostics();
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 
@@ -332,7 +372,7 @@ function makeBadCacheRecoveryFixtures(cache: 'exact' | 'release' = 'exact') {
     xctestrunArtifact: rebuiltArtifact,
   });
 
-  return { restoredArtifact, restoredSession, retrySession, rebuiltSession };
+  return { restoredArtifact, rebuiltArtifact, restoredSession, retrySession, rebuiltSession };
 }
 
 function assertRecoveredPrepareResult(result: Awaited<ReturnType<typeof prepareIosRunner>>): void {

@@ -130,18 +130,15 @@ export async function ensureRunnerSession(
       const existing = runnerSessions().get(device.id);
       if (existing) {
         assertExpectedRunnerSession(existing, options.expectedRunnerSessionId);
-        if (
-          existing.preparedUnclaimed &&
-          existing.logicalLeaseContext?.leaseId !== options.runnerLeaseContext?.leaseId
-        ) {
-          assertRunnerSessionMayStart(options.expectedRunnerSessionId);
-          await stopRunnerSessionInternal(device.id, existing);
-        } else {
-          const reusable = await resolveReusableRunnerSession(device, existing, budget.phase);
-          if (reusable) {
-            reusable.retention?.cancel();
-            return reusable;
-          }
+        const reusable = await resolveReusableRunnerSession(
+          device,
+          existing,
+          budget.phase,
+          options,
+        );
+        if (reusable) {
+          reusable.retention?.cancel();
+          return reusable;
         }
       }
 
@@ -500,7 +497,16 @@ async function resolveReusableRunnerSession(
   device: DeviceInfo,
   existing: RunnerSession,
   startupBudget: RunnerPhaseBudget,
+  options: RunnerSessionOptions,
 ): Promise<RunnerSession | null> {
+  if (
+    existing.preparedUnclaimed &&
+    existing.logicalLeaseContext?.leaseId !== options.runnerLeaseContext?.leaseId
+  ) {
+    assertRunnerSessionMayStart(options.expectedRunnerSessionId);
+    await stopRunnerSessionInternal(device.id, existing);
+    return null;
+  }
   if (!(await isRunnerSessionServing(device, existing))) return null;
 
   const existingArtifact = existing.xctestrunArtifact;
