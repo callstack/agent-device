@@ -241,13 +241,11 @@ test.each([
         positionals: ['cpu', 'profile', 'stop', 'xctrace'],
       },
     });
-    assert.equal(wrongModeResponse?.ok, false);
-    if (wrongModeResponse && !wrongModeResponse.ok) {
-      assert.equal(
-        wrongModeResponse.error.message,
-        'No xctrace cpu-profile is active for this session.',
-      );
-    }
+    assert.ok(wrongModeResponse?.ok === false, JSON.stringify(wrongModeResponse));
+    assert.equal(
+      wrongModeResponse.error.message,
+      'No xctrace cpu-profile is active for this session.',
+    );
     assert.equal(finish.mock.calls.length, 0);
     assert.ok(sessionStore.get('android')?.perfCapture);
     assert.equal(sessionStore.get('android')?.actions.length, 1);
@@ -264,9 +262,8 @@ test.each([
         meta: { captureId: 'capture-a' },
       },
     });
-    assert.equal(staleStop?.ok, false);
-    if (staleStop && !staleStop.ok)
-      assert.equal(staleStop.error.details?.reason, 'capture-identity-mismatch');
+    assert.ok(staleStop?.ok === false, JSON.stringify(staleStop));
+    assert.equal(staleStop.error.details?.reason, 'capture-identity-mismatch');
     assert.equal(finish.mock.calls.length, 0);
 
     const stopResponse = await handleSessionObservabilityCommands({
@@ -281,9 +278,9 @@ test.each([
         meta: { captureId },
       },
     });
-    assert.equal(stopResponse?.ok, true, JSON.stringify(stopResponse));
-    if (stopResponse?.ok) assert.equal(stopResponse.data?.clientOutPath, expectedClientOutPath);
-    if (stopResponse?.ok) assert.equal(stopResponse.data?.clientCaptureId, 'capture-b');
+    assert.ok(stopResponse?.ok === true, JSON.stringify(stopResponse));
+    assert.equal(stopResponse.data?.clientOutPath, expectedClientOutPath);
+    assert.equal(stopResponse.data?.clientCaptureId, 'capture-b');
     assert.equal(finish.mock.calls.length, 1);
     assert.deepEqual(runtime.uses, [['perfNativeCaptureStart']]);
     assert.equal(sessionStore.get('android')?.perfCapture, undefined);

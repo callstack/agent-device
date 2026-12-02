@@ -190,6 +190,38 @@ function confirmedStartCapture(
   };
 }
 
+function recordConfirmedStart(
+  record: RecordState,
+  active: Active,
+  confirmedOrder: number,
+  reportedOrder: unknown,
+): RecordState {
+  const daemonStartOrder =
+    typeof reportedOrder === 'number' && Number.isSafeInteger(reportedOrder)
+      ? reportedOrder
+      : undefined;
+  if (
+    daemonStartOrder !== undefined && record.daemonStartOrder !== undefined
+      ? daemonStartOrder <= record.daemonStartOrder
+      : active.order < confirmedOrder
+  )
+    return record;
+  const latestConfirmedOrder = Math.max(confirmedOrder, active.order);
+  return {
+    ...record,
+    active,
+    // Older live reservations can arrive at the daemon after this start has stopped.
+    pending: record.pending.filter(
+      (candidate) =>
+        candidate.order > latestConfirmedOrder ||
+        (candidate.pid !== undefined && isProcessAlive(candidate.pid)),
+    ),
+    certainty: 'settled',
+    confirmedOrder: latestConfirmedOrder,
+    daemonStartOrder,
+  };
+}
+
 function recordAfterStart(
   current: RecordState,
   response: DaemonResponse | undefined,
@@ -206,31 +238,7 @@ function recordAfterStart(
     const active = confirmedStartCapture(response, generation, destination, order);
     if (!active)
       return order < confirmedOrder ? next : { ...next, active: undefined, certainty: uncertain };
-    const reportedOrder = response.data?.captureStartOrder;
-    const daemonStartOrder =
-      typeof reportedOrder === 'number' && Number.isSafeInteger(reportedOrder)
-        ? reportedOrder
-        : undefined;
-    if (
-      daemonStartOrder !== undefined && current.daemonStartOrder !== undefined
-        ? daemonStartOrder <= current.daemonStartOrder
-        : order < confirmedOrder
-    )
-      return next;
-    const latestConfirmedOrder = Math.max(confirmedOrder, order);
-    return {
-      ...next,
-      active,
-      // Older live reservations can arrive at the daemon after this start has stopped.
-      pending: pending.filter(
-        (candidate) =>
-          candidate.order > latestConfirmedOrder ||
-          (candidate.pid !== undefined && isProcessAlive(candidate.pid)),
-      ),
-      certainty: 'settled',
-      confirmedOrder: latestConfirmedOrder,
-      daemonStartOrder,
-    };
+    return recordConfirmedStart(next, active, confirmedOrder, response.data?.captureStartOrder);
   }
   if (order < confirmedOrder) return next;
   const details = refusalDetails(response, failure);
