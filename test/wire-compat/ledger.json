@@ -221,7 +221,7 @@
     "packages/contracts/src/daemon-http.ts#CheckedRpcProtocolRefusal": "sha256:75b71253734f2a7e1bc34c42d4c9caca0c2eb25d809e5efb2ae0df58ae694202",
     "packages/daemon/src/server/http/http-checked-rpc.ts#readCheckedRpcProtocolRefusal": "sha256:4c8924d8480a6af3acec96883d53636e33a199649bdd8ff63087dcf2ebaf4d29",
     "packages/daemon/src/server/http/http-checked-rpc.ts#sendCheckedRpcProtocolRefusal": "sha256:0538d0374405a082b3c79b4225124ecbfab49dd0f53f44e401c155834c5518a5",
-    "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES": "sha256:b24be7d0c0b4d9c1703b3065fc8d38c33e05afbad1829aff54e28218c2faebca",
+    "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES": "sha256:6dd5de170e0bceabfb1caa07940fd7b0475cc9556bb7d2217610c489a2db9617",
     "packages/proxy/src/daemon-proxy.ts#isRpcRoute": "sha256:1bf3b68f6bc855bd87ee7c0bbdef467c3c76232238885ae6c67bcf245ce9b846",
     "packages/proxy/src/checked-rpc-admission.ts#refuseCheckedRpcProtocol": "sha256:dd63d879bf97d386889f1c4603b5722b9ad018a7f3415bcf72e44e3e8fefec48",
     "packages/proxy/src/daemon-proxy.ts#refuseStaleProxyInstance": "sha256:5c39c2b5a1b4bc897a2b01ac47c6856af47e787e8cc5798657f0ae24fd1c78e0",
@@ -244,7 +244,7 @@
     "packages/proxy/src/daemon-proxy.ts#rewriteUploadDirectUrl": "sha256:b121db3ffb5a520b4b31810a2e28ff01c1a15d959514c9fbe2a61cd960d2af93",
     "packages/proxy/src/daemon-proxy.ts#rewriteUploadPreflightResponse": "sha256:332820b6f10e079632330c2c4996c4faa6f339e921f12f287bd83c9296df5ccd",
     "packages/proxy/src/daemon-proxy.ts#rewrittenUploadPreflightResponse": "sha256:21d633d947cd72f5008bcc886a8f3ecd4f778b594d0654b8d0741db8594003db",
-    "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES": "sha256:0b24106ff99b18b170451bb49affd3026f9a48e952cd966c918f5c840b6039ea",
+    "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES": "sha256:d9c69493b573db9dd75e9c49b32e0fd1c67cc64d72525b5b76b97e28a9e23c71",
     "packages/daemon-contracts/src/daemon-resolution.ts#DaemonCapability": "sha256:2a5acf280a72e3d54c5ad7b52aece3ced37a30e4e721ef106a98e3bbd18ddbc3",
     "packages/daemon-contracts/src/daemon-resolution.ts#readDaemonCapabilities": "sha256:e410d36be74d307f7e5d8ddae63af5aae77f8eef77951ce9eeb7724f2fefae88",
     "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:5259010d194d123cb1a9f0eee38bbaef12337613c80b531c5f554953b8c1ada1",
@@ -279,8 +279,8 @@
   "compatibleChanges": [
     {
       "declaration": "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES",
-      "digest": "sha256:6369b74edd0ca30c80f41daa32016fa0592c8be89f92e623431a8832b83d875e",
-      "rationale": "0.22 adds the session-lease-id entry to the advertised capability list. A released client ignores capability names it does not know. A released daemon omits the entry, so a newer client sees it missing and does not send a lease id. A released client on a leased 0.22 session is refused with a normal admission error, not misread."
+      "digest": "sha256:6dd5de170e0bceabfb1caa07940fd7b0475cc9556bb7d2217610c489a2db9617",
+      "rationale": "The health capability list advertises both session-lease-id and android-dp-coordinates. Clients ignore unknown names and treat absent capabilities as unsupported. The response shape and the lease refusal envelope remain compatible."
     },
     {
       "declaration": "packages/contracts/src/replay.ts#ReplaySuiteRecordingArtifact",
@@ -724,18 +724,13 @@
     },
     {
       "declaration": "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES",
-      "digest": "sha256:0b24106ff99b18b170451bb49affd3026f9a48e952cd966c918f5c840b6039ea",
-      "rationale": "Adds the checked-rpc capability (ADR 0006). readDaemonCapabilities filters to known names, so a released client drops it, and a released daemon never lists it; a client treats an absent capability as cannot-do. The existing quiesce and script-artifacts entries are unchanged. Adds the lease-admission capability the same way: the daemon refuses a request that names an inactive lease at admission, before dispatch, with LEASE_NOT_FOUND and dispatched no. A released client drops the unknown name and keeps its lease heartbeat; a released daemon never lists it, so a new client keeps its heartbeat. Adds the android-dp-coordinates capability. Clients treat an absent capability as unsupported, and a released client ignores one it does not know."
+      "digest": "sha256:d9c69493b573db9dd75e9c49b32e0fd1c67cc64d72525b5b76b97e28a9e23c71",
+      "rationale": "The health capability list advertises both session-lease-id and android-dp-coordinates. Clients ignore unknown names and treat absent capabilities as unsupported. The response shape and the lease refusal envelope remain compatible."
     },
     {
       "declaration": "packages/remote/src/session-script-destination.ts#RemoteEndpoint",
       "digest": "sha256:2fbcaa03bc0675fef8d19fd0a163d5d01a2162031745a41ff5c1db8a982cc2b6",
       "rationale": "Adds the client-local checkedRpc flag, set when the open goes on the checked RPC route. Nothing on the wire reads it; the open request and its response fields are unchanged."
-    },
-    {
-      "declaration": "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES",
-      "digest": "sha256:b24be7d0c0b4d9c1703b3065fc8d38c33e05afbad1829aff54e28218c2faebca",
-      "rationale": "Adds android-dp-coordinates to the capabilities /health advertises. A released client reads capabilities as an open list and ignores a value it does not know; an absent value still reads as unsupported."
     },
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonResponseData",
@@ -751,11 +746,6 @@
       "declaration": "packages/daemon/src/core/request-session-intake.ts#resolveRequestSessionAtIntake",
       "digest": "sha256:d620b6ee56a8c2f74d2c161016fa19974cbc833e3b87fa522411e35b381d9bc9",
       "rationale": "#4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload."
-    },
-    {
-      "declaration": "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES",
-      "digest": "sha256:503359c975a59a9e27a14d0d5d49c6ca07e23215e33c1ea1923243aeda4881c3",
-      "rationale": "The checked-rpc, lease-admission, and session-lease-id strings extend the existing capability list without changing the health response shape. Older clients ignore unknown capability names. New clients fall back when an older daemon omits a capability. A lease ownership refusal keeps the established command error envelope."
     },
     {
       "declaration": "packages/daemon/src/server/request-diagnostics-http.ts#RequestDiagnosticsHttpOptions",
