@@ -282,11 +282,11 @@ async function parseCliInputOrExit(
   }
 
   const isHelpAlias = parsed.command === 'help';
+  if (isHelpAlias && parsed.positionals.length > 1) {
+    await printHumanError(new AppError('INVALID_ARGS', 'help accepts at most one command.'));
+    return exitAfterFlush(1);
+  }
   if (isHelpAlias || parsed.flags.help) {
-    if (isHelpAlias && parsed.positionals.length > 1) {
-      await printHumanError(new AppError('INVALID_ARGS', 'help accepts at most one command.'));
-      return exitAfterFlush(1);
-    }
     const helpTarget = isHelpAlias ? parsed.positionals[0] : parsed.command;
     if (!helpTarget) {
       writeStdout(`${await usage()}\n`);
@@ -429,20 +429,6 @@ async function resolveRunContextOrExit(
       session: flags.session,
       remoteConfig: flags.remoteConfig,
     });
-    const explicitArtifactQuery =
-      base.command === 'artifacts' &&
-      (explicitFlagKeys.has('leaseId') || Boolean(base.positionals[0] ?? flags.providerSessionId));
-    const connectionFlags = connectionDefaults
-      ? mergeConnectionFlags(flags, connectionDefaults.flags, explicitFlagKeys)
-      : flags;
-    const effectiveFlags = explicitArtifactQuery
-      ? {
-          ...connectionFlags,
-          leaseId: explicitFlagKeys.has('leaseId') ? flags.leaseId : undefined,
-          runId: explicitFlagKeys.has('runId') ? flags.runId : undefined,
-          leaseBackend: undefined,
-        }
-      : connectionFlags;
     return {
       ...base,
       binding,
@@ -450,11 +436,8 @@ async function resolveRunContextOrExit(
       daemonPaths,
       sessionName,
       connectionDefaults,
-      explicitArtifactQuery,
       explicitFlagKeys,
-      effectiveFlags,
-      resolvedRuntime: explicitArtifactQuery ? undefined : connectionDefaults?.runtime,
-      connectionMetadata: explicitArtifactQuery ? undefined : connectionDefaults?.connection,
+      ...resolveConnectionRunScope(base, flags, connectionDefaults, explicitFlagKeys),
       parsedBatchSteps: undefined,
       devicePin: parsed.devicePin,
     };
@@ -869,18 +852,33 @@ function hasExplicitRemoteScopeFlags(explicitFlagKeys: Set<FlagKey>): boolean {
   );
 }
 
-function mergeConnectionFlags(
+function resolveConnectionRunScope(
+  { command, positionals }: Pick<CliRunContext, 'command' | 'positionals'>,
   flags: CliFlags,
-  defaults: Partial<CliFlags>,
+  defaults: CliRunContext['connectionDefaults'],
   explicitFlagKeys: Set<FlagKey>,
-): CliFlags {
-  const merged = { ...flags };
-  for (const [key, value] of Object.entries(defaults) as Array<[FlagKey, unknown]>) {
-    if (value === undefined) continue;
-    if (explicitFlagKeys.has(key)) continue;
-    (merged as Record<string, unknown>)[key] = value;
+) {
+  const explicitArtifactQuery =
+    command === 'artifacts' &&
+    (explicitFlagKeys.has('leaseId') || Boolean(positionals[0] ?? flags.providerSessionId));
+  const effectiveFlags = { ...flags };
+  for (const [key, value] of Object.entries(defaults?.flags ?? {}) as Array<[FlagKey, unknown]>) {
+    if (value !== undefined && !explicitFlagKeys.has(key)) {
+      (effectiveFlags as Record<string, unknown>)[key] = value;
+    }
   }
-  return merged;
+  if (explicitArtifactQuery) {
+    effectiveFlags.leaseId = explicitFlagKeys.has('leaseId') ? flags.leaseId : undefined;
+    effectiveFlags.runId = explicitFlagKeys.has('runId') ? flags.runId : undefined;
+    effectiveFlags.leaseBackend = undefined;
+  }
+  const sessionDefaults = explicitArtifactQuery ? undefined : defaults;
+  return {
+    explicitArtifactQuery,
+    effectiveFlags,
+    resolvedRuntime: sessionDefaults?.runtime,
+    connectionMetadata: sessionDefaults?.connection,
+  };
 }
 
 function hasExplicitMetroRuntimeOverrides(explicitFlagKeys: Set<FlagKey>): boolean {

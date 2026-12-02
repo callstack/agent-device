@@ -307,23 +307,6 @@ test.each(['marker', 'auth-hook', 'batch'] as const)(
   },
 );
 
-test('local HTTP still honors capture destinations and cwd', async () => {
-  const meta = { cwd: '/local/project' };
-  await withHttp(
-    async (request) => ({ ok: true, data: { request } }),
-    async (post) => {
-      const params = {
-        command: 'screenshot',
-        positionals: ['local.png'],
-        flags: { out: 'flag.png' },
-        meta,
-      };
-      const body = await post(params, false);
-      expect(body.result?.data?.request).toMatchObject(params);
-    },
-  );
-});
-
 test.each([
   { scope: 'omitted lease', meta: {}, flags: {} },
   { scope: 'empty lease metadata', meta: { leaseId: '' }, flags: {} },
@@ -364,25 +347,23 @@ test.each([
       );
       expect(output).toMatch(/recording-[0-9a-f-]+\.mp4$/);
       expect(fs.readFileSync(victim, 'utf8')).toBe('protected-content');
-      const stopped = await post({
-        command: 'record',
-        positionals: ['stop'],
-        meta: input.meta,
-        flags: input.flags,
-      });
-      expect(stopped.result?.ok).toBe(true);
-      const artifact = stopped.result?.data?.artifacts?.[0];
+      const { artifacts } = successfulData(
+        await post({
+          command: 'record',
+          positionals: ['stop'],
+          meta: input.meta,
+          flags: input.flags,
+        }),
+      );
+      const artifact = artifacts?.[0];
       expect(artifact?.artifactId).toBeTypeOf('string');
       expect(artifact?.downloadScope).toBeUndefined();
-      const inventory = await fetch(`${base}/artifacts`, {
-        headers: { authorization: 'Bearer test-token' },
-      });
+      const headers = { authorization: 'Bearer test-token' };
+      const inventory = await fetch(`${base}/artifacts`, { headers });
       expect(await inventory.json()).toMatchObject({
         artifacts: expect.arrayContaining([expect.objectContaining({ id: artifact?.artifactId })]),
       });
-      const download = await fetch(`${base}/artifacts/${artifact?.artifactId}`, {
-        headers: { authorization: 'Bearer test-token' },
-      });
+      const download = await fetch(`${base}/artifacts/${artifact?.artifactId}`, { headers });
       expect(download.status).toBe(200);
       expect(await download.text()).toBe('generated-video');
     },

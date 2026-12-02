@@ -9,7 +9,7 @@ import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { createDaemonHttpServer } from './http-server.ts';
 
 type RpcBody = {
-  result?: { ok: boolean; data?: { positionals?: string[] } };
+  result?: { ok: boolean; data?: { positionals?: string[]; request?: DaemonRequest } };
   error?: { data?: { code?: string; details?: { reason?: string; field?: string } } };
 };
 
@@ -20,6 +20,7 @@ async function withHttp(
 ): Promise<void> {
   const env = { ...process.env };
   delete env.AGENT_DEVICE_HTTP_AUTH_HOOK;
+  delete env.AGENT_DEVICE_HTTP_AUTH_EXPORT;
   const server = await createDaemonHttpServer({
     token: 'test-token',
     handleRequest,
@@ -172,6 +173,23 @@ test('local admission keeps file URLs available to the host operator', async () 
     async (post) => {
       const body = await post({ command: 'open', positionals, flags: { platform: 'web' } });
       expect(body.result).toMatchObject({ ok: true, data: { positionals } });
+    },
+    false,
+  );
+});
+
+test('local HTTP still honors capture destinations and cwd', async () => {
+  const params = {
+    command: 'screenshot',
+    positionals: ['local.png'],
+    flags: { out: 'flag.png' },
+    meta: { cwd: '/local/project' },
+  };
+  await withHttp(
+    async (request) => ({ ok: true, data: { request } }),
+    async (post) => {
+      const body = await post(params);
+      expect(body.result?.data?.request).toMatchObject(params);
     },
     false,
   );
