@@ -269,6 +269,100 @@ test('an already-ready session that exits early before send restarts and replays
   });
 });
 
+test('a readiness preflight that ends in an early exit keeps its unwritten proof when the restart fails', async () => {
+  const staleReadySession = makeRunnerSession({ port: 8100, state: 'ready' });
+
+  mockReadRunnerSessionLiveness.mockReturnValueOnce({
+    sessionId: staleReadySession.sessionId,
+    liveness: 'ready',
+  });
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(staleReadySession)
+    .mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'Runner build failed'));
+  mockInvalidateRunnerSession.mockResolvedValue(undefined);
+  // The preflight's own probe may have been written, but the command never was.
+  mockExecuteRunnerCommandWithSession.mockRejectedValueOnce(
+    runnerConnectFailure('xcodebuild_exited_early', undefined, {
+      runnerReadinessPreflightFailed: true,
+      dispatched: 'unknown',
+    }),
+  );
+
+  const failure = await executeRunnerCommand(
+    IOS_SIMULATOR,
+    { command: 'tap', x: 10, y: 20 },
+    {},
+  ).catch((error: unknown) => error);
+
+  assert.ok(failure instanceof AppError);
+  assert.equal(
+    mockInvalidateRunnerSession.mock.calls[0]?.[1],
+    'runner_readiness_preflight_failed_before_command_send',
+  );
+  assert.equal(failure.details?.dispatched, 'no');
+});
+
+test('a one-shot send refused by a generation whose listener was lost replays on a fresh runner', async () => {
+  const lostSession = makeRunnerSession({ port: 8100, state: 'ready' });
+  lostSession.listenerWatch = { lost: true, ready: Promise.resolve(false), close() {} };
+  const freshSession = makeRunnerSession({ port: 8101, state: 'starting' });
+
+  mockReadRunnerSessionLiveness.mockReturnValueOnce({
+    sessionId: lostSession.sessionId,
+    liveness: 'ready',
+  });
+  mockEnsureRunnerSession.mockResolvedValueOnce(lostSession).mockResolvedValueOnce(freshSession);
+  mockInvalidateRunnerSession.mockResolvedValue(undefined);
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8100'), {
+          code: 'ECONNREFUSED',
+        }),
+      }),
+    )
+    .mockResolvedValueOnce({ message: 'tapped' });
+
+  const result = await executeRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 10, y: 20 }, {});
+
+  assert.deepEqual(result, { message: 'tapped' });
+  assert.deepEqual(mockInvalidateRunnerSession.mock.calls[0], [
+    lostSession,
+    'runner_connect_failed_before_command_send',
+  ]);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], freshSession);
+});
+
+test('a generation lost after the request began is charged to its recycle budget under the lock', async () => {
+  const first = makeRunnerSession({ port: 8100, state: 'ready' });
+  const second = makeRunnerSession({ port: 8101, state: 'ready' });
+  const options = { requestId: 'lost-listener-request' };
+
+  // Every chunk reads `ready` on entry; only the locked read sees the lost listener.
+  mockReadRunnerSessionLiveness.mockReturnValue({ sessionId: first.sessionId, liveness: 'ready' });
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(first)
+    .mockImplementationOnce(async (_device, _options, admitStart) => {
+      admitStart?.('gone');
+      return second;
+    })
+    .mockImplementationOnce(async (_device, _options, admitStart) => {
+      admitStart?.('gone');
+      return second;
+    });
+  mockExecuteRunnerCommandWithSession.mockResolvedValue({ ok: true });
+
+  await executeRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' }, options);
+  await executeRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' }, options);
+  const failure = await executeRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' }, options).catch(
+    (error: unknown) => error,
+  );
+
+  assert.ok(failure instanceof AppError);
+  assert.equal(failure.details?.dispatched, 'no');
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
+});
+
 for (const status of [502, 503, 504]) {
   for (const operation of ['mutation preflight', 'cold read', 'preparation'] as const) {
     test(`forwarding ${status} exhaustion retains the run during ${operation}`, async () => {

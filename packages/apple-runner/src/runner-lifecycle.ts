@@ -355,21 +355,24 @@ async function executeRunnerCommandAttempt(
   let recycleBootBegun = false;
   const livenessAtEntry = readRunnerSessionLiveness(device.id)?.liveness ?? 'gone';
   try {
-    // A request that already used a runner session and finds no runner process is about to pay
+    // A request that already used a runner session and finds no runner answering is about to pay
     // for a recycle boot (~25s): bound that to the per-request recycle budget so a hostile screen
     // fails fast with a preserved session instead of stacking runner boots (#1105).
     // `gone` and `stopped` are the two liveness answers that mean no runner is answering now, so
-    // this command is the one that would start a process (#2662).
-    if (
-      (livenessAtEntry === 'gone' || livenessAtEntry === 'stopped') &&
-      hasRunnerRequestTouchedSession(recycleKey)
-    ) {
+    // this command is the one that would start a process (#2662). The answer is read again under the
+    // session lock, where a lost listener counts as `gone`, so a generation lost after this request
+    // began is still charged (#5276).
+    const admitRecycle = (liveness: string): void => {
+      if (recycleBootBegun || !hasRunnerRequestTouchedSession(recycleKey)) return;
+      if (liveness !== 'gone' && liveness !== 'stopped') return;
       if (!tryBeginRunnerRecycle(recycleKey)) {
         throw buildRunnerRecycleBudgetExhaustedError(command, options);
       }
       recycleBootBegun = true;
-    }
-    session = await ensureRunnerSession(device, options);
+    };
+    // Fails fast before queueing on the lock when the entry read already shows no runner.
+    admitRecycle(livenessAtEntry);
+    session = await ensureRunnerSession(device, options, admitRecycle);
     assertExpectedRunnerSession(session, options.expectedRunnerSessionId);
     markRunnerSessionServed(session, command);
     if (recycleBootBegun) {
@@ -412,23 +415,8 @@ async function executeRunnerCommandAttempt(
     }
     const forwardingFailure = runnerPreSendFailureToRetain(appErr);
     if (forwardingFailure) throw forwardingFailure;
-    if (
-      session &&
-      shouldRestartRunnerBeforeCommandSend(appErr, command, {
-        sessionWasReady: livenessAtEntry === 'ready' && session.state === 'ready',
-      })
-    ) {
-      assertRunnerRequestActive(options.requestId);
-      return await restartSessionAndRunCommand({
-        device,
-        session,
-        command,
-        options,
-        signal,
-        restartReason: 'runner_connect_failed_before_command_send',
-        firstAttemptDispatched: resolveFirstAttemptDispatch(appErr),
-      });
-    }
+    // Readiness-preflight recovery goes first: its marker proves the command itself was never
+    // written, whatever its probe disclosed, so no later rule may weaken that to `unknown`.
     if (session && shouldRestartRunnerAfterReadinessPreflight(appErr)) {
       assertRunnerRequestActive(options.requestId);
       return await restartSessionAndRunCommand({
@@ -440,6 +428,25 @@ async function executeRunnerCommandAttempt(
         restartReason: 'runner_readiness_preflight_failed_before_command_send',
         recoveredDiagnosticPhase: 'ios_runner_readiness_preflight_recovered',
         firstAttemptDispatched: 'no',
+      });
+    }
+    if (
+      session &&
+      shouldRestartRunnerBeforeCommandSend(appErr, command, {
+        sessionWasReady: livenessAtEntry === 'ready' && session.state === 'ready',
+        // Read for the exact generation this command was sent to.
+        sessionLost: !session.launch.isRunning() || session.listenerWatch?.lost === true,
+      })
+    ) {
+      assertRunnerRequestActive(options.requestId);
+      return await restartSessionAndRunCommand({
+        device,
+        session,
+        command,
+        options,
+        signal,
+        restartReason: 'runner_connect_failed_before_command_send',
+        firstAttemptDispatched: resolveFirstAttemptDispatch(appErr),
       });
     }
     // Status recovery answers "did the command I lost the response to run?". A structured reply

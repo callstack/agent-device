@@ -645,8 +645,11 @@ test('a registered runner whose listener was lost is recycled instead of reused'
 
   mockGetFreePort.mockResolvedValueOnce(8124);
   mockRunCmdBackground.mockReturnValueOnce(makeBackgroundRunner(firstPid + 1));
-  const second = await ensureRunnerSession(device, {});
+  // Its xcodebuild is still alive; the locked admission still sees a generation to retire.
+  const admitted: string[] = [];
+  const second = await ensureRunnerSession(device, {}, (liveness) => admitted.push(liveness));
 
+  assert.deepEqual(admitted, ['gone']);
   assert.notEqual(second.sessionId, first.sessionId);
   assert.equal(second.launch.local?.child?.pid, firstPid + 1);
   assert.equal(first.state, 'stopped');

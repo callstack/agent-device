@@ -99,6 +99,8 @@ function withRunnerSessionLock<T>(deviceId: string, task: () => Promise<T>): Pro
 export async function ensureRunnerSession(
   device: DeviceInfo,
   options: RunnerSessionOptions,
+  /** Under the session lock, before reuse or replacement: a throw refuses the start (#5276). */
+  admitStart?: (liveness: RunnerSessionLiveness) => void,
 ): Promise<RunnerSession> {
   // This start's admission: the loop that owns the start across retries supplies one, and every
   // other start takes a token for itself. Both are taken synchronously, before the first await and
@@ -115,6 +117,10 @@ export async function ensureRunnerSession(
     // is refused here, before it adopts, boots, or builds (#3220).
     readmitRunnerStartAdmission(startAdmission);
     assertRunnerStartAdmitsPreparation(device.id, startAdmission);
+    const registered = runnerSessions().get(device.id);
+    // A lost listener is a generation this start will retire, so it is admitted as gone (#5276).
+    const lost = !registered || registered.listenerWatch?.lost;
+    admitStart?.(lost ? 'gone' : readRunnerSessionLivenessFor(registered));
     // One budget for the whole start, opened once the lock is held so a start queued behind
     // another does not spend its clock waiting: the reuse check, adoption and the startup itself
     // all read it. The request's cancellation rides with it, so a client
@@ -455,8 +461,7 @@ async function isRunnerSessionServing(
   // A registered session already being taken down or already handed off is not usable, even when
   // its runner process is still there for a moment while disposal works.
   if (liveness !== 'starting' && liveness !== 'ready') return false;
-  // A runner whose app died (listener socket closed) may still have a live xcodebuild process
-  // for a moment; refuse to reuse it so the next command starts a fresh generation (#5276).
+  // A runner app that died can leave xcodebuild alive a moment: never reuse it (#5276).
   if (existing.listenerWatch?.lost) {
     return stopInvalidatedSession(
       device.id,
