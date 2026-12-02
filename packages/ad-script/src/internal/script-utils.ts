@@ -146,6 +146,20 @@ function isScriptFlagCommand(command: string): command is ScriptFlagCommand {
  * declared script flags and, for a value kind, a value token follows; anything
  * else stays positional, so a hand-written target or text value is untouched.
  */
+function parseScriptIntFlag(entry: ScriptFlagEntry, token: string): number | null {
+  return entry.min !== undefined || entry.max !== undefined
+    ? parseIntTokenInRange(token, entry.min ?? 0, entry.max)
+    : parseNonNegativeIntToken(token);
+}
+
+function parseScriptFlagValue(
+  entry: ScriptFlagEntry,
+  nextArg: string | undefined,
+): string | number | null {
+  if (nextArg === undefined) return null;
+  return entry.kind === 'int' ? parseScriptIntFlag(entry, nextArg) : nextArg;
+}
+
 export function parseReplayCommandFlags(
   command: ScriptFlagCommand,
   args: string[],
@@ -157,8 +171,7 @@ export function parseReplayCommandFlags(
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     const entry = flagMap.get(token);
-    const nextArg = args[index + 1];
-    if (entry === undefined || (entry.kind !== 'boolean' && nextArg === undefined)) {
+    if (entry === undefined) {
       positionals.push(token);
       continue;
     }
@@ -166,19 +179,12 @@ export function parseReplayCommandFlags(
       Object.assign(flags, { [entry.key]: true });
       continue;
     }
-    if (entry.kind === 'int') {
-      const parsed =
-        entry.min !== undefined || entry.max !== undefined
-          ? parseIntTokenInRange(nextArg, entry.min ?? 0, entry.max)
-          : parseNonNegativeIntToken(nextArg);
-      if (parsed === null) {
-        positionals.push(token);
-        continue;
-      }
-      Object.assign(flags, { [entry.key]: parsed });
-    } else {
-      Object.assign(flags, { [entry.key]: nextArg });
+    const value = parseScriptFlagValue(entry, args[index + 1]);
+    if (value === null) {
+      positionals.push(token);
+      continue;
     }
+    Object.assign(flags, { [entry.key]: value });
     index += 1;
   }
 
