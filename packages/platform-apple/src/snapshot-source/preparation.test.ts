@@ -144,16 +144,17 @@ test('a replaced package with the same digest reuses its verified staged bytes',
   }
 });
 
-test('a package update during staging refuses the old generation', async () => {
+test('a newer verification publishes and removes the superseded staged copy before close', async () => {
   const root = await mkdtempForTest('preparation-stage-replaced-');
   const fixture = await createAdapterHost(root);
-  let stagedDirectory: string | undefined;
+  const stagedDirectory = Promise.withResolvers<string>();
+  const finishStaging = Promise.withResolvers<void>();
   const stageBridge = vi
     .fn(fixture.host.stageBridge)
     .mockImplementationOnce(async (bytes, digest) => {
       const staged = await fixture.host.stageBridge(bytes, digest);
-      stagedDirectory = staged.directory;
-      await chmod(fixture.binaryPath, 0o700);
+      stagedDirectory.resolve(staged.directory);
+      await finishStaging.promise;
       return staged;
     });
   const preparation = createSnapshotBridgePreparation({
@@ -162,12 +163,20 @@ test('a package update during staging refuses the old generation', async () => {
   });
   const prepare = () =>
     preparation.readyBinary(createSnapshotSourceDeadline(5_000, undefined), 'test-deadline');
+  const superseded = expect(prepare()).rejects.toMatchObject({
+    failureCode: 'packaged-bridge-changed',
+  });
   try {
-    await expect(prepare()).rejects.toMatchObject({ failureCode: 'packaged-bridge-changed' });
-    expect(stagedDirectory).toBeDefined();
-    await expect(stat(stagedDirectory!)).rejects.toMatchObject({ code: 'ENOENT' });
-    await expect(prepare()).resolves.toHaveProperty('binarySha256');
+    const directory = await stagedDirectory.promise;
+    await chmod(fixture.binaryPath, 0o700);
+    const current = await prepare();
+    finishStaging.resolve();
+    await superseded;
+    await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(current.path)).resolves.toBeDefined();
+    await expect(prepare()).resolves.toBe(current);
   } finally {
+    finishStaging.resolve();
     await preparation.close();
     await rm(root, { recursive: true, force: true });
   }

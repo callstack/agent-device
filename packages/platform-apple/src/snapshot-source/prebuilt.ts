@@ -189,12 +189,15 @@ async function artifactOperation<T>(
     if (failure.failureKind === 'timeout') {
       throw snapshotSourceError('timeout', 'packaged-bridge-deadline', { filePath }, error);
     }
-    if (
-      failure.failureKind !== 'transport-failure' &&
-      failure.failureCode !== 'native-source-missing'
-    ) {
-      throw failure;
+    if (failure.failureCode === 'native-source-missing') {
+      throw snapshotSourceError(
+        'unsupported',
+        'packaged-bridge-incomplete',
+        { filePath: failure.details?.filePath ?? filePath },
+        error,
+      );
     }
+    if (failure.failureKind !== 'transport-failure') throw failure;
     throw snapshotSourceError(
       'unsupported',
       'packaged-bridge-file-unreadable',

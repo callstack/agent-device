@@ -81,6 +81,17 @@ test.each([{ protocolVersion: 999 }, { sourceVersion: 'outdated' }])(
   },
 );
 
+test('a missing bundled source identifies the incomplete package member', async () => {
+  const { sources, resolve } = await setup();
+  const filePath = path.join(sources, 'ForegroundApplicationGeometry.h');
+  await rm(filePath);
+  await expect(resolve()).rejects.toMatchObject({
+    failureKind: 'unsupported',
+    failureCode: 'packaged-bridge-incomplete',
+    details: { filePath },
+  });
+});
+
 test('a change to a shared reader header invalidates the packaged bridge', async () => {
   const { sources, resolve } = await setup();
   await writeFile(path.join(sources, 'ForegroundApplicationGeometry.h'), 'edited header');

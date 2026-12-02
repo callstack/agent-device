@@ -76,37 +76,43 @@ export function createSnapshotBridgePreparation(
         throw snapshotSourceError('preparing', 'packaged-bridge-changed');
       }
     };
+    const publish = (verifiedPath: SnapshotSourceBridgeBinary): PreparedSnapshotBridge => {
+      assertOpen();
+      assertLatest();
+      const binary: PreparedSnapshotBridge = {
+        path: verifiedPath.path,
+        binarySha256: verifiedPath.binarySha256,
+        assertCurrent: async (checkDeadline) => {
+          await assertGeneration(checkDeadline);
+          if (!deps.host.exists(verifiedPath.path)) {
+            throw snapshotSourceError('preparing', 'packaged-bridge-changed');
+          }
+        },
+      };
+      deps.host.emitDiagnostic({
+        phase: 'ios.snapshot-source.binary',
+        data: { origin: 'package' },
+      });
+      verified = { generation, binary };
+      return binary;
+    };
     await assertGeneration(deadline);
     assertLatest();
     const cached = verified?.binary;
-    const verifiedPath =
-      cached?.binarySha256 === artifact.binarySha256 && deps.host.exists(cached.path)
-        ? cached
-        : await stageVerifiedBridge(artifact, deadline, async () => {
-            await assertGeneration(deadline);
-            assertLatest();
-          });
-    assertLatest();
-    const binary: PreparedSnapshotBridge = {
-      path: verifiedPath.path,
-      binarySha256: verifiedPath.binarySha256,
-      assertCurrent: async (checkDeadline) => {
-        await assertGeneration(checkDeadline);
-        if (!deps.host.exists(verifiedPath.path)) {
-          throw snapshotSourceError('preparing', 'packaged-bridge-changed');
-        }
-      },
-    };
-    deps.host.emitDiagnostic({ phase: 'ios.snapshot-source.binary', data: { origin: 'package' } });
-    verified = { generation, binary };
-    return binary;
+    if (cached?.binarySha256 === artifact.binarySha256 && deps.host.exists(cached.path)) {
+      return publish(cached);
+    }
+    return await stageVerifiedBridge(artifact, deadline, async (binary) => {
+      await assertGeneration(deadline);
+      return publish(binary);
+    });
   }
 
   async function stageVerifiedBridge(
     artifact: Readonly<{ bytes: Uint8Array; binarySha256: string }>,
     deadline: SnapshotSourceDeadline,
-    assertPublishable: () => Promise<void>,
-  ): Promise<SnapshotSourceBridgeBinary> {
+    publish: (binary: SnapshotSourceBridgeBinary) => Promise<PreparedSnapshotBridge>,
+  ): Promise<PreparedSnapshotBridge> {
     const { directory, ...binary } = await deps.host
       .stageBridge(artifact.bytes, artifact.binarySha256)
       .catch((error: unknown) => {
@@ -115,8 +121,7 @@ export function createSnapshotBridgePreparation(
     stagedDirectories.add(directory);
     try {
       remainingSnapshotSourceMs(deadline, 'packaged-bridge-deadline');
-      await assertPublishable();
-      return binary;
+      return await publish(binary);
     } catch (error) {
       try {
         await deps.host.remove(directory);
