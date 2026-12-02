@@ -143,29 +143,31 @@ function prepareIosRunnerTiming(
   const buildMs = normalizeOptionalTimingMs(result.buildMs);
   const connectMs = normalizeTimingMs(result.connectMs);
   const healthCheckMs = normalizeTimingMs(result.healthCheckMs);
-  const additiveParts = {
-    ...(bootMs === undefined ? {} : { bootMs }),
-    ...(buildMs === undefined ? {} : { buildMs }),
-    connectAfterBuildMs: Math.max(0, connectMs - (buildMs ?? 0)),
-    healthCheckMs,
-  };
+  // Two shapes reach here. A prepare that found the target booted ran its build inside connect, the
+  // shape this projection has always reported. A prepare that booted the target started its build
+  // with that boot: the build then spans two phases, so it is reported as a diagnostic phase only,
+  // and connect keeps its whole wait. The three remaining phases are strictly sequential, so they
+  // stay additive.
+  const buildOverlappedBoot = bootMs !== undefined && (buildMs ?? 0) > 0;
 
-  // A prepare that booted the Simulator started its artifact build during that boot, so the
-  // build's wall-clock belongs partly to `bootMs` and only its join to `connectMs`. That overlap
-  // makes the usual `connectMs`-contains-`buildMs` claim false, so it is only stated when this
-  // prepare did not boot the target itself.
-  const overlapsBoot = bootMs !== undefined && buildMs !== undefined && buildMs > 0;
   return {
     totalMs: durationMs,
-    additiveParts,
+    additiveParts: {
+      ...(bootMs === undefined ? {} : { bootMs }),
+      ...(buildOverlappedBoot || buildMs === undefined ? {} : { buildMs }),
+      connectAfterBuildMs: buildOverlappedBoot
+        ? connectMs
+        : Math.max(0, connectMs - (buildMs ?? 0)),
+      healthCheckMs,
+    },
+    // The build sits inside connect only when nothing overlapped it with the boot. Claiming it
+    // against `bootMs` too would report one build as wholly inside two phases.
     containment:
-      buildMs === undefined
+      buildMs === undefined || buildOverlappedBoot
         ? { healthCheckMs: [] }
-        : overlapsBoot
-          ? { healthCheckMs: [] }
-          : { connectMs: ['buildMs'], healthCheckMs: [] },
-    note: overlapsBoot
-      ? `${PREPARE_IOS_RUNNER_TIMING_NOTE} The runner artifact build overlapped the Simulator boot this prepare started.`
+        : { connectMs: ['buildMs'], healthCheckMs: [] },
+    note: buildOverlappedBoot
+      ? `${PREPARE_IOS_RUNNER_TIMING_NOTE} The runner artifact build overlapped the Simulator boot this prepare started, so buildMs is a diagnostic phase, not an additive one.`
       : PREPARE_IOS_RUNNER_TIMING_NOTE,
   };
 }

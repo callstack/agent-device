@@ -18,6 +18,7 @@ const {
   mockReadRunnerSessionLiveness,
   mockInvalidateRunnerSession,
   mockMarkRunnerXctestrunArtifactBadForRun,
+  mockRetainPreparedIosRunnerSession,
 } = vi.hoisted(() => ({
   mockEnsureRunnerSession: vi.fn(),
   mockExecuteRunnerCommandWithSession: vi.fn(),
@@ -25,6 +26,7 @@ const {
   mockReadRunnerSessionLiveness: vi.fn(),
   mockInvalidateRunnerSession: vi.fn(),
   mockMarkRunnerXctestrunArtifactBadForRun: vi.fn(),
+  mockRetainPreparedIosRunnerSession: vi.fn(async () => {}),
 }));
 
 vi.mock('../runner-session.ts', async () => {
@@ -36,6 +38,7 @@ vi.mock('../runner-session.ts', async () => {
     executeRunnerCommandWithSession: mockExecuteRunnerCommandWithSession,
     readRunnerSessionLiveness: mockReadRunnerSessionLiveness,
     invalidateRunnerSession: mockInvalidateRunnerSession,
+    retainPreparedIosRunnerSession: mockRetainPreparedIosRunnerSession,
   };
 });
 
@@ -73,6 +76,27 @@ beforeEach(() => {
 // with reason `prepare_deadline_expired`. That indicts the boot, not the derived data it was
 // launched from, so the artifact stays and prepare retries with a fresh session. The artifact is
 // only wiped after a rule indicts it, such as a refused connection, and the retry fails too.
+
+// An explicit prepare may be the last command a setup run ever sends to this device. Its runner
+// then has no session, and no `close` will ever arm the idle stop that releases it.
+
+test('a prepared runner arms the idle window that releases it unused', async () => {
+  const session = makeRunnerSession({ port: 8100 });
+  mockEnsureRunnerSession.mockResolvedValueOnce(session);
+  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
+
+  await prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 });
+
+  assert.deepEqual(mockRetainPreparedIosRunnerSession.mock.calls, [[IOS_SIMULATOR.id]]);
+});
+
+test('a prepare that never reached a healthy runner arms no idle window', async () => {
+  mockEnsureRunnerSession.mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'boot failed'));
+
+  await assert.rejects(() => prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 }));
+
+  assert.equal(mockRetainPreparedIosRunnerSession.mock.calls.length, 0);
+});
 
 test('a prepare deadline spent during boot keeps the restored artifact and retries', async () => {
   vi.useFakeTimers();

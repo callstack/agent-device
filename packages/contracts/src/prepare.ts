@@ -13,7 +13,8 @@ export type PrepareIosRunnerTiming = {
     connectAfterBuildMs: number;
     healthCheckMs: number;
   };
-  containment: { bootMs?: []; connectMs?: ['buildMs']; healthCheckMs: [] };
+  /** `connectMs: ['buildMs']` is only stated when no phase overlapped the build. */
+  containment: { connectMs?: ['buildMs']; healthCheckMs: [] };
   note: string;
 };
 
@@ -32,6 +33,8 @@ export type PrepareCommandResult = {
   runner: JsonObject;
   cache?: PrepareIosRunnerCacheKind;
   artifact?: PrepareIosRunnerArtifactState;
+  /** Wall-clock boot time when prepare booted the target itself; absent when it was already booted. */
+  bootMs?: number;
   buildMs?: number;
   connectMs: number;
   healthCheckMs: number;

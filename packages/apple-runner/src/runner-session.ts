@@ -73,6 +73,11 @@ import {
   type RunnerSessionRegistration,
 } from './runner-session-types.ts';
 import { launchLocalRunner } from './runner-process-launch.ts';
+import {
+  BUILD_XCTESTRUN_TIMING,
+  emitRunnerStartupTimings,
+  measureRunnerStartupStep,
+} from './runner-startup-timings.ts';
 import { isSameRunnerSimulator } from './runner-device-set.ts';
 // The start-budget members are read through function-scoped imports: this module sits in the
 // façade closures the eager-closure budget holds at its merge-base size, and the budget module is
@@ -183,10 +188,6 @@ export async function ensureRunnerSession(
 
 /** How long the device-readiness probe may take, bounded by the startup budget it runs inside. */
 const RUNNER_DEVICE_READINESS_BUDGET_MS = 10_000;
-
-const BUILD_XCTESTRUN_TIMING = 'build_xctestrun';
-/** Timings measured inside another phase: reported per key, never added to the startup total. */
-const NESTED_STARTUP_TIMINGS: ReadonlySet<string> = new Set([BUILD_XCTESTRUN_TIMING]);
 
 async function startRunnerSessionWithLease(
   device: DeviceInfo,
@@ -966,46 +967,7 @@ export async function executeRunnerCommandWithSession(
   return data;
 }
 
-async function measureRunnerStartupStep<T>(
-  timings: Record<string, number>,
-  phase: string,
-  task: () => Promise<T> | T,
-): Promise<T> {
-  const startedAt = Date.now();
-  try {
-    return await task();
-  } finally {
-    const durationMs = Date.now() - startedAt;
-    timings[phase] = durationMs;
-    emitDiagnostic({
-      level: 'debug',
-      phase: `ios_runner_startup_${phase}`,
-      durationMs,
-    });
-  }
-}
-
-function emitRunnerStartupTimings(session: RunnerSession, command: string): void {
-  if (session.startupTimingsReported || !session.startupTimings) return;
-  session.startupTimingsReported = true;
-  const totalMs = Object.entries(session.startupTimings).reduce(
-    (sum, [phase, ms]) => (NESTED_STARTUP_TIMINGS.has(phase) ? sum : sum + ms),
-    0,
-  );
-  emitDiagnostic({
-    level: 'info',
-    phase: 'ios_runner_session_startup_timings',
-    durationMs: totalMs,
-    data: {
-      command,
-      sessionId: session.sessionId,
-      ready: session.state === 'ready',
-      logicalLeaseContext: session.logicalLeaseContext,
-      timings: session.startupTimings,
-    },
-  });
-}
-
+/** Strips blank fields so an empty lease context stays absent rather than an object of undefined. */
 function normalizeRunnerLogicalLeaseContext(
   context: RunnerLogicalLeaseContext | undefined,
   deviceKey: string,

@@ -21,7 +21,6 @@ import {
   executeRunnerCommandWithSession,
   markRunnerSessionServed,
   readRunnerSessionLiveness,
-  retainPreparedIosRunnerSession,
 } from './runner-session.ts';
 import {
   assertRunnerRequestActive,
@@ -103,14 +102,7 @@ export async function prepareLocalIosRunner(
         recoveryReason,
         suspect,
       });
-      if (result.kind === 'prepared') {
-        // An explicit prepare during setup may never be followed by an `open`, and a runner with no
-        // session behind it has no `close` to arm its idle stop. Arm the same bounded window here so
-        // unused work is released without waiting for the daemon to leave. A speculative prewarm
-        // keeps its own owners: `open` either claims its runner or releases it.
-        if (options.speculative !== true) await retainPreparedIosRunnerSession(device.id);
-        return result.result;
-      }
+      if (result.kind === 'prepared') return result.result;
       recoveryReason = result.recoveryReason;
       suspect = result.suspect;
     }

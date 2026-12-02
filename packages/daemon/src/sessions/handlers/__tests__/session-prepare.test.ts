@@ -272,6 +272,52 @@ test('prepare ios-runner explains overlapping timing fields with additive parts'
   }
 });
 
+test('prepare ios-runner reports the boot phase its artifact build overlapped', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(1_000));
+  try {
+    const { response } = await invokePrepare({
+      device: IOS_SIMULATOR,
+      prepareAppleRunner: async () => {
+        vi.setSystemTime(new Date(20_001));
+        return {
+          runner: { currentUptimeMs: 42 },
+          bootMs: 15_000,
+          buildMs: 14_000,
+          connectMs: 2_000,
+          healthCheckMs: 2_000,
+        };
+      },
+    });
+
+    expect(response.ok).toBe(true);
+    if (!response.ok) return;
+    const data = response.data as Record<string, any>;
+    expect(data).toMatchObject({
+      bootMs: 15_000,
+      buildMs: 14_000,
+      connectMs: 2_000,
+      healthCheckMs: 2_000,
+      timing: {
+        // The build finished before the boot did, so it is no phase's own addition: it is left out
+        // of the additive parts, and connect reports the whole of its own wait.
+        additiveParts: {
+          bootMs: 15_000,
+          connectAfterBuildMs: 2_000,
+          healthCheckMs: 2_000,
+        },
+        containment: { healthCheckMs: [] },
+      },
+    });
+    expect(String(data.timing.note)).toMatch(/overlapped the Simulator boot/i);
+    const additiveParts = data.timing.additiveParts as Record<string, number>;
+    const additiveTotalMs = Object.values(additiveParts).reduce((sum, value) => sum + value, 0);
+    expect(additiveTotalMs).toBeLessThanOrEqual(data.timing.totalMs);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('prepare ios-runner rejects a device whose owner publishes no runner preparation', async () => {
   const { response, inspectFacts, bindDevice, prepareAppleRunner } = await invokePrepare({
     device: ANDROID_EMULATOR,

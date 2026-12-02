@@ -246,5 +246,12 @@ export function coldSimulatorLifecycleHost(
       prewarmRunnerSession,
     },
   } as unknown as PlatformRuntimeHost;
-  return { host, calls, prepareRunner, prewarmRunnerCache, prewarmRunnerSession, resolveInteractor };
+  return {
+    host,
+    calls,
+    prepareRunner,
+    prewarmRunnerCache,
+    prewarmRunnerSession,
+    resolveInteractor,
+  };
 }

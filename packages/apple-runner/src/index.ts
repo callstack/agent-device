@@ -106,6 +106,7 @@ import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import {
   ensureRunnerSession,
   readRunnerSessionLiveness,
+  retainPreparedIosRunnerSession,
   stopIosRunnerSession,
   validateRunnerDevice,
   releaseSpeculativeIosRunnerSession,
@@ -410,7 +411,15 @@ export async function releaseSpeculativeIosRunnerSessionFor(
 }
 
 const LOCAL_APPLE_RUNNER_RUNTIME = createLocalAppleRunnerProvider(executeRunnerCommand, {
-  prepare: prepareLocalIosRunner,
+  // Explicit `prepare ios-runner` is the one caller of this entry: a speculative warmup goes
+  // through `prewarm`. Its runner can end up with no app session at all, and a runner with no
+  // session has no `close` to arm its idle stop, so this entry arms that same bounded window and
+  // unused work is released without waiting for the daemon to leave.
+  prepare: async (device, options) => {
+    const result = await prepareLocalIosRunner(device, options);
+    await retainPreparedIosRunnerSession(device.id);
+    return result;
+  },
   hasLiveSession: (device) => readRunnerSessionLiveness(device.id)?.liveness === 'ready',
   releaseSpeculativeSession: async (device) => await releaseSpeculativeIosRunnerSession(device.id),
   prewarm: async (device, options) => {
