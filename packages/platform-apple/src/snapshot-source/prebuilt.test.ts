@@ -121,6 +121,21 @@ test('distinguishes an incomplete package, an invalid file, and an absent bridge
   await expect(resolve()).rejects.toMatchObject({ failureCode: 'packaged-bridge-missing' });
 });
 
+test('reports the packaged bridge deadline when source fingerprinting runs out of time', async () => {
+  const { sources, resolve } = await setup();
+  let now = 0;
+  const readBinary = async (filePath: string) => {
+    expect(path.dirname(filePath)).toBe(sources);
+    const bytes = await readFile(filePath);
+    now = PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS;
+    return bytes;
+  };
+  await expect(resolve({ readBinary }, undefined, () => now)).rejects.toMatchObject({
+    failureKind: 'timeout',
+    failureCode: 'packaged-bridge-deadline',
+  });
+});
+
 test('keeps a late read failure specific and preserves request cancellation', async () => {
   const { binaryPath, resolve } = await setup();
   const controller = new AbortController();

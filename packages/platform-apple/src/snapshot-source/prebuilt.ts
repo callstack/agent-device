@@ -186,6 +186,9 @@ async function artifactOperation<T>(
   } catch (error) {
     if (deadline.signal?.aborted) throw snapshotSourceError('cancelled', 'abort-signal', {}, error);
     const failure = asSnapshotSourceError(error);
+    if (failure.failureKind === 'timeout') {
+      throw snapshotSourceError('timeout', 'packaged-bridge-deadline', { filePath }, error);
+    }
     if (
       failure.failureKind !== 'transport-failure' &&
       failure.failureCode !== 'native-source-missing'
