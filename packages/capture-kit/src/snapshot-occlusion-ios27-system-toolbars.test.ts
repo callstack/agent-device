@@ -171,3 +171,179 @@ test('the captured Settings screen keeps its rows pressable under its full-scree
   assert.deepEqual(coveredLabels(presented.nodes), []);
   assert.equal(presented.nodes[0]?.label, 'Settings');
 });
+
+test('a nested empty _UIFloatingBarContainerView inside a sheet does not cover the sheet content (#5240)', () => {
+  const screen = { x: 0, y: 0, width: 402, height: 874 };
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: screen },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 62, width: 402, height: 54 },
+    },
+    {
+      index: 2,
+      parentIndex: 1,
+      depth: 2,
+      type: 'Button',
+      label: 'Close',
+      rect: { x: 20, y: 70, width: 36, height: 36 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'TextField',
+      label: 'Email',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 18,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      identifier: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 19,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      identifier: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  assert.deepEqual(coveredLabels(nodes), []);
+});
+
+test('a real UIToolbar over a sheet field still marks that field covered (#5240)', () => {
+  const screen = { x: 0, y: 0, width: 402, height: 874 };
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: screen },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 62, width: 402, height: 54 },
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'TextField',
+      label: 'Email',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: 'UIToolbar',
+      label: 'Formatting',
+      rect: { x: 0, y: 240, width: 402, height: 60 },
+      hittable: true,
+    },
+    {
+      index: 4,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  assert.ok(coveredLabels(nodes).includes('Email'));
+});
+
+test('a nested empty _UIFloatingBarContainerView in an undimmed sheet keeps the screen beneath covered (#5240)', () => {
+  const screen = { x: 0, y: 0, width: 402, height: 874 };
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: screen },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 0, width: 402, height: 791 },
+    },
+    {
+      index: 2,
+      parentIndex: 1,
+      depth: 2,
+      type: 'Button',
+      label: 'Lower row',
+      rect: { x: 16, y: 600, width: 370, height: 52 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: 'UIToolbar',
+      rect: { x: 0, y: 791, width: 402, height: 49 },
+    },
+    {
+      index: 4,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 62, width: 402, height: 54 },
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 6,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 7,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Lower row'));
+  assert.ok(!covered.includes('Sheet field'));
+});

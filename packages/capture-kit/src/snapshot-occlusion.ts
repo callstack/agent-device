@@ -425,6 +425,7 @@ function isOverlayLikeNode(
   if (isFullViewportChromeContainer(node, neighbourhood)) return false;
   if (isSiblingSizedChromeContainer(node, neighbourhood)) return false;
   if (isOwnPresentationToolbarHost(node, neighbourhood)) return false;
+  if (isNestedInLaterFloatingBarPresentation(node, neighbourhood)) return false;
   // This is a presentation-order heuristic: only known floating UI chrome should cover
   // later targets. Generic hittable containers can appear later without being visually on top.
   return (
@@ -514,7 +515,7 @@ function classifyToolbarHostReach(
   if (enclosedPositions.length === 0) return null;
   if (enclosedPositions.some((siblingPosition) => siblingPosition > position)) return null;
 
-  const previousHostEnd = ownPresentationStart(siblings, position);
+  const previousHostEnd = ownPresentationStart(siblings, position, node, rect, neighbourhood);
   const ownEnclosed = enclosedPositions.filter(
     (siblingPosition) => siblingPosition >= previousHostEnd,
   );
@@ -596,19 +597,94 @@ function branchUnderParent(
   return undefined;
 }
 
-/** After the previous toolbar host; a toolbar drawn inside a sibling navigation bar is not one. */
-function ownPresentationStart(siblings: readonly RawSnapshotNode[], position: number): number {
+/**
+ * After the previous toolbar host; a toolbar drawn inside a sibling navigation bar or an empty
+ * nested floating-bar container inside the outer host's frame is not one.
+ */
+function ownPresentationStart(
+  siblings: readonly RawSnapshotNode[],
+  position: number,
+  host: RawSnapshotNode,
+  hostRect: Rect,
+  neighbourhood: NeighbourhoodIndex,
+): number {
   for (let previous = position - 1; previous >= 0; previous--) {
-    if (isToolbarHostSibling(siblings, previous)) return previous + 1;
+    if (isToolbarHostSibling(siblings, previous, host, hostRect, neighbourhood)) {
+      return previous + 1;
+    }
   }
   return 0;
 }
 
-function isToolbarHostSibling(siblings: readonly RawSnapshotNode[], position: number): boolean {
+function isToolbarHostSibling(
+  siblings: readonly RawSnapshotNode[],
+  position: number,
+  host: RawSnapshotNode,
+  hostRect: Rect,
+  neighbourhood: NeighbourhoodIndex,
+): boolean {
   const node = siblings[position]!;
   if (!nodeKindIncludesAny(node, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
+  if (isNestedEmptyFloatingBarContainer(node, host, hostRect, neighbourhood)) return false;
   const rect = positiveRect(node.rect);
   return !rect || !siblings.some((sibling) => isNavigationBarAround(sibling, rect));
+}
+
+function isFloatingBarContainer(node: RawSnapshotNode): boolean {
+  return node.role === FLOATING_BAR_CONTAINER_ROLE;
+}
+
+function isEmptyFloatingBarContainer(
+  node: RawSnapshotNode,
+  neighbourhood: NeighbourhoodIndex,
+): boolean {
+  return (
+    isFloatingBarContainer(node) &&
+    (neighbourhood.childrenByParent.get(node.index)?.length ?? 0) === 0
+  );
+}
+
+function isNestedEmptyFloatingBarContainer(
+  candidate: RawSnapshotNode,
+  outerHost: RawSnapshotNode,
+  outerRect: Rect,
+  neighbourhood: NeighbourhoodIndex,
+): boolean {
+  if (!isFloatingBarContainer(outerHost)) return false;
+  if (!isEmptyFloatingBarContainer(candidate, neighbourhood)) return false;
+  const candidateRect = positiveRect(candidate.rect);
+  return Boolean(candidateRect && rectContains(outerRect, candidateRect));
+}
+
+/**
+ * An empty `_UIFloatingBarContainerView` from a nested navigation controller sits inside the
+ * outer sheet's `_UIFloatingBarContainerView` presentation and draws nothing over the sheet's
+ * fields (#5240).
+ */
+function isNestedInLaterFloatingBarPresentation(
+  node: RawSnapshotNode,
+  neighbourhood: NeighbourhoodIndex,
+): boolean {
+  if (!isEmptyFloatingBarContainer(node, neighbourhood)) return false;
+  if (typeof node.parentIndex !== 'number') return false;
+  const rect = positiveRect(node.rect);
+  if (!rect) return false;
+  const siblings = neighbourhood.childrenByParent.get(node.parentIndex)!;
+  const position = siblings.findIndex((sibling) => sibling.index === node.index);
+  for (let later = position + 1; later < siblings.length; later++) {
+    const outer = siblings[later]!;
+    if (!isFloatingBarContainer(outer)) continue;
+    const outerRect = positiveRect(outer.rect);
+    if (!outerRect || !rectContains(outerRect, rect)) continue;
+    const hasOuterHostedRegion = siblings.some(
+      (sibling, siblingPosition) =>
+        siblingPosition < later &&
+        !isEmptyFloatingBarContainer(sibling, neighbourhood) &&
+        isEnclosedHostedRegion(outerRect, sibling),
+    );
+    if (hasOuterHostedRegion && toolbarHostReach(outer, neighbourhood) !== null) return true;
+  }
+  return false;
 }
 
 function isNavigationBarAround(bar: RawSnapshotNode, rect: Rect): boolean {
