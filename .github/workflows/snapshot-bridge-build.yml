@@ -1,0 +1,49 @@
+name: Build Simulator snapshot bridge
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      artifact:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Check if this revision packages the bridge
+        id: support
+        run: |
+          if node -e "process.exit(require('./package.json').scripts['package:snapshot-bridge:npm'] ? 0 : 1)"; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ./.github/actions/setup-node-pnpm
+        if: steps.support.outputs.build == 'true'
+      - name: Build and archive the bridge
+        run: |
+          mkdir -p dist/apple
+          if [ "${{ steps.support.outputs.build }}" = true ]; then
+            pnpm package:snapshot-bridge:npm
+            test -x dist/apple/snapshot-bridge/snapshot-bridge
+            tar -C dist/apple -czf "$RUNNER_TEMP/snapshot-bridge.tgz" snapshot-bridge
+          else
+            tar -C dist/apple -czf "$RUNNER_TEMP/snapshot-bridge.tgz" .
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/snapshot-bridge.tgz
+          if-no-files-found: error

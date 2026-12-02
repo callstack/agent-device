@@ -24,6 +24,9 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Package the Simulator snapshot bridge
+      run: pnpm package:snapshot-bridge:npm
+      shell: bash
     - name: Select iOS runner XCTests
       id: xctest-impact
       env:

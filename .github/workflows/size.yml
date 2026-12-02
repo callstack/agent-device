@@ -21,8 +21,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  snapshot-bridge:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      matrix:
+        include:
+          - revision: base
+            ref: ${{ github.event.pull_request.base.sha }}
+          - revision: head
+            ref: ${{ github.event.pull_request.head.sha }}
+    uses: ./.github/workflows/snapshot-bridge-build.yml
+    with:
+      ref: ${{ matrix.ref }}
+      artifact: size-snapshot-bridge-${{ matrix.revision }}
+
   bundle-size:
     name: Bundle Size
+    needs: snapshot-bridge
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
@@ -52,6 +67,12 @@ jobs:
       - name: Setup Android SDK
         uses: ./.github/actions/setup-android-sdk
 
+      - name: Download the base and head Simulator bridges
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: size-snapshot-bridge-*
+          path: ${{ runner.temp }}/size-snapshot-bridge
+
       # dist is fully determined by the base commit, so reuse it across PR runs
       # against the same base. Startup medians are still measured fresh on this
       # runner so the base/PR comparison stays same-machine.
@@ -70,6 +91,8 @@ jobs:
           if [ "${{ steps.base-dist-cache.outputs.cache-hit }}" != "true" ]; then
             pnpm build
           fi
+          mkdir -p dist/apple
+          tar -xzf "$RUNNER_TEMP/size-snapshot-bridge/size-snapshot-bridge-base/snapshot-bridge.tgz" -C dist/apple
           node /tmp/agent-device-size-report/size-report.mjs \
             --startup-runs 7 \
             --plugins /tmp/agent-device-plugin-size-plan/base.json \
@@ -88,6 +111,8 @@ jobs:
           git checkout --detach "${{ github.event.pull_request.head.sha }}"
           pnpm install --frozen-lockfile
           pnpm build
+          mkdir -p dist/apple
+          tar -xzf "$RUNNER_TEMP/size-snapshot-bridge/size-snapshot-bridge-head/snapshot-bridge.tgz" -C dist/apple
           pnpm size \
             --compare /tmp/agent-device-size-base.json \
             --startup-runs 7 \

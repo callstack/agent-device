@@ -117,6 +117,8 @@ jobs:
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
 
       - name: Build and verify every public package
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
         run: pnpm release:prepare
 
       - name: Upload packages

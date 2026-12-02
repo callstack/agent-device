@@ -689,7 +689,7 @@ test('native runner and golden-table changes run XCTest; TypeScript runtime chan
     expect(selectIosXctests('pull_request', [file]).run, file).toBe(true);
   }
   for (const file of [
-    'packages/platform-apple/src/snapshot-source/cache.ts',
+    'packages/platform-apple/src/snapshot-source/prebuilt.ts',
     'packages/apple-runner/src/__tests__/runner-icon.test.ts',
     'apple/fold-helper/fold-helper.c',
     'test/integration/ios-simulator-e2e/live-runner.ts',
@@ -713,6 +713,7 @@ test('bridge proof runs for its owning sources and uncertain tooling changes', (
     'packages/platform-apple/src/snapshot-source/native-runtime.ts',
     'packages/platform-apple/src/foldable/fold-helper-cache.ts',
     'packages/platform-apple/src/new-module/runtime.ts',
+    'packages/platform-apple/scripts/package-snapshot-bridge.ts',
     'scripts/check-package.ts',
     '.github/workflows/apple.yml',
   ]) {

@@ -26,6 +26,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  snapshot-bridge:
+    uses: ./.github/workflows/snapshot-bridge-build.yml
+    with:
+      ref: ${{ github.sha }}
+      artifact: package-snapshot-bridge
+
   # Lint, typecheck, and package verification share one checkout and install. The lint gates
   # and typecheck are independent reads of the tree, so they run as one parallel group.
   #
@@ -34,6 +40,7 @@ jobs:
   # runtime (#1976 / PR #2006), so it runs after Setup toolchain instead.
   lint-typecheck-package:
     name: Lint, Typecheck & Package
+    needs: snapshot-bridge
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
@@ -105,6 +112,17 @@ jobs:
         uses: ./.github/actions/run-gate
         with: { gate: bundle-owner-files }
 
+      - name: Download the signed Simulator bridge
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: package-snapshot-bridge
+          path: ${{ runner.temp }}/package-snapshot-bridge
+
+      - name: Restore the Simulator bridge with its original mode
+        run: |
+          mkdir -p dist/apple
+          tar -xzf "$RUNNER_TEMP/package-snapshot-bridge/snapshot-bridge.tgz" -C dist/apple
+
       # The build runs on the default toolchain Node and the package is verified on the minimum
       # supported Node, so this job covers what a user on `engines.node` floor actually installs.
       - name: Setup Node.js 22.12
@@ -119,7 +137,7 @@ jobs:
       # requires Node >= 22.13 and refuses to start on the 22.12 floor this job exists to cover. The
       # gate itself only needs `node` and `npm`, so it is the package.json script minus the launcher.
       - name: Verify the published package on Node.js 22.12
-        run: node --experimental-strip-types scripts/check-package.ts
+        run: node --experimental-strip-types scripts/check-package.ts --require-snapshot-bridge
 
   # Structural guards and the history-backed compatibility gates share one deep checkout and
   # install. Every gate stays an independently named step with its own failure message; the gate

@@ -44,6 +44,7 @@ export function selectAppleBridgeProof(changedPaths: readonly string[] | null): 
     (file) =>
       file.startsWith('apple/') ||
       file.startsWith('packages/platform-apple/src/') ||
+      file.startsWith('packages/platform-apple/scripts/') ||
       file.startsWith('packages/apple-runner/src/') ||
       file.startsWith('packages/host-swift/'),
   );
