@@ -525,7 +525,9 @@ Direct proxy flow for a remote Mac/simulator:
     agent-device artifacts --json
     agent-device close
     agent-device disconnect
-  If your setup service allocated a lease bound to an iOS Simulator, run agent-device prepare ios-runner --platform ios with that lease in your connection before open. Prepare runs on the Mac serving the Simulator and can build the runner while the Simulator boots. With a fresh proxy connection, open allocates the lease and warms the runner.
+  If your setup service allocated an iOS Simulator lease, use its remote config directly in a named session before saving a connection. The profile needs the allocated leaseId, matching tenant, runId, clientId, leaseBackend, leaseProvider, and deviceKey, and the leased Simulator udid.
+  agent-device prepare ios-runner --platform ios --session checkout-agent --remote-config ./ios-lease.json
+  Use the same profile and session for open. With a fresh proxy connection, open allocates the lease and warms the runner.
 
 Leased sessions: a connection from connect proxy, connect (cloud), another connect provider, or a remote config that sets leaseProvider leases its device for one agent. Every command on it that takes a session, from connect to disconnect, names its session with --session <name>, AGENT_DEVICE_SESSION, or a config session. A command that takes no session, such as auth, daemon, device, plugins, proxy, or web, runs on no connection. It never reads the active connection or leases a device through a remote config. Without a session, a command that takes one fails with INVALID_ARGS, reason REMOTE_SESSION_REQUIRED, before anything is leased, and never falls back to the connection another agent on the machine saved last. Set AGENT_DEVICE_SESSION once per agent or CI job before connect.
 

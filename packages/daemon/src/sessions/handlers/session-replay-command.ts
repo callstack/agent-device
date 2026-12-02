@@ -73,6 +73,7 @@ export const handleReplayCommand: SessionCommandHandler = async ({
     host,
     session: createReplaySession(sessionName, logPath, sessionStore, {
       meta: req.meta,
+      internal: req.internal,
       inspectFacts,
       bindDevice,
       platformServices,

@@ -363,7 +363,7 @@ test('a prepared runner whose listener was lost is disposed when retention refus
   assert.equal(readRunnerSessionLiveness(device.id), null);
 });
 
-test('a different lease cannot replace a prepared runner during its first exchange', async () => {
+test('a different lease waits for protected exchanges after the first command claims the runner', async () => {
   const device = deviceNamed('prepare-retention-other-lease-busy');
   const session = await preparedRunner(device, { runnerLeaseContext: { leaseId: 'first' } });
   const submitted = Promise.withResolvers<void>();
@@ -381,17 +381,53 @@ test('a different lease cannot replace a prepared runner during its first exchan
   );
   try {
     await submitted.promise;
+    await executeRunnerCommandWithSession(
+      device,
+      session,
+      { command: 'tap', x: 2, y: 2 },
+      undefined,
+      5_000,
+    );
+    assert.equal(session.preparedUnclaimed, undefined);
     await assert.rejects(
       ensureRunnerSession(device, { runnerLeaseContext: { leaseId: 'second' } }),
-      {
-        code: 'DEVICE_IN_USE',
-      },
+      { code: 'DEVICE_IN_USE' },
     );
     assert.equal(readRunnerSessionLiveness(device.id)?.sessionId, session.sessionId);
   } finally {
     response.resolve(runnerResponse({ uptimeMs: 1 }));
     await command;
   }
+});
+
+test('listener loss waits for the first command to settle before rechecking retention', async () => {
+  const device = deviceNamed('prepare-retention-listener-lost-exchange');
+  const session = await preparedRunner(device);
+  assert.equal(await retainPreparedIosRunnerSession(session), true);
+  const submitted = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  mockSendRunnerCommandOnce.mockImplementationOnce(async () => {
+    submitted.resolve();
+    return await response.promise;
+  });
+  const command = executeRunnerCommandWithSession(
+    device,
+    session,
+    { command: 'tap', x: 1, y: 1 },
+    undefined,
+    5_000,
+  );
+  try {
+    await submitted.promise;
+    await vi.waitFor(() => assert.ok(connections.length > 0));
+    for (const socket of connections) socket.destroy();
+    await vi.waitFor(() => assert.equal(session.listenerWatch?.lost, true));
+    assert.equal(session.state, 'ready');
+  } finally {
+    response.resolve(runnerResponse({ uptimeMs: 1 }));
+    await command;
+  }
+  assert.equal(readRunnerSessionLiveness(device.id)?.sessionId, session.sessionId);
 });
 
 test('a different lease cannot reuse a sessionless prepared generation', async () => {

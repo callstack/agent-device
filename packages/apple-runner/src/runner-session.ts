@@ -495,14 +495,13 @@ async function resolveReusableRunnerSession(
   startupBudget: RunnerPhaseBudget,
   options: RunnerSessionOptions,
 ): Promise<RunnerSession | null> {
-  if (
-    existing.preparedUnclaimed &&
-    existing.logicalLeaseContext?.leaseId !== options.runnerLeaseContext?.leaseId
-  ) {
-    assertRunnerSessionMayStart(options.expectedRunnerSessionId);
+  if (existing.logicalLeaseContext?.leaseId !== options.runnerLeaseContext?.leaseId) {
     assertPreparedRunnerCanTransfer(existing);
-    await stopRunnerSessionInternal(device.id, existing);
-    return null;
+    if (existing.preparedUnclaimed) {
+      assertRunnerSessionMayStart(options.expectedRunnerSessionId);
+      await stopRunnerSessionInternal(device.id, existing);
+      return null;
+    }
   }
   if (!(await isRunnerSessionServing(device, existing))) return null;
 
@@ -665,7 +664,7 @@ async function stopRetainedRunner(
   const pending = await withRunnerSessionLock(session.deviceId, async () => {
     if (runnerSessions().get(session.deviceId) !== session || session.retention !== retention)
       return;
-    if (reason === 'idle_timeout' && session.pendingUnclaimedExchanges?.size) {
+    if (session.pendingUnclaimedExchanges?.size) {
       return [...session.pendingUnclaimedExchanges];
     }
     emitDiagnostic({

@@ -46,7 +46,16 @@ agent-device close
 agent-device disconnect
 ```
 
-If your setup service allocated a lease bound to an iOS Simulator, use that lease in your connection and run `agent-device prepare ios-runner --platform ios` before `open`. The serving Mac can build the runner while the Simulator boots. With a fresh proxy connection, `open` allocates the lease and warms the runner.
+### Prepare a pre-leased iOS Simulator
+
+If your setup service allocated a lease, use its remote config directly from a session without a saved connection. Include `daemonBaseUrl` and the authentication token. Copy the allocated `leaseId`, `tenant`, `runId`, `clientId`, `leaseBackend`, `leaseProvider`, and `deviceKey` from the lease scope. Set `udid` to the leased Simulator's UDID. Use the same profile and session for both commands.
+
+```bash
+agent-device prepare ios-runner --platform ios --session checkout-agent --remote-config ./ios-lease.json
+agent-device open MyApp --platform ios --session checkout-agent --remote-config ./ios-lease.json
+```
+
+The serving Mac can build the runner while the Simulator boots. With a fresh proxy connection in the preceding example, `open` allocates the lease and warms the runner.
 
 Every command on a proxy connection that takes a session must name it, with `AGENT_DEVICE_SESSION`, `--session <name>`, or a `session` in your config. The same applies to every device-cloud connection. A command that names none fails with `INVALID_ARGS` and `details.reason: "REMOTE_SESSION_REQUIRED"`, and sends nothing to the proxy. It never falls back to the connection that another agent on the same machine saved last. This includes `connect proxy` and `open --remote-config <file>` with a proxy profile. The client and run that the proxy leases under come from the session name, so two agents with different names never share a lease.
 

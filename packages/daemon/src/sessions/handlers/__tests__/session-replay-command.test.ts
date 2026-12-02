@@ -3,18 +3,20 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 import { LeaseRegistry } from '../../../resources/lease-registry.ts';
 import {
+  platformRequestScopeFixture,
   unavailableBindDevice,
   unavailableBindExactDevice,
 } from '../../../__tests__/support/unavailable-device-runtime-gateway.ts';
 import { createScreenRecordingAdmissionLedger } from '@agent-device/capture-kit/screen-recording-admission-ledger';
 import { platformResourceCleanupFixture } from '../../../__tests__/support/platform-resource-cleanup-fixture.ts';
 import type { SessionCommandParams } from '../session-command-input.ts';
-import { handleReplayTestCommand } from '../session-replay-command.ts';
+import { handleReplayCommand, handleReplayTestCommand } from '../session-replay-command.ts';
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 import { makeSessionStore } from '../../../__tests__/support/handlers/session-test-harness.ts';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
 import { fakeCreateCommandSurface } from '../../../__tests__/support/command-surface-fake.ts';
 import { withClientReplayScriptSources } from '../../../__tests__/support/replay-script-source-fixture.ts';
+import { selectorCaptureFixture } from '../../../__tests__/support/selector-capture-fixture.ts';
 import { makeIosSession } from '../../../__tests__/support/session-factories.ts';
 import {
   mockBindDeviceRuntime,
@@ -124,4 +126,47 @@ test('replay test session cleanup reports the lease it ended on the test request
   expect(response).toMatchObject({ ok: true });
   expect(endedLeases).toEqual([{ leaseId: lease.leaseId, outcome: 'released' }]);
   expect(leaseRegistry.listActiveLeases()).toHaveLength(0);
+});
+
+test('standalone replay verification captures under the admitted lease', async () => {
+  const root = mkdtempForTestSync('agent-device-replay-admitted-lease-');
+  const sessionStore = makeSessionStore();
+  const session = makeIosSession('default');
+  sessionStore.publish('default', session);
+  const capture = selectorCaptureFixture();
+  const leaseRegistry = new LeaseRegistry();
+  const lease = leaseRegistry.allocateLease({ tenantId: 'tenant', runId: 'replay' });
+  const scriptPath = path.join(root, 'verify.ad');
+  fs.writeFileSync(scriptPath, 'context platform=ios\nback\n');
+  const req = await withClientReplayScriptSources({
+    token: 'token',
+    session: 'default',
+    command: 'replay',
+    positionals: [scriptPath],
+    flags: {},
+    meta: { cwd: root },
+  });
+  const response = await handleReplayCommand({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    req: { ...req, internal: { admittedLease: lease } },
+    sessionName: 'default',
+    logPath: path.join(root, 'daemon.log'),
+    sessionStore,
+    platformServices: daemonPlatformServicesFixture(),
+    leaseRegistry,
+    requestScope: platformRequestScopeFixture(),
+    inspectFacts: capture.inspectFacts,
+    bindDevice: capture.bindDevice,
+    invoke: async () => ({
+      ok: false,
+      error: { code: 'COMMAND_FAILED', message: 'back failed' },
+    }),
+    reconcileOrphanedDeviceClaim: async () => ({ status: 'retained', reason: 'test' }),
+  });
+
+  expect(response).toMatchObject({ ok: false, error: { code: 'REPLAY_DIVERGENCE' } });
+  expect(capture.captures.map((input) => input.execution?.runnerLeaseContext?.leaseId)).toContain(
+    lease.leaseId,
+  );
 });
