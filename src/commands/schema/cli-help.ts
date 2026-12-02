@@ -944,7 +944,6 @@ export function buildCommandUsageText(commandName: string): string | null {
   }
   const flagsSections = sections.length > 0 ? `\n\n${sections.join('\n\n')}` : '';
 
-  // One synopsis, not two: the header used to repeat the Usage block verbatim.
   return `Usage:
   agent-device ${usage}
 
