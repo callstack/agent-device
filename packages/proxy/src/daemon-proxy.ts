@@ -121,6 +121,7 @@ type NormalizedProxyOptions = {
   authenticate: DaemonProxyAuthenticate | undefined;
   maxRpcBodyBytes: number;
   upstreamTimeoutMs: number | undefined;
+  upstreamAdmission: Promise<void> | undefined;
   upstreamFetch: DaemonProxyUpstreamFetch;
   upstreamTransport: (route: string, request: Request) => Promise<Response>;
 };
@@ -134,6 +135,7 @@ const DEFAULT_UPLOAD_CREDENTIAL_HEADERS = Object.keys(buildDaemonHttpAuthHeaders
 const DEFAULT_MAX_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 /** `/health` answers quickly or not at all; its probe never waits on `upstreamTimeoutMs`. */
 const UPSTREAM_HEALTH_TIMEOUT_MS = 5_000;
+const INSECURE_UPSTREAM_HINT = 'Use https, a loopback upstream, or your own upstreamFetch.';
 const DAEMON_PROXY_PREFIX = `${DAEMON_HTTP_BASE_PATH}/`;
 const FORWARDED_REQUEST_HEADERS = [
   'content-type',
@@ -363,6 +365,7 @@ async function readUpstreamHealth(
   request: Request,
   options: NormalizedProxyOptions,
 ): Promise<unknown> {
+  if (options.upstreamAdmission) await options.upstreamAdmission;
   const response = await options.upstreamFetch(
     forwardedRequest(request, buildDaemonHttpUrl(options.upstreamBaseUrl, 'health'), {
       method: 'GET',
@@ -386,6 +389,7 @@ async function forwardProxyRequest(params: {
   caller: ProxyCaller;
 }): Promise<Response> {
   const { request, route, options, rpcBody, caller } = params;
+  if (options.upstreamAdmission) await options.upstreamAdmission;
   const body = resolveUpstreamBody(request, route, rpcBody, options.upstreamToken, caller.tenantId);
   const checked = route === DAEMON_HTTP_CHECKED_RPC_ROUTE;
   const upstreamResponse = await options.upstreamTransport(
@@ -580,26 +584,17 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
     ? undefined
     : normalizeToken(options.clientToken ?? '', 'clientToken');
   const customUpstreamFetch = options.upstreamFetch;
-  // Judged once, here, and only for the default transport: a custom one owns its route. The module
-  // loads outside the proxy entry, so the default transport waits for the verdict before it sends.
-  const admission = customUpstreamFetch
+  // Judge the default upstream once. Wait for the verdict before building any upstream request.
+  const upstreamAdmission = customUpstreamFetch
     ? undefined
     : import('@agent-device/host-kit/credential-admission').then((module) =>
         // No environment overrides the rule here: an embedder that needs another route owns it.
-        module.admitCredentialDestination(
-          upstreamBaseUrl,
-          {},
-          'Use https, a loopback upstream, or your own upstreamFetch.',
-        ),
+        module.admitCredentialDestination(upstreamBaseUrl, {}, INSECURE_UPSTREAM_HINT),
       );
   // A refusal reaches every request that waits for the verdict.
-  admission?.catch(() => {});
+  upstreamAdmission?.catch(() => {});
   const upstreamFetch: DaemonProxyUpstreamFetch =
-    customUpstreamFetch ??
-    (async (request) => {
-      await admission;
-      return fetch(request);
-    });
+    customUpstreamFetch ?? ((request) => fetch(request));
   return {
     upstreamBaseUrl,
     publicOrigin:
@@ -611,6 +606,7 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
     authenticate: options.authenticate,
     maxRpcBodyBytes: options.maxRpcBodyBytes ?? DEFAULT_MAX_RPC_BODY_BYTES,
     upstreamTimeoutMs: options.upstreamTimeoutMs,
+    upstreamAdmission,
     upstreamFetch,
     upstreamTransport: async (route, request) => {
       if (!isTransferRoute(route, request.method)) return upstreamFetch(request);
@@ -622,7 +618,6 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
           request,
         );
       }
-      await admission;
       return createNodeTransferFetch()(request);
     },
   };
@@ -963,7 +958,7 @@ function rpcRefusalResponse(code: number, message: string): Response {
 
 /** An `/rpc` failure in the JSON-RPC envelope the client reads its error code and message from. */
 function rpcErrorResponse(rpcId: unknown, error: unknown): Response {
-  const normalized = normalizeError(error);
+  const normalized = publicProxyError(error);
   const invalidArgs = normalized.code === 'INVALID_ARGS';
   return Response.json(
     {
@@ -979,7 +974,7 @@ async function proxyErrorResponse(error: unknown, request: Request): Promise<Res
   const details = isTransferRoute(resolveProxyRoute(request.url), request.method)
     ? (await import('./transfer-transport.ts')).transferWireDetails(error)
     : {};
-  const normalized = normalizeError(error);
+  const normalized = publicProxyError(error);
   return Response.json(
     {
       ok: false,
@@ -992,4 +987,15 @@ async function proxyErrorResponse(error: unknown, request: Request): Promise<Res
     },
     { status: normalized.code === 'INVALID_ARGS' ? 400 : 500 },
   );
+}
+
+function publicProxyError(error: unknown): ReturnType<typeof normalizeError> {
+  const normalized = normalizeError(error);
+  if (normalized.details?.reason !== 'insecure_credential_transport') return normalized;
+  return {
+    code: normalized.code,
+    message: 'Refusing insecure credential transport.',
+    details: { reason: 'insecure_credential_transport' },
+    hint: INSECURE_UPSTREAM_HINT,
+  };
 }
