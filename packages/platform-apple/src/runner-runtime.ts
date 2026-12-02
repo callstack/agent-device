@@ -83,7 +83,11 @@ export function createAppleRunnerRuntime(options: {
         await runAppleRunnerCommand(
           device,
           { command: 'uptime' },
-          { signal: input.signal, ...(input.requestId ? { requestId: input.requestId } : {}) },
+          {
+            signal: input.signal,
+            runnerLeaseContext: input.runnerLeaseContext,
+            ...(input.requestId ? { requestId: input.requestId } : {}),
+          },
         );
       } catch {
         input.signal.throwIfAborted();

@@ -1,5 +1,6 @@
 import type { IosSnapshotAcquisition } from '@agent-device/contracts/ios-snapshot';
 import type { IosSystemSurfaceHost } from '@agent-device/contracts/ios-system-surface';
+import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, REQUEST_CANCELED_REASONS } from '@agent-device/kernel/errors';
 
@@ -97,8 +98,14 @@ export type SystemSurfaceForegroundReading = Readonly<{
   sessionId?: string;
 }>;
 
+export type SystemSurfaceForegroundInput = Readonly<{
+  signal: AbortSignal;
+  requestId?: string;
+  runnerLeaseContext?: RunnerLogicalLeaseContext;
+}>;
+
 /** The surface proof for one capture. The router reads it on every capture and never caches it. */
 export type SystemSurfaceForegroundProbe = (
   device: DeviceInfo,
-  input: Readonly<{ signal: AbortSignal; requestId?: string }>,
+  input: SystemSurfaceForegroundInput,
 ) => Promise<SystemSurfaceForegroundReading>;

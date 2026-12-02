@@ -412,8 +412,12 @@ async function readSurfaceForeground(
   signal: AbortSignal,
   probe: SystemSurfaceForegroundProbe,
 ): Promise<SystemSurfaceForegroundReading> {
-  const requestId = input.execution?.requestId;
-  const foreground = await probe(device, { signal, ...(requestId ? { requestId } : {}) });
+  const { requestId, runnerLeaseContext } = input.execution ?? {};
+  const foreground = await probe(device, {
+    signal,
+    ...(requestId ? { requestId } : {}),
+    ...(runnerLeaseContext ? { runnerLeaseContext } : {}),
+  });
   if (foreground.foreground === 'background') {
     emitDiagnostic({
       level: 'debug',

@@ -103,7 +103,6 @@ export async function handlePrepareCommand(params: PrepareCommandInput): Promise
   if (admission.type === 'response') return admission.response;
 
   const retainUnclaimedRunner = await retainSessionlessRunner(params, admission.runtime);
-  const admittedLease = req.internal?.admittedLease;
 
   const startedAtMs = Date.now();
   const result = await admission.runtime.operations.prepareAppleRunner({
@@ -117,9 +116,7 @@ export async function handlePrepareCommand(params: PrepareCommandInput): Promise
       iosXctestrunFile: req.flags?.iosXctestrunFile,
       iosXctestDerivedDataPath: req.flags?.iosXctestDerivedDataPath,
       iosXctestEnvDir: req.flags?.iosXctestEnvDir,
-      runnerLeaseContext: resolveRunnerLogicalLeaseContext({
-        meta: admittedLease ? { ...req.meta, ...admittedLease } : req.meta,
-      }),
+      runnerLeaseContext: resolveRunnerLogicalLeaseContext(req),
     },
   });
   const durationMs = Math.max(0, Date.now() - startedAtMs);

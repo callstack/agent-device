@@ -87,6 +87,7 @@ async function inspectCurrentSurface(
           flags,
           logPath: params.logPath ?? '',
           meta: params.req.meta,
+          internal: params.req.internal,
           session: params.session,
           snapshotScope: undefined,
         }),

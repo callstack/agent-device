@@ -38,6 +38,13 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
       return { runner: {}, connectMs: 1, healthCheckMs: 1 };
     });
 
+    const keepHot = vi.spyOn(host.deviceReadiness.appleAutomation, 'keepHot');
+    const show = host.commands.run;
+    vi.spyOn(host.commands, 'run').mockImplementation(async (...args) => {
+      vi.setSystemTime(Date.now() + 10);
+      return await show(...args);
+    });
+
     const result = await bindPrepare(host)();
 
     // The artifact build is started the moment readiness decides to cold-boot, before the boot
@@ -45,7 +52,8 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     expect(events).toEqual(['artifact', 'boot', expect.stringMatching(/^prepare:/)]);
     // One deadline for both phases: what the runner gets is the budget the boot left.
     const runnerTimeoutMs = Number(events.find((event) => event.startsWith('prepare:'))!.slice(8));
-    expect(runnerTimeoutMs).toBe(PREPARE_INPUT.timeoutMs - BOOT_MS);
+    expect(runnerTimeoutMs).toBe(PREPARE_INPUT.timeoutMs - BOOT_MS - 10);
+    expect(keepHot).not.toHaveBeenCalled();
     expect(calls.filter((call) => call.args.includes('bootstatus'))).toHaveLength(1);
     // A prepare that booted the target reports that phase; it is not hidden inside connect.
     expect(result.bootMs).toBe(BOOT_MS);
@@ -67,6 +75,18 @@ describe('prepare ios-runner overlaps its own Simulator boot', () => {
     expect(vi.mocked(host.appleApplications.prepareRunner).mock.calls[0]![1].timeoutMs).toBe(
       PREPARE_INPUT.timeoutMs,
     );
+  });
+
+  test('a boot started elsewhere is excluded from prepare timing', async () => {
+    const { host, calls, prewarmRunnerCache } = coldSimulatorLifecycleHost({
+      bootAlreadyStarted: true,
+    });
+    const result = await bindPrepare(host)();
+
+    expect(calls.filter((call) => call.args.includes('bootstatus'))).toHaveLength(1);
+    expect(prewarmRunnerCache).toHaveBeenCalledTimes(1);
+    expect(result.bootMs).toBeUndefined();
+    expect(result.buildOverlappedBoot).toBeUndefined();
   });
 
   test.each([

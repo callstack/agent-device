@@ -280,6 +280,29 @@ test('readiness leaves a prepared idle timer armed until a real command claims i
   assert.equal(reused.preparedUnclaimed, undefined);
 });
 
+test('a command cancelled before dispatch preserves the prepared idle timer', async () => {
+  const device = deviceNamed('prepare-retention-before-dispatch');
+  const session = await preparedRunner(device);
+  assert.equal(await retainPreparedIosRunnerSession(session), true);
+  const retention = session.retention;
+  assert.ok(retention);
+  mockSendRunnerCommandOnce.mockClear();
+
+  await assert.rejects(
+    executeRunnerCommandWithSession(
+      device,
+      session,
+      { command: 'tap', x: 1, y: 1 },
+      undefined,
+      5_000,
+      AbortSignal.abort(),
+    ),
+  );
+  assert.equal(mockSendRunnerCommandOnce.mock.calls.length, 0);
+  assert.equal(session.retention, retention);
+  assert.equal(session.preparedUnclaimed, true);
+});
+
 test.each([false, true])(
   'prepare preserves an existing runner’s retention (idle=%s)',
   async (idle) => {

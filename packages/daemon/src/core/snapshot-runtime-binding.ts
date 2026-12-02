@@ -228,6 +228,7 @@ export async function resolveBoundSnapshotCaptureRuntime(
     flags: req.flags,
     logPath: params.logPath,
     meta: req.meta,
+    internal: req.internal,
     session,
     snapshotScope: resolvedScope.scope,
   });

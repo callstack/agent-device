@@ -113,6 +113,7 @@ export type RunnerSession = {
    */
   speculative?: boolean;
   preparedUnclaimed?: true;
+  pendingPreparedExchanges?: Set<Promise<void>>;
   startupTimings?: Record<string, number>;
   startupTimingsReported?: boolean;
   /**

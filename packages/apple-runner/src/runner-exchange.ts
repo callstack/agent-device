@@ -36,6 +36,7 @@ import {
 } from './runner-failure-diagnostics.ts';
 import {
   advanceRunnerSessionState,
+  markRunnerSessionServed,
   RUNNER_IN_FLIGHT_LIFECYCLE_STATES,
   settleRunnerChargeForTerminalStatus,
   type RunnerSession,
@@ -50,6 +51,10 @@ type RunnerExchangeSession = RunnerConnectionSession &
     | 'lastHealthyMutation'
     | 'runnerMainThreadBusy'
     | 'launchDeadline'
+    | 'speculative'
+    | 'preparedUnclaimed'
+    | 'pendingPreparedExchanges'
+    | 'retention'
   >;
 
 const RUNNER_PREFLIGHT_SKIP_FRESHNESS_MS = 5_000;
@@ -99,6 +104,8 @@ export async function executeRunnerExchange(
   signal?: AbortSignal,
   foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
+  if (session.speculative && !session.preparedUnclaimed) markRunnerSessionServed(session, command);
+  const endPreparedExchange = protectPreparedExchange(session, command);
   try {
     return await exchangeWithRunner(
       device,
@@ -119,7 +126,23 @@ export async function executeRunnerExchange(
       await invalidateFatalSession(runnerFatalReason);
     }
     throw error;
+  } finally {
+    endPreparedExchange?.();
   }
+}
+
+function protectPreparedExchange(
+  session: RunnerExchangeSession,
+  command: RunnerCommand,
+): (() => void) | undefined {
+  if (!session.preparedUnclaimed || isRunnerReadinessProbeCommand(command)) return;
+  const pending = (session.pendingPreparedExchanges ??= new Set());
+  const { promise, resolve } = Promise.withResolvers<void>();
+  pending.add(promise);
+  return () => {
+    pending.delete(promise);
+    resolve();
+  };
 }
 
 async function exchangeWithRunner(
@@ -310,7 +333,7 @@ async function sendRunnerCommandAfterPreflight(params: {
   const charged = isQueuedRunnerCommand(runnerCommand);
   if (charged) session.commandCharges.charge(runnerCommand.commandId);
   try {
-    return await withDiagnosticTimer(
+    const response = await withDiagnosticTimer(
       'ios_runner_command_send',
       async () => {
         if (readOnlyCommand) {
@@ -334,7 +357,10 @@ async function sendRunnerCommandAfterPreflight(params: {
       },
       diagnosticData,
     );
+    markRunnerSessionServed(session, runnerCommand);
+    return response;
   } catch (error) {
+    if (!isRunnerCommandProvablyUnwritten(error)) markRunnerSessionServed(session, runnerCommand);
     if (charged) {
       await settleFailedRunnerSend({ device, session, runnerCommand, deadline, signal, error });
     }

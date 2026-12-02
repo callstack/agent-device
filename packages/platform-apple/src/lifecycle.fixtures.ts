@@ -203,6 +203,7 @@ export function coldSimulatorLifecycleHost(
     onBoot?: () => void;
     onBootstatus?: () => void;
     bootstatusExitCode?: number;
+    bootAlreadyStarted?: boolean;
     /** The state `simctl list` reports at the start; a Shutdown target is what readiness boots. */
     initialState?: 'Shutdown' | 'Booted';
   } = {},
@@ -221,6 +222,8 @@ export function coldSimulatorLifecycleHost(
     if (request.args.includes('boot')) {
       hooks.onBoot?.();
       state = 'Booted';
+      if (hooks.bootAlreadyStarted)
+        return { stdout: '', stderr: 'current state: Booted', exitCode: 1 };
     }
     if (request.args.includes('bootstatus')) {
       hooks.onBootstatus?.();

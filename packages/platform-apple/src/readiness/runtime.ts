@@ -28,7 +28,11 @@ export type AppleReadinessOptions = Readonly<{
    * runner cache in parallel with the boot, which is the whole reason the hook exists.
    */
   onColdBootStart?: () => void;
+  ownsRunnerWarmup?: true;
+  onBootAccepted?: (interval: SimulatorBootInterval) => void;
 }>;
+
+export type SimulatorBootInterval = Readonly<{ startedAtMs: number; finishedAtMs: number }>;
 
 export async function ensureAppleReady(
   host: AppleReadinessHost,
@@ -44,19 +48,23 @@ export async function ensureAppleReady(
   }
   if (device.kind !== 'simulator') return { ...device, booted: true };
 
+  const keepHot = () => {
+    if (!options.ownsRunnerWarmup) host.deviceReadiness.appleAutomation.keepHot(device);
+  };
   const recentlyObservedBooted = await readRecentBootObservation(host, device);
   if (recentlyObservedBooted) {
-    host.deviceReadiness.appleAutomation.keepHot(device);
+    keepHot();
     return { ...device, booted: true };
   }
   const state = await simulatorState(host, device, signal);
   if (state !== 'Booted') {
     options.onColdBootStart?.();
-    host.deviceReadiness.appleAutomation.keepHot(device);
-    await bootSimulator(host, device, signal, options.deadlineAtMs);
+    keepHot();
+    const boot = await bootSimulator(host, device, signal, options.deadlineAtMs);
+    if (boot) options.onBootAccepted?.(boot);
     await showSimulator(host, signal);
   }
-  host.deviceReadiness.appleAutomation.keepHot(device);
+  keepHot();
   // Publish the fresh observation so the boot checks later in this flow skip their own listing.
   host.deviceReadiness.appleAutomation.markBooted(device);
   return { ...device, booted: true };
@@ -78,11 +86,13 @@ async function bootSimulator(
   device: DeviceInfo,
   signal: AbortSignal,
   deadlineAtMs = Date.now() + BOOT_TIMEOUT_MS,
-): Promise<void> {
+): Promise<SimulatorBootInterval | undefined> {
+  const startedAtMs = Date.now();
   let started = false;
   try {
     started = await startSimulatorBoot(host, device, signal, deadlineAtMs);
     await waitForSimulatorBoot(host, device, signal, deadlineAtMs);
+    return started ? { startedAtMs, finishedAtMs: Date.now() } : undefined;
   } catch (error) {
     if (started && signal.aborted) scheduleSimulatorShutdown(host, device);
     signal.throwIfAborted();

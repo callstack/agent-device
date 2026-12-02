@@ -65,7 +65,6 @@ import {
   buildRunnerSessionId,
   canWorkWithRunnerSession,
   isRunnerMainThreadOccupied,
-  markRunnerSessionServed,
   resolveRunnerSessionLiveness,
   RunnerCommandAccounting,
   type RunnerSession,
@@ -664,9 +663,12 @@ async function stopRetainedRunner(
   retention: NonNullable<RunnerSession['retention']>,
   reason: 'idle_timeout' | 'listener_lost',
 ): Promise<void> {
-  await withRunnerSessionLock(session.deviceId, async () => {
+  const pending = await withRunnerSessionLock(session.deviceId, async () => {
     if (runnerSessions().get(session.deviceId) !== session || session.retention !== retention)
       return;
+    if (reason === 'idle_timeout' && session.pendingPreparedExchanges?.size) {
+      return [...session.pendingPreparedExchanges];
+    }
     emitDiagnostic({
       level: reason === 'listener_lost' ? 'warn' : 'info',
       phase: reason === 'listener_lost' ? 'ios_runner_warm_stop' : 'ios_runner_idle_stop',
@@ -677,6 +679,10 @@ async function stopRetainedRunner(
       waitTimeoutMs: RUNNER_INVALIDATE_WAIT_TIMEOUT_MS,
     });
   });
+  if (pending) {
+    await Promise.all(pending);
+    await stopRetainedRunner(session, retention, reason);
+  }
 }
 
 /** Bounds the idle lifetime of an unclaimed generation started by prepare. */
@@ -943,7 +949,6 @@ export async function executeRunnerCommandWithSession(
   signal?: AbortSignal,
   foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
-  markRunnerSessionServed(session, command);
   if (session.startupTimings && !session.startupTimingsReported) {
     const { emitRunnerStartupTimings } = await import('./runner-startup-timings.ts');
     emitRunnerStartupTimings(session, command.command);

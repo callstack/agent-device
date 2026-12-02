@@ -40,14 +40,13 @@ export AGENT_DEVICE_DAEMON_AUTH_TOKEN=<token>
 export AGENT_DEVICE_SESSION=checkout-agent
 agent-device connect proxy --daemon-base-url https://example.trycloudflare.com/agent-device
 agent-device devices --platform ios
-agent-device prepare ios-runner --platform ios
 agent-device open MyApp --platform ios
 agent-device snapshot --platform ios
 agent-device close
 agent-device disconnect
 ```
 
-Run `prepare ios-runner` as soon as the lease names its iOS Simulator, before `open`. It runs on the machine that serves the simulator, with that machine's Xcode and runner, and it boots a shut-down Simulator while it builds the runner, so the runner answers before your first interaction. Other setup may overlap it. A lease first taken by `open` has no advance time to spend, and `open` then warms the runner itself.
+If your setup service allocated a lease bound to an iOS Simulator, use that lease in your connection and run `agent-device prepare ios-runner --platform ios` before `open`. The serving Mac can build the runner while the Simulator boots. With a fresh proxy connection, `open` allocates the lease and warms the runner.
 
 Every command on a proxy connection that takes a session must name it, with `AGENT_DEVICE_SESSION`, `--session <name>`, or a `session` in your config. The same applies to every device-cloud connection. A command that names none fails with `INVALID_ARGS` and `details.reason: "REMOTE_SESSION_REQUIRED"`, and sends nothing to the proxy. It never falls back to the connection that another agent on the same machine saved last. This includes `connect proxy` and `open --remote-config <file>` with a proxy profile. The client and run that the proxy leases under come from the session name, so two agents with different names never share a lease.
 

@@ -20,6 +20,7 @@ const ios = {
   booted: true,
 } as const satisfies DeviceInfo;
 
+const admittedLease = { leaseId: 'admitted' };
 const [safari, passbook] = IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.bundleId);
 
 beforeEach(() => {
@@ -38,6 +39,7 @@ function probe() {
   return createSystemSurfaceForegroundProbe()(ios, {
     signal: new AbortController().signal,
     requestId: 'req-1',
+    runnerLeaseContext: admittedLease,
   });
 }
 
@@ -54,6 +56,7 @@ test('every registered host off screen is background, read only from the ready r
         expectedRunnerSessionId: 'runner-1',
         foregroundProbe: true,
         requestId: 'req-1',
+        runnerLeaseContext: admittedLease,
       }),
     ]),
   );

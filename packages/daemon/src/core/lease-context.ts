@@ -101,9 +101,11 @@ export function resolveRequestOrSessionLeaseScope(
 }
 
 export function resolveRunnerLogicalLeaseContext(
-  req: Pick<DaemonRequest, 'meta'>,
+  req: Pick<DaemonRequest, 'meta' | 'internal'>,
 ): RunnerLogicalLeaseContext | undefined {
-  const meta = req.meta as (DaemonRequest['meta'] & Record<string, unknown>) | undefined;
+  const meta =
+    req.internal?.admittedLease ??
+    (req.meta as (DaemonRequest['meta'] & Record<string, unknown>) | undefined);
   const context = stripUndefined({
     leaseId: readNonEmptyString(meta?.leaseId),
     clientId: readNonEmptyString(meta?.clientId),

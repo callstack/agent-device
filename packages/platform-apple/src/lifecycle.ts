@@ -17,7 +17,11 @@ import {
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget, isWebUrl } from '@agent-device/contracts/command';
 import { hasSimulatorBridge } from './snapshot-observability.ts';
-import { ensureAppleReady, type AppleReadinessOptions } from './readiness/runtime.ts';
+import {
+  ensureAppleReady,
+  type AppleReadinessOptions,
+  type SimulatorBootInterval,
+} from './readiness/runtime.ts';
 import {
   resolveRunnerPrewarmPolicy,
   settleAppleOpen,
@@ -500,7 +504,7 @@ async function prepareAppleRunner(
     async () => {
       const buildCancellation = new AbortController();
       const buildSignal = AbortSignal.any([signal, buildCancellation.signal]);
-      let bootStartedAtMs: number | undefined;
+      let acceptedBoot: SimulatorBootInterval | undefined;
       let artifactPreparation:
         | ReturnType<AppleLifecycleServices['appleApplications']['prewarmRunnerCache']>
         | undefined;
@@ -508,9 +512,13 @@ async function prepareAppleRunner(
       try {
         const readied = await host.ensureReady(device, signal, {
           deadlineAtMs,
+          ownsRunnerWarmup: true,
+          onBootAccepted: (boot) => {
+            acceptedBoot = boot;
+          },
           onColdBootStart: () => {
-            bootStartedAtMs = Date.now();
-            const remainingMs = Math.max(0, deadlineAtMs - bootStartedAtMs);
+            if (artifactPreparation) return;
+            const remainingMs = Math.max(0, deadlineAtMs - Date.now());
             buildTimer = setTimeout(
               () => buildCancellation.abort(),
               Math.min(remainingMs, 2_147_483_647),
@@ -521,11 +529,8 @@ async function prepareAppleRunner(
               .catch(() => undefined);
           },
         });
-        const bootFinishedAtMs = Date.now();
         const bootMs =
-          bootStartedAtMs === undefined
-            ? undefined
-            : Math.max(0, bootFinishedAtMs - bootStartedAtMs);
+          acceptedBoot && Math.max(0, acceptedBoot.finishedAtMs - acceptedBoot.startedAtMs);
         const timeoutMs = Math.max(1, deadlineAtMs - Date.now());
         emitDiagnostic({
           phase: 'prepare_apple_runner',
@@ -544,10 +549,12 @@ async function prepareAppleRunner(
         buildCancellation.abort();
         const prebuilt = await artifactPreparation;
         const usedPrebuilt =
+          acceptedBoot &&
           prebuilt &&
           prebuilt.buildMs > 0 &&
           prebuilt.buildStartedAtMs !== undefined &&
-          prebuilt.buildStartedAtMs < bootFinishedAtMs &&
+          prebuilt.buildStartedAtMs < acceptedBoot.finishedAtMs &&
+          prebuilt.buildStartedAtMs + prebuilt.buildMs > acceptedBoot.startedAtMs &&
           prepared.cache === 'exact' &&
           prepared.buildMs === 0 &&
           prepared.xctestrunPath === prebuilt.xctestrunPath;

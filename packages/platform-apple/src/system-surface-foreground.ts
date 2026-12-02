@@ -1,5 +1,8 @@
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
-import type { SystemSurfaceForegroundProbe } from '@agent-device/capture-kit/snapshot-source-channel';
+import type {
+  SystemSurfaceForegroundInput,
+  SystemSurfaceForegroundProbe,
+} from '@agent-device/capture-kit/snapshot-source-channel';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { isAppleApplicationState } from '@agent-device/kernel/snapshot';
 import { readRunnerSessionLiveness, runAppleRunnerCommand } from './core/runner-client.ts';
@@ -22,7 +25,7 @@ const BACKGROUND_STATES: ReadonlySet<string> = new Set([
  */
 export type ForegroundProbeSession = (
   device: DeviceInfo,
-  input: Readonly<{ signal: AbortSignal; requestId?: string }>,
+  input: SystemSurfaceForegroundInput,
 ) => Promise<Readonly<{ sessionId: string }> | undefined>;
 
 /**
@@ -63,7 +66,7 @@ async function readHostState(
   device: DeviceInfo,
   bundleId: string,
   runnerSessionId: string,
-  input: Readonly<{ signal: AbortSignal; requestId?: string }>,
+  input: SystemSurfaceForegroundInput,
 ): Promise<string | undefined> {
   try {
     // `appState` brings no app forward and binds nothing: it reads the named bundle's
@@ -76,6 +79,7 @@ async function readHostState(
         signal: AbortSignal.any([input.signal, AbortSignal.timeout(HOST_STATE_READ_TIMEOUT_MS)]),
         expectedRunnerSessionId: runnerSessionId,
         foregroundProbe: true,
+        runnerLeaseContext: input.runnerLeaseContext,
         ...(input.requestId ? { requestId: input.requestId } : {}),
       },
     );

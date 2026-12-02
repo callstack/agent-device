@@ -1,3 +1,4 @@
+import { resolveRunnerLogicalLeaseContext } from './lease-context.ts';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import {
   SNAPSHOT_CAPTURE_OPTION_KEYS,
@@ -23,6 +24,7 @@ export function buildRuntimeCaptureInput(
     /** Already-resolved context for repeated captures whose effective flags were composed upstream. */
     context?: DaemonCommandContext;
     meta?: DaemonRequest['meta'];
+    internal?: DaemonRequest['internal'];
     session: SessionState | undefined;
     snapshotScope: string | undefined;
     /**
@@ -34,11 +36,14 @@ export function buildRuntimeCaptureInput(
     signal?: AbortSignal;
   }>,
 ): CaptureSnapshotInput {
-  const { flags, logPath, meta, session, snapshotScope } = params;
+  const { flags, logPath, meta, internal, session, snapshotScope } = params;
   const { appBundleId, trace, surface } = session ?? {};
   const context =
     params.context ??
     contextFromFlags(logPath ?? '', flags, appBundleId, trace?.outPath, meta?.requestId, meta);
+  const runnerLeaseContext = internal?.admittedLease
+    ? resolveRunnerLogicalLeaseContext({ meta, internal })
+    : context.runnerLeaseContext;
   return {
     options: {
       appBundleId,
@@ -48,7 +53,7 @@ export function buildRuntimeCaptureInput(
       includeRects: params.includeRects,
       surface,
     },
-    execution: runtimeExecutionFromContext(context),
+    execution: runtimeExecutionFromContext({ ...context, runnerLeaseContext }),
     ...(params.signal === undefined ? {} : { signal: params.signal }),
   };
 }

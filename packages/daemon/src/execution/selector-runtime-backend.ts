@@ -190,6 +190,7 @@ function createSelectorBackend(params: SelectorRuntimeDeviceParams): AgentDevice
     flags: req.flags,
     logPath: logPath ?? '',
     meta: req.meta,
+    internal: req.internal,
     session,
     snapshotScope: undefined,
   }).execution;

@@ -520,13 +520,12 @@ Direct proxy flow for a remote Mac/simulator:
     export AGENT_DEVICE_SESSION=checkout-agent
     agent-device connect proxy --daemon-base-url https://example.trycloudflare.com/agent-device --daemon-auth-token <token>
     agent-device devices --platform ios
-    agent-device prepare ios-runner --platform ios --device "iPhone 17 Pro"
     agent-device open Maps --platform ios --device "iPhone 17 Pro"
     agent-device snapshot -i --platform ios --device "iPhone 17 Pro"
     agent-device artifacts --json
     agent-device close
     agent-device disconnect
-  Run prepare as soon as the lease names its iOS Simulator, before open. It runs on the Mac with simulator access, using that Mac's Xcode and runner, and it boots a shut-down Simulator while it builds the runner, so the runner is ready before the first interaction. Other setup may overlap it. A lease first taken by open has no advance time to spend.
+  If your setup service allocated a lease bound to an iOS Simulator, run agent-device prepare ios-runner --platform ios with that lease in your connection before open. Prepare runs on the Mac serving the Simulator and can build the runner while the Simulator boots. With a fresh proxy connection, open allocates the lease and warms the runner.
 
 Leased sessions: a connection from connect proxy, connect (cloud), another connect provider, or a remote config that sets leaseProvider leases its device for one agent. Every command on it that takes a session, from connect to disconnect, names its session with --session <name>, AGENT_DEVICE_SESSION, or a config session. A command that takes no session, such as auth, daemon, device, plugins, proxy, or web, runs on no connection. It never reads the active connection or leases a device through a remote config. Without a session, a command that takes one fails with INVALID_ARGS, reason REMOTE_SESSION_REQUIRED, before anything is leased, and never falls back to the connection another agent on the machine saved last. Set AGENT_DEVICE_SESSION once per agent or CI job before connect.
 

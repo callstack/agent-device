@@ -217,6 +217,7 @@ async function runCapture(
           flags,
           logPath: params.logPath ?? '',
           meta: params.req.meta,
+          internal: params.req.internal,
           session,
           snapshotScope,
           includeRects: request.includeRects,

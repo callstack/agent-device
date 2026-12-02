@@ -35,7 +35,10 @@ import {
   assertRequestLeaseAdmissionPreflight,
   scopeRequestSession,
 } from '../sessions/request-admission.ts';
-import { isBoundedCompositeRequest } from '../core/lease-context.ts';
+import {
+  isBoundedCompositeRequest,
+  resolveRunnerLogicalLeaseContext,
+} from '../core/lease-context.ts';
 import {
   admitRequestLeaseForLockedScope,
   cleanupExpiredLeasedSession,
@@ -771,7 +774,7 @@ export async function prepareLockedRequestScope(params: {
     appBundleId?: string,
     traceLogPath?: string,
   ): DaemonCommandContext =>
-    contextFromRequestFlags(logPath, flags, appBundleId, traceLogPath, lockedReq.meta);
+    contextFromRequestFlags(logPath, flags, appBundleId, traceLogPath, lockedReq);
 
   return {
     type: 'scope',
@@ -816,11 +819,12 @@ function contextFromRequestFlags(
   flags: CommandFlags | undefined,
   appBundleId?: string,
   traceLogPath?: string,
-  meta?: DaemonRequest['meta'],
+  req?: Pick<DaemonRequest, 'meta' | 'internal'>,
 ): DaemonCommandContext {
   const requestId = getDiagnosticsMeta().requestId;
   return {
-    ...contextFromFlagsWithLog(logPath, flags, appBundleId, traceLogPath, requestId, meta),
+    ...contextFromFlagsWithLog(logPath, flags, appBundleId, traceLogPath, requestId, req?.meta),
+    runnerLeaseContext: req && resolveRunnerLogicalLeaseContext(req),
     requestId,
   };
 }
