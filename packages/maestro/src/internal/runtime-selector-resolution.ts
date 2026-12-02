@@ -8,11 +8,13 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { MaestroSelector } from './program-ir.ts';
 import { hasMaestroLeafSelectorFields } from './selector-relations.ts';
 import {
+  createMaestroPositionUncertainty,
   selectMaestroPositionMatches,
   type MaestroPositionRelation,
 } from './runtime-target-position.ts';
 import { matchesMaestroTypedSelector, type MaestroFlatSelector } from './runtime-target-policy.ts';
 import {
+  createMaestroSelectorIndeterminateError,
   MAESTRO_SELECTOR_REGEX_REASONS,
   matchesMaestroRegex,
   requiresExactMaestroRegexMatch,
@@ -23,6 +25,7 @@ export type MaestroSelectorResolution = {
   readonly matches: SnapshotNode[];
   /** Matches after applying this selector's own index or no-index ordering policy. */
   readonly indexed: SnapshotNode[];
+  readonly parentMatched: boolean;
   readonly uncertain?: AppError;
 };
 
@@ -46,9 +49,18 @@ export type MaestroSnapshotResolver = {
   resolvePosition(relation: MaestroPositionRelation, anchor: MaestroSelector): SnapshotNode[];
 };
 
+type UncertainNodes = ReadonlySet<SnapshotNode>;
+type CandidateMatch = boolean | 'uncertain';
+type RelationMatch = (node: SnapshotNode) => CandidateMatch;
+type SelectorEntry = Omit<MaestroSelectorResolution, 'uncertain'> & {
+  uncertainNodes?: UncertainNodes;
+  uncertainIndexed?: UncertainNodes;
+};
+
 type MaestroPositionResolution = {
   ordered: SnapshotNode[];
-  candidateIndexes: ReadonlySet<number>;
+  match: RelationMatch;
+  uncertain: boolean;
 };
 
 /** Resolve a recursive selector graph once for one immutable snapshot. */
@@ -59,9 +71,8 @@ export function createMaestroSnapshotResolver(
 ): MaestroSnapshotResolver {
   const visibility = createSnapshotVisibility(snapshot.nodes, probe);
   probe.onVisibilityContextCreated?.();
-  const selectorCache = new WeakMap<MaestroSelector, MaestroSelectorResolution>();
+  const selectorCache = new WeakMap<MaestroSelector, SelectorEntry>();
   const resolving = new WeakSet<MaestroSelector>();
-  let resolutionDepth = 0;
   const ancestorIndexesByNode = new WeakMap<SnapshotNode, ReadonlySet<number>>();
   const positionCaches = new Map<
     MaestroPositionRelation,
@@ -99,10 +110,16 @@ export function createMaestroSnapshotResolver(
     const cached = cache.get(anchor);
     if (cached) return cached;
     probe.onPositionComputed?.(relation, anchor);
-    const ordered = selectMaestroPositionMatches(snapshot.nodes, relation, resolve(anchor).indexed);
-    const resolution = {
+    const { indexed, uncertainIndexed } = resolveEntry(anchor);
+    const ordered = selectMaestroPositionMatches(snapshot.nodes, relation, indexed);
+    const candidateIndexes = new Set(ordered.map((node) => node.index));
+    const uncertainAtPosition =
+      uncertainIndexed && createMaestroPositionUncertainty(relation, uncertainIndexed);
+    const resolution: MaestroPositionResolution = {
       ordered,
-      candidateIndexes: new Set(ordered.map((node) => node.index)),
+      match: (node) =>
+        candidateIndexes.has(node.index) || (uncertainAtPosition?.(node) ? 'uncertain' : false),
+      uncertain: uncertainIndexed !== undefined,
     };
     cache.set(anchor, resolution);
     return resolution;
@@ -111,67 +128,75 @@ export function createMaestroSnapshotResolver(
   const resolvePosition = (
     relation: MaestroPositionRelation,
     anchor: MaestroSelector,
-  ): SnapshotNode[] => resolvePositionEntry(relation, anchor).ordered;
+  ): SnapshotNode[] => {
+    const { ordered, uncertain } = resolvePositionEntry(relation, anchor);
+    if (uncertain) throw createMaestroSelectorIndeterminateError();
+    return ordered;
+  };
 
-  const resolvePositionIndexes = (
-    relation: MaestroPositionRelation,
-    anchor: MaestroSelector,
-  ): ReadonlySet<number> => resolvePositionEntry(relation, anchor).candidateIndexes;
-
-  const resolve = (selector: MaestroSelector): MaestroSelectorResolution => {
+  const resolveEntry = (selector: MaestroSelector): SelectorEntry => {
     const cached = selectorCache.get(selector);
     if (cached) return cached;
     if (resolving.has(selector)) {
       throw new AppError('INVALID_ARGS', 'Maestro selector relations cannot contain cycles.');
     }
     resolving.add(selector);
-    const confirmedUnindexedExistence =
-      resolutionDepth === 0 &&
-      options.confirmedUnindexedExistence === true &&
-      selector.index === undefined;
-    resolutionDepth += 1;
     try {
       probe.onSelectorComputed?.(selector);
-      const { matches, uncertain } = resolveWithoutOwnIndex(
+      const { matches, possible, uncertainNodes, parentMatched } = resolveWithoutOwnIndex(
         snapshot,
         selector,
         parentOf,
         ancestorIndexes,
-        resolve,
-        resolvePositionIndexes,
-        confirmedUnindexedExistence,
+        resolveEntry,
+        resolvePositionEntry,
       );
-      const resolution = {
-        matches,
-        indexed: selectMaestroIndexedMatches(matches, selector.index, options.orderUnindexed),
-        ...(uncertain ? { uncertain } : {}),
-      };
-      selectorCache.set(selector, resolution);
-      return resolution;
+      const selection =
+        possible && uncertainNodes && selector.index !== undefined
+          ? selectPossiblyIndexedMatches(possible, uncertainNodes, selector.index)
+          : {
+              indexed: selectMaestroIndexedMatches(matches, selector.index, options.orderUnindexed),
+              uncertainIndexed: uncertainNodes,
+            };
+      const entry = { matches, uncertainNodes, parentMatched, ...selection };
+      selectorCache.set(selector, entry);
+      return entry;
     } finally {
-      resolutionDepth -= 1;
       resolving.delete(selector);
     }
   };
 
+  const resolve = (selector: MaestroSelector): MaestroSelectorResolution => {
+    const { matches, indexed, parentMatched, uncertainNodes } = resolveEntry(selector);
+    const uncertain = uncertainNodes && createMaestroSelectorIndeterminateError();
+    if (
+      uncertain &&
+      (!options.confirmedUnindexedExistence || selector.index !== undefined || !matches.length)
+    ) {
+      throw uncertain;
+    }
+    return { matches, indexed, parentMatched, ...(uncertain ? { uncertain } : {}) };
+  };
+
   return { visibility, resolve, resolvePosition };
 }
-
-type ResolveSelector = (selector: MaestroSelector) => MaestroSelectorResolution;
-type ResolvePositionIndexes = (
-  relation: MaestroPositionRelation,
-  anchor: MaestroSelector,
-) => ReadonlySet<number>;
 
 function resolveWithoutOwnIndex(
   snapshot: SnapshotState,
   selector: MaestroSelector,
   parentOf: (node: SnapshotNode) => SnapshotNode | undefined,
   ancestorIndexes: (node: SnapshotNode) => ReadonlySet<number>,
-  resolve: ResolveSelector,
-  resolvePositionIndexes: ResolvePositionIndexes,
-  confirmedUnindexedExistence: boolean,
-): { matches: SnapshotNode[]; uncertain?: AppError } {
+  resolve: (selector: MaestroSelector) => SelectorEntry,
+  resolvePosition: (
+    relation: MaestroPositionRelation,
+    anchor: MaestroSelector,
+  ) => MaestroPositionResolution,
+): {
+  matches: SnapshotNode[];
+  possible?: SnapshotNode[];
+  uncertainNodes?: UncertainNodes;
+  parentMatched: boolean;
+} {
   const {
     index: _index,
     childOf,
@@ -184,75 +209,111 @@ function resolveWithoutOwnIndex(
     ...leaf
   } = selector;
   let narrowed: SnapshotNode[] | undefined;
-  let relationUncertainty: AppError | undefined;
-  const narrow = (resolveFilter: () => (node: SnapshotNode) => boolean): void => {
+  let uncertainNodes: Set<SnapshotNode> | undefined;
+  let parentMatched = true;
+  const narrow = (resolveFilter: () => RelationMatch): void => {
     if (narrowed?.length === 0) return;
-    try {
-      narrowed = (narrowed ?? snapshot.nodes).filter(resolveFilter());
-    } catch (error) {
-      if (!isIndeterminateRegexError(error)) throw error;
-      relationUncertainty ??= error;
-    }
+    const match = resolveFilter();
+    narrowed = (narrowed ?? snapshot.nodes).filter((node) => {
+      const result = match(node);
+      if (result === false) uncertainNodes?.delete(node);
+      if (result === 'uncertain') (uncertainNodes ??= new Set()).add(node);
+      return result !== false;
+    });
   };
   if (childOf) {
     narrow(() => {
-      const parentIndexes = new Set(resolve(childOf).indexed.map((node) => node.index));
-      return (node) => setsIntersect(ancestorIndexes(node), parentIndexes);
+      const { indexed, uncertainIndexed } = resolve(childOf);
+      parentMatched = indexed.length > 0 || uncertainIndexed !== undefined;
+      const parentIndexes = new Set(indexed.map((node) => node.index));
+      const possibleParents = new Set<number>();
+      for (const node of uncertainIndexed ?? []) possibleParents.add(node.index);
+      return (node) => {
+        const ancestors = ancestorIndexes(node);
+        return (
+          setsIntersect(ancestors, parentIndexes) ||
+          (setsIntersect(ancestors, possibleParents) ? 'uncertain' : false)
+        );
+      };
     });
   }
   if (containsChild) {
     narrow(() => {
-      const matchedParentIndexes = new Set(
-        resolve(containsChild)
-          .indexed.map(parentOf)
-          .filter((node): node is SnapshotNode => node !== undefined)
-          .map((node) => node.index),
-      );
-      return (node) => matchedParentIndexes.has(node.index);
+      const { indexed, uncertainIndexed } = resolve(containsChild);
+      const parents = new Set(indexed.map((node) => parentOf(node)?.index));
+      const possibleParents = new Set<number | undefined>();
+      for (const node of uncertainIndexed ?? []) possibleParents.add(parentOf(node)?.index);
+      return (node) =>
+        parents.has(node.index) || (possibleParents.has(node.index) ? 'uncertain' : false);
     });
   }
   for (const nested of containsDescendants ?? []) {
     narrow(() => {
-      const indexes = collectContainingAncestorIndexes(resolve(nested).indexed, ancestorIndexes);
-      return (node) => indexes.has(node.index);
+      const { indexed, uncertainIndexed } = resolve(nested);
+      const indexes = collectContainingAncestorIndexes(indexed, ancestorIndexes);
+      const possibleAncestors = collectContainingAncestorIndexes(
+        uncertainIndexed ?? [],
+        ancestorIndexes,
+      );
+      return (node) =>
+        indexes.has(node.index) || (possibleAncestors.has(node.index) ? 'uncertain' : false);
     });
   }
   for (const [relation, anchor] of positionalSelectors(selector)) {
-    narrow(() => {
-      const relatedIndexes = resolvePositionIndexes(relation, anchor);
-      return (node) => relatedIndexes.has(node.index);
-    });
+    narrow(() => resolvePosition(relation, anchor).match);
   }
-  const scope = narrowed ?? snapshot.nodes;
-  if (scope.length === 0) return { matches: [] };
-  if (relationUncertainty) throw relationUncertainty;
-  return resolveLeafMatches(scope, leaf, confirmedUnindexedExistence);
+  return {
+    ...resolveLeafMatches(narrowed ?? snapshot.nodes, leaf, selector.index, uncertainNodes),
+    parentMatched,
+  };
 }
 
 function resolveLeafMatches(
   scope: readonly SnapshotNode[],
   leaf: MaestroFlatSelector,
-  confirmedUnindexedExistence: boolean,
-): { matches: SnapshotNode[]; uncertain?: AppError } {
-  if (!hasMaestroLeafSelectorFields(leaf)) return { matches: [...scope] };
-  let uncertain: AppError | undefined;
-  const matches = scope.filter((node) => {
-    try {
-      return matchesMaestroTypedSelector(node, leaf);
-    } catch (error) {
-      if (!isIndeterminateRegexError(error)) throw error;
-      uncertain ??= error;
-      return false;
+  index: MaestroSelector['index'],
+  uncertainNodes: Set<SnapshotNode> | undefined,
+): Omit<ReturnType<typeof resolveWithoutOwnIndex>, 'parentMatched'> {
+  if (scope.length === 0) return { matches: [] };
+  const hasLeaf = hasMaestroLeafSelectorFields(leaf);
+  const matches: SnapshotNode[] = [];
+  let possible: SnapshotNode[] | undefined;
+  let leafMatched = false;
+  for (const node of scope) {
+    const result = hasLeaf ? matchLeaf(node, leaf) : true;
+    if (result === false) {
+      uncertainNodes?.delete(node);
+      continue;
     }
-  });
-  if (matches.length === 0) {
+    if (result === true) leafMatched = true;
+    if (result === 'uncertain') (uncertainNodes ??= new Set()).add(node);
+    if (uncertainNodes?.has(node)) {
+      if (index !== undefined) (possible ??= [...matches]).push(node);
+    } else {
+      matches.push(node);
+      possible?.push(node);
+    }
+  }
+  if (!leafMatched) {
     const longPattern = [leaf.id, leaf.text].find(
       (pattern) => pattern !== undefined && requiresExactMaestroRegexMatch(pattern),
     );
     if (longPattern !== undefined) matchesMaestroRegex('', longPattern);
   }
-  if (uncertain && (!confirmedUnindexedExistence || matches.length === 0)) throw uncertain;
-  return { matches, ...(uncertain ? { uncertain } : {}) };
+  return {
+    matches,
+    possible,
+    uncertainNodes: uncertainNodes?.size ? uncertainNodes : undefined,
+  };
+}
+
+function matchLeaf(node: SnapshotNode, leaf: MaestroFlatSelector): CandidateMatch {
+  try {
+    return matchesMaestroTypedSelector(node, leaf);
+  } catch (error) {
+    if (!isIndeterminateRegexError(error)) throw error;
+    return 'uncertain';
+  }
 }
 
 function isIndeterminateRegexError(error: unknown): error is AppError {
@@ -263,7 +324,7 @@ function isIndeterminateRegexError(error: unknown): error is AppError {
 }
 
 function collectContainingAncestorIndexes(
-  nodes: readonly SnapshotNode[],
+  nodes: Iterable<SnapshotNode>,
   ancestorIndexes: (node: SnapshotNode) => ReadonlySet<number>,
 ): Set<number> {
   const containingIndexes = new Set<number>();
@@ -274,7 +335,9 @@ function collectContainingAncestorIndexes(
 }
 
 function setsIntersect(left: ReadonlySet<number>, right: ReadonlySet<number>): boolean {
-  for (const value of left) if (right.has(value)) return true;
+  if (right.size) {
+    for (const value of left) if (right.has(value)) return true;
+  }
   return false;
 }
 
@@ -297,6 +360,29 @@ function selectMaestroIndexedMatches(
   if (index === undefined) return orderUnindexed ? orderUnindexed(matches) : [...matches];
   const selected = sortMaestroMatchesForIndex(matches)[resolveMaestroSelectorIndex(index)];
   return selected ? [selected] : [];
+}
+
+function selectPossiblyIndexedMatches(
+  nodes: readonly SnapshotNode[],
+  uncertain: UncertainNodes,
+  index: number | string,
+): Pick<SelectorEntry, 'indexed' | 'uncertainIndexed'> {
+  const desiredIndex = resolveMaestroSelectorIndex(index);
+  const possible = new Set<SnapshotNode>();
+  let definiteBefore = 0;
+  let uncertainBefore = 0;
+  const ordered = sortMaestroMatchesForIndex(nodes);
+  for (const node of ordered) {
+    if (definiteBefore > desiredIndex) break;
+    const isUncertain = uncertain.has(node);
+    if (definiteBefore + uncertainBefore >= desiredIndex) {
+      if (!isUncertain && uncertainBefore === 0) return { indexed: [node] };
+      possible.add(node);
+    }
+    if (isUncertain) uncertainBefore += 1;
+    else definiteBefore += 1;
+  }
+  return { indexed: [], ...(possible.size ? { uncertainIndexed: possible } : {}) };
 }
 
 export function selectMaestroIndexedNode(

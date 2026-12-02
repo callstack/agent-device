@@ -3,6 +3,8 @@ import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { MaestroSelector } from '../program-ir.ts';
 import { createMaestroSnapshotResolver } from '../runtime-selector-resolution.ts';
 import type { MaestroPositionRelation } from '../runtime-target-position.ts';
+import { matchMaestroCandidatesWithResolver } from '../runtime-target-ranking.ts';
+import { resolveMaestroTargetFromSnapshot } from '../runtime-targets.ts';
 import { makeSnapshot } from './runtime-target-fixtures.ts';
 
 test('computes recursive selector sets once per snapshot instead of once per candidate', () => {
@@ -90,6 +92,17 @@ test('action resolution ignores an unrelated multiline value within the regex le
   expect(match.matches.map((node) => node.index)).toEqual([1]);
 });
 
+test('action resolution skips line starts that share only the first literal character', () => {
+  const snapshot = makeSnapshot([
+    { index: 0, label: 'Shipping info\n'.repeat(800) },
+    { index: 1, label: 'Sign in', rect: { x: 0, y: 0, width: 40, height: 20 } },
+  ]);
+
+  expect(
+    resolveMaestroTargetFromSnapshot(snapshot, { selector: { text: 'Sign (in|up).*' } }, 'android'),
+  ).toMatchObject({ ok: true, node: { index: 1 } });
+});
+
 test('an exact long selector checks every candidate before refusing regex execution', () => {
   const pattern = `Total: 12.5 ${'x'.repeat(300)}`;
   const resolver = createMaestroSnapshotResolver(
@@ -166,6 +179,118 @@ test('an empty relation scope skips later relations with uncertain matches', () 
     [],
   );
   expect(() => resolver.resolve({ containsChild: uncertain })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+});
+
+test('ranking reuses the parent result after a definite relation miss', () => {
+  const childOf = { text: 'Summary' };
+  const computed: MaestroSelector[] = [];
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, label: 'Summ', textClipped: true },
+      { index: 1, identifier: 'row', parentIndex: 0 },
+    ]),
+    { onSelectorComputed: (selector) => computed.push(selector) },
+  );
+
+  expect(
+    matchMaestroCandidatesWithResolver({ childOf, containsChild: { id: 'missing' } }, resolver)
+      .matches,
+  ).toEqual([]);
+  expect(computed.filter((selector) => selector === childOf)).toHaveLength(1);
+});
+
+test('a definite leaf ID miss discards uncertainty from an otherwise viable relation', () => {
+  const snapshot = makeSnapshot([
+    { index: 0, label: 'Summ', textClipped: true },
+    { index: 1, identifier: 'row', parentIndex: 0 },
+  ]);
+  const childOf = { text: 'Summary' };
+
+  expect(
+    resolveMaestroTargetFromSnapshot(snapshot, { selector: { id: 'missing', childOf } }, 'android'),
+  ).toMatchObject({
+    ok: false,
+    failureReason: 'selector-did-not-match',
+    evidence: { matched: false },
+  });
+  expect(() =>
+    resolveMaestroTargetFromSnapshot(snapshot, { selector: { id: 'row', childOf } }, 'android'),
+  ).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+});
+
+test.each(['containsChild', 'containsDescendants'] as const)(
+  '%s only retains uncertainty in the subtree with the clipped source',
+  (relation) => {
+    const resolver = createMaestroSnapshotResolver(
+      makeSnapshot([
+        { index: 0, identifier: 'summary' },
+        { index: 1, label: 'Ready', parentIndex: 0 },
+        { index: 2, identifier: 'archive' },
+        { index: 3, label: 'Rea', textClipped: true, parentIndex: 2 },
+      ]),
+    );
+    const nested = { text: 'Ready' };
+    const scope =
+      relation === 'containsChild' ? { containsChild: nested } : { containsDescendants: [nested] };
+
+    expect(resolver.resolve({ id: 'summary', ...scope }).matches.map((node) => node.index)).toEqual(
+      [0],
+    );
+    expect(() => resolver.resolve({ id: 'archive', ...scope })).toThrow(
+      expect.objectContaining({
+        details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+      }),
+    );
+  },
+);
+
+test('nested indexed relations retain only possible selections in their scope', () => {
+  const rect = (y: number) => ({ x: 0, y, width: 40, height: 20 });
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, label: 'Summary', rect: rect(0) },
+      { index: 1, identifier: 'confirmed', parentIndex: 0, rect: rect(20) },
+      { index: 2, label: 'Summ', textClipped: true, rect: rect(100) },
+      { index: 3, identifier: 'possible', parentIndex: 2, rect: rect(120) },
+    ]),
+  );
+
+  expect(
+    resolver.resolve({ childOf: { text: 'Summary', index: 0 } }).matches.map((node) => node.index),
+  ).toEqual([1]);
+  expect(
+    resolver.resolve({ id: 'confirmed', childOf: { text: 'Summary', index: 1 } }).matches,
+  ).toEqual([]);
+  expect(() =>
+    resolver.resolve({ id: 'possible', childOf: { text: 'Summary', index: 1 } }),
+  ).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
+    }),
+  );
+});
+
+test('positional uncertainty only reaches candidates on the applicable side', () => {
+  const rect = (y: number) => ({ x: 0, y, width: 40, height: 20 });
+  const resolver = createMaestroSnapshotResolver(
+    makeSnapshot([
+      { index: 0, label: 'Summ', textClipped: true, rect: rect(100) },
+      { index: 1, identifier: 'above', rect: rect(20) },
+      { index: 2, identifier: 'below', rect: rect(150) },
+    ]),
+  );
+  const below = { text: 'Summary' };
+
+  expect(resolver.resolve({ id: 'above', below }).matches).toEqual([]);
+  expect(() => resolver.resolve({ id: 'below', below })).toThrow(
     expect.objectContaining({
       details: expect.objectContaining({ reason: 'maestro_selector_regex_indeterminate' }),
     }),

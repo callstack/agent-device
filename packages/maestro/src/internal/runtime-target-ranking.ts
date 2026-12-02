@@ -74,9 +74,7 @@ export function matchMaestroCandidatesWithResolver(
   selector: MaestroSelector,
   resolver: MaestroSnapshotResolver,
 ): MaestroCandidateMatches {
-  const { matches, uncertain } = resolver.resolve(selector);
-  const parentMatched =
-    selector.childOf === undefined || resolver.resolve(selector.childOf).indexed.length > 0;
+  const { matches, parentMatched, uncertain } = resolver.resolve(selector);
   return { matches, parentMatched, ...(uncertain ? { uncertain } : {}) };
 }
 

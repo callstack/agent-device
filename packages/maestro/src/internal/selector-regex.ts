@@ -270,12 +270,18 @@ function assertBoundedMaestroPattern(
   for (const alternative of parsed.alternatives) {
     for (const path of expandedPaths(alternative.elements)) assertDisjointQuantifiers(path);
   }
-  const first = parsed.alternatives.length === 1 ? parsed.alternatives[0]?.elements[0] : undefined;
+  let initialLiteral = '';
+  if (parsed.alternatives.length === 1) {
+    for (const element of parsed.alternatives[0]!.elements) {
+      if (element.type !== 'Character') break;
+      initialLiteral += element.raw;
+    }
+  }
   return {
     canSpanLines: parsed.alternatives.some((alternative) =>
       alternative.elements.some(elementCanSpanLines),
     ),
-    ...(first?.type === 'Character' ? { initialLiteral: new RegExp(first.raw, 'iy') } : {}),
+    ...(initialLiteral ? { initialLiteral: new RegExp(initialLiteral, 'iy') } : {}),
   };
 }
 

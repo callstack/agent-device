@@ -69,3 +69,16 @@ function isFiniteRect(rect: Rect | undefined): rect is Rect {
 function centerCoordinate(origin: number, size: number): number {
   return origin + Math.trunc(size / 2);
 }
+
+export function createMaestroPositionUncertainty(
+  relation: MaestroPositionRelation,
+  anchors: Iterable<SnapshotNode>,
+): ((node: SnapshotNode) => boolean) | undefined {
+  let extreme: Rect | undefined;
+  for (const { rect } of anchors) {
+    if (isFiniteRect(rect) && (!extreme || qualifies(relation, extreme, rect))) extreme = rect;
+  }
+  if (!extreme) return undefined;
+  const anchor = extreme;
+  return (node) => isFiniteRect(node.rect) && qualifies(relation, node.rect, anchor);
+}
