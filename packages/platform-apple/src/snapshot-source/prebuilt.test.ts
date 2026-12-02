@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
@@ -9,8 +9,9 @@ import { PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, readPackagedSnapshotBridge } from '.
 import type { SnapshotSourceHost } from './types.ts';
 import { writePackagedBridgeFixture } from './prebuilt.fixtures.ts';
 
-const host: Pick<SnapshotSourceHost, 'exists' | 'stat' | 'readText' | 'readBinary'> = {
+const host: Pick<SnapshotSourceHost, 'exists' | 'stat' | 'access' | 'readText' | 'readBinary'> = {
   exists: existsSync,
+  access,
   readBinary: readFile,
   readText: (filePath: string, options?: { signal?: AbortSignal }) =>
     readFile(filePath, { ...options, encoding: 'utf8' }),
@@ -32,7 +33,7 @@ async function setup() {
 
 test('the verified binary digest is the identity even when sources are identical', async () => {
   const { manifest, binaryPath, manifestPath, resolve } = await setup();
-  await expect(resolve()).resolves.toEqual({
+  await expect(resolve()).resolves.toMatchObject({
     path: binaryPath,
     binarySha256: manifest.binarySha256,
   });
@@ -41,7 +42,7 @@ test('the verified binary digest is the identity even when sources are identical
   const binarySha256 = createHash('sha256').update(otherBytes).digest('hex');
   await writeFile(binaryPath, otherBytes);
   await writeFile(manifestPath, JSON.stringify({ ...manifest, binarySha256 }));
-  await expect(resolve()).resolves.toEqual({ path: binaryPath, binarySha256 });
+  await expect(resolve()).resolves.toMatchObject({ path: binaryPath, binarySha256 });
 });
 
 test.each([
@@ -96,6 +97,17 @@ test('refuses changed binary bytes and a binary without execute permissions', as
   });
   await chmod(binaryPath, 0o644);
   await expect(resolve()).rejects.toMatchObject({ failureCode: 'packaged-bridge-not-executable' });
+});
+
+test('reports a typed refusal when the launching user lacks execute access', async () => {
+  const { resolve } = await setup();
+  await expect(
+    resolve({
+      access: async () => {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      },
+    }),
+  ).rejects.toMatchObject({ failureCode: 'packaged-bridge-not-executable' });
 });
 
 test('distinguishes an incomplete package, an invalid file, and an absent bridge', async () => {

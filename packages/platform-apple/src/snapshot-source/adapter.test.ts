@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import {
@@ -15,6 +16,7 @@ import { ADAPTER_KEYBOARD_CASES } from './adapter-keyboard.fixtures.ts';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
 import { createAdapterHost, targetForTest, type AdapterFixture } from './adapter.fixtures.ts';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
+import { PACKAGED_BRIDGE_MANIFEST } from './prebuilt.ts';
 
 test('the Simulator AX source returns raw acquisition facts and discloses unsupported facets', async () => {
   const root = await mkdtempForTest('agent-device-snapshot-adapter-');
@@ -103,6 +105,51 @@ test('the Simulator AX source returns raw acquisition facts and discloses unsupp
   } finally {
     await source.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a replaced installation starts a new guest from its own verified bytes', async () => {
+  const root = await mkdtempForTest('snapshot-bridge-replaced-');
+  const fixture = await createAdapterHost(root);
+  const startedPaths: string[] = [];
+  const source = createSimulatorSnapshotSource({
+    host: {
+      ...fixture.host,
+      start: (target, bridgePath, socketPath, options) => {
+        startedPaths.push(bridgePath);
+        return fixture.host.start(target, bridgePath, socketPath, options);
+      },
+    },
+  });
+  const input = {
+    target: { ...targetForTest(), generation: 'installed-bridge-test' },
+    hint: deriveIosCaptureHint(createIosSnapshotRequest({})),
+  };
+  try {
+    await expect(source.acquire(input)).resolves.toMatchObject({ stage: 'acquired' });
+    await expect(source.acquire(input)).resolves.toMatchObject({ stage: 'acquired' });
+    expect(startedPaths).toHaveLength(1);
+    expect(fixture.binaryReads).toBe(1);
+
+    const [firstPath] = startedPaths;
+    const firstBytes = await readFile(fixture.binaryPath);
+    const newBytes = Buffer.from('new bridge generation');
+    const binarySha256 = createHash('sha256').update(newBytes).digest('hex');
+    const manifestPath = path.join(path.dirname(fixture.binaryPath), PACKAGED_BRIDGE_MANIFEST);
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    await writeFile(fixture.binaryPath, newBytes);
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, binarySha256 }));
+
+    await expect(source.acquire(input)).resolves.toMatchObject({ stage: 'acquired' });
+    expect(startedPaths).toHaveLength(2);
+    expect(fixture.binaryReads).toBe(2);
+    expect(await readFile(firstPath!)).toEqual(firstBytes);
+    expect(await readFile(startedPaths[1]!)).toEqual(newBytes);
+  } finally {
+    await source.close();
+  }
+  for (const filePath of startedPaths) {
+    await expect(readFile(filePath)).rejects.toMatchObject({ code: 'ENOENT' });
   }
 });
 

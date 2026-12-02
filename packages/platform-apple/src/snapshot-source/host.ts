@@ -4,12 +4,16 @@ import path from 'node:path';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
+  accessHostFile,
+  chmodHostFile,
   ensureHostDirectory,
   hostFileExistsSync,
   hostFileStat,
+  makeHostTemporaryDirectory,
   readHostBinaryFile,
   readHostTextFile,
   removeHostPath,
+  writeHostBinaryFile,
 } from '@agent-device/host-kit/host-file';
 import { hostProcessId, signalProcessGroupBestEffort } from '@agent-device/host-kit/process';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
@@ -29,6 +33,8 @@ export function createSnapshotSourceHost(host: HostEnvironment): SnapshotSourceH
     processId: hostProcessId,
     exists: hostFileExistsSync,
     stat: hostFileStat,
+    access: accessHostFile,
+    stageBridge,
     readText: readHostTextFile,
     readBinary: readHostBinaryFile,
     ensureDirectory: ensureHostDirectory,
@@ -40,6 +46,19 @@ export function createSnapshotSourceHost(host: HostEnvironment): SnapshotSourceH
     withDiagnosticTimer,
     readTargetProcessStartTime: readSnapshotTargetProcessStartTime,
   };
+}
+
+async function stageBridge(bytes: Uint8Array, binarySha256: string) {
+  const directory = await makeHostTemporaryDirectory('agent-device-snapshot-bridge-');
+  const binaryPath = path.join(directory, binarySha256);
+  try {
+    await writeHostBinaryFile(binaryPath, bytes);
+    await chmodHostFile(binaryPath, 0o500);
+    return { path: binaryPath, binarySha256, directory };
+  } catch (error) {
+    await removeHostPath(directory);
+    throw error;
+  }
 }
 
 function startSnapshotBridge(

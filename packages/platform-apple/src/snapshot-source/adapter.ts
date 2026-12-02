@@ -43,7 +43,11 @@ export function createSimulatorSnapshotSource(
           await manager.request({ ...read, target, bridge, readinessDeadline });
       },
       close: async () => {
-        await Promise.all([preparation.close(), manager.close()]);
+        try {
+          await manager.close();
+        } finally {
+          await preparation.close();
+        }
       },
     },
   });

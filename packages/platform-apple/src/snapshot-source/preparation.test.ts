@@ -41,7 +41,9 @@ test('a failed package read retries after the existing preparation retry interva
     });
     expect(fixture.binaryReads).toBe(0);
     clockMs += 1_000;
-    await expect(prepare()).resolves.toMatchObject({ path: fixture.binaryPath });
+    await expect(prepare()).resolves.toMatchObject({
+      binarySha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
     expect(fixture.binaryReads).toBe(1);
   } finally {
     await preparation.close();

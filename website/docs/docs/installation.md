@@ -114,8 +114,9 @@ remote Mac, the daemon uses the bridge from its own installed version. Xcode is 
 to run the Simulator and the XCTest runner.
 
 If the bridge files are missing, stale, unreadable, or damaged, debug diagnostics report a
-`packaged-bridge-*` refusal. Reinstall `agent-device` on the Mac that runs the daemon. Captures
-that allow fallback can use the XCTest runner while the bridge is unavailable.
+`packaged-bridge-*` refusal. Reinstall `agent-device` on the Mac that runs the daemon. Restart
+that daemon, then retry the capture. Captures that allow fallback can use the XCTest runner
+while the bridge is unavailable.
 
 ## iOS physical device prerequisites
 

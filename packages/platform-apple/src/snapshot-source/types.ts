@@ -2,6 +2,7 @@ import type { ExecResult } from '@agent-device/host-kit/command';
 import type { CaptureHint, IosViewportEvidence } from '@agent-device/contracts/ios-snapshot';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import type {
+  accessHostFile,
   ensureHostDirectory,
   hostFileExistsSync,
   hostFileStat,
@@ -71,6 +72,11 @@ export type SnapshotSourceHost = Readonly<{
   processId(): number;
   exists: typeof hostFileExistsSync;
   stat: typeof hostFileStat;
+  access: typeof accessHostFile;
+  stageBridge(
+    bytes: Uint8Array,
+    digest: string,
+  ): Promise<SnapshotSourceBridgeBinary & { directory: string }>;
   readText: typeof readHostTextFile;
   readBinary: typeof readHostBinaryFile;
   ensureDirectory: typeof ensureHostDirectory;

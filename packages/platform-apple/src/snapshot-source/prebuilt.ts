@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import path from 'node:path';
-import { fingerprintNativeBuildSource, sha256NativeBuildFile } from '../native-build/cache.ts';
+import { fingerprintNativeBuildSource } from '../native-build/cache.ts';
 import { SNAPSHOT_BRIDGE_SOURCE_FILENAMES } from './cache-identity.ts';
 import { remainingSnapshotSourceMs, type SnapshotSourceDeadline } from './deadline.ts';
 import { asSnapshotSourceError, snapshotSourceError } from './errors.ts';
@@ -22,13 +24,32 @@ export type PackagedSnapshotBridgeManifest = Readonly<{
 }>;
 
 const SHA256 = /^[0-9a-f]{64}$/;
-type ArtifactHost = Pick<SnapshotSourceHost, 'exists' | 'stat' | 'readText' | 'readBinary'>;
+type ArtifactHost = Pick<
+  SnapshotSourceHost,
+  'exists' | 'stat' | 'access' | 'readText' | 'readBinary'
+>;
+
+/** Changes when an installed executable or its manifest is replaced or modified. */
+export async function readPackagedSnapshotBridgeGeneration(
+  host: Pick<ArtifactHost, 'stat'>,
+  projectRoot: string,
+  deadline: SnapshotSourceDeadline,
+): Promise<string> {
+  const members = await Promise.all(
+    [PACKAGED_BRIDGE_FILENAME, PACKAGED_BRIDGE_MANIFEST].map(async (name) => {
+      const filePath = path.join(projectRoot, PACKAGED_BRIDGE_DIRECTORY, name);
+      const stat = await artifactOperation(filePath, deadline, () => statIfPresent(host, filePath));
+      return stat && [stat.dev, stat.ino, stat.ctimeMs, stat.mtimeMs, stat.mode, stat.size];
+    }),
+  );
+  return JSON.stringify([projectRoot, ...members]);
+}
 
 export async function readPackagedSnapshotBridge(input: {
   host: ArtifactHost;
   projectRoot: string;
   deadline: SnapshotSourceDeadline;
-}): Promise<SnapshotSourceBridgeBinary> {
+}): Promise<SnapshotSourceBridgeBinary & { bytes: Buffer }> {
   const { host, projectRoot, deadline } = input;
   const directory = path.join(projectRoot, PACKAGED_BRIDGE_DIRECTORY);
   const binaryPath = path.join(directory, PACKAGED_BRIDGE_FILENAME);
@@ -54,6 +75,22 @@ export async function readPackagedSnapshotBridge(input: {
     throw snapshotSourceError('unsupported', 'packaged-bridge-not-executable', { binaryPath });
   }
 
+  await artifactOperation(binaryPath, deadline, async () => {
+    try {
+      await host.access(binaryPath, constants.X_OK);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EACCES') {
+        throw snapshotSourceError(
+          'unsupported',
+          'packaged-bridge-not-executable',
+          { binaryPath },
+          error,
+        );
+      }
+      throw error;
+    }
+  });
+
   const manifestText = await artifactOperation(manifestPath, deadline, () =>
     host.readText(manifestPath, { signal: deadline.signal }),
   );
@@ -78,16 +115,14 @@ export async function readPackagedSnapshotBridge(input: {
     throw snapshotSourceError('unsupported', 'packaged-bridge-identity-mismatch', { manifestPath });
   }
 
-  const binarySha256 = await artifactOperation(binaryPath, deadline, () =>
-    sha256NativeBuildFile(
-      { readBinary: (filePath) => host.readBinary(filePath, { signal: deadline.signal }) },
-      binaryPath,
-    ),
+  const bytes = await artifactOperation(binaryPath, deadline, () =>
+    host.readBinary(binaryPath, { signal: deadline.signal }),
   );
+  const binarySha256 = createHash('sha256').update(bytes).digest('hex');
   if (binarySha256 !== manifest.binarySha256) {
     throw snapshotSourceError('unsupported', 'packaged-bridge-checksum-mismatch', { binaryPath });
   }
-  return { path: binaryPath, binarySha256 };
+  return { path: binaryPath, binarySha256, bytes };
 }
 
 function parseManifest(text: string, manifestPath: string): PackagedSnapshotBridgeManifest {
@@ -130,7 +165,7 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-async function statIfPresent(host: ArtifactHost, filePath: string) {
+async function statIfPresent(host: Pick<ArtifactHost, 'stat'>, filePath: string) {
   try {
     return await host.stat(filePath);
   } catch (error) {

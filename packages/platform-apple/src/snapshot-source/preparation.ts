@@ -1,4 +1,8 @@
-import { PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, readPackagedSnapshotBridge } from './prebuilt.ts';
+import {
+  PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS,
+  readPackagedSnapshotBridge,
+  readPackagedSnapshotBridgeGeneration,
+} from './prebuilt.ts';
 import { createDetachedAttempts } from '../detached-attempt.ts';
 import {
   createSnapshotSourceDeadline,
@@ -26,7 +30,8 @@ export function createSnapshotBridgePreparation(
 ): SnapshotBridgePreparation {
   const now = deps.now ?? Date.now;
   const running = new Set<Promise<SnapshotSourceBridgeBinary>>();
-  let verified: SnapshotSourceBridgeBinary | undefined;
+  const stagedDirectories = new Set<string>();
+  let verified: { generation: string; binary: SnapshotSourceBridgeBinary } | undefined;
   const attempts = createDetachedAttempts<SnapshotSourceBridgeBinary>({
     waitMs: SNAPSHOT_BRIDGE_PREPARATION_WAIT_BUDGET_MS,
     waitGrant: 'first-caller',
@@ -34,30 +39,45 @@ export function createSnapshotBridgePreparation(
     now,
   });
 
-  async function verify(signal: AbortSignal): Promise<SnapshotSourceBridgeBinary> {
+  async function verify(
+    signal: AbortSignal,
+    root: string,
+    generation: string,
+  ): Promise<SnapshotSourceBridgeBinary> {
     const deadline = createSnapshotSourceDeadline(PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, signal, now);
-    const binary = await deps.host.withDiagnosticTimer(
+    const artifact = await deps.host.withDiagnosticTimer(
       'ios.snapshot-source.prepare',
       () =>
         readPackagedSnapshotBridge({
           host: deps.host,
-          projectRoot: deps.host.projectRoot(),
+          projectRoot: root,
           deadline,
         }),
       { producer: deps.producer },
     );
+    if ((await readPackagedSnapshotBridgeGeneration(deps.host, root, deadline)) !== generation) {
+      throw snapshotSourceError('preparing', 'packaged-bridge-changed');
+    }
+    const { directory, ...binary } = await deps.host
+      .stageBridge(artifact.bytes, artifact.binarySha256)
+      .catch((error: unknown) => {
+        throw snapshotSourceError('unsupported', 'packaged-bridge-stage-failed', {}, error);
+      });
+    stagedDirectories.add(directory);
     remainingSnapshotSourceMs(deadline, 'packaged-bridge-deadline');
     deps.host.emitDiagnostic({ phase: 'ios.snapshot-source.binary', data: { origin: 'package' } });
-    verified = binary;
+    verified = { generation, binary };
     return binary;
   }
 
   return {
     readyBinary: async (deadline, code, readinessDeadline = deadline) => {
-      if (verified) return verified;
-      return await attempts.value('package', {
+      const root = deps.host.projectRoot();
+      const generation = await readPackagedSnapshotBridgeGeneration(deps.host, root, deadline);
+      if (verified?.generation === generation) return verified.binary;
+      return await attempts.value(generation, {
         start: (signal) => {
-          const work = verify(signal);
+          const work = verify(signal, root, generation);
           running.add(work);
           void work.finally(() => running.delete(work)).catch(() => {});
           return work;
@@ -70,6 +90,8 @@ export function createSnapshotBridgePreparation(
       verified = undefined;
       attempts.close();
       await Promise.allSettled(running);
+      await Promise.all([...stagedDirectories].map((directory) => deps.host.remove(directory)));
+      stagedDirectories.clear();
     },
   };
 }
