@@ -179,7 +179,8 @@ export class SessionStore {
     return this.sessions.delete(ref.address);
   }
 
-  tryRetainExecutionHost(host: RetainedExecutionHost): boolean {
+  /** Keeps one cleanup record per lease and device, even when prepare uses a new session address. */
+  ensureRetainedExecutionHost(host: RetainedExecutionHost): boolean {
     const current = this.retainedExecutionHosts.get(host.device.id);
     if (current) return current.lease.leaseId === host.lease.leaseId;
     this.retainedExecutionHosts.set(host.device.id, host);

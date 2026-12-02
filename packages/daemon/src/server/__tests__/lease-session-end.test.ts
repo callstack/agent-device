@@ -175,37 +175,43 @@ test.each([false, true])(
   },
 );
 
-test('a sessionless replacement cannot erase the previous lease cleanup while it waits', async () => {
-  const sessionStore = makeSessionStore();
-  const old = retainExecutionHost(sessionStore);
-  const cleanup = vi.fn(async () => {});
-  const { executionLocks, ender } = leaseSessionEnd(sessionStore, async () => {}, cleanup);
-  const { promise: unlocked, resolve: unlock } = Promise.withResolvers<void>();
-  const held = withRequestExecutionLockKeys(
-    executionLocks,
-    existingSessionExecutionLockKeys('replacement', old.session.device.id),
-    async () => {
-      await unlocked;
-      expect(
-        sessionStore.tryRetainExecutionHost({
-          address: 'replacement',
-          device: old.session.device,
-          lease: { leaseId: 'lease-2', tenantId: 'tenant-b', runId: 'run-2' },
-        }),
-      ).toBe(false);
-    },
-  );
-  await settle();
-  const ending = ender.end('lease-1', 'LEASE_RELEASED');
-  await settle();
-  unlock();
-  await held;
-  await ending;
+test.each([
+  { leaseId: 'lease-1', accepted: true },
+  { leaseId: 'lease-2', accepted: false },
+])(
+  'sessionless prepare under $leaseId preserves the queued cleanup for lease-1',
+  async ({ leaseId, accepted }) => {
+    const sessionStore = makeSessionStore();
+    const old = retainExecutionHost(sessionStore);
+    const cleanup = vi.fn(async () => {});
+    const { executionLocks, ender } = leaseSessionEnd(sessionStore, async () => {}, cleanup);
+    const { promise: unlocked, resolve: unlock } = Promise.withResolvers<void>();
+    const held = withRequestExecutionLockKeys(
+      executionLocks,
+      existingSessionExecutionLockKeys('replacement', old.session.device.id),
+      async () => {
+        await unlocked;
+        expect(
+          sessionStore.ensureRetainedExecutionHost({
+            address: 'replacement',
+            device: old.session.device,
+            lease: { leaseId, tenantId: 'tenant-a', runId: 'run-1' },
+          }),
+        ).toBe(accepted);
+      },
+    );
+    await settle();
+    const ending = ender.end('lease-1', 'LEASE_RELEASED');
+    await settle();
+    unlock();
+    await held;
+    await ending;
 
-  expect(cleanup).toHaveBeenCalledExactlyOnceWith(old.session.device);
-  expect(sessionStore.listRetainedExecutionHosts('lease-1')).toEqual([]);
-  expect(sessionStore.listRetainedExecutionHosts('lease-2')).toEqual([]);
-});
+    expect(cleanup).toHaveBeenCalledExactlyOnceWith(old.session.device);
+    expect(sessionStore.listRetainedExecutionHosts('lease-1')).toEqual([]);
+    expect(sessionStore.listRetainedExecutionHosts('lease-2')).toEqual([]);
+  },
+);
 
 test('release ends a same-lease reopen published at a new address while cleanup waits for its device', async () => {
   const sessionStore = makeSessionStore();

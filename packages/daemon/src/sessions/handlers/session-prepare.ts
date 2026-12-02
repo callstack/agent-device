@@ -143,7 +143,11 @@ async function retainSessionlessRunner(
     const lease = buildSessionLeaseFromRequest(params.req, admittedLease);
     if (
       lease &&
-      !params.sessionStore.tryRetainExecutionHost({ address: params.sessionName, device, lease })
+      !params.sessionStore.ensureRetainedExecutionHost({
+        address: params.sessionName,
+        device,
+        lease,
+      })
     ) {
       throw new AppError(
         'DEVICE_IN_USE',
