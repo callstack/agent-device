@@ -11,7 +11,7 @@ import {
   selectMaestroPositionMatches,
   type MaestroPositionRelation,
 } from './runtime-target-position.ts';
-import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
+import { matchesMaestroTypedSelector, type MaestroFlatSelector } from './runtime-target-policy.ts';
 import {
   MAESTRO_SELECTOR_REGEX_REASONS,
   matchesMaestroRegex,
@@ -226,6 +226,14 @@ function resolveWithoutOwnIndex(
   const scope = narrowed ?? snapshot.nodes;
   if (scope.length === 0) return { matches: [] };
   if (relationUncertainty) throw relationUncertainty;
+  return resolveLeafMatches(scope, leaf, confirmedUnindexedExistence);
+}
+
+function resolveLeafMatches(
+  scope: readonly SnapshotNode[],
+  leaf: MaestroFlatSelector,
+  confirmedUnindexedExistence: boolean,
+): { matches: SnapshotNode[]; uncertain?: AppError } {
   if (!hasMaestroLeafSelectorFields(leaf)) return { matches: [...scope] };
   let uncertain: AppError | undefined;
   const matches = scope.filter((node) => {
