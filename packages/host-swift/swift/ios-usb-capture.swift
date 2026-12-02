@@ -410,4 +410,9 @@ DispatchQueue.main.asyncAfter(deadline: .now() + options.firstFrameTimeout) {
     fail(.noFrames, "no frame from the USB capture device was written; wake and unlock the device")
   }
 }
-withExtendedLifetime((stopSources, interruptions)) { dispatchMain() }
+// AVFoundation posts its notifications, the disconnect among them, from the main run loop, which
+// dispatchMain never runs. The main run loop also drains the main queue. CFRunLoopRun returns when
+// the run loop has no sources; the loop keeps the helper from falling through to exit 0.
+withExtendedLifetime((stopSources, interruptions)) {
+  while true { CFRunLoopRun() }
+}
