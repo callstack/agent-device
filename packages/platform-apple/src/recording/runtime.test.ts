@@ -165,6 +165,53 @@ test('a runner recording completes only once the runner removed its device file'
   expect(retire).toHaveBeenCalledTimes(2);
 });
 
+test.each([
+  { retirement: 'container-unproven', reason: 'manual-recovery-required' },
+  { retirement: 'ownership-lost', reason: 'ownership-fence-lost' },
+] as const)(
+  'a runner recording refused with $reason keeps the export without promising a retry',
+  async ({ retirement, reason }) => {
+    const files = recordingFileStore();
+    const journal: JsonObject = {};
+    const progress = Object.freeze({
+      learned: journal,
+      record: (fact: JsonObject) => Object.assign(journal, fact),
+    });
+    const operations = createAppleScreenRecordingOperations({
+      host: appleHost({
+        files,
+        apple: {
+          runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) =>
+            request.kind === 'retire' ? { retirement } : runnerAnswer(request),
+          retrieveRunnerRecording: async (
+            _device: DeviceInfo,
+            _remotePath: string,
+            outputPath: string,
+          ) => {
+            files.files.set(outputPath, 'fake-video');
+          },
+        },
+      }),
+      device: coreDevice,
+      owner: localRuntimeOwner('apple'),
+      signal: new AbortController().signal,
+    });
+    const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
+
+    // No later stop can remove this copy, so the refusal says what to do instead.
+    const outcome = await handle.finish(progress);
+    expect(outcome).toMatchObject({
+      status: 'cleanup-pending',
+      reason,
+      message: expect.stringContaining(
+        `The export at ${recordingOutputPath()} is kept, but record stop cannot remove the device copy`,
+      ),
+    });
+    expect(outcome).not.toMatchObject({ message: expect.stringContaining('next record stop') });
+    expect(files.exists(recordingOutputPath())).toBe(true);
+  },
+);
+
 test('cleanup of a runner recording confirms only what the runner answered about its file', async () => {
   let retirement: AppleRunnerRecordingRetirement = 'runner-update-required';
   const operations = createAppleScreenRecordingOperations({

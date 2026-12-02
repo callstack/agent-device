@@ -456,7 +456,12 @@ async function exportAndRetireRunnerRecording(
       // stop delivers it.
       message: `${retired.message ?? 'The runner recording file was not removed.'} The export at ${
         current.outPath
-      } is kept, and the next record stop serves it.`,
+      } is kept, ${
+        retired.reason === DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason ||
+        retired.reason === DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason
+          ? 'but record stop cannot remove the device copy: use the export, and remove that copy yourself.'
+          : 'and the next record stop serves it.'
+      }`,
     };
   }
   return { ...exported, result: { ...exported.result, nativePathDisposition: 'retired' } };
