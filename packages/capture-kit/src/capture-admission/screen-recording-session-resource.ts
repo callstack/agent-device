@@ -45,7 +45,7 @@ export const screenRecordingDurableResource = createDurableCaptureResource<
   displayName: 'screen recording',
   store: screenRecordingResourceStore,
   completionMetadata: encodeScreenRecordingCompletionMetadata,
-  finishLive: finishRecordingExport,
+  finishHandle: finishRecordingExport,
   // The manifest holds the whole stop response this kind wrote, so a caller that reaches the committed
   // record is served the same export the first stop was answered with. That answer is a cold path: the
   // record has to be read before anyone can be refused or served, so the reader is reached on demand

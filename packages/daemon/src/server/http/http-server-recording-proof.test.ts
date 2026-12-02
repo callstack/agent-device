@@ -396,6 +396,56 @@ test('a recovered stop that finishes a journaled export publishes it to the orig
   );
 });
 
+test('an unleased caller downloads the export a recovered stop made after the daemon lost a live recording', async () => {
+  const harness = makeRecordRuntimeHarness('recording-proof-recovered-live-', {
+    runtime: { reattachActive: true },
+  });
+  const start = harness.runtime.start.getMockImplementation()!;
+  harness.runtime.start.mockImplementation(async (input) => {
+    fs.writeFileSync(input.outputPath, 'producer-video');
+    return await start(input);
+  });
+  const finish = harness.runtime.finish.getMockImplementation()!;
+  harness.runtime.finish.mockImplementation(async (progress) => {
+    const { result } = await finish();
+    const outcome = await stopAndExportScreenRecording({
+      snapshot: { ...result, gestureEvents: [] },
+      progress,
+      steps: {
+        stop: async () => ({ observation: { recorder: 'confirmed' } }),
+        collect: async () => {},
+        finalize: async () => ({ nativePathDisposition: 'retirable' as const }),
+        discard: async () => {},
+      },
+    });
+    return {
+      ...outcome,
+      result: { ...result, ...outcome.result, scope: 'app', nativePathDisposition: 'retired' },
+    };
+  });
+  await withHttp(
+    (request) => harness.run(request.positionals, request.meta, request.flags, request.internal),
+    async (post, base) => {
+      successfulData(await post(START));
+      // The daemon lost the live handle while recording: nothing was exported or journaled yet.
+      const ref = harness.sessionStore.lookup(harness.sessionName)!;
+      harness.sessionStore.update(ref, { screenRecording: undefined });
+
+      const { artifacts } = successfulData(await post(STOP));
+      expect(harness.runtime.reattach).toHaveBeenCalledOnce();
+      const id = artifacts?.[0]?.artifactId;
+      expect(id).toBeTypeOf('string');
+      try {
+        const download = await fetch(`${base}/artifacts/${id}`, { headers: HEADERS });
+        expect(download.status).toBe(200);
+        expect(await download.text()).toBe('producer-video');
+      } finally {
+        if (id) cleanupDownloadableArtifact(id);
+      }
+    },
+  );
+});
+
 test('a stop for an export recovery settled before any stop names where it is on the daemon host', async () => {
   const harness = makeRecordRuntimeHarness('recording-proof-startup-settled-');
   const start = harness.runtime.start.getMockImplementation()!;

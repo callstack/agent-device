@@ -46,7 +46,6 @@ export async function finishLiveDurableCapture<
       fence: active.envelope.fence,
       resourcePath,
       intent: params.intent,
-      producer: true,
       confirmedMissing: params.confirmedMissing,
       signal: params.signal,
       onCleanupPending: () => {
@@ -79,7 +78,6 @@ export async function finishDurableCaptureHandle<
     fence: ResourceOwnershipFence;
     resourcePath: string;
     intent: DurableCaptureFinishIntent;
-    producer?: true;
     /** Recovery is committing this record without a stop; see `readDurableCaptureSettledByRecovery`. */
     settledByRecovery?: true;
     confirmedMissing?: () => boolean;
@@ -137,10 +135,9 @@ export async function finishDurableCaptureHandle<
       const progress = createStopProgress(lease);
       let finished: { outcome: FinishOutcome<C>; metadata?: JsonObject };
       try {
-        finished =
-          params.producer && definition.finishLive
-            ? await definition.finishLive(params.handle, progress, params.signal)
-            : { outcome: await params.handle.finish(progress, params.signal) };
+        finished = definition.finishHandle
+          ? await definition.finishHandle(params.handle, progress, params.signal)
+          : { outcome: await params.handle.finish(progress, params.signal) };
       } catch (finishError) {
         settleIfMissing(lease);
         await respondToFailedFinish(definition, lease, params, finishError, params.intent);

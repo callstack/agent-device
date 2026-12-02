@@ -62,8 +62,11 @@ export type DurableCaptureRecordDefinition<K extends string, C> = Readonly<{
   displayName: string;
   store: DurableCaptureResourceStore<K>;
   completionMetadata(result: C): JsonObject;
-  /** Runs only for the live producer. Its metadata is written with the terminal result. */
-  finishLive?(
+  /**
+   * Finishes the handle in place of `handle.finish`, for a live stop and for a recovered one alike.
+   * Its metadata is written with the terminal result.
+   */
+  finishHandle?(
     handle: LiveResourceHandle<C>,
     progress: DurableCaptureProgress,
     signal?: AbortSignal,
