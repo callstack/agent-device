@@ -10,6 +10,7 @@ import {
   TEST_CAPTURE_KIND,
 } from './durable-capture.fixtures.ts';
 import { recoverDurableCaptureResourcesAfterDaemonLock } from './recovery.ts';
+import { readDurableCaptureSettledByRecovery } from './transitions.ts';
 
 test('generic recovery terminalizes missing native authority through one exact control', async () => {
   const context = makeDurableCaptureContext();
@@ -366,8 +367,33 @@ test.each([
   expect(
     testCaptureDefinition.completionFromMetadata?.(record.envelope.metadata, record.envelope),
   ).toEqual(resumes ? completion : undefined);
+  expect(readDurableCaptureSettledByRecovery(record.envelope)).toBe(resumes);
   expect(finish).toHaveBeenCalledTimes(resumes ? 1 : 0);
   expect(forceCleanup).toHaveBeenCalledTimes(resumes ? 0 : 1);
+});
+
+test('recovery marks the record it commits from an owner that already finished', async () => {
+  const context = makeDurableCaptureContext();
+  writeOpenRecord(context);
+  const completion = { outputPath: '/tmp/exported.mp4', completedAt: 7 };
+
+  await expect(
+    recoverDurableCaptureResourcesAfterDaemonLock({
+      definition: testCaptureDefinition,
+      sessionsDir: context.sessionsDir,
+      resolveSessionDir: context.resolveSessionDir,
+      scope: recoveryScope,
+      acquireControl: async () => ({
+        reattach: async () => ({ status: 'completed', result: completion }) as const,
+        cleanup: async () => ({ status: 'cleaned' }) as const,
+        [Symbol.asyncDispose]: async () => {},
+      }),
+    }),
+  ).resolves.toEqual({ scanned: 1, recovered: 1, retained: 0 });
+
+  const record = testCaptureStore.read(context.resourcePath);
+  if (record.status !== 'decoded') throw new Error('Expected a decodable record');
+  expect(readDurableCaptureSettledByRecovery(record.envelope)).toBe(true);
 });
 
 /**

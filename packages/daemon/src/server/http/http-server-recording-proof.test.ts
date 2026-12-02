@@ -384,6 +384,8 @@ test('a recovered stop that finishes a journaled export publishes it to the orig
       const id = artifacts?.[0]?.artifactId;
       expect(id).toBeTypeOf('string');
       try {
+        // A caller that lost the first response gets the same entry while its window lasts.
+        expect(successfulData(await post(STOP)).artifacts?.[0]?.artifactId).toBe(id);
         const download = await fetch(`${base}/artifacts/${id}`, { headers: HEADERS });
         expect(download.status).toBe(200);
         expect(await download.text()).toBe('producer-video');
@@ -425,27 +427,34 @@ test('a stop for an export recovery settled before any stop names where it is on
       expect((await post(STOP)).error?.data?.details).toMatchObject({
         cleanupStatus: 'cleanup-pending',
       });
-      // Startup recovery settled the record with its journaled proof while the daemon restarted,
-      // and published nothing.
+      // Startup recovery settled the record with its journaled proof while the daemon restarted.
+      // Recovery publishes nothing, and it marks the record it commits.
       const manifest = screenRecordingResourceStore.resolvePath(
         harness.sessionStore.resolveSessionDir(harness.sessionName),
       );
       const open = screenRecordingResourceStore.read(manifest);
       if (open.status !== 'decoded') throw new Error('Expected the open recording record');
       const { result } = await finish();
-      screenRecordingResourceStore.write(manifest, {
-        ...open.envelope,
-        lifecycle: 'completed',
-        metadata: {
-          ...open.envelope.metadata,
-          phase: 'completed',
-          cleanupStatus: 'cleaned',
-          completion: { ...result, scope: 'app', nativePathDisposition: 'retired' },
-        },
-      });
+      const settle = (metadata: Record<string, unknown>) =>
+        screenRecordingResourceStore.write(manifest, {
+          ...open.envelope,
+          lifecycle: 'completed',
+          metadata: {
+            ...open.envelope.metadata,
+            phase: 'completed',
+            cleanupStatus: 'cleaned',
+            completion: { ...result, scope: 'app', nativePathDisposition: 'retired' },
+            ...metadata,
+          },
+        });
       const ref = harness.sessionStore.lookup(harness.sessionName)!;
       harness.sessionStore.update(ref, { screenRecording: undefined });
 
+      // A record without recovery's mark may have been published before; it keeps the expiry answer.
+      settle({});
+      expect((await post(STOP)).error?.data?.details).toMatchObject({ reason: 'RESOURCE_EXPIRED' });
+
+      settle({ settledByRecovery: true });
       const refused = await post(STOP);
       expect(refused.error?.data?.details).toMatchObject({
         reason: 'recording-output-not-published',

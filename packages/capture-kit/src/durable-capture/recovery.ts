@@ -20,6 +20,7 @@ import { durableCaptureDiagnosticPrefix } from './labels.ts';
 import {
   cleanupDurableCaptureDescriptor,
   finishDurableCaptureHandle,
+  SETTLED_BY_RECOVERY_METADATA,
   markCompletingDurableCapture,
   missingOutcomeMetadata,
   transitionCleanupOutcome,
@@ -185,6 +186,7 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
             fence: envelope.fence,
             resourcePath,
             intent: 'capture',
+            settledByRecovery: true,
             signal: params.scope.signal,
           });
           return true;
@@ -212,7 +214,10 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
         await transitionTerminalDurableCapture(params.definition.store, {
           resourcePath,
           envelope,
-          metadata: params.definition.completionMetadata(authority.reattached.result),
+          metadata: {
+            ...params.definition.completionMetadata(authority.reattached.result),
+            ...SETTLED_BY_RECOVERY_METADATA,
+          },
         });
         return true;
       case 'missing':

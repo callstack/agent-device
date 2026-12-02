@@ -11,6 +11,7 @@ export {
   finishLiveDurableCapture,
   forceCleanupLiveDurableCapture,
   readDurableCaptureEndedCause,
+  readDurableCaptureSettledByRecovery,
   requireDurableCaptureCompletion,
 } from './transitions.ts';
 export type {

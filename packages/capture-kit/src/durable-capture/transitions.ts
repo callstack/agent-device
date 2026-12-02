@@ -80,6 +80,8 @@ export async function finishDurableCaptureHandle<
     resourcePath: string;
     intent: DurableCaptureFinishIntent;
     producer?: true;
+    /** Recovery is committing this record without a stop; see `readDurableCaptureSettledByRecovery`. */
+    settledByRecovery?: true;
     confirmedMissing?: () => boolean;
     /** Cancels only the read-only proofs the handle makes; see `LiveResourceHandle.finish`. */
     signal?: AbortSignal;
@@ -145,7 +147,12 @@ export async function finishDurableCaptureHandle<
         throw finishError;
       }
       const { outcome, metadata } = finished;
-      transitionFinishOutcome(definition, lease, outcome, metadata);
+      transitionFinishOutcome(
+        definition,
+        lease,
+        outcome,
+        params.settledByRecovery ? { ...metadata, ...SETTLED_BY_RECOVERY_METADATA } : metadata,
+      );
       if (outcome.status === 'completed') return outcome.result;
       if (outcome.status === 'ended') return { status: 'ended', cause: outcome.cause };
       const finishError = cleanupPendingError(definition, outcome);
@@ -399,6 +406,23 @@ export function readDurableCaptureEndedCause(
 ): ResourceEndedCause | undefined {
   if (envelope.lifecycle !== 'completed') return undefined;
   return envelope.metadata?.[ENDED_CAUSE_METADATA_KEY] === 'boot-ended' ? 'boot-ended' : undefined;
+}
+
+const SETTLED_BY_RECOVERY_KEY = 'settledByRecovery';
+
+/** What a completed record that recovery committed without any stop keeps. */
+export const SETTLED_BY_RECOVERY_METADATA: JsonObject = { [SETTLED_BY_RECOVERY_KEY]: true };
+
+/**
+ * Whether recovery, not a stop, committed this completed record. Whoever commits first decides the
+ * record's facts, so a later stop never adds or removes this key.
+ */
+export function readDurableCaptureSettledByRecovery(
+  envelope: DurableResourceEnvelope<string>,
+): boolean {
+  return (
+    envelope.lifecycle === 'completed' && envelope.metadata?.[SETTLED_BY_RECOVERY_KEY] === true
+  );
 }
 
 /**

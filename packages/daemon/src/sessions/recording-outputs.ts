@@ -8,6 +8,7 @@ import type { SessionStore } from '../core/session-store.ts';
 import { normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { readStoredCompletion } from '@agent-device/capture-kit/screen-recording-stop-recovery';
+import { readDurableCaptureSettledByRecovery } from '@agent-device/capture-kit/durable-capture';
 import type { SessionRef } from '../core/session-state.ts';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import { AppError, errorMessage } from '@agent-device/kernel/errors';
@@ -17,7 +18,7 @@ import { tenantPublicSessionName } from '../core/session-tenant-scope.ts';
 import {
   commitRecordingFileOutputs,
   leasedOutputRefusal,
-  recordingFilesNeverPublished,
+  recordingFilesUnregistered,
 } from '../resources/artifact-tracking.ts';
 import {
   recordingOutputLeaseVerifier,
@@ -54,7 +55,6 @@ function readVerifiedRecording(envelope: RecordingEnvelope) {
   return {
     completion,
     files,
-    completedAt: verified.completedAt,
     producer: recordingProducer(metadata),
   };
 }
@@ -65,7 +65,10 @@ export function retainSessionRecording(ref: SessionRef, envelope: RecordingEnvel
     metadata?.remoteCaptureOutput !== true ||
     metadata.remoteCaptureLifetime !== ref.lifetime.journalId ||
     metadata.remoteCaptureTenantId === null ||
-    metadata.suiteRecordingArchivePath !== undefined
+    metadata.suiteRecordingArchivePath !== undefined ||
+    // Recovery never publishes the record it committed (ADR 0024); `commitRecordingOutputs` relies on
+    // this to answer a later stop for it.
+    readDurableCaptureSettledByRecovery(envelope)
   )
     return;
   try {
@@ -100,10 +103,14 @@ function recordingProducer(metadata: RecordingEnvelope['metadata']) {
 
 export function commitRecordingOutputs(envelope: RecordingEnvelope, publish: boolean) {
   const recording = readVerifiedRecording(envelope);
-  // A record settled while the daemon restarted was never published, and this daemon does not
-  // publish it from the record alone (ADR 0024). Its export is still the verified file on the host,
-  // so the caller is told where it is. An expired or delivered output keeps its expiry answer.
-  if (!publish && recordingFilesNeverPublished(recording.files)) {
+  // Recovery committed this record and nothing publishes such a record (ADR 0024). While its export is
+  // still the verified file on the host, the caller is told where it is. Any other record without a
+  // held entry keeps its expiry answer.
+  if (
+    !publish &&
+    readDurableCaptureSettledByRecovery(envelope) &&
+    recordingFilesUnregistered(recording.files)
+  ) {
     throw unpublishedRecordingRefusal(recording.completion.outPath);
   }
   return publishVerifiedRecording(envelope, recording, publish);
@@ -124,7 +131,7 @@ function unpublishedRecordingRefusal(outPath: string): AppError {
 
 function publishVerifiedRecording(
   envelope: RecordingEnvelope,
-  { producer, files, completedAt }: ReturnType<typeof readVerifiedRecording>,
+  { producer, files }: ReturnType<typeof readVerifiedRecording>,
   publish: boolean,
 ) {
   return commitRecordingFileOutputs(
@@ -133,7 +140,6 @@ function publishVerifiedRecording(
     producer.tenantId
       ? tenantPublicSessionName(producer.tenantId, envelope.sessionId)
       : envelope.sessionId,
-    completedAt,
     publish,
   );
 }
