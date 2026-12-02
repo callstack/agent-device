@@ -533,9 +533,7 @@ function resolveRecordingOwner(
   req: DaemonRequest,
   session: SessionState,
 ): { tenantId?: string; leaseId?: string } {
-  const request =
-    req.meta?.leaseId === '' ? { ...req, meta: { ...req.meta, leaseId: undefined } } : req;
-  const owner = req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(request, session);
+  const owner = req.internal?.admittedLease ?? resolveRequestOrSessionLeaseScope(req, session);
   if (owner.tenantId === '' && owner.leaseId === undefined) return {};
   return owner;
 }

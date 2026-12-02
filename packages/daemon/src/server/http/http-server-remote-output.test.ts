@@ -324,7 +324,16 @@ test('local HTTP still honors capture destinations and cwd', async () => {
   );
 });
 
-test('remote recording without client metadata stays in its session and downloads by ID', async () => {
+test.each([
+  { scope: 'omitted lease', meta: {}, flags: {} },
+  { scope: 'empty lease metadata', meta: { leaseId: '' }, flags: {} },
+  { scope: 'empty legacy lease flag', meta: {}, flags: { leaseId: '' } },
+  {
+    scope: 'empty lease metadata taking precedence over the legacy flag',
+    meta: { leaseId: '' },
+    flags: { leaseId: 'a'.repeat(32) },
+  },
+])('remote recording with $scope stays in its session and downloads by ID', async (input) => {
   const harness = makeRecordRuntimeHarness('remote-record-output-');
   const root = mkdtempForTestSync('remote-record-victim-');
   const victim = path.join(root, 'protected.mp4');
@@ -345,7 +354,8 @@ test('remote recording without client metadata stays in its session and download
       const started = await post({
         command: 'record',
         positionals: ['start', victim],
-        meta: { cwd: root },
+        meta: { cwd: root, ...input.meta },
+        flags: input.flags,
       });
       expect(started.result?.ok).toBe(true);
       const output = started.result?.data?.outPath as string;
@@ -354,10 +364,22 @@ test('remote recording without client metadata stays in its session and download
       );
       expect(output).toMatch(/recording-[0-9a-f-]+\.mp4$/);
       expect(fs.readFileSync(victim, 'utf8')).toBe('protected-content');
-      const stopped = await post({ command: 'record', positionals: ['stop'] });
+      const stopped = await post({
+        command: 'record',
+        positionals: ['stop'],
+        meta: input.meta,
+        flags: input.flags,
+      });
       expect(stopped.result?.ok).toBe(true);
       const artifact = stopped.result?.data?.artifacts?.[0];
       expect(artifact?.artifactId).toBeTypeOf('string');
+      expect(artifact?.downloadScope).toBeUndefined();
+      const inventory = await fetch(`${base}/artifacts`, {
+        headers: { authorization: 'Bearer test-token' },
+      });
+      expect(await inventory.json()).toMatchObject({
+        artifacts: expect.arrayContaining([expect.objectContaining({ id: artifact?.artifactId })]),
+      });
       const download = await fetch(`${base}/artifacts/${artifact?.artifactId}`, {
         headers: { authorization: 'Bearer test-token' },
       });

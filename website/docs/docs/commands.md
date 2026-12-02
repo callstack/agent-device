@@ -2783,8 +2783,8 @@ agent-device artifacts --provider aws-device-farm --provider-session <remote-acc
 
 - `artifacts` lists the provider-hosted videos, logs, and dashboard links as `cloudArtifacts`. See [Device clouds](/docs/device-clouds#compare-providers) for what each provider returns.
 - To look up a past session, pass `--provider <name>`, `--provider-session <id>`, and the owning `--run-id <id>`.
-- For leased artifacts, pass the producing `--lease-id <id>` and `--run-id <id>`; a session name alone does not grant access.
-- When a saved connection uses a different lease, follow [Retrieve artifacts after close](/docs/device-clouds#retrieve-artifacts-after-close) to query the producing lease directly.
+- To look up artifacts by lease, pass the producing `--lease-id <id>` and `--run-id <id>`. For a provider session ID, pass the provider and producing run. If you also pass a lease ID, it must match the provider session's lease.
+- To query after close, use the saved connection's session for its endpoint or follow the standalone workflow in [Retrieve artifacts after close](/docs/device-clouds#retrieve-artifacts-after-close).
 - Providers can finish their URLs only after the session stops, so retry `artifacts` if the first response is `pending`.
 
 ## MCP server

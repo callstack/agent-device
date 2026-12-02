@@ -95,7 +95,7 @@ type LeaseOptionsLike = {
 };
 
 export function leaseScopeFromRequest(req: LeaseRequestLike): LeaseScope {
-  const leaseId = req.meta?.leaseId ?? readFlagString(req.flags, 'leaseId');
+  const leaseId = (req.meta?.leaseId ?? readFlagString(req.flags, 'leaseId')) || undefined;
   return stripUndefined({
     tenantId: req.meta?.tenantId ?? readFlagString(req.flags, 'tenant'),
     runId: req.meta?.runId ?? readFlagString(req.flags, 'runId'),

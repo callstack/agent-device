@@ -19,11 +19,14 @@ afterEach(() => {
 
 class ProcessExit extends Error {}
 
-test('historical artifact lookups can use an unused session with explicit scope', async () => {
+test.each(['artifact-lookup', 'default'])('artifact query scope in %s', async (session) => {
   const { root, home, project } = makeTempWorkspace();
   const stateDir = path.join(root, 'state');
   const remoteConfigPath = path.join(project, 'remote.json');
-  fs.writeFileSync(remoteConfigPath, '{}');
+  fs.writeFileSync(
+    remoteConfigPath,
+    JSON.stringify({ leaseId: 'b'.repeat(32), runId: 'current-run' }),
+  );
   const now = new Date().toISOString();
   writeRemoteConnectionState({
     stateDir,
@@ -32,10 +35,11 @@ test('historical artifact lookups can use an unused session with explicit scope'
       session: 'default',
       remoteConfigPath,
       remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
+      daemon: { baseUrl: 'http://127.0.0.1:7001', transport: 'http' },
       tenant: 'tenant',
       runId: 'current-run',
       leaseId: 'b'.repeat(32),
-      leaseProvider: 'browserstack',
+      leaseProvider: 'proxy',
       connectedAt: now,
       updatedAt: now,
     },
@@ -48,7 +52,16 @@ test('historical artifact lookups can use an unused session with explicit scope'
       data: { source: 'daemon', status: 'ready', artifacts: [] },
     } satisfies DaemonResponse;
   };
-  const host = { env: { HOME: home, PATH: process.env.PATH }, cwd: project };
+  const host = {
+    env: {
+      HOME: home,
+      PATH: process.env.PATH,
+      ...(session === 'artifact-lookup'
+        ? { AGENT_DEVICE_DAEMON_BASE_URL: 'http://127.0.0.1:7001' }
+        : {}),
+    },
+    cwd: project,
+  };
   vi.spyOn(process, 'exit').mockImplementation((() => {
     throw new ProcessExit();
   }) as never);
@@ -60,7 +73,7 @@ test('historical artifact lookups can use an unused session with explicit scope'
     '--state-dir',
     stateDir,
     '--session',
-    'artifact-lookup',
+    session,
     '--tenant',
     'tenant',
     '--run-id',
@@ -75,10 +88,23 @@ test('historical artifact lookups can use an unused session with explicit scope'
     deps,
     host,
   );
+  await runCli(
+    [
+      ...args,
+      'historical-provider-session',
+      '--provider',
+      'browserstack',
+      '--lease-id',
+      owningLeaseId,
+    ],
+    deps,
+    host,
+  );
 
   assert.deepEqual(
     sent.map((request) => ({
       command: request.command,
+      daemonBaseUrl: request.flags?.daemonBaseUrl,
       tenantId: request.meta?.tenantId,
       runId: request.meta?.runId,
       leaseId: request.meta?.leaseId,
@@ -88,6 +114,7 @@ test('historical artifact lookups can use an unused session with explicit scope'
     [
       {
         command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
         tenantId: 'tenant',
         runId: 'owning-run',
         leaseId: owningLeaseId,
@@ -96,9 +123,19 @@ test('historical artifact lookups can use an unused session with explicit scope'
       },
       {
         command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
         tenantId: 'tenant',
         runId: 'owning-run',
         leaseId: undefined,
+        provider: 'browserstack',
+        providerSessionId: 'historical-provider-session',
+      },
+      {
+        command: 'artifacts',
+        daemonBaseUrl: 'http://127.0.0.1:7001',
+        tenantId: 'tenant',
+        runId: 'owning-run',
+        leaseId: owningLeaseId,
         provider: 'browserstack',
         providerSessionId: 'historical-provider-session',
       },

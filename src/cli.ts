@@ -363,6 +363,7 @@ type CliRunContext = {
   daemonPaths: ReturnType<typeof resolveDaemonPaths>;
   sessionName: string;
   connectionDefaults: ReturnType<typeof resolveActiveConnectionDefaults>;
+  explicitArtifactQuery: boolean;
   explicitFlagKeys: Set<FlagKey>;
   // Mutated in place by resolveRemoteContext (auth, materialization) so the
   // failure handler always sees the same state the throwing phase saw.
@@ -428,9 +429,20 @@ async function resolveRunContextOrExit(
       session: flags.session,
       remoteConfig: flags.remoteConfig,
     });
-    const effectiveFlags = connectionDefaults
+    const explicitArtifactQuery =
+      base.command === 'artifacts' &&
+      (explicitFlagKeys.has('leaseId') || Boolean(base.positionals[0] ?? flags.providerSessionId));
+    const connectionFlags = connectionDefaults
       ? mergeConnectionFlags(flags, connectionDefaults.flags, explicitFlagKeys)
       : flags;
+    const effectiveFlags = explicitArtifactQuery
+      ? {
+          ...connectionFlags,
+          leaseId: explicitFlagKeys.has('leaseId') ? flags.leaseId : undefined,
+          runId: explicitFlagKeys.has('runId') ? flags.runId : undefined,
+          leaseBackend: undefined,
+        }
+      : connectionFlags;
     return {
       ...base,
       binding,
@@ -438,10 +450,11 @@ async function resolveRunContextOrExit(
       daemonPaths,
       sessionName,
       connectionDefaults,
+      explicitArtifactQuery,
       explicitFlagKeys,
       effectiveFlags,
-      resolvedRuntime: connectionDefaults?.runtime,
-      connectionMetadata: connectionDefaults?.connection,
+      resolvedRuntime: explicitArtifactQuery ? undefined : connectionDefaults?.runtime,
+      connectionMetadata: explicitArtifactQuery ? undefined : connectionDefaults?.connection,
       parsedBatchSteps: undefined,
       devicePin: parsed.devicePin,
     };
@@ -494,7 +507,11 @@ async function resolveRemoteContext(
     ctx.effectiveFlags = authResolution.flags;
   }
 
-  if (ctx.effectiveFlags.remoteConfig && shouldMaterializeRemoteConnection(ctx.command)) {
+  if (
+    ctx.effectiveFlags.remoteConfig &&
+    !ctx.explicitArtifactQuery &&
+    shouldMaterializeRemoteConnection(ctx.command)
+  ) {
     ctx.effectiveFlags = (ctx.leaseAdmission ??= { flagsBefore: ctx.effectiveFlags }).flagsBefore;
     const { createClientDaemonTransport } = await import('./cli/cli-daemon-transport.ts');
     // Lease allocate and heartbeat calls act on the remote before the command, so they go
