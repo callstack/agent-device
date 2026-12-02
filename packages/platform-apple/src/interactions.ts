@@ -369,7 +369,19 @@ export async function performGestureApple(
   runnerOpts: RunnerOpts,
   requestedPlan: GesturePlan,
 ): Promise<Record<string, unknown>> {
-  const plan = await appleSplitViewRunnerPlan(device, requestedPlan, runnerOpts.signal);
+  const plan = await appleSplitViewRunnerPlan(device, requestedPlan, runnerOpts.signal, async () =>
+    readGestureViewport(
+      await runAppleRunnerCommand(
+        device,
+        {
+          command: 'gestureViewport',
+          appBundleId: ctx.appBundleId,
+          includesKeyboard: true,
+        },
+        runnerOpts,
+      ),
+    ),
+  );
   if (plan.topology !== 'single') assertAppleMultiTouchSupported(device, plan.intent);
   if (plan.topology === 'single' && isMacOs(device)) {
     const { start: first, end: last } = singlePointerPlanEndpoints(plan);

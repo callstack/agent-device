@@ -1,5 +1,6 @@
 import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { Rect } from '@agent-device/kernel/snapshot';
 import {
   isSplitViewContactOrigin,
   splitViewUnavailableError,
@@ -7,14 +8,34 @@ import {
 import { IOS_APPLE_DISPLAY_PROBE_TIMEOUT_MS } from '../core/config.ts';
 import { readFoldablePanelTable } from './orientation.ts';
 
+function fillsPanelSurface(appWindow: Rect, panelSurface: Rect): boolean {
+  return (
+    Math.abs(appWindow.x - panelSurface.x) < 1 &&
+    Math.abs(appWindow.y - panelSurface.y) < 1 &&
+    Math.abs(appWindow.width - panelSurface.width) < 1 &&
+    Math.abs(appWindow.height - panelSurface.height) < 1
+  );
+}
+
 /** Converts a Split View contact to the runner's contact origin after checking the lit panel. */
 export async function appleSplitViewRunnerPlan(
   device: DeviceInfo,
   plan: GesturePlan,
   signal: AbortSignal | undefined,
+  readAppWindowFrame?: () => Promise<Rect>,
 ): Promise<GesturePlan> {
   if (plan.topology !== 'single' || !isSplitViewContactOrigin(plan.contactOrigin)) return plan;
   await requireAppleSplitViewPanel(device, signal);
+  if (plan.contactOrigin === 'split-view-divider' && readAppWindowFrame) {
+    const appWindow = await readAppWindowFrame();
+    signal?.throwIfAborted();
+    if (fillsPanelSurface(appWindow, plan.viewport)) {
+      throw splitViewUnavailableError(
+        'Cannot exit Split View because the app already fills the lit panel',
+        { deviceId: device.id, appWindow, litPanel: plan.viewport },
+      );
+    }
+  }
   const { contactOrigin, ...runnerPlan } = plan;
   return contactOrigin === 'split-view-edge'
     ? { ...runnerPlan, contactOrigin: 'screen-edge' }
