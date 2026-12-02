@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { JsonObject } from '@agent-device/contracts/client';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
+import { screenRecordingDurableResource } from '@agent-device/capture-kit/screen-recording-session-resource';
 
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -126,7 +130,7 @@ test('stop failure keeps Harmony cleanup pending', async () => {
 
   await expect(started.pendingHandle.transfer().forceCleanup()).resolves.toMatchObject({
     status: 'cleanup-pending',
-    reason: 'transport-failed',
+    reason: 'cleanup-unconfirmed',
   });
 });
 
@@ -150,10 +154,33 @@ test.each([
 
     await expect(started.pendingHandle.transfer().forceCleanup()).resolves.toMatchObject({
       status: 'cleanup-pending',
-      reason: 'transport-failed',
+      reason: 'cleanup-unconfirmed',
     });
   },
 );
+
+test('retries a failed media lookup without toggling the stopped recorder again', async () => {
+  const findMedia = vi.fn(async () => 'file://media/video');
+  findMedia.mockRejectedValueOnce(new Error('HDC disconnected'));
+  const stop = vi.fn(async () => success());
+  const removeMedia = vi.fn(async () => true);
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ findMedia, stop, removeMedia }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  const handle = started.pendingHandle.transfer();
+
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
+  });
+  await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledWith(device, 'file://media/video');
+});
 
 test('retries zero-byte Harmony staging and retains media when finalization fails', async () => {
   let sizeReads = 0;
@@ -180,12 +207,87 @@ test('retries zero-byte Harmony staging and retains media when finalization fail
   expect(removeMedia).not.toHaveBeenCalled();
 });
 
+test('requires two fresh size samples after a failed staging probe', async () => {
+  const stagedFileSize = vi
+    .fn(async () => 12)
+    .mockResolvedValueOnce(12)
+    .mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'HDC reported a failure'));
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ stagedFileSize }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  await expect(started.pendingHandle.transfer().finish()).resolves.toMatchObject({
+    status: 'completed',
+  });
+  expect(stagedFileSize).toHaveBeenCalledTimes(4);
+});
+
+test.each([
+  { outcome: 'repeated HDC failures', details: undefined, attempts: 40 },
+  { outcome: 'an HDC timeout', details: { timeoutMs: 15_000 }, attempts: 1 },
+])(
+  'removes partial staging after $outcome and preserves library media',
+  async ({ details, attempts }) => {
+    const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure', details);
+    const staging: string[] = [];
+    const stageMedia = vi.fn(
+      async (_device: DeviceInfo, { remotePath }: { remotePath: string }) => {
+        staging.push(remotePath);
+        throw failure;
+      },
+    );
+    const removeMedia = vi.fn(async () => true);
+    const operations = createHarmonyScreenRecordingOperations({
+      host: harmonyHost({
+        stageMedia,
+        remove: async (_device, remotePath) => {
+          if (staging.at(-1) === remotePath) staging.pop();
+          return true;
+        },
+        removeMedia,
+      }),
+      device,
+      owner: localRuntimeOwner('harmonyos'),
+      signal: new AbortController().signal,
+    });
+    const started = await operations.screenRecordingStart(input());
+    await expect(started.pendingHandle.transfer().finish()).rejects.toBe(failure);
+    expect(stageMedia).toHaveBeenCalledTimes(attempts);
+    expect(staging).toEqual([]);
+    expect(removeMedia).not.toHaveBeenCalled();
+  },
+);
+
+test('stops staging when the initial staging removal times out', async () => {
+  const failure = new AppError('COMMAND_FAILED', 'HDC reported a failure', { timeoutMs: 15_000 });
+  const remove = vi.fn(async () => true).mockRejectedValueOnce(failure);
+  const stageMedia = vi.fn(async () => true);
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ remove, stageMedia }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  await expect(started.pendingHandle.transfer().finish()).rejects.toBe(failure);
+  expect(stageMedia).not.toHaveBeenCalled();
+  expect(remove).toHaveBeenCalledTimes(2);
+});
+
 test('reports unconfirmed completed-artifact cleanup without clobbering finalizer warnings', async () => {
+  const complete = vi.fn(async () => ({ warning: 'finalizer warning.' }));
+  const removeMedia = vi.fn(async () => false);
+  const remove = vi.fn(async () => true);
+  const stop = vi.fn(async () => success());
   const operations = createHarmonyScreenRecordingOperations({
     host: harmonyHost({
-      remove: async () => false,
-      removeMedia: async () => false,
-      complete: async () => ({ warning: 'finalizer warning.' }),
+      remove,
+      removeMedia,
+      complete,
+      stop,
     }),
     device,
     owner: localRuntimeOwner('harmonyos'),
@@ -193,18 +295,219 @@ test('reports unconfirmed completed-artifact cleanup without clobbering finalize
   });
   const started = await operations.screenRecordingStart(input());
 
-  await expect(started.pendingHandle.transfer().finish()).resolves.toMatchObject({
-    status: 'completed',
-    result: {
-      stopObservation: { recorder: 'confirmed' },
-      // The recorder confirmed, so the two artifacts the device refused to remove are owed a
-      // disposal rather than forbidden from one.
-      nativePathDisposition: 'retirable',
-      warning:
-        'finalizer warning. HarmonyOS recording completed, but cleanup was not confirmed for the staging artifact and media-library artifact.',
-    },
+  const handle = started.pendingHandle.transfer();
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
   });
+  remove.mockClear();
+  removeMedia.mockResolvedValueOnce(true);
+  await expect(handle.finish()).resolves.toMatchObject({
+    result: { nativePathDisposition: 'retired', warning: 'finalizer warning.' },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(complete).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledTimes(2);
 });
+
+test('a fresh handle resumes acknowledged stop and then retires a checkpointed export', async () => {
+  const outputPath = path.join(mkdtempForTestSync('harmony-recovery-'), 'record.mp4');
+  const stop = vi.fn(async () => success());
+  const complete = vi.fn(async () => {
+    fs.writeFileSync(outputPath, 'export');
+    return {};
+  });
+  const removeMedia = vi.fn(async () => true).mockResolvedValueOnce(false);
+  const findMedia = vi
+    .fn(async () => 'file://media/video')
+    .mockRejectedValueOnce(
+      new AppError('COMMAND_FAILED', 'disconnected', { reason: 'transport-failed' }),
+    );
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ stop, complete, removeMedia, findMedia }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input({ outputPath }));
+  const metadata: JsonObject = {};
+  const progress = {
+    learned: metadata,
+    record: (fact: JsonObject) => {
+      Object.assign(metadata, fact);
+    },
+  };
+  const recover = async () => {
+    const recovered = await operations.screenRecordingReattach({
+      envelope: { ...started.envelope, metadata },
+    });
+    assert.equal(recovered.status, 'active');
+    await recovered.handle[Symbol.asyncDispose]();
+    return recovered.handle;
+  };
+  await expect(started.pendingHandle.transfer().finish(progress)).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+  });
+  await expect((await recover()).finish(progress)).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
+  });
+  expect(metadata.harmonyStagingRemoved).toBe(true);
+  await expect((await recover()).finish(progress)).resolves.toMatchObject({
+    status: 'completed',
+    result: { outPath: outputPath, nativePathDisposition: 'retired' },
+  });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(complete).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  { lostExport: 'missing', source: 'library' },
+  { lostExport: 'damaged', source: 'staging' },
+  { lostExport: 'permission denied', source: 'library' },
+])(
+  'recovers a $lostExport checkpointed export from $source before cleanup',
+  async ({ lostExport, source }) => {
+    const sessionsDir = mkdtempForTestSync('harmony-recover-export-');
+    const sessionDir = path.join(sessionsDir, 'one');
+    const outputPath = path.join(sessionsDir, 'record.mp4');
+    const { store, finishLive, forceCleanupLive, recoverOne } = screenRecordingDurableResource;
+    const resourcePath = store.resolvePath(sessionDir);
+    const mediaUri = 'file://media/video';
+    let libraryPresent = true;
+    let stagingPresent = false;
+    let localWriteFails = false;
+    const stop = vi.fn(async () => success());
+    const complete = vi.fn(async () => {
+      expect(fs.readFileSync(outputPath, 'utf8')).toBe('recording');
+      return {};
+    });
+    const operations = createHarmonyScreenRecordingOperations({
+      host: harmonyHost({
+        stop,
+        complete,
+        prepare: async () => fs.rmSync(outputPath, { force: true }),
+        findMedia: async () => (libraryPresent ? mediaUri : undefined),
+        stageMedia: async () => {
+          stagingPresent = libraryPresent;
+          return stagingPresent;
+        },
+        stagedFileSize: async () => (stagingPresent ? 9 : undefined),
+        pull: async () => {
+          expect(stagingPresent).toBe(true);
+          fs.writeFileSync(outputPath, 'recording');
+          return { stdout: '', stderr: '', exitCode: localWriteFails ? 1 : 0 };
+        },
+        remove: async () => {
+          if (source === 'staging' && complete.mock.calls.length === 1) return false;
+          stagingPresent = false;
+          return true;
+        },
+        removeMedia: async () => {
+          if (source === 'library' && complete.mock.calls.length === 1) return false;
+          libraryPresent = false;
+          return true;
+        },
+      }),
+      device,
+      owner: localRuntimeOwner('harmonyos'),
+      signal: new AbortController().signal,
+    });
+    const started = await operations.screenRecordingStart(input({ outputPath }));
+    const active = { handle: started.pendingHandle.transfer(), envelope: started.envelope };
+    store.write(resourcePath, active.envelope);
+    const binding = {
+      address: 'one',
+      sessionDir,
+      read: () => active,
+      assertAdoptable: () => {},
+      canPersist: () => true,
+      adopt: () => {},
+      clear: () => 'cleared' as const,
+    };
+    const recover = () =>
+      recoverOne(
+        {
+          sessionsDir,
+          scope: {
+            signal: new AbortController().signal,
+            diagnostics: { emit: () => {} },
+            progress: { report: () => {} },
+          },
+          acquireControl: async () => ({
+            reattach: (envelope) => operations.screenRecordingReattach({ envelope }),
+            cleanup: (envelope) => operations.screenRecordingCleanup({ envelope }),
+            [Symbol.asyncDispose]: async () => {},
+          }),
+          onDiagnostic: () => {},
+        },
+        resourcePath,
+      );
+
+    await expect(finishLive({ binding, intent: 'capture' })).rejects.toMatchObject({
+      details: { reason: 'cleanup-unconfirmed' },
+    });
+    if (lostExport === 'permission denied') fs.chmodSync(outputPath, 0);
+    else if (lostExport === 'missing') fs.unlinkSync(outputPath);
+    else fs.writeFileSync(outputPath, 'unreadable');
+    await expect(forceCleanupLive({ binding })).rejects.toMatchObject({
+      details: { reason: 'cleanup-unconfirmed' },
+    });
+
+    if (source === 'library') {
+      libraryPresent = false;
+      await expect(recover()).resolves.toBe('retained');
+      expect(store.read(resourcePath)).toMatchObject({
+        status: 'decoded',
+        envelope: {
+          lifecycle: 'open',
+          metadata: {
+            cleanupPendingReason: 'manual-recovery-required',
+            completion: { outPath: outputPath },
+          },
+        },
+      });
+      libraryPresent = true;
+    }
+
+    localWriteFails = true;
+    await expect(recover()).resolves.toBe('retained');
+    expect(store.read(resourcePath)).toMatchObject({
+      status: 'decoded',
+      envelope: {
+        lifecycle: 'open',
+        metadata: {
+          harmonyStoppedFile: active.envelope.descriptor.body.fileName,
+          completion: null,
+        },
+      },
+    });
+    expect(libraryPresent).toBe(source === 'library');
+    expect(stagingPresent).toBe(source === 'staging');
+
+    localWriteFails = false;
+    await expect(recover()).resolves.toBe('recovered');
+    expect(store.read(resourcePath)).toMatchObject({
+      status: 'decoded',
+      envelope: {
+        lifecycle: 'completed',
+        metadata: {
+          completion: { outPath: outputPath, nativePathDisposition: 'retired' },
+          harmonyStagingRemoved: true,
+          harmonyMediaRemoved: true,
+        },
+      },
+    });
+    expect(fs.readFileSync(outputPath, 'utf8')).toBe('recording');
+    expect(stop).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(libraryPresent).toBe(false);
+    expect(stagingPresent).toBe(false);
+  },
+);
 
 test('compensates finalizer failure without stopping the native recorder twice', async () => {
   const stop = vi.fn(async () => success());
@@ -253,23 +556,30 @@ test('cancellation after Harmony acquisition stops the recorder and preserves it
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test('Harmony start rejection after cancellation preserves the exact reason', async () => {
-  const controller = new AbortController();
-  const reason = new Error('cancelled during HDC start');
-  const operations = createHarmonyScreenRecordingOperations({
-    host: harmonyHost({
-      start: async () => {
-        controller.abort(reason);
-        throw new Error('different transport rejection');
-      },
-    }),
-    device,
-    owner: localRuntimeOwner('harmonyos'),
-    signal: controller.signal,
-  });
+test.each(['rejected', 'refused'])(
+  'cancellation during a %s Harmony start does not toggle an unacknowledged recorder',
+  async (failure) => {
+    const controller = new AbortController();
+    const reason = new Error('cancelled during HDC start');
+    const stop = vi.fn(async () => success());
+    const operations = createHarmonyScreenRecordingOperations({
+      host: harmonyHost({
+        start: async () => {
+          controller.abort(reason);
+          if (failure === 'rejected') throw new Error('different transport rejection');
+          return { stdout: '', stderr: 'refused', exitCode: 1 };
+        },
+        stop,
+      }),
+      device,
+      owner: localRuntimeOwner('harmonyos'),
+      signal: controller.signal,
+    });
 
-  await expect(operations.screenRecordingStart(input())).rejects.toBe(reason);
-});
+    await expect(operations.screenRecordingStart(input())).rejects.toBe(reason);
+    expect(stop).not.toHaveBeenCalled();
+  },
+);
 
 test('invalid Harmony options leave an existing output untouched', async () => {
   const root = mkdtempForTestSync('agent-device-harmony-output-');

@@ -20,7 +20,7 @@ type HarmonyDescriptorCodec = DurableDescriptorCodec<
   typeof SCREEN_RECORDING_RESOURCE_KIND
 >;
 
-const descriptorCodec: HarmonyDescriptorCodec = Object.freeze({
+export const harmonyRecordingDescriptorCodec: HarmonyDescriptorCodec = Object.freeze({
   resourceKind: SCREEN_RECORDING_RESOURCE_KIND,
   version: 1,
   encode: (descriptor) => ({ ...descriptor }),
@@ -48,14 +48,14 @@ export function createHarmonyRecordingEnvelope(params: {
 }) {
   return createOpenResourceEnvelope(SCREEN_RECORDING_RESOURCE_KIND, {
     ...params,
-    descriptor: encodeDurableDescriptor(descriptorCodec, params.descriptor),
+    descriptor: encodeDurableDescriptor(harmonyRecordingDescriptorCodec, params.descriptor),
   });
 }
 
 export function cleanupRecoveredHarmonyRecording(
   body: Parameters<HarmonyDescriptorCodec['decode']>[0],
 ): CleanupOutcome {
-  const decoded = descriptorCodec.decode(body);
+  const decoded = harmonyRecordingDescriptorCodec.decode(body);
   return decoded.status === 'decoded'
     ? {
         status: 'cleanup-pending',

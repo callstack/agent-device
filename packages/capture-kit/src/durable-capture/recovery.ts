@@ -19,8 +19,10 @@ import type { DurableCaptureRecordDefinition } from './definition.ts';
 import { durableCaptureDiagnosticPrefix } from './labels.ts';
 import {
   cleanupDurableCaptureDescriptor,
+  finishDurableCaptureHandle,
   markCompletingDurableCapture,
   transitionCleanupOutcome,
+  withoutPendingCleanupMetadata,
 } from './transitions.ts';
 
 const DEFAULT_ACQUISITION_DEADLINE_MS = 5_000;
@@ -174,6 +176,15 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
     switch (authority.reattached.status) {
       case 'active': {
         const handle = authority.reattached.handle;
+        if (params.definition.resumeFinish?.(envelope)) {
+          await finishDurableCaptureHandle(params.definition, {
+            handle,
+            resourcePath,
+            fence: envelope.fence,
+            intent: 'disposal',
+          });
+          return true;
+        }
         const cleanup = await withDurableCaptureResourceFence({
           store: params.definition.store,
           resourcePath,
@@ -237,7 +248,11 @@ async function transitionTerminal<K extends string, H extends LiveResourceHandle
     onCompleted: () => undefined,
     run: async (lease) => {
       lease.transition('completed', {
-        metadata: { ...(lease.envelope.metadata ?? {}), phase: 'completed', ...metadata },
+        metadata: {
+          ...withoutPendingCleanupMetadata(lease.envelope.metadata),
+          phase: 'completed',
+          ...metadata,
+        },
       });
     },
   });
