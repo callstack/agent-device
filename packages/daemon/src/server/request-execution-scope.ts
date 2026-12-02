@@ -181,7 +181,6 @@ export type RequestExecutionScope = AsyncDisposable & {
   runLocked<T>(task: () => Promise<T>): Promise<T>;
   retainDeviceExecutionLock(deviceId: string): Promise<void>;
   bindDevice: BindDeviceRuntime;
-  admitConfinedWebProvider(bound: boolean): void;
   /** Root-composed platform services for this request's asks that bind no device runtime. */
   platformServices: DaemonPlatformServices;
   inspectFacts: InspectDeviceRuntimeFacts;
@@ -198,7 +197,6 @@ export type LockedRequestScope = {
   existingSession: SessionState | undefined;
   retainDeviceExecutionLock(deviceId: string): Promise<void>;
   bindDevice: BindDeviceRuntime;
-  admitConfinedWebProvider(bound: boolean): void;
   platformServices: DaemonPlatformServices;
   inspectFacts: InspectDeviceRuntimeFacts;
   bindExactDevice: BindExactDeviceRuntime;
@@ -336,28 +334,26 @@ export async function createRequestExecutionScope(params: {
       scope: params.platformRequestScope,
     });
     const dispatchLedger = requestDispatchLedger(scopedReq);
-    const { claimAdmission, runtimeBindings, admitConfinedWebProvider } = createRequestDeviceAccess(
-      {
-        env: params.host.env,
-        req: scopedReq,
-        command,
-        sessionName,
-        dispatchLedger,
-        workspace: requestCwd(scopedReq, params.host),
-        callerCwd: scopedReq.meta?.cwd,
-        stateDir: sessionStore.resolveDaemonStateDir(),
-        deviceRuntimeGateway: params.deviceRuntimeGateway,
-        platformRequestScope: params.platformRequestScope,
-        daemonPolicy: params.daemonPolicy,
-        admitDevicePin:
-          devicePin && pinPolicy
-            ? (device) => pinPolicy.assertDeviceHonorsPin(devicePin, device, scopedReq.flags)
-            : undefined,
-        claimRecoveryGateway: params.claimRecoveryGateway,
-        trackClaimRecoveryDisposal: params.trackClaimRecoveryDisposal,
-        sessionStore,
-      },
-    );
+    const { claimAdmission, runtimeBindings } = createRequestDeviceAccess({
+      env: params.host.env,
+      req: scopedReq,
+      command,
+      sessionName,
+      dispatchLedger,
+      workspace: requestCwd(scopedReq, params.host),
+      callerCwd: scopedReq.meta?.cwd,
+      stateDir: sessionStore.resolveDaemonStateDir(),
+      deviceRuntimeGateway: params.deviceRuntimeGateway,
+      platformRequestScope: params.platformRequestScope,
+      daemonPolicy: params.daemonPolicy,
+      admitDevicePin:
+        devicePin && pinPolicy
+          ? (device) => pinPolicy.assertDeviceHonorsPin(devicePin, device, scopedReq.flags)
+          : undefined,
+      claimRecoveryGateway: params.claimRecoveryGateway,
+      trackClaimRecoveryDisposal: params.trackClaimRecoveryDisposal,
+      sessionStore,
+    });
 
     let bindingCleanup: Promise<void> | undefined;
     const disposeBindings = (): Promise<void> => {
@@ -391,7 +387,6 @@ export async function createRequestExecutionScope(params: {
       retainDeviceExecutionLock: async (deviceId) =>
         await requestExecutionLocks.retainDevice(deviceId),
       bindDevice: runtimeBindings.bindDevice,
-      admitConfinedWebProvider,
       inspectFacts: runtimeBindings.inspectFacts,
       bindExactDevice: runtimeBindings.bindExactDevice,
       platformServices: { ...params.platformServices },
@@ -590,11 +585,9 @@ function createRequestDeviceAccess(params: {
 }): {
   claimAdmission: DeviceClaimAdmission;
   runtimeBindings: RequestRuntimeBindings;
-  admitConfinedWebProvider(bound: boolean): void;
 } {
   const { deviceRuntimeGateway, platformRequestScope, daemonPolicy } = params;
   const claimPolicy = resolveCommandDeviceClaimPolicy(params.command);
-  let confinedWebProviderBound = false;
   const claimAdmission = createDeviceClaimAdmission({
     policy: claimPolicy,
     command: params.command,
@@ -617,9 +610,6 @@ function createRequestDeviceAccess(params: {
   });
   return {
     claimAdmission,
-    admitConfinedWebProvider(bound) {
-      confinedWebProviderBound = bound;
-    },
     runtimeBindings: createRequestRuntimeBindings({
       gateway: deviceRuntimeGateway,
       scope: platformRequestScope,
@@ -631,7 +621,7 @@ function createRequestDeviceAccess(params: {
           device,
           params.sessionStore.get(params.sessionName),
         );
-        assertRemoteWebDeviceAdmitted(params.req, device, confinedWebProviderBound);
+        assertRemoteWebDeviceAdmitted(params.req, device);
         params.admitDevicePin?.(device);
         if (daemonPolicy) {
           assertDaemonPolicyAdmitsDevice(daemonPolicy, device);
@@ -795,7 +785,6 @@ export async function prepareLockedRequestScope(params: {
       existingSession,
       retainDeviceExecutionLock: scope.retainDeviceExecutionLock,
       bindDevice: scope.bindDevice,
-      admitConfinedWebProvider: scope.admitConfinedWebProvider,
       platformServices: scope.platformServices,
       inspectFacts: scope.inspectFacts,
       bindExactDevice: scope.bindExactDevice,

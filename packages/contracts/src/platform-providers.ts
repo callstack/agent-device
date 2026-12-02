@@ -38,8 +38,6 @@ export type PlatformProviderRequestContext = Readonly<{
  */
 export type RequestPlatformProviderScope = Readonly<{
   androidAdbExecutor?: unknown;
-  /** The root bound the daemon-owned confined managed browser for this web request. */
-  confinedWebProvider?: true;
 }>;
 
 /** Root-composed provider wrappers; device selection remains a daemon policy. */

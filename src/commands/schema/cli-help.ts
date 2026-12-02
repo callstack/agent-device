@@ -691,7 +691,7 @@ Rules:
     body: `agent-device help web
 
 Use --platform web only for the minimal browser command loop exposed through agent-device.
-Managed web sessions run locally or through a confined remote tenant connection on macOS and Linux. Windows refuses remote web browser commands because the managed backend uses the shared Windows profile for browser state. A remote browser uses a daemon-owned proxy that admits public IPv4 HTTP on port 80 and HTTPS on port 443. Local and confined sessions cannot adopt each other. If the matching proxy is unavailable, the browser refuses with reason remote_web_browser_unconfined. Close remains available for cleanup.
+Managed web sessions run locally. Remote tenant web commands are disabled with reason remote_web_public_network_unenforced until browser-lifetime network confinement is verified. Close remains available to clean up an existing session.
 
 Dependency:
   Browser mechanics come from a managed, pinned agent-browser backend. agent-device owns command/session/replay integration, selectors/refs at the command surface, and artifact routing; agent-browser owns browser launch, page control, screenshots, and browser-specific behavior.

@@ -11,7 +11,7 @@ const REMOTE_HOST_INPUT_REASONS = {
   // A remote request supplied a host path or other host input (`details.field`), which a remote
   // daemon refuses.
   denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
-  // The managed browser cannot confine a remote tenant's requests to public destinations.
+  // Remote web admission lacks verified browser-lifetime confinement.
   webNetworkUnenforced: { reason: 'remote_web_public_network_unenforced' },
   // A request tried to reuse a web session opened under the other browser network policy.
   webConfinementMismatch: { reason: 'remote_web_session_confinement_mismatch' },
@@ -34,12 +34,8 @@ export function assertWebSessionConfinement(
   });
 }
 
-/** Require the trusted request scope to bind the managed confined web provider. */
-export function assertRemoteWebDeviceAdmitted(
-  request: DaemonRequest,
-  device: DeviceInfo,
-  confinedWebProviderBound = false,
-): void {
+/** Refuse remote web admission until browser-lifetime confinement is verified. */
+export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
   if (
     !request.internal?.publicNetworkOnly ||
     device.platform !== 'web' ||
@@ -47,10 +43,9 @@ export function assertRemoteWebDeviceAdmitted(
   ) {
     return;
   }
-  if (confinedWebProviderBound) return;
   throw new AppError(
     'UNSUPPORTED_OPERATION',
-    'Remote web sessions are unavailable because the managed browser cannot enforce public-network access.',
+    'Remote web sessions are disabled until browser-lifetime network confinement is verified.',
     { reason: REMOTE_HOST_INPUT_REASONS.webNetworkUnenforced.reason, retriable: false },
   );
 }

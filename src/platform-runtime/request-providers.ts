@@ -137,9 +137,6 @@ export function createComposedRequestPlatformProviders(
       const scopedProviders = resolveRequestPlatformProviders(effectiveProviders, context);
       const scope: RequestPlatformProviderScope = {
         androidAdbExecutor: scopedProviders.androidAdb?.executor,
-        ...(context.publicNetworkOnly && scopedProviders.web?.provider && !providers.webProvider
-          ? { confinedWebProvider: true }
-          : {}),
       };
       const wrappers = await requestPlatformProviderScopeWrappers(scopedProviders);
       return await runRequestPlatformProviderScopes(wrappers, async () => await task(scope));

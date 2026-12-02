@@ -7,6 +7,8 @@ Use `agent-device proxy` when the machine running your agent cannot access the i
 
 The proxy authenticates clients with a bearer token. You do not need `agent-device auth`.
 
+Remote tenant web commands are disabled with `remote_web_public_network_unenforced`. Run web sessions locally. `close` remains available to clean up an existing remote web session.
+
 ## Start the proxy on the device host
 
 On the Mac with simulator or device access, start a tunnel to the proxy's local port and keep that terminal open:

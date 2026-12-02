@@ -353,7 +353,6 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       if (locked.type === 'response') return locked.response;
       const lockedScope = locked.scope;
       const executeLocked = async (providerScope: RequestPlatformProviderScope) => {
-        lockedScope.admitConfinedWebProvider(providerScope.confinedWebProvider === true);
         const runLockedRequest = async () =>
           await executeLockedRequest({
             lockedScope,

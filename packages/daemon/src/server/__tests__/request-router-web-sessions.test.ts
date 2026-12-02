@@ -3,7 +3,6 @@ import path from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import { AppError } from '@agent-device/kernel/errors';
-import { markRequestCanceled } from '@agent-device/host-kit/request';
 import {
   webSessionDevice,
   type DeviceInfo,
@@ -29,7 +28,6 @@ import {
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
-import { platformResourceCleanupFixture } from '../../__tests__/support/platform-resource-cleanup-fixture.ts';
 import { resolveCommandDevice } from '../../resources/session-device-resolution.ts';
 import { resolveRequestExecutionLockPlan } from '../request-binding.ts';
 import { createDaemonHttpServer } from '../http/http-server.ts';
@@ -197,7 +195,7 @@ test('remote web open is refused before a browser runtime binds', async () => {
   expect(store.toArray()).toEqual([]);
 });
 
-test('remote web open binds only with a confined provider scope', async () => {
+test('remote web open remains refused with a configured provider scope', async () => {
   mockResolveTargetDevice.mockImplementation(webSessionResolution);
   const store = makeSessionStore('agent-device-remote-web-confined-');
   const handler = createRequestHandler({
@@ -212,64 +210,51 @@ test('remote web open binds only with a confined provider scope', async () => {
     trackDownloadableArtifact: () => 'artifact-id',
     requestPlatformProviders: {
       hasConfiguredResolvers: true,
-      run: async (_context, task) => await task({ confinedWebProvider: true }),
+      run: async (_context, task) => await task({}),
     },
   });
   const result = await handler({
     ...openWebRequest('remote-web-confined'),
     internal: { publicNetworkOnly: true },
   });
-  expect(result).toMatchObject({ ok: true });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'remote_web_public_network_unenforced' },
+    },
+  });
+  expect(store.toArray()).toEqual([]);
 });
 
-test.each(['navigation failure', 'cancellation'] as const)(
-  'an unpublished confined open rolls back on %s',
-  async (outcome) => {
-    mockResolveTargetDevice.mockImplementation(webSessionResolution);
-    const store = makeSessionStore('agent-device-confined-web-rollback-');
-    const req = openWebRequest(outcome === 'cancellation' ? 'canceled-web' : 'failed-web');
-    const platformResourceCleanup = platformResourceCleanupFixture();
-    const openApplication = vi.fn(async () => {
-      if (outcome === 'navigation failure') {
-        throw new AppError('COMMAND_FAILED', 'Navigation failed');
-      }
-      markRequestCanceled(req.meta?.requestId);
-      return { timing: {} };
-    });
-    const handler = createRequestHandler({
-      host: createTestHostEnvironment(),
-      createCommandSurface: fakeCreateCommandSurface,
-      logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
-      token: 'test-token',
-      sessionStore: store,
-      leaseRegistry: new LeaseRegistry(),
-      deviceRuntimeGateway: {
-        ...lifecycleDeviceRuntimeGateway,
-        bind: async (request) => {
-          const bound = await lifecycleDeviceRuntimeGateway.bind(request);
-          return { ...bound, operations: { ...bound.operations, openApplication } };
-        },
-      },
-      deviceInventoryGateways: createTestDeviceInventoryGateways(),
-      platformResourceCleanup,
-      trackDownloadableArtifact: () => 'artifact-id',
-      requestPlatformProviders: {
-        hasConfiguredResolvers: true,
-        run: async (_context, task) => await task({ confinedWebProvider: true }),
-      },
-    });
-    const result = await handler({ ...req, internal: { publicNetworkOnly: true } });
-    expect(result).toMatchObject({ ok: false });
-    expect(openApplication).toHaveBeenCalledOnce();
-    expect(store.toArray()).toEqual([]);
-    expect(platformResourceCleanup.closeManagedBrowser).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        device: expect.objectContaining({ platform: 'web' }),
-        publicNetworkOnly: true,
-      }),
-    );
-  },
-);
+test('remote reads of an existing confined session remain refused', async () => {
+  const store = makeSessionStore('agent-device-confined-web-read-denied-');
+  store.publish('confined-web', {
+    ...makeSession('confined-web', { device: WEB_DESKTOP_DEVICE }),
+    webConfinement: 'public-network',
+  });
+  const bind = vi.fn(lifecycleDeviceRuntimeGateway.bind);
+  const handler = createOpenHandler(store, new LeaseRegistry(), {
+    ...lifecycleDeviceRuntimeGateway,
+    bind,
+  });
+  const result = await handler({
+    ...openWebRequest('confined-web'),
+    command: 'snapshot',
+    positionals: [],
+    flags: {},
+    internal: { publicNetworkOnly: true },
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'remote_web_public_network_unenforced' },
+    },
+  });
+  expect(bind).not.toHaveBeenCalled();
+  expect(store.get('confined-web')).toBeDefined();
+});
 
 test('a confined session remains available for a retried close after backend failure', async () => {
   const store = makeSessionStore('agent-device-confined-web-close-retry-');
@@ -292,6 +277,7 @@ test('a confined session remains available for a retried close after backend fai
     command: 'close',
     positionals: [],
     flags: {},
+    internal: { publicNetworkOnly: true },
   } satisfies DaemonRequest;
 
   expect(await handler(request)).toMatchObject({ ok: false });
@@ -352,7 +338,7 @@ test('local requests cannot adopt an existing confined web session', async () =>
   });
 });
 
-test('a queued local request cannot adopt a confined session published while it waits', async () => {
+test('a queued remote request cannot adopt a local session published while it waits', async () => {
   mockResolveTargetDevice.mockImplementation(webSessionResolution);
   const store = makeSessionStore('agent-device-confined-web-race-');
   let releaseOpen!: () => void;
@@ -386,26 +372,26 @@ test('a queued local request cannot adopt a confined session published while it 
     trackDownloadableArtifact: () => 'artifact-id',
     requestPlatformProviders: {
       hasConfiguredResolvers: true,
-      run: async (_context, task) => await task({ confinedWebProvider: true }),
+      run: async (_context, task) => await task({}),
     },
   });
   const opening = handler({
     ...openWebRequest('raced-web'),
-    meta: { requestId: 'confined-open', sessionExplicit: true },
-    internal: { publicNetworkOnly: true },
+    meta: { requestId: 'local-open', sessionExplicit: true },
   });
   await openBound;
-  const local = handler({
+  const remote = handler({
     token: 'test-token',
     session: 'raced-web',
     command: 'snapshot',
     positionals: [],
     flags: {},
-    meta: { requestId: 'local-after-open', sessionExplicit: true },
+    meta: { requestId: 'remote-after-open', sessionExplicit: true },
+    internal: { publicNetworkOnly: true },
   });
   releaseOpen();
   expect(await opening).toMatchObject({ ok: true });
-  expect(await local).toMatchObject({
+  expect(await remote).toMatchObject({
     ok: false,
     error: { details: { reason: 'remote_web_session_confinement_mismatch' } },
   });
