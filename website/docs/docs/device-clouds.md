@@ -60,14 +60,16 @@ Use `snapshot -i` to confirm the target. If the driver does not support the `/el
 
 ## Retrieve artifacts after close
 
-Before `close`, save the lease ID and run ID from the connection you used. After `close`, pass both IDs to `agent-device artifacts --json` to list retained daemon artifacts. For provider-hosted artifacts, also pass `--provider <provider>` (see [Compare providers](#compare-providers)). If `close --json` returns a provider session ID, you can look it up directly:
+Before `close`, save the lease ID and run ID from the connection you used. For a lookup after `close`, choose an unused `--session` name and omit `--remote-config` so the CLI sends the lookup without a saved connection's lease. Use the same daemon and tenant that produced the artifacts. For a remote daemon, set `AGENT_DEVICE_DAEMON_BASE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN` for that daemon.
+
+Pass the producing lease and run IDs to list retained daemon artifacts. For provider-hosted artifacts by lease, also pass `--provider <provider>` (see [Compare providers](#compare-providers)). If `close --json` returns a provider session ID, use that ID with the provider and original run:
 
 ```bash
-agent-device artifacts <provider-session-id> --provider <provider> --run-id <run-id> --json
+agent-device artifacts --session artifact-lookup --tenant "$PRODUCING_TENANT" --lease-id "$PRODUCING_LEASE_ID" --run-id "$PRODUCING_RUN_ID" --json
+agent-device artifacts --session artifact-lookup --tenant "$PRODUCING_TENANT" --provider "$PRODUCING_PROVIDER" --provider-session "$PROVIDER_SESSION_ID" --run-id "$PRODUCING_RUN_ID" --json
 ```
 
 Providers finalize video and log URLs after the session ends. If the lookup reports artifacts as pending right after `close`, retry it a little later.
-Use the tenant that owned the producing lease and the run ID from the original connection.
 
 ## NoMac
 

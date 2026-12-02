@@ -19,6 +19,90 @@ afterEach(() => {
 
 class ProcessExit extends Error {}
 
+test('historical artifact lookups can use an unused session with explicit scope', async () => {
+  const { root, home, project } = makeTempWorkspace();
+  const stateDir = path.join(root, 'state');
+  const remoteConfigPath = path.join(project, 'remote.json');
+  fs.writeFileSync(remoteConfigPath, '{}');
+  const now = new Date().toISOString();
+  writeRemoteConnectionState({
+    stateDir,
+    state: {
+      version: 1,
+      session: 'default',
+      remoteConfigPath,
+      remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
+      tenant: 'tenant',
+      runId: 'current-run',
+      leaseId: 'b'.repeat(32),
+      leaseProvider: 'browserstack',
+      connectedAt: now,
+      updatedAt: now,
+    },
+  });
+  const sent: Array<Omit<DaemonRequest, 'token'>> = [];
+  const transportForHost = () => async (request: Omit<DaemonRequest, 'token'>) => {
+    sent.push(request);
+    return { ok: true, data: { source: 'daemon', status: 'ready', artifacts: [] } } as const;
+  };
+  const host = { env: { HOME: home, PATH: process.env.PATH }, cwd: project };
+  vi.spyOn(process, 'exit').mockImplementation((() => {
+    throw new ProcessExit();
+  }) as never);
+  vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const owningLeaseId = 'a'.repeat(32);
+  const args = [
+    'artifacts',
+    '--state-dir',
+    stateDir,
+    '--session',
+    'artifact-lookup',
+    '--tenant',
+    'tenant',
+    '--run-id',
+    'owning-run',
+    '--json',
+  ];
+  const deps = { sendToDaemon: vi.fn(), transportForHost };
+
+  await runCli([...args, '--lease-id', owningLeaseId], deps, host);
+  await runCli(
+    [...args, '--provider', 'browserstack', '--provider-session', 'historical-provider-session'],
+    deps,
+    host,
+  );
+
+  assert.deepEqual(
+    sent.map((request) => ({
+      command: request.command,
+      tenantId: request.meta?.tenantId,
+      runId: request.meta?.runId,
+      leaseId: request.meta?.leaseId,
+      provider: request.meta?.leaseProvider,
+      providerSessionId: request.flags?.providerSessionId,
+    })),
+    [
+      {
+        command: 'artifacts',
+        tenantId: 'tenant',
+        runId: 'owning-run',
+        leaseId: owningLeaseId,
+        provider: undefined,
+        providerSessionId: undefined,
+      },
+      {
+        command: 'artifacts',
+        tenantId: 'tenant',
+        runId: 'owning-run',
+        leaseId: undefined,
+        provider: 'browserstack',
+        providerSessionId: 'historical-provider-session',
+      },
+    ],
+  );
+});
+
 test('a CLI run builds one transport, shared by the remote-materialization client and the command client', async () => {
   const { root, home, project } = makeTempWorkspace();
   const stateDir = path.join(root, 'state');
