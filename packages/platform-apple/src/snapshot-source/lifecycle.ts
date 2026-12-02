@@ -59,7 +59,13 @@ type OwnedWork = Readonly<{
  * it knows how far it got.
  */
 type BridgeEntry =
-  | { phase: 'creating'; work: OwnedWork; session?: BridgeSession; failure?: SnapshotSourceError }
+  | {
+      phase: 'creating';
+      binarySha256: string;
+      work: OwnedWork;
+      session?: BridgeSession;
+      failure?: SnapshotSourceError;
+    }
   | Readonly<{
       phase: 'live';
       session: BridgeSession;
@@ -67,7 +73,9 @@ type BridgeEntry =
 
 type SnapshotBridgeRequest = Readonly<{
   target: SnapshotSourceTarget;
-  bridge: SnapshotSourceBridgeBinary;
+  bridge: SnapshotSourceBridgeBinary & {
+    assertCurrent?(deadline: SnapshotSourceDeadline): Promise<void>;
+  };
   limits: SnapshotSourceLimits;
   maxDepth: number;
   nativeLevelsHint?: number;
@@ -94,7 +102,6 @@ export class SnapshotBridgeManager {
    * either registers — before either has touched the host.
    */
   private readonly activeWork = new Set<OwnedWork>();
-  private readonly ownerId = randomUUID();
   private closed = false;
   private closing?: Promise<void>;
   private readonly readiness = createDetachedAttempts<BridgeSession>({
@@ -254,6 +261,20 @@ export class SnapshotBridgeManager {
     deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
   ): Promise<BridgeSession> {
+    await input.bridge.assertCurrent?.(deadline);
+    if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+    const previous = this.entries.get(udid);
+    if (previous?.phase === 'creating' && previous.binarySha256 !== input.bridge.binarySha256) {
+      previous.work.interrupt.abort(snapshotSourceError('preparing', 'packaged-bridge-changed'));
+      const joined = await settleWithin(
+        () => previous.work.settled,
+        remainingSnapshotSourceMs(deadline, 'bridge-readiness-deadline'),
+      );
+      if (joined.kind === 'deadline') {
+        throw snapshotSourceError('preparing', 'bridge-readiness-pending');
+      }
+      await input.bridge.assertCurrent?.(deadline);
+    }
     const existing = liveSession(this.entries.get(udid));
     if (existing) {
       if (existing.binarySha256 === input.bridge.binarySha256 && existing.process.isAlive()) {
@@ -280,7 +301,7 @@ export class SnapshotBridgeManager {
         start: (signal) =>
           this.createSession(udid, input, signal).catch((error: unknown) => {
             const failure = asSnapshotSourceError(error);
-            if (!this.closed) {
+            if (!this.closed && failure.failureCode !== 'packaged-bridge-changed') {
               this.startupFailures.set(udid, { generation: input.target.generation, failure });
             }
             throw failure;
@@ -326,7 +347,7 @@ export class SnapshotBridgeManager {
     input: SnapshotBridgeRequest,
     signal: AbortSignal,
   ): Promise<BridgeSession> {
-    const socketPath = snapshotSourceSocketPath(this.host, udid, this.ownerId);
+    const socketPath = snapshotSourceSocketPath(this.host, udid, randomUUID());
     const { promise: settled, resolve: resolveSettled } = Promise.withResolvers<void>();
     const creation: OwnedWork = { interrupt: new AbortController(), settled };
     const expiry = new AbortController();
@@ -336,11 +357,15 @@ export class SnapshotBridgeManager {
       AbortSignal.any([signal, expiry.signal, creation.interrupt.signal]),
     );
     const assertOpen = () => {
-      if (refusedByClose(this.closed, creation)) throw closedSourceRefusal();
+      if (this.closed) throw closedSourceRefusal();
+      if (creation.interrupt.signal.aborted || this.entries.get(udid) !== entry) {
+        throw snapshotSourceError('preparing', 'packaged-bridge-changed');
+      }
       remainingSnapshotSourceMs(deadline, 'bridge-startup-deadline');
     };
     const entry: Extract<BridgeEntry, { phase: 'creating' }> = {
       phase: 'creating',
+      binarySha256: input.bridge.binarySha256,
       work: creation,
     };
     // Registered before the first await, in the same synchronous step as the refusal check below: from
@@ -352,8 +377,7 @@ export class SnapshotBridgeManager {
       await this.host.ensureDirectory(path.dirname(socketPath));
       assertOpen();
       await this.host.remove(socketPath);
-      // The host held this call, so a close that landed inside it is the manager's own refusal rather
-      // than a host failure: the creation started nothing, so it has nothing to stop.
+      await input.bridge.assertCurrent?.(deadline);
       assertOpen();
       const session: BridgeSession = {
         udid,
@@ -366,6 +390,7 @@ export class SnapshotBridgeManager {
       entry.session = session;
       try {
         await this.connectUntilReady(session, deadline, creation.interrupt.signal);
+        await input.bridge.assertCurrent?.(deadline);
         assertOpen();
         this.entries.set(udid, { phase: 'live', session });
         return session;
@@ -374,15 +399,18 @@ export class SnapshotBridgeManager {
           ? snapshotSourceError('timeout', 'bridge-startup-deadline')
           : asSnapshotSourceError(error);
         await this.removeSession(session, true);
-        if (failure.failureKind !== 'process-crash' && refusedByClose(this.closed, creation)) {
+        if (failure.failureKind !== 'process-crash' && this.closed) {
           throw closedSourceRefusal();
         }
         throw failure;
       }
     } catch (error) {
+      if (!this.closed && creation.interrupt.signal.aborted) {
+        throw creation.interrupt.signal.reason;
+      }
       entry.failure = asSnapshotSourceError(error);
       if (entry.failure.failureKind === 'process-crash') throw entry.failure;
-      if (refusedByClose(this.closed, creation)) throw closedSourceRefusal();
+      if (this.closed) throw closedSourceRefusal();
       if (expiry.signal.aborted) throw snapshotSourceError('timeout', 'bridge-startup-deadline');
       throw entry.failure;
     } finally {

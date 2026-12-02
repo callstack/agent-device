@@ -9,6 +9,7 @@ import {
   ensureHostDirectory,
   hostFileExistsSync,
   hostFileStat,
+  hostHomeDirectoryFromEnv,
   makeHostTemporaryDirectory,
   readHostBinaryFile,
   readHostTextFile,
@@ -34,7 +35,7 @@ export function createSnapshotSourceHost(host: HostEnvironment): SnapshotSourceH
     exists: hostFileExistsSync,
     stat: hostFileStat,
     access: accessHostFile,
-    stageBridge,
+    stageBridge: (bytes, digest) => stageBridge(host, bytes, digest),
     readText: readHostTextFile,
     readBinary: readHostBinaryFile,
     ensureDirectory: ensureHostDirectory,
@@ -48,8 +49,18 @@ export function createSnapshotSourceHost(host: HostEnvironment): SnapshotSourceH
   };
 }
 
-async function stageBridge(bytes: Uint8Array, binarySha256: string) {
-  const directory = await makeHostTemporaryDirectory('agent-device-snapshot-bridge-');
+async function stageBridge(host: HostEnvironment, bytes: Uint8Array, binarySha256: string) {
+  const home = hostHomeDirectoryFromEnv(host.env);
+  if (!home) throw new Error('No home directory for the snapshot bridge staging root');
+  const root = path.join(home, '.agent-device', 'snapshot-bridge');
+  const { admitPrivateRoot } = await import('@agent-device/host-kit/file');
+  const admission = admitPrivateRoot({ rootPath: root, mode: 'establish' });
+  if (admission.status === 'refused') {
+    throw new Error(
+      `Snapshot bridge staging refused at ${admission.component}: ${admission.exposure}`,
+    );
+  }
+  const directory = await makeHostTemporaryDirectory('guest-', root);
   const binaryPath = path.join(directory, binarySha256);
   try {
     await writeHostBinaryFile(binaryPath, bytes);

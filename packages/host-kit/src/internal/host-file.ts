@@ -23,8 +23,11 @@ export function hostTemporaryDirectory(): string {
   return os.tmpdir();
 }
 
-export async function makeHostTemporaryDirectory(prefix: string): Promise<string> {
-  return await fsPromises.mkdtemp(path.join(hostTemporaryDirectory(), prefix));
+export async function makeHostTemporaryDirectory(
+  prefix: string,
+  parent = hostTemporaryDirectory(),
+): Promise<string> {
+  return await fsPromises.mkdtemp(path.join(parent, prefix));
 }
 
 export async function ensureHostDirectory(directoryPath: string): Promise<void> {

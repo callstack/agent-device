@@ -117,3 +117,20 @@ test('the detached bridge starts in the host directory, not the process director
     assert.equal(fs.readFileSync(evidence, 'utf8'), `${fs.realpathSync(hostCwd)}\n`),
   );
 });
+
+test('staging refuses a home under a writable ancestor', async () => {
+  const root = mkdtempForTestSync('snapshot-bridge-staging-');
+  const shared = path.join(root, 'shared');
+  const home = path.join(shared, 'home');
+  fs.mkdirSync(shared, { mode: 0o700 });
+  fs.mkdirSync(home, { mode: 0o700 });
+  fs.chmodSync(shared, 0o777);
+  const environment = createLiveTestHostEnvironment();
+  const host = createSnapshotSourceHost({
+    ...environment,
+    env: { ...environment.env, HOME: home },
+  });
+
+  await assert.rejects(host.stageBridge(Buffer.from('bridge'), 'digest'), /staging refused/);
+  assert.deepEqual(fs.readdirSync(home), []);
+});

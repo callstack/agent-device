@@ -16,12 +16,16 @@ import type { SnapshotSourceBridgeBinary, SnapshotSourceHost } from './types.ts'
 const SNAPSHOT_BRIDGE_PREPARATION_WAIT_BUDGET_MS = 2_000;
 export const SNAPSHOT_BRIDGE_PREPARATION_RETRY_AFTER_MS = 60_000;
 
+type PreparedSnapshotBridge = SnapshotSourceBridgeBinary & {
+  assertCurrent(deadline: SnapshotSourceDeadline): Promise<void>;
+};
+
 export type SnapshotBridgePreparation = Readonly<{
   readyBinary(
     deadline: SnapshotSourceDeadline,
     code: string,
     readinessDeadline?: SnapshotSourceDeadline,
-  ): Promise<SnapshotSourceBridgeBinary>;
+  ): Promise<PreparedSnapshotBridge>;
   close(): Promise<void>;
 }>;
 
@@ -29,12 +33,13 @@ export function createSnapshotBridgePreparation(
   deps: Readonly<{ host: SnapshotSourceHost; producer: string; now?: () => number }>,
 ): SnapshotBridgePreparation {
   const now = deps.now ?? Date.now;
-  const running = new Set<Promise<SnapshotSourceBridgeBinary>>();
+  const running = new Set<Promise<PreparedSnapshotBridge>>();
   // Earlier requests can still be launching guests with their verified copy.
   const stagedDirectories = new Set<string>();
   let closed = false;
-  let verified: { generation: string; binary: SnapshotSourceBridgeBinary } | undefined;
-  const attempts = createDetachedAttempts<SnapshotSourceBridgeBinary>({
+  let latestVerification = 0;
+  let verified: { generation: string; binary: PreparedSnapshotBridge } | undefined;
+  const attempts = createDetachedAttempts<PreparedSnapshotBridge>({
     waitMs: SNAPSHOT_BRIDGE_PREPARATION_WAIT_BUDGET_MS,
     waitGrant: 'first-caller',
     retryAfterMs: SNAPSHOT_BRIDGE_PREPARATION_RETRY_AFTER_MS,
@@ -45,7 +50,8 @@ export function createSnapshotBridgePreparation(
     signal: AbortSignal,
     root: string,
     generation: string,
-  ): Promise<SnapshotSourceBridgeBinary> {
+  ): Promise<PreparedSnapshotBridge> {
+    const verification = ++latestVerification;
     const deadline = createSnapshotSourceDeadline(PACKAGED_BRIDGE_VERIFY_TIMEOUT_MS, signal, now);
     const artifact = await deps.host.withDiagnosticTimer(
       'ios.snapshot-source.prepare',
@@ -57,13 +63,40 @@ export function createSnapshotBridgePreparation(
         }),
       { producer: deps.producer },
     );
-    if ((await readPackagedSnapshotBridgeGeneration(deps.host, root, deadline)) !== generation) {
-      throw snapshotSourceError('preparing', 'packaged-bridge-changed');
-    }
-    const binary =
-      verified?.binary.binarySha256 === artifact.binarySha256
-        ? verified.binary
-        : await stageVerifiedBridge(artifact, deadline);
+    const assertGeneration = async (checkDeadline: SnapshotSourceDeadline) => {
+      if (
+        (await readPackagedSnapshotBridgeGeneration(deps.host, root, checkDeadline)) !== generation
+      ) {
+        throw snapshotSourceError('preparing', 'packaged-bridge-changed');
+      }
+      assertOpen();
+    };
+    const assertLatest = () => {
+      if (verification !== latestVerification) {
+        throw snapshotSourceError('preparing', 'packaged-bridge-changed');
+      }
+    };
+    await assertGeneration(deadline);
+    assertLatest();
+    const cached = verified?.binary;
+    const verifiedPath =
+      cached?.binarySha256 === artifact.binarySha256 && deps.host.exists(cached.path)
+        ? cached
+        : await stageVerifiedBridge(artifact, deadline, async () => {
+            await assertGeneration(deadline);
+            assertLatest();
+          });
+    assertLatest();
+    const binary: PreparedSnapshotBridge = {
+      path: verifiedPath.path,
+      binarySha256: verifiedPath.binarySha256,
+      assertCurrent: async (checkDeadline) => {
+        await assertGeneration(checkDeadline);
+        if (!deps.host.exists(verifiedPath.path)) {
+          throw snapshotSourceError('preparing', 'packaged-bridge-changed');
+        }
+      },
+    };
     deps.host.emitDiagnostic({ phase: 'ios.snapshot-source.binary', data: { origin: 'package' } });
     verified = { generation, binary };
     return binary;
@@ -72,6 +105,7 @@ export function createSnapshotBridgePreparation(
   async function stageVerifiedBridge(
     artifact: Readonly<{ bytes: Uint8Array; binarySha256: string }>,
     deadline: SnapshotSourceDeadline,
+    assertPublishable: () => Promise<void>,
   ): Promise<SnapshotSourceBridgeBinary> {
     const { directory, ...binary } = await deps.host
       .stageBridge(artifact.bytes, artifact.binarySha256)
@@ -81,6 +115,7 @@ export function createSnapshotBridgePreparation(
     stagedDirectories.add(directory);
     try {
       remainingSnapshotSourceMs(deadline, 'packaged-bridge-deadline');
+      await assertPublishable();
       return binary;
     } catch (error) {
       try {
@@ -107,7 +142,9 @@ export function createSnapshotBridgePreparation(
       const root = deps.host.projectRoot();
       const generation = await readPackagedSnapshotBridgeGeneration(deps.host, root, deadline);
       assertOpen();
-      if (verified?.generation === generation) return verified.binary;
+      if (verified?.generation === generation && deps.host.exists(verified.binary.path)) {
+        return verified.binary;
+      }
       return await attempts.value(generation, {
         start: (signal) => {
           const work = verify(signal, root, generation);

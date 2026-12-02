@@ -6,6 +6,7 @@ import { test } from 'vitest';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import { createLiveTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { createSnapshotSourceHost } from './host.ts';
+import { snapshotSourceError } from './errors.ts';
 import { SnapshotBridgeManager } from './lifecycle.ts';
 import {
   encodeSnapshotBridgeFrame,
@@ -151,6 +152,91 @@ test('a different verified digest replaces a healthy bridge at the same path', a
     assert.equal(fixture.processes.length, 2);
     assert.deepEqual(fixture.processes[0]!.signals, ['SIGTERM']);
   } finally {
+    await manager.close();
+  }
+});
+
+test('a stale prepared capture cannot retire the current guest', async () => {
+  const fixture = createLifecycleFixture();
+  const manager = new SnapshotBridgeManager(fixture.host);
+  const request = (candidate: typeof bridge & { assertCurrent?: () => Promise<void> }) =>
+    manager.request({
+      target,
+      bridge: candidate,
+      limits,
+      maxDepth: 10,
+      deadline: deadline(undefined, 5000),
+    });
+  const current = { ...bridge, binarySha256: 'current' };
+  try {
+    await request(current);
+    await assert.rejects(
+      request({
+        ...bridge,
+        assertCurrent: async () => {
+          throw snapshotSourceError('preparing', 'packaged-bridge-changed');
+        },
+      }),
+      { failureCode: 'packaged-bridge-changed' },
+    );
+    await request(current);
+    assert.equal(fixture.processes.length, 1);
+    assert.equal(fixture.sockets[0]?.writes, 2);
+  } finally {
+    await manager.close();
+  }
+});
+
+test('replacement joins an old detached launch before starting on a distinct socket', async () => {
+  const connecting = Promise.withResolvers<void>();
+  const finishConnect = Promise.withResolvers<void>();
+  let attempts = 0;
+  const fixture = createLifecycleFixture({
+    pauseAtConnect: async () => {
+      if (++attempts !== 1) return;
+      connecting.resolve();
+      await finishConnect.promise;
+    },
+  });
+  const manager = new SnapshotBridgeManager(fixture.host);
+  try {
+    const first = assert.rejects(
+      manager.request({
+        target,
+        bridge,
+        limits,
+        maxDepth: 10,
+        deadline: deadline(undefined, 5000),
+        readinessDeadline: deadline(undefined, 25),
+      }),
+      { failureCode: 'bridge-readiness-pending' },
+    );
+    await connecting.promise;
+    await first;
+    const queued = Promise.withResolvers<void>();
+    const second = manager.request({
+      target,
+      bridge: {
+        ...bridge,
+        binarySha256: 'new-digest',
+        assertCurrent: async () => {
+          queued.resolve();
+        },
+      },
+      limits,
+      maxDepth: 10,
+      deadline: deadline(undefined, 5000),
+    });
+    await queued.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(fixture.processes.length, 1);
+    finishConnect.resolve();
+    assert.equal((await second).ok, true);
+    assert.deepEqual(fixture.processes[0]?.signals, ['SIGTERM']);
+    assert.equal(fixture.processes.length, 2);
+    assert.notEqual(fixture.socketPaths[0], fixture.socketPaths[1]);
+  } finally {
+    finishConnect.resolve();
     await manager.close();
   }
 });

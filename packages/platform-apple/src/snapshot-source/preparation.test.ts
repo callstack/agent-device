@@ -132,9 +132,63 @@ test('a replaced package with the same digest reuses its verified staged bytes',
   try {
     const original = await prepare();
     await chmod(fixture.binaryPath, 0o700);
-    await expect(prepare()).resolves.toEqual(original);
+    await expect(prepare()).resolves.toMatchObject({
+      path: original.path,
+      binarySha256: original.binarySha256,
+    });
     expect(fixture.binaryReads).toBe(2);
     expect(stageBridge).toHaveBeenCalledOnce();
+  } finally {
+    await preparation.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a package update during staging refuses the old generation', async () => {
+  const root = await mkdtempForTest('preparation-stage-replaced-');
+  const fixture = await createAdapterHost(root);
+  let stagedDirectory: string | undefined;
+  const stageBridge = vi
+    .fn(fixture.host.stageBridge)
+    .mockImplementationOnce(async (bytes, digest) => {
+      const staged = await fixture.host.stageBridge(bytes, digest);
+      stagedDirectory = staged.directory;
+      await chmod(fixture.binaryPath, 0o700);
+      return staged;
+    });
+  const preparation = createSnapshotBridgePreparation({
+    host: { ...fixture.host, stageBridge },
+    producer: 'test',
+  });
+  const prepare = () =>
+    preparation.readyBinary(createSnapshotSourceDeadline(5_000, undefined), 'test-deadline');
+  try {
+    await expect(prepare()).rejects.toMatchObject({ failureCode: 'packaged-bridge-changed' });
+    expect(stagedDirectory).toBeDefined();
+    await expect(stat(stagedDirectory!)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(prepare()).resolves.toHaveProperty('binarySha256');
+  } finally {
+    await preparation.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('missing staged bytes are verified and restaged without changing the package', async () => {
+  const root = await mkdtempForTest('preparation-missing-stage-');
+  const fixture = await createAdapterHost(root);
+  const preparation = createSnapshotBridgePreparation({ host: fixture.host, producer: 'test' });
+  const prepare = () =>
+    preparation.readyBinary(createSnapshotSourceDeadline(5_000, undefined), 'test-deadline');
+  try {
+    const original = await prepare();
+    await rm(original.path);
+    await expect(
+      original.assertCurrent(createSnapshotSourceDeadline(5_000, undefined)),
+    ).rejects.toMatchObject({ failureCode: 'packaged-bridge-changed' });
+    const restaged = await prepare();
+    expect(restaged.binarySha256).toBe(original.binarySha256);
+    expect(restaged.path).not.toBe(original.path);
+    expect(fixture.binaryReads).toBe(2);
   } finally {
     await preparation.close();
     await rm(root, { recursive: true, force: true });

@@ -59,7 +59,11 @@ export function targetForTest(simulatorSetPath?: string) {
 
 export async function createAdapterHost(root: string, readDelayMs = 0): Promise<AdapterFixture> {
   const { binaryPath } = await writePackagedBridgeFixture(root);
-  const realHost = createSnapshotSourceHost(createLiveTestHostEnvironment());
+  const environment = createLiveTestHostEnvironment();
+  const realHost = createSnapshotSourceHost({
+    ...environment,
+    env: { ...environment.env, HOME: root },
+  });
   const fixture: AdapterFixture = {
     host: undefined as never,
     binaryReads: 0,
