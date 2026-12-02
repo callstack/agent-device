@@ -483,7 +483,8 @@ export const DURABLE_RESOURCE_REASONS = {
   // and a new capture on that device is refused until the earlier one is confirmed gone.
   cleanupUnconfirmed: { reason: 'cleanup-unconfirmed' },
   // The capture's descriptor or recorded state cannot be read well enough to clean it up
-  // automatically; its record is kept for manual recovery.
+  // automatically, or it names a device location no owner here can reach; its record is kept for
+  // manual recovery. It is not retried.
   manualRecoveryRequired: { reason: 'manual-recovery-required' },
   // The device-side runner build predates the command that removes the capture's file on the
   // device, so the file stays and its record is kept until an updated runner confirms removal.
