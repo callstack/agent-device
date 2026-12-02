@@ -9,7 +9,7 @@ import {
   runXcrun,
   hostEnvironment,
 } from './host.ts';
-import { isApplePlatform, type DeviceInfo } from '@agent-device/kernel/device';
+import { isApplePlatform, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
 import type { AppleRunnerLifecycleOptions } from './runner-provider.ts';
 import { flushRunnerLogAppends, getFreePort, resolveRunnerLaunchLogPath } from './runner-io.ts';
@@ -663,6 +663,34 @@ async function stopRetainedRunner(
       waitTimeoutMs: RUNNER_INVALIDATE_WAIT_TIMEOUT_MS,
     });
   });
+}
+
+/**
+ * Arms the bounded idle stop for a runner prepare started that no app session has claimed yet.
+ * Close's retention owns that timer for a runner which served a session; this is the entry for one
+ * which never did, so `prepare` during setup cannot hold a device open past its idle window when
+ * the flow stops before `open`. Only a local iOS-family Simulator runner is bounded here: a
+ * physical device's runner is expensive to restart and keeps its existing lifecycle. The first
+ * command reuses this session through the start path, which cancels the timer.
+ */
+export async function retainPreparedIosRunnerSession(
+  deviceId: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<void> {
+  await withRunnerSessionLock(deviceId, async () => {
+    const session = runnerSessions().get(deviceId);
+    if (!session || !isIdleBoundedSimulatorRunner(session.device)) return;
+    const { retainRunnerSession } = await import('./runner-retention.ts');
+    await retainRunnerSession(
+      session,
+      (retention, reason) => stopRetainedRunner(session, retention, reason),
+      env,
+    );
+  });
+}
+
+function isIdleBoundedSimulatorRunner(device: DeviceInfo): boolean {
+  return device.kind === 'simulator' && isIosFamily(device);
 }
 
 /** The first command that is not a readiness probe makes the session the caller's, not a guess. */

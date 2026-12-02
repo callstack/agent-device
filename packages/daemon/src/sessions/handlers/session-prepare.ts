@@ -139,21 +139,34 @@ function prepareIosRunnerTiming(
   durationMs: number,
   result: Awaited<ReturnType<PrepareRuntime['operations']['prepareAppleRunner']>>,
 ): Record<string, unknown> {
+  const bootMs = normalizeOptionalTimingMs(result.bootMs);
   const buildMs = normalizeOptionalTimingMs(result.buildMs);
   const connectMs = normalizeTimingMs(result.connectMs);
   const healthCheckMs = normalizeTimingMs(result.healthCheckMs);
   const additiveParts = {
+    ...(bootMs === undefined ? {} : { bootMs }),
     ...(buildMs === undefined ? {} : { buildMs }),
     connectAfterBuildMs: Math.max(0, connectMs - (buildMs ?? 0)),
     healthCheckMs,
   };
 
+  // A prepare that booted the Simulator started its artifact build during that boot, so the
+  // build's wall-clock belongs partly to `bootMs` and only its join to `connectMs`. That overlap
+  // makes the usual `connectMs`-contains-`buildMs` claim false, so it is only stated when this
+  // prepare did not boot the target itself.
+  const overlapsBoot = bootMs !== undefined && buildMs !== undefined && buildMs > 0;
   return {
     totalMs: durationMs,
     additiveParts,
     containment:
-      buildMs === undefined ? { healthCheckMs: [] } : { connectMs: ['buildMs'], healthCheckMs: [] },
-    note: PREPARE_IOS_RUNNER_TIMING_NOTE,
+      buildMs === undefined
+        ? { healthCheckMs: [] }
+        : overlapsBoot
+          ? { healthCheckMs: [] }
+          : { connectMs: ['buildMs'], healthCheckMs: [] },
+    note: overlapsBoot
+      ? `${PREPARE_IOS_RUNNER_TIMING_NOTE} The runner artifact build overlapped the Simulator boot this prepare started.`
+      : PREPARE_IOS_RUNNER_TIMING_NOTE,
   };
 }
 

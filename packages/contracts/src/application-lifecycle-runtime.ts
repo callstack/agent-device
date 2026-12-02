@@ -322,6 +322,8 @@ export type PrepareAppleRunnerResult = Readonly<{
   runner: Record<string, unknown>;
   cache?: string;
   artifact?: string;
+  /** Wall-clock time this prepare spent bringing the Simulator up; absent when it was already booted. */
+  bootMs?: number;
   buildMs?: number;
   connectMs: number;
   healthCheckMs: number;

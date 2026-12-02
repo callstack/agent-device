@@ -7,11 +7,13 @@ export type PrepareIosRunnerArtifactState = 'valid' | 'rebuilt';
 export type PrepareIosRunnerTiming = {
   totalMs: number;
   additiveParts: {
+    /** Wall-clock boot time when prepare booted the Simulator itself; its artifact build overlaps it. */
+    bootMs?: number;
     buildMs?: number;
     connectAfterBuildMs: number;
     healthCheckMs: number;
   };
-  containment: { connectMs?: ['buildMs']; healthCheckMs: [] };
+  containment: { bootMs?: []; connectMs?: ['buildMs']; healthCheckMs: [] };
   note: string;
 };
 

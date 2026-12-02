@@ -56,6 +56,7 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
           totalMs: numberSchema(),
           additiveParts: objectSchema(
             {
+              bootMs: numberSchema(),
               buildMs: numberSchema(),
               connectAfterBuildMs: numberSchema(),
               healthCheckMs: numberSchema(),
@@ -64,6 +65,7 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
           ),
           containment: objectSchema(
             {
+              bootMs: { type: 'array', items: stringSchema() },
               connectMs: { type: 'array', items: constSchema('buildMs') },
               healthCheckMs: { type: 'array', items: stringSchema() },
             },
@@ -93,7 +95,7 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
 
 const prepareCommandMetadata = defineFieldCommandMetadata(
   'prepare',
-  'Prepare platform helper infrastructure. ios-runner builds/reuses, starts, and health-checks the XCTest runner so later Apple snapshots and interactions do not pay first-use startup cost. In JSON output, top-level buildMs/connectMs/healthCheckMs are diagnostic fields and may overlap; use timing.additiveParts for additive wall-clock phase totals. In CI, run it after boot/install and before replay/test; if replay/test starts a separate daemon, stop the prepare daemon before replay/test so it does not keep the prepared runner lease. It is not a recovery step for "runner already owned by another agent-device daemon"; stop the owning daemon on the Mac with simulator access instead. Runner build/start output is written to the session runner.log; daemon.log is for daemon lifecycle/startup issues.',
+  'Prepare platform helper infrastructure. ios-runner builds/reuses, starts, and health-checks the XCTest runner so later Apple snapshots and interactions do not pay first-use startup cost. Run it as soon as the target, serving daemon, and lease are known: it boots a shut-down Simulator itself and builds the runner while that boot runs, so provisioning and preparation overlap. In JSON output, top-level buildMs/connectMs/healthCheckMs are diagnostic fields and may overlap; use timing.additiveParts for additive wall-clock phase totals. In CI, run it after boot/install and before replay/test; if replay/test starts a separate daemon, stop the prepare daemon before replay/test so it does not keep the prepared runner lease. It is not a recovery step for "runner already owned by another agent-device daemon"; stop the owning daemon on the Mac with simulator access instead. Runner build/start output is written to the session runner.log; daemon.log is for daemon lifecycle/startup issues.',
   {
     action: requiredField(enumField(PREPARE_ACTION_VALUES)),
     timeoutMs: integerField('Maximum wall-clock time for the prepare command.'),

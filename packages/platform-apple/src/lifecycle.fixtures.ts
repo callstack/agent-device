@@ -199,10 +199,16 @@ export function launchUrlSimulator(
 
 /** A Shutdown Simulator host whose boot and bootstatus calls run the given hooks before succeeding. */
 export function coldSimulatorLifecycleHost(
-  hooks: { onBoot?: () => void; onBootstatus?: () => void; bootstatusExitCode?: number } = {},
+  hooks: {
+    onBoot?: () => void;
+    onBootstatus?: () => void;
+    bootstatusExitCode?: number;
+    /** The state `simctl list` reports at the start; a Shutdown target is what readiness boots. */
+    initialState?: 'Shutdown' | 'Booted';
+  } = {},
 ) {
   const calls: Array<{ args: string[]; timeoutMs?: number }> = [];
-  let state = 'Shutdown';
+  let state = hooks.initialState ?? 'Shutdown';
   const run: PlatformRuntimeHost['appleTools']['run'] = vi.fn(async (request) => {
     calls.push({ args: [...request.args], timeoutMs: request.timeoutMs });
     if (request.args.includes('list')) {
@@ -223,6 +229,7 @@ export function coldSimulatorLifecycleHost(
     return { stdout: '', stderr: '', exitCode: 0 };
   });
   const prepareRunner = vi.fn(async () => ({ runner: {}, connectMs: 0, healthCheckMs: 0 }));
+  const prewarmRunnerCache = vi.fn(async () => {});
   const prewarmRunnerSession = vi.fn(async () => {});
   const interactor = { open: async () => {}, close: async () => {} } as unknown as Interactor;
   const resolveInteractor = vi.fn(async (_device: DeviceInfo) => interactor);
@@ -232,7 +239,12 @@ export function coldSimulatorLifecycleHost(
     clock: { ...base.clock, sleep: async () => {} },
     appleTools: { isXcrunAvailable: async () => true, run },
     localInteractors: { resolve: resolveInteractor },
-    appleApplications: { ...base.appleApplications, prepareRunner, prewarmRunnerSession },
+    appleApplications: {
+      ...base.appleApplications,
+      prepareRunner,
+      prewarmRunnerCache,
+      prewarmRunnerSession,
+    },
   } as unknown as PlatformRuntimeHost;
-  return { host, calls, prepareRunner, prewarmRunnerSession, resolveInteractor };
+  return { host, calls, prepareRunner, prewarmRunnerCache, prewarmRunnerSession, resolveInteractor };
 }

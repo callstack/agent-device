@@ -498,7 +498,20 @@ async function prepareAppleRunner(
   return await withDiagnosticTimer(
     'prepare_apple_runner',
     async () => {
-      const readied = await host.ensureReady(device, signal, { deadlineAtMs });
+      const bootStartedAtMs = Date.now();
+      const readied = await host.ensureReady(device, signal, {
+        deadlineAtMs,
+        // The runner artifact build is the slow part of a first prepare and needs no booted
+        // Simulator, so it starts with the boot and the later connect joins the same build
+        // under the artifact lock. A booted target never reaches this hook and goes straight
+        // to prepare.
+        onColdBootStart: () => {
+          void host.appleApplications
+            .prewarmRunnerCache(device, input.execution, signal)
+            .catch(() => {});
+        },
+      });
+      const bootMs = Math.max(0, Date.now() - bootStartedAtMs);
       const timeoutMs = Math.max(1, deadlineAtMs - Date.now());
       emitDiagnostic({
         phase: 'prepare_apple_runner',
@@ -514,7 +527,7 @@ async function prepareAppleRunner(
         { ...input, timeoutMs },
         signal,
       );
-      return { readied, prepared };
+      return { readied, prepared: bootMs === 0 ? prepared : { ...prepared, bootMs } };
     },
     () => ({ timeoutMs: input.timeoutMs, remainingMs: deadlineAtMs - Date.now() }),
     'readiness_start',
