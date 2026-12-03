@@ -1024,6 +1024,12 @@ These reasons can come from more than one command.
 | `event_creation_failed` | macOS could not create the keyboard or mouse event to post. |
 | `missing_button` | No button on the alert fits the requested accept or dismiss. |
 
+### Maestro selector regex
+
+| Reason | Meaning |
+| --- | --- |
+| `maestro_selector_regex_unsafe` | The selector pattern exceeds 256 characters or needs backreferences or lookaround. |
+
 ### Metro reload
 
 | Reason | Meaning |
