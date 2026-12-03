@@ -233,7 +233,8 @@ extension RunnerTests {
             deadline: deadline
           )
         } catch let refusal as RunnerGestureRefusedWithoutFallback {
-          attempt = .unsupported(message: refusal.message, hint: refusal.hint)
+          outcome = .unsupported(message: refusal.message, hint: refusal.hint)
+          return
         } catch {
           activationError = error
           return

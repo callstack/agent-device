@@ -202,8 +202,11 @@ extension RunnerTests {
     let step = try XCTUnwrap(response.data?.sequenceResults?.first)
     XCTAssertEqual(response.data?.completedSteps, 0)
     XCTAssertEqual(response.data?.failedStepIndex, 0)
+    let refusal = Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure)
+    XCTAssertFalse(step.ok)
     XCTAssertEqual(step.errorCode, "UNSUPPORTED_OPERATION")
-    XCTAssertEqual(step.errorMessage, Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure).message)
+    XCTAssertEqual(step.errorMessage, refusal.message)
+    XCTAssertEqual(step.errorHint, refusal.hint)
   }
 }
 #endif
@@ -237,11 +240,12 @@ extension RunnerTests {
     XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))
     XCTAssertEqual(response.data?.completedSteps, 0)
     XCTAssertEqual(response.data?.failedStepIndex, 0)
-    XCTAssertEqual(response.data?.sequenceResults?.first?.errorCode, "UNSUPPORTED_OPERATION")
-    XCTAssertEqual(
-      response.data?.sequenceResults?.first?.errorMessage,
-      Self.simulatorHIDTapRefusal(reason: "the display size could not be read").message
-    )
+    let step = try XCTUnwrap(response.data?.sequenceResults?.first)
+    let refusal = Self.simulatorHIDTapRefusal(reason: "the display size could not be read")
+    XCTAssertFalse(step.ok)
+    XCTAssertEqual(step.errorCode, "UNSUPPORTED_OPERATION")
+    XCTAssertEqual(step.errorMessage, refusal.message)
+    XCTAssertEqual(step.errorHint, refusal.hint)
     XCTAssertEqual(RunnerCoordinateTapCounter.taps, 0)
   }
 }

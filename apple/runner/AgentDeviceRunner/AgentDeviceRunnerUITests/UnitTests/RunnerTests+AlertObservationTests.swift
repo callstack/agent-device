@@ -182,11 +182,12 @@ extension RunnerTests {
 
     let outcome = try activateAlertButton(alert, button: button, action: "accept", frame: frame, deadline: .distantFuture)
 
+    let refusal = Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure)
     guard case .unsupported(let message, let hint)? = outcome else {
       return XCTFail("an unprepared HID tap must refuse, got \(String(describing: outcome))")
     }
-    XCTAssertEqual(message, Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure).message)
-    XCTAssertEqual(hint, "Inspect the current alert before deciding whether to act again.")
+    XCTAssertEqual(message, refusal.message)
+    XCTAssertEqual(hint, refusal.hint)
     XCTAssertTrue(app.alerts.firstMatch.exists)
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
   }
