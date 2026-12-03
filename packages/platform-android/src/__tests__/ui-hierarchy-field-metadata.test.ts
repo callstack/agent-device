@@ -21,6 +21,18 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])('clipped text remains marked on a complete tree (raw=%s)', (raw) => {
+  const tree = parseUiHierarchyTree(`<hierarchy><node class="android.widget.EditText"
+    resource-id="field" text="partial value" text-clipped="true" bounds="[0,0][200,100]"
+    visible-to-user="true" editable="true" /></hierarchy>`);
+  const { nodes, truncated } = buildUiHierarchySnapshot(tree, undefined, { raw });
+  expect(truncated).not.toBe(true);
+  expect(nodes.find((node) => node.identifier === 'field')).toMatchObject({
+    value: 'partial value',
+    textClipped: true,
+  });
+});
+
 test('selection offsets survive on a read-only selectable node (independent of editable)', () => {
   const tree = parseUiHierarchyTree(`<hierarchy><node class="android.widget.TextView"
     resource-id="field" text="Read-only text" content-desc="Read-only announcement"

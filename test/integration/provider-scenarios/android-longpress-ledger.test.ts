@@ -83,10 +83,10 @@ function createLongPressLedgerAdbProvider(params: {
       // A dump without a focus line sends the dialog and foreground observations through every
       // variant they may read, so each one spends its whole budget.
       if (params.isTracking() && isObservationDump(args)) return ok;
-      if (args.includes('--show-versioncode') && args.includes(HELPER.packageName)) {
+      if (args.join(' ').includes('dumpsys package') && args.includes(HELPER.packageName)) {
         return {
           ...ok,
-          stdout: `package:${HELPER.packageName} versionCode:${HELPER.versionCode}\n`,
+          stdout: `Package [${HELPER.packageName}] (0):\n    versionCode=${HELPER.versionCode}\n`,
         };
       }
       if (args[0] === 'shell' && args[1] === 'pm' && args[2] === 'path') {
@@ -142,7 +142,7 @@ function gestureDurationMs(call: LongPressLedgerCall): number | undefined {
 function assertLongPressLedgerPhaseCoverage(ledger: readonly LongPressLedgerCall[]): void {
   const printed = `\nLedger:\n${JSON.stringify(ledger, null, 2)}`;
   const isVersionRead = (call: LongPressLedgerCall) =>
-    call.tool === 'exec' && call.args.includes('--show-versioncode');
+    call.tool === 'exec' && call.args.join(' ').includes('dumpsys package');
   const isApkPathRead = (call: LongPressLedgerCall) =>
     call.tool === 'exec' && call.args.includes('pm') && call.args.includes('path');
   const isGesture = (call: LongPressLedgerCall) =>

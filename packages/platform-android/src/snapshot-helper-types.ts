@@ -5,6 +5,7 @@ export type AndroidSnapshotCaptureMode = 'interactive-windows' | 'active-window'
 export type AndroidSnapshotHelperInstallReason =
   | 'missing'
   | 'outdated'
+  | 'newer'
   | 'mismatched'
   | 'unverifiable'
   | 'forced'
@@ -23,6 +24,8 @@ export const ANDROID_SNAPSHOT_HELPER_WAIT_FOR_IDLE_QUIET_MS = 100;
 export const ANDROID_SNAPSHOT_HELPER_COMMAND_OVERHEAD_MS = 5_000;
 export const ANDROID_SNAPSHOT_HELPER_CAPTURE_TIMEOUT_MS = 5_000;
 export const ANDROID_SNAPSHOT_HELPER_COMMAND_TIMEOUT_MS = 30_000;
+/** The app under test controls the text in helper output, so the host keeps at most this much. */
+export const ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 /**
  * The `mode` argument that starts a persistent session, and the only one the host ever sends for one.
  * A helper build that does not implement it rejects the launch in `onStart`, before it binds
