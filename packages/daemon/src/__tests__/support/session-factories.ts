@@ -35,7 +35,13 @@ export function authoringPublication(
         ? { kind: 'explicit', path: opts.path, force: opts?.force === true }
         : { kind: 'default', force: opts?.force === true },
     ...(opts?.remote
-      ? { remoteDelivery: { publicationId: 'publication-0001', revision: 0, tenantId: undefined } }
+      ? {
+          remoteDelivery: {
+            publicationId: 'publication-0001',
+            revision: 0,
+            owner: { tenantId: undefined, leaseVerifier: null },
+          },
+        }
       : {}),
   };
 }

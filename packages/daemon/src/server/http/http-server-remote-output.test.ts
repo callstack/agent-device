@@ -679,6 +679,11 @@ test.each([
           positionals: positionals('report'),
           meta: reporter.meta,
         });
+        if (reporter !== ownership) {
+          // Another tenant and lease than the capture's producer cannot report its profile.
+          expect(report.error?.data).toMatchObject({ code: 'UNAUTHORIZED' });
+          return;
+        }
         const reportData = successfulData(report);
         await reporter.expectReport(
           `${baseUrl}/artifacts/${reportData.artifacts?.[0]?.artifactId}`,
@@ -844,7 +849,7 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       trackDownloadableArtifact: (entry) => {
-        registrations.push({ path: entry.artifactPath, tenant: entry.tenantId });
+        registrations.push({ path: entry.artifactPath, tenant: entry.owner.tenantId });
         return trackDownloadableArtifact(entry);
       },
     });
@@ -977,9 +982,9 @@ function nativePerfOwnership(registry: LeaseRegistry, leased: boolean, tenantId?
       expect(await download.text()).toBe('generated-report');
     },
     refuseUnowned: async (run: () => Promise<{ error?: { data?: unknown } }>) => {
-      if (lease)
+      if (lease || tenantId)
         expect((await run()).error?.data).toMatchObject({
-          details: { reason: 'LEASE_OUTPUT_MISMATCH' },
+          details: { reason: lease ? 'LEASE_OUTPUT_MISMATCH' : 'TENANT_OUTPUT_MISMATCH' },
         });
     },
   };

@@ -138,8 +138,11 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     }
     return { ok: false, error: normalizeError(error) };
   } finally {
-    await materialized?.cleanup();
-    resolvedSource?.cleanup();
+    try {
+      await materialized?.cleanup();
+    } finally {
+      resolvedSource?.cleanup();
+    }
   }
 }
 

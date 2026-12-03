@@ -8,7 +8,6 @@ import { createDaemonHttpServer } from '../http/http-server.ts';
 import {
   cleanupDownloadableArtifact,
   listDownloadableArtifacts,
-  trackDownloadableArtifact,
 } from '../../resources/artifact-tracking.ts';
 import { runCmdSync, withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import {
@@ -17,6 +16,7 @@ import {
   mkdtempForTestSync,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 type ArtifactInventoryResponse = {
   artifacts: Array<{
@@ -39,18 +39,18 @@ test('downloadable artifact inventory is filtered by tenant', async () => {
   fs.writeFileSync(tenantAPath, 'tenant-a');
   fs.writeFileSync(tenantBPath, 'tenant-b');
   const artifactIds = [
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: publicPath,
       artifactType: 'test-public-file',
       fileName: 'public.txt',
     }),
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: tenantAPath,
       tenantId: 'tenant-a',
       artifactType: 'test-tenant-file',
       fileName: 'tenant-a.txt',
     }),
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: tenantBPath,
       tenantId: 'tenant-b',
       artifactType: 'test-tenant-file',
@@ -67,13 +67,13 @@ test('downloadable artifact inventory is filtered by tenant', async () => {
       (await listDownloadableArtifacts({ tenantId: 'tenant-a' }, process.env)).map(
         (artifact) => artifact.filename,
       ),
-      ['public.txt', 'tenant-a.txt'],
+      ['tenant-a.txt'],
     );
     assert.deepEqual(
       (await listDownloadableArtifacts({ tenantId: 'tenant-b' }, process.env)).map(
         (artifact) => artifact.filename,
       ),
-      ['public.txt', 'tenant-b.txt'],
+      ['tenant-b.txt'],
     );
   } finally {
     for (const artifactId of artifactIds) {
@@ -91,12 +91,12 @@ test('downloadable artifact inventory skips directory artifacts that fail to arc
   fs.mkdirSync(tracePath, { recursive: true });
   fs.writeFileSync(path.join(tracePath, 'metadata.json'), '{}\n');
   const artifactIds = [
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: filePath,
       artifactType: 'test-report',
       fileName: 'report.json',
     }),
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: tracePath,
       artifactType: 'trace-log',
       fileName: 'profile.trace',
@@ -130,7 +130,7 @@ test('daemon artifact inventory exposes directory artifacts as tar.gz downloads'
   const tracePath = path.join(tempDir, '--profile.trace');
   fs.mkdirSync(tracePath, { recursive: true });
   fs.writeFileSync(path.join(tracePath, 'metadata.json'), '{"ok":true}\n');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath: tracePath,
     artifactType: 'trace-log',
     fileName: 'profile.trace',
@@ -195,7 +195,7 @@ test('daemon artifact inventory lists artifacts and downloads consume them', asy
   const tempDir = mkdtempForTestSync('agent-device-artifacts-http-');
   const artifactPath = path.join(tempDir, 'shot.png');
   fs.writeFileSync(artifactPath, 'png-body');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'screenshot',
     fileName: 'shot.png',
@@ -253,7 +253,7 @@ test('daemon artifact downloads can keep the source file while consuming the inv
   const tempDir = mkdtempForTestSync('agent-device-artifacts-retain-file-');
   const artifactPath = path.join(tempDir, 'runner-output.txt');
   fs.writeFileSync(artifactPath, 'runner-output');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'runner-output',
     fileName: 'runner-output.txt',
@@ -304,7 +304,7 @@ test('daemon artifact downloads can be forced retained by server option', async 
   const tempDir = mkdtempForTestSync('agent-device-artifacts-retain-all-');
   const artifactPath = path.join(tempDir, 'session-log.txt');
   fs.writeFileSync(artifactPath, 'log-body');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'session-log',
     fileName: 'session-log.txt',
@@ -352,7 +352,7 @@ test('daemon artifact downloads answer 404 for a consumed or unknown artifact id
   const tempDir = mkdtempForTestSync('agent-device-artifacts-gone-');
   const artifactPath = path.join(tempDir, 'shot.png');
   fs.writeFileSync(artifactPath, 'png-body');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'screenshot',
     fileName: 'shot.png',
@@ -415,13 +415,13 @@ test('downloadable artifact inventory reports a screenshot display rotation only
   const plainPath = path.join(tempDir, 'plain.png');
   fs.writeFileSync(rotatedPath, 'png-body');
   fs.writeFileSync(plainPath, 'png-body');
-  const rotatedId = trackDownloadableArtifact({
+  const rotatedId = trackTestArtifact({
     artifactPath: rotatedPath,
     artifactType: 'screenshot',
     fileName: 'rotated.png',
     displayRotation: 'landscape-right',
   });
-  const plainId = trackDownloadableArtifact({
+  const plainId = trackTestArtifact({
     artifactPath: plainPath,
     artifactType: 'screenshot',
     fileName: 'plain.png',
@@ -444,7 +444,7 @@ test('retiring stale inventory preserves the file now at its path', async () => 
   const root = mkdtempForTestSync('stale-artifact-');
   const artifactPath = path.join(root, 'artifact.png');
   fs.writeFileSync(artifactPath, 'old');
-  const id = trackDownloadableArtifact({ artifactPath, artifactType: 'screenshot' });
+  const id = trackTestArtifact({ artifactPath, artifactType: 'screenshot' });
   const next = path.join(root, 'replacement.png');
   fs.writeFileSync(next, 'replacement');
   fs.renameSync(next, artifactPath);

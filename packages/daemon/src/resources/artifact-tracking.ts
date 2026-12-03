@@ -16,9 +16,11 @@ import { normalizeLeaseId } from '@agent-device/contracts/lease-scope';
 import type { DaemonArtifactInventoryEntry } from '@agent-device/contracts/observability';
 import type { PackedGzipTar } from '@agent-device/host-kit/gzip-tar';
 import {
+  type ArtifactOwner,
   expiredTenantOwnedEntryError,
   matchesTenantOwnedEntry,
   requireTenantOwnedEntry,
+  tenantOutputRefusal,
   type TenantOwnedResourceKind,
 } from '../core/tenant-owned-entry.ts';
 import {
@@ -30,7 +32,7 @@ import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef } from '../core/session-state.ts';
 import type { SessionStore } from '../core/session-store.ts';
-import { resolveLeaseScope } from '../core/lease-context.ts';
+import { LEASE_FIELD_NORMALIZERS, resolveLeaseScope } from '../core/lease-context.ts';
 
 // --- Leased output ownership ---
 
@@ -49,6 +51,29 @@ export function leaseVerifier(leaseId: string): string {
 export function admittedOutputLeaseVerifier(req: Pick<DaemonRequest, 'internal'>): string | null {
   const leaseId = req.internal?.admittedLease?.leaseId;
   return leaseId === undefined ? null : leaseVerifier(leaseId);
+}
+
+/** The owner of the output that this request produces. */
+export function requestArtifactOwner(
+  req: Pick<DaemonRequest, 'internal' | 'meta' | 'flags'>,
+): ArtifactOwner {
+  return {
+    tenantId:
+      req.internal?.admittedLease?.tenantId ??
+      LEASE_FIELD_NORMALIZERS.tenantId(resolveLeaseScope(req).tenantId),
+    leaseVerifier: admittedOutputLeaseVerifier(req),
+  };
+}
+
+/** Refuses a request that is not the producer of a capture: another tenant or another lease. */
+export function assertRequestOwnsCapture(
+  owner: ArtifactOwner,
+  req: Pick<DaemonRequest, 'internal' | 'meta' | 'flags'>,
+  label: string,
+): void {
+  const reader = requestArtifactOwner(req);
+  if (owner.leaseVerifier !== reader.leaseVerifier) throw leasedOutputRefusal(label);
+  if (owner.tenantId !== reader.tenantId) throw tenantOutputRefusal(`${label} belongs`);
 }
 
 export function requestTraceDiagnostics(
@@ -177,7 +202,7 @@ type ArtifactDownload = {
 
 type ArtifactEntry = {
   artifactPath: string;
-  tenantId?: string | null;
+  tenantId: string | undefined;
   leaseVerifier?: string;
   reservation?: Readonly<{ directory?: string; lifetimeId: string }>;
   /** The output that was registered. Another output written to `artifactPath` is not this artifact. */
@@ -202,7 +227,7 @@ type ArtifactTrackingState = {
   uploads: Map<string, UploadEntry>;
   retainedPerformanceSources: Map<
     string,
-    { output: string; leaseVerifier: string | null; birthtimeMs: number }
+    { output: string; owner: ArtifactOwner; birthtimeMs: number }
   >;
 };
 
@@ -247,9 +272,8 @@ export function settleCommittedFileOutputs(
 /** What a finished request registers for each artifact it hands back to the client. */
 export type DownloadableArtifactRegistration = {
   artifactPath: string;
-  tenantId?: string;
-  /** {@link leaseVerifier} of the lease that produced the artifact. Only a request that sends that lease id lists or downloads it. */
-  leaseVerifier?: string;
+  /** The producer. Only its tenant, and for a leased producer only a request that sends its lease id, lists or downloads it. */
+  owner: ArtifactOwner;
   artifactType: DaemonArtifactType | undefined;
   fileName?: string;
   displayRotation?: DeviceRotation;
@@ -303,8 +327,7 @@ export function reserveFileOutput(
         {
           artifactPath,
           artifactType,
-          tenantId,
-          leaseVerifier: leaseVerifier ?? undefined,
+          owner: { tenantId, leaseVerifier },
           fileName: delivery.fileName,
           displayRotation,
         },
@@ -358,8 +381,7 @@ export function commitRecordingFileOutputs(
           artifactPath,
           artifactType: delivery.artifactType,
           fileName: delivery.fileName,
-          tenantId: producer.tenantId ?? null,
-          leaseVerifier: producer.leaseVerifier ?? undefined,
+          owner: producer,
           sessionName,
         },
         sourceIdentity,
@@ -413,7 +435,7 @@ export function trackDownloadableArtifact(params: DownloadableArtifactRegistrati
 function addArtifactEntry(
   artifacts: Map<string, ArtifactEntry>,
   artifactId: string,
-  params: Omit<DownloadableArtifactRegistration, 'tenantId'> & Pick<ArtifactEntry, 'tenantId'>,
+  params: DownloadableArtifactRegistration,
   output: string | undefined,
   sourceCleanup: ArtifactSourceCleanup,
   reservation?: ArtifactEntry['reservation'],
@@ -429,8 +451,8 @@ function addArtifactEntry(
   timer.unref();
   artifacts.set(artifactId, {
     artifactPath: params.artifactPath,
-    tenantId: params.tenantId,
-    ...(params.leaseVerifier !== undefined ? { leaseVerifier: params.leaseVerifier } : {}),
+    tenantId: params.owner.tenantId,
+    ...(params.owner.leaseVerifier !== null ? { leaseVerifier: params.owner.leaseVerifier } : {}),
     output,
     reservation,
     artifactType: params.artifactType,
@@ -447,17 +469,17 @@ function addArtifactEntry(
 }
 
 function findTrackedArtifactId(
-  owner: Pick<DownloadableArtifactRegistration, 'artifactPath' | 'tenantId' | 'leaseVerifier'>,
+  { artifactPath, owner }: Pick<DownloadableArtifactRegistration, 'artifactPath' | 'owner'>,
   output: string | undefined,
 ): string | undefined {
   for (const [artifactId, entry] of pendingArtifacts()) {
     if (
       !entry.cleanupRequested &&
       !entry.reservation &&
-      entry.artifactPath === owner.artifactPath &&
+      entry.artifactPath === artifactPath &&
       entry.output === output &&
       entry.tenantId === owner.tenantId &&
-      entry.leaseVerifier === owner.leaseVerifier
+      (entry.leaseVerifier ?? null) === owner.leaseVerifier
     )
       return artifactId;
   }
@@ -485,13 +507,13 @@ function readOutputIdentity(artifactPath: string, noFollow = false): string | un
 }
 
 /** Keeps the report source owner independently of the downloadable copy and latest handoff. */
-export function retainPerfReportSource(source: string, leaseVerifier: string | null): void {
+export function retainPerfReportSource(source: string, owner: ArtifactOwner): void {
   const canonical = fs.realpathSync(source);
   const stat = fs.statSync(canonical);
   artifactTracking().retainedPerformanceSources.set(canonical, {
     output: outputFileIdentity(stat),
     birthtimeMs: stat.birthtimeMs,
-    leaseVerifier,
+    owner,
   });
 }
 
@@ -499,28 +521,25 @@ export function retainPerfReportSource(source: string, leaseVerifier: string | n
 export function assertTrackedPerformanceSourceLease(
   canonical: string,
   source: fs.Stats,
-  caller: string | null,
+  req: Pick<DaemonRequest, 'internal' | 'meta' | 'flags'>,
 ): void {
   const identity = outputFileIdentity(source);
   const state = artifactTracking();
   for (const [retainedPath, entry] of state.retainedPerformanceSources) {
     if (
-      entry.leaseVerifier &&
-      entry.leaseVerifier !== caller &&
-      (canonical === retainedPath ||
-        (identity === entry.output && source.birthtimeMs === entry.birthtimeMs))
+      canonical === retainedPath ||
+      (identity === entry.output && source.birthtimeMs === entry.birthtimeMs)
     ) {
-      throw leasedOutputRefusal('Performance capture');
+      assertRequestOwnsCapture(entry.owner, req, 'Performance capture');
     }
   }
   for (const entry of state.artifacts.values()) {
-    if (
-      entry.artifactType === 'performance' &&
-      entry.leaseVerifier &&
-      entry.leaseVerifier !== caller &&
-      entry.output === identity
-    ) {
-      throw leasedOutputRefusal('Performance capture');
+    if (entry.artifactType === 'performance' && entry.output === identity) {
+      assertRequestOwnsCapture(
+        { tenantId: entry.tenantId, leaseVerifier: entry.leaseVerifier ?? null },
+        req,
+        'Performance capture',
+      );
     }
   }
 }
@@ -907,6 +926,12 @@ function cleanupDirectoryArchive(entry: ArtifactEntry): void {
 // --- Upload artifact tracking ---
 
 const UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_STAGED_UPLOADS_PER_TENANT = 32;
+
+const STAGED_UPLOAD_REASONS = {
+  // The tenant already holds the maximum number of uploaded artifacts that no command consumed yet.
+  limitReached: { reason: 'UPLOAD_LIMIT_REACHED' },
+} as const satisfies ReasonTable<'uploads'>;
 
 const UPLOADED_ARTIFACT_RESOURCE: TenantOwnedResourceKind = {
   label: 'Uploaded artifact',
@@ -916,7 +941,7 @@ const UPLOADED_ARTIFACT_RESOURCE: TenantOwnedResourceKind = {
 type UploadEntry = {
   artifactPath: string;
   tempDir: string;
-  tenantId?: string;
+  tenantId: string | undefined;
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -925,6 +950,19 @@ export function trackUploadedArtifact(params: {
   tempDir: string;
   tenantId?: string;
 }): string {
+  const staged = [...pendingUploads().values()].filter(
+    (entry) => entry.tenantId === params.tenantId,
+  ).length;
+  if (staged >= MAX_STAGED_UPLOADS_PER_TENANT) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Too many uploaded artifacts are waiting for a command (limit ${MAX_STAGED_UPLOADS_PER_TENANT}).`,
+      {
+        reason: STAGED_UPLOAD_REASONS.limitReached.reason,
+        hint: `Install the uploaded artifacts, or wait ${UPLOAD_CLEANUP_TIMEOUT_MS / 60_000} minutes for them to expire, then upload again.`,
+      },
+    );
+  }
   const uploadId = crypto.randomUUID();
   const timer = setTimeout(() => {
     cleanupUploadedArtifact(uploadId);

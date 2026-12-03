@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { updateDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import {
-  admittedOutputLeaseVerifier,
-  leasedOutputRefusal,
+  assertRequestOwnsCapture,
+  requestArtifactOwner,
 } from '../../resources/artifact-tracking.ts';
 import path from 'node:path';
 import {
@@ -54,12 +54,13 @@ function startTrace(
       );
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.appendFileSync(outPath, '');
+  const owner = requestArtifactOwner(req);
   session.trace = {
     ...(daemonOwned ? { remoteCaptureOutputPath: outPath } : { outPath }),
     startedAt: Date.now(),
     clientOutPath: req.meta?.clientArtifactPaths?.outPath,
-    remoteCaptureTenantId: req.internal?.admittedLease?.tenantId ?? req.meta?.tenantId,
-    leaseVerifier: admittedOutputLeaseVerifier(req),
+    remoteCaptureTenantId: owner.tenantId,
+    leaseVerifier: owner.leaseVerifier,
   };
   recordSessionAction(sessionStore, ref, req, req.command, { action: 'start', outPath });
   return {
@@ -76,8 +77,11 @@ function stopTrace(
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
   if (!session.trace) return errorResponse('INVALID_ARGS', 'no active trace');
-  const owner = session.trace.leaseVerifier ?? null;
-  if (owner && owner !== admittedOutputLeaseVerifier(req)) throw leasedOutputRefusal('Trace');
+  const owner = {
+    tenantId: session.trace.remoteCaptureTenantId,
+    leaseVerifier: session.trace.leaseVerifier ?? null,
+  };
+  assertRequestOwnsCapture(owner, req, 'Trace');
   updateDiagnosticsScope({ traceLogPath: undefined });
   const outPath = relocateTraceOutput(
     requestCwd(req, host),
@@ -85,7 +89,6 @@ function stopTrace(
     req.positionals?.[1],
   );
   const daemonOwned = session.trace.remoteCaptureOutputPath === outPath;
-  const tenantId = session.trace.remoteCaptureTenantId;
   const clientOutPath =
     req.meta?.clientArtifactPaths?.outPath ??
     session.trace.clientOutPath ??
@@ -109,7 +112,6 @@ function stopTrace(
         ],
       } satisfies TraceCommandResult,
       daemonOwned ? 'daemon' : 'caller',
-      tenantId,
       owner,
     ),
   };

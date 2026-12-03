@@ -39,16 +39,16 @@ import type {
 import type { SessionStore } from '../../../core/session-store.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { requestCwd } from '../../../core/context.ts';
-import { LEASE_FIELD_NORMALIZERS, resolveLeaseScope } from '../../../core/lease-context.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { bindSessionPerfCapture } from '../../../core/session-capture-binding.ts';
 import { withCaptureOutputOwnership } from '../../../core/capture-output-ownership.ts';
 import {
-  admittedOutputLeaseVerifier,
+  assertRequestOwnsCapture,
   assertTrackedPerformanceSourceLease,
-  leasedOutputRefusal,
+  requestArtifactOwner,
   retainPerfReportSource,
 } from '../../../resources/artifact-tracking.ts';
+import type { ArtifactOwner } from '../../../core/tenant-owned-entry.ts';
 import { recordSessionAction } from '../../../core/session-action-recorder.ts';
 import {
   admitRuntimePlan,
@@ -171,7 +171,7 @@ async function executeAdmittedPerfPlan(
         data: withCaptureOutputOwnership(
           buildMemorySnapshotResponse(session, result),
           params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
-          session.lease?.tenantId ?? params.req.meta?.tenantId,
+          requestArtifactOwner(params.req),
         ),
       };
     }
@@ -190,12 +190,12 @@ async function executeAdmittedPerfPlan(
       const retained =
         explicit &&
         saved &&
-        !canReadPerfOutput(params.req, saved.leaseVerifier) &&
+        !canReadPerfOutput(params.req, saved.owner) &&
         !samePerfSource(explicit, saved.profile.outPath)
           ? undefined
           : saved;
       const tracePath = requestedPath ?? retained?.profile.outPath;
-      assertPerfOutputOwner(params.req, retained?.leaseVerifier);
+      if (retained) assertRequestOwnsCapture(retained.owner, params.req, 'Performance capture');
       const last = retained?.profile;
       if (!tracePath) {
         throw new AppError(
@@ -230,8 +230,7 @@ async function executeAdmittedPerfPlan(
         data: withCaptureOutputOwnership(
           { perf: 'reported', ...data },
           params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
-          params.req.internal?.admittedLease?.tenantId ??
-            LEASE_FIELD_NORMALIZERS.tenantId(resolveLeaseScope(params.req).tenantId),
+          requestArtifactOwner(params.req),
         ),
       };
     }
@@ -309,7 +308,7 @@ async function startPerfCapture(
       }
       throw error;
     });
-  const tenantId = params.req.internal?.admittedLease?.tenantId ?? params.req.meta?.tenantId;
+  const owner = requestArtifactOwner(params.req);
   await adoptStartedPerfCapture({
     admissionLedger,
     binding,
@@ -322,8 +321,8 @@ async function startPerfCapture(
       metadata: {
         ...started.envelope.metadata,
         ...(params.req.internal?.publicNetworkOnly ? { remoteCaptureOutputPath: outPath } : {}),
-        ...(tenantId ? { remoteCaptureTenantId: tenantId } : {}),
-        remoteCaptureLease: admittedOutputLeaseVerifier(params.req),
+        ...(owner.tenantId ? { remoteCaptureTenantId: owner.tenantId } : {}),
+        remoteCaptureLease: owner.leaseVerifier,
       },
     },
     throwIfCanceled: params.throwIfCanceled,
@@ -348,13 +347,8 @@ async function stopPerfCapture(
   const capture = session.perfCapture;
   if (!capture) return errorResponse('INVALID_ARGS', 'no active native perf capture');
   const metadata = capture.envelope.metadata;
-  const owner = readString(metadata?.remoteCaptureLease) ?? null;
-  assertPerfOutputOwner(params.req, owner);
-  const tenantId = resolveStoppedCaptureTenant(
-    params.req,
-    session,
-    metadata?.remoteCaptureTenantId,
-  );
+  const owner = storedPerfCaptureOwner(metadata);
+  assertRequestOwnsCapture(owner, params.req, 'Performance capture');
   const snapshot = capture.handle.inspect();
   const mismatchMessage = perfCaptureStopMismatch(snapshot, request);
   if (mismatchMessage) return errorResponse('INVALID_ARGS', mismatchMessage);
@@ -373,7 +367,7 @@ async function stopPerfCapture(
     const profile = readProfileHandoff(completion);
     if (daemonOwned) retainPerfReportSource(profile.outPath, owner);
     params.sessionStore.update(params.ref, {
-      lastPerfProfile: { profile, leaseVerifier: owner },
+      lastPerfProfile: { profile, owner },
     });
   }
   const clientOutPath = params.req.meta?.clientArtifactPaths?.outPath ?? capture.clientOutPath;
@@ -390,14 +384,16 @@ async function stopPerfCapture(
         ...(artifacts ? { artifacts } : {}),
       },
       daemonOwned ? 'daemon' : 'caller',
-      tenantId,
       owner,
     ),
   };
 }
 
-function resolveStoppedCaptureTenant(req: DaemonRequest, session: SessionState, stored: unknown) {
-  return readString(stored) ?? session.lease?.tenantId ?? req.meta?.tenantId;
+function storedPerfCaptureOwner(metadata: Record<string, unknown> | undefined): ArtifactOwner {
+  return {
+    tenantId: readString(metadata?.remoteCaptureTenantId),
+    leaseVerifier: readString(metadata?.remoteCaptureLease) ?? null,
+  };
 }
 
 function resolveExplicitPerfSource(tracePath: string) {
@@ -419,26 +415,22 @@ function samePerfSource(source: PerfReportSource, otherPath: string): boolean {
 }
 
 function assertPerfSourceLease(params: PerfRuntimeHandlerParams, source: PerfReportSource): void {
-  const owner = admittedOutputLeaseVerifier(params.req);
   for (const session of params.sessionStore.values()) {
     const retained = session.lastPerfProfile;
-    if (
-      retained?.leaseVerifier &&
-      retained.leaseVerifier !== owner &&
-      samePerfSource(source, retained.profile.outPath)
-    ) {
-      throw leasedOutputRefusal('Performance capture');
+    if (retained && samePerfSource(source, retained.profile.outPath)) {
+      assertRequestOwnsCapture(retained.owner, params.req, 'Performance capture');
     }
     const capture = session.perfCapture;
-    const captureOwner = readString(capture?.envelope.metadata?.remoteCaptureLease);
-    if (capture && captureOwner && captureOwner !== owner) {
-      const capturePath = readString(capture.handle.inspect().outPath);
-      if (capturePath && samePerfSource(source, capturePath)) {
-        throw leasedOutputRefusal('Performance capture');
-      }
+    const capturePath = capture && readString(capture.handle.inspect().outPath);
+    if (capture && capturePath && samePerfSource(source, capturePath)) {
+      assertRequestOwnsCapture(
+        storedPerfCaptureOwner(capture.envelope.metadata),
+        params.req,
+        'Performance capture',
+      );
     }
   }
-  assertTrackedPerformanceSourceLease(source.path, source.stat, owner);
+  assertTrackedPerformanceSourceLease(source.path, source.stat, params.req);
 }
 
 function readPerfSource(tracePath: string): PerfReportSource | undefined {
@@ -450,12 +442,9 @@ function readPerfSource(tracePath: string): PerfReportSource | undefined {
   }
 }
 
-function canReadPerfOutput(req: DaemonRequest, owner: string | null | undefined): boolean {
-  return !owner || owner === admittedOutputLeaseVerifier(req);
-}
-
-function assertPerfOutputOwner(req: DaemonRequest, owner: string | null | undefined): void {
-  if (!canReadPerfOutput(req, owner)) throw leasedOutputRefusal('Performance capture');
+function canReadPerfOutput(req: DaemonRequest, owner: ArtifactOwner): boolean {
+  const reader = requestArtifactOwner(req);
+  return owner.tenantId === reader.tenantId && owner.leaseVerifier === reader.leaseVerifier;
 }
 
 async function publishXctraceDownload(

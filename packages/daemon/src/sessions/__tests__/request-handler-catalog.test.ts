@@ -13,10 +13,7 @@ import {
   getDaemonCommandRoute,
   type DaemonCommandRoute,
 } from '../../core/daemon-command-registry.ts';
-import {
-  cleanupDownloadableArtifact,
-  trackDownloadableArtifact,
-} from '../../resources/artifact-tracking.ts';
+import { cleanupDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { contextFromFlags } from '../../core/context.ts';
 import { handleLeaseCommands } from '../handlers/lease.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
@@ -37,6 +34,7 @@ import { createAudioProbeAdmissionLedger } from '@agent-device/capture-kit/audio
 import { createPerfCaptureAdmissionLedger } from '@agent-device/capture-kit/perf-capture-admission-ledger';
 import { createScreenRecordingAdmissionLedger } from '@agent-device/capture-kit/screen-recording-admission-ledger';
 import { fakeCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 const SPECIALIZED_ROUTES = [
   'humanControl',
@@ -661,7 +659,7 @@ function trackProxyLeaseArtifact(): { artifactId: string; tempDir: string } {
   fs.writeFileSync(artifactPath, 'png-body');
   return {
     tempDir,
-    artifactId: trackDownloadableArtifact({
+    artifactId: trackTestArtifact({
       artifactPath,
       artifactType: 'screenshot',
       fileName: 'proxy-shot.png',
