@@ -129,6 +129,8 @@ jobs:
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
 
       - name: Build and verify every public package
+        env:
+          AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
         run: pnpm release:prepare
 
       - name: Upload packages
@@ -293,7 +295,7 @@ jobs:
   # agent-device.dev serves /.well-known/mcp.json with the npm `latest` version read when the
   # site builds. A tag push builds nothing on Vercel, so ask for a production build of main once
   # npm serves the new version. The VERCEL_SITE_DEPLOY_HOOK secret holds the Vercel deploy hook
-  # of the agent-device-website project for main; it is the only secret this workflow reads.
+  # of the agent-device-website project for main; it is the only secret the post-publish jobs read.
   redeploy-site:
     name: Redeploy agent-device.dev
     needs: [plan, publish]

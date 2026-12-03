@@ -40,8 +40,11 @@ test('only the npm publisher and the MCP Registry call can mint an id-token', ()
 });
 
 /** The secret names a job references, wherever in the job they appear. */
-const secretsOf = (job: Job) =>
-  [...JSON.stringify(job).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map(([, name]) => name);
+const secretsOf = (job: Job) => [
+  ...new Set(
+    [...JSON.stringify(job).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map(([, name]) => name),
+  ),
+];
 
 test('the publisher authenticates through OIDC alone', () => {
   expect(source).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);

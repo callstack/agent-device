@@ -1,5 +1,5 @@
 name: Setup Android helper signing
-description: Exports the release keystore that scripts/build-android-helper.sh signs with.
+description: Writes the release keystore and exports its path. The caller passes the password to its build step.
 inputs:
   keystore-base64:
     description: Base64 of the release keystore.
@@ -22,4 +22,3 @@ runs:
         fi
         printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/android-helper.keystore"
         echo "AGENT_DEVICE_ANDROID_KEYSTORE=$RUNNER_TEMP/android-helper.keystore" >> "$GITHUB_ENV"
-        echo "AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"

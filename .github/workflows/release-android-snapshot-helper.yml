@@ -86,6 +86,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           AGENT_DEVICE_ANDROID_HELPER: snapshot
+          AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p "${RELEASE_ASSET_DIR}"
