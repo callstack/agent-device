@@ -43,7 +43,7 @@ extension RunnerTests {
     guard let portraitSize = simulatorTouchDisplayPortraitSize(), let samples = planned.pointerSamples.first else {
       return PreparedTouch(notSent: Self.unmeasuredSoleDisplayOutcome(gesture: "edge swipe"))
     }
-    let hint = "Retry after the app is foregrounded on a simulator display with a touchscreen."
+    let hint = Self.simulatorHIDRefusalHint
     var failure: NSString?
     guard let touch = RunnerSimulatorTouch.prepare(
       application: app,

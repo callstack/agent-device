@@ -39,7 +39,19 @@ extension RunnerTests {
   /// reason; no XCTest coordinate tap stands in for it, even on a healthy tree.
   @MainActor
   func testSelectorTapRefusesWithoutAnXCTestCoordinateWhenTheSimulatorHIDTapCannotBePrepared() throws {
-    let restoreHIDTap = try makeSimulatorHIDTapUnavailable()
+    try assertSelectorTapRefusesWithoutAnXCTestCoordinate(stubbedBy: makeSimulatorHIDTapUnavailable)
+  }
+
+  /// A prepared touch whose contact never went down sent nothing, so it refuses like an unprepared
+  /// one and no XCTest coordinate tap replaces it.
+  @MainActor
+  func testSelectorTapRefusesWithoutAnXCTestCoordinateWhenThePreparedContactNeverWentDown() throws {
+    try assertSelectorTapRefusesWithoutAnXCTestCoordinate(stubbedBy: makeSimulatorHIDContactNeverDown)
+  }
+
+  @MainActor
+  private func assertSelectorTapRefusesWithoutAnXCTestCoordinate(stubbedBy stub: () throws -> () -> Void) throws {
+    let restoreHIDTap = try stub()
     app.launch()
     mainOwned.app = app
     mainOwned.accessibilityHealth = .healthy

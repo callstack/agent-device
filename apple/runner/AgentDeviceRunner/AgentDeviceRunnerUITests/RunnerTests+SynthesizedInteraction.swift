@@ -645,10 +645,15 @@ extension RunnerTests {
     )
   }
 
+  /// The hint of every simulator HID refusal. A contact that cannot be prepared or never went down
+  /// means a broken simulator runtime or host, so foregrounding the app does not help.
+  static let simulatorHIDRefusalHint =
+    "Restart the simulator. If the failure persists, rebuild the runner."
+
   static func simulatorHIDTapRefusal(reason: String) -> RunnerGestureRefusedWithoutFallback {
     RunnerGestureRefusedWithoutFallback(
       message: "simulator tap could not send a touchscreen HID contact: \(reason)",
-      hint: "Retry after the app is foregrounded on a simulator display with a touchscreen."
+      hint: simulatorHIDRefusalHint
     )
   }
 #endif
