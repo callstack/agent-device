@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import { mkdtempForTestSync } from './tmp-dir.ts';
-import { writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { resolveExistingXctestrunProductPaths } from '../runner-xctestrun-products.ts';
 
@@ -13,7 +12,7 @@ import { resolveExistingXctestrunProductPaths } from '../runner-xctestrun-produc
  * in as the object `plutil` would have produced while the file itself still exists on disk for
  * the product-existence checks.
  */
-function serveParsedPlist(parsed: Record<string, unknown> | null): void {
+function serveParsedPlist(parsed: Record<string, unknown>): void {
   appleRunnerTestHost.update({
     readApplePlistJson: async () => parsed,
   });
@@ -222,28 +221,22 @@ test('a test-host-relative product resolves against the app bundle another targe
   assert.equal(await resolveExistingXctestrunProductPaths(xctestrunPath), null);
 });
 
-test('an xctestrun plutil cannot parse resolves to nothing', async () => {
+test('an xctestrun whose bytes the plist reader cannot decode resolves to nothing', async () => {
   const root = mkdtempForTestSync('runner-xctestrun-products-');
-  const productsRoot = path.join(root, 'Build', 'Products');
-  const xctestrunPath = path.join(productsRoot, 'AgentDeviceRunner.xctestrun');
+  const xctestrunPath = path.join(root, 'Build', 'Products', 'AgentDeviceRunner.xctestrun');
   seedProductBundle(
     root,
     path.join('Build', 'Products', 'Debug-iphonesimulator', 'Runner-Runner.app'),
   );
-  writeXctestrunFixture(xctestrunPath, {
-    projectRoot: root,
-    productRelativePaths: ['Debug-iphonesimulator/Runner-Runner.app'],
-  });
-
-  serveParsedPlist(null);
+  fs.mkdirSync(path.dirname(xctestrunPath), { recursive: true });
+  // The bundle the file would name exists; only the file's own bytes make it undecodable.
+  fs.writeFileSync(xctestrunPath, '<plist><dict><key>ProductPaths</key>');
 
   assert.equal(await resolveExistingXctestrunProductPaths(xctestrunPath), null);
 });
 
-test('an unreadable xctestrun file resolves to nothing instead of throwing', async () => {
+test('a missing xctestrun file resolves to nothing instead of throwing', async () => {
   const missing = path.join(mkdtempForTestSync('runner-xctestrun-products-'), 'absent.xctestrun');
-
-  serveParsedPlist(null);
 
   assert.equal(await resolveExistingXctestrunProductPaths(missing), null);
 });

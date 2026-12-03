@@ -345,6 +345,22 @@ function runBuildSettings(project: RunnerBuildFixture): string[] {
   return emitted.stdout.split('\n').filter((line: string) => line !== '');
 }
 
+/**
+ * A `plutil` stand-in for the real processes: the xctestrun fixture already holds the JSON
+ * `plutil -convert json` would print, so the stand-in echoes the file. The scripts spawn `plutil`
+ * by name, which Linux does not provide.
+ */
+function plutilStandInDir(): string {
+  const dir = mkdtempForTestSync('runner-plutil-stand-in-');
+  const plutilPath = path.join(dir, 'plutil');
+  fs.writeFileSync(
+    plutilPath,
+    '#!/bin/sh\n# plutil -convert json -o - <file>\nexec cat "$5"\n',
+    { mode: 0o755 },
+  );
+  return dir;
+}
+
 /** Runs one repository script in a real process, the way the build script does. */
 function runScript(
   cwd: string,
@@ -362,7 +378,11 @@ function runScript(
       cwd,
       encoding: 'utf8',
       // The script keys its cache on the stubbed Xcode, as the parent suite does.
-      env: { ...process.env, DEVELOPER_DIR: stubbedAppleDeveloperDir() },
+      env: {
+        ...process.env,
+        DEVELOPER_DIR: stubbedAppleDeveloperDir(),
+        PATH: `${plutilStandInDir()}${path.delimiter}${process.env.PATH ?? ''}`,
+      },
     },
   );
   return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
