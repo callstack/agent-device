@@ -14,7 +14,7 @@ import {
   runnerStartAdmitsPreparation,
 } from '../runner-xctestrun.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 // The preparation-spawn seam of #3220: admission is read immediately before `xcodebuild
@@ -183,22 +183,14 @@ async function seedBuiltRunner(args: readonly string[]): Promise<void> {
   await seedRunnerProductBundle(
     path.join(symroot, 'Debug-iphonesimulator', 'AgentDeviceRunner.app'),
   );
-  fs.writeFileSync(
+  writeXctestrunFixture(
     path.join(
       symroot,
       'AgentDeviceRunner_AgentDeviceRunnerUITests_iphonesimulator27.0-arm64.xctestrun',
     ),
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>ProjectRootHint</key>
-  <string>${projectRoot}</string>
-  <key>ProductPaths</key>
-  <array>
-    <string>__TESTROOT__/Debug-iphonesimulator/AgentDeviceRunner.app</string>
-  </array>
-</dict>
-</plist>`,
+    {
+      projectRoot,
+      productRelativePaths: ['Debug-iphonesimulator/AgentDeviceRunner.app'],
+    },
   );
 }
