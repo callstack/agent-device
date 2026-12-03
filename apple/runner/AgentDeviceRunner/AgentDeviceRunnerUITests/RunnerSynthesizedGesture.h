@@ -8,7 +8,10 @@ FOUNDATION_EXPORT double RunnerControlledScrollProgress(double t);
 typedef NS_ENUM(NSInteger, RunnerTapSynthesisStatus) {
   RunnerTapSynthesisStatusSucceeded,
   RunnerTapSynthesisStatusDeadlineExceeded,
+  // The record failed before XCTest was handed it, so nothing ran.
   RunnerTapSynthesisStatusFailed,
+  // The record failed after XCTest was handed it, so the tap may have run.
+  RunnerTapSynthesisStatusFailedAfterHandOff,
 };
 
 typedef struct {
@@ -37,7 +40,6 @@ typedef struct {
                                 interfaceOrientation:(NSInteger)interfaceOrientation
                                                point:(CGPoint)point
                                             deadline:(NSDate * _Nullable)deadline
-                                          dispatched:(BOOL * _Nullable)dispatched
                                         errorMessage:(NSString * _Nullable * _Nullable)errorMessage;
 
 // Each pointer is an ordered array of { x, y, offsetMs } samples. The first sample

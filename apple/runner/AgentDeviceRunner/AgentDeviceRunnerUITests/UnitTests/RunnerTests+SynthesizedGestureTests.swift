@@ -55,36 +55,17 @@ extension RunnerTests {
         while Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
         prepared = true
       }
-      var dispatched: ObjCBool = true
       var message: NSString?
-      let expired = RunnerSynthesizedGesture.synthesizeTap(
-        withApplication: TapApplicationFixture(),
-        resolvedWindow: window,
-        interfaceOrientation: 1,
-        point: CGPoint(x: 50, y: 50),
-        deadline: deadline,
-        dispatched: &dispatched,
-        errorMessage: &message
-      )
+      let expired = synthesizeTap(window: window, deadline: deadline, message: &message)
 
       XCTAssertTrue(preparationBeganBeforeDeadline)
       XCTAssertTrue(prepared)
       XCTAssertEqual(expired, .deadlineExceeded)
-      XCTAssertFalse(dispatched.boolValue, "an expired deadline hands XCTest nothing")
       XCTAssertNil(message)
       XCTAssertEqual(TapRecordSpy.syntheses, 0)
 
-      let control = RunnerSynthesizedGesture.synthesizeTap(
-        withApplication: TapApplicationFixture(),
-        resolvedWindow: TapWindowFixture {},
-        interfaceOrientation: 1,
-        point: CGPoint(x: 50, y: 50),
-        deadline: .distantFuture,
-        dispatched: &dispatched,
-        errorMessage: &message
-      )
+      let control = synthesizeTap(message: &message)
       XCTAssertEqual(control, .succeeded, message as String? ?? "")
-      XCTAssertTrue(dispatched.boolValue)
       XCTAssertEqual(TapRecordSpy.syntheses, 1)
     }
   }
@@ -92,42 +73,40 @@ extension RunnerTests {
   func testSynthesizedRecordKeepsTheConvertedPointsOrientation() throws {
     try withTapRecordSpy {
       var message: NSString?
-      let result = RunnerSynthesizedGesture.synthesizeTap(
-        withApplication: TapApplicationFixture(),
-        resolvedWindow: TapWindowFixture {},
-        interfaceOrientation: 4,
-        point: CGPoint(x: 50, y: 50),
-        deadline: .distantFuture,
-        dispatched: nil,
-        errorMessage: &message
-      )
+      let result = synthesizeTap(interfaceOrientation: 4, message: &message)
       XCTAssertEqual(result, .succeeded, message as String? ?? "")
       XCTAssertNil(TapRecordSpy.recordReadError)
       XCTAssertEqual(TapRecordSpy.recordOrientations, [4])
     }
   }
 
-  /// A record that fails after XCTest was handed it may have run, so the tap reports it dispatched:
+  /// A record that fails after XCTest was handed it may have run, so the tap reports that stage:
   /// the caller answers an unknown outcome and sends no second gesture, such as `back`'s edge swipe.
-  func testTapRecordThatFailsAfterHandOffReportsItDispatched() throws {
+  func testTapRecordThatFailsAfterHandOffReportsTheHandOffStage() throws {
     try withTapRecordSpy {
       TapRecordSpy.failure = NSError(domain: "RunnerTests", code: 1)
-      var dispatched: ObjCBool = false
       var message: NSString?
-      let failed = RunnerSynthesizedGesture.synthesizeTap(
-        withApplication: TapApplicationFixture(),
-        resolvedWindow: TapWindowFixture {},
-        interfaceOrientation: 1,
-        point: CGPoint(x: 50, y: 50),
-        deadline: .distantFuture,
-        dispatched: &dispatched,
-        errorMessage: &message
-      )
-      XCTAssertEqual(failed, .failed)
-      XCTAssertTrue(dispatched.boolValue)
+      let failed = synthesizeTap(message: &message)
+      XCTAssertEqual(failed, .failedAfterHandOff)
       XCTAssertNotNil(message)
       XCTAssertEqual(TapRecordSpy.syntheses, 1)
     }
+  }
+
+  private func synthesizeTap(
+    window: AnyObject = TapWindowFixture {},
+    interfaceOrientation: Int = 1,
+    deadline: Date = .distantFuture,
+    message: inout NSString?
+  ) -> RunnerTapSynthesisStatus {
+    RunnerSynthesizedGesture.synthesizeTap(
+      withApplication: TapApplicationFixture(),
+      resolvedWindow: window,
+      interfaceOrientation: interfaceOrientation,
+      point: CGPoint(x: 50, y: 50),
+      deadline: deadline,
+      errorMessage: &message
+    )
   }
 
   private func withTapRecordSpy(_ body: () throws -> Void) throws {
