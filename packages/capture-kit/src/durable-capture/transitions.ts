@@ -471,7 +471,7 @@ export function transitionFinishOutcome<K extends string, C>(
   transitionCleanupOutcome(lease, outcome);
 }
 
-export function withoutPendingCleanupMetadata(metadata: JsonObject | undefined): JsonObject {
+function withoutPendingCleanupMetadata(metadata: JsonObject | undefined): JsonObject {
   const current = { ...metadata };
   if (current.cleanupStatus === 'cleanup-pending') delete current.cleanupStatus;
   delete current.cleanupPendingReason;
