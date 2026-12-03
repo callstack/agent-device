@@ -470,8 +470,12 @@ test.each(['leased at start', 'unleased'])(
       } else {
         successfulData(await wait('trace-owner-request', unleased));
         successfulData(await wait('trace-other-request', owner));
+        expect((await trace('stop', owner)).error?.data?.details).toMatchObject({
+          reason: 'LEASE_OUTPUT_MISMATCH',
+        });
       }
-      const id = successfulData(await trace('stop', owner)).artifacts?.[0]?.artifactId;
+      const id = successfulData(await trace('stop', leasedAtStart ? owner : unleased))
+        .artifacts?.[0]?.artifactId;
       const url = `${base}/artifacts/${id}`;
       const headers = {
         authorization: 'Bearer test-token',

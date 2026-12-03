@@ -210,6 +210,7 @@ async function prepareRemoteInstallPackage(
     handoff: info.uploadHandoff,
     platform: req.flags?.platform,
     leaseId: leaseScopeFromRequest(req).leaseId,
+    tenantId: leaseScopeFromRequest(req).tenantId,
     onProgress,
     signal,
   });
@@ -316,6 +317,7 @@ async function prepareRemoteInstallSource(
     handoff: info.uploadHandoff,
     platform: req.flags?.platform,
     leaseId: leaseScopeFromRequest(req).leaseId,
+    tenantId: leaseScopeFromRequest(req).tenantId,
     onProgress,
     signal,
   });

@@ -22,14 +22,21 @@ function captureAppError(fn: () => unknown): AppError {
   throw new Error('expected an AppError to be thrown');
 }
 
-test('requireTenantOwnedEntry returns entries readable by the tenant', () => {
+test('requireTenantOwnedEntry returns entries only to their own tenant', () => {
   const map = new Map([
-    ['shared', {}],
+    ['untenanted', {}],
     ['owned', { tenantId: 'tenant-a' }],
   ]);
-  assert.equal(requireTenantOwnedEntry(map, 'shared', undefined, RESOURCE), map.get('shared'));
-  assert.equal(requireTenantOwnedEntry(map, 'shared', 'tenant-b', RESOURCE), map.get('shared'));
+  assert.equal(
+    requireTenantOwnedEntry(map, 'untenanted', undefined, RESOURCE),
+    map.get('untenanted'),
+  );
   assert.equal(requireTenantOwnedEntry(map, 'owned', 'tenant-a', RESOURCE), map.get('owned'));
+  const refused = captureAppError(() =>
+    requireTenantOwnedEntry(map, 'untenanted', 'tenant-b', RESOURCE),
+  );
+  assert.equal(refused.code, 'UNAUTHORIZED');
+  assert.equal(refused.details?.reason, 'TENANT_OUTPUT_MISMATCH');
 });
 
 test('missing entries surface as expired resources with a recovery hint', () => {

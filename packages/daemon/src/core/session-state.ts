@@ -17,6 +17,7 @@ import type { PostGesturePreActionBaseline } from '@agent-device/capture-kit/pos
 import type { SnapshotFreshnessWindow } from '@agent-device/capture-kit/snapshot-freshness';
 import type { RefFrame } from './ref-frame-slot.ts';
 import type { SessionLease } from './lease-context.ts';
+import type { ArtifactOwner } from './tenant-owned-entry.ts';
 import type { SessionScriptPublicationState } from './session-script-publication-state.ts';
 
 /**
@@ -243,8 +244,7 @@ export type SessionState = {
   /** Remote traces accept request-scoped diagnostics instead of persistent runner streams. */
   trace?: {
     clientOutPath?: string;
-    remoteCaptureTenantId?: string;
-    leaseVerifier?: string | null;
+    owner: ArtifactOwner;
     startedAt: number;
   } & (
     | { outPath: string; remoteCaptureOutputPath?: never }
@@ -259,7 +259,7 @@ export type SessionState = {
   /** Last stopped CPU-profile coordinates retained for report in the same live session. */
   lastPerfProfile?: {
     profile: PerfProfileHandoff;
-    leaseVerifier: string | null;
+    owner: ArtifactOwner;
   };
   /** Native sampler mechanics stay behind the adopted runtime handle. */
   audioProbe?: {

@@ -102,7 +102,7 @@ test('finalizeDaemonResponse registers downloadable artifact type', () => {
   };
   const tracked: Array<{
     artifactPath: string;
-    tenantId?: string;
+    owner: DownloadableArtifactRegistration['owner'];
     artifactType?: DaemonArtifactType;
     fileName?: string;
   }> = [];
@@ -142,13 +142,13 @@ test('finalizeDaemonResponse registers downloadable artifact type', () => {
   expect(tracked).toEqual([
     {
       artifactPath: '/tmp/telemetry.json',
-      tenantId: 'tenant-a',
+      owner: { tenantId: 'tenant-a', leaseVerifier: null },
       artifactType: 'screen-recording-telemetry',
       fileName: 'telemetry.json',
     },
     {
       artifactPath: '/tmp/raw.bin',
-      tenantId: 'tenant-a',
+      owner: { tenantId: 'tenant-a', leaseVerifier: null },
       artifactType: undefined,
       fileName: 'raw.bin',
     },
@@ -259,7 +259,7 @@ test('a committed screenshot keeps its ID alongside a delivered script revision'
       scriptPublicationId: 'publication',
       scriptRevision: 2,
     },
-    'tenant-a',
+    { tenantId: 'tenant-a', leaseVerifier: null },
   );
   const tracked: DownloadableArtifactRegistration[] = [];
   const response = finalizeDaemonResponse(
@@ -353,7 +353,7 @@ test.each([
     };
     const script = asDaemonDeliveredArtifact(
       { field: 'savedScript', artifactType: 'session-script', path: '/tmp/script.ad' },
-      'tenant-a',
+      { tenantId: 'tenant-a', leaseVerifier: null },
     );
 
     finalizeDaemonResponse(req, { ok: true, data: { artifacts: [script] } }, (registration) => {
@@ -361,12 +361,13 @@ test.each([
       return 'artifact-id';
     });
 
-    expect(registrations.map(({ tenantId }) => tenantId)).toEqual(['tenant-a']);
+    expect(registrations.map(({ owner }) => owner.tenantId)).toEqual(['tenant-a']);
   },
 );
 
-test('a delivered script keeps the admitted lease alongside an unleased recording', () => {
+test('finalize registers each artifact for its producer, not for the request that returns it', () => {
   const lease = new LeaseRegistry().allocateLease({ tenantId: 'tenant', runId: 'record' });
+  const scriptOwner = { tenantId: 'tenant', leaseVerifier: leaseVerifier('a'.repeat(32)) };
   const tracked: DownloadableArtifactRegistration[] = [];
   finalizeDaemonResponse(
     {
@@ -389,13 +390,12 @@ test('a delivered script keeps the admitted lease alongside an unleased recordin
                 artifactType: 'session-script',
                 path: '/daemon/session.ad',
               },
-              'tenant',
+              scriptOwner,
             ),
           ],
         },
         'daemon',
-        undefined,
-        null,
+        { tenantId: 'tenant-a', leaseVerifier: null },
       ),
     },
     (entry) => {
@@ -403,8 +403,8 @@ test('a delivered script keeps the admitted lease alongside an unleased recordin
       return 'artifact';
     },
   );
-  expect(tracked.map((artifact) => [artifact.tenantId, artifact.leaseVerifier])).toEqual([
-    ['tenant', undefined],
-    ['tenant', leaseVerifier(lease.leaseId)],
+  expect(tracked.map((artifact) => artifact.owner)).toEqual([
+    { tenantId: 'tenant-a', leaseVerifier: null },
+    scriptOwner,
   ]);
 });

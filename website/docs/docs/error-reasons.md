@@ -794,6 +794,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `RESOURCE_EXPIRED` | The artifact, upload, or path id expired or never existed; the daemon cannot tell which. |
+| `TENANT_OUTPUT_MISMATCH` | The artifact, upload, path, or capture belongs to another tenant than the one the request sends. |
 
 ### Daemon runtime
 
@@ -1251,6 +1252,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `UPLOAD_LIMIT_REACHED` | The tenant already holds the maximum number of uploaded artifacts that no command consumed yet. |
 | `UPLOAD_STATE_CORRUPT` | The staged upload holds more bytes than it declared, so it cannot resume; start a new upload. |
 | `UPLOAD_ROLLBACK_FAILED` | A failed chunk could not be rolled back, so the upload ticket was invalidated; start a new upload. |
 | `UPLOAD_FINALIZE_CLEANUP_FAILED` | Finalizing the upload failed, and removing its staged files failed too; `details.originalError` holds the first failure. |

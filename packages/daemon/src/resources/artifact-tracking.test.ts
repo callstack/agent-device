@@ -22,10 +22,12 @@ import {
   requestTraceDiagnostics,
   reserveFileOutput,
   settleCommittedFileOutputs,
-  trackDownloadableArtifact,
   trackUploadedArtifact,
+  prepareUploadedArtifact,
+  cleanupUploadedArtifact,
   type OpenedDownloadableArtifact,
 } from './artifact-tracking.ts';
+import { trackTestArtifact } from '../__tests__/support/track-test-artifact.ts';
 
 test.each(['expiry', 'restart'] as const)(
   'reserved outputs are absent from inventory until commit and stop serving after %s',
@@ -117,7 +119,11 @@ test('an unleased caller-owned trace accepts runner output after the request unt
   const ref = store.publish(
     'default',
     makeIosSession('default', {
-      trace: { outPath: tracePath, startedAt: Date.now() },
+      trace: {
+        outPath: tracePath,
+        startedAt: Date.now(),
+        owner: { tenantId: undefined, leaseVerifier: null },
+      },
     }),
   );
   const req = { token: 'test-token', session: 'default', command: 'snapshot', positionals: [] };
@@ -133,6 +139,29 @@ test('an unleased caller-owned trace accepts runner output after the request unt
   expect(fs.readFileSync(tracePath, 'utf8')).toBe(
     'from the producing request\nwhile the trace is still active\n',
   );
+});
+
+test("another tenant's request on a shared unleased session gets no trace writer", () => {
+  const store = makeSessionStore('agent-device-trace-tenant-scope-');
+  const ref = store.publish(
+    'default',
+    makeIosSession('default', {
+      trace: {
+        outPath: path.join(store.ensureSessionDir('default'), 'tenant-a.trace'),
+        startedAt: Date.now(),
+        owner: { tenantId: 'tenant-a', leaseVerifier: null },
+      },
+    }),
+  );
+  const request = (tenant: string) => ({
+    token: 'test-token',
+    session: 'default',
+    command: 'snapshot',
+    positionals: [],
+    meta: { tenantId: tenant },
+  });
+  expect(requestTraceDiagnostics(request('tenant-a'), ref, store).traceLogPath).toBeDefined();
+  expect(requestTraceDiagnostics(request('tenant-b'), ref, store).traceLogPath).toBeUndefined();
 });
 
 test.each(['cleanup', 'expiry'] as const)(
@@ -162,9 +191,7 @@ test.each(['cleanup', 'expiry'] as const)(
       let id: string;
       let expire: (() => void) | undefined;
       try {
-        id = runtime.run(() =>
-          trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-        );
+        id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
         expire = timers.mock.calls.find(([, delay]) => delay === 15 * 60 * 1000)?.[0];
       } finally {
         timers.mockRestore();
@@ -208,9 +235,7 @@ test('a missing cached directory archive is rebuilt from the live source', async
   const runtime = createRuntimeStateHandle();
   const downloads: OpenedDownloadableArtifact[] = [];
   try {
-    const id = runtime.run(() =>
-      trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-    );
+    const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
     const first = await runtime.run(() => openDownloadableArtifact(id, {}, process.env));
     downloads.push(first);
     expect(gunzipSync(await buffer(first.stream)).includes(expected)).toBe(true);
@@ -257,9 +282,7 @@ test('cancelling the archive builder preserves a second download waiting for its
   const timers = vi.spyOn(globalThis, 'setTimeout');
   const openings: Array<Promise<OpenedDownloadableArtifact>> = [];
   try {
-    const id = runtime.run(() =>
-      trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-    );
+    const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
     const timerIndex = timers.mock.calls.length;
     const first = runtime.run(() => openDownloadableArtifact(id, {}, process.env));
     openings.push(first);
@@ -332,9 +355,7 @@ test.each(['deadline-aborted', 'late-aborted'] as const)(
     });
     const openings: Array<Promise<OpenedDownloadableArtifact>> = [];
     try {
-      const id = runtime.run(() =>
-        trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-      );
+      const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
       const timers = vi.spyOn(globalThis, 'setTimeout');
       const first = runtime.run(() => openDownloadableArtifact(id, {}, process.env));
       openings.push(first);
@@ -403,9 +424,7 @@ test.each(['before opening', 'while archiving'] as const)(
     });
     let opening: Promise<OpenedDownloadableArtifact> | undefined;
     try {
-      const id = runtime.run(() =>
-        trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-      );
+      const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
       if (phase === 'before opening') caller.abort(reason);
       opening = runtime.run(() => openDownloadableArtifact(id, {}, process.env, caller.signal));
       void opening.catch(() => {});
@@ -452,9 +471,7 @@ test('disposing every archive waiter aborts the shared build and removes its tem
   });
   const openings: Array<Promise<OpenedDownloadableArtifact>> = [];
   try {
-    const id = runtime.run(() =>
-      trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-    );
+    const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
     openings.push(runtime.run(() => openDownloadableArtifact(id, {}, process.env)));
     await started;
     openings.push(runtime.run(() => openDownloadableArtifact(id, {}, process.env)));
@@ -560,7 +577,7 @@ test.each(['old-first', 'new-first'] as const)(
     const { spy: removed, removal } = watchRemovals();
     const downloads: OpenedDownloadableArtifact[] = [];
     const track = () =>
-      runtime.run(() => trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }));
+      runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
     try {
       const firstId = track();
       downloads.push(await runtime.run(() => openDownloadableArtifact(firstId, {}, process.env)));
@@ -620,9 +637,7 @@ test.each(['expiry-first', 'deadline-first'] as const)(
     const { spy: removed, removal } = watchRemovals();
     let download: OpenedDownloadableArtifact | undefined;
     try {
-      const id = runtime.run(() =>
-        trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-      );
+      const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
       const expire = timers.mock.calls.at(-1)![0];
       const expiryTimer = timers.mock.results.at(-1)!.value;
       const timerIndex = timers.mock.calls.length;
@@ -681,7 +696,7 @@ test('disposing a runtime removes the temporary files it still tracks', () => {
   const runtime = createRuntimeStateHandle();
 
   runtime.run(() => {
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath,
       artifactType: 'runtime-artifact',
       fileName: 'artifact.txt',
@@ -694,6 +709,47 @@ test('disposing a runtime removes the temporary files it still tracks', () => {
   expect(fs.existsSync(artifactPath)).toBe(false);
 });
 
+test('another tenant cannot consume an upload that has no tenant', () => {
+  const uploadDir = mkdtempForTestSync('agent-device-upload-untenanted-');
+  const runtime = createRuntimeStateHandle();
+  runtime.run(() => {
+    const id = trackUploadedArtifact({
+      artifactPath: path.join(uploadDir, 'app'),
+      tempDir: uploadDir,
+    });
+    expect(() => prepareUploadedArtifact(id, 'tenant-b')).toThrow(
+      expect.objectContaining({
+        code: 'UNAUTHORIZED',
+        details: { reason: 'TENANT_OUTPUT_MISMATCH' },
+      }),
+    );
+    expect(prepareUploadedArtifact(id, undefined)).toBe(path.join(uploadDir, 'app'));
+  });
+  runtime.dispose();
+});
+
+test('a tenant stages a bounded number of uploads', () => {
+  const root = mkdtempForTestSync('agent-device-upload-cap-');
+  const runtime = createRuntimeStateHandle();
+  runtime.run(() => {
+    const stage = (tenantId: string, index: number) => {
+      const tempDir = path.join(root, `${tenantId}-${index}`);
+      fs.mkdirSync(tempDir);
+      return trackUploadedArtifact({ artifactPath: path.join(tempDir, 'app'), tempDir, tenantId });
+    };
+    const staged = Array.from({ length: 32 }, (_, index) => stage('tenant-a', index));
+    expect(() => stage('tenant-a', 32)).toThrow(
+      expect.objectContaining({
+        details: expect.objectContaining({ reason: 'UPLOAD_LIMIT_REACHED' }),
+      }),
+    );
+    stage('tenant-b', 0);
+    cleanupUploadedArtifact(staged[0]!);
+    stage('tenant-a', 33);
+  });
+  runtime.dispose();
+});
+
 test('a file tracked twice for one tenant keeps one id, and another tenant gets its own', () => {
   const root = mkdtempForTestSync('agent-device-artifact-reuse-');
   const artifactPath = path.join(root, 'recording.mp4');
@@ -702,7 +758,7 @@ test('a file tracked twice for one tenant keeps one id, and another tenant gets 
 
   const [first, again, otherTenant] = runtime.run(() => {
     const track = (tenantId: string) =>
-      trackDownloadableArtifact({
+      trackTestArtifact({
         artifactPath,
         tenantId,
         artifactType: 'screen-recording',
@@ -727,7 +783,7 @@ test.each([
     const capture = (bytes: string, leaseId: string | undefined) => {
       fs.writeFileSync(artifactPath, bytes);
       return runtime.run(() =>
-        trackDownloadableArtifact({
+        trackTestArtifact({
           artifactPath,
           tenantId: 'tenant-a',
           artifactType: 'screenshot',
@@ -772,7 +828,7 @@ test.each(
     const downloads: OpenedDownloadableArtifact[] = [];
     const track = (deleteAfterDownload = true) =>
       runtime.run(() =>
-        trackDownloadableArtifact({
+        trackTestArtifact({
           artifactPath,
           artifactType: 'trace-log',
           tenantId: 'tenant-a',
@@ -833,7 +889,7 @@ test('a file download streams from the descriptor whose identity was checked', a
   const root = mkdtempForTestSync('artifact-descriptor-');
   const source = path.join(root, 'capture.mp4');
   fs.writeFileSync(source, 'recorded-video');
-  const id = trackDownloadableArtifact({ artifactPath: source, artifactType: 'screen-recording' });
+  const id = trackTestArtifact({ artifactPath: source, artifactType: 'screen-recording' });
   const checked = vi.spyOn(fs, 'fstatSync');
   const streams = vi.spyOn(fs, 'createReadStream');
   try {
