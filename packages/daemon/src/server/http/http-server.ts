@@ -175,6 +175,41 @@ export async function createDaemonHttpServer(options: {
     DAEMON_RPC_PREAUTH_SLOTS,
     DAEMON_RPC_PREAUTH_TIMEOUT_MS,
   );
+  const serveRpcRoute = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+    const checked = req.url === DAEMON_HTTP_CHECKED_RPC_ROUTE;
+    if (req.method !== 'POST' || (req.url !== '/rpc' && !checked)) {
+      res.statusCode = 404;
+      res.end('Not found');
+      return;
+    }
+
+    const preauth = headerProvesDaemonToken(req, authHook, token)
+      ? undefined
+      : openPreauthWindow(acquirePreauth, res);
+    if (preauth === null) return;
+    readRpcRequestBody(req, res, preauth?.deadline, (body) => {
+      // The flow owns this request's lifetime, so this call site must neither hold lifetime state
+      // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
+      // answer is load-bearing: the daemon exits on an `unhandledRejection`, so a rejection dropped
+      // here would let any process that reaches the port stop the daemon with one request body.
+      void handleRpcRequest({
+        req,
+        res,
+        body,
+        authHook,
+        expectedToken: token,
+        instanceId,
+        handleRequest,
+        checked,
+        preauth,
+      })
+        .catch((error: unknown) => {
+          sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
+        })
+        // A refusal answered behind an earlier response ends its window now, not at close.
+        .finally(() => preauth?.end());
+    });
+  };
   const onRequest = AsyncResource.bind((req: http.IncomingMessage, res: http.ServerResponse) => {
     // Its answer would be dropped by the close, so a request on a closing socket never runs.
     if (closingSockets.has(req.socket)) {
@@ -256,39 +291,7 @@ export async function createDaemonHttpServer(options: {
       return;
     }
 
-    const checked = req.url === DAEMON_HTTP_CHECKED_RPC_ROUTE;
-    if (req.method !== 'POST' || (req.url !== '/rpc' && !checked)) {
-      res.statusCode = 404;
-      res.end('Not found');
-      return;
-    }
-
-    const preauth = headerProvesDaemonToken(req, authHook, token)
-      ? undefined
-      : openPreauthWindow(acquirePreauth, res);
-    if (preauth === null) return;
-    readRpcRequestBody(req, res, preauth?.deadline, (body) => {
-      // The flow owns this request's lifetime, so this call site must neither hold lifetime state
-      // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
-      // answer is load-bearing: the daemon exits on an `unhandledRejection`, so a rejection dropped
-      // here would let any process that reaches the port stop the daemon with one request body.
-      void handleRpcRequest({
-        req,
-        res,
-        body,
-        authHook,
-        expectedToken: token,
-        instanceId,
-        handleRequest,
-        checked,
-        preauth,
-      })
-        .catch((error: unknown) => {
-          sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
-        })
-        // A refusal answered behind an earlier response ends its window now, not at close.
-        .finally(() => preauth?.end());
-    });
+    serveRpcRoute(req, res);
   });
   // Socket ingress ceilings from one owner (ingress-budget.ts). They bound socket ingress
   // only; RPC execution keeps its own deadlines. The header ceiling acts before admission
