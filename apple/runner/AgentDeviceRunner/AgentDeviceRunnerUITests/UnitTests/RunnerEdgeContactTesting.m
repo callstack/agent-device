@@ -3,7 +3,7 @@
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
-#import "RunnerSimulatorEdgeContact.h"
+#import "RunnerSimulatorContact.h"
 
 static NSInteger RunnerTestingFailingFrame;
 static NSInteger RunnerTestingCreatedFrames;
@@ -65,6 +65,31 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
   ];
   NSString *result =
     RunnerDispatchEdgeContact(&functions, (__bridge CFTypeRef)samples, 1, samples, CGSizeMake(100, 100), touchDown);
+  if (failure != NULL) *failure = result;
+  return [RunnerTestingDispatched copy];
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
+  NSInteger failingFrame,
+  NSString **failure,
+  BOOL *touchDown
+) {
+  *touchDown = NO;
+  RunnerTestingFailingFrame = failingFrame;
+  RunnerTestingCreatedFrames = 0;
+  RunnerTestingDispatched = [NSMutableArray array];
+  RunnerHIDFunctions functions = {
+    .createDigitizerEvent = RunnerTestingCreateHand,
+    .createFingerEvent = RunnerTestingCreateFinger,
+    .appendEvent = RunnerTestingAppend,
+    .setIntegerValue = RunnerTestingSetInteger,
+    .setFloatValue = RunnerTestingSetFloat,
+    .setSenderID = RunnerTestingSetSender,
+    .setTimeStamp = RunnerTestingSetTimeStamp,
+    .dispatchEvent = RunnerTestingDispatch,
+  };
+  NSString *result = RunnerDispatchTapContact(
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), 1, touchDown);
   if (failure != NULL) *failure = result;
   return [RunnerTestingDispatched copy];
 }

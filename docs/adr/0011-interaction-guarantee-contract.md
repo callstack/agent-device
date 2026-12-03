@@ -424,6 +424,20 @@ They intentionally exclude cheaper frame sources, such as:
 
 The reason: those sources can diverge from full-screen screenshot coordinates on affected simulators.
 
+#### Simulator tap dispatch (amendment, 2026-12)
+
+On an iOS Simulator, the runner dispatches a synthesized tap as one touchscreen HID contact from inside the simulator.
+The contact goes down at the resolved native point, holds 50 ms, and lifts, as the XCTest tap record does.
+It uses the touchscreen sender of the app's display, the same sender the screen-edge touch uses.
+The XCTest event record is used only when the HID contact cannot be prepared, because then nothing was sent.
+A contact that went down and then failed answers `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`, and no fallback repeats it.
+Physical devices keep the XCTest event record, because only a simulator accepts this HID dispatch.
+
+The reason: XCTest event synthesis spends about 280 ms of its own round trip on every tap, and the HID contact returns when the finger lifts.
+The runner process is inside the simulator, so provider simulators get the same route as local ones.
+Rejected: host-side HID through the simulator host. It works only on a local Mac and not on provider simulators.
+Rejected: accessibility activation (`AXElement press`). It reports success on a React Native `Pressable` without running its press handler.
+
 Target-authored `gesture drag` is classified as the `target-drag` path above, because it resolves two elements.
 Therefore, it inherits the element guarantees and the ADR 0012 identity requirements for both elements.
 Coordinate-authored drag remains outside this matrix.

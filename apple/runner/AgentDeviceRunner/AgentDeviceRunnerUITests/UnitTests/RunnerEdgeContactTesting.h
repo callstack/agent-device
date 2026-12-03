@@ -16,6 +16,15 @@ FOUNDATION_EXPORT NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeCon
   BOOL *touchDown
 );
 
+/// Runs `RunnerDispatchTapContact` with a 1 ms hold whose HID event constructors fail from the
+/// `failingFrame`th hand event on: 0 is the reserved cancel, 1 touch-down, 2 the touch-up, and -1
+/// never. Returns the dispatched events as `RunnerEdgeContactDispatches` does.
+FOUNDATION_EXPORT NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
+  NSInteger failingFrame,
+  NSString * _Nullable * _Nullable failure,
+  BOOL *touchDown
+);
+
 /// Runs the touchscreen sender selection over fake HID services. Each service is a dictionary of
 /// its properties (`PrimaryUsagePage`, `PrimaryUsage`, `Transport`, `displayUUID`) plus
 /// `registryID`; an absent key is a missing property. Returns the failure, or nil with `sender` set

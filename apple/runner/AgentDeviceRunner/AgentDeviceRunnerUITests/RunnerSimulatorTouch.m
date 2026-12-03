@@ -1,8 +1,8 @@
-#import "RunnerSimulatorEdgeTouch.h"
+#import "RunnerSimulatorTouch.h"
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
-#import "RunnerSimulatorEdgeContact.h"
+#import "RunnerSimulatorContact.h"
 #import "RunnerXCTestEventBridge.h"
 #import <dlfcn.h>
 #import <objc/message.h>
@@ -64,12 +64,12 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
   NSString *failure = RunnerSelectTouchscreenSender(
     functions, client, RunnerDisplayUUID(displayID), displayID, sender, &selection);
   if (failure == nil) {
-    NSLog(@"AGENT_DEVICE_RUNNER_EDGE_TOUCHSCREEN display=%lu %@", (unsigned long)displayID, selection);
+    NSLog(@"AGENT_DEVICE_RUNNER_SIMULATOR_TOUCHSCREEN display=%lu %@", (unsigned long)displayID, selection);
   }
   return failure;
 }
 
-@implementation RunnerSimulatorEdgeTouch {
+@implementation RunnerSimulatorTouch {
   RunnerHIDFunctions _functions;
   CFTypeRef _client;
   uint64_t _sender;
@@ -106,7 +106,7 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
     *failure = senderError;
     return nil;
   }
-  RunnerSimulatorEdgeTouch *touch = [[self alloc] initWithFunctions:functions client:client sender:sender];
+  RunnerSimulatorTouch *touch = [[self alloc] initWithFunctions:functions client:client sender:sender];
   CFRelease(client);
   return touch;
 }
@@ -132,6 +132,17 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
     return @"an edge touch needs at least two samples and a measured screen";
   }
   return RunnerDispatchEdgeContact(&_functions, _client, _sender, samples, screenSize, touchDown);
+}
+
+- (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
+                                screenSize:(CGSize)screenSize
+                                    holdMs:(double)holdMs
+                                 touchDown:(BOOL *)touchDown {
+  *touchDown = NO;
+  if (screenSize.width <= 0 || screenSize.height <= 0 || !isfinite(point.x) || !isfinite(point.y)) {
+    return @"a simulator tap needs a finite point and a measured screen";
+  }
+  return RunnerDispatchTapContact(&_functions, _client, _sender, point, screenSize, holdMs, touchDown);
 }
 
 @end
