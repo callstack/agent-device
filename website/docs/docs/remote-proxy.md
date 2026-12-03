@@ -100,7 +100,7 @@ Remote screenshots, recordings, performance captures, and trace logs use generat
 the daemon. When you specify an output path through the CLI, SDK, or MCP, it selects the download
 destination on your machine. A recording is different: it downloads to the path named by the
 `record stop` request, or otherwise to the working directory with a warning. The directory of a
-`record start` path does not carry over; the working-directory fallback keeps only its file name. A `trace stop` or `perf ... stop` download uses its own `--out` or path; the `--out` of the earlier `start` does not carry over, and without one the file goes to the working directory under a generated `trace-<uuid>` or `perf-<uuid>` name. Direct RPC callers receive artifact IDs and download each result with
+`record start` path does not carry over; the working-directory fallback keeps only its file name. A `trace stop` or `perf ... stop` download uses its own `--out` or path; the `--out` of the earlier `start` does not carry over, and without one the file goes to the working directory under a generated `trace-<uuid>` or `perf-<uuid>` name with a fixed suffix (`.log` for a trace, `.json` for a CPU profile report, `.tar.gz` for an xctrace capture). Direct RPC callers receive artifact IDs and download each result with
 `GET /artifacts/<id>` using the same authentication. For an artifact from a leased session, also
 send the lease id in the `x-agent-device-lease-id` header: without it, `GET /artifacts` does not
 list the artifact and the download fails with `UNAUTHORIZED` and reason `LEASE_OUTPUT_MISMATCH`.

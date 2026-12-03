@@ -757,12 +757,24 @@ function resolveMaterializedArtifactPath(
   }
   if (req.command === 'trace' || req.command === 'perf') {
     return {
-      path: path.resolve(req.meta?.cwd ?? host.cwd, `${req.command}-${crypto.randomUUID()}`),
+      path: path.resolve(
+        req.meta?.cwd ?? host.cwd,
+        `${req.command}-${crypto.randomUUID()}${generatedCaptureSuffix(req)}`,
+      ),
       fallback: false,
     };
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
   return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
+}
+
+/** The suffix comes from the local command and capture kind, never from a daemon-supplied name. */
+function generatedCaptureSuffix(req: DaemonWireRequest): string {
+  if (req.command === 'trace') return '.log';
+  const [area, ...rest] = (req.positionals ?? []).map((value) => value.toLowerCase());
+  const [action, kind] = area === 'cpu' ? rest.slice(1) : rest;
+  if (area === 'cpu' && action === 'report') return '.json';
+  return kind === 'xctrace' ? '.tar.gz' : '';
 }
 
 function resolveOrdinaryArtifactFallbackPath(
