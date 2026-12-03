@@ -45,9 +45,9 @@ export const screenRecordingDurableResource = createDurableCaptureResource<
   displayName: 'screen recording',
   store: screenRecordingResourceStore,
   resumeFinish: (envelope) =>
-    envelope.descriptor.body.backend === 'harmony-screen-recorder' &&
-    envelope.metadata?.harmonyStoppedFile === envelope.descriptor.body.fileName &&
-    typeof envelope.metadata?.harmonyStoppedFile === 'string',
+    envelope.device.family === 'harmonyos' &&
+    typeof envelope.metadata?.harmonyStoppedFile === 'string' &&
+    envelope.metadata.harmonyStoppedFile === envelope.descriptor.body.fileName,
   completionMetadata: encodeScreenRecordingCompletionMetadata,
   finishLive: finishRecordingExport,
   // The manifest holds the whole stop response this kind wrote, so a caller that reaches the committed
