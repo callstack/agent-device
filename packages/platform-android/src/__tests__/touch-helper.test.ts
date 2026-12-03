@@ -305,11 +305,11 @@ test('a provider-supplied snapshotHelperArtifact overrides the bundled artifact 
       // gestures must install and run the provider's helper, same as snapshots do, never the
       // bundled artifact resolver.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
+        if (args.join(' ').includes('dumpsys package')) {
           probeArgs = [...args];
           return {
             exitCode: 0,
-            stdout: `package:${providerArtifact.manifest.packageName} versionCode:1`,
+            stdout: `Package [${providerArtifact.manifest.packageName}] (0):\n    versionCode=1`,
             stderr: '',
           };
         }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { promises as fsp } from 'node:fs';
+import fs, { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 import { bindAndroidAdbTestHost } from './test-utils/android-host-test-setup.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 
 const HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
 const SETTINGS_KEY = 'agent_device_ime_helper_previous_ime';
@@ -105,7 +106,7 @@ function fakeDeviceState(initialIme: string) {
 
   function handleShowVersionCode(): FakeAdbResult {
     return installed
-      ? ok('package:com.callstack.agentdevice.imehelper versionCode:19002')
+      ? ok('Package [com.callstack.agentdevice.imehelper] (0):\n    versionCode=1')
       : { exitCode: 1, stdout: '', stderr: 'not found' };
   }
 
@@ -157,7 +158,18 @@ function fakeDeviceState(initialIme: string) {
   };
 
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) return handleShowVersionCode();
+    if (args.join(' ').includes('dumpsys package')) return handleShowVersionCode();
+    if (args.join(' ') === 'shell pm path com.callstack.agentdevice.imehelper') {
+      return ok('package:/data/app/com.callstack.agentdevice.imehelper/base.apk\n');
+    }
+    if (
+      args[0] === 'pull' &&
+      args[1] === '/data/app/com.callstack.agentdevice.imehelper/base.apk' &&
+      args[2]
+    ) {
+      fs.copyFileSync(ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath, args[2]);
+      return ok('1 file pulled\n');
+    }
     const handler = handlers[args.slice(0, 3).join(' ')];
     if (!handler) throw new Error(`unexpected adb call: ${args.join(' ')}`);
     return handler(args);

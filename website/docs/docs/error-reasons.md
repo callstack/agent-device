@@ -553,6 +553,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `missing` | The device has no package installed under the helper's name. |
 | `outdated` | The installed helper's versionCode is below the bundled artifact's. |
+| `newer` | The installed helper's versionCode is above the bundled artifact's, so it is not the trusted build. |
 | `mismatched` | The installed helper matches the artifact's versionCode but not its APK checksum. |
 | `unverifiable` | The installed helper's APK checksum could not be read, so its currency stays unproven. |
 
@@ -570,6 +571,7 @@ These reasons can come from more than one command.
 | `android_snapshot_helper_runtime_occupied` | Another helper process still holds UiAutomation, so nothing can take the runtime. |
 | `android_snapshot_helper_session_request_timeout` | The helper accepted the session request but sent no answer before the command deadline. |
 | `android_snapshot_helper_session_peer_unverified` | The listener could not prove the session secret, so it is not the helper this session launched. |
+| `android_snapshot_helper_session_response_too_large` | The helper answer passed the host byte limit, so the host dropped it. |
 | `android_snapshot_helper_session_ready_timeout` | The helper process never reported readiness before the readiness budget ran out. |
 | `android_snapshot_helper_session_ready_malformed` | The readiness record the helper sent does not prove this session's protocol, socket, or secret. |
 | `android_snapshot_helper_session_exited_before_ready` | The helper process ended before it reported readiness. |
@@ -935,6 +937,7 @@ These reasons can come from more than one command.
 | `target_disabled` | `find focus` or `find type` resolved to a disabled text field. |
 | `target_still_moving` | The target did not come to rest before the press; wait for the screen, then retry. |
 | `covered_by_interactive_descendants` | Every tappable region of the target belongs to one of its interactive children. |
+| `text_clipped` | The snapshot holds only a prefix of the element text, so `is text`, `get text`, and `find ... get_text` cannot use it. |
 | `offscreen_selector` | A selector resolved to an element outside the screen, so nothing was pressed. |
 | `offscreen_ref` | An @ref resolved to an element outside the screen, so nothing was pressed. |
 
