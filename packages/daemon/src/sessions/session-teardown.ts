@@ -258,11 +258,17 @@ async function finishSessionScreenRecording(params: {
     await screenRecordingDurableResource.confirmLiveMissing({ binding, resource: recording });
     return;
   }
+  let committed = false;
   await finishLiveScreenRecording({
     binding,
     intent: 'disposal',
     confirmedMissing,
+    onCompletionCommitted: () => {
+      committed = true;
+    },
   });
+  // Only the close that committed the completion publishes it; a replay never does.
+  if (!committed) return;
   const record = screenRecordingDurableResource.store.read(
     screenRecordingDurableResource.store.resolvePath(binding.sessionDir),
   );
