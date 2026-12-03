@@ -70,20 +70,17 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
     requireTransport(device, hdc.runShell(device, words, { allowFailure: true, signal }), signal);
   return Object.freeze({
     start: async (device, fileName) =>
-      await hdcShell(
-        device,
-        [
-          'aa',
-          'start',
-          '-b',
-          SCREEN_RECORDER_ABILITY,
-          '-a',
-          SCREEN_RECORDER_SERVICE_ABILITY,
-          '--ps',
-          'CustomizedFileName',
-          fileName,
-        ],
-      ),
+      await hdcShell(device, [
+        'aa',
+        'start',
+        '-b',
+        SCREEN_RECORDER_ABILITY,
+        '-a',
+        SCREEN_RECORDER_SERVICE_ABILITY,
+        '--ps',
+        'CustomizedFileName',
+        fileName,
+      ]),
     stop: async (device, signal) =>
       await hdcShell(
         device,
