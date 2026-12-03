@@ -117,15 +117,19 @@ type CatalogOutput = {
   length: number;
 };
 
-function appendLine(output: CatalogOutput, line: string): void {
-  output.length += line.length + 1;
+function reserveOutput(output: CatalogOutput, length: number): void {
+  output.length += length + 1;
   if (output.length > MAX_CATALOG_OUTPUT_LENGTH) {
     throw new AppError('COMMAND_FAILED', 'Cloud catalog display exceeds the output limit.');
   }
+}
+
+function appendLine(output: CatalogOutput, line: string): void {
+  reserveOutput(output, line.length);
   output.lines.push(line);
 }
 
-type CatalogRow = { cells: string[]; book?: string };
+type CatalogRow = { cells: string[]; book: string | undefined };
 
 /** Renders the node kinds `heading`, `group`, `row`, `text` and `note`. Other kinds are skipped. */
 export function renderCloudCatalogView(nodes: readonly unknown[]): string {
@@ -158,7 +162,7 @@ function renderNodes(
   const pad = INDENT.repeat(depth);
   const rows: CatalogRow[] = [];
   const flushRows = () => {
-    for (const line of table(columns, rows)) appendLine(output, pad + line);
+    appendTable(output, pad, columns, rows);
     rows.length = 0;
   };
   for (const value of nodes) {
@@ -169,60 +173,118 @@ function renderNodes(
       rows.push(row);
       continue;
     }
+    const block = catalogBlock(node, depth, output);
+    if (!block) continue;
     flushRows();
-    renderNode(node, depth, output);
+    block();
   }
   flushRows();
 }
 
 function catalogRow(node: Record<string, unknown>): CatalogRow | undefined {
   if (node.kind !== 'row' || !isTextArray(node.cells)) return undefined;
-  const book = textOf(node, 'book');
-  return { cells: node.cells.map(printable), ...(book !== undefined && { book }) };
+  return { cells: node.cells.map(printable), book: bookHint(node.book) };
 }
 
-function renderNode(node: Record<string, unknown>, depth: number, output: CatalogOutput): void {
+/** A hint is a command line fragment. Deleting a separator would join two arguments. */
+function bookHint(value: unknown): string | undefined {
+  if (!isCloudText(value)) return undefined;
+  if ([...value].some((char) => isControl(char.codePointAt(0)!))) throw invalidCatalogView();
+  return value;
+}
+
+/** The node's output as a deferred render, or undefined when the node emits nothing. */
+function catalogBlock(
+  node: Record<string, unknown>,
+  depth: number,
+  output: CatalogOutput,
+): (() => void) | undefined {
   const pad = INDENT.repeat(depth);
   const text = textOf(node, 'text');
   if (node.kind === 'heading' && text !== undefined) {
-    if (output.lines.length > 0) appendLine(output, '');
-    appendLine(output, pad + text);
-  } else if (node.kind === 'text' && text !== undefined) {
-    appendLine(output, pad + text);
-  } else if (node.kind === 'note' && text !== undefined) {
-    appendLine(output, `${pad}Note: ${text}`);
-  } else if (node.kind === 'group') {
-    renderGroup(node, depth, output);
+    return () => {
+      if (output.lines.length > 0) appendLine(output, '');
+      appendLine(output, pad + text);
+    };
   }
+  if (node.kind === 'text' && text !== undefined) return () => appendLine(output, pad + text);
+  if (node.kind === 'note' && text !== undefined) {
+    return () => appendLine(output, `${pad}Note: ${text}`);
+  }
+  if (node.kind === 'group') return groupBlock(node, depth, output);
+  return undefined;
 }
 
-function renderGroup(node: Record<string, unknown>, depth: number, output: CatalogOutput): void {
+function groupBlock(
+  node: Record<string, unknown>,
+  depth: number,
+  output: CatalogOutput,
+): (() => void) | undefined {
   const title = textOf(node, 'title');
-  if (title === undefined || !Array.isArray(node.children)) return;
-  appendLine(output, INDENT.repeat(depth) + title);
-  const columns = isTextArray(node.columns) ? node.columns.map(printable) : undefined;
-  renderNodes(node.children, depth + 1, columns, output);
+  const children = node.children;
+  if (title === undefined || !Array.isArray(children)) return undefined;
+  return () => {
+    appendLine(output, INDENT.repeat(depth) + title);
+    const columns = isTextArray(node.columns) ? node.columns.map(printable) : undefined;
+    renderNodes(children, depth + 1, columns, output);
+  };
 }
 
-/** Left-aligned columns. A row's `book` hint is the last column. */
-function* table(columns: string[] | undefined, rows: readonly CatalogRow[]) {
+const COLUMN_GAP = '  ';
+
+/**
+ * Left-aligned columns. A row's `book` hint sits after the group's data columns. Each line is
+ * charged to the output budget before its padding is built, and trailing empty cells cost nothing.
+ */
+function appendTable(
+  output: CatalogOutput,
+  pad: string,
+  columns: string[] | undefined,
+  rows: readonly CatalogRow[],
+): void {
   if (rows.length === 0) return;
   const withBook = rows.some((row) => row.book !== undefined);
-  const header = columns ? [...columns, ...(withBook ? ['book'] : [])] : undefined;
-  const body = rows.map((row) => [...row.cells, ...(withBook ? [row.book ?? ''] : [])]);
-  const all = header ? [header, ...body] : body;
-  const widths: number[] = [];
-  for (const cells of all) {
-    cells.forEach((cell, index) => {
-      widths[index] = Math.max(widths[index] ?? 0, cell.length);
+  const dataCount = rows.reduce(
+    (count, row) => Math.max(count, row.cells.length),
+    columns?.length ?? 0,
+  );
+  const lines: CatalogRow[] = [
+    ...(columns ? [{ cells: columns, book: withBook ? 'book' : undefined }] : []),
+    ...rows,
+  ];
+  const cellAt = (line: CatalogRow, index: number) =>
+    index < line.cells.length ? line.cells[index]! : index === dataCount ? (line.book ?? '') : '';
+  const widths: number[] = Array.from({ length: dataCount + 1 }, () => 0);
+  for (const line of lines) {
+    line.cells.forEach((cell, index) => {
+      widths[index] = Math.max(widths[index]!, cell.length);
     });
+    widths[dataCount] = Math.max(widths[dataCount]!, line.book?.length ?? 0);
   }
-  for (const cells of all) {
-    yield cells
-      .map((cell, index) => (index === cells.length - 1 ? cell : cell.padEnd(widths[index]!)))
-      .join('  ')
-      .trimEnd();
+  const offsets = [0];
+  for (const width of widths) offsets.push(offsets.at(-1)! + width + COLUMN_GAP.length);
+  for (const line of lines) {
+    const last = lastVisibleCell(line, dataCount);
+    if (last < 0) {
+      appendLine(output, '');
+      continue;
+    }
+    const lastCell = cellAt(line, last).trimEnd();
+    reserveOutput(output, pad.length + offsets[last]! + lastCell.length);
+    const cells: string[] = [];
+    for (let index = 0; index < last; index += 1)
+      cells.push(cellAt(line, index).padEnd(widths[index]!));
+    cells.push(lastCell);
+    output.lines.push(pad + cells.join(COLUMN_GAP));
   }
+}
+
+function lastVisibleCell(line: CatalogRow, dataCount: number): number {
+  if (line.book?.trim()) return dataCount;
+  for (let index = line.cells.length - 1; index >= 0; index -= 1) {
+    if (line.cells[index]!.trim()) return index;
+  }
+  return -1;
 }
 
 function isTextArray(value: unknown): value is string[] {

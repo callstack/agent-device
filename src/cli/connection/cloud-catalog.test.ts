@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { fetchCloudCatalogView, renderCloudCatalogView } from './cloud-catalog.ts';
+import { AppError } from '@agent-device/kernel/errors';
 
 const baseUrl = 'https://cloud.example';
 const view = {
@@ -147,4 +148,57 @@ test('reports a rejected request and an unreachable server without raw response 
   await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
     message: 'Could not reach the cloud session API.',
   });
+});
+
+function offerGroup(...children: unknown[]) {
+  return [{ kind: 'group', title: 'Device', columns: ['offer', 'price'], children }];
+}
+
+test('places every book hint under the book heading, after the group data columns', () => {
+  expect(
+    renderCloudCatalogView(
+      offerGroup(
+        { kind: 'row', cells: ['a'], book: '--platform ios' },
+        { kind: 'row', cells: ['bb', '$1'], book: '--platform android' },
+      ),
+    ).split('\n'),
+  ).toEqual([
+    'Device',
+    '  offer  price  book',
+    '  a             --platform ios',
+    '  bb     $1     --platform android',
+  ]);
+});
+
+test('keeps one table when a skipped node sits between rows', () => {
+  const rows = offerGroup(
+    { kind: 'row', cells: ['a', '$1'] },
+    { kind: 'future-kind' },
+    { kind: 'group', title: 'No children' },
+    { kind: 'row', cells: ['bbbb', '$2'] },
+  );
+  expect(renderCloudCatalogView(rows).split('\n')).toEqual([
+    'Device',
+    '  offer  price',
+    '  a      $1',
+    '  bbbb   $2',
+  ]);
+});
+
+test('rejects a book hint with a control character instead of joining its arguments', () => {
+  const rows = offerGroup({ kind: 'row', cells: ['a'], book: '--platform\tios' });
+  expect(() => renderCloudCatalogView(rows)).toThrow(AppError);
+});
+
+test('charges the untrimmed cost of a wide table to the output limit before building it', () => {
+  const rows = offerGroup(
+    { kind: 'row', cells: ['x'.repeat(1_000_000), 'y'] },
+    ...Array.from({ length: 50 }, () => ({ kind: 'row', cells: ['', 'y'] })),
+  );
+  expect(() => renderCloudCatalogView(rows)).toThrow(/output limit/);
+  const empty = offerGroup(
+    { kind: 'row', cells: ['x'.repeat(1_000_000), ''] },
+    ...Array.from({ length: 50 }, () => ({ kind: 'row', cells: ['', ''] })),
+  );
+  expect(renderCloudCatalogView(empty).length).toBeLessThan(2_100_000);
 });

@@ -2699,7 +2699,7 @@ agent-device disconnect --remote-config ./agent-device.remote.json
 
 Use `connect cloud list` to pick a device. It prints each device, its OS versions, and the offers for each OS. The cloud service decides the groups, labels, and order. Use `connect cloud list` for the catalog when a provider owns the name `list`.
 
-Each offer row ends with a `book` hint. Pass those flags to `connect cloud` with a session name. If the hint omits `--platform`, also pass the platform shown for the offer.
+Each offer row ends with a `book` hint. Pass those flags to `connect cloud` with a session name. If the hint omits `--platform` or `--os`, also pass the platform and OS version shown for the offer. A default `osVersion` would otherwise change the booked OS.
 
 ```bash
 agent-device connect cloud list --platform ios
@@ -2720,7 +2720,7 @@ Authenticate with the selected cloud's CLI login or `AGENT_DEVICE_CLOUD_API_KEY`
 | `--live` | Request advisory availability |
 | `--json` | Print the offer rows as JSON |
 
-You can set default filters with the `platform`, `device`, and `osVersion` config file keys. Command-line filters take precedence. A filter value that matches no device prints an empty catalog with a note.
+You can set default filters with the `platform` and `device` config file keys. The `osVersion` key works only in a user config file or in a config file you select with `--config`. A project `agent-device.json` rejects it. Command-line filters take precedence. A filter value that matches no device prints an empty catalog with a note.
 
 The following option table describes `connect [provider]`.
 
