@@ -1,127 +1,132 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { formatCloudVendorRow, listCloudVendors } from './cloud-catalog.ts';
+import { fetchCloudCatalogView, renderCloudCatalogView } from './cloud-catalog.ts';
+import { AppError } from '@agent-device/kernel/errors';
 
 const baseUrl = 'https://cloud.example';
-const legacyRow = {
-  vendor: 'provider-b',
-  platform: 'android',
-  usdPerMinute: 0.04,
-  capabilities: ['adb'],
-  viewer: true,
-  available: true,
-  catalogVersion: 3,
-  maxMinutes: 115,
+const view = {
+  version: 1,
+  nodes: [
+    { kind: 'heading', text: 'Group A' },
+    {
+      kind: 'group',
+      title: 'Device one',
+      children: [
+        {
+          kind: 'group',
+          title: 'Version 2',
+          columns: ['offer', 'price'],
+          children: [
+            { kind: 'row', cells: ['offer-a', '$0.04/min'], book: '--device one --os 2' },
+            { kind: 'row', cells: ['offer-long-name', '$0.10/min'], book: '--device one' },
+          ],
+        },
+      ],
+    },
+    { kind: 'future-kind', text: 'skipped' },
+    { kind: 'text', text: 'Closing text.' },
+    { kind: 'note', text: 'A note.' },
+  ],
+  data: [{ any: 'shape' }],
 };
-const checkedAt = '2026-11-22T12:00:00.000Z';
-const liveAvailability = {
-  state: 'unavailable',
-  reason: 'sessions_paused',
-  checkedAt,
-  scope: 'broker_vendor',
-} as const;
+
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
-function stubVendors(body: unknown) {
+function stubView(body: unknown) {
   const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(body));
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
 
-function requestOf(fetchMock: ReturnType<typeof stubVendors>) {
-  const [url, init] = fetchMock.mock.calls.at(-1)!;
-  return { url, init, headers: new Headers(init.headers) };
-}
-
-test('a static listing returns older-server rows unchanged and sends the API key', async () => {
-  const fetchMock = stubVendors([legacyRow]);
-  expect(await listCloudVendors(baseUrl, 'example-key')).toEqual([legacyRow]);
-  const { url, init, headers } = requestOf(fetchMock);
-  expect(url.href).toBe('https://cloud.example/v1/vendors');
-  expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
-  expect(headers.get('authorization')).toBe('Bearer example-key');
+test('renders every known node kind, aligns rows under columns and skips unknown kinds', () => {
+  expect(renderCloudCatalogView(view.nodes).split('\n')).toEqual([
+    'Group A',
+    'Device one',
+    '  Version 2',
+    '    offer            price      book',
+    '    offer-a          $0.04/min  --device one --os 2',
+    '    offer-long-name  $0.10/min  --device one',
+    'Closing text.',
+    'Note: A note.',
+  ]);
 });
 
-test('a static listing reads the optional price and minimum fields and keeps unknown fields', async () => {
-  const row = { ...legacyRow, usdMicrosPerMinute: '40000', minMinutes: 5, future: { a: 1 } };
-  stubVendors([row]);
-  expect(await listCloudVendors(baseUrl, 'example-key')).toEqual([row]);
+test('drops malformed nodes and control characters from server text', () => {
+  expect(
+    renderCloudCatalogView([
+      null,
+      { kind: 'row', cells: [1, 2] },
+      { kind: 'group', title: 'No children' },
+      { kind: 'text', text: 'safe\u001b[31m red' },
+      { kind: 'row', cells: ['plain'] },
+    ]),
+  ).toBe('safe[31m red\nplain');
 });
 
-test('a price in micro-USD may be as wide as the widest --max-usd cap', async () => {
-  const row = { ...legacyRow, usdMicrosPerMinute: '9999999999999999999' };
-  stubVendors([row]);
-  expect(await listCloudVendors(baseUrl, 'example-key')).toEqual([row]);
+test('sends the filters and live flag as query parameters with the API key', async () => {
+  const fetchMock = stubView(view);
+  const result = await fetchCloudCatalogView(baseUrl, 'example-key', {
+    live: true,
+    filters: { platform: 'ios', form: undefined, os: 'iOS 27', device: 'phone-one' },
+  });
+  expect(result).toEqual(view);
+  const [url, init] = fetchMock.mock.calls[0]!;
+  expect(url.href).toBe(
+    'https://cloud.example/v1/catalog/view?platform=ios&os=iOS+27&device=phone-one&availability=live',
+  );
+  expect(new Headers(init.headers).get('authorization')).toBe('Bearer example-key');
 });
 
-test.each([
-  ['a non-array body', { vendors: [] }],
-  ['a row without a vendor', [{ ...legacyRow, vendor: '' }]],
-  ['a fractional price in micro-USD', [{ ...legacyRow, usdMicrosPerMinute: '0.04' }]],
-  ['a numeric price in micro-USD', [{ ...legacyRow, usdMicrosPerMinute: 40000 }]],
-  ['a signed price in micro-USD', [{ ...legacyRow, usdMicrosPerMinute: '-1' }]],
-  ['a zero minimum', [{ ...legacyRow, minMinutes: 0 }]],
-  ['a fractional minimum', [{ ...legacyRow, minMinutes: 2.5 }]],
-  ['a text minimum', [{ ...legacyRow, minMinutes: '5' }]],
-])('rejects %s as an invalid vendor list', async (_name, body) => {
-  stubVendors(body);
-  await expect(listCloudVendors(baseUrl, 'example-key')).rejects.toMatchObject({
+test.each([[[]], [{ version: 1, nodes: [] }], [{ version: '1', nodes: [], data: [] }]])(
+  'rejects a response that is not a catalog view: %j',
+  async (body) => {
+    stubView(body);
+    await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: 'Cloud session API returned an invalid catalog view.',
+    });
+  },
+);
+
+test('rejects a view that echoes a credential', async () => {
+  stubView({ ...view, data: [{ leaked: 'example-key' }] });
+  await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
-    message: 'Cloud session API returned an invalid vendor list.',
   });
 });
 
-test('a live listing asks for fresh availability with the API key and returns the signal', async () => {
-  const fetchMock = stubVendors([{ ...legacyRow, availability: liveAvailability }]);
-  const rows = await listCloudVendors(baseUrl, 'example-key', { live: true });
-  expect(rows).toEqual([{ ...legacyRow, availability: liveAvailability }]);
-  const { url, init, headers } = requestOf(fetchMock);
-  expect(url.href).toBe('https://cloud.example/v1/vendors?availability=live');
-  expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
-  expect(headers.get('authorization')).toBe('Bearer example-key');
-});
+test.each(['nodes', 'data'])(
+  'rejects deeply nested catalog %s before serialization',
+  async (field) => {
+    const nested = '['.repeat(10_000) + '0' + ']'.repeat(10_000);
+    const nodes = field === 'nodes' ? nested : '[]';
+    const data = field === 'data' ? nested : '[]';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(`{"version":1,"nodes":${nodes},"data":${data}}`)),
+    );
+    await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: 'Cloud session API returned an invalid catalog view.',
+    });
+  },
+);
 
-test('a live listing marks rows from a server without the signal as unknown', async () => {
-  vi.setSystemTime(new Date('2026-11-22T12:30:00.000Z'));
-  stubVendors([legacyRow, { ...legacyRow, platform: 'ios', availability: liveAvailability }]);
-  const rows = await listCloudVendors(baseUrl, 'example-key', { live: true });
-  expect(rows[0]!.availability).toEqual({
-    state: 'unknown',
-    reason: 'live_availability_unsupported',
-    checkedAt: '2026-11-22T12:30:00.000Z',
-    scope: 'broker_vendor',
-  });
-  expect(rows[1]!.availability).toEqual(liveAvailability);
-  expect(rows[0]).toMatchObject(legacyRow);
-});
-
-test('a static listing leaves a row without availability alone', async () => {
-  stubVendors([legacyRow]);
-  const [row] = await listCloudVendors(baseUrl, 'example-key', { live: false });
-  expect(row).not.toHaveProperty('availability');
-});
-
-test.each([
-  ['an unknown state', { ...liveAvailability, state: 'busy' }],
-  ['an unknown reason', { ...liveAvailability, reason: 'on_fire' }],
-  ['a non-vendor scope', { ...liveAvailability, scope: 'model' }],
-  ['a missing timestamp', { state: 'available', scope: 'broker_vendor' }],
-  ['an unparseable timestamp', { ...liveAvailability, checkedAt: 'yesterday' }],
-  ['a non-object signal', 'available'],
-])('a live listing rejects %s', async (_name, availability) => {
-  stubVendors([{ ...legacyRow, availability }]);
-  await expect(listCloudVendors(baseUrl, 'example-key', { live: true })).rejects.toMatchObject({
-    message: 'Cloud session API returned an invalid vendor list.',
+test('rejects an oversized catalog response', async () => {
+  stubView({ version: 1, nodes: [], data: ['x'.repeat(2 * 1024 * 1024)] });
+  await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { tooLarge: true },
   });
 });
 
-test('a live listing keeps an available signal that carries no reason', async () => {
-  const availability = { state: 'available', checkedAt, scope: 'broker_vendor' } as const;
-  stubVendors([{ ...legacyRow, availability }]);
-  const [row] = await listCloudVendors(baseUrl, 'example-key', { live: true });
-  expect(row!.availability).toEqual(availability);
+test('rejects a table whose column padding would exceed the display limit', () => {
+  const label = 'x'.repeat(64 * 1024);
+  const rows = Array.from({ length: 64 }, () => ({ kind: 'row', cells: ['a', 'b'] }));
+  expect(() => renderCloudCatalogView([{ kind: 'row', cells: [label, 'b'] }, ...rows])).toThrow(
+    'Cloud catalog display exceeds the output limit.',
+  );
 });
 
 test('reports a rejected request and an unreachable server without raw response text', async () => {
@@ -129,7 +134,7 @@ test('reports a rejected request and an unreachable server without raw response 
     'fetch',
     vi.fn(async () => new Response('secret upstream detail', { status: 503 })),
   );
-  const rejected = await listCloudVendors(baseUrl, 'example-key', { live: true }).catch(
+  const rejected = await fetchCloudCatalogView(baseUrl, 'example-key').catch(
     (error: Error) => error,
   );
   expect(rejected).toMatchObject({ code: 'COMMAND_FAILED' });
@@ -140,29 +145,75 @@ test('reports a rejected request and an unreachable server without raw response 
       throw new TypeError('connect ECONNREFUSED');
     }),
   );
-  await expect(listCloudVendors(baseUrl, 'example-key')).rejects.toMatchObject({
+  await expect(fetchCloudCatalogView(baseUrl, 'example-key')).rejects.toMatchObject({
     message: 'Could not reach the cloud session API.',
   });
 });
 
-test('text rows keep the legacy shape and add the minimum and live availability when present', () => {
-  expect(formatCloudVendorRow(legacyRow)).toBe(
-    'provider-b android  $0.04/min  capabilities: adb  live view: yes  available: yes',
-  );
+function offerGroup(...children: unknown[]) {
+  return [{ kind: 'group', title: 'Device', columns: ['offer', 'price'], children }];
+}
+
+test('places every book hint under the book heading, after the group data columns', () => {
   expect(
-    formatCloudVendorRow({
-      ...legacyRow,
-      minMinutes: 5,
-      available: false,
-      availability: liveAvailability,
-    }),
-  ).toBe(
-    'provider-b android  $0.04/min  minimum: 5 min  capabilities: adb  live view: yes  available: no  availability: unavailable (sessions_paused)',
+    renderCloudCatalogView(
+      offerGroup(
+        { kind: 'row', cells: ['a'], book: '--platform ios' },
+        { kind: 'row', cells: ['bb', '$1'], book: '--platform android' },
+      ),
+    ).split('\n'),
+  ).toEqual([
+    'Device',
+    '  offer  price  book',
+    '  a             --platform ios',
+    '  bb     $1     --platform android',
+  ]);
+});
+
+test('keeps one table when a skipped node sits between rows', () => {
+  const rows = offerGroup(
+    { kind: 'row', cells: ['a', '$1'] },
+    { kind: 'future-kind' },
+    { kind: 'group', title: 'No children' },
+    { kind: 'row', cells: ['bbbb', '$2'] },
   );
-  expect(
-    formatCloudVendorRow({
-      ...legacyRow,
-      availability: { state: 'available', checkedAt, scope: 'broker_vendor' },
-    }),
-  ).toMatch(/ {2}availability: available$/);
+  expect(renderCloudCatalogView(rows).split('\n')).toEqual([
+    'Device',
+    '  offer  price',
+    '  a      $1',
+    '  bbbb   $2',
+  ]);
+});
+
+test('rejects a book hint with a control character instead of joining its arguments', () => {
+  const rows = offerGroup({ kind: 'row', cells: ['a'], book: '--platform\tios' });
+  expect(() => renderCloudCatalogView(rows)).toThrow(AppError);
+});
+
+test('charges the untrimmed cost of a wide table to the output limit before building it', () => {
+  const rows = offerGroup(
+    { kind: 'row', cells: ['x'.repeat(1_000_000), 'y'] },
+    ...Array.from({ length: 50 }, () => ({ kind: 'row', cells: ['', 'y'] })),
+  );
+  expect(() => renderCloudCatalogView(rows)).toThrow(/output limit/);
+  const empty = offerGroup(
+    { kind: 'row', cells: ['x'.repeat(1_000_000), ''] },
+    ...Array.from({ length: 50 }, () => ({ kind: 'row', cells: ['', ''] })),
+  );
+  expect(renderCloudCatalogView(empty).length).toBeLessThan(2_100_000);
+});
+
+test.each(['\t', '\n', ' \t ', '--platform\nios'])(
+  'rejects the control-character book hint %j',
+  (book) => {
+    expect(() => renderCloudCatalogView(offerGroup({ kind: 'row', cells: ['a'], book }))).toThrow(
+      AppError,
+    );
+  },
+);
+
+test('treats a blank book hint without control characters as absent', () => {
+  expect(renderCloudCatalogView(offerGroup({ kind: 'row', cells: ['a'], book: '  ' }))).toBe(
+    'Device\n  offer  price\n  a',
+  );
 });
