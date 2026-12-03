@@ -28,18 +28,20 @@ export function resolveConfigDefaults(options: {
   cwd: string;
   cliFlags: CliFlags;
   env: EnvMap;
-}): ConfigDefaults {
-  const defaults: ConfigDefaults = { flags: {} };
+}): ConfigDefaults & { configFileFlags: Partial<CliFlags> } {
+  const configFileFlags: Partial<CliFlags> = {};
+  let devicePin: DevicePin | undefined;
   for (const entry of resolveConfigPaths(options.cwd, options.cliFlags.config, options.env)) {
     const parsed = loadSingleConfigFile(entry, options.command);
-    mergeDefinedFlags(defaults.flags, parsed.flags);
-    if (parsed.devicePin) defaults.devicePin = parsed.devicePin;
+    mergeDefinedFlags(configFileFlags, parsed.flags);
+    if (parsed.devicePin) devicePin = parsed.devicePin;
   }
+  const flags = { ...configFileFlags };
   if (options.command !== 'help' && !options.cliFlags.help) {
-    mergeDefinedFlags(defaults.flags, readEnvFlagDefaults(options.env, options.command));
+    mergeDefinedFlags(flags, readEnvFlagDefaults(options.env, options.command));
   }
-  if (defaults.devicePin) mergeDefinedFlags(defaults.flags, defaults.devicePin.selector);
-  return defaults;
+  if (devicePin) mergeDefinedFlags(flags, devicePin.selector);
+  return { flags, configFileFlags, ...(devicePin && { devicePin }) };
 }
 
 type ConfigFileSource = DevicePin['source']['kind'];
