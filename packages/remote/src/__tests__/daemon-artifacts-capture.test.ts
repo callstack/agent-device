@@ -81,6 +81,7 @@ type MaterializationCase = {
   registered?: string;
   localPath: string;
   field?: string;
+  artifactType?: string;
   fileName?: string;
   expected?: string;
   generatedName?: RegExp;
@@ -197,6 +198,16 @@ test.for<MaterializationCase>([
     generatedName: /^perf-[0-9a-f-]{36}\.perfetto-trace$/,
   },
   {
+    name: 'a trace stop with its own --out writes one file for a directory-shaped response',
+    command: 'trace',
+    positionals: ['stop', 'client/t.trace'],
+    field: 'outPath',
+    artifactType: 'test-artifacts',
+    registered: 'client/t.trace',
+    localPath: '/etc/x',
+    expected: 'client/t.trace',
+  },
+  {
     name: 'a trace stop with its own --out writes there',
     command: 'trace',
     positionals: ['stop', 'client/t.trace'],
@@ -234,7 +245,7 @@ test.for<MaterializationCase>([
             {
               artifactId: 'a1',
               field,
-              artifactType: 'screenshot',
+              artifactType: c.artifactType ?? 'screenshot',
               path: '/daemon/x',
               localPath: inRoot(c.localPath),
               ...(c.fileName === undefined ? {} : { fileName: c.fileName }),

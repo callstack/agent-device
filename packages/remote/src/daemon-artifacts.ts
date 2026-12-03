@@ -616,7 +616,11 @@ async function downloadOneArtifact(
     // response, before any bytes arrive, so cleanup-on-error can be decided up front instead of
     // racing the response headers (a directory destination must never be `rm`'d wholesale; see
     // `downloadRemoteArtifact`).
-    isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
+    // A trace or perf `outPath` is always one file, whatever artifact type the daemon names.
+    isDirectory:
+      recording === undefined &&
+      artifact.artifactType === 'test-artifacts' &&
+      !isCaptureOutPath(req, artifact),
     stagedFile: recording !== undefined,
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);
@@ -747,11 +751,15 @@ function resolveMaterializedArtifactPath(
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
   if (hasNonEmptyString(requestedPath)) return { path: requestedPath, fallback: false };
   if (isRecordStop(req)) return resolveRecordStopPath(artifact, req, host);
-  if ((req.command === 'trace' || req.command === 'perf') && artifact.field === 'outPath') {
+  if (isCaptureOutPath(req, artifact)) {
     return { path: generatedCapturePath(req, host), fallback: false };
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
   return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
+}
+
+function isCaptureOutPath(req: DaemonWireRequest, artifact: DaemonArtifact): boolean {
+  return (req.command === 'trace' || req.command === 'perf') && artifact.field === 'outPath';
 }
 
 function resolveRecordStopPath(
