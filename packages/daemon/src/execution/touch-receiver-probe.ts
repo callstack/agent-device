@@ -18,8 +18,10 @@ import type { SessionState } from '../core/session-state.ts';
 
 /**
  * Maps one live hit test to a verdict about the resolved target. The touch reaches the target when
- * one element of the chain is the target, so a hit on its own child also reaches it. Any other
- * measured chain names the element hit at the point as the receiver.
+ * an element of the chain is the target and no element below it carries another identifier, so a
+ * hit on the target's own unnamed child also reaches it. An unnamed target that only nests with an
+ * unnamed element cannot be told apart from it, so that read is unknown. Any other measured chain
+ * names the element hit at the point as the receiver.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
@@ -28,12 +30,33 @@ export function classifyTouchReceiverReading(
   if (reading?.kind === 'windowed') return { kind: 'inapplicable' };
   const hit = reading?.kind === 'measured' ? reading.chain[0] : undefined;
   if (!reading || reading.kind !== 'measured' || !hit) return { kind: 'unknown' };
-  if (reading.chain.some((element) => isTargetElement(element, node))) return { kind: 'target' };
+  const reachable = reachableElements(reading.chain, node);
+  if (reachable.some((element) => isTargetElement(element, node))) return { kind: 'target' };
+  if (!hasName(node) && reachable.some((element) => !hasName(element) && nests(element, node))) {
+    return { kind: 'unknown' };
+  }
   return { kind: 'other', receiver: describeReceiver(hit) };
 }
 
 /**
- * A named target is the element that carries its identifier, or, when either side has no
+ * The chain up to the first element that carries an identifier other than the target's. That
+ * element is another control, and the touch reaches it before any ancestor, so neither it nor an
+ * element above it can confirm the target.
+ */
+function reachableElements(
+  chain: readonly TouchReceiverChainElement[],
+  node: Pick<SnapshotNode, 'identifier'>,
+): readonly TouchReceiverChainElement[] {
+  const identifier = normalizedText(node.identifier);
+  const other = chain.findIndex((element) => {
+    const elementIdentifier = normalizedText(element.identifier);
+    return elementIdentifier !== '' && elementIdentifier !== identifier;
+  });
+  return other < 0 ? chain : chain.slice(0, other);
+}
+
+/**
+ * A named target is the element that carries its identifier, or, when the element has no
  * identifier, its label, and whose frame nests with the snapshot rect either way. A snapshot clips
  * the rect of a partly scrolled-out target to the visible area, and the live frame is whole. An
  * element without the target's name never confirms it. An unnamed target is only an unnamed
@@ -43,20 +66,23 @@ function isTargetElement(
   element: TouchReceiverChainElement,
   node: Pick<SnapshotNode, 'identifier' | 'label' | 'rect'>,
 ): boolean {
-  const identifier = normalizedText(node.identifier);
-  const label = normalizedText(node.label);
-  const elementIdentifier = normalizedText(element.identifier);
-  const elementLabel = normalizedText(element.label);
-  if (!identifier && !label) {
-    return (
-      !elementIdentifier && !elementLabel && areCapturedRectsAtSamePosition(element.rect, node.rect)
-    );
+  if (!hasName(node)) {
+    return !hasName(element) && areCapturedRectsAtSamePosition(element.rect, node.rect);
   }
-  const nested =
-    isCapturedRectWithin(node.rect, element.rect) || isCapturedRectWithin(element.rect, node.rect);
-  if (!nested) return false;
-  if (identifier && elementIdentifier) return elementIdentifier === identifier;
-  return label !== '' && elementLabel === label;
+  if (!nests(element, node)) return false;
+  if (normalizedText(element.identifier)) return true;
+  const label = normalizedText(node.label);
+  return label !== '' && normalizedText(element.label) === label;
+}
+
+function hasName(element: Pick<TouchReceiverChainElement, 'identifier' | 'label'>): boolean {
+  return normalizedText(element.identifier) !== '' || normalizedText(element.label) !== '';
+}
+
+function nests(element: TouchReceiverChainElement, node: Pick<SnapshotNode, 'rect'>): boolean {
+  return (
+    isCapturedRectWithin(node.rect, element.rect) || isCapturedRectWithin(element.rect, node.rect)
+  );
 }
 
 function normalizedText(text: string | undefined): string {

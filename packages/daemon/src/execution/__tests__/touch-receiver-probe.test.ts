@@ -117,7 +117,35 @@ test('classifyTouchReceiverReading: an unnamed target is an unnamed element at i
   assert.equal(classifyTouchReceiverReading(measured({ rect: TARGET }), icon).kind, 'target');
   const named = { label: 'Overlay', rect: TARGET };
   assert.equal(classifyTouchReceiverReading(measured(named), icon).kind, 'other');
-  assert.equal(classifyTouchReceiverReading(measured({ rect: SCREEN }), icon).kind, 'other');
+});
+
+test('classifyTouchReceiverReading: an unnamed target that only nests with an unnamed element is unknown', () => {
+  const clippedIcon = { rect: { ...TARGET, height: 24 } };
+  assert.deepEqual(classifyTouchReceiverReading(measured({ rect: TARGET }), clippedIcon), {
+    kind: 'unknown',
+  });
+  assert.equal(
+    classifyTouchReceiverReading(measured({ rect: SCREEN }), clippedIcon).kind,
+    'unknown',
+  );
+});
+
+test('classifyTouchReceiverReading: a control with another identifier ends the walk', () => {
+  // The hit control has its own identifier and the target's label; the target has no identifier.
+  const unidentified = { label: 'Increment', rect: TARGET };
+  const blocker = { identifier: 'settle-blocker', label: 'Increment', rect: TARGET };
+  assert.equal(classifyTouchReceiverReading(measured(blocker), unidentified).kind, 'other');
+  // A smaller control is hit, and only an ancestor above it carries the target's label.
+  const button = { identifier: 'settle-blocker', rect: { x: 150, y: 220, width: 100, height: 24 } };
+  const container = { label: 'Increment', rect: TARGET };
+  assert.deepEqual(classifyTouchReceiverReading(measured(button, container), unidentified), {
+    kind: 'other',
+    receiver: button,
+  });
+  assert.equal(
+    classifyTouchReceiverReading(measured(button, { ...INCREMENT }), INCREMENT).kind,
+    'other',
+  );
 });
 
 test('classifyTouchReceiverReading: a windowed app is inapplicable, a failed read unknown', () => {
