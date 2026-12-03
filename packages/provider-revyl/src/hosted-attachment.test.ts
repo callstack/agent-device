@@ -10,6 +10,7 @@ import { revylLease } from './revyl-backend.fixtures.ts';
 import revyl from './index.ts';
 import type { RevylRuntime } from './runtime.ts';
 import { deployRevylApp } from './deployment.ts';
+import { routeStorageTo } from './upload-storage.fixtures.ts';
 
 const SESSION = '00000000-0000-4000-8000-000000000001';
 const ROUTE = `/v1/sessions/${SESSION}/revyl`;
@@ -30,6 +31,7 @@ function refusal(error: unknown): { code?: string; reason?: unknown; hint?: unkn
 const runtimes: RevylRuntime[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(runtimes.splice(0).map(async (runtime) => await runtime.shutdown()));
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
@@ -48,7 +50,10 @@ async function fakeRoute(respond: Record<string, Answer | (() => Answer)> = {}) 
     [`POST ${ROUTE}/tap`]: { body: { success: true } },
     [`GET ${ROUTE}/appearance`]: { body: { success: true, appearance: 'light' } },
     [`POST ${ROUTE}/artifacts/upload-url`]: () => ({
-      body: { upload_url: `${origin}${UPLOAD_PATH}`, download_url: 'https://storage.test/build' },
+      body: {
+        upload_url: `https://storage.test${UPLOAD_PATH}`,
+        download_url: 'https://storage.test/build',
+      },
     }),
     [`PUT ${UPLOAD_PATH}`]: { body: {} },
     [`POST ${ROUTE}/install_async`]: { body: { install_id: 'install-1', status: 'accepted' } },
@@ -225,6 +230,7 @@ test('the idle-clock refresh outlives the lease and stops when the token expires
 
 test("an install uploads through the route's upload URL", async () => {
   const route = await fakeRoute();
+  routeStorageTo(route.origin);
   const { runtime } = await attachedRuntime(route.origin);
   const device = await liveDevice(runtime);
   const session = runtime.getDeploymentSession(device);
