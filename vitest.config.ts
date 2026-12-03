@@ -243,6 +243,8 @@ export default defineConfig({
             // #1781 A9: pins the root-doc paths-ignore entries directly against the
             // real workflow YAML, parse-only like its sibling above.
             'test/ci/root-docs-paths-ignore.test.ts',
+            // Parallel group members race on a nested action pin that job setup did not download.
+            'test/ci/parallel-action-prefetch.test.ts',
             // The daemon leak oracle's lifecycle/residue rules (#1781 B1): pure
             // decisions over fixture state-dir listings, so they need no daemon,
             // device, or subprocess.
