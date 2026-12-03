@@ -1,3 +1,4 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import fs from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +14,11 @@ import {
 } from '@agent-device/contracts/remote';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
-import { readBoundedResponseText, refuseRedirect } from '@agent-device/host-kit/response-body';
+import {
+  PROVIDER_LARGE_BODY_LIMIT_BYTES,
+  readBoundedResponseText,
+  refuseRedirect,
+} from '@agent-device/host-kit/response-body';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
 
 /** Why an app upload to the provider failed. */
@@ -77,8 +82,8 @@ export function withTrailingSlash(url: URL): URL {
 type HubCredentials = { username: string; accessKey: string };
 
 /** Refuses a cleartext public endpoint before a credential is built for it. */
-export function admitCredentialedEndpoint(endpoint: string | URL): URL {
-  admitCredentialDestination(String(endpoint), process.env);
+export function admitCredentialedEndpoint(endpoint: string | URL, env: Readonly<EnvMap>): URL {
+  admitCredentialDestination(String(endpoint), env);
   return new URL(endpoint);
 }
 
@@ -129,12 +134,13 @@ export async function postHubAppUpload(
     service: string;
     endpoint: string | URL;
     clientVersion: string;
+    env: Readonly<EnvMap>;
     auth: HubCredentials;
     readAppReference: (body: unknown) => string | undefined;
   },
   signal?: AbortSignal,
 ): Promise<string> {
-  const endpoint = admitCredentialedEndpoint(options.endpoint);
+  const endpoint = admitCredentialedEndpoint(options.endpoint, options.env);
   const timeoutSignal = AbortSignal.timeout(HUB_APP_UPLOAD_TIMEOUT_MS);
   let response: Response;
   let json: unknown;
@@ -266,14 +272,17 @@ export async function fetchProviderVerificationJson(
   endpoint: string | URL,
   options: {
     clientVersion: string;
+    env: Readonly<EnvMap>;
     /** Omitted for a public catalog endpoint. */
     auth?: { username: string; accessKey: string };
     hints: ProviderJsonFailureHints;
+    /** A successful reply may be a large inventory; it gets the large body budget instead of the text budget. */
+    largeBody?: boolean;
   },
 ): Promise<unknown> {
   const { service, unauthorizedHint, networkHint } = options.hints;
   const serviceHint = `Retry connect or check the ${service} service status.`;
-  const destination = options.auth ? admitCredentialedEndpoint(endpoint) : endpoint;
+  const destination = options.auth ? admitCredentialedEndpoint(endpoint, options.env) : endpoint;
   try {
     const response = await fetch(destination, {
       redirect: options.auth ? 'manual' : 'follow',
@@ -295,7 +304,10 @@ export async function fetchProviderVerificationJson(
         },
       );
     }
-    const json = await readProviderJsonBody(response);
+    const json = await readProviderJsonBody(
+      response,
+      options.largeBody ? PROVIDER_LARGE_BODY_LIMIT_BYTES : undefined,
+    );
     if (json === undefined) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -323,11 +335,12 @@ export async function fetchProviderSessionDetails(
   endpoint: string | URL,
   options: {
     clientVersion: string;
+    env: Readonly<EnvMap>;
     auth: { username: string; accessKey: string };
     service: string;
   },
 ): Promise<Record<string, unknown>> {
-  const destination = admitCredentialedEndpoint(endpoint);
+  const destination = admitCredentialedEndpoint(endpoint, options.env);
   let response: Response;
   let json: unknown;
   try {
@@ -364,8 +377,8 @@ export async function fetchProviderSessionDetails(
 }
 
 /** A provider response body parsed as JSON, or `undefined` when it is empty or not JSON (a gateway error page). */
-async function readProviderJsonBody(response: Response): Promise<unknown> {
-  const text = await readBoundedResponseText(response);
+async function readProviderJsonBody(response: Response, maxBytes?: number): Promise<unknown> {
+  const text = await readBoundedResponseText(response, maxBytes);
   if (text.length === 0) return undefined;
   try {
     return JSON.parse(text) as unknown;

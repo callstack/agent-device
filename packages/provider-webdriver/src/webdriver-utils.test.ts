@@ -47,6 +47,7 @@ const hub = {
   service: 'Hub',
   endpoint: 'https://upload.example.test/app',
   clientVersion: '0.0.0-test',
+  env: {},
   auth: { username: 'user', accessKey: 'key' },
   readAppReference: (body: unknown) => asOptionalRecord(body)?.ref as string | undefined,
 };
@@ -384,6 +385,7 @@ test('credentialed provider requests refuse a public http endpoint before fetch'
   await assert.rejects(
     fetchProviderSessionDetails(endpoint, {
       clientVersion: hub.clientVersion,
+      env: hub.env,
       auth: hub.auth,
       service: hub.service,
     }),
@@ -392,6 +394,7 @@ test('credentialed provider requests refuse a public http endpoint before fetch'
   await assert.rejects(
     fetchProviderVerificationJson(endpoint, {
       clientVersion: hub.clientVersion,
+      env: hub.env,
       auth: hub.auth,
       hints: { service: hub.service, unauthorizedHint: 'credentials', networkHint: 'network' },
     }),

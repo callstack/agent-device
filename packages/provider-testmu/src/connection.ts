@@ -74,7 +74,7 @@ export function createTestMuConnection(host: ProviderPluginHost) {
           deviceType: readTestMuDeviceType(flags),
           apiEndpoint: host.env.TESTMU_API_ENDPOINT,
         },
-        host.clientVersion,
+        { clientVersion: host.clientVersion, env: host.env },
       ),
   };
 }

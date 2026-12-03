@@ -1,8 +1,10 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   type CloudWebDriverPlatform,
   type CloudWebDriverUploadApp,
   cloudArtifactsReadyOrPending,
   urlArtifactFromDetails,
+  admitCredentialedEndpoint,
   appendUrlPath,
   appFileUploadForm,
   createHubUploadApp,
@@ -55,6 +57,7 @@ export type TestMuAuth = {
 
 export type TestMuSessionDetailsOptions = TestMuAuth & {
   clientVersion: string;
+  env: Readonly<EnvMap>;
   endpoint?: string | URL;
 };
 
@@ -76,6 +79,7 @@ export async function listTestMuCloudArtifacts(
 
 export type TestMuUploadOptions = TestMuAuth & {
   clientVersion: string;
+  env: Readonly<EnvMap>;
   /** Selects the pool's upload API when no endpoint override is given; defaults to `virtual`. */
   deviceType?: ProviderDeviceType;
   endpoint?: string | URL;
@@ -132,6 +136,7 @@ async function postTestMuUpload(
       service: 'TestMu AI',
       endpoint: options.endpoint ?? TESTMU_APP_UPLOAD_ENDPOINTS[options.deviceType ?? 'virtual'],
       clientVersion: options.clientVersion,
+      env: options.env,
       auth: options,
       readAppReference: readTestMuAppReference,
     },
@@ -227,13 +232,14 @@ async function fetchTestMuSessionDetails(
   options: TestMuSessionDetailsOptions,
 ): Promise<Record<string, unknown>> {
   const endpoint = appendUrlPath(
-    options.endpoint ?? TESTMU_API_ENDPOINT,
+    admitCredentialedEndpoint(options.endpoint ?? TESTMU_API_ENDPOINT, options.env),
     `sessions/${encodeURIComponent(sessionId)}`,
   );
   let json: Record<string, unknown>;
   try {
     json = await fetchProviderSessionDetails(endpoint, {
       clientVersion: options.clientVersion,
+      env: options.env,
       auth: options,
       service: 'TestMu AI',
     });

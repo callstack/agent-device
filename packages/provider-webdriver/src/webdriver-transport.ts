@@ -1,3 +1,4 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DiagnosticEventInput } from '@agent-device/contracts/host-diagnostics';
 import { AppError, type DispatchDisclosure, type ReasonTable } from '@agent-device/kernel/errors';
@@ -103,6 +104,7 @@ export type WebDriverRequestOverrides = {
 
 export type WebDriverTransportOptions = {
   clientVersion: string;
+  env: Readonly<EnvMap>;
   endpoint: string | URL;
   auth?: WebDriverAuth;
   headers?: Record<string, string>;
@@ -155,7 +157,9 @@ export class WebDriverTransport {
   constructor(options: WebDriverTransportOptions) {
     this.diagnostics = options.diagnostics;
     this.endpoint = withTrailingSlash(
-      options.auth ? admitCredentialedEndpoint(options.endpoint) : new URL(options.endpoint),
+      options.auth
+        ? admitCredentialedEndpoint(options.endpoint, options.env)
+        : new URL(options.endpoint),
     );
     this.headers = {
       ...agentDeviceRequestHeaders(options.clientVersion),

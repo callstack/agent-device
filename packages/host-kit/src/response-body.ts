@@ -7,7 +7,7 @@ const PROVIDER_RESPONSE_REASONS = {
   redirectRefused: { reason: 'provider_redirect_refused' },
 } as const satisfies ReasonTable<'provider response'>;
 
-export const PROVIDER_TEXT_BODY_LIMIT_BYTES = 1024 * 1024;
+const PROVIDER_TEXT_BODY_LIMIT_BYTES = 1024 * 1024;
 export const PROVIDER_LARGE_BODY_LIMIT_BYTES = 32 * 1024 * 1024;
 export const PROVIDER_METADATA_BODY_LIMIT_BYTES = 256 * 1024;
 
@@ -23,7 +23,7 @@ export async function readBoundedResponse(
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return new Uint8Array(Buffer.concat(chunks, bytes));
+      if (done) return Buffer.concat(chunks, bytes);
       bytes += value.byteLength;
       if (bytes > maxBytes) {
         throw new AppError('COMMAND_FAILED', 'Provider response exceeds the size limit.', {

@@ -35,6 +35,7 @@ afterEach(() => {
 test('a transport-deadline abort surfaces as a typed timeout, not a DOMException name', async () => {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30, retryAttempts: 0 },
   });
@@ -61,6 +62,7 @@ test('a caller-driven abort is NOT reclassified as a transport timeout', async (
   const controller = new AbortController();
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30_000, retryAttempts: 0 },
   });
@@ -83,6 +85,7 @@ test('cancels a retry delay when the request binding aborts', async () => {
   const controller = new AbortController();
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30_000, retryAttempts: 1, retryDelayMs: 10_000 },
   });
@@ -132,6 +135,7 @@ test('a POST without parameters carries an empty JSON object body', async () => 
   try {
     const transport = new WebDriverTransport({
       clientVersion: '0.0.0-test',
+      env: {},
       endpoint: driver.endpoint,
       requestPolicy: { timeoutMs: 5_000, retryAttempts: 0 },
     });
@@ -195,6 +199,7 @@ function countFetchCalls(): () => number {
 test('a refused connection discloses the request never reached the driver', async () => {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: `http://127.0.0.1:${await refusedPort()}/wd/hub/`,
     requestPolicy: { timeoutMs: 5_000, retryDelayMs: 1 },
   });
@@ -212,6 +217,7 @@ test('a refused connection discloses the request never reached the driver', asyn
 test('a refused POST is not resent', async () => {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: `http://127.0.0.1:${await refusedPort()}/wd/hub/`,
     requestPolicy: { timeoutMs: 5_000, retryDelayMs: 1 },
   });
@@ -229,6 +235,7 @@ test('a socket reset after the driver read the body discloses an unresolved outc
   });
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: driver.endpoint,
     requestPolicy: { timeoutMs: 5_000, retryDelayMs: 1 },
   });
@@ -258,6 +265,7 @@ test('a response body cut off after the headers discloses an unresolved outcome'
   });
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: driver.endpoint,
     requestPolicy: { timeoutMs: 5_000, retryDelayMs: 1 },
   });
@@ -283,6 +291,7 @@ test('a response body cut off after the headers discloses an unresolved outcome'
 test('a 5xx response to a POST discloses an unresolved outcome and is not resent', async () => {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30_000, retryAttempts: 1, retryDelayMs: 1 },
   });
@@ -309,6 +318,7 @@ test('a 5xx response to a POST discloses an unresolved outcome and is not resent
 test('a 5xx with a non-JSON body keeps its status, dispatch disclosure, and idempotent retry', async () => {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30_000, retryAttempts: 1, retryDelayMs: 1 },
   });
@@ -337,6 +347,7 @@ for (const status of [404, 405, 501]) {
   test(`a non-JSON HTTP ${status} page is not an unsupported route`, async () => {
     const transport = new WebDriverTransport({
       clientVersion: '0.0.0-test',
+      env: {},
       endpoint: 'http://cloud-webdriver.test/wd/hub/',
       requestPolicy: { timeoutMs: 30_000, retryAttempts: 0 },
     });
@@ -359,6 +370,7 @@ for (const status of [404, 405, 501]) {
 test('a 2xx with a non-JSON body names its status', async () => {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30_000, retryAttempts: 0 },
   });
@@ -396,6 +408,7 @@ for (const { status, body, unsupported } of ROUTE_ANSWERS) {
   test(`HTTP ${status} ${JSON.stringify(body)} is ${unsupported ? '' : 'not '}an unsupported route`, async () => {
     const transport = new WebDriverTransport({
       clientVersion: '0.0.0-test',
+      env: {},
       endpoint: 'http://cloud-webdriver.test/wd/hub/',
       diagnostics: { emit: emitDiagnostic },
     });
@@ -439,6 +452,7 @@ function nestedCause(code: string, layers: number): Error {
 async function dispatchedAfter(failure: TypeError): Promise<unknown> {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
   });
   globalThis.fetch = async () => {
@@ -475,6 +489,7 @@ test('a pre-connect code is read to the depth cap and not beyond', async () => {
 async function postActions(endpoint: string, timeoutMs = 5_000): Promise<unknown> {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint,
     requestPolicy: { timeoutMs, retryDelayMs: 1 },
   });
@@ -547,6 +562,7 @@ function hasReason(reason: string, limitBytes?: number) {
 
 const credentialed = {
   clientVersion: 'test',
+  env: {},
   endpoint: 'https://provider.example/wd/hub',
   auth: { username: 'name', accessKey: 'key' },
   requestPolicy: { retryAttempts: 0 },
@@ -566,8 +582,10 @@ function oversizedBody(bytes: number, cancel: () => void): Response {
 test('a credentialed transport refuses a public http endpoint unless the override is set', () => {
   const options = { ...credentialed, endpoint: 'http://provider.example/wd/hub' };
   assert.throws(() => new WebDriverTransport(options), hasReason('insecure_credential_transport'));
-  vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
-  assert.doesNotThrow(() => new WebDriverTransport(options));
+  assert.doesNotThrow(
+    () =>
+      new WebDriverTransport({ ...options, env: { AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: '1' } }),
+  );
 });
 
 test('a credentialed redirect is refused with a typed reason', async () => {

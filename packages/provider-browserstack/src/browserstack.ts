@@ -1,6 +1,8 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import type { CloudArtifact, CloudArtifactsResult } from '@agent-device/contracts/observability';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  admitCredentialedEndpoint,
   appendUrlPath,
   appFileUploadForm,
   cloudArtifactsReadyOrPending,
@@ -54,6 +56,7 @@ export type BrowserStackCapabilitiesOptions = {
 
 export type BrowserStackSessionDetailsOptions = {
   clientVersion: string;
+  env: Readonly<EnvMap>;
   username: string;
   accessKey: string;
   endpoint?: string | URL;
@@ -77,6 +80,7 @@ export async function listBrowserStackCloudArtifacts(
 
 export type BrowserStackUploadOptions = {
   clientVersion: string;
+  env: Readonly<EnvMap>;
   username: string;
   accessKey: string;
   endpoint?: string | URL;
@@ -97,6 +101,7 @@ export async function uploadBrowserStackApp(
       service: 'BrowserStack',
       endpoint: options.endpoint ?? BROWSERSTACK_APP_UPLOAD_ENDPOINT,
       clientVersion: options.clientVersion,
+      env: options.env,
       auth: options,
       readAppReference: readBrowserStackAppUrl,
     },
@@ -182,11 +187,15 @@ async function fetchBrowserStackSessionDetails(
   options: BrowserStackSessionDetailsOptions,
 ): Promise<Record<string, unknown>> {
   const endpoint = appendUrlPath(
-    options.endpoint ?? BROWSERSTACK_SESSION_DETAILS_ENDPOINT,
+    admitCredentialedEndpoint(
+      options.endpoint ?? BROWSERSTACK_SESSION_DETAILS_ENDPOINT,
+      options.env,
+    ),
     `${sessionId}.json`,
   );
   const json = await fetchProviderSessionDetails(endpoint, {
     clientVersion: options.clientVersion,
+    env: options.env,
     auth: options,
     service: 'BrowserStack',
   });

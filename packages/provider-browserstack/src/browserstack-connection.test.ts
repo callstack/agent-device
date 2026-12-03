@@ -155,7 +155,7 @@ test('verify hands the saved profile and the client version to the verifier', as
       osVersion: '14.0',
       app: 'bs://app-id',
     },
-    '1.2.3',
+    { clientVersion: '1.2.3', env: CREDENTIALS },
   ]);
   await assert.rejects(
     connection.verify({ flags: { ...FLAGS, device: undefined }, env: CREDENTIALS, host: host() }),
