@@ -34,6 +34,7 @@ export async function finishLiveDurableCapture<
     intent: DurableCaptureFinishIntent;
     confirmedMissing?: () => boolean;
     signal?: AbortSignal;
+    onCompletionCommitted?(): void;
   },
   resourcePath: string,
 ): Promise<C | DurableCaptureEnded> {
@@ -49,6 +50,7 @@ export async function finishLiveDurableCapture<
       producer: true,
       confirmedMissing: params.confirmedMissing,
       signal: params.signal,
+      onCompletionCommitted: params.onCompletionCommitted,
       onCleanupPending: () => {
         cleanupPending = true;
       },
@@ -84,6 +86,8 @@ export async function finishDurableCaptureHandle<
     /** Cancels only the read-only proofs the handle makes; see `LiveResourceHandle.finish`. */
     signal?: AbortSignal;
     onCleanupPending?(outcome: Extract<CleanupOutcome, { status: 'cleanup-pending' }>): void;
+    /** Runs when this call, not a replay, committed the completion; only that call may publish it. */
+    onCompletionCommitted?(): void;
   },
 ): Promise<C | DurableCaptureEnded> {
   const settleIfMissing = (lease: DurableCaptureOpenResourceFenceLease<K>): void => {
@@ -146,7 +150,10 @@ export async function finishDurableCaptureHandle<
       }
       const { outcome, metadata } = finished;
       transitionFinishOutcome(definition, lease, outcome, metadata);
-      if (outcome.status === 'completed') return outcome.result;
+      if (outcome.status === 'completed') {
+        params.onCompletionCommitted?.();
+        return outcome.result;
+      }
       if (outcome.status === 'ended') return { status: 'ended', cause: outcome.cause };
       const finishError = cleanupPendingError(definition, outcome);
       settleIfMissing(lease);

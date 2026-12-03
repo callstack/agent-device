@@ -94,6 +94,7 @@ export function finishLiveScreenRecording(params: {
   confirmedMissing?: () => boolean;
   /** The stop request's signal; it cancels only the reboot proof, never the export. */
   signal?: AbortSignal;
+  onCompletionCommitted?(): void;
 }): Promise<ScreenRecordingCompletion | DurableCaptureEnded> {
   return screenRecordingDurableResource.finishLiveOrEnded(params);
 }

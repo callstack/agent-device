@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import {
   countDiagnosticEventsByPhase,
   withDiagnosticsScope,
@@ -351,3 +351,29 @@ test.each(['rebuild', 'retire', 'handle', 'token', 'generation'] as const)(
     else expect(current).toBe(before);
   },
 );
+
+test('onCompletionCommitted fires once for a live completed finish and not on a replay', async () => {
+  const context = makeDurableCaptureContext();
+  const completion = { outputPath: '/tmp/capture', completedAt: 2 };
+  const start = makeDurableCaptureStartResult(context, {
+    finish: { status: 'completed', result: completion },
+  });
+  await adoptStartedDurableCapture(
+    testCaptureDefinition,
+    { ...context, ...start, throwIfCanceled: () => {} },
+    context.resourcePath,
+  );
+  const onCompletionCommitted = vi.fn();
+  const finish = () =>
+    finishLiveDurableCapture(
+      testCaptureDefinition,
+      { binding: context.binding, intent: 'disposal', onCompletionCommitted },
+      context.resourcePath,
+    );
+
+  await expect(finish()).resolves.toEqual(completion);
+  expect(onCompletionCommitted).toHaveBeenCalledOnce();
+
+  await finish().catch(() => {});
+  expect(onCompletionCommitted).toHaveBeenCalledOnce();
+});
