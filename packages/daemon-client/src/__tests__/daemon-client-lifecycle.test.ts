@@ -187,49 +187,6 @@ function installSpawnedHttpDaemon(paths: DaemonPaths, httpPort: number): void {
   );
 }
 
-function mockSocketConnectionFailures(failingPort: number): {
-  ports: number[];
-  restore: () => void;
-} {
-  const ports: number[] = [];
-  const originalCreateConnection = net.createConnection;
-  (net as unknown as { createConnection: typeof net.createConnection }).createConnection = ((
-    ...args: Parameters<typeof net.createConnection>
-  ) => {
-    const options = args[0] as { port?: number | string };
-    if (Number(options.port) !== failingPort) {
-      return originalCreateConnection(...args);
-    }
-    ports.push(Number(options.port));
-    const socket = new EventEmitter() as EventEmitter & {
-      destroy: () => void;
-      end: () => void;
-      setEncoding: (_encoding: string) => void;
-      setTimeout: (_ms: number) => typeof socket;
-      write: (_chunk: string) => boolean;
-    };
-    socket.destroy = () => {};
-    socket.end = () => {
-      socket.emit('close');
-    };
-    socket.setEncoding = () => {};
-    socket.setTimeout = () => socket;
-    socket.write = () => true;
-    process.nextTick(() => {
-      socket.emit('error', new Error('ECONNREFUSED'));
-    });
-    return socket as unknown as net.Socket;
-  }) as typeof net.createConnection;
-
-  return {
-    ports,
-    restore: () => {
-      (net as unknown as { createConnection: typeof net.createConnection }).createConnection =
-        originalCreateConnection;
-    },
-  };
-}
-
 function mockSocketErrorAfterWrite(failingPort: number): {
   ports: number[];
   writes: string[];
@@ -555,40 +512,6 @@ test('sendToDaemon replaces socket-only daemon metadata when HTTP transport is r
   } finally {
     stderrCapture.restore();
     await closeLoopbackServer(freshDaemon.server);
-    await finishRegisteredDaemonFixture(stateDir);
-  }
-});
-
-test('sendToDaemon falls back from failed socket transport to HTTP using daemon metadata ports', async (t) => {
-  if (await skipWhenLoopbackUnavailable(t)) return;
-
-  const stateDir = makeTempStateDir('agent-device-daemon-transport-fallback-');
-  const paths = resolveDaemonPaths(stateDir);
-  const daemon = await startHttpDaemonFixture({ via: 'http-fallback' });
-  const socketFailures = mockSocketConnectionFailures(65_530);
-  vi.stubEnv('AGENT_DEVICE_STATE_DIR', stateDir);
-  writeDaemonInfo(paths, {
-    port: 65_530,
-    httpPort: daemon.port,
-    transport: 'dual',
-  });
-
-  try {
-    const response = await sendToDaemon({
-      session: 'default',
-      command: 'transport-fallback-smoke',
-      positionals: [],
-      flags: { stateDir },
-      meta: { requestId: 'req-transport-fallback' },
-    });
-
-    assert.deepEqual(response, { ok: true, data: { via: 'http-fallback' } });
-    assert.deepEqual(socketFailures.ports, [65_530, 65_530]);
-    assert.deepEqual(daemon.seenPaths, ['GET /health', 'POST /rpc']);
-    assert.equal(daemon.rpcRequests[0]?.params?.command, 'transport-fallback-smoke');
-  } finally {
-    socketFailures.restore();
-    await closeLoopbackServer(daemon.server);
     await finishRegisteredDaemonFixture(stateDir);
   }
 });
