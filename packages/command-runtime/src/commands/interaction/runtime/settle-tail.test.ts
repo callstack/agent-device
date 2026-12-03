@@ -450,6 +450,7 @@ const NON_TARGET_ROLE_CASES: ReadonlyArray<readonly [type: string, label: string
   ['StaticText', 'Banner copy'],
   ['android.widget.TextView', 'Android copy'],
   ['ScrollView', 'Feed scroll'],
+  ['android.widget.HorizontalScrollView', 'Carousel scroll'],
   ['ListView', 'Items list'],
   ['CollectionView', 'Cards grid'],
   ['Table', 'Settings table'],

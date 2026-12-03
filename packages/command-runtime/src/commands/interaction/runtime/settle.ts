@@ -350,10 +350,18 @@ function buildSettleTail(
   return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
 }
 
-// Formatted roles (`formatRole`) for static copy and scroll containers (matching the
-// scroll-container vocabulary in `snapshot-lines.ts`). Excluded from meaningful diff additions
-// and ranked behind controls and role-less pressables (`[other]`, `[group]`) in the tail (#5330).
-const NON_TARGET_TAIL_ROLES = new Set(['text', 'scroll-area', 'list', 'collection', 'table']);
+// Formatted roles (`formatRole`) for static copy and scroll containers (the scroll-container
+// vocabulary in `snapshot-lines.ts`, plus Android's `HorizontalScrollView`, which `formatRole`
+// leaves unmapped). Excluded from meaningful diff additions and ranked behind controls and
+// role-less pressables (`[other]`, `[group]`) in the tail (#5330).
+const NON_TARGET_TAIL_ROLES = new Set([
+  'text',
+  'scroll-area',
+  'horizontalscrollview',
+  'list',
+  'collection',
+  'table',
+]);
 
 function isNonTargetSettleNode(node: SnapshotNode): boolean {
   return NON_TARGET_TAIL_ROLES.has(formatRole(node.type ?? 'Element'));
