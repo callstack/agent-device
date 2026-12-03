@@ -321,6 +321,8 @@ export type RawSnapshotNode = {
    * so `text ?? label` is the text the view shows.
    */
   text?: string;
+  /** The Android helper capped the text, so `label` and `value` hold only its prefix. */
+  textClipped?: boolean;
   identifier?: string;
   rect?: Rect;
   enabled?: boolean;
