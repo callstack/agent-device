@@ -323,6 +323,8 @@ async function authenticateCaller(
       ? { uploadHeaders: buildDaemonHttpAuthHeaders(options.clientToken) }
       : null;
   }
+  // Loaded before the call: an await between the call and awaitWithSignal would leave a rejection unhandled.
+  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
   const authentication = options.authenticate(
     forwardedRequest(request, request.url, {
       method: request.method,
@@ -331,7 +333,6 @@ async function authenticateCaller(
       ...(rpcBody !== undefined ? { body: rpcBody } : {}),
     }),
   );
-  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
   let result;
   try {
     result = await awaitWithSignal(Promise.resolve(authentication), preauth?.signal);

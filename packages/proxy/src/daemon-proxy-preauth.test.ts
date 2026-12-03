@@ -118,3 +118,14 @@ test('over node:http a body that stalls past the pre-auth deadline is answered 4
   expect(received).toMatch(/^HTTP\/1\.1 401 /);
   expect(received.toLowerCase()).toContain('connection: close');
 });
+
+test('an authenticate rejection on a first diagnostics request is answered, not leaked', async () => {
+  const proxy = createDaemonProxy({
+    ...UPSTREAM,
+    authenticate: () => Promise.reject(new Error('identity service down')),
+  });
+  const response = await proxy.handle(
+    new Request('https://gateway.example.test/agent-device/sessions/s/requests/r/diagnostics'),
+  );
+  expect(response.status).toBe(500);
+});
