@@ -140,7 +140,7 @@ export const DAEMON_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
  */
 export const DAEMON_RPC_PREAUTH_TIMEOUT_MS = 30_000;
 /** How many unauthenticated `/rpc` callers one daemon or one proxy holds at once. */
-export const DAEMON_RPC_PREAUTH_SLOTS = 4;
+export const DAEMON_RPC_PREAUTH_SLOTS = 16;
 
 /** Why a daemon or proxy refused an `/rpc` caller before it read the request body. */
 export const DAEMON_RPC_PREAUTH_REASONS = {
