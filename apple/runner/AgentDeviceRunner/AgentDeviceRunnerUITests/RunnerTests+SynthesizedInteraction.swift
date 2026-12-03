@@ -104,6 +104,16 @@ extension RunnerTests {
       referenceFrame: referenceFrame,
       orientation: orientation
     )
+#if targetEnvironment(simulator)
+    switch try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline) {
+    case .performed:
+      return .performed
+    case .deadlineExceeded:
+      return nil
+    case .unavailable:
+      break
+    }
+#endif
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
       withApplication: app,
@@ -598,6 +608,55 @@ extension RunnerTests {
       return .performed
     }
   }
+
+#if targetEnvironment(simulator)
+  /// How a simulator HID tap ended. `.unavailable` sent nothing, so the XCTest synthesis may run.
+  enum SimulatorHIDTapResult {
+    case performed
+    case deadlineExceeded
+    case unavailable
+  }
+
+  /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
+  /// simulator. XCTest event synthesis spends about 280 ms per tap waiting on its own round trip;
+  /// this contact returns once the finger lifts. A contact that went down and then failed may have
+  /// reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing repeats it.
+  @MainActor
+  private func simulatorHIDTap(
+    app: XCUIApplication,
+    point: CGPoint,
+    resolvedWindow: XCUIElement?,
+    deadline: Date?
+  ) throws -> SimulatorHIDTapResult {
+    let startedAt = Date()
+    var failure: NSString?
+    guard let screenSize = simulatorTouchDisplayPortraitSize(),
+          let touch = RunnerSimulatorTouch.prepare(application: app, resolvedWindow: resolvedWindow, failure: &failure)
+    else {
+      NSLog(
+        "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@",
+        (failure as String?) ?? "display size unreadable"
+      )
+      return .unavailable
+    }
+    if let deadline, deadline.timeIntervalSinceNow <= 0 { return .deadlineExceeded }
+    let preparedAt = Date()
+    var touchDown: ObjCBool = false
+    let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
+    NSLog(
+      "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=%@ prepareMs=%.1f dispatchMs=%.1f",
+      message == nil ? "performed" : (touchDown.boolValue ? "interrupted" : "not-sent"),
+      preparedAt.timeIntervalSince(startedAt) * 1000,
+      Date().timeIntervalSince(preparedAt) * 1000
+    )
+    guard let message else { return .performed }
+    guard touchDown.boolValue else { return .unavailable }
+    throw RunnerGestureOutcomeUnknown(
+      message: message,
+      hint: "Check the screen with snapshot before you retry; the tap may already have run."
+    )
+  }
+#endif
 
   /// Where a synthesized point gesture lands: its native point and the window that routes it, or the
   /// refusal that stops it before dispatch.

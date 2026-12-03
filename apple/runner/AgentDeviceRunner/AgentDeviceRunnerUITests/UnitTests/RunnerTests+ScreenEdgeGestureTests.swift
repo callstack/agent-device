@@ -4,6 +4,38 @@ import XCTest
 private let cancelBit: UInt32 = 1 << 7
 
 extension RunnerTests {
+  func testTapContactIsAPlainDownAndLift() {
+    var failure: NSString?
+    var touchDown: ObjCBool = false
+    let events = RunnerTapContactDispatches(-1, &failure, &touchDown)
+    // A plain finger: range, touch and position only, never an edge-swipe or cancel bit.
+    let plainFingerBits: UInt32 = (1 << 0) | (1 << 1) | (1 << 2)
+
+    XCTAssertNil(failure)
+    XCTAssertTrue(touchDown.boolValue)
+    XCTAssertEqual(events.map { $0["touching"]?.boolValue }, [true, false], "touch-down, then touch-up")
+    XCTAssertFalse(events.contains { ($0["mask"]?.uint32Value ?? 0) & ~plainFingerBits != 0 })
+  }
+
+  func testTapContactSendsNothingWithoutItsTerminalEventAndCancelsAFailedLift() {
+    for failingFrame in [0, 1] {
+      var failure: NSString?
+      var touchDown: ObjCBool = true
+      let events = RunnerTapContactDispatches(failingFrame, &failure, &touchDown)
+      XCTAssertNotNil(failure, "frame \(failingFrame)")
+      XCTAssertTrue(events.isEmpty, "frame \(failingFrame): nothing goes down without its terminal event")
+      XCTAssertFalse(touchDown.boolValue, "frame \(failingFrame)")
+    }
+    var failure: NSString?
+    var touchDown: ObjCBool = false
+    let events = RunnerTapContactDispatches(2, &failure, &touchDown)
+    XCTAssertNotNil(failure)
+    XCTAssertTrue(touchDown.boolValue, "the contact went down before the lift failed")
+    XCTAssertEqual(events.map { $0["touching"]?.boolValue }, [true, false], "touch-down, then the cancel")
+    XCTAssertNotEqual((events.last?["mask"]?.uint32Value ?? 0) & cancelBit, 0)
+    XCTAssertEqual(events.last?["restamped"]?.boolValue, true, "stamped at dispatch")
+  }
+
   func testEdgeContactLiftsWithoutUsingTheReservedCancel() {
     var failure: NSString?
     var touchDown: ObjCBool = false

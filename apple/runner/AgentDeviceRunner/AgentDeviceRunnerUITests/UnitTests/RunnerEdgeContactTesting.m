@@ -3,7 +3,7 @@
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
-#import "RunnerSimulatorEdgeContact.h"
+#import "RunnerSimulatorContact.h"
 
 static NSInteger RunnerTestingFailingFrame;
 static NSInteger RunnerTestingCreatedFrames;
@@ -40,16 +40,11 @@ static void RunnerTestingDispatch(CFTypeRef client, RunnerHIDEventRef event) {
   [RunnerTestingDispatched addObject:[(__bridge NSDictionary *)event copy]];
 }
 
-NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
-  NSInteger failingFrame,
-  NSString **failure,
-  BOOL *touchDown
-) {
-  *touchDown = NO;
+static RunnerHIDFunctions RunnerTestingRecordingFunctions(NSInteger failingFrame) {
   RunnerTestingFailingFrame = failingFrame;
   RunnerTestingCreatedFrames = 0;
   RunnerTestingDispatched = [NSMutableArray array];
-  RunnerHIDFunctions functions = {
+  return (RunnerHIDFunctions){
     .createDigitizerEvent = RunnerTestingCreateHand,
     .createFingerEvent = RunnerTestingCreateFinger,
     .appendEvent = RunnerTestingAppend,
@@ -59,12 +54,34 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
     .setTimeStamp = RunnerTestingSetTimeStamp,
     .dispatchEvent = RunnerTestingDispatch,
   };
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
+  NSInteger failingFrame,
+  NSString **failure,
+  BOOL *touchDown
+) {
+  *touchDown = NO;
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
   NSArray *samples = @[
     @{ @"x": @0, @"y": @50, @"offsetMs": @0 },
     @{ @"x": @100, @"y": @50, @"offsetMs": @48 },
   ];
   NSString *result =
     RunnerDispatchEdgeContact(&functions, (__bridge CFTypeRef)samples, 1, samples, CGSizeMake(100, 100), touchDown);
+  if (failure != NULL) *failure = result;
+  return [RunnerTestingDispatched copy];
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
+  NSInteger failingFrame,
+  NSString **failure,
+  BOOL *touchDown
+) {
+  *touchDown = NO;
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
+  NSString *result = RunnerDispatchTapContact(
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), touchDown);
   if (failure != NULL) *failure = result;
   return [RunnerTestingDispatched copy];
 }

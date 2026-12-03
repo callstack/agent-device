@@ -6,10 +6,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
-// Dispatches one touch that UIKit marks as a screen-edge touch, so
-// UIScreenEdgePanGestureRecognizer and the navigation back gesture can begin.
-// XCTest synthesized touches never carry the digitizer edge mask that UIKit reads.
-@interface RunnerSimulatorEdgeTouch : NSObject
+// Dispatches one simulator touchscreen HID contact from inside the simulator: a plain tap, or a
+// touch that UIKit marks as a screen-edge touch, so UIScreenEdgePanGestureRecognizer and the
+// navigation back gesture can begin. XCTest synthesized touches never carry the digitizer edge mask
+// that UIKit reads, and each one costs an XCTest round trip of about 280 ms; a HID tap does not.
+@interface RunnerSimulatorTouch : NSObject
 
 // Resolves everything the touch needs before its contact: the display that hosts the app
 // (`resolvedWindow`'s display, or the sole screen when it is nil, as for XCTest synthesis), the
@@ -30,6 +31,14 @@ NS_ASSUME_NONNULL_BEGIN
                              screenSize:(CGSize)screenSize
                               touchDown:(BOOL *)touchDown
   NS_SWIFT_NAME(dispatch(samples:screenSize:touchDown:));
+
+// Runs one stationary contact at `point`, in portrait screen points, held for 50 ms before it
+// lifts. `screenSize` is that screen's portrait size in points. The call returns after the lift.
+// Returns nil on success; `touchDown` says whether the contact went down before a failure.
+- (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
+                                screenSize:(CGSize)screenSize
+                                 touchDown:(BOOL *)touchDown
+  NS_SWIFT_NAME(dispatchTap(at:screenSize:touchDown:));
 
 @end
 
