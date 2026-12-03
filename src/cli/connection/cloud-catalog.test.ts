@@ -1,6 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { fetchCloudCatalogView, renderCloudCatalogView } from './cloud-catalog.ts';
-import { AppError } from '@agent-device/kernel/errors';
 
 const baseUrl = 'https://cloud.example';
 const view = {
@@ -187,7 +186,9 @@ test('keeps one table when a skipped node sits between rows', () => {
 
 test('rejects a book hint with a control character instead of joining its arguments', () => {
   const rows = offerGroup({ kind: 'row', cells: ['a'], book: '--platform\tios' });
-  expect(() => renderCloudCatalogView(rows)).toThrow(AppError);
+  expect(() => renderCloudCatalogView(rows)).toThrow(
+    expect.objectContaining({ code: 'COMMAND_FAILED' }),
+  );
 });
 
 test('charges the untrimmed cost of a wide table to the output limit before building it', () => {
@@ -207,7 +208,7 @@ test.each(['\t', '\n', ' \t ', '--platform\nios'])(
   'rejects the control-character book hint %j',
   (book) => {
     expect(() => renderCloudCatalogView(offerGroup({ kind: 'row', cells: ['a'], book }))).toThrow(
-      AppError,
+      expect.objectContaining({ code: 'COMMAND_FAILED' }),
     );
   },
 );
