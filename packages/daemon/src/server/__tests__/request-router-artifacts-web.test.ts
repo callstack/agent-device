@@ -14,11 +14,9 @@ import {
   createTestHostEnvironment,
 } from '@agent-device/test-kit';
 
-import {
-  cleanupDownloadableArtifact,
-  trackDownloadableArtifact,
-} from '../../resources/artifact-tracking.ts';
+import { cleanupDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { fakeCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 // #1900: `artifacts` (`handlers/lease.ts`) lists daemon-tracked artifacts by tenant scope with no
 // device or platform involvement at all — `listArtifactsForRequest` never reads `device.platform`.
@@ -30,7 +28,7 @@ test('artifacts lists a daemon-tracked artifact produced during a web session', 
   const artifactDir = mkdtempForTestSync('agent-device-router-artifacts-web-file-');
   const artifactPath = path.join(artifactDir, 'web-smoke.png');
   fs.writeFileSync(artifactPath, 'fixture-bytes');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'screenshot',
     fileName: 'web-smoke.png',
