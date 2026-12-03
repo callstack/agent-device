@@ -10,6 +10,8 @@ export async function requireReplayPlugins(request: DaemonWireRequest): Promise<
   const backend = request.flags?.replayBackend;
   if (backend !== undefined && !isReplayBackendId(backend))
     throw new AppError('INVALID_ARGS', unsupportedReplayBackendMessage(backend));
+  const { assertReplayRequestScriptSources } = await import('./script-source.ts');
+  assertReplayRequestScriptSources(request.flags);
   if (request.command === 'test') await requireReplayTestPlugins(request, backend);
   else if (request.command === 'replay') await requireReplayEntryPlugin(request, backend);
 }
