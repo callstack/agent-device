@@ -386,3 +386,15 @@ jobs:
               xcuitest-destination: generic/platform=watchOS Simulator
             env:
               AGENT_DEVICE_XCUITEST_ARCHS: arm64
+      # The build script keeps only diagnostics on the console; the full transcripts are here.
+      - name: Upload Apple SDK runner build logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apple-sdk-runner-build-logs
+          path: |
+            ${{ env.TVOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
+            ${{ env.VISIONOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
+            ${{ env.WATCHOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
+          if-no-files-found: ignore
+          include-hidden-files: true
