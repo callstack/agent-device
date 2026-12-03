@@ -12,7 +12,7 @@ const REMOTE_HOST_INPUT_REASONS = {
   denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
   // A remote request tried to use the managed browser on the daemon host, which cannot enforce a
   // public-network-only policy.
-  webPublicNetworkUnenforced: { reason: 'remote_web_public_network_unenforced' },
+  webPublicNetworkUnenforced: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' },
 } as const satisfies ReasonTable<'remote daemon'>;
 
 const HOST_PATH_FIELDS = [

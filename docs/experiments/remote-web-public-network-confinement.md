@@ -3,7 +3,7 @@
 ## Status
 
 Design proposal. [#5243](https://github.com/callstack/agent-device/pull/5243) introduces
-`remote_web_public_network_unenforced` for remote tenant web commands.
+`REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED` for remote tenant web commands.
 The refusal is absent from the `main` revision that this proposal targets.
 Land #5243 before landing the confinement implementation. Keep its refusal until the final phase.
 

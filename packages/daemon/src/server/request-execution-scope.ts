@@ -803,7 +803,7 @@ function createRequestDeviceAccess(params: {
       trackDisposal: params.trackClaimRecoveryDisposal,
     }),
   });
-  const admitPin = withRemoteWebAdmission(params.req, params.admitDevicePin);
+  const admitPin = params.admitDevicePin;
   return {
     claimAdmission,
     runtimeBindings: createRequestRuntimeBindings({
@@ -811,7 +811,8 @@ function createRequestDeviceAccess(params: {
       scope: platformRequestScope,
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
-      admitDevice:
+      admitDevice: withRemoteWebAdmission(
+        params.req,
         admitPin || daemonPolicy || claimPolicy === 'require-owner'
           ? (device) => {
               admitPin?.(device);
@@ -841,6 +842,7 @@ function createRequestDeviceAccess(params: {
               }
             }
           : undefined,
+      ),
     }),
   };
 }
