@@ -133,3 +133,51 @@ test('a caller that leaves while the auth hook runs aborts the hook signal', asy
     Reflect.deleteProperty(globalThis, '__preauthHook');
   }
 });
+
+test('a refusal queued behind an earlier answer frees its pre-auth slot before that answer', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const { createDaemonHttpServer } = await import('./http-server.ts');
+  const slowAnswer = Promise.withResolvers<void>();
+  const server = await createDaemonHttpServer({
+    token: 'daemon-secret',
+    handleRequest: async (): Promise<DaemonResponse> => {
+      await slowAnswer.promise;
+      return { ok: true, data: {} };
+    },
+    env: process.env,
+    cwd: process.cwd(),
+  });
+  const port = await listenOnLoopback(server);
+  const pipelined = connect(port);
+  const next = connect(port);
+  try {
+    const refused = new Promise<void>((resolve) => {
+      let requests = 0;
+      server.on('request', (req: NodeJS.ReadableStream) => {
+        if (++requests === 2) req.once('end', () => setImmediate(resolve));
+      });
+    });
+    const call = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'agent_device.command',
+      params: { command: 'devices' },
+    });
+    pipelined.write(
+      `${RPC_HEAD}x-agent-device-token: daemon-secret\r\nContent-Length: ${call.length}\r\n\r\n${call}` +
+        `${RPC_HEAD}Content-Length: 1\r\n\r\nx`,
+    );
+    await refused;
+    let received = '';
+    next.on('data', (chunk) => (received += chunk.toString('utf8')));
+    const closed = new Promise<void>((resolve) => next.once('close', () => resolve()));
+    next.write(`${RPC_HEAD}Content-Length: 1024\r\n\r\n{"jsonrpc":"2.0"`);
+    await closed;
+    assert.doesNotMatch(received, /503/, 'the queued refusal held no slot');
+  } finally {
+    slowAnswer.resolve();
+    pipelined.destroy();
+    next.destroy();
+    await closeLoopbackServer(server);
+  }
+});

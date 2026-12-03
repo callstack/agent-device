@@ -276,9 +276,12 @@ export async function createDaemonHttpServer(options: {
         handleRequest,
         checked,
         preauth,
-      }).catch((error: unknown) => {
-        sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
-      });
+      })
+        .catch((error: unknown) => {
+          sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
+        })
+        // A refusal answered behind an earlier response ends its window now, not at close.
+        .finally(() => preauth?.end());
     });
   });
   // Socket ingress ceilings from one owner (ingress-budget.ts). They bound socket ingress
@@ -327,16 +330,14 @@ function openPreauthWindow(
   if (!preauth) {
     const error = new AppError('COMMAND_FAILED', 'Too many unauthenticated requests', {
       reason: DAEMON_RPC_PREAUTH_REASONS.preauthBusy.reason,
+      dispatched: 'no',
       retriable: true,
     });
     res.setHeader('connection', 'close');
     sendRpcRefusal(res, rpcRefusal(null, -32000, error.message, 503, normalizeError(error)));
     return null;
   }
-  res.once('close', () => {
-    closed.abort();
-    preauth.end();
-  });
+  res.once('close', () => closed.abort());
   return preauth;
 }
 
@@ -358,6 +359,7 @@ function readRpcRequestBody(
   });
 
   req.on('error', () => {
+    body = '';
     if (!res.headersSent) {
       sendRpcRefusal(res, rpcParseErrorRefusal());
     }
@@ -366,7 +368,10 @@ function readRpcRequestBody(
   req.on(
     'end',
     AsyncResource.bind(() => {
-      onBody(body);
+      const text = body;
+      // A queued response keeps this request alive, so the listener must not keep its body.
+      body = '';
+      onBody(text);
     }),
   );
 }
@@ -690,10 +695,7 @@ async function admitRpcRequest(params: {
   // decision, never an identity.
   const clientDeclaredTenant = daemonRequest.meta?.tenantId ?? daemonRequest.flags?.tenant;
 
-  // The pre-auth slot stays held until each hook call settles.
-  const heldHook: HttpAuthHook | null =
-    authHook && preauth ? (context) => preauth.hold(authHook(context)) : authHook;
-  const authResult = await runHttpAuthHook(heldHook, {
+  const authResult = await runHttpAuthHook(authHook, {
     headers: req.headers,
     rpcRequest,
     daemonRequest,

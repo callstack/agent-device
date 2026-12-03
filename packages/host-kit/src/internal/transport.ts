@@ -304,11 +304,7 @@ export type RpcPreauthWindow = {
   signal: AbortSignal;
   /** Aborts only at the deadline. */
   deadline: AbortSignal;
-  /** Waits for `pending`, but rejects with the abort reason once `signal` aborts. */
-  wait<T>(pending: T | PromiseLike<T>): Promise<T>;
-  /** Waits like `wait`, and keeps the slot held until `pending` settles, even after `end`. */
-  hold<T>(pending: T | PromiseLike<T>): Promise<T>;
-  /** Ends the window. */
+  /** Ends the window. The slot retires exactly once, here or when `signal` aborts. */
   end(): void;
 };
 
@@ -324,42 +320,22 @@ export function createRpcPreauthSlots(slots: number, timeoutMs: number): RpcPrea
   return (callerGone, onDeadline) => {
     if (free === 0) return null;
     free -= 1;
-    let holds = 1;
-    const release = () => {
-      holds -= 1;
-      if (holds === 0) free += 1;
-    };
     const deadline = new AbortController();
     const timer = setTimeout(() => {
       deadline.abort();
       onDeadline?.();
     }, timeoutMs);
     const signal = AbortSignal.any([callerGone, deadline.signal]);
-    const wait = <T>(pending: T | PromiseLike<T>) =>
-      new Promise<T>((resolve, reject) => {
-        const abort = () => reject(signal.reason);
-        signal.addEventListener('abort', abort, { once: true });
-        if (signal.aborted) abort();
-        void Promise.resolve(pending)
-          .finally(() => signal.removeEventListener('abort', abort))
-          .then(resolve, reject);
-      });
     let ended = false;
-    return {
-      signal,
-      deadline: deadline.signal,
-      wait,
-      hold: (pending) => {
-        holds += 1;
-        void Promise.resolve(pending).then(release, release);
-        return wait(pending);
-      },
-      end: () => {
-        if (ended) return;
-        ended = true;
-        clearTimeout(timer);
-        release();
-      },
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', end);
+      free += 1;
     };
+    signal.addEventListener('abort', end, { once: true });
+    if (signal.aborted) end();
+    return { signal, deadline: deadline.signal, end };
   };
 }

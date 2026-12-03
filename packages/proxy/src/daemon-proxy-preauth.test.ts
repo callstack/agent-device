@@ -56,7 +56,10 @@ test('an authenticate hook that never answers is refused at the pre-auth deadlin
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'agent_device.command', params: {} }),
   });
+  const next = request.clone();
   expect((await proxy.handle(request)).status).toBe(401);
+  // The hook still runs, but the expired caller's slot is free for the next one.
+  expect((await proxy.handle(next)).status).toBe(401);
 });
 
 test('a second unauthenticated caller is refused with a retryable 503 while the slot is held', async () => {
@@ -67,7 +70,7 @@ test('a second unauthenticated caller is refused with a retryable 503 while the 
   const body = (await response.json()) as { error: { data: Record<string, unknown> } };
   expect(body.error.data).toMatchObject({
     retriable: true,
-    details: { reason: 'remote_preauth_busy' },
+    details: { reason: 'remote_preauth_busy', dispatched: 'no' },
   });
   expect((await first).status).toBe(401);
 });

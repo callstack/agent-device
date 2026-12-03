@@ -1,11 +1,12 @@
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { DAEMON_RPC_PREAUTH_REASONS } from '@agent-device/contracts/daemon-http';
-import type { RpcPreauthWindow } from '@agent-device/host-kit/transport';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 
 /** The retryable answer to an `/rpc` caller that found every pre-auth slot held. */
 export function preauthBusyResponse(): Response {
   const error = new AppError('COMMAND_FAILED', 'Too many unauthenticated requests', {
     reason: DAEMON_RPC_PREAUTH_REASONS.preauthBusy.reason,
+    dispatched: 'no',
     retriable: true,
   });
   return Response.json(
@@ -19,25 +20,26 @@ export function preauthBusyResponse(): Response {
 }
 
 /**
- * Reads a request body up to `maxBodyBytes`. When the pre-auth window aborts it stops waiting but
- * leaves the stream alone: cancelling it would destroy a Node request before the refusal is written.
+ * Reads a request body up to `maxBodyBytes`. When `signal` aborts it stops waiting but leaves the
+ * stream alone: cancelling it would destroy a Node request before the refusal is written. Over the
+ * limit, it starts the cancel without waiting for it, since a source may never settle it.
  */
 export async function readRequestText(
   request: Request,
   maxBodyBytes: number,
   tooLargeMessage: string,
-  preauth: RpcPreauthWindow | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<string> {
   if (!request.body) return '';
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let bodyBytes = 0;
   for (;;) {
-    const { done, value } = await (preauth ? preauth.wait(reader.read()) : reader.read());
+    const { done, value } = await awaitWithSignal(reader.read(), signal);
     if (done) break;
     bodyBytes += value.byteLength;
     if (bodyBytes > maxBodyBytes) {
-      await reader.cancel();
+      reader.cancel().catch(() => {});
       throw new AppError('INVALID_ARGS', tooLargeMessage);
     }
     chunks.push(value);

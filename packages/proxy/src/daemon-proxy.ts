@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import {
   createRpcPreauthSlots,
   timingSafeStringEqual,
@@ -247,7 +248,7 @@ async function handleRpcRoute(
       request,
       options.maxRpcBodyBytes,
       'Proxy request body is too large.',
-      preauth,
+      preauth?.signal,
     );
   } catch (error) {
     if (preauth?.deadline.aborted) return unauthorizedResponse(route, null);
@@ -333,7 +334,7 @@ async function authenticateCaller(
   );
   let result;
   try {
-    result = await (preauth ? preauth.hold(authentication) : authentication);
+    result = await awaitWithSignal(Promise.resolve(authentication), preauth?.signal);
   } catch (error) {
     if (preauth?.deadline.aborted) return null;
     throw error;
