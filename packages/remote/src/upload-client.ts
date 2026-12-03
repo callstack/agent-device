@@ -244,7 +244,7 @@ async function retryDirectUpload(
 /** A daemon refusal with a typed reason, such as an upload limit. */
 class UploadRefusal extends AppError {}
 
-/** Authorization, scope, and capacity reasons hold for the legacy route too; any other falls back. */
+/** Scope and capacity reasons hold for the legacy route too; any other reason falls back. */
 const DEFINITIVE_REFUSAL_REASONS: ReadonlySet<unknown> = new Set([
   'LEASE_SESSION_MISMATCH',
   'LEASE_SCOPE_MISMATCH',
@@ -254,7 +254,9 @@ const DEFINITIVE_REFUSAL_REASONS: ReadonlySet<unknown> = new Set([
 ]);
 
 function isDefinitiveRefusal(error: unknown): error is UploadRefusal {
-  return error instanceof UploadRefusal && DEFINITIVE_REFUSAL_REASONS.has(error.details?.reason);
+  if (!(error instanceof UploadRefusal)) return false;
+  // The daemon checks the same authorization on the legacy route, so an authorization refusal such as a revoked lease ends the upload.
+  return error.code === 'UNAUTHORIZED' || DEFINITIVE_REFUSAL_REASONS.has(error.details?.reason);
 }
 
 /** Statuses of a daemon without the preflight route; the legacy upload is its only route. */

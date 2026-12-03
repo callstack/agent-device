@@ -226,3 +226,44 @@ test('a ticket that expires between preflight and PUT completes through the lega
     await daemon.close();
   }
 });
+
+test.for(['/upload/preflight', '/upload/direct/t'])(
+  'a revoked lease at %s ends the upload without the legacy route',
+  async (refusingRoute, t) => {
+    if (await skipWhenLoopbackUnavailable(t, 'revoked lease coverage')) return;
+    const daemonRequests: string[] = [];
+    const daemon = await startServer((req, res) => {
+      daemonRequests.push(`${req.method} ${req.url}`);
+      req.resume();
+      req.on('end', () => {
+        if (req.url === refusingRoute) {
+          res.statusCode = 401;
+          return answerJson(res, {
+            ok: false,
+            error: 'Lease revoked',
+            code: 'UNAUTHORIZED',
+            reason: 'LEASE_REVOKED',
+          });
+        }
+        if (req.url === '/upload/preflight') {
+          const url = `${daemon.baseUrl}/upload/direct/t`;
+          return answerJson(res, { ok: true, uploadId: 't', upload: { url, headers: {} } });
+        }
+        answerJson(res, { ok: true, uploadId: 'legacy-upload' });
+      });
+    });
+    const localPath = path.join(mkdtempForTestSync('agent-device-upload-revoked-'), 'app.apk');
+    fs.writeFileSync(localPath, 'apk-bytes');
+
+    try {
+      await assert.rejects(
+        uploadArtifact({ localPath, baseUrl: daemon.baseUrl, token: 'token', env: process.env }),
+        (error: { code?: string; details?: { reason?: string } }) =>
+          error.code === 'UNAUTHORIZED' && error.details?.reason === 'LEASE_REVOKED',
+      );
+      assert.ok(!daemonRequests.includes('POST /upload'), daemonRequests.join(', '));
+    } finally {
+      await daemon.close();
+    }
+  },
+);
