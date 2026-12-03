@@ -163,5 +163,5 @@ test('the Maestro replay fallback keeps the touch receiver read out of a press',
   });
 
   assert.deepEqual(probes, []);
-  assert.equal(taps.length, 1);
+  assert.deepEqual(taps, [{ x: 201, y: 636 }]);
 });

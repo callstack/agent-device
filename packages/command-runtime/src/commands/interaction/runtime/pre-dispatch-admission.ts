@@ -342,7 +342,7 @@ function unconfirmedRefusal(
         reason: INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
         ...(selector !== undefined ? { selector } : { ref }),
         ...(node.rect ? { rect: node.rect } : {}),
-        hint: 'Take a fresh snapshot -i and retry. If the target is on screen, press by coordinates.',
+        hint: 'Take a fresh snapshot -i and retry. If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.',
       },
     ),
     'no',
