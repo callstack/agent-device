@@ -113,7 +113,9 @@ for (const route of [
 ] as const) {
   for (const command of ['install', 'reinstall', 'install_source', 'install_source URL'] as const) {
     test(`${route} ${command} leaves 30s for the daemon result`, async () => {
-      await withInstallLedgerScenario(route, async (scenario) => {
+      // A reinstall spends its worst case when the app is present: the uninstall runs.
+      const appInstalled = command === 'reinstall';
+      await withInstallLedgerScenario(route, appInstalled, async (scenario) => {
         await runInstallCommand(scenario, command);
         const daemonCommand = command === 'install_source URL' ? 'install_source' : command;
         assertInstallLedgerPhaseCoverage(route, daemonCommand, scenario.ledger.calls);
@@ -129,7 +131,7 @@ for (const route of [
 
 for (const command of ['install', 'reinstall', 'install_source'] as const) {
   test(`${command} admits the discovered emulator before deployment`, async () => {
-    await withInstallLedgerScenario('Android APK', async (scenario) => {
+    await withInstallLedgerScenario('Android APK', false, async (scenario) => {
       assert.ok(scenario.claimsDir);
       await acquireDeviceClaim({
         env: { AGENT_DEVICE_CLAIMS_DIR: scenario.claimsDir },
@@ -155,6 +157,7 @@ for (const command of ['install', 'reinstall', 'install_source'] as const) {
 
 async function withInstallLedgerScenario<T>(
   route: InstallRoute,
+  appInstalled: boolean,
   run: (scenario: InstallLedgerScenario) => Promise<T>,
 ): Promise<T> {
   const ledger = new InstallLedger();
@@ -166,7 +169,7 @@ async function withInstallLedgerScenario<T>(
   let scenario: InstallLedgerScenario | undefined;
   try {
     scenario = isAndroidRoute(route)
-      ? await createAndroidScenario(route, ledger)
+      ? await createAndroidScenario(route, ledger, appInstalled)
       : await createIosScenario(route, ledger);
     return await run(scenario);
   } finally {
@@ -357,6 +360,7 @@ function writeCoreDeviceDetailsJson(args: readonly string[]): void {
 async function createAndroidScenario(
   route: Extract<InstallRoute, `Android ${string}`>,
   ledger: InstallLedger,
+  appInstalled: boolean,
 ): Promise<InstallLedgerScenario> {
   const tempRoot = mkdtempForTestSync('agent-device-install-ledger-android-');
   const appPath = path.join(tempRoot, route === 'Android APK' ? 'Demo.apk' : 'Demo.aab');
@@ -367,7 +371,7 @@ async function createAndroidScenario(
   const aaptPath = path.join(tempRoot, 'build-tools', '99.0.0', 'aapt');
   fs.mkdirSync(path.dirname(aaptPath), { recursive: true });
   fs.writeFileSync(aaptPath, '', { mode: 0o755 });
-  let installed = false;
+  let installed = appInstalled;
   let launched = route === 'Android AAB booting';
   let bootProbeCapMs: number | undefined;
   const device = {
