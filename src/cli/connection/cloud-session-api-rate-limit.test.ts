@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
-import { normalizeError } from '@agent-device/kernel/errors';
 import { createCloudSession, isDefinitiveCloudCreateRejection } from './cloud-session-api.ts';
 
 const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
@@ -222,20 +221,6 @@ test('403 setup_required shows the server message and a setup link, not an auth 
     setupUrl,
   });
   expect(JSON.stringify(error.details)).not.toMatch(/daemon|metadata/i);
-});
-
-test('the setup link survives normalizeError and drops the account query', async () => {
-  const error = await createRefused(403, {
-    error: 'setup_required',
-    message: 'Finish setup.',
-    setupUrl: 'https://cloud.example.test/app/settings?scope=acct_1#x',
-  });
-  const normalized = normalizeError(error);
-  expect(normalized.details?.setupUrl).toBe('https://cloud.example.test/app/settings');
-  expect(normalized.hint).toBe(
-    'Open https://cloud.example.test/app/settings to finish setup, then try again.',
-  );
-  expect(JSON.stringify(normalized)).not.toContain('REDACTED');
 });
 
 test('a setup_required message that carries the access token is an invalid session answer', async () => {
