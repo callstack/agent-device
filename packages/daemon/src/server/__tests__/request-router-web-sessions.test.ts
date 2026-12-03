@@ -311,7 +311,7 @@ test('remote requests cannot adopt an existing local web session', async () => {
   });
   expect(result).toMatchObject({
     ok: false,
-    error: { details: { reason: 'remote_web_session_confinement_mismatch' } },
+    error: { details: { reason: 'remote_web_public_network_unenforced' } },
   });
   expect(binds).toBe(0);
 });
@@ -393,7 +393,7 @@ test('a queued remote request cannot adopt a local session published while it wa
   expect(await opening).toMatchObject({ ok: true });
   expect(await remote).toMatchObject({
     ok: false,
-    error: { details: { reason: 'remote_web_session_confinement_mismatch' } },
+    error: { details: { reason: 'remote_web_public_network_unenforced' } },
   });
 });
 

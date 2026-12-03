@@ -616,12 +616,12 @@ function createRequestDeviceAccess(params: {
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
       admitDevice: (device) => {
+        assertRemoteWebDeviceAdmitted(params.req, device);
         assertWebSessionConfinement(
           params.req,
           device,
           params.sessionStore.get(params.sessionName),
         );
-        assertRemoteWebDeviceAdmitted(params.req, device);
         params.admitDevicePin?.(device);
         if (daemonPolicy) {
           assertDaemonPolicyAdmitsDevice(daemonPolicy, device);
