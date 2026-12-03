@@ -1,5 +1,4 @@
 import { AppError } from '@agent-device/kernel/errors';
-import { isRecord } from '@agent-device/kernel/record';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 
 export const REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
@@ -32,15 +31,16 @@ export function assertReplayRequestScriptSources(
   const { replayScriptSource: single, replayScriptSources: suite = [] } = flags ?? {};
   if (!Array.isArray(suite)) throw invalidScriptSourceBundle();
   for (const bundle of single === undefined ? suite : [single, ...suite]) {
-    if (!isRecord(bundle) || typeof bundle.entry !== 'string' || !isRecord(bundle.files)) {
+    const { entry, files } = (bundle ?? {}) as { entry?: unknown; files?: unknown };
+    if (typeof entry !== 'string' || typeof files !== 'object' || !files || Array.isArray(files)) {
       throw invalidScriptSourceBundle();
     }
     let totalBytes = 0;
-    for (const script of Object.values(bundle.files)) {
+    for (const script of Object.values(files)) {
       if (typeof script !== 'string') throw invalidScriptSourceBundle();
       totalBytes += Buffer.byteLength(script, 'utf8');
     }
-    assertBundleWithinLimit(totalBytes, bundle.entry);
+    assertBundleWithinLimit(totalBytes, entry);
   }
 }
 

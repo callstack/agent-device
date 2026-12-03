@@ -4,7 +4,6 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { resolveReplayFormat } from '@agent-device/ad-script';
-import { assertBundleWithinLimit } from './daemon-port/script-source.ts';
 
 export type ReplayScriptSourceRequest = {
   inputPath: string;
@@ -22,7 +21,7 @@ export async function loadReplayScriptSourceBundle(
   const entrySource = readReplayEntryScript(entry, params.inputPath);
   const backendId = resolveReplayFormat(entry, params.replayBackend);
   if (backendId === 'ad') {
-    return finishBundle(entry, { [entry]: entrySource }, params.inputPath);
+    return await finishBundle(entry, { [entry]: entrySource }, params.inputPath);
   }
   // Function-scoped on purpose: the eager-closure budget gate counts a static import here as a
   // module every warm CLI command evaluates, for a format most runs never use (#1802), and the
@@ -41,19 +40,20 @@ export async function loadReplayScriptSourceBundle(
       }),
     params.resolveReplayBackend,
   );
-  return finishBundle(entry, files, params.inputPath);
+  return await finishBundle(entry, files, params.inputPath);
 }
 
-function finishBundle(
+async function finishBundle(
   entry: string,
   files: Record<string, string>,
   inputPath: string,
-): ReplayScriptSourceBundle {
+): Promise<ReplayScriptSourceBundle> {
   const totalBytes = Object.values(files).reduce(
     (total, script) => total + Buffer.byteLength(script, 'utf8'),
     0,
   );
-  assertBundleWithinLimit(totalBytes, inputPath);
+  // Function-scoped: the daemon-safe owner of the limit stays out of the warm CLI closure.
+  (await import('./daemon-port/script-source.ts')).assertBundleWithinLimit(totalBytes, inputPath);
   return { entry, files };
 }
 

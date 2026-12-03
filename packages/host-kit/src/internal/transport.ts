@@ -297,3 +297,67 @@ export function observeClientRequestPhases(
     },
   };
 }
+
+/** One unauthenticated `/rpc` caller's window: it must send its body and authenticate inside it. */
+export type RpcPreauthWindow = {
+  /** Aborts at the deadline or when the caller leaves. */
+  signal: AbortSignal;
+  /** Aborts only at the deadline. */
+  deadline: AbortSignal;
+  /** Waits for `pending`, but rejects with the abort reason once `signal` aborts. */
+  wait<T>(pending: T | PromiseLike<T>): Promise<T>;
+  /** Waits like `wait`, and keeps the slot held until `pending` settles, even after `end`. */
+  hold<T>(pending: T | PromiseLike<T>): Promise<T>;
+  /** Ends the window. */
+  end(): void;
+};
+
+/** Opens a caller's window, or `null` when every slot is held. `onDeadline` runs at expiry. */
+export type RpcPreauthSlots = (
+  callerGone: AbortSignal,
+  onDeadline?: () => void,
+) => RpcPreauthWindow | null;
+
+/** The pre-auth slots of one daemon or one proxy. */
+export function createRpcPreauthSlots(slots: number, timeoutMs: number): RpcPreauthSlots {
+  let free = slots;
+  return (callerGone, onDeadline) => {
+    if (free === 0) return null;
+    free -= 1;
+    let holds = 1;
+    const release = () => {
+      holds -= 1;
+      if (holds === 0) free += 1;
+    };
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort();
+      onDeadline?.();
+    }, timeoutMs);
+    const signal = AbortSignal.any([callerGone, deadline.signal]);
+    const wait = <T>(pending: T | PromiseLike<T>) =>
+      new Promise<T>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) abort();
+        void Promise.resolve(pending).then(resolve, reject);
+      });
+    let ended = false;
+    return {
+      signal,
+      deadline: deadline.signal,
+      wait,
+      hold: (pending) => {
+        holds += 1;
+        void Promise.resolve(pending).then(release, release);
+        return wait(pending);
+      },
+      end: () => {
+        if (ended) return;
+        ended = true;
+        clearTimeout(timer);
+        release();
+      },
+    };
+  };
+}
