@@ -652,6 +652,8 @@ const getCommandFacet = defineCommandFacet({
   text: {
     summary: 'Read element text or attributes',
     searchHint: 'value label',
+    cliDetail:
+      'get text refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
   },
   metadata: metadata('get'),
   run: (client, input) => client.interactions.get(toGetOptions(input)),
@@ -666,6 +668,8 @@ const isCommandFacet = defineCommandFacet({
   text: {
     summary: 'Check a UI predicate on a selector',
     searchHint: 'assert enabled',
+    cliDetail:
+      'is text refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
   },
   metadata: metadata('is'),
   run: (client, input) => client.interactions.is(input as IsOptions),

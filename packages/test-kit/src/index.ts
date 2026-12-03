@@ -194,3 +194,4 @@ export {
   type ValidationCase,
   type ValidationExpectation,
 } from './validation-values.ts';
+export { trustedInstalledSnapshotHelperResult } from './installed-helper.fixtures.ts';

@@ -120,6 +120,7 @@ const PRESENTATION_SCALAR_FIELDS = {
   value: true,
   contentDescription: true,
   text: true,
+  textClipped: true,
   identifier: true,
   enabled: true,
   editable: true,

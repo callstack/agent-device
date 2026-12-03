@@ -3,6 +3,10 @@ import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
 import type { AndroidLongPressTouchPlan } from '../touch-plan-lowering.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from './test-utils/android-snapshot-helper.ts';
 
 // The one-shot touch helper path now runs through the snapshot-helper APK/runner
 // (issue #1275 consolidation), so these fixtures mirror the snapshot helper's
@@ -63,18 +67,14 @@ export function flingPlan() {
   );
 }
 
-// Wraps an executor that answers the shared install-decision probe as "already
-// current" (a much newer installed versionCode) so tests can focus on the
-// gesture/viewport call that follows without also faking an install flow.
+// Wraps an executor that presents the trusted fixture APK as already installed.
 export function currentVersionAdb(handleInstrument: AndroidAdbExecutor): AndroidAdbExecutor {
   return async (args, options) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: `package:${ANDROID_TOUCH_HELPER_MANIFEST.packageName} versionCode:999999`,
-        stderr: '',
-      };
-    }
+    const installedHelper = trustedInstalledSnapshotHelperResult(args, {
+      apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
+      manifest: ANDROID_TOUCH_HELPER_MANIFEST,
+    });
+    if (installedHelper) return installedHelper;
     return handleInstrument(args, options);
   };
 }
@@ -84,10 +84,10 @@ export function currentVersionAdb(handleInstrument: AndroidAdbExecutor): Android
 // replaces the APK (install.installed === true) before the wrapped call runs.
 export function outdatedVersionAdb(handleInstrument: AndroidAdbExecutor): AndroidAdbExecutor {
   return async (args, options) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: `package:${ANDROID_TOUCH_HELPER_MANIFEST.packageName} versionCode:1`,
+        stdout: `Package [${ANDROID_TOUCH_HELPER_MANIFEST.packageName}] (0):\n    versionCode=1`,
         stderr: '',
       };
     }

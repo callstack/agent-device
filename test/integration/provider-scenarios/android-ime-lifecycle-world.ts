@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
+
 type AndroidImeAdbResult = {
   stdout: string;
   stderr: string;
@@ -89,16 +92,19 @@ export function androidImeLifecycleAdbResult(
   args: readonly string[],
   state: AndroidProviderShellState | undefined,
 ): AndroidImeAdbResult | undefined {
-  if (
-    key === 'shell cmd package list packages --show-versioncode com.callstack.agentdevice.imehelper'
-  ) {
-    // A newer provider-installed helper takes the actual durable activation/recovery path without
-    // adding an unrelated helper-installation fixture to each scenario.
+  if (key === 'shell dumpsys package com.callstack.agentdevice.imehelper') {
     return {
-      stdout: 'package:com.callstack.agentdevice.imehelper versionCode:999999\n',
+      stdout: `Package [${IME_PACKAGE}] (0):\n    versionCode=${ANDROID_IME_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
       stderr: '',
       exitCode: 0,
     };
+  }
+  if (key === `shell pm path ${IME_PACKAGE}`) {
+    return { stdout: `package:/data/app/${IME_PACKAGE}/base.apk\n`, stderr: '', exitCode: 0 };
+  }
+  if (args[0] === 'pull' && args[1] === `/data/app/${IME_PACKAGE}/base.apk` && args[2]) {
+    fs.copyFileSync(ANDROID_IME_HELPER_FIXTURE_ARTIFACT.apkPath, args[2]);
+    return { stdout: '1 file pulled\n', stderr: '', exitCode: 0 };
   }
   if (!state) return undefined;
   if (argsStartWith(args, ['shell', 'settings', 'get', 'secure']) && args[4]) {

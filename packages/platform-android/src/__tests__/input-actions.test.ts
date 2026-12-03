@@ -55,7 +55,7 @@ afterEach(async () => {
 });
 
 /**
- * Answers one helper session: the version probe says "current" so no install is faked, the viewport
+ * Answers one helper session: the version probe reports a newer helper, so the helper reinstalls, the viewport
  * read reports `window` plus an optional IME window, and the gesture accepts whatever it is given.
  */
 function helperRouteAdb(window: {
@@ -66,9 +66,9 @@ function helperRouteAdb(window: {
   keyboard?: { x: number; y: number; width: number; height: number };
 }) {
   return (args: string[]) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
-        stdout: `package:${HELPER_MANIFEST.packageName} versionCode:999999`,
+        stdout: `Package [${HELPER_MANIFEST.packageName}] (0):\n    versionCode=999999`,
         stderr: '',
       };
     }

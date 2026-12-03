@@ -29,6 +29,8 @@ export type { AndroidFillVerification } from './fill-diagnostics.ts';
 
 type AndroidFillVerificationCandidate = AndroidFillVerificationNode & {
   editText: boolean;
+  /** The helper capped `text`, so it is a prefix and never a complete value. */
+  textClipped: boolean;
 };
 
 type AndroidTextAtPointInspection = {
@@ -341,6 +343,31 @@ function verifyAndroidFilledTextInObservation(
     };
   }
 
+  if (inspection.actualInput?.textClipped) {
+    const clippedText = inspection.actualInput.text ?? '';
+    // A value longer than the helper's text clip is observable only as its prefix.
+    if (
+      !inspection.actualInput.hintShowing &&
+      expected.length > clippedText.length &&
+      expected.startsWith(clippedText)
+    ) {
+      return {
+        ok: true,
+        actual: clippedText,
+        reason: 'text_mismatch',
+        targetInput: inspection.targetInput,
+        actualInput: inspection.actualInput,
+      };
+    }
+    // The clipped prefix is neither the value nor safe to echo into the failure.
+    return {
+      ok: false,
+      actual: null,
+      reason: 'text_mismatch',
+      targetInput: inspection.targetInput,
+      actualInput: { ...inspection.actualInput, text: null },
+    };
+  }
   return (
     maskedAndroidFillVerification(inspection, expected) ??
     textAndroidFillVerification(inspection, expected)
@@ -360,9 +387,9 @@ export function readAndroidTextAtPointInHierarchy(
       const candidate = androidFillCandidateFromNode(node, {});
       return candidate ? [candidate] : [];
     });
-    if (matches.length === 1 && candidates.length === 1) return candidates[0]!.text;
+    if (matches.length === 1 && candidates.length === 1) return completeText(candidates[0]!);
     const atPoint = candidates.filter((candidate) => containsPoint(candidate.rect, x, y));
-    if (atPoint.length === 1) return atPoint[0]!.text;
+    if (atPoint.length === 1) return completeText(atPoint[0]!);
   }
   // Reads are point-targeted: a focused sibling may be a different app field or an IME
   // composing surface, so it must not override the node that contains the requested point.
@@ -373,7 +400,11 @@ export function readAndroidTextAtPointInHierarchy(
     (target?.type && !androidRawClassMatchesPublishedType(pointTarget.className, target.type))
   )
     return null;
-  return pointTarget.text;
+  return completeText(pointTarget);
+}
+
+function completeText(candidate: AndroidFillVerificationCandidate): string | null {
+  return candidate.textClipped ? null : candidate.text;
 }
 
 export function androidFillFailureMessage(verification: AndroidFillVerification | null): string {
@@ -621,6 +652,7 @@ function androidFillCandidateFromNode(
       }),
     area,
     editText: isEditTextClass(node.className ?? ''),
+    textClipped: node.textClipped === true,
     hintShowing: node.hintShowing === true,
     placeholder: node.hint ?? null,
   };

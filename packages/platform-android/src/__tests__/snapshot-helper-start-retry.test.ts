@@ -106,7 +106,8 @@ function freshlyBootedHelper(
     provider: {
       exec: async (args) => {
         calls.push(args);
-        if (args.includes('--show-versioncode')) return ANDROID_HELPER_INSTALLED_VERSION_PROBE;
+        if (args.join(' ').includes('dumpsys package'))
+          return ANDROID_HELPER_INSTALLED_VERSION_PROBE;
         if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult();
         if (!isOneShotRun(args)) return { exitCode: 0, stdout: '', stderr: '' };
         const run = runs.shift() ?? CAPTURED_RUN;
