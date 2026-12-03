@@ -128,6 +128,8 @@ jobs:
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
 
       - name: Build and verify every public package
+        env:
+          AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
         run: pnpm release:prepare
 
       - name: Upload packages

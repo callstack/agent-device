@@ -30,7 +30,7 @@ const ANDROID_HELPER_IDENTITY_TIMEOUT_MS = 10_000;
  * install-specific hint wherever a helper is pushed on. Non-timeout failures pass through
  * exactly as the transfer layer classified them; app installs keep their own advice.
  */
-export async function installAndroidHelperPackage(
+async function installAndroidHelperPackage(
   apkPath: string,
   options?: AndroidAdbPackageInstallOptions,
 ): Promise<AndroidAdbExecutorResult> {
