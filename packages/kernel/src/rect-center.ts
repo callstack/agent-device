@@ -77,7 +77,10 @@ export function areCapturedRectsAtSamePosition(
  * {@link areCapturedRectsAtSamePosition} absorbs capture rounding at each edge. The rects are
  * observations captured at different instants, so the same normalization applies.
  */
-export function isCapturedRectWithin(nested: Rect | undefined, container: Rect | undefined): boolean {
+export function isCapturedRectWithin(
+  nested: Rect | undefined,
+  container: Rect | undefined,
+): boolean {
   const inner = normalizeRect(nested);
   const outer = normalizeRect(container);
   if (!inner || !outer) return false;

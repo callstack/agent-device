@@ -30,7 +30,9 @@ export interface ProviderScenarioProviderEntry<
    * A factory is invoked per call with the call's request and the calls served before it, so
    * repeated calls can return fresh results.
    */
-  result?: TResult | ((request: unknown, served: readonly ProviderScenarioProviderCall[]) => TResult);
+  result?:
+    | TResult
+    | ((request: unknown, served: readonly ProviderScenarioProviderCall[]) => TResult);
 }
 
 export interface ProviderScenarioProviderCall<

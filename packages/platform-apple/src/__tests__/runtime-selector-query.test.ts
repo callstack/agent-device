@@ -191,8 +191,9 @@ test('the touch receiver probe keeps a windowed answer apart from a failed one',
 
 test('a measured touch receiver chain with any unreadable element answers failed', async () => {
   for (const receiverChain of [[], [{ rect: TARGET_RECT }, { label: 'No frame' }], undefined]) {
-    await expect(
-      readTouchReceiver({ receiverRead: 'measured', receiverChain }),
-    ).resolves.toEqual({ found: false, touchReceiver: { kind: 'failed' } });
+    await expect(readTouchReceiver({ receiverRead: 'measured', receiverChain })).resolves.toEqual({
+      found: false,
+      touchReceiver: { kind: 'failed' },
+    });
   }
 });
