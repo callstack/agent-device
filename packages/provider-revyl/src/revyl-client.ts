@@ -11,8 +11,7 @@ import {
   PROVIDER_LARGE_BODY_LIMIT_BYTES,
   readBoundedResponse,
 } from '@agent-device/host-kit/response-body';
-import fs from 'node:fs';
-import { Readable } from 'node:stream';
+import { uploadRevylArtifact } from './artifact-upload.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   RevylDeviceSessionStopResponse,
@@ -362,38 +361,8 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
         ...(signal === undefined ? {} : { signal }),
       });
     },
-    async uploadSessionArtifact(uploadUrl, file, contentType, signal) {
-      // Node streams a request body only in half-duplex mode, which the DOM `RequestInit` type omits.
-      const init: RequestInit & { duplex: 'half' } = {
-        method: 'PUT',
-        // A presigned PUT needs the length up front; a streamed body would otherwise go chunked.
-        headers: { 'Content-Type': contentType, 'Content-Length': String(file.size) },
-        body: Readable.toWeb(fs.createReadStream(file.filePath)) as ReadableStream<Uint8Array>,
-        duplex: 'half',
-        redirect: 'error',
-        ...(signal === undefined ? {} : { signal }),
-      };
-      let response: Response;
-      try {
-        response = await fetchImpl(uploadUrl, init);
-      } catch (error) {
-        throw new AppError(
-          'COMMAND_FAILED',
-          'Revyl storage did not accept the app upload.',
-          { reason: REVYL_HTTP_REASONS.unreachable.reason },
-          error,
-        );
-      }
-      if (!response.ok) {
-        throw new AppError(
-          'COMMAND_FAILED',
-          `Revyl storage refused the app upload with HTTP ${response.status}.`,
-          {
-            reason: REVYL_OUTCOME_REASONS.refused.reason,
-            status: response.status,
-          },
-        );
-      }
+    uploadSessionArtifact(uploadUrl, file, contentType, signal) {
+      return uploadRevylArtifact(fetchImpl, uploadUrl, file, contentType, signal);
     },
     startInstall(workflowRunId, body, signal) {
       return json<RevylInstallAccepted>({

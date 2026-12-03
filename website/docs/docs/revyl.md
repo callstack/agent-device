@@ -50,6 +50,9 @@ agent-device install com.example.app ./build/Example.app
 a simulator `.app` directory, or a `.zip`, `.tar.gz`, or `.tgz` of one. A device `.ipa` does not run on
 a simulator. For Android, pass the `.apk`.
 
+The build goes only to the HTTPS upload URL that Revyl returns for the job, and only when that URL
+resolves to a public address. Uploads refuse redirects and private network destinations.
+
 `install-from-source` takes a build from a URL or a CI artifact instead. agent-device downloads it,
 reads the app's identifier from it, and installs it the same way:
 
