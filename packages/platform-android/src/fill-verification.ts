@@ -344,9 +344,10 @@ function verifyAndroidFilledTextInObservation(
   }
 
   if (inspection.actualInput?.textClipped) {
+    // The clipped prefix is neither the value nor safe to echo into the failure.
     return {
       ok: false,
-      actual: inspection.actualInput.text,
+      actual: null,
       reason: 'text_mismatch',
       targetInput: inspection.targetInput,
       actualInput: inspection.actualInput,

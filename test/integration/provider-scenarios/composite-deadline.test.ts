@@ -7,7 +7,10 @@ import type {
   AndroidAdbExecutorResult,
   AndroidAdbProvider,
 } from '@agent-device/platform-android/mechanics';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import { createProviderScenarioHarness } from './harness.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
 import { respondToAndroidSettingsAdbCommand } from './android-world.ts';
@@ -23,27 +26,6 @@ type DeadlineAdbState = {
   completedActions: string[];
   searchText: string;
 };
-
-function trustedSnapshotHelperResponse(
-  args: readonly string[],
-): AndroidAdbExecutorResult | undefined {
-  const packageName = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName;
-  if (args.join(' ') === `shell dumpsys package ${packageName}`) {
-    return {
-      exitCode: 0,
-      stdout: `Package [${packageName}] (0):\n    versionCode=${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
-      stderr: '',
-    };
-  }
-  if (args.join(' ') === `shell pm path ${packageName}`) {
-    return { exitCode: 0, stdout: `package:/data/app/${packageName}/base.apk\n`, stderr: '' };
-  }
-  if (args[0] === 'pull' && args[1] === `/data/app/${packageName}/base.apk` && args[2]) {
-    fs.copyFileSync(ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath, args[2]);
-    return { exitCode: 0, stdout: '1 file pulled\n', stderr: '' };
-  }
-  return undefined;
-}
 
 function awaitGestureAbort(signal: AbortSignal): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
@@ -65,7 +47,7 @@ function deadlineAdbInfrastructureResponse(
     if (state.signal?.aborted) state.retired = true;
     return { exitCode: 0, stdout: '', stderr: '' };
   }
-  const helperResponse = trustedSnapshotHelperResponse(args);
+  const helperResponse = trustedInstalledSnapshotHelperResult(args);
   if (helperResponse) return helperResponse;
   if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
     return { exitCode: 0, stdout: 'Starting: Intent', stderr: '' };
@@ -304,7 +286,7 @@ test('annotated replay capture aborts within its deadline without post-failure f
           if (!captureSignal) throw new Error('annotated replay capture lost the request signal');
           return await awaitGestureAbort(captureSignal);
         }
-        const helperResponse = trustedSnapshotHelperResponse(args);
+        const helperResponse = trustedInstalledSnapshotHelperResult(args);
         if (helperResponse) return helperResponse;
         if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
           return { exitCode: 0, stdout: 'Starting: Intent', stderr: '' };

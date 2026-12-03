@@ -548,7 +548,14 @@ test('a clipped text prefix never verifies a fill or answers a text read', () =>
   );
 
   assert.equal(verifyAndroidFilledTextInHierarchy(complete, 10, 10, 'filed the expense').ok, true);
-  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'filed the expense').ok, false);
+  const clippedVerification = verifyAndroidFilledTextInHierarchy(
+    clipped,
+    10,
+    10,
+    'filed the expense',
+  );
+  assert.equal(clippedVerification.ok, false);
+  assert.equal(clippedVerification.actual, null);
   assert.equal(readAndroidTextAtPointInHierarchy(complete, 10, 10), 'filed the expense');
   assert.equal(readAndroidTextAtPointInHierarchy(clipped, 10, 10), null);
 });
