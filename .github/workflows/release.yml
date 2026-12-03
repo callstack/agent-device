@@ -105,7 +105,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.workflow_sha }}
           path: .release-tools
-          sparse-checkout: scripts/release-version.mjs
+          sparse-checkout: |
+            scripts/release-version.mjs
+            .github/actions/setup-android-helper-signing/action.yml
           sparse-checkout-cone-mode: false
 
       # No dependency cache: published bytes come from a clean install.
@@ -120,7 +122,8 @@ jobs:
 
       - name: Setup Android helper signing
         if: needs.plan.outputs.mode != 'dry-run'
-        uses: ./.github/actions/setup-android-helper-signing
+        # From the workflow commit: the planned nightly source may predate this action.
+        uses: ./.release-tools/.github/actions/setup-android-helper-signing
         with:
           keystore-base64: ${{ secrets.ANDROID_HELPER_KEYSTORE_BASE64 }}
           keystore-password: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}

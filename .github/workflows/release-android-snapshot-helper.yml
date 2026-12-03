@@ -14,10 +14,6 @@ on:
         description: GitHub Release tag to upload assets to, for example v0.13.3.
         required: true
         type: string
-      checkout_ref:
-        description: Optional branch, tag, or commit SHA to build. Defaults to the selected workflow ref.
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -27,7 +23,8 @@ jobs:
     name: Publish Android Snapshot Helper
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
-    # The helper keystore secrets live only in the protected `release` environment.
+    # The helper keystore secrets live only in the protected `release` environment. Its deployment
+    # rule gates github.ref, so the job builds exactly that ref.
     environment: release
     env:
       AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1'
@@ -35,7 +32,7 @@ jobs:
       - name: Checkout
         uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
         with:
-          ref: ${{ inputs.checkout_ref || github.ref }}
+          ref: ${{ github.ref }}
 
       - name: Checkout release validator
         uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
