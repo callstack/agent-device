@@ -307,11 +307,13 @@ function buildSettleDiffAndTail(
 }
 
 /**
- * Unchanged interactive refs tail: attached ONLY when the settled diff carries
- * zero MEANINGFUL added-line refs (a modal-dismiss/toast-only diff shows
- * removals but nothing added, so the next actionable target is otherwise
- * invisible). "Meaningful" excludes two ref classes that are provably not a
- * NEW target (live-verified on the July 2026 React Navigation benchmark flow):
+ * Unchanged interactive refs tail: attached ONLY when the settled diff leaves
+ * unchanged nodes and carries zero MEANINGFUL added-line refs (a
+ * modal-dismiss/toast-only diff shows removals but nothing added, and a
+ * text-only slide change adds only static copy, so the next actionable target
+ * is otherwise invisible). "Meaningful" excludes three ref classes that are
+ * provably not a NEW target (live-verified on the July 2026 React Navigation
+ * benchmark flow and #5330):
  *
  * - Keyboard chrome refs: a fill that summons the keyboard adds the keyboard
  *   container line, but that is not a next target the caller asked for.
@@ -319,6 +321,9 @@ function buildSettleDiffAndTail(
  *   point are re-descriptions of the element the caller JUST acted on (a
  *   filled field re-labels itself with its new value, and its ancestor
  *   wrappers inherit that label), not something new to press next.
+ * - Non-target refs: added static `[text]` and scroll-container refs
+ *   (`scroll-area`, `list`, `collection`, `table`) do not hand back a new
+ *   control to act on (#5330).
  *
  * Refs already present on the diff's added lines (meaningful or not) are also
  * excluded from the tail itself so it never repeats what the diff already
@@ -330,17 +335,53 @@ function buildSettleTail(
   actionPoint: Point | undefined,
   appBundleId: string | undefined,
 ): Pick<SettleObservation, 'tail' | 'tailTruncated'> {
+  if (diff.summary.unchanged === 0) return {};
   const addedRefs = new Set(
     diff.lines.filter((line) => line.kind === 'added' && line.ref).map((line) => line.ref),
   );
   const chromeRefs = collectSettleChromeRefs(settledNodes, appBundleId);
   const byRef = new Map(settledNodes.filter((node) => node.ref).map((node) => [node.ref, node]));
-  const hasMeaningfulAddedRef = [...addedRefs].some(
-    (ref) =>
-      ref !== undefined && !chromeRefs.has(ref) && !isSelfEchoNode(byRef.get(ref), actionPoint),
-  );
+  const hasMeaningfulAddedRef = [...addedRefs].some((ref) => {
+    if (ref === undefined || chromeRefs.has(ref)) return false;
+    const node = byRef.get(ref);
+    return node !== undefined && !isSelfEchoNode(node, actionPoint) && !isNonTargetSettleNode(node);
+  });
   if (hasMeaningfulAddedRef) return {};
   return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
+}
+
+// Formatted roles (`formatRole`) for static copy and scroll containers (the scroll-container
+// vocabulary in `snapshot-lines.ts`, plus Android's `HorizontalScrollView`, which `formatRole`
+// leaves unmapped). Excluded from meaningful diff additions and ranked behind controls and
+// role-less pressables (`[other]`, `[group]`) in the tail (#5330).
+const NON_TARGET_TAIL_ROLES = new Set([
+  'text',
+  'scroll-area',
+  'horizontalscrollview',
+  'list',
+  'collection',
+  'table',
+]);
+
+function isNonTargetSettleNode(node: SnapshotNode): boolean {
+  const type = node.type ?? 'Element';
+  if (!NON_TARGET_TAIL_ROLES.has(formatRole(type))) return false;
+  // Android publishes `hittable` only for clickable or focusable views, so a hittable TextView is
+  // pressable text. iOS reports every visible `StaticText` as hittable, so it stays non-target.
+  return !(node.hittable === true && /textview$/i.test(type));
+}
+
+function rankSettleTailCandidates<T extends SnapshotNode>(candidates: readonly T[]): T[] {
+  const targets: T[] = [];
+  const nonTargets: T[] = [];
+  for (const node of candidates) {
+    if (isNonTargetSettleNode(node)) {
+      nonTargets.push(node);
+    } else {
+      targets.push(node);
+    }
+  }
+  return [...targets, ...nonTargets];
 }
 
 function isSelfEchoNode(node: SnapshotNode | undefined, actionPoint: Point | undefined): boolean {
@@ -394,7 +435,8 @@ export function buildSettleTailEntries(
     .filter(hasSnapshotRef)
     .filter((node) => !excludeRefs.has(node.ref) && !chromeRefs.has(node.ref));
   if (candidates.length === 0) return {};
-  const tail: SettleTailEntry[] = candidates.slice(0, MAX_SETTLE_TAIL_ENTRIES).map((node) => {
+  const ranked = rankSettleTailCandidates(candidates);
+  const tail: SettleTailEntry[] = ranked.slice(0, MAX_SETTLE_TAIL_ENTRIES).map((node) => {
     const role = formatRole(node.type ?? 'Element');
     const label = displayLabel(node, role);
     return { ref: node.ref, role, ...(label ? { label } : {}) };
