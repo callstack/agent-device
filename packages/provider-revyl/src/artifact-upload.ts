@@ -7,9 +7,9 @@ import { approveDownloadSourceUrl } from '@agent-device/provision-kit/install-so
 const REVYL_UPLOAD_REASONS = {
   // The storage URL Revyl returned is not an HTTPS URL on a public address.
   destinationRefused: { reason: 'revyl_upload_destination_refused' },
-  // Revyl storage answered the upload with a non-2xx status.
+  // Revyl storage answered the upload with a non-2xx status, including a redirect, which is never followed.
   rejected: { reason: 'revyl_upload_rejected' },
-  // Revyl storage never answered the upload, or answered with a redirect.
+  // Revyl storage never answered the upload, or the build stream failed before the upload finished.
   unreachable: { reason: 'revyl_upload_unreachable' },
 } as const satisfies ReasonTable<'revyl provider'>;
 
@@ -53,10 +53,25 @@ export async function uploadRevylArtifact(
         },
         (response) => {
           response.resume();
-          resolve(response.statusCode ?? 0);
+          response.on('error', reject);
+          answered = response.statusCode ?? 0;
+          settle();
         },
       );
-      pipeline(fs.createReadStream(file.filePath), request, (error) => error && reject(error));
+      let answered: number | undefined;
+      let streamed = false;
+      // The upload succeeds only after both the answer and the full body stream are in.
+      const settle = () => {
+        if (answered !== undefined && streamed) resolve(answered);
+      };
+      pipeline(fs.createReadStream(file.filePath), request, (error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        streamed = true;
+        settle();
+      });
     });
   } catch (error) {
     signal?.throwIfAborted();
