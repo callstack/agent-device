@@ -28,6 +28,7 @@ import {
 import type { MaestroReplayPlan } from './replay-plan-types.ts';
 import { compileMaestroSelector, matchesMaestroTypedSelector } from './runtime-target-policy.ts';
 import { rankMaestroCandidates } from './runtime-target-ranking.ts';
+import { isUnsafeMaestroRegexError } from './selector-regex.ts';
 
 const flowProgram = Symbol('maestroFlowProgram');
 const failureCommand = Symbol('maestroFailureCommand');
@@ -190,10 +191,16 @@ export function collectMaestroFailureSuggestions(
   const query = suggestionQuery(failure[failureCommand]);
   const platform = failure[failurePlan].platform;
   if (!query || (platform !== 'android' && platform !== 'ios')) return [];
-  return rankMaestroCandidates(snapshot, query.selector, platform).ranked.map((node) => ({
-    node,
-    basis: suggestionBasis(query.selector, node),
-  }));
+  try {
+    return rankMaestroCandidates(snapshot, query.selector, platform).ranked.map((node) => ({
+      node,
+      basis: suggestionBasis(query.selector, node),
+    }));
+  } catch (error) {
+    // The step already failed on this selector. The report keeps that failure and lists no suggestions.
+    if (isUnsafeMaestroRegexError(error)) return [];
+    throw error;
+  }
 }
 
 function createObserver(

@@ -20,6 +20,12 @@ test('compares invalid JavaScript patterns and patterns without regex syntax as 
   expect(matches('y', long)).toBe(false);
 });
 
+test('matches a regex-free pattern against one line of multi-line text', () => {
+  expect(matches('Item 22\nready', 'item 22')).toBe(true);
+  expect(matches('header\r\nItem 22', 'ITEM 22')).toBe(true);
+  expect(matches('Item 223\nready', 'item 22')).toBe(false);
+});
+
 test.each([
   ['.*Welcome.*back.*', 'Oh, welcome Ann, glad to have you back!'],
   ['Welcome( back)?', 'Welcome back'],
@@ -49,6 +55,17 @@ test.each([String.raw`(\w+)\1`, '(?=a)a', '(?<=a)b', `${'a'.repeat(256)}.*`])(
     );
   },
 );
+
+test('reports which limit a refused pattern exceeded', () => {
+  expect(() => compileMaestroRegex(`${'a'.repeat(300)}.*`)).toThrowError(
+    expect.objectContaining({
+      details: expect.objectContaining({ limit: 'pattern_length', patternLength: 302 }),
+    }),
+  );
+  expect(() => compileMaestroRegex('(?=a)a')).toThrowError(
+    expect.objectContaining({ details: expect.objectContaining({ limit: 'syntax' }) }),
+  );
+});
 
 test('extracts only patterns that are exact literals', () => {
   expect(literalFromMaestroRegex('checkout-submit')).toBe('checkout-submit');

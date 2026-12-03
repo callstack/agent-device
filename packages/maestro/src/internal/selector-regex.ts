@@ -1,13 +1,14 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { RE2JS } from 're2js';
 
-export const MAESTRO_SELECTOR_REGEX_REASONS = {
+const MAESTRO_SELECTOR_REGEX_REASONS = {
   // The selector pattern exceeds 256 characters or needs backreferences or lookaround.
   unsafe: { reason: 'maestro_selector_regex_unsafe' },
 } as const satisfies ReasonTable<'maestro selector regex'>;
 
 const REGEX_SYNTAX = new Set(String.raw`^$\.*+?()[]{}|`);
 const MAX_PATTERN_LENGTH = 256;
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
 // Same matches as JavaScript RegExp `^(?:pattern)$` with the `ims` flags.
 const MAESTRO_REGEX_FLAGS = RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE | RE2JS.DOTALL;
 
@@ -16,29 +17,58 @@ export type MaestroTextMatcher = (value: string) => boolean;
 /** Compiles a Maestro selector value to a linear-time matcher, or throws `maestro_selector_regex_unsafe`. */
 export function compileMaestroRegex(pattern: string): MaestroTextMatcher {
   const literal = pattern.toLocaleLowerCase();
-  const matchesLiteral = (value: string) => value.toLocaleLowerCase() === literal;
   const anchored = `^(?:${pattern})$`;
-  if (![...pattern].some((character) => REGEX_SYNTAX.has(character))) return matchesLiteral;
+  if (![...pattern].some((character) => REGEX_SYNTAX.has(character))) {
+    // Matches a whole line, like `^`/`$` under the multiline flag.
+    return (value) => {
+      const lowered = value.toLocaleLowerCase();
+      return lowered === literal || lowered.split(LINE_TERMINATOR).includes(literal);
+    };
+  }
   try {
     new RegExp(anchored, 'ims');
   } catch {
-    return matchesLiteral;
+    return (value) => value.toLocaleLowerCase() === literal;
   }
-  if (pattern.length > MAX_PATTERN_LENGTH) unsafeMaestroRegex();
+  if (pattern.length > MAX_PATTERN_LENGTH) {
+    unsafeMaestroRegex({
+      limit: 'pattern_length',
+      patternLength: pattern.length,
+      maxPatternLength: MAX_PATTERN_LENGTH,
+    });
+  }
   let regex: RE2JS;
   try {
     regex = RE2JS.compile(RE2JS.translateRegExp(anchored), MAESTRO_REGEX_FLAGS);
   } catch {
-    unsafeMaestroRegex();
+    unsafeMaestroRegex({ limit: 'syntax' });
   }
   return (value) => regex.test(value);
 }
 
-function unsafeMaestroRegex(): never {
-  throw new AppError('INVALID_ARGS', 'Maestro selector regular expression is not supported.', {
-    reason: MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason,
-    retriable: false,
-  });
+function unsafeMaestroRegex(
+  limit:
+    | { limit: 'pattern_length'; patternLength: number; maxPatternLength: number }
+    | { limit: 'syntax' },
+): never {
+  throw new AppError(
+    'INVALID_ARGS',
+    limit.limit === 'syntax'
+      ? 'Maestro selector regular expression uses unsupported syntax (backreference, lookahead, or lookbehind).'
+      : `Maestro selector regular expression is longer than ${MAX_PATTERN_LENGTH} characters.`,
+    {
+      reason: MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason,
+      retriable: false,
+      ...limit,
+    },
+  );
+}
+
+export function isUnsafeMaestroRegexError(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason
+  );
 }
 
 export function literalFromMaestroRegex(pattern: string): string | undefined {
