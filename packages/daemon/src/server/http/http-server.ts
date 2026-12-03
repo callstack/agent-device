@@ -40,6 +40,7 @@ import {
   DAEMON_HTTP_NETWORK_ACCESS_HEADER,
   type CheckedRpcProtocolRefusal,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_TIMEOUT_MS,
 } from '@agent-device/contracts/daemon-http';
 import { readVersion } from '@agent-device/host-kit/version';
 import { readHostCpuArch } from '@agent-device/host-kit/process';
@@ -245,6 +246,13 @@ export async function createDaemonHttpServer(options: {
       return;
     }
 
+    // A caller whose header carries the daemon token is authenticated before its body is read.
+    // Any other caller is unauthenticated until admission, because the token may sit in the body
+    // and the auth hook reads the body.
+    const preauthDeadline =
+      !authHook && (!token || !enforceDaemonToken(resolveToken({}, req.headers), token))
+        ? undefined
+        : startPreauthDeadline(res);
     readRpcRequestBody(req, res, (body) => {
       // The flow owns this request's lifetime, so this call site must neither hold lifetime state
       // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
@@ -259,6 +267,7 @@ export async function createDaemonHttpServer(options: {
         instanceId,
         handleRequest,
         checked,
+        preauthDeadline,
       }).catch((error: unknown) => {
         sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
       });
@@ -283,6 +292,21 @@ export async function createDaemonHttpServer(options: {
     onRequest,
   );
   return server;
+}
+
+/** The window in which an unauthenticated `/rpc` caller must send its body and pass admission. */
+type PreauthDeadline = { signal: AbortSignal; end(): void };
+
+/** Closes the connection and stops the auth hook wait when the caller is still unadmitted. */
+function startPreauthDeadline(res: http.ServerResponse): PreauthDeadline {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+    res.destroy();
+  }, DAEMON_RPC_PREAUTH_TIMEOUT_MS);
+  const end = () => clearTimeout(timer);
+  res.once('close', end);
+  return { signal: controller.signal, end };
 }
 
 /** Accumulates one `/rpc` body and hands it to the flow once the stream ends. */
@@ -332,8 +356,11 @@ async function handleRpcRequest(params: {
   handleRequest: DaemonInvokeFn;
   /** The call came on the checked route, so its protocol is checked before dispatch. */
   checked: boolean;
+  /** Absent when the caller's header already proved the daemon token. */
+  preauthDeadline: PreauthDeadline | undefined;
 }): Promise<void> {
   const { req, res, body, authHook, expectedToken, instanceId, handleRequest, checked } = params;
+  const { preauthDeadline } = params;
   // A checked call proves its credential before anything reads its protocol or method. One on
   // another protocol then takes the `/rpc` flow and is refused only once every auth gate passed.
   if (checked && refuseCheckedRpcCredential(req, res, body, expectedToken)) return;
@@ -361,7 +388,9 @@ async function handleRpcRequest(params: {
       params: validated.params,
       lifetime,
       protocolRefusal,
+      preauthSignal: preauthDeadline?.signal,
     });
+    preauthDeadline?.end();
     if (admission.outcome !== 'admitted') {
       if (admission.outcome === 'rejected') {
         sendRpcRefusal(res, admission.refusal);
@@ -378,8 +407,8 @@ async function handleRpcRequest(params: {
       lifetime,
     });
   } catch (error) {
-    // Reached only when the call never got as far as an invocation: unsound method params
-    // or a duplicate tracking id. The failure answer is on its way, so a socket closing
+    // Reached only when the call never got as far as an invocation: unsound method params,
+    // an auth hook that outlived the pre-auth deadline, or a duplicate tracking id. The failure answer is on its way, so a socket closing
     // after it is not a client walking out on work still in flight.
     lifetime.markHandlerCompleted();
     sendRpcRequestFailure(res, validated.rpcRequest.id, normalizeError(error));
@@ -496,8 +525,9 @@ function sendRpcRefusal(res: http.ServerResponse, refusal: RpcRefusal): void {
 type RpcRequestLifetime = {
   /**
    * Stamps the daemon's request tracking id into `meta` and registers the request's AbortSignal
-   * under it. An id already in flight throws `duplicate_request_id` from here, so the caller
-   * that loses the race never reaches the auth gate with it.
+   * under it. Only an authenticated call reaches it, so an unauthenticated caller can neither
+   * hold a tenant's id nor learn that it is in flight. An id already in flight throws
+   * `duplicate_request_id` from here.
    */
   admit(daemonRequest: DaemonRequest): DaemonRequest;
   /**
@@ -589,9 +619,8 @@ type RpcRequestAdmission =
   | { outcome: 'answered' };
 
 /**
- * Turns a validated call into a request its caller may run. The tracking-id registration runs
- * ahead of the gates on purpose, so a request id already in flight is refused as
- * `duplicate_request_id` before the operator's hook sees the call. Malformed wire input throws
+ * Turns a validated call into a request its caller may run. The gates see the tracking id stamped
+ * but unregistered; only a call that passes every gate registers it. Malformed wire input throws
  * (`methodToDaemonRequest` validates params as INVALID_ARGS) and never reaches the gates.
  */
 async function admitRpcRequest(params: {
@@ -607,6 +636,8 @@ async function admitRpcRequest(params: {
   lifetime: RpcRequestLifetime;
   /** A checked call's protocol refusal, answered once the caller passes the auth gates. */
   protocolRefusal: CheckedRpcProtocolRefusal | undefined;
+  /** Aborts when the caller is still unauthenticated at the pre-auth deadline. */
+  preauthSignal: AbortSignal | undefined;
 }): Promise<RpcRequestAdmission> {
   const { req, res, authHook, expectedToken, instanceId, rpcRequest, method, lifetime } = params;
   const { protocolRefusal } = params;
@@ -623,10 +654,7 @@ async function admitRpcRequest(params: {
       ),
     };
   }
-  // A call that will be refused never reserves its tracking id: only a call that can run registers.
-  const daemonRequest = protocolRefusal
-    ? withUnregisteredTrackingId(wireRequest, rpcRequest.id)
-    : lifetime.admit(wireRequest);
+  const daemonRequest = withUnregisteredTrackingId(wireRequest, rpcRequest.id);
 
   // Captured before the hook runs: what the caller claimed is an input to the trust
   // decision, never an identity.
@@ -636,6 +664,7 @@ async function admitRpcRequest(params: {
     headers: req.headers,
     rpcRequest,
     daemonRequest,
+    signal: params.preauthSignal,
   });
   if (!authResult.ok) {
     return {
@@ -665,7 +694,7 @@ async function admitRpcRequest(params: {
 
   return {
     outcome: 'admitted',
-    daemonRequest: stampAdmittedIdentity(daemonRequest, tenantTrust, authHook, req),
+    daemonRequest: lifetime.admit(stampAdmittedIdentity(daemonRequest, tenantTrust, authHook, req)),
   };
 }
 

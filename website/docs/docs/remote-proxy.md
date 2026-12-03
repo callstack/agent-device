@@ -365,6 +365,8 @@ them to tell whether the daemon or the proxy answered.
 
 The proxy checks the client token and forwards authorized requests with the local daemon token. Remote clients never see the daemon token.
 
+Send the token in the `authorization` or `x-agent-device-token` header. The proxy then refuses a wrong token before it reads the request body. An `/rpc` caller that sends no token header, or a proxy with `authenticate`, must finish the body and authentication within 30 seconds. Otherwise the request fails with `401`. The daemon closes an `/rpc` connection that has not passed authentication after 30 seconds. A daemon without an auth hook skips this limit when the header carries the daemon token.
+
 The proxy does not forward `/admin/*`, including human-control holds. A caller on the device host
 must use the daemon's loopback port and local daemon token.
 

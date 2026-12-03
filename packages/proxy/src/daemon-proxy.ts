@@ -19,6 +19,7 @@ import {
   normalizeTenantId,
   normalizeDaemonPublicOrigin,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_TIMEOUT_MS,
   DAEMON_INSTANCE_REASONS,
   DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
   DAEMON_HTTP_CHECKED_RPC_ROUTE,
@@ -206,14 +207,27 @@ async function handleProxyRequest(
 
   if (!isRpcRoute(route)) return await handleDaemonRoute(request, route, options, instanceId);
 
+  // A header token outranks a body token, so without `authenticate` it decides the call before
+  // the proxy buffers any body. Any other caller must finish its body and its authentication
+  // inside the pre-auth deadline.
+  const headerAuthenticated =
+    !options.authenticate && resolveRequestToken(request, undefined) !== '';
+  if (headerAuthenticated && !isAuthorized(request, options.clientToken ?? '', undefined)) {
+    return unauthorizedResponse(route, null);
+  }
+  const preauthSignal = headerAuthenticated
+    ? undefined
+    : AbortSignal.any([request.signal, AbortSignal.timeout(DAEMON_RPC_PREAUTH_TIMEOUT_MS)]);
   let rpcBody: string;
   try {
     rpcBody = await readRequestText(
       request,
       options.maxRpcBodyBytes,
       'Proxy request body is too large.',
+      preauthSignal,
     );
   } catch (error) {
+    if (preauthSignal?.aborted) return unauthorizedResponse(route, null);
     return rpcErrorResponse(null, error);
   }
   // The checked route checks its envelope after authentication and the protocol: a caller on
@@ -222,7 +236,7 @@ async function handleProxyRequest(
     route === DAEMON_HTTP_CHECKED_RPC_ROUTE ? null : refuseInvalidRpcEnvelope(rpcBody);
   if (envelopeRefusal) return envelopeRefusal;
   try {
-    return await handleDaemonRoute(request, route, options, instanceId, rpcBody);
+    return await handleDaemonRoute(request, route, options, instanceId, rpcBody, preauthSignal);
   } catch (error) {
     return rpcErrorResponse(readJsonRpcId(rpcBody), error);
   }
@@ -234,8 +248,9 @@ async function handleDaemonRoute(
   options: NormalizedProxyOptions,
   instanceId: string,
   rpcBody?: string,
+  preauthSignal?: AbortSignal,
 ): Promise<Response> {
-  const caller = await authenticateCaller(request, options, rpcBody);
+  const caller = await authenticateCaller(request, options, rpcBody, preauthSignal);
   if (!caller) {
     return unauthorizedResponse(route, readJsonRpcId(rpcBody));
   }
@@ -276,19 +291,28 @@ async function authenticateCaller(
   request: Request,
   options: NormalizedProxyOptions,
   rpcBody: string | undefined,
+  preauthSignal: AbortSignal | undefined,
 ): Promise<ProxyCaller | null> {
   if (!options.authenticate) {
     return isAuthorized(request, options.clientToken ?? '', rpcBody)
       ? { uploadHeaders: buildDaemonHttpAuthHeaders(options.clientToken) }
       : null;
   }
-  const result = await options.authenticate(
+  const authentication = options.authenticate(
     forwardedRequest(request, request.url, {
       method: request.method,
       headers: request.headers,
-      signal: request.signal,
+      signal: preauthSignal ?? request.signal,
       ...(rpcBody !== undefined ? { body: rpcBody } : {}),
     }),
+  );
+  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
+  const result = await awaitWithSignal(Promise.resolve(authentication), preauthSignal).catch(
+    (error: unknown) => {
+      // A caller still unauthenticated at the deadline is refused as unauthenticated.
+      if (preauthSignal?.aborted) return null;
+      throw error;
+    },
   );
   if (!result) return null;
   const tenantId = normalizeTenantId(
@@ -761,20 +785,28 @@ async function readRequestText(
   request: Request,
   maxBodyBytes: number,
   tooLargeMessage: string,
+  signal: AbortSignal | undefined,
 ): Promise<string> {
   if (!request.body) return '';
   const reader = request.body.getReader();
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener('abort', cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let bodyBytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bodyBytes += value.byteLength;
-    if (bodyBytes > maxBodyBytes) {
-      await reader.cancel();
-      throw new AppError('INVALID_ARGS', tooLargeMessage);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bodyBytes += value.byteLength;
+      if (bodyBytes > maxBodyBytes) {
+        await reader.cancel();
+        throw new AppError('INVALID_ARGS', tooLargeMessage);
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+    signal?.throwIfAborted();
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
   return Buffer.concat(chunks).toString('utf8');
 }

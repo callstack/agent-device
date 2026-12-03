@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
 import { AppError } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { resolveReplayFormat } from '@agent-device/ad-script';
@@ -52,6 +53,35 @@ function finishBundle(
 ): ReplayScriptSourceBundle {
   assertBundleWithinLimit(files, inputPath);
   return { entry, files };
+}
+
+/**
+ * The daemon's check of the script sources a client sent: each bundle is an entry plus text files
+ * and stays within the per-bundle limit. A suite may carry any number of bundles.
+ */
+export function assertReplayRequestScriptSources(
+  flags: { replayScriptSource?: unknown; replayScriptSources?: unknown } | undefined,
+): void {
+  const { replayScriptSource: single, replayScriptSources: suite = [] } = flags ?? {};
+  if (!Array.isArray(suite)) throw invalidScriptSourceBundle();
+  for (const bundle of single === undefined ? suite : [single, ...suite]) {
+    if (
+      !isRecord(bundle) ||
+      typeof bundle.entry !== 'string' ||
+      !isRecord(bundle.files) ||
+      !Object.values(bundle.files).every((script) => typeof script === 'string')
+    ) {
+      throw invalidScriptSourceBundle();
+    }
+    assertBundleWithinLimit(bundle.files as Record<string, string>, bundle.entry);
+  }
+}
+
+function invalidScriptSourceBundle(): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    'replay script sources must be bundles of an entry path and text files.',
+  );
 }
 
 function readReplayEntryScript(resolvedPath: string, inputPath: string): string {

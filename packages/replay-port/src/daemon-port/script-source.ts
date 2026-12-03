@@ -8,7 +8,7 @@ export function readReplayScriptSourceFile(
   bundle: ReplayScriptSourceBundle,
   resolvedPath: string,
 ): string {
-  const script = bundle.files[resolvedPath];
+  const script = Object.hasOwn(bundle.files, resolvedPath) ? bundle.files[resolvedPath] : undefined;
   if (script === undefined) {
     throw new AppError(
       'INVALID_ARGS',
