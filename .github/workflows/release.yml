@@ -85,8 +85,12 @@ jobs:
     permissions:
       contents: read
     cache-mode: none
+    # The helper keystore secrets live only in the protected `release` environment, so PR dry
+    # runs never receive them and sign with a throwaway key.
+    environment: ${{ needs.plan.outputs.mode != 'dry-run' && 'release' || '' }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      AGENT_DEVICE_ANDROID_HELPER_RELEASE: ${{ needs.plan.outputs.mode != 'dry-run' && '1' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -112,6 +116,13 @@ jobs:
       # Exports AGENT_DEVICE_ANDROID_BUILD_TOOLS, which the helper build requires on CI.
       - name: Setup Android SDK
         uses: ./.github/actions/setup-android-sdk
+
+      - name: Setup Android helper signing
+        if: needs.plan.outputs.mode != 'dry-run'
+        uses: ./.github/actions/setup-android-helper-signing
+        with:
+          keystore-base64: ${{ secrets.ANDROID_HELPER_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
 
       - name: Stamp release version
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"

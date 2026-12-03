@@ -11,7 +11,7 @@ import {
   type AndroidAdbProvider,
 } from './adb-executor.ts';
 import type { AndroidAdbPackageInstallOptions } from './adb-transfer.ts';
-import { attachAndroidHelperInstallTimeoutHint } from './adb-failure.ts';
+import { attachAndroidHelperInstallTimeoutHint, classifyAndroidAdbFailure } from './adb-failure.ts';
 import { requireAndroidAdbHost } from './adb-host.ts';
 import {
   ANDROID_HELPER_INSTALL_STATE_REASONS,
@@ -39,6 +39,51 @@ export async function installAndroidHelperPackage(
   } catch (error) {
     throw attachAndroidHelperInstallTimeoutHint(error);
   }
+}
+
+/**
+ * Installs a helper over the installed one. `install -r` refuses a versionCode downgrade, so a
+ * newer helper is removed first. A helper signed with another key cannot be updated in place, so
+ * it is removed and the install runs once more.
+ */
+export async function installAndroidHelperReplacingInstalled(
+  adb: AndroidAdbExecutor,
+  apkPath: string,
+  packageName: string,
+  options: AndroidAdbPackageInstallOptions & { uninstallFirst: boolean },
+): Promise<AndroidAdbExecutorResult> {
+  const { uninstallFirst, ...installOptions } = options;
+  const uninstall = async () =>
+    await adb(['uninstall', packageName], {
+      allowFailure: true,
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+    });
+  const install = async () =>
+    await installAndroidHelperPackage(apkPath, {
+      ...installOptions,
+      replace: true,
+      allowFailure: true,
+    });
+  if (uninstallFirst) await uninstall();
+  const result = await install();
+  const failure =
+    result.failure === undefined
+      ? classifyAndroidAdbFailure(result.stderr, result.stdout)
+      : result.failure;
+  if (result.exitCode === 0 || failure?.reason !== 'install_update_incompatible') return result;
+  const uninstalled = await uninstall();
+  const retry = await install();
+  if (retry.exitCode === 0 || !uninstalled.stderr) return retry;
+  return {
+    ...retry,
+    stderr: [
+      retry.stderr,
+      `Previous uninstall stderr after INSTALL_FAILED_UPDATE_INCOMPATIBLE: ${uninstalled.stderr}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
 }
 
 async function ensureAndroidHelperPackageInstalled(options: {
@@ -103,15 +148,10 @@ async function ensureAndroidHelperPackageInstalled(options: {
     };
   }
 
-  // `install -r` refuses a versionCode downgrade, so a newer helper is removed first.
-  if (state.reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason) {
-    await adb(['uninstall', packageName], { allowFailure: true, timeoutMs: installTimeoutMs });
-  }
-  const result = await installAndroidHelperPackage(apkPath, {
+  const result = await installAndroidHelperReplacingInstalled(adb, apkPath, packageName, {
     provider: adbProvider,
-    replace: true,
-    allowFailure: true,
     timeoutMs: installTimeoutMs,
+    uninstallFirst: state.reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason,
   });
   if (result.exitCode !== 0) {
     throw androidAdbResultError(`Failed to install ${helperLabel}`, result, {
