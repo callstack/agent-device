@@ -1,7 +1,7 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   inspectInstalledAndroidHelper,
-  installAndroidHelperPackage,
+  installAndroidHelperReplacingInstalled,
   readAndroidHelperBaseApkPath,
   readInstalledAndroidHelperVersionCode,
   verifyAndroidHelperApkChecksum,
@@ -157,8 +157,8 @@ export async function ensureAndroidSnapshotHelper(options: {
 
   let result: Awaited<ReturnType<AndroidAdbExecutor>>;
   try {
-    result = await installAndroidSnapshotHelper(adb, options.adbProvider ?? adb, artifact.apkPath, {
-      packageName,
+    result = await installAndroidHelperReplacingInstalled(adb, artifact.apkPath, packageName, {
+      provider: options.adbProvider ?? adb,
       uninstallFirst:
         reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason ||
         (installedVersionCode !== undefined && installedVersionCode > versionCode),
@@ -209,60 +209,4 @@ function normalizeAdbProvider(
 ): AndroidAdbProvider {
   if (!provider) return { exec: adb };
   return typeof provider === 'function' ? { exec: provider } : provider;
-}
-
-async function installAndroidSnapshotHelper(
-  adb: AndroidAdbExecutor,
-  adbProvider: AndroidAdbProvider | AndroidAdbExecutor,
-  apkPath: string,
-  options: {
-    packageName: string;
-    /** `install -r` refuses a versionCode downgrade, so a newer helper is removed first. */
-    uninstallFirst: boolean;
-    timeoutMs?: number;
-    signal?: AbortSignal;
-  },
-): Promise<Awaited<ReturnType<AndroidAdbExecutor>>> {
-  const uninstall = async () =>
-    await adb(['uninstall', options.packageName], {
-      allowFailure: true,
-      timeoutMs: options.timeoutMs,
-      signal: options.signal,
-    });
-  if (options.uninstallFirst) await uninstall();
-  const install = async () =>
-    await installAndroidHelperPackage(apkPath, {
-      allowFailure: true,
-      provider: adbProvider,
-      replace: true,
-      timeoutMs: options.timeoutMs,
-      signal: options.signal,
-    });
-
-  const result = await install();
-  if (result.exitCode === 0 || !isInstallUpdateIncompatible(result)) {
-    return result;
-  }
-
-  const uninstalled = await uninstall();
-  const retry = await install();
-  if (retry.exitCode === 0) {
-    return retry;
-  }
-
-  return {
-    ...retry,
-    stderr: [
-      retry.stderr,
-      uninstalled.stderr
-        ? `Previous uninstall stderr after INSTALL_FAILED_UPDATE_INCOMPATIBLE: ${uninstalled.stderr}`
-        : '',
-    ]
-      .filter(Boolean)
-      .join('\n'),
-  };
-}
-
-function isInstallUpdateIncompatible(result: { stdout: string; stderr: string }): boolean {
-  return `${result.stdout}\n${result.stderr}`.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE');
 }
