@@ -626,6 +626,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/host-kit/process',
     '@agent-device/host-kit/project-runtime',
     '@agent-device/host-kit/request',
+    '@agent-device/host-kit/response-body',
     '@agent-device/host-kit/retry',
     '@agent-device/host-kit/runtime-slots',
     '@agent-device/host-kit/runtime-transport-hints',
@@ -826,6 +827,7 @@ test('the real tree parses, declares, and passes R11', () => {
   assert.deepEqual([...providerWebDriverPackage.workspaceDependencies].sort(), [
     '@agent-device/capture-kit',
     '@agent-device/contracts',
+    '@agent-device/host-kit',
     '@agent-device/kernel',
     '@agent-device/xml',
   ]);

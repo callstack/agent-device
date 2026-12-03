@@ -162,6 +162,8 @@ export type LimrunFileDownload = Readonly<{
   instance?: { apiUrl: string; token: string };
   destinationPath: string;
   timeoutMs: number;
+  /** Defaults to the artifact size limit; a small metadata read passes its own budget. */
+  maxBytes?: number;
   signal?: AbortSignal;
 }>;
 

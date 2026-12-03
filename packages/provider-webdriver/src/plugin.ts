@@ -15,6 +15,7 @@ export type {
 
 export type { CloudWebDriverCapabilityOverrides } from './capabilities.ts';
 export {
+  admitCredentialedEndpoint,
   appFileUploadForm,
   appendUrlPath,
   createHubUploadApp,
