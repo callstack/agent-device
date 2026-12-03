@@ -134,3 +134,66 @@ test('a 403 answer survives a connection reset before the body finishes', async 
     details: { reason: 'revyl_upload_rejected', status: 403 },
   });
 });
+
+test('a request error after the body is sent fails the upload', async () => {
+  vi.spyOn(storageAdmission, 'approveDownloadSourceUrl').mockResolvedValue({
+    address: '203.0.113.1',
+    family: 4,
+  });
+  vi.spyOn(https, 'request').mockImplementation((() => {
+    const request: Writable = new Writable({
+      write: (_chunk, _encoding, done) => done(),
+      final: (done) => {
+        done();
+        setTimeout(() => request.emit('error', new Error('socket hang up')), 20);
+      },
+    });
+    return request;
+  }) as unknown as typeof https.request);
+  await expect(upload('https://storage.test/put')).rejects.toMatchObject({
+    details: { reason: 'revyl_upload_unreachable' },
+  });
+});
+
+/** Records the body bytes and answers 200 once the body ends. */
+function recordBody() {
+  const sent: Buffer[] = [];
+  const request = vi.spyOn(https, 'request').mockImplementation(
+    ((_url: URL, _options: https.RequestOptions, callback: (response: Readable) => void) =>
+      new Writable({
+        write: (chunk: Buffer, _encoding, done) => {
+          sent.push(chunk);
+          done();
+        },
+        final: (done) => {
+          callback(Object.assign(Readable.from([]), { statusCode: 200 }));
+          done();
+        },
+      })) as unknown as typeof https.request,
+  );
+  return { request, body: () => Buffer.concat(sent).toString() };
+}
+
+test('a build that grew after its stat sends only the stat-ed bytes', async () => {
+  vi.spyOn(storageAdmission, 'approveDownloadSourceUrl').mockResolvedValue({
+    address: '203.0.113.1',
+    family: 4,
+  });
+  const { body } = recordBody();
+  const { filePath } = await buildFile();
+  await uploadRevylArtifact('https://storage.test/put', { filePath, size: 5 }, 'x');
+  assert.equal(body(), 'apk-b');
+});
+
+test.each([20, 0])('a build shorter than its stat-ed %s bytes is unreachable', async (size) => {
+  vi.spyOn(storageAdmission, 'approveDownloadSourceUrl').mockResolvedValue({
+    address: '203.0.113.1',
+    family: 4,
+  });
+  const { request } = recordBody();
+  const { filePath } = await buildFile();
+  await expect(
+    uploadRevylArtifact('https://storage.test/put', { filePath, size }, 'x'),
+  ).rejects.toMatchObject({ details: { reason: 'revyl_upload_unreachable' } });
+  if (size === 0) assert.equal(request.mock.calls.length, 0);
+});
