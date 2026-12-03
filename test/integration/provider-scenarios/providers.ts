@@ -44,7 +44,7 @@ export function iosRunnerTouchReceiverReachesTarget(): ProviderScenarioProviderE
     command: 'ios.runner.touchReceiver',
     platform: 'apple',
     repeat: true,
-    result: (request) => ({
+    result: (request: unknown) => ({
       receiverRead: 'measured',
       receiverChain: [{ rect: (request as { targetRect?: unknown }).targetRect }],
     }),
