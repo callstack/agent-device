@@ -22,6 +22,8 @@ export type AndroidAdbExecutorOptions = {
   allowFailure?: boolean;
   timeoutMs?: number;
   binaryStdout?: boolean;
+  /** Max stdout/stderr bytes the process may write before the transport fails the call. */
+  maxBuffer?: number;
   stdin?: string | Buffer;
   signal?: AbortSignal;
   env?: Record<string, string | undefined>;
@@ -50,8 +52,6 @@ type AndroidAdbStdioOption = 'overlapped' | 'pipe' | 'ignore' | 'inherit';
 export type AndroidAdbSpawnOptions = Omit<AndroidAdbExecutorOptions, 'timeoutMs'> & {
   cwd?: string;
   detached?: boolean;
-  /** Max stdout/stderr bytes for synchronous runs (default Node ~1MB). */
-  maxBuffer?: number;
   stdio?:
     | AndroidAdbStdioOption
     | Array<AndroidAdbStdioOption | 'ipc' | Stream | number | null | undefined>;

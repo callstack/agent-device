@@ -28,7 +28,10 @@ import {
   executeAndroidTouchHelperPlan,
   readAndroidTouchHelperViewportReading,
 } from '../touch-helper.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_TOUCH_HELPER_MANIFEST as manifest,
   androidTouchHelperResultRecord as resultRecord,
@@ -372,13 +375,8 @@ test('a provider artifact that mismatches the live session helper stops it and r
       // Artifact B is already current on the device, so no install happens: the session started
       // by artifact A must be invalidated by the helper-identity guard, not the install path.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
-          return {
-            exitCode: 0,
-            stdout: `package:${providerArtifact.manifest.packageName} versionCode:999999`,
-            stderr: '',
-          };
-        }
+        const installedHelper = trustedInstalledSnapshotHelperResult(args, providerArtifact);
+        if (installedHelper) return installedHelper;
         instrumentArgs = [...args];
         return {
           exitCode: 0,
@@ -443,13 +441,8 @@ test('a same-version artifact with a different sha stops the live session and ru
       // A is reported already current by versionCode, so no install occurs: only the sha in the
       // session helper identity can reveal that the live session runs B's binary.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
-          return {
-            exitCode: 0,
-            stdout: `package:${artifactA.manifest.packageName} versionCode:999999`,
-            stderr: '',
-          };
-        }
+        const installedHelper = trustedInstalledSnapshotHelperResult(args, artifactA);
+        if (installedHelper) return installedHelper;
         instrumentArgs = [...args];
         return {
           exitCode: 0,

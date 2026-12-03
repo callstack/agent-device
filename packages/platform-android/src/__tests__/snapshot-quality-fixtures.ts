@@ -1,5 +1,8 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from './test-utils/android-snapshot-helper.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper.ts';
 
 export const androidSnapshotQualityDevice: DeviceInfo = {
@@ -12,15 +15,10 @@ export const androidSnapshotQualityDevice: DeviceInfo = {
 
 export const androidSnapshotQualityHelperArtifact = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT;
 
-const installedHelperProbe = {
-  exitCode: 0,
-  stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-  stderr: '',
-};
-
 export function androidSnapshotQualityHelperAdb(xml: string): AndroidAdbExecutor {
   return async (args) => {
-    if (args.includes('--show-versioncode')) return installedHelperProbe;
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
       return { exitCode: 0, stdout: '', stderr: '' };
     }

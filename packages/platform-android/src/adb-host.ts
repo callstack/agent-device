@@ -102,7 +102,7 @@ export type AndroidAdbHost = Readonly<{
   }): Promise<{ apkPath: string; manifest: Manifest }>;
   /** Shared helper APK install/version-check/checksum lifecycle. */
   ensureHelperInstalled(
-    config: Readonly<{ cache: Set<string>; installTimeoutMs: number; helperLabel: string }>,
+    config: Readonly<{ cache: Map<string, string>; installTimeoutMs: number; helperLabel: string }>,
     request: Readonly<{
       adb: AndroidAdbExecutor;
       adbProvider: AndroidAdbProvider;
