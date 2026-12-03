@@ -982,6 +982,7 @@ These reasons can come from more than one command.
 | `limrun_download_http_error` | The instance refused the download; its HTTP status answers for the refusal. |
 | `limrun_download_timeout` | The transfer's own deadline passed before the file reached disk. |
 | `limrun_download_failed` | The request or transfer failed, including when an authenticated endpoint redirects. |
+| `limrun_download_too_large` | The download body is larger than the byte budget, so the transfer stopped. |
 | `limrun_download_endpoint_blocked` | An authenticated download requires HTTPS on the instance origin. |
 | `limrun_instance_command_failed` | The instance refused or could not answer the command; its text, with this session's credential removed, is the message. |
 | `limrun_file_response_invalid` | The instance returned an unreadable JSON reply for a simulator file operation. |
@@ -1070,6 +1071,13 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `provider_instance_unallocated` | The provider connection has no live instance. Allocate one with open, boot, or leases.allocate. |
+
+### Provider response
+
+| Reason | Meaning |
+| --- | --- |
+| `provider_response_too_large` | A provider response body is larger than the byte budget its caller allows. |
+| `provider_redirect_refused` | A provider answered a credentialed request with a redirect, which the sender never follows. |
 
 ### Provider runtime admission
 

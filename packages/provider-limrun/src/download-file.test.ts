@@ -369,3 +369,17 @@ test.each(['http://127.0.0.1', 'http://localhost.', 'http://instance.example'])(
     }
   },
 );
+
+test('a download past its byte budget fails typed and leaves no file', async () => {
+  const url = await serve((_request, response) => {
+    response.end('ftypisom-payload');
+  });
+  const destinationPath = path.join(await mkdtempForTest('limrun-download-'), 'clip.mp4');
+
+  await expect(
+    downloadLimrunFile({ url, destinationPath, timeoutMs: 5_000, maxBytes: 4 }),
+  ).rejects.toMatchObject({
+    details: { reason: 'limrun_download_too_large', limitBytes: 4 },
+  });
+  expect(fs.existsSync(destinationPath)).toBe(false);
+});

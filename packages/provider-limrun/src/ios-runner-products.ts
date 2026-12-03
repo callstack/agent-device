@@ -8,6 +8,10 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
+import {
+  PROVIDER_METADATA_BODY_LIMIT_BYTES,
+  readBoundedResponseText,
+} from '@agent-device/host-kit/response-body';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import { downloadLimrunFile } from './download-file.ts';
 
@@ -158,6 +162,7 @@ async function downloadReleaseRunner(
     url: `${release}/${name}.manifest.json`,
     destinationPath: manifestPath,
     timeoutMs: 120_000,
+    maxBytes: PROVIDER_METADATA_BODY_LIMIT_BYTES,
     signal: input.signal,
   });
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as Record<string, unknown>;
@@ -309,8 +314,9 @@ export async function uploadLimrunRunnerProducts(
           },
         );
       }
+      const text = await readBoundedResponseText(response);
       try {
-        return (await response.json()) as { ok?: boolean; needFull?: string[] };
+        return JSON.parse(text) as { ok?: boolean; needFull?: string[] };
       } catch {
         signal.throwIfAborted();
         throw limrunRunnerError('uploadFailed', 'Limrun runner upload returned invalid JSON', {

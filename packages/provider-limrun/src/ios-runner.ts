@@ -3,6 +3,7 @@ import { createInstanceStreamScrubber, safeInstanceErrorText } from './error-tex
 import { scrubInstanceDiagnostic } from './instance-error-scrubbing.ts';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import type { DeadlineClock } from '@agent-device/host-kit/retry';
+import { readBoundedResponseText } from '@agent-device/host-kit/response-body';
 import { createLimrunAppleToolProvider } from './ios-tools.ts';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
 import { createLimrunAppleApplicationTools } from './ios-application-tools.ts';
@@ -185,9 +186,10 @@ export async function createLimrunIosRunner(
             launchSignal,
           );
           if (!result.ok) {
-            const responseText = await awaitWithSignal(result.text(), launchSignal).catch(
-              () => undefined,
-            );
+            const responseText = await awaitWithSignal(
+              readBoundedResponseText(result),
+              launchSignal,
+            ).catch(() => undefined);
             const failure = limrunRunnerError(
               result.status === 409 ? 'xctestSlotOccupied' : 'launchFailed',
               `Limrun XCTest launch failed (${result.status})`,

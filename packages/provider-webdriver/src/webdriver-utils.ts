@@ -12,6 +12,8 @@ import {
   type ProviderDeviceOrientation,
 } from '@agent-device/contracts/remote';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
+import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
+import { readBoundedResponseText, refuseRedirect } from '@agent-device/host-kit/response-body';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
 
 /** Why an app upload to the provider failed. */
@@ -74,6 +76,12 @@ export function withTrailingSlash(url: URL): URL {
 
 type HubCredentials = { username: string; accessKey: string };
 
+/** Refuses a cleartext public endpoint before a credential is built for it. */
+export function admitCredentialedEndpoint(endpoint: string | URL): URL {
+  admitCredentialDestination(String(endpoint), process.env);
+  return new URL(endpoint);
+}
+
 /**
  * A multipart form carrying the local app file under the hub's field name. Upload APIs take one
  * regular file, so anything else (an extracted `.app` directory, a missing path) is refused here,
@@ -126,11 +134,13 @@ export async function postHubAppUpload(
   },
   signal?: AbortSignal,
 ): Promise<string> {
+  const endpoint = admitCredentialedEndpoint(options.endpoint);
   const timeoutSignal = AbortSignal.timeout(HUB_APP_UPLOAD_TIMEOUT_MS);
   let response: Response;
   let json: unknown;
   try {
-    response = await fetch(options.endpoint, {
+    response = await fetch(endpoint, {
+      redirect: 'manual',
       method: 'POST',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
@@ -139,9 +149,10 @@ export async function postHubAppUpload(
       body: form,
       signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
     });
+    await refuseRedirect(response);
     json = await readProviderJsonBody(response);
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || error instanceof AppError) throw error;
     const timedOut = timeoutSignal.aborted;
     throw new AppError(
       'COMMAND_FAILED',
@@ -262,14 +273,17 @@ export async function fetchProviderVerificationJson(
 ): Promise<unknown> {
   const { service, unauthorizedHint, networkHint } = options.hints;
   const serviceHint = `Retry connect or check the ${service} service status.`;
+  const destination = options.auth ? admitCredentialedEndpoint(endpoint) : endpoint;
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch(destination, {
+      redirect: options.auth ? 'manual' : 'follow',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
       },
       signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
     });
+    if (options.auth) await refuseRedirect(response);
     if (!response.ok) {
       const unauthorized = response.status === 401 || response.status === 403;
       throw new AppError(
@@ -313,18 +327,22 @@ export async function fetchProviderSessionDetails(
     service: string;
   },
 ): Promise<Record<string, unknown>> {
+  const destination = admitCredentialedEndpoint(endpoint);
   let response: Response;
   let json: unknown;
   try {
-    response = await fetch(endpoint, {
+    response = await fetch(destination, {
+      redirect: 'manual',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         Authorization: basicAuthHeader(options.auth),
       },
       signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
     });
+    await refuseRedirect(response);
     json = await readProviderJsonBody(response);
   } catch (error) {
+    if (error instanceof AppError) throw error;
     throw new AppError(
       'COMMAND_FAILED',
       `${options.service} session details lookup failed.`,
@@ -347,7 +365,7 @@ export async function fetchProviderSessionDetails(
 
 /** A provider response body parsed as JSON, or `undefined` when it is empty or not JSON (a gateway error page). */
 async function readProviderJsonBody(response: Response): Promise<unknown> {
-  const text = await response.text();
+  const text = await readBoundedResponseText(response);
   if (text.length === 0) return undefined;
   try {
     return JSON.parse(text) as unknown;

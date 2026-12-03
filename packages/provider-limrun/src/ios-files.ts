@@ -12,6 +12,10 @@ import {
   createRequestCanceledError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import {
+  PROVIDER_METADATA_BODY_LIMIT_BYTES,
+  readBoundedResponseText,
+} from '@agent-device/host-kit/response-body';
 import { downloadLimrunFile } from './download-file.ts';
 import type { LimrunIosHost } from './ios-host.ts';
 
@@ -26,8 +30,9 @@ const LIMRUN_FILE_REASONS = {
 } as const satisfies ReasonTable<'limrun'>;
 
 async function readFileReply<T>(response: Response, signal: AbortSignal): Promise<T> {
+  const text = await readBoundedResponseText(response);
   try {
-    return (await response.json()) as T;
+    return JSON.parse(text) as T;
   } catch {
     signal.throwIfAborted();
     throw new AppError('COMMAND_FAILED', 'Limrun file operation returned invalid JSON', {
@@ -220,6 +225,7 @@ export async function readLimrunAppInfo(
       instance: access,
       destinationPath,
       timeoutMs,
+      maxBytes: PROVIDER_METADATA_BODY_LIMIT_BYTES,
       signal,
     });
     return parsePlist(await fs.readFile(destinationPath, { signal }));

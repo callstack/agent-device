@@ -537,3 +537,65 @@ for (const row of ROWS) {
     });
   });
 }
+
+function hasReason(reason: string, limitBytes?: number) {
+  return (error: unknown) =>
+    error instanceof AppError &&
+    error.details?.reason === reason &&
+    (limitBytes === undefined || error.details?.limitBytes === limitBytes);
+}
+
+const credentialed = {
+  clientVersion: 'test',
+  endpoint: 'https://provider.example/wd/hub',
+  auth: { username: 'name', accessKey: 'key' },
+  requestPolicy: { retryAttempts: 0 },
+};
+
+function oversizedBody(bytes: number, cancel: () => void): Response {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(bytes));
+      },
+      cancel,
+    }),
+  );
+}
+
+test('a credentialed transport refuses a public http endpoint unless the override is set', () => {
+  const options = { ...credentialed, endpoint: 'http://provider.example/wd/hub' };
+  assert.throws(() => new WebDriverTransport(options), hasReason('insecure_credential_transport'));
+  vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
+  assert.doesNotThrow(() => new WebDriverTransport(options));
+});
+
+test('a credentialed redirect is refused with a typed reason', async () => {
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(init?.redirect, 'manual');
+    return new Response(null, { status: 307, headers: { location: 'https://elsewhere.test/' } });
+  };
+  await assert.rejects(
+    new WebDriverTransport(credentialed).requestValue('GET', 'status'),
+    hasReason('provider_redirect_refused'),
+  );
+});
+
+test('an oversized answer is canceled at the text budget, and a screenshot gets the large budget', async () => {
+  const cancel = vi.fn();
+  globalThis.fetch = async () => oversizedBody(1024 * 1024 + 1, cancel);
+  const transport = new WebDriverTransport(credentialed);
+  await assert.rejects(
+    transport.requestValue('GET', 'status'),
+    hasReason('provider_response_too_large', 1024 * 1024),
+  );
+  assert.equal(cancel.mock.calls.length, 1);
+  globalThis.fetch = async () => oversizedBody(32 * 1024 * 1024 + 1, cancel);
+  await assert.rejects(
+    transport.requestValue('GET', 'screenshot', undefined, {
+      responseLimitBytes: 32 * 1024 * 1024,
+    }),
+    hasReason('provider_response_too_large', 32 * 1024 * 1024),
+  );
+  assert.equal(cancel.mock.calls.length, 2);
+});

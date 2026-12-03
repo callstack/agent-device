@@ -7,6 +7,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import { asOptionalRecord } from '@agent-device/kernel/record';
 import {
   appendUrlPath,
+  fetchProviderSessionDetails,
+  fetchProviderVerificationJson,
   appFileUploadForm,
   createHubUploadApp,
   postHubAppUpload,
@@ -367,4 +369,46 @@ test('a local app artifact must be an existing file under the connect cwd', asyn
     code: 'INVALID_ARGS',
     message: `Example app file not found: ${path.resolve(tempDir, '.')}`,
   });
+});
+
+function hasReason(reason: string) {
+  return (error: unknown) => error instanceof AppError && error.details?.reason === reason;
+}
+
+test('credentialed provider requests refuse a public http endpoint before fetch', async () => {
+  const fetchCalls = vi.fn();
+  globalThis.fetch = fetchCalls;
+  const endpoint = 'http://provider.example/api';
+  const blocked = hasReason('insecure_credential_transport');
+  await assert.rejects(postHubAppUpload(new FormData(), { ...hub, endpoint }), blocked);
+  await assert.rejects(
+    fetchProviderSessionDetails(endpoint, {
+      clientVersion: hub.clientVersion,
+      auth: hub.auth,
+      service: hub.service,
+    }),
+    blocked,
+  );
+  await assert.rejects(
+    fetchProviderVerificationJson(endpoint, {
+      clientVersion: hub.clientVersion,
+      auth: hub.auth,
+      hints: { service: hub.service, unauthorizedHint: 'credentials', networkHint: 'network' },
+    }),
+    blocked,
+  );
+  assert.equal(fetchCalls.mock.calls.length, 0);
+});
+
+test('a credentialed upload refuses a redirect and an oversized reply', async () => {
+  globalThis.fetch = async () => new Response(null, { status: 302, headers: { location: '/x' } });
+  await assert.rejects(
+    postHubAppUpload(new FormData(), hub),
+    hasReason('provider_redirect_refused'),
+  );
+  globalThis.fetch = async () => new Response(new Uint8Array(1024 * 1024 + 1));
+  await assert.rejects(
+    postHubAppUpload(new FormData(), hub),
+    hasReason('provider_response_too_large'),
+  );
 });

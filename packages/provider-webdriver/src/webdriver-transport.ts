@@ -1,8 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DiagnosticEventInput } from '@agent-device/contracts/host-diagnostics';
 import { AppError, type DispatchDisclosure, type ReasonTable } from '@agent-device/kernel/errors';
+import { readBoundedResponseText, refuseRedirect } from '@agent-device/host-kit/response-body';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
-import { basicAuthHeader, trimLeadingSlash, withTrailingSlash } from './webdriver-utils.ts';
+import {
+  admitCredentialedEndpoint,
+  basicAuthHeader,
+  trimLeadingSlash,
+  withTrailingSlash,
+} from './webdriver-utils.ts';
 
 /** Why a WebDriver request failed at the transport. */
 const WEBDRIVER_TRANSPORT_REASONS = {
@@ -91,6 +97,8 @@ export type WebDriverRequestOverrides = {
   timeoutMs?: number;
   /** Request-bound cancellation supplied by a runtime binding. */
   signal?: AbortSignal;
+  /** Byte budget for a successful answer; an unsuccessful answer always gets the text budget. */
+  responseLimitBytes?: number;
 };
 
 export type WebDriverTransportOptions = {
@@ -112,6 +120,7 @@ type ResolvedWebDriverRequestOverrides = {
   timeoutMs: number;
   retryAttempts: number;
   signal?: AbortSignal;
+  responseLimitBytes?: number;
 };
 
 type ResolvedWebDriverRequestPolicy = Required<
@@ -145,7 +154,9 @@ export class WebDriverTransport {
 
   constructor(options: WebDriverTransportOptions) {
     this.diagnostics = options.diagnostics;
-    this.endpoint = withTrailingSlash(new URL(options.endpoint));
+    this.endpoint = withTrailingSlash(
+      options.auth ? admitCredentialedEndpoint(options.endpoint) : new URL(options.endpoint),
+    );
     this.headers = {
       ...agentDeviceRequestHeaders(options.clientVersion),
       ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
@@ -180,6 +191,7 @@ export class WebDriverTransport {
         overrides?.retryAttempts ?? (idempotent ? this.requestPolicy.retryAttempts : 0),
       timeoutMs: overrides?.timeoutMs ?? this.requestPolicy.timeoutMs,
       signal: overrides?.signal,
+      responseLimitBytes: overrides?.responseLimitBytes,
     });
   }
 
@@ -192,7 +204,7 @@ export class WebDriverTransport {
     let lastError: unknown;
     for (let attempt = 0; attempt <= overrides.retryAttempts; attempt += 1) {
       try {
-        return await this.requestOnce(method, path, body, overrides.timeoutMs, overrides.signal);
+        return await this.requestOnce(method, path, body, overrides);
       } catch (error) {
         lastError = error;
         if (
@@ -210,16 +222,9 @@ export class WebDriverTransport {
     method: string,
     path: string,
     body: unknown,
-    timeoutMs: number,
-    requestSignal?: AbortSignal,
+    overrides: ResolvedWebDriverRequestOverrides,
   ): Promise<WebDriverAnswer> {
-    const { ok, status, text } = await this.fetchWebDriver(
-      method,
-      path,
-      body,
-      timeoutMs,
-      requestSignal,
-    );
+    const { ok, status, text } = await this.fetchWebDriver(method, path, body, overrides);
     if (ok)
       return { status, value: readWebDriverValue(text ? parseJsonResponse(text, status) : {}) };
     const parsed = text ? parseJsonBody(text) : { json: {} };
@@ -245,8 +250,7 @@ export class WebDriverTransport {
     method: string,
     path: string,
     body: unknown,
-    timeoutMs: number,
-    requestSignal?: AbortSignal,
+    { timeoutMs, signal: requestSignal, responseLimitBytes }: ResolvedWebDriverRequestOverrides,
   ): Promise<Pick<Response, 'ok' | 'status'> & { text: string }> {
     const url = new URL(trimLeadingSlash(path), this.endpoint);
     const payload = body === undefined && method === 'POST' ? EMPTY_POST_BODY : body;
@@ -257,6 +261,7 @@ export class WebDriverTransport {
     try {
       response = await fetch(url, {
         method,
+        redirect: 'manual',
         headers: {
           Accept: 'application/json',
           ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -269,8 +274,14 @@ export class WebDriverTransport {
       throw classifyWebDriverFetchFailure(error, failure, 'request');
     }
     try {
-      return { ok: response.ok, status: response.status, text: await response.text() };
+      await refuseRedirect(response);
+      return {
+        ok: response.ok,
+        status: response.status,
+        text: await readBoundedResponseText(response, response.ok ? responseLimitBytes : undefined),
+      };
     } catch (error) {
+      if (error instanceof AppError) throw error;
       throw classifyWebDriverFetchFailure(error, failure, 'response');
     }
   }
