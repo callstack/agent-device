@@ -323,10 +323,14 @@ extension RunnerTests {
 
   /// The frame `app`'s root must equal, at the origin, to prove that the app fills the screen, else
   /// `.null` (`RunnerFullScreenProofFrame`). `soleScreenSize` is read only when the AXRuntime probe
-  /// proves nothing.
-  static func fullScreenFrame(of app: XCUIApplication, soleScreenSize: () -> CGSize) -> CGRect {
+  /// proves nothing. `evidence`, when set, receives what the probe proved.
+  static func fullScreenFrame(
+    of app: XCUIApplication,
+    soleScreenSize: () -> CGSize,
+    evidence: UnsafeMutablePointer<RunnerFullScreenEvidence>? = nil
+  ) -> CGRect {
     #if os(iOS)
-      return RunnerFullScreenApplicationFrame(app, soleScreenSize)
+      return RunnerFullScreenApplicationFrame(app, soleScreenSize, evidence)
     #else
       return .null
     #endif

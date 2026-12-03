@@ -150,11 +150,14 @@ FOUNDATION_EXPORT CGRect RunnerFullScreenProofFrame(
 // The frame `RunnerFullScreenProofFrame` decides for `application`, from the AXRuntime probe and,
 // only when that probe proves nothing, `soleScreenSize`. Neither read walks the app's tree, so it
 // answers while XCTest's accessibility channel is penalized. `XCUIScreen` is main-actor isolated, so
-// a caller off the main thread supplies a size that was read on main.
+// a caller off the main thread supplies a size that was read on main. When `evidence` is set, it
+// receives the probe's evidence, so a caller can tell a proof that failed from a proof that the app
+// does not fill the screen.
 #if TARGET_OS_IOS
 FOUNDATION_EXPORT CGRect RunnerFullScreenApplicationFrame(
   id application,
-  CGSize (^NS_NOESCAPE soleScreenSize)(void)
+  CGSize (^NS_NOESCAPE soleScreenSize)(void),
+  RunnerFullScreenEvidence *_Nullable evidence
 );
 #endif
 

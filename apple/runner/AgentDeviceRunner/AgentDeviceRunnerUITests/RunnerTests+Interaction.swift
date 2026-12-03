@@ -544,8 +544,14 @@ extension RunnerTests {
   @MainActor
   func probeTouchReceiver(app: XCUIApplication, point: CGPoint, targetFrame: CGRect) -> Response {
 #if os(iOS)
-    if Self.fullScreenFrame(of: app, soleScreenSize: { commandSoleScreenSize() }).isNull {
-      return Response(ok: true, data: DataPayload(receiverRead: "windowed"))
+    var evidence = RunnerFullScreenEvidence.unknown
+    let fullScreenFrame = Self.fullScreenFrame(
+      of: app,
+      soleScreenSize: { commandSoleScreenSize() },
+      evidence: &evidence
+    )
+    if let read = Self.unmeasuredTouchReceiverRead(fullScreenFrame: fullScreenFrame, evidence: evidence) {
+      return Response(ok: true, data: DataPayload(receiverRead: read))
     }
     if let chain = RunnerAXSnapshotBridge.touchReceiverChain(at: point, targetFrame: targetFrame) {
       let elements = chain.compactMap(TouchReceiverElementPayload.init)
@@ -555,6 +561,17 @@ extension RunnerTests {
     }
 #endif
     return Response(ok: true, data: DataPayload(receiverRead: "failed"))
+  }
+
+  /// The touch receiver read that answers without a hit test, or nil when the app fills the screen.
+  /// Evidence that the app does not fill the screen answers `windowed`. A proof that failed answers
+  /// `failed`, so the press refuses instead of dispatching unchecked.
+  static func unmeasuredTouchReceiverRead(
+    fullScreenFrame: CGRect,
+    evidence: RunnerFullScreenEvidence
+  ) -> String? {
+    guard fullScreenFrame.isNull else { return nil }
+    return evidence == .unknown ? "failed" : "windowed"
   }
 
   func queryElement(app: XCUIApplication, selectorKey: String, selectorValue: String) throws -> Response {
