@@ -283,7 +283,7 @@ async function finishSessionScreenRecording(params: {
     return;
   const { retainSessionRecording } = await import('./recording-outputs.ts');
   if (record.envelope.metadata?.suiteRecordingArchivePath !== undefined)
-    params.sessionStore.committedSuiteRecordings.add(record.envelope.fence.token);
+    params.sessionStore.noteSuiteRecordingCommitted(record.envelope.fence.token);
   retainSessionRecording(params.ref, record.envelope);
 }
 

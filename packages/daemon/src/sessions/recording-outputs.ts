@@ -124,7 +124,7 @@ export async function collectSuiteRecordingOutputs(
     );
     if (record.status !== 'decoded' || record.envelope.lifecycle !== 'completed') return [];
     const { envelope } = record;
-    if (!store.committedSuiteRecordings.has(envelope.fence.token)) return [];
+    if (!store.hasSuiteRecordingCommit(envelope.fence.token)) return [];
     const archivePath = envelope.metadata?.suiteRecordingArchivePath;
     if (
       typeof archivePath !== 'string' ||
@@ -150,8 +150,7 @@ export async function collectSuiteRecordingOutputs(
       copied.push(target);
       await assertArchiveSource(file.path, file.sourceIdentity);
     }
-    store.committedSuiteRecordings.delete(envelope.fence.token);
-    return publishVerifiedRecording(envelope, recording, true).map(
+    const published = publishVerifiedRecording(envelope, recording, true).map(
       ({ artifactId, fileName }, index) => ({
         session: ref.address,
         artifactId,
@@ -159,6 +158,8 @@ export async function collectSuiteRecordingOutputs(
         path: copied[index],
       }),
     );
+    store.consumeSuiteRecordingCommit(envelope.fence.token);
+    return published;
   } catch (error) {
     await Promise.allSettled(copied.map((file) => fs.promises.unlink(file)));
     emitDiagnostic({

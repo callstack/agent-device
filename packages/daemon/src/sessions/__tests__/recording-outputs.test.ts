@@ -501,7 +501,7 @@ test('a teardown that replays a committed recording does not publish it', async 
 test.each([
   { name: 'committed', replayed: false, published: 1 },
   { name: 'replayed', replayed: true, published: 0 },
-])('suite cleanup publishes a recording only when its stop $name it', async (c) => {
+])('suite cleanup publishes a recording only when its stop was $name', async (c) => {
   const harness = makeRecordRuntimeHarness('agent-device-suite-recording-', {
     sessionName: ADDRESS,
     lease: { backend: 'ios-simulator', leaseId: LEASE_ID, tenantId: TENANT, runId: 'run-1' },

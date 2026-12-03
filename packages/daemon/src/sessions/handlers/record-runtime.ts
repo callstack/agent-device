@@ -467,7 +467,7 @@ async function stopRecording(
   if (ref) retireRecordOnlySession(params.sessionStore, ref);
   if (envelope.metadata?.suiteRecordingArchivePath) {
     if (stopped.publishesOutputs)
-      params.sessionStore.committedSuiteRecordings.add(envelope.fence.token);
+      params.sessionStore.noteSuiteRecordingCommitted(envelope.fence.token);
     return { ok: true, data: { recording: 'stopped' } };
   }
   const remote =

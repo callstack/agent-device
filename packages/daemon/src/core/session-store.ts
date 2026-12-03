@@ -105,14 +105,27 @@ export class SessionStore {
   private readonly journalRemovals = new Map<SessionRef['lifetime'], Promise<void>>();
   private readonly retainedExecutionHosts = new Map<string, RetainedExecutionHost>();
   private acceptingSessions = true;
-  /**
-   * Fence tokens of suite recordings whose completion a live stop committed. A replay or a recovery
-   * never adds one, so only the committing stop lets the suite archive publish the recording.
-   */
-  readonly committedSuiteRecordings = new Set<string>();
+  private readonly committedSuiteRecordings = new Set<string>();
   private readonly runtimeHints = new Map<string, StoredRuntimeHints>();
   private readonly sessionsDir: string;
   private readonly scriptWriter: SessionScriptWriter;
+
+  /**
+   * Records a suite recording whose completion a live stop or a session teardown committed. A
+   * replay or a recovery never records one, so only the committing caller lets the suite archive
+   * publish the recording.
+   */
+  noteSuiteRecordingCommitted(token: string): void {
+    this.committedSuiteRecordings.add(token);
+  }
+
+  hasSuiteRecordingCommit(token: string): boolean {
+    return this.committedSuiteRecordings.has(token);
+  }
+
+  consumeSuiteRecordingCommit(token: string): void {
+    this.committedSuiteRecordings.delete(token);
+  }
 
   /**
    * The runtime host this store's sessions live on. Script targets are recorded relative to its
