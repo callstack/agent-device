@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
-import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import {
   createRpcPreauthSlots,
   timingSafeStringEqual,
@@ -332,6 +331,7 @@ async function authenticateCaller(
       ...(rpcBody !== undefined ? { body: rpcBody } : {}),
     }),
   );
+  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
   let result;
   try {
     result = await awaitWithSignal(Promise.resolve(authentication), preauth?.signal);
