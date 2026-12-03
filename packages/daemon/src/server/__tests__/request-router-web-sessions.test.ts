@@ -8,6 +8,7 @@ import {
   type WebSessionIdentity,
 } from '@agent-device/kernel/device';
 import {
+  ANDROID_DEVICE,
   WEB_DESKTOP_DEVICE,
   closeLoopbackServer,
   createTestHostEnvironment,
@@ -269,6 +270,48 @@ test('remote close can release an existing web session', async () => {
   });
   expect(result).toMatchObject({ ok: true });
   expect(store.get('existing-web')).toBeUndefined();
+});
+
+const androidSerial = { platform: 'android' as const, serial: ANDROID_DEVICE.id };
+test.each([
+  { command: 'devices', flags: {}, refused: false },
+  { command: 'session_list', flags: {}, refused: false },
+  { command: 'lease_allocate', flags: {}, refused: false },
+  { command: 'artifacts', flags: {}, refused: false },
+  { command: 'doctor', flags: { remote: true }, leased: true, refused: false },
+  { command: 'capabilities', flags: androidSerial, refused: false },
+  { command: 'apps', flags: androidSerial, refused: false },
+  { command: 'doctor', flags: {}, leased: true, refused: true },
+  { command: 'capabilities', flags: {}, refused: true },
+])('remote $command $flags at a web session address: refused=$refused', async (row) => {
+  mockResolveTargetDevice.mockImplementation(async (flags, options) =>
+    (flags as { serial?: string }).serial ? ANDROID_DEVICE : webSessionResolution(flags, options),
+  );
+  const store = makeSessionStore('agent-device-remote-web-detached-');
+  const leaseRegistry = new LeaseRegistry();
+  const lease = row.leased ? leaseRegistry.allocateLease({ tenantId: 't', runId: 'r' }) : undefined;
+  store.publish(
+    'existing-web',
+    makeSession('existing-web', {
+      device: WEB_DESKTOP_DEVICE,
+      sessionScope: { kind: 'named-local' },
+      ...(lease && { lease }),
+    }),
+  );
+  const result = await createOpenHandler(
+    store,
+    leaseRegistry,
+  )({
+    token: 'test-token',
+    session: 'existing-web',
+    command: row.command,
+    positionals: [],
+    flags: row.flags,
+    meta: { requestId: `remote-${row.command}`, sessionExplicit: true, leaseId: lease?.leaseId },
+    internal: { publicNetworkOnly: true },
+  });
+  const reason = result.ok ? undefined : result.error.details?.reason;
+  expect(reason === 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED').toBe(row.refused);
 });
 
 test('local web open is unaffected by the remote web refusal', async () => {

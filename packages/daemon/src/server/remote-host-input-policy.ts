@@ -4,6 +4,13 @@ import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { validateAndNormalizeBatchSteps } from '@agent-device/command-registry/batch';
 import { DEFAULT_BATCH_MAX_STEPS } from '@agent-device/contracts/command';
 import type { DaemonRequest } from '../core/daemon-request.ts';
+import type { SessionState } from '../core/session-state.ts';
+import { listSessionSelectorConflicts } from '../core/session-selector.ts';
+import { hasExplicitDeviceSelector } from '../core/device/device-selector-intent.ts';
+import {
+  isDetachedFromSessionDevice,
+  shouldPreferExplicitDeviceOverExistingSession,
+} from '../core/daemon-command-registry.ts';
 import { remoteScriptOpen } from '../core/session-script-publication-capability.ts';
 
 const REMOTE_HOST_INPUT_REASONS = {
@@ -228,6 +235,15 @@ export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: De
     'The managed web browser cannot enforce public-network-only access for remote requests.',
     { reason: REMOTE_HOST_INPUT_REASONS.webPublicNetworkUnenforced.reason, retriable: false },
   );
+}
+
+export function assertRemoteWebSessionAdmitted(req: DaemonRequest, session?: SessionState): void {
+  if (!session || !req.internal?.publicNetworkOnly || isDetachedFromSessionDevice(req)) return;
+  const selectsOtherDevice =
+    shouldPreferExplicitDeviceOverExistingSession(req) &&
+    hasExplicitDeviceSelector(req.flags) &&
+    listSessionSelectorConflicts(session, req.flags).length > 0;
+  if (!selectsOtherDevice) assertRemoteWebDeviceAdmitted(req, session.device);
 }
 
 export function withRemoteWebAdmission(

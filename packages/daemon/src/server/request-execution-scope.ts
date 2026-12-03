@@ -629,8 +629,8 @@ export async function createRequestExecutionScope(params: {
         let admissionCompleted = false;
         try {
           const existingRef = resolveRequestSessionRef(scopedReq, addressed, leaseRegistry);
+          remoteInput.assertRemoteWebSessionAdmitted(scopedReq, existingRef?.session);
           const existingDevice = existingRef?.session.device;
-          if (existingDevice) remoteInput.assertRemoteWebDeviceAdmitted(scopedReq, existingDevice);
           if (isAndroidSessionObservation(scopedReq, existingDevice))
             return await runObservation(existingDevice);
           const session = existingRef?.session;
