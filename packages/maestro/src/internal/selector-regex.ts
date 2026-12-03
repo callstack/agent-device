@@ -8,7 +8,6 @@ const MAESTRO_SELECTOR_REGEX_REASONS = {
 
 const REGEX_SYNTAX = new Set(String.raw`^$\.*+?()[]{}|`);
 const MAX_PATTERN_LENGTH = 256;
-const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
 const LINE_TERMINATOR_RUN = /\r\n|[\r\u2028\u2029]/g;
 // A pattern names terminators raw or as `\r`/`\u2028` escapes; `\\` keeps an escaped backslash intact.
 const PATTERN_TERMINATOR = /\\\\|\\r\\n|\\r|\\u202[89]|\r\n|[\r\u2028\u2029]/g;
@@ -30,7 +29,7 @@ export function compileMaestroRegex(pattern: string): MaestroTextMatcher {
     const wanted = normalized.toLocaleLowerCase();
     return (value) => {
       const lowered = value.toLocaleLowerCase().replace(LINE_TERMINATOR_RUN, '\n');
-      return lowered === wanted || lowered.split(LINE_TERMINATOR).includes(wanted);
+      return `\n${lowered}\n`.includes(`\n${wanted}\n`);
     };
   }
   try {

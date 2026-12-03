@@ -84,6 +84,8 @@ test('anchors on every JavaScript line terminator', () => {
 test('matches patterns that name a line terminator', () => {
   expect(matches('Line 1\r\nLine 2', 'Line 1\r\nLine 2')).toBe(true);
   expect(matches('Line 1\r\nLine 2', String.raw`Line 1\r\nLine 2`)).toBe(true);
+  expect(matches('Header\nLine 1\nLine 2\nFooter', 'Line 1\nLine 2')).toBe(true);
+  expect(matches('Header\nLine 1\nLine 2x', 'Line 1\nLine 2')).toBe(false);
   expect(matches('a b', String.raw`a b`)).toBe(true);
   expect(matches('a\rb', 'a(\r|x)b')).toBe(true);
 });
