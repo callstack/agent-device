@@ -18,6 +18,10 @@ import type {
   RecordingContactSheetCommandOptions,
   RecordingContactSheetCommandResult,
 } from './commands/recording/runtime/contact-sheet.ts';
+import type {
+  RecordingOverlayCommandOptions,
+  RecordingOverlayCommandResult,
+} from './commands/recording/runtime/overlay.ts';
 
 /**
  * The in-process executor shares the one construction path with `createAgentDevice`, which also
@@ -45,6 +49,10 @@ export type {
   RecordingContactSheetCommandOptions,
   RecordingContactSheetCommandResult,
 } from './commands/recording/runtime/contact-sheet.ts';
+export type {
+  RecordingOverlayCommandOptions,
+  RecordingOverlayCommandResult,
+} from './commands/recording/runtime/overlay.ts';
 /** Loads the full runtime on demand for the CLI's contact-sheet action. */
 export async function executeRecordingContactSheet(
   config: AgentDeviceRuntimeConfig,
@@ -52,4 +60,13 @@ export async function executeRecordingContactSheet(
 ): Promise<RecordingContactSheetCommandResult> {
   const { createAgentDevice } = await import('./runtime.ts');
   return createAgentDevice(config).recording.contactSheet(options);
+}
+
+/** Loads the full runtime on demand for the CLI's overlay action. */
+export async function executeRecordingOverlay(
+  config: AgentDeviceRuntimeConfig,
+  options: RecordingOverlayCommandOptions,
+): Promise<RecordingOverlayCommandResult> {
+  const { createAgentDevice } = await import('./runtime.ts');
+  return createAgentDevice(config).recording.overlay(options);
 }

@@ -289,6 +289,10 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `contact_sheet_output_write_failed` | The sheet could not be written where it was asked to land. |
 | `contact_sheet_output_collides_with_input` | The output resolves to the recording itself, which a sheet must never replace. |
 | `contact_sheet_threshold_invalid` | The change threshold is not a finite share between 0 and 1. |
+| `recording_overlay_unsupported_host` | The host cannot composite at all: the overlay export is Apple AVFoundation tooling. |
+| `recording_overlay_telemetry_missing` | No gesture telemetry lies beside the recording, so there is nothing to draw from. |
+| `recording_overlay_telemetry_invalid` | The gesture telemetry beside the recording is not the envelope `record stop` writes. |
+| `recording_overlay_recording_missing` | No file is at the recording path. |
 | `video_validator_compile_timeout` | The Swift compile is still running past the caller's wait; try the stop again. |
 | `video_validator_unavailable` | The validator could not be built or run at all, so playability stays unverified. |
 | `ios_usb_capture_device_not_found` | Neither the USB screen-capture source learned for the device nor another source with the device name appeared on the host. |

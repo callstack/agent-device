@@ -48,3 +48,14 @@ describe('record contact-sheet CLI action', () => {
     expect((error as AppError).message).toMatch(/one recording path/);
   });
 });
+
+describe('record overlay CLI action', () => {
+  test('refuses an overlay without exactly one recording path', async () => {
+    for (const positionals of [['overlay'], ['overlay', '/tmp/a.mp4', '/tmp/b.mp4']]) {
+      const error = await failure(() => recordingCommand(params(positionals)));
+
+      expect((error as AppError).code).toBe('INVALID_ARGS');
+      expect((error as AppError).message).toMatch(/requires one recording path/);
+    }
+  });
+});

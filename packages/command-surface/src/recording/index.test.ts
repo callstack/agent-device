@@ -85,5 +85,6 @@ describe('record CLI option declaration', () => {
 
     expect(reads?.['stop']).toEqual([]);
     expect(reads?.['contact-sheet']).toContain('out');
+    expect(reads?.['overlay']).toEqual(['out', 'fps']);
   });
 });

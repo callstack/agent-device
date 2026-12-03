@@ -2344,7 +2344,7 @@ Exact behavior: `agent-device help diff`.
 Start or stop screen recording.
 
 ```bash
-agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop | record contact-sheet <video.mp4> [--out <sheet.png>]
+agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop | record contact-sheet <video.mp4> [--out <sheet.png>] | record overlay <video.mp4> [--out <path>] [--fps <n>]
 ```
 
 **`record start`**
@@ -2366,6 +2366,13 @@ Reads no options.
 | --- | --- |
 | `--out <path>` | Output path |
 
+**`record overlay`**
+
+| Option | What it does |
+| --- | --- |
+| `--fps <n>` | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30 |
+| `--out <path>` | Output path |
+
 Supported targets: [Screen recording](/docs/capabilities#evidence-and-diagnostics).
 
 Exact behavior: `agent-device help record`.
@@ -2384,6 +2391,7 @@ Exact behavior: `agent-device help record`.
 - `record start --scope device` without a session creates one, and `record stop` ends it, unless something else started using the session meanwhile.
 - On a remote daemon, a recording whose leased session ends stays downloadable by the tenant for a short time through `GET /artifacts`.
 - `record contact-sheet` turns an exported MP4 into one PNG grid of the frames where the screen changed, each labeled with its time. It needs no session and runs on macOS hosts only. A short-lived screen between samples can be missing.
+- `record overlay` draws the touch overlay into a recording that `record stop` already exported, from the `<name>.gesture-telemetry.json` beside it. It needs no session and runs on macOS hosts only. Record with `--hide-touches` for a fast stop, then draw the overlay into the recordings you keep.
 
 **Session app logs:** See [Debugging and profiling](/docs/debugging-profiling#logs) for the clean-repro and grep workflow.
 

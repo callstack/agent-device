@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import path from 'node:path';
 import { Deadline } from '@agent-device/host-kit/retry';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { runSwiftHelper, compileSwiftSources } from '@agent-device/host-swift/swift-cache';
 import { waitForPlayableVideo } from './video.ts';
 import {
@@ -35,6 +35,18 @@ export function startRecordingOverlayBudget(): Deadline {
 }
 
 /**
+ * `record overlay` composites a file the caller already holds, outside any daemon request, so no
+ * request envelope bounds it. The budget only stops a helper that never finishes.
+ */
+export const SAVED_RECORDING_OVERLAY_BUDGET_MS = 600_000;
+
+/** Where `record overlay` writes when the caller names no output: beside the recording it read. */
+export function recordingOverlayPath(videoPath: string): string {
+  const parsed = path.parse(videoPath);
+  return path.join(parsed.dir, `${parsed.name}.touches${parsed.ext || '.mp4'}`);
+}
+
+/**
  * The helper's time outside its export: starting up, then verifying the composited output or
  * cancelling the export, and exiting.
  */
@@ -43,12 +55,16 @@ const HELPER_EXIT_GRACE_MS = 5_000;
 async function exportProcessedVideo(params: {
   host: HostEnvironment;
   videoPath: string;
+  /** Where the composited video lands. The helper never writes it directly: a failed export leaves it as it was. */
+  exportPath: string;
   scriptArgs: string[];
   commandDescription: string;
   deadline: Deadline;
+  budgetMs: number;
 }): Promise<void> {
-  const { host, videoPath, scriptArgs, commandDescription, deadline } = params;
-  const outputPath = temporarySiblingVideoPath(videoPath);
+  const { host, videoPath, exportPath, scriptArgs, commandDescription, deadline, budgetMs } =
+    params;
+  const outputPath = temporarySiblingVideoPath(exportPath);
   let exportOverran = false;
   try {
     // The shipped sources, loaded only when a recording is composited.
@@ -66,7 +82,7 @@ async function exportProcessedVideo(params: {
     if (exportMs <= 0) {
       throw new AppError(
         'COMMAND_FAILED',
-        `No time was left for the export within the ${OVERLAY_BUDGET_MS}ms budget`,
+        `No time was left for the export within the ${budgetMs}ms budget`,
       );
     }
     try {
@@ -92,10 +108,10 @@ async function exportProcessedVideo(params: {
       exportOverran = deadline.isExpired();
       throw new AppError('COMMAND_FAILED', 'The composited video was not verified as playable');
     }
-    fs.renameSync(outputPath, videoPath);
+    fs.renameSync(outputPath, exportPath);
   } catch (error) {
     const description = exportOverran
-      ? `${commandDescription}: the export did not finish within its ${OVERLAY_BUDGET_MS}ms budget; a lower --fps renders faster`
+      ? `${commandDescription}: the export did not finish within its ${budgetMs}ms budget; a lower --fps renders faster`
       : commandDescription;
     const cause =
       error instanceof AppError
@@ -137,6 +153,10 @@ export async function overlayRecordingTouches(params: {
   targetLabel?: string;
   /** From `startRecordingOverlayBudget`, taken when the stop's finalization started. */
   deadline: Deadline;
+  /** The budget `deadline` was started with, named in a timeout. Defaults to the stop's. */
+  budgetMs?: number;
+  /** Where the composited video lands. Defaults to `videoPath`, which `record stop` replaces. */
+  outputPath?: string;
 }): Promise<void> {
   const {
     videoPath,
@@ -147,6 +167,8 @@ export async function overlayRecordingTouches(params: {
   await exportProcessedVideo({
     host: params.host,
     videoPath,
+    exportPath: params.outputPath ?? videoPath,
+    budgetMs: params.budgetMs ?? OVERLAY_BUDGET_MS,
     scriptArgs: [
       '--events',
       telemetryPath,
@@ -157,4 +179,118 @@ export async function overlayRecordingTouches(params: {
     commandDescription: `Failed to add touch overlays to the ${targetLabel}`,
     deadline: params.deadline,
   });
+}
+
+/**
+ * The typed reasons `record overlay` refuses with. They stay here because only this pipeline
+ * produces them; a caller branches on a reason instead of reading an error message.
+ */
+export const RECORDING_OVERLAY_REASONS = {
+  // The host cannot composite at all: the overlay export is Apple AVFoundation tooling.
+  unsupportedHost: { reason: 'recording_overlay_unsupported_host' },
+  // No gesture telemetry lies beside the recording, so there is nothing to draw from.
+  telemetryMissing: { reason: 'recording_overlay_telemetry_missing' },
+  // The gesture telemetry beside the recording is not the envelope `record stop` writes.
+  telemetryInvalid: { reason: 'recording_overlay_telemetry_invalid' },
+  // No file is at the recording path.
+  recordingMissing: { reason: 'recording_overlay_recording_missing' },
+} as const satisfies ReasonTable<'record'>;
+
+export type RecordingOverlayResult = {
+  /** The video with the touches drawn into it. */
+  readonly path: string;
+  readonly videoPath: string;
+  readonly telemetryPath: string;
+  /** Gestures the telemetry holds. With none, `path` is a copy of the recording. */
+  readonly gestureEventCount: number;
+};
+
+/**
+ * Draws the touch overlay into a recording that `record stop` already exported, from the gesture
+ * telemetry it wrote beside that recording.
+ *
+ * `record stop` composites inside its own request. A caller that learns only later whether a
+ * recording is worth keeping stops with `--hide-touches` and composites the kept ones here, with no
+ * session, device, or daemon.
+ */
+export async function overlaySavedRecording(params: {
+  host: HostEnvironment;
+  videoPath: string;
+  outputPath: string;
+  fps?: number;
+  hostPlatform?: NodeJS.Platform;
+}): Promise<RecordingOverlayResult> {
+  const { host, videoPath, outputPath, hostPlatform = process.platform } = params;
+  if (getRecordingOverlaySupportWarning(hostPlatform)) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'Touch overlays can only be drawn on macOS hosts, which is where the overlay export runs',
+      {
+        reason: RECORDING_OVERLAY_REASONS.unsupportedHost.reason,
+        hostPlatform,
+        hint: 'Run this command on a macOS host that holds the recording and its gesture telemetry.',
+      },
+    );
+  }
+  if (!fs.existsSync(videoPath)) {
+    throw new AppError('INVALID_ARGS', `record overlay found no recording at ${videoPath}`, {
+      reason: RECORDING_OVERLAY_REASONS.recordingMissing.reason,
+      videoPath,
+    });
+  }
+  // Loaded here so the stop path, which imports this module, does not evaluate it.
+  const { deriveRecordingTelemetryPath } = await import('./telemetry.ts');
+  const telemetryPath = deriveRecordingTelemetryPath(videoPath);
+  const gestureEventCount = readGestureEventCount(telemetryPath);
+  if (gestureEventCount === 0) {
+    if (path.resolve(outputPath) !== path.resolve(videoPath))
+      fs.copyFileSync(videoPath, outputPath);
+  } else {
+    await overlayRecordingTouches({
+      host,
+      videoPath,
+      telemetryPath,
+      outputPath,
+      ...(params.fps === undefined ? {} : { fps: params.fps }),
+      deadline: Deadline.fromTimeoutMs(SAVED_RECORDING_OVERLAY_BUDGET_MS),
+      budgetMs: SAVED_RECORDING_OVERLAY_BUDGET_MS,
+    });
+  }
+  return { path: outputPath, videoPath, telemetryPath, gestureEventCount };
+}
+
+function readGestureEventCount(telemetryPath: string): number {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(telemetryPath, 'utf8');
+  } catch (error) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `record overlay found no gesture telemetry at ${telemetryPath}`,
+      {
+        reason: RECORDING_OVERLAY_REASONS.telemetryMissing.reason,
+        telemetryPath,
+        hint: 'record stop writes <name>.gesture-telemetry.json beside the recording. Keep the two files together.',
+      },
+      error instanceof Error ? error : undefined,
+    );
+  }
+  let events: unknown;
+  try {
+    events = (JSON.parse(raw) as { events?: unknown } | null)?.events;
+  } catch {
+    events = undefined;
+  }
+  if (!Array.isArray(events)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `record overlay cannot read the gesture telemetry at ${telemetryPath}`,
+      {
+        reason: RECORDING_OVERLAY_REASONS.telemetryInvalid.reason,
+        telemetryPath,
+        hint: 'Use the telemetry file record stop wrote for this recording, unedited.',
+      },
+    );
+  }
+  return events.length;
 }

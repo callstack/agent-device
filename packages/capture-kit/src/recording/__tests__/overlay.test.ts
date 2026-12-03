@@ -31,6 +31,10 @@ vi.mock('../video.ts', () => ({
 import {
   OVERLAY_BUDGET_MS,
   overlayRecordingTouches,
+  overlaySavedRecording,
+  RECORDING_OVERLAY_REASONS,
+  recordingOverlayPath,
+  SAVED_RECORDING_OVERLAY_BUDGET_MS,
   startRecordingOverlayBudget,
 } from '../overlay.ts';
 import { AppError } from '@agent-device/kernel/errors';
@@ -412,4 +416,126 @@ test('the overlay compiles its shipped source, never one planted at the checkout
   expect(compiled).toEqual(
     Object.fromEntries(RECORDING_OVERLAY_SOURCES.map(({ fileName, text }) => [fileName, text])),
   );
+});
+
+function savedRecording(events: unknown[] | undefined): string {
+  const videoPath = path.join(tmpDir, 'saved.mp4');
+  fs.writeFileSync(videoPath, 'original');
+  if (events !== undefined) {
+    fs.writeFileSync(
+      path.join(tmpDir, 'saved.gesture-telemetry.json'),
+      JSON.stringify({ version: 1, events }),
+    );
+  }
+  return videoPath;
+}
+
+async function overlayReason(action: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await action();
+  } catch (error) {
+    return (error as AppError).details?.reason;
+  }
+  return 'resolved without an error';
+}
+
+const TAP = { kind: 'tap', tMs: 100, x: 1, y: 1, referenceWidth: 10, referenceHeight: 10 };
+
+test('a saved recording gets its overlay beside it and stays as it was', async () => {
+  const videoPath = savedRecording([TAP]);
+  const outputPath = recordingOverlayPath(videoPath);
+
+  const result = await overlaySavedRecording({
+    host: createTestHost(),
+    videoPath,
+    outputPath,
+    fps: 10,
+    hostPlatform: 'darwin',
+  });
+
+  expect(outputPath).toBe(path.join(tmpDir, 'saved.touches.mp4'));
+  expect(result).toEqual({
+    path: outputPath,
+    videoPath,
+    telemetryPath: path.join(tmpDir, 'saved.gesture-telemetry.json'),
+    gestureEventCount: 1,
+  });
+  expect(fs.readFileSync(videoPath, 'utf8')).toBe('original');
+  expect(fs.readFileSync(outputPath, 'utf8')).toMatch(/^processed /);
+  expect(helperScriptArgs()).toEqual(
+    expect.arrayContaining([
+      '--input',
+      videoPath,
+      '--events',
+      result.telemetryPath,
+      '--max-fps',
+      '10',
+    ]),
+  );
+  // The offline export is not bound by the stop's request envelope.
+  const timeoutMs = Number(helperScriptArgs()[helperScriptArgs().indexOf('--timeout-ms') + 1]);
+  expect(timeoutMs).toBeGreaterThan(OVERLAY_BUDGET_MS);
+  expect(timeoutMs).toBeLessThanOrEqual(SAVED_RECORDING_OVERLAY_BUDGET_MS);
+});
+
+test('a saved recording is replaced when the output names it', async () => {
+  const videoPath = savedRecording([TAP]);
+
+  await overlaySavedRecording({
+    host: createTestHost(),
+    videoPath,
+    outputPath: videoPath,
+    hostPlatform: 'darwin',
+  });
+
+  expect(fs.readFileSync(videoPath, 'utf8')).toMatch(/^processed /);
+});
+
+test('a saved recording with no gestures is copied without an export', async () => {
+  const videoPath = savedRecording([]);
+  const outputPath = recordingOverlayPath(videoPath);
+
+  const result = await overlaySavedRecording({
+    host: createTestHost(),
+    videoPath,
+    outputPath,
+    hostPlatform: 'darwin',
+  });
+
+  expect(result.gestureEventCount).toBe(0);
+  expect(fs.readFileSync(outputPath, 'utf8')).toBe('original');
+  expect(mockRunCmd).not.toHaveBeenCalled();
+});
+
+test('a saved recording is refused without usable telemetry or off macOS', async () => {
+  const host = createTestHost();
+  const missing = savedRecording(undefined);
+  const outputPath = recordingOverlayPath(missing);
+
+  expect(
+    await overlayReason(() =>
+      overlaySavedRecording({ host, videoPath: missing, outputPath, hostPlatform: 'darwin' }),
+    ),
+  ).toBe(RECORDING_OVERLAY_REASONS.telemetryMissing.reason);
+
+  fs.writeFileSync(path.join(tmpDir, 'saved.gesture-telemetry.json'), '{"events":"none"}');
+  expect(
+    await overlayReason(() =>
+      overlaySavedRecording({ host, videoPath: missing, outputPath, hostPlatform: 'darwin' }),
+    ),
+  ).toBe(RECORDING_OVERLAY_REASONS.telemetryInvalid.reason);
+
+  expect(
+    await overlayReason(() =>
+      overlaySavedRecording({ host, videoPath: missing, outputPath, hostPlatform: 'linux' }),
+    ),
+  ).toBe(RECORDING_OVERLAY_REASONS.unsupportedHost.reason);
+  fs.rmSync(missing);
+  expect(
+    await overlayReason(() =>
+      overlaySavedRecording({ host, videoPath: missing, outputPath, hostPlatform: 'darwin' }),
+    ),
+  ).toBe(RECORDING_OVERLAY_REASONS.recordingMissing.reason);
+  expect(fs.existsSync(outputPath)).toBe(false);
+  expect(mockRunCmd).not.toHaveBeenCalled();
 });

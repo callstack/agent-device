@@ -4,16 +4,84 @@ import { localCommandPolicy } from '@agent-device/contracts/command-policy';
 import type {
   RecordingContactSheetCommandOptions,
   RecordingContactSheetCommandResult,
+  RecordingOverlayCommandOptions,
+  RecordingOverlayCommandResult,
 } from '@agent-device/command-runtime';
 import { resolveUserPath } from '@agent-device/host-kit/file';
 import { writeCommandOutput } from './shared.ts';
-import type { ClientCommandHandler } from './router-types.ts';
+import type { ClientCommandHandler, ClientCommandParams } from './router-types.ts';
 
-/** The `record` action that reads a finished file locally instead of asking a device for anything. */
+/** The `record` actions that work on a finished file locally instead of asking a device for anything. */
 const CONTACT_SHEET_ACTION = 'contact-sheet';
+const OVERLAY_ACTION = 'overlay';
 
-export const recordingCommand: ClientCommandHandler = async ({ positionals, flags, host }) => {
-  if (positionals[0] !== CONTACT_SHEET_ACTION) return false;
+export const recordingCommand: ClientCommandHandler = async (params) => {
+  if (params.positionals[0] === CONTACT_SHEET_ACTION) return await contactSheetAction(params);
+  if (params.positionals[0] === OVERLAY_ACTION) return await overlayAction(params);
+  return false;
+};
+
+function localRuntimeConfig(
+  host: ClientCommandParams['host'],
+  createLocalArtifactAdapter: typeof import('@agent-device/host-kit/local-artifact-adapter').createLocalArtifactAdapter,
+): AgentDeviceRuntimeConfig {
+  return {
+    backend: { platform: 'ios' },
+    artifacts: createLocalArtifactAdapter({ cwd: host.cwd }),
+    sessions: {
+      get: (name) => ({ name }),
+      set: () => {},
+    },
+    policy: localCommandPolicy(),
+  };
+}
+
+async function overlayAction({ positionals, flags, host }: ClientCommandParams): Promise<true> {
+  if (positionals.length !== 2 || !positionals[1]) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'record overlay requires one recording path: record overlay <video.mp4> [--out <path>] [--fps <n>]',
+    );
+  }
+
+  // The package has one entry, so importing it evaluates the capture, selector and interaction
+  // bindings; the overlay wrapper then loads the full runtime on demand.
+  const [{ executeRecordingOverlay }, { createLocalArtifactAdapter }] = await Promise.all([
+    import('@agent-device/command-runtime'),
+    import('@agent-device/host-kit/local-artifact-adapter'),
+  ]);
+  const options: RecordingOverlayCommandOptions = {
+    host,
+    video: { kind: 'path', path: resolveUserPath(positionals[1], { cwd: host.cwd }) },
+    ...(typeof flags.out === 'string'
+      ? { out: { kind: 'path', path: resolveUserPath(flags.out, { cwd: host.cwd }) } }
+      : {}),
+    ...(flags.fps === undefined ? {} : { fps: flags.fps }),
+  };
+  const result = await executeRecordingOverlay(
+    localRuntimeConfig(host, createLocalArtifactAdapter),
+    options,
+  );
+
+  await writeCommandOutput(flags, result, () => formatOverlaySummary(result));
+  return true;
+}
+
+/** Leads with the path so a caller can capture it the way it captures `record stop`. */
+function formatOverlaySummary(result: RecordingOverlayCommandResult): string {
+  return [
+    result.path,
+    result.gestureEventCount === 0
+      ? 'no gestures in the telemetry; the recording was copied unchanged'
+      : `${result.gestureEventCount} ${result.gestureEventCount === 1 ? 'gesture' : 'gestures'} drawn`,
+  ].join('\n');
+}
+
+async function contactSheetAction({
+  positionals,
+  flags,
+  host,
+}: ClientCommandParams): Promise<true> {
   if (positionals.length > 2) {
     throw new AppError(
       'INVALID_ARGS',
@@ -33,15 +101,7 @@ export const recordingCommand: ClientCommandHandler = async ({ positionals, flag
     import('@agent-device/command-runtime'),
     import('@agent-device/host-kit/local-artifact-adapter'),
   ]);
-  const config: AgentDeviceRuntimeConfig = {
-    backend: { platform: 'ios' },
-    artifacts: createLocalArtifactAdapter({ cwd: host.cwd }),
-    sessions: {
-      get: (name) => ({ name }),
-      set: () => {},
-    },
-    policy: localCommandPolicy(),
-  };
+  const config = localRuntimeConfig(host, createLocalArtifactAdapter);
 
   const options: RecordingContactSheetCommandOptions = {
     host,
@@ -52,7 +112,7 @@ export const recordingCommand: ClientCommandHandler = async ({ positionals, flag
 
   await writeCommandOutput(flags, result, () => formatContactSheetSummary(result));
   return true;
-};
+}
 
 function readRequiredPositional(value: string | undefined): string {
   if (value) return value;
