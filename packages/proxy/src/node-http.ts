@@ -12,12 +12,12 @@ export async function serveProxyRequest(
 ): Promise<void> {
   // Fetch refuses TRACE. node:http rejects TRACK and routes CONNECT to the 'connect' event.
   if (req.method === 'TRACE') {
-    endWithStatus(res, 404);
+    endWithStatus(req, res, 404);
     return;
   }
   const url = requestUrl(req);
   if (!url) {
-    endWithStatus(res, 400);
+    endWithStatus(req, res, 400);
     return;
   }
   const response = await proxy.handle(toWebRequest(url, req, res));
@@ -33,8 +33,9 @@ export async function serveProxyRequest(
   await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res);
 }
 
-function endWithStatus(res: ServerResponse, status: number): void {
+function endWithStatus(req: IncomingMessage, res: ServerResponse, status: number): void {
   res.statusCode = status;
+  if (!req.complete) res.setHeader('connection', 'close');
   res.end();
 }
 

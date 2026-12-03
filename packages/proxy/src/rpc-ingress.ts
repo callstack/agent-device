@@ -14,7 +14,7 @@ export function preauthBusyResponse(): Response {
       id: null,
       error: { code: -32000, message: error.message, data: normalizeError(error) },
     },
-    { status: 503 },
+    { status: 503, headers: { connection: 'close' } },
   );
 }
 

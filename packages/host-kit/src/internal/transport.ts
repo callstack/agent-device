@@ -340,7 +340,9 @@ export function createRpcPreauthSlots(slots: number, timeoutMs: number): RpcPrea
         const abort = () => reject(signal.reason);
         signal.addEventListener('abort', abort, { once: true });
         if (signal.aborted) abort();
-        void Promise.resolve(pending).then(resolve, reject);
+        void Promise.resolve(pending)
+          .finally(() => signal.removeEventListener('abort', abort))
+          .then(resolve, reject);
       });
     let ended = false;
     return {

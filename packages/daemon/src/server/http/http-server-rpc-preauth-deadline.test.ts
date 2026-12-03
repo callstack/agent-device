@@ -62,7 +62,7 @@ test('an unauthenticated rpc caller that stalls its body is closed at the pre-au
         'Content-Length: 1024\r\n\r\n{"jsonrpc":"2.0"',
     );
     await closed;
-    assert.ok(Date.now() - startedAt < 5_000, 'the deadline, not a Node ceiling, closed it');
+    assert.ok(Date.now() - startedAt < 2_000, 'the deadline, not a Node ceiling, closed it');
     assert.equal(handlerCalls, 0);
   } finally {
     socket.destroy();

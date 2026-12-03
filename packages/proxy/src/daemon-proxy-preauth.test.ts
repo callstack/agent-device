@@ -85,10 +85,11 @@ async function stalledNodeExchange(server: http.Server, headers: string): Promis
       `POST /agent-device/rpc HTTP/1.1\r\nHost: 127.0.0.1\r\n${headers}` +
         'Content-Type: application/json\r\nContent-Length: 1024\r\n\r\n{"jsonrpc":"2.0"',
     );
+    let fallback: NodeJS.Timeout | undefined;
     const closed = await new Promise<boolean>((resolve) => {
       socket.once('close', () => resolve(true));
-      setTimeout(() => resolve(false), 2_000);
-    });
+      fallback = setTimeout(() => resolve(false), 2_000);
+    }).finally(() => clearTimeout(fallback));
     expect(closed, 'the proxy closed the connection').toBe(true);
     return received;
   } finally {
