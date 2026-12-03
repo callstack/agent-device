@@ -25,6 +25,11 @@ export function createScreenRecordingRuntimeHost(options: {
     },
   });
   const outputs: ScreenRecordingRuntimeHost['outputs'] = Object.freeze({
+    sha256: async (filePath) => {
+      const { createScreenRecordingOutputHost } =
+        await import('./platform-runtime-screen-recording-output-host.ts');
+      return await createScreenRecordingOutputHost().sha256(filePath);
+    },
     prepare: async (outputPath) => {
       if (!outputPath.toLowerCase().endsWith('.webm')) {
         const { prepareVideoValidator } = await import('@agent-device/capture-kit/recording-video');
