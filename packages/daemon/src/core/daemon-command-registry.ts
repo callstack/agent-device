@@ -71,6 +71,11 @@ export function ignoresSessionLease(command: string): boolean {
   return getDaemonCommandDescriptor(command)?.ignoresSessionLease === true;
 }
 
+export function isDetachedFromSessionDevice(req: DaemonRequest): boolean {
+  const entry = getDaemonCommandDescriptor(req.command);
+  return entry?.ignoresSessionLease === true || entry?.detachedFromSessionDevice?.(req) === true;
+}
+
 export function isAppLeaseAllowed(command: string): boolean {
   return getDaemonCommandDescriptor(command)?.appLease === 'allowed';
 }
