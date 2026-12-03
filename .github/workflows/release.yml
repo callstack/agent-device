@@ -85,8 +85,13 @@ jobs:
     permissions:
       contents: read
     cache-mode: none
+    # The helper keystore secrets live only in the protected `release` environment, so PR dry
+    # runs never receive them and sign with a throwaway key.
+    environment: ${{ needs.plan.outputs.mode != 'dry-run' && 'release' || '' }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      # scripts/build-android-helper.sh fails instead of using a throwaway key when this is set.
+      AGENT_DEVICE_ANDROID_HELPER_RELEASE: ${{ needs.plan.outputs.mode != 'dry-run' && '1' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -100,7 +105,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.workflow_sha }}
           path: .release-tools
-          sparse-checkout: scripts/release-version.mjs
+          sparse-checkout: |
+            scripts/release-version.mjs
+            .github/actions/setup-android-helper-signing/action.yml
           sparse-checkout-cone-mode: false
 
       # No dependency cache: published bytes come from a clean install.
@@ -113,10 +120,20 @@ jobs:
       - name: Setup Android SDK
         uses: ./.github/actions/setup-android-sdk
 
+      - name: Setup Android helper signing
+        if: needs.plan.outputs.mode != 'dry-run'
+        # From the workflow commit: the planned nightly source may predate this action.
+        uses: ./.release-tools/.github/actions/setup-android-helper-signing
+        with:
+          keystore-base64: ${{ secrets.ANDROID_HELPER_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
+
       - name: Stamp release version
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
 
       - name: Build and verify every public package
+        env:
+          AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
         run: pnpm release:prepare
 
       - name: Upload packages
@@ -281,7 +298,7 @@ jobs:
   # agent-device.dev serves /.well-known/mcp.json with the npm `latest` version read when the
   # site builds. A tag push builds nothing on Vercel, so ask for a production build of main once
   # npm serves the new version. The VERCEL_SITE_DEPLOY_HOOK secret holds the Vercel deploy hook
-  # of the agent-device-website project for main; it is the only secret this workflow reads.
+  # of the agent-device-website project for main; it is the only secret the post-publish jobs read.
   redeploy-site:
     name: Redeploy agent-device.dev
     needs: [plan, publish]
