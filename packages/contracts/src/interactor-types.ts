@@ -113,7 +113,8 @@ export type PressPointOptions = Readonly<{
 /**
  * The channel the XCTest runner actually entered text through — the Swift
  * `TextEntryResult.textEntryRoute` (RunnerTests+TextTyping.swift,
- * RunnerTests+SynthesizedTextEntry.swift). Closed set, because the runner is
+ * RunnerTests+SynthesizedTextEntry.swift,
+ * RunnerTests+AccessibilityValueFill.swift). Closed set, because the runner is
  * its only producer and the boundary that narrows it
  * (readTypeTextBackendResult, packages/platform-apple/src/interactions.ts) drops a
  * route it cannot name — so a Swift-side addition would silently vanish. The
@@ -126,6 +127,7 @@ export const TEXT_ENTRY_ROUTES = [
   'synthesized-first-responder-replacement',
   'xctest-application-fallback',
   'watch-input-sheet',
+  'accessibility-value',
 ] as const;
 
 export type TextEntryRoute = (typeof TEXT_ENTRY_ROUTES)[number];
