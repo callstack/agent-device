@@ -1,25 +1,27 @@
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { captureAccessibilityTree, type SnapshotSurface } from './atspi-bridge.ts';
 import type { SessionSurface } from '@agent-device/contracts/session';
-import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { AppError } from '@agent-device/kernel/errors';
 
 /**
  * Map the session-level surface to an AT-SPI2 surface.
  * Linux supports 'desktop' and 'frontmost-app'. The 'app' surface
  * (used for in-app XCTest sessions) is treated as 'frontmost-app' on Linux.
- * The 'menubar' surface is not yet supported; it falls back to 'desktop'.
+ * `open` refuses 'menubar' on Linux, so a session never carries it here.
  */
 function resolveLinuxSurface(surface: SessionSurface | undefined): SnapshotSurface {
-  if (surface === 'desktop') return 'desktop';
-  if (surface === 'frontmost-app' || surface === 'app') return 'frontmost-app';
-  if (surface === 'menubar') {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'linux_snapshot',
-      data: { message: 'menubar surface is not supported on Linux, falling back to desktop' },
-    });
+  switch (surface) {
+    case undefined:
+    case 'desktop':
+      return 'desktop';
+    case 'frontmost-app':
+    case 'app':
+      return 'frontmost-app';
+    case 'menubar':
+      throw new AppError('INVALID_ARGS', 'Linux does not support --surface menubar');
+    default:
+      return surface satisfies never;
   }
-  return 'desktop';
 }
 
 export async function snapshotLinux(
