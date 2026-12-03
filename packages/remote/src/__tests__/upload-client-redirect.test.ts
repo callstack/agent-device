@@ -142,36 +142,47 @@ test.for([
   },
 );
 
-test('a typed finalize refusal ends the upload with its reason and no legacy fallback', async (t) => {
-  if (await skipWhenLoopbackUnavailable(t, 'upload refusal coverage')) return;
-  const daemonRequests: string[] = [];
-  const daemon = await startServer((req, res) => {
-    daemonRequests.push(`${req.method} ${req.url}`);
-    req.resume();
-    req.on('end', () => {
-      if (req.url === '/upload/preflight') {
-        const url = `${daemon.baseUrl}/upload/direct/t`;
-        return answerJson(res, { ok: true, uploadId: 't', upload: { url, headers: {} } });
-      }
-      if (req.url === '/upload/direct/t') return res.end('ok');
-      res.statusCode = 429;
-      answerJson(res, { error: 'Limit', code: 'COMMAND_FAILED', reason: 'UPLOAD_LIMIT_REACHED' });
-    });
-  });
-  const localPath = path.join(mkdtempForTestSync('agent-device-upload-refusal-'), 'app.apk');
-  fs.writeFileSync(localPath, 'apk-bytes');
+const REFUSAL_ROUTES = ['POST /upload/preflight', 'PUT /upload/direct/t', 'POST /upload/finalize'];
 
-  try {
-    await assert.rejects(
-      uploadArtifact({ localPath, baseUrl: daemon.baseUrl, token: 'token', env: process.env }),
-      { message: 'Limit', details: { reason: 'UPLOAD_LIMIT_REACHED' } },
-    );
-    assert.deepEqual(daemonRequests, [
-      'POST /upload/preflight',
-      'PUT /upload/direct/t',
-      'POST /upload/finalize',
-    ]);
-  } finally {
-    await daemon.close();
-  }
-});
+test.for(REFUSAL_ROUTES)(
+  'a typed refusal at %s ends the upload with its reason and no legacy fallback',
+  async (refusedRoute, t) => {
+    if (await skipWhenLoopbackUnavailable(t, 'upload refusal coverage')) return;
+    const daemonRequests: string[] = [];
+    const daemon = await startServer((req, res) => {
+      const route = `${req.method} ${req.url}`;
+      daemonRequests.push(route);
+      req.resume();
+      req.on('end', () => {
+        if (route === refusedRoute) {
+          res.statusCode = 403;
+          return answerJson(res, {
+            ok: false,
+            error: 'Refused',
+            code: 'UNAUTHORIZED',
+            reason: 'LEASE_SESSION_MISMATCH',
+          });
+        }
+        if (req.url === '/upload/preflight') {
+          const url = `${daemon.baseUrl}/upload/direct/t`;
+          return answerJson(res, { ok: true, uploadId: 't', upload: { url, headers: {} } });
+        }
+        if (req.url === '/upload/direct/t') return res.end('ok');
+        answerJson(res, { ok: true, uploadId: 'legacy-upload' });
+      });
+    });
+    const localPath = path.join(mkdtempForTestSync('agent-device-upload-refusal-'), 'app.apk');
+    fs.writeFileSync(localPath, 'apk-bytes');
+
+    try {
+      await assert.rejects(
+        uploadArtifact({ localPath, baseUrl: daemon.baseUrl, token: 'token', env: process.env }),
+        { message: 'Refused', code: 'UNAUTHORIZED', details: { reason: 'LEASE_SESSION_MISMATCH' } },
+      );
+      const refusedAt = REFUSAL_ROUTES.indexOf(refusedRoute);
+      assert.deepEqual(daemonRequests, REFUSAL_ROUTES.slice(0, refusedAt + 1));
+    } finally {
+      await daemon.close();
+    }
+  },
+);

@@ -180,10 +180,10 @@
     "packages/remote/src/upload-client.ts#isStringRecord": "sha256:b6d6b571b90baf0976d9c347c4a45a4363a4df5ad184ea1087cb3b9febd4b624",
     "packages/remote/src/upload-client.ts#parseUploadPreflightResult": "sha256:7ce3f43b45c03df8b7f2690432beedc7a537c1bba540961716862f8a632d5623",
     "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:b7634060cfe7cb9f4f2e1aba6b2e4adc43c3ad30a310f2ddd3276ffb1ec0d992",
-    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:e6202ce3dc197853e95387e171c76860127ef148f6a38b62396ed17ef8d31fce",
+    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:9bc55c8c107c37c1e1146bee595a41a44a96481ba6403591fe83f7c21fd9f483",
     "packages/remote/src/upload-client.ts#shouldRetryDirectUpload": "sha256:29059f076ff7f2b9540ad15408be48792b2d63a601ef2b9fb2d54f5576d49bbd",
     "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:147c6ae98240ecdb330914840e3c0505161f28b70c31c854cfaa6b96d9b31ab3",
-    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:d5aeaefecaf729f962966822acab02cb9385e0a345ee8a94f280dd8c2df18a07",
+    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:a01f1e725dcb2ded04bc2673f2ef3fe80e9433d88f29d5c779357e6476b3c1fd",
     "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:dc43d41475f612f5f8a027ac5d27d3729d6ab4291df600052b4c74885fac6242",
     "packages/remote/src/upload-stream.ts#MAX_UPLOAD_REDIRECTS": "sha256:12ff46dfe33a1dce95bdb79c90c17a3ba4f3919e7dc4b3a1b04590fff430f79f",
     "packages/remote/src/upload-stream.ts#UploadHandoff": "sha256:1e1a07668b0491ceffd178090b493e65dcee74c66cf7e434710861f2148db009",
@@ -509,8 +509,8 @@
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#uploadDirectArtifact",
-      "digest": "sha256:d5aeaefecaf729f962966822acab02cb9385e0a345ee8a94f280dd8c2df18a07",
-      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). #4441 also stops passing a timeout message and hint that no caller could see, and requires the preparation aggregate's signal. The ticket PUT keeps its route, method, headers and body. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
+      "digest": "sha256:a01f1e725dcb2ded04bc2673f2ef3fe80e9433d88f29d5c779357e6476b3c1fd",
+      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). #4441 also stops passing a timeout message and hint that no caller could see, and requires the preparation aggregate's signal. The ticket PUT keeps its route, method, headers and body. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged. A refused same-origin ticket PUT now reads the existing typed REST error body and ends the upload with that reason instead of a generic failure that fell back to the legacy POST; this is client-local, and the request is unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#tryDirectUploadWithResume",
@@ -584,8 +584,8 @@
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#requestUploadPreflight",
-      "digest": "sha256:e6202ce3dc197853e95387e171c76860127ef148f6a38b62396ed17ef8d31fce",
-      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. An inadmissible ticket URL is refused locally before sending and the legacy upload route remains available. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
+      "digest": "sha256:9bc55c8c107c37c1e1146bee595a41a44a96481ba6403591fe83f7c21fd9f483",
+      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. An inadmissible ticket URL is refused locally before sending and the legacy upload route remains available. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged. A failed preflight that carries a typed REST refusal reason (outside 404, 405 and 501) now ends the upload locally instead of retrying through the legacy POST; this is client-local, and the request and accepted response fields are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#finalizeDirectUpload",

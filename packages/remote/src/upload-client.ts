@@ -244,6 +244,9 @@ async function retryDirectUpload(
 /** A daemon refusal with a typed reason, such as an upload limit. It ends the upload without a fallback. */
 class UploadRefusal extends AppError {}
 
+/** Statuses of a daemon without the preflight route; the legacy upload is its only route. */
+const UNSUPPORTED_PREFLIGHT_STATUSES = new Set([404, 405, 501]);
+
 function readUploadRefusal(body: unknown): UploadRefusal | undefined {
   if (!body || typeof body !== 'object') return undefined;
   const { code, error, reason, hint } = body as Record<string, unknown>;
@@ -353,6 +356,13 @@ async function requestUploadPreflight(options: {
   });
 
   if (!result?.response.ok) {
+    // A typed refusal, such as a lease or tenant scope or an upload limit, holds for the legacy
+    // route too. Only an unsupported route or an untyped failure takes the legacy upload.
+    const refusal =
+      result && !UNSUPPORTED_PREFLIGHT_STATUSES.has(result.response.status)
+        ? readUploadRefusal(result.body)
+        : undefined;
+    if (refusal) throw refusal;
     return undefined;
   }
 
@@ -448,15 +458,13 @@ async function uploadDirectArtifact(
 ): Promise<void> {
   const { artifact, onProgress, signal } = options;
   const url = new URL(ticket.url);
+  const daemonOrigin = url.origin === new URL(options.normalizedBase).origin;
   const response = await streamFileToHttpRequest({
     url,
     method: 'PUT',
     // A ticket on the daemon's own origin is routed like any daemon request, so it names the lease
     // and tenant too; a ticket elsewhere (a signed storage URL) gets only the daemon's headers.
-    headers:
-      url.origin === new URL(options.normalizedBase).origin
-        ? { ...ticket.headers, ...options.scopeHeaders }
-        : ticket.headers,
+    headers: daemonOrigin ? { ...ticket.headers, ...options.scopeHeaders } : ticket.headers,
     payloadPath: artifact.payloadPath,
     errorMessage: 'Failed to upload artifact with direct upload ticket',
     retryable: true,
@@ -470,10 +478,20 @@ async function uploadDirectArtifact(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new AppError('COMMAND_FAILED', 'Direct artifact upload failed', {
-      statusCode: response.statusCode,
-      statusMessage: response.statusMessage,
-    });
+    // The daemon answers a refused PUT with its typed REST body; a signed storage URL does not.
+    let daemonBody: unknown;
+    try {
+      if (daemonOrigin) daemonBody = JSON.parse(response.body);
+    } catch {
+      // An untyped failure body: the generic failure below stands.
+    }
+    throw (
+      readUploadRefusal(daemonBody) ??
+      new AppError('COMMAND_FAILED', 'Direct artifact upload failed', {
+        statusCode: response.statusCode,
+        statusMessage: response.statusMessage,
+      })
+    );
   }
 }
 
