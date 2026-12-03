@@ -20,7 +20,11 @@ test.each(['perf-capture', 'trace-log'] as const)(
       const owned = kind === 'perf-capture' ? seedExistingCapture(world, kind) : undefined;
       if (kind === 'trace-log') {
         world.sessionStore.update(world.ref, {
-          trace: { outPath: '/tmp/owned.trace', startedAt: 1 },
+          trace: {
+            outPath: '/tmp/owned.trace',
+            startedAt: 1,
+            owner: { tenantId: undefined, leaseVerifier: null },
+          },
         });
       }
       const before = owned ? fs.readFileSync(owned.resourcePath, 'utf8') : undefined;
@@ -42,6 +46,7 @@ test.each(['perf-capture', 'trace-log'] as const)(
         expect(world.sessionStore.requireCurrent(world.ref).trace).toEqual({
           outPath: '/tmp/owned.trace',
           startedAt: 1,
+          owner: { tenantId: undefined, leaseVerifier: null },
         });
       }
     } finally {

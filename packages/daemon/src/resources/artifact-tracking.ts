@@ -82,15 +82,21 @@ export function requestTraceDiagnostics(
   store: Pick<SessionStore, 'resolveCurrent'>,
 ) {
   const trace = ref?.session.trace;
-  const owner = trace?.leaseVerifier ?? null;
-  if (!ref || !trace || owner !== admittedOutputLeaseVerifier(req)) {
+  const reader = requestArtifactOwner(req);
+  if (
+    !ref ||
+    !trace ||
+    trace.owner.tenantId !== reader.tenantId ||
+    trace.owner.leaseVerifier !== reader.leaseVerifier
+  ) {
     return {
       traceLogPath: undefined,
       traceLogWritable: undefined,
       runnerTraceLogWritable: undefined,
     };
   }
-  const unleasedCallerTrace = trace.outPath !== undefined && owner === null && !ref.session.lease;
+  const unleasedCallerTrace =
+    trace.outPath !== undefined && trace.owner.leaseVerifier === null && !ref.session.lease;
   const traceLogWritable = () => store.resolveCurrent(ref)?.trace === trace;
   return {
     traceLogPath: trace.remoteCaptureOutputPath ?? trace.outPath,

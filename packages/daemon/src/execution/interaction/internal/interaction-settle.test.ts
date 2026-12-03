@@ -375,7 +375,13 @@ test('held touch settle publishes refs into the current record of its scoped lif
   try {
     await entered;
     expect(refFrameState(ref.session)).toBe('expired');
-    sessionStore.update(ref, { trace: { outPath: 'rebuilt-trace', startedAt: 1 } });
+    sessionStore.update(ref, {
+      trace: {
+        outPath: 'rebuilt-trace',
+        startedAt: 1,
+        owner: { tenantId: undefined, leaseVerifier: null },
+      },
+    });
     release();
     const settle = expectOkData(await running).settle as SettlePayload;
     const current = sessionStore.requireCurrent(ref);

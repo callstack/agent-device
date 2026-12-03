@@ -54,13 +54,11 @@ function startTrace(
       );
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.appendFileSync(outPath, '');
-  const owner = requestArtifactOwner(req);
   session.trace = {
     ...(daemonOwned ? { remoteCaptureOutputPath: outPath } : { outPath }),
     startedAt: Date.now(),
     clientOutPath: req.meta?.clientArtifactPaths?.outPath,
-    remoteCaptureTenantId: owner.tenantId,
-    leaseVerifier: owner.leaseVerifier,
+    owner: requestArtifactOwner(req),
   };
   recordSessionAction(sessionStore, ref, req, req.command, { action: 'start', outPath });
   return {
@@ -77,10 +75,7 @@ function stopTrace(
 ): DaemonResponse {
   const session = sessionStore.requireCurrent(ref);
   if (!session.trace) return errorResponse('INVALID_ARGS', 'no active trace');
-  const owner = {
-    tenantId: session.trace.remoteCaptureTenantId,
-    leaseVerifier: session.trace.leaseVerifier ?? null,
-  };
+  const { owner } = session.trace;
   assertRequestOwnsCapture(owner, req, 'Trace');
   updateDiagnosticsScope({ traceLogPath: undefined });
   const outPath = relocateTraceOutput(

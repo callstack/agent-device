@@ -119,7 +119,11 @@ test('an unleased caller-owned trace accepts runner output after the request unt
   const ref = store.publish(
     'default',
     makeIosSession('default', {
-      trace: { outPath: tracePath, startedAt: Date.now() },
+      trace: {
+        outPath: tracePath,
+        startedAt: Date.now(),
+        owner: { tenantId: undefined, leaseVerifier: null },
+      },
     }),
   );
   const req = { token: 'test-token', session: 'default', command: 'snapshot', positionals: [] };
@@ -135,6 +139,29 @@ test('an unleased caller-owned trace accepts runner output after the request unt
   expect(fs.readFileSync(tracePath, 'utf8')).toBe(
     'from the producing request\nwhile the trace is still active\n',
   );
+});
+
+test("another tenant's request on a shared unleased session gets no trace writer", () => {
+  const store = makeSessionStore('agent-device-trace-tenant-scope-');
+  const ref = store.publish(
+    'default',
+    makeIosSession('default', {
+      trace: {
+        outPath: path.join(store.ensureSessionDir('default'), 'tenant-a.trace'),
+        startedAt: Date.now(),
+        owner: { tenantId: 'tenant-a', leaseVerifier: null },
+      },
+    }),
+  );
+  const request = (tenant: string) => ({
+    token: 'test-token',
+    session: 'default',
+    command: 'snapshot',
+    positionals: [],
+    meta: { tenantId: tenant },
+  });
+  expect(requestTraceDiagnostics(request('tenant-a'), ref, store).traceLogPath).toBeDefined();
+  expect(requestTraceDiagnostics(request('tenant-b'), ref, store).traceLogPath).toBeUndefined();
 });
 
 test.each(['cleanup', 'expiry'] as const)(

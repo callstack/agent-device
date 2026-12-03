@@ -764,7 +764,11 @@ test('prepareLockedRequestScope streams ordinary diagnostics into the active tra
   sessionStore.publish(
     'default',
     makeIosSession('default', {
-      trace: { outPath: tracePath, startedAt: Date.now() },
+      trace: {
+        outPath: tracePath,
+        startedAt: Date.now(),
+        owner: { tenantId: undefined, leaseVerifier: null },
+      },
     }),
   );
   const scope = await createTestRequestScope({

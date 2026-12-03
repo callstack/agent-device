@@ -244,8 +244,7 @@ export type SessionState = {
   /** Remote traces accept request-scoped diagnostics instead of persistent runner streams. */
   trace?: {
     clientOutPath?: string;
-    remoteCaptureTenantId?: string;
-    leaseVerifier?: string | null;
+    owner: ArtifactOwner;
     startedAt: number;
   } & (
     | { outPath: string; remoteCaptureOutputPath?: never }
