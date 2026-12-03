@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { readApplePlistJson, isRecord } from './host.ts';
-import { parseXmlDocumentSync, visitXmlPlistEntries, type XmlNode } from '@agent-device/xml';
 import { resolveRunnerXctestrunHints } from './apple-runner-platform.ts';
 
 const XCTESTRUN_PRODUCT_REFERENCE_KEYS = new Set([
@@ -179,21 +178,7 @@ function resolveTestHostRelativePaths(products: {
 
 async function resolveXctestrunProductReferences(xctestrunPath: string): Promise<string[] | null> {
   const parsed = await readApplePlistJson(xctestrunPath);
-  if (parsed) {
-    return resolveXctestrunProductReferencesFromJson(parsed);
-  }
-  if (process.platform === 'darwin') {
-    // On real macOS runner builds, plutil should always be available. If it cannot parse the
-    // file here, treat the xctestrun as unusable instead of masking a corrupt plist with a
-    // best-effort regex fallback.
-    return null;
-  }
-  try {
-    // Keep a simple XML fallback only for non-macOS test environments where plutil is absent.
-    return resolveXctestrunProductReferencesFromXml(fs.readFileSync(xctestrunPath, 'utf8'));
-  } catch {
-    return null;
-  }
+  return parsed ? resolveXctestrunProductReferencesFromJson(parsed) : null;
 }
 
 function resolveXctestrunProductReferencesFromJson(parsed: Record<string, unknown>): string[] {
@@ -256,32 +241,6 @@ function collectXctestrunProductReferenceValuesFromTarget(
       }
     }
   }
-  return Array.from(values);
-}
-
-function resolveXctestrunProductReferencesFromXml(contents: string): string[] {
-  return collectXctestrunXmlProductReferenceValues(parseXmlDocumentSync(contents));
-}
-
-function collectXctestrunXmlProductReferenceValues(nodes: XmlNode[]): string[] {
-  const values = new Set<string>();
-  visitXmlPlistEntries(nodes, (key, valueNode) => {
-    if (!XCTESTRUN_PRODUCT_REFERENCE_KEYS.has(key)) {
-      return;
-    }
-    if (valueNode.name === 'string' && valueNode.text) {
-      values.add(valueNode.text);
-      return;
-    }
-    if (valueNode.name !== 'array') {
-      return;
-    }
-    for (const child of valueNode.children) {
-      if (child.name === 'string' && child.text) {
-        values.add(child.text);
-      }
-    }
-  });
   return Array.from(values);
 }
 

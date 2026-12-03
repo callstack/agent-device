@@ -1,27 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test } from 'vitest';
+import { test } from 'vitest';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 import { writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { resolveExistingXctestrunProductPaths } from '../runner-xctestrun-products.ts';
-
-const originalPlatform = process.platform;
-
-afterEach(() => {
-  Object.defineProperty(process, 'platform', {
-    configurable: true,
-    value: originalPlatform,
-  });
-});
-
-function pretendPlatform(platform: string): void {
-  Object.defineProperty(process, 'platform', {
-    configurable: true,
-    value: platform,
-  });
-}
 
 /**
  * The test-host seam for plist decoding: `resolveExistingXctestrunProductPaths` reads the
@@ -238,11 +222,11 @@ test('a test-host-relative product resolves against the app bundle another targe
   assert.equal(await resolveExistingXctestrunProductPaths(xctestrunPath), null);
 });
 
-test('off macOS an xctestrun plutil cannot parse still resolves through the XML fallback, and on macOS the same file resolves to nothing', async () => {
+test('an xctestrun plutil cannot parse resolves to nothing', async () => {
   const root = mkdtempForTestSync('runner-xctestrun-products-');
   const productsRoot = path.join(root, 'Build', 'Products');
   const xctestrunPath = path.join(productsRoot, 'AgentDeviceRunner.xctestrun');
-  const appBundlePath = seedProductBundle(
+  seedProductBundle(
     root,
     path.join('Build', 'Products', 'Debug-iphonesimulator', 'Runner-Runner.app'),
   );
@@ -251,27 +235,15 @@ test('off macOS an xctestrun plutil cannot parse still resolves through the XML 
     productRelativePaths: ['Debug-iphonesimulator/Runner-Runner.app'],
   });
 
-  // No plist decoder at all: the JSON read fails, so only the fallback can see the products.
-  appleRunnerTestHost.update({
-    readApplePlistJson: async () => null,
-  });
+  serveParsedPlist(null);
 
-  pretendPlatform('linux');
-  assert.deepEqual(await resolveExistingXctestrunProductPaths(xctestrunPath), [appBundlePath]);
-
-  // On macOS a plist plutil cannot parse marks the xctestrun unusable rather than letting the
-  // text fallback mask a corrupt plist.
-  pretendPlatform('darwin');
   assert.equal(await resolveExistingXctestrunProductPaths(xctestrunPath), null);
 });
 
-test('off macOS an unreadable xctestrun file resolves to nothing instead of throwing', async () => {
-  pretendPlatform('linux');
+test('an unreadable xctestrun file resolves to nothing instead of throwing', async () => {
   const missing = path.join(mkdtempForTestSync('runner-xctestrun-products-'), 'absent.xctestrun');
 
-  appleRunnerTestHost.update({
-    readApplePlistJson: async () => null,
-  });
+  serveParsedPlist(null);
 
   assert.equal(await resolveExistingXctestrunProductPaths(missing), null);
 });

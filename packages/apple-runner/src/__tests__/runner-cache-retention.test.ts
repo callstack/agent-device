@@ -18,7 +18,7 @@ import {
   type RunnerLease,
 } from '../runner-lease.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -310,13 +310,10 @@ test('building a new runner cache key sweeps the keys beside it', async () => {
   const runCmdStreaming = vi.fn().mockImplementation(async (_command: string, args: string[]) => {
     const symroot = args.find((arg) => arg.startsWith('SYMROOT='))!.slice('SYMROOT='.length);
     await seedRunnerProductBundle(path.join(symroot, 'Debug-iphonesimulator', 'Runner.app'));
-    fs.writeFileSync(
-      path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'),
-      `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>ProductPaths</key><array>
-<string>__TESTROOT__/Debug-iphonesimulator/Runner.app</string>
-</array></dict></plist>`,
-    );
+    writeXctestrunFixture(path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'), {
+      projectRoot,
+      productRelativePaths: ['Debug-iphonesimulator/Runner.app'],
+    });
     return { exitCode: 0, stdout: '', stderr: '' };
   });
   appleRunnerTestHost.update({

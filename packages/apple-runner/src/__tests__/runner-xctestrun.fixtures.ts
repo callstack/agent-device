@@ -41,44 +41,22 @@ export async function makeProjectScratchDir(): Promise<string> {
   return tmpDir;
 }
 
+/** The JSON shape `readApplePlistJson` yields for an xctestrun, which the test host reads directly. */
 export function writeXctestrunFixture(
   xctestrunPath: string,
   options: { projectRoot: string; productRelativePaths: string[] },
 ): void {
-  // Paths reach this plist as text, and a checkout directory can carry an `&` or a `'` in its
-  // name. Unescaped, the plist would be malformed and the product-path reader would find nothing,
-  // so the case under test would silently exercise a different path.
-  const entries = options.productRelativePaths
-    .map(
-      (relativePath) => `        <string>${escapeXmlText(`__TESTROOT__/${relativePath}`)}</string>`,
-    )
-    .join('\n');
   fs.mkdirSync(path.dirname(xctestrunPath), { recursive: true });
   fs.writeFileSync(
     xctestrunPath,
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>ProjectRootHint</key>
-  <string>${escapeXmlText(options.projectRoot)}</string>
-  <key>ProductPaths</key>
-  <array>
-${entries}
-  </array>
-</dict>
-</plist>`,
+    JSON.stringify({
+      ProjectRootHint: options.projectRoot,
+      ProductPaths: options.productRelativePaths.map(
+        (relativePath) => `__TESTROOT__/${relativePath}`,
+      ),
+    }),
     'utf8',
   );
-}
-
-function escapeXmlText(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
 }
 
 export function withRunnerDerivedPathEnv(derivedPath: string): void {
