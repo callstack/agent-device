@@ -37,9 +37,11 @@ extension RunnerTests {
     let failureStubMethod = try XCTUnwrap(class_getClassMethod(RunnerTapSynthesisStub.self, selector))
     let originalImplementation = method_getImplementation(synthesizedTapMethod)
     method_setImplementation(synthesizedTapMethod, method_getImplementation(failureStubMethod))
+    let restoreSimulatorHIDTap = try disableSimulatorHIDTap()
     let status = RunnerTapSynthesisStub.status
     RunnerTapSynthesisStub.status = .failed
     return {
+      restoreSimulatorHIDTap()
       RunnerTapSynthesisStub.status = status
       RunnerTapSynthesisStub.interruptionHandlingDisabled = nil
       method_setImplementation(synthesizedTapMethod, originalImplementation)

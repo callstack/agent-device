@@ -16,7 +16,7 @@ FOUNDATION_EXPORT NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeCon
   BOOL *touchDown
 );
 
-/// Runs `RunnerDispatchTapContact` with a 1 ms hold whose HID event constructors fail from the
+/// Runs `RunnerDispatchTapContact`, with its fixed 50 ms hold, whose HID event constructors fail from the
 /// `failingFrame`th hand event on: 0 is the reserved cancel, 1 touch-down, 2 the touch-up, and -1
 /// never. Returns the dispatched events as `RunnerEdgeContactDispatches` does.
 FOUNDATION_EXPORT NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(

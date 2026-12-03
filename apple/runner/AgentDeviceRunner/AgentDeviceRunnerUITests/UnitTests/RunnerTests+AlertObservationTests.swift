@@ -21,6 +21,35 @@ final class RunnerTapSynthesisStub: NSObject {
     return status ?? (deadline == nil ? .succeeded : .deadlineExceeded)
   }
 }
+
+/// Answers that no simulator HID contact can be prepared, so a tap reaches the XCTest synthesis
+/// seam that a test stubs.
+final class RunnerSimulatorTouchUnavailableStub: NSObject {
+  @objc(prepareWithApplication:resolvedWindow:failure:)
+  class func prepare(
+    application: Any,
+    resolvedWindow: Any?,
+    failure: AutoreleasingUnsafeMutablePointer<NSString?>
+  ) -> AnyObject? {
+    failure.pointee = "simulator HID tap stubbed out so the test reaches tap synthesis"
+    return nil
+  }
+}
+
+extension RunnerTests {
+  /// Routes every tap to `RunnerSynthesizedGesture.synthesizeTap` until the returned closure runs.
+  func disableSimulatorHIDTap() throws -> () -> Void {
+#if targetEnvironment(simulator)
+    let selector = NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")
+    let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorTouch.self, selector))
+    let stub = try XCTUnwrap(class_getClassMethod(RunnerSimulatorTouchUnavailableStub.self, selector))
+    let original = method_setImplementation(method, method_getImplementation(stub))
+    return { method_setImplementation(method, original) }
+#else
+    return {}
+#endif
+  }
+}
 #endif
 
 extension RunnerTests {
@@ -223,7 +252,9 @@ extension RunnerTests {
     let method = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, selector))
     let stub = try XCTUnwrap(class_getClassMethod(RunnerTapSynthesisStub.self, selector))
     let original = method_setImplementation(method, method_getImplementation(stub))
+    let restoreSimulatorHIDTap = try disableSimulatorHIDTap()
     defer {
+      restoreSimulatorHIDTap()
       RunnerTapSynthesisStub.status = nil
       RunnerTapSynthesisStub.interruptionHandlingDisabled = nil
       method_setImplementation(method, original)
