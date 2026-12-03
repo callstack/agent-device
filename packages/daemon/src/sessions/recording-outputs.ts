@@ -113,14 +113,6 @@ function publishVerifiedRecording(
   );
 }
 
-// Fence tokens of suite recordings whose completion a live stop committed. A replay or a recovery
-// never adds one, so only the committing stop lets the suite archive publish the recording.
-const committedSuiteRecordings = new Set<string>();
-
-export function noteSuiteRecordingCommitted(fenceToken: string): void {
-  committedSuiteRecordings.add(fenceToken);
-}
-
 export async function collectSuiteRecordingOutputs(
   store: SessionStore,
   ref: SessionRef,
@@ -132,7 +124,7 @@ export async function collectSuiteRecordingOutputs(
     );
     if (record.status !== 'decoded' || record.envelope.lifecycle !== 'completed') return [];
     const { envelope } = record;
-    if (!committedSuiteRecordings.has(envelope.fence.token)) return [];
+    if (!store.committedSuiteRecordings.has(envelope.fence.token)) return [];
     const archivePath = envelope.metadata?.suiteRecordingArchivePath;
     if (
       typeof archivePath !== 'string' ||
@@ -158,7 +150,7 @@ export async function collectSuiteRecordingOutputs(
       copied.push(target);
       await assertArchiveSource(file.path, file.sourceIdentity);
     }
-    committedSuiteRecordings.delete(envelope.fence.token);
+    store.committedSuiteRecordings.delete(envelope.fence.token);
     return publishVerifiedRecording(envelope, recording, true).map(
       ({ artifactId, fileName }, index) => ({
         session: ref.address,

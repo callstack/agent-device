@@ -105,6 +105,11 @@ export class SessionStore {
   private readonly journalRemovals = new Map<SessionRef['lifetime'], Promise<void>>();
   private readonly retainedExecutionHosts = new Map<string, RetainedExecutionHost>();
   private acceptingSessions = true;
+  /**
+   * Fence tokens of suite recordings whose completion a live stop committed. A replay or a recovery
+   * never adds one, so only the committing stop lets the suite archive publish the recording.
+   */
+  readonly committedSuiteRecordings = new Set<string>();
   private readonly runtimeHints = new Map<string, StoredRuntimeHints>();
   private readonly sessionsDir: string;
   private readonly scriptWriter: SessionScriptWriter;

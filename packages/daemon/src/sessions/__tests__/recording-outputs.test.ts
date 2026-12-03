@@ -512,10 +512,8 @@ test.each([
     return await start(input);
   });
   const archivePath = path.join(mkdtempForTestSync('suite-recording-archive-'), 'recording.mp4');
-  const committedRecordings = new Set<string>();
-  const suite = { onCommitted: (fence: string) => void committedRecordings.add(fence) };
   const run = (positionals: string[]) =>
-    harness.run(positionals, undefined, undefined, REMOTE_LEASED_REQUEST, undefined, suite);
+    harness.run(positionals, undefined, undefined, REMOTE_LEASED_REQUEST, undefined, true);
   expect(await run(['start', archivePath])).toMatchObject({ ok: true });
   const ref = harness.sessionStore.lookup(ADDRESS)!;
   if (c.replayed) {
@@ -528,11 +526,7 @@ test.each([
   }
 
   await run(['stop']);
-  const outputs = await collectSuiteRecordingOutputs(
-    harness.sessionStore,
-    ref,
-    committedRecordings,
-  );
+  const outputs = await collectSuiteRecordingOutputs(harness.sessionStore, ref);
 
   expect(outputs).toHaveLength(c.published);
   expect(fs.existsSync(archivePath)).toBe(c.published === 1);

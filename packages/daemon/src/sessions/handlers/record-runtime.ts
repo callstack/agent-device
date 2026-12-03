@@ -466,9 +466,8 @@ async function stopRecording(
   // app, a capture, a claim, or a lease while the recording was being finished.
   if (ref) retireRecordOnlySession(params.sessionStore, ref);
   if (envelope.metadata?.suiteRecordingArchivePath) {
-    if (stopped.publishesOutputs) {
-      (await import('../recording-outputs.ts')).noteSuiteRecordingCommitted(envelope.fence.token);
-    }
+    if (stopped.publishesOutputs)
+      params.sessionStore.committedSuiteRecordings.add(envelope.fence.token);
     return { ok: true, data: { recording: 'stopped' } };
   }
   const remote =
