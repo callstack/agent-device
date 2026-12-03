@@ -1136,6 +1136,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `artifact_too_large` | The remote artifact is larger than the bytes this download may hold. |
 | `remote_script_lifecycle_unsupported` | `--save-script` was asked for on a command whose script lifecycle the daemon does not remote. |
+| `remote_capture_output_directory_shaped` | The daemon returned a directory-shaped artifact for a trace or perf output, which is one file. |
 | `artifact_preparation_deadline_exceeded` | Preparing the artifact for upload, the read and the hop together, outlived its budget. |
 | `cross-origin-redirect` | The upload endpoint answered with a redirect to an origin the caller never named. |
 
