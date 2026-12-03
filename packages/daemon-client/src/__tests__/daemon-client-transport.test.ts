@@ -27,6 +27,7 @@ import {
   probeDaemonReachability,
   sendRequest,
 } from '../daemon-client-transport.ts';
+import { DAEMON_TRANSPORT_REASONS } from '../daemon-client-transport-reasons.ts';
 import { DAEMON_UNAVAILABLE_REASONS } from '../daemon-lifecycle-errors.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { createDaemonProxyServer } from '@agent-device/proxy';
@@ -54,54 +55,35 @@ function sendWithStaleInstance(port: number, timeoutMs: number) {
   );
 }
 
-test('auto health probing reserves time for a healthy fallback when HTTP hangs', async (t) => {
+test('a refused socket connect fails the request without retrying over HTTP', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
-  const httpServer = http.createServer(() => {});
-  const socketServer = net.createServer((socket) => socket.on('error', () => {}));
+  let httpRequests = 0;
+  const httpServer = http.createServer((_req, res) => {
+    httpRequests += 1;
+    res.end('{}');
+  });
+  const closedSocketServer = net.createServer();
   try {
     const httpPort = await listenOnLoopback(httpServer);
-    const port = await listenOnLoopback(socketServer);
-    assert.equal(
-      (
-        await probeDaemonReachability(
-          { token: 'secret', pid: 1, transport: 'http', httpPort, port },
-          'auto',
-          120,
-        )
-      ).reachable,
-      true,
-    );
+    const port = await listenOnLoopback(closedSocketServer);
+    await closeLoopbackServer(closedSocketServer);
+    const info = { token: 'secret', pid: 1, transport: 'dual', port, httpPort } as const;
+    const failure = await sendRequest(
+      info,
+      { token: 'secret', command: 'devices', session: 'default', positionals: [], flags: {} },
+      'auto',
+      resolveDaemonPaths('/tmp/agent-device-no-http-retry-test'),
+      1000,
+      { host: createTestHostEnvironment() },
+    ).catch((error: unknown) => error);
+    assert.ok(failure instanceof AppError);
+    assert.equal(failure.details?.reason, DAEMON_TRANSPORT_REASONS.failure.reason);
+    assert.equal(failure.details?.daemonRequestSent, false);
+    assert.equal(httpRequests, 0);
+    assert.equal((await probeDaemonReachability(info, 'auto', 500)).reachable, false);
+    assert.equal(httpRequests, 0);
   } finally {
     await closeLoopbackServer(httpServer);
-    await closeLoopbackServer(socketServer);
-  }
-});
-
-// A reachability probe shape that a boolean "unreachable" would report wrongly, and that a caller
-// reads before it retires a daemon: a fallback leg that answers AFTER the deadline must not bury the
-// refusal the first leg already proved.
-test('a fallback leg answering past the deadline still reports the first leg as a denial', async () => {
-  const probe = await import('../daemon-client-loopback-probe.ts');
-  const denial = { errno: 'EPERM', transport: 'socket', port: 41_234 } as const;
-  // "Late" is spent, not faked: the budget is 20 ms and the socket leg answers after 40 ms, so the
-  // deadline has provably passed by the time the fallback's answer lands.
-  const socketLeg = vi.spyOn(probe, 'probeLoopbackPort').mockImplementation(async () => {
-    await sleep(40);
-    return { reachable: false, denial };
-  });
-  const httpLeg = vi.spyOn(probe, 'probeHttpEndpoint').mockResolvedValue({ reachable: true });
-  try {
-    assert.deepEqual(
-      await probeDaemonReachability(
-        { token: 'secret', pid: 1, transport: 'dual', port: 41_234, httpPort: 41_235 },
-        'auto',
-        20,
-      ),
-      { reachable: false, denial },
-    );
-  } finally {
-    socketLeg.mockRestore();
-    httpLeg.mockRestore();
   }
 });
 
