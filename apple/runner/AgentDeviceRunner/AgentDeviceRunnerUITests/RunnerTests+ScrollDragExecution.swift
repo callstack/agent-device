@@ -66,7 +66,8 @@ extension RunnerTests {
 
   /// Shared coordinate drag execution. On iOS, callers that pass `synthesizedProfile` take the
   /// synthesized lane with that profile, and a failed synthesis refuses; the rest perform an XCTest
-  /// coordinate drag.
+  /// coordinate drag. Off iOS no synthesized lane exists, so every caller performs the XCTest
+  /// coordinate drag, with the profile only choosing its hold.
   @MainActor
   func executeDragGesture(
     activeApp: XCUIApplication,
@@ -108,7 +109,7 @@ extension RunnerTests {
       y2: y2,
       holdDuration: synthesizedProfile == nil
         ? coordinateDragHoldDuration()
-        : synthesizedSwipeFallbackHoldDuration(durationMs: durationMs),
+        : profiledCoordinateDragHoldDuration(durationMs: durationMs),
       message: message
     )
   }

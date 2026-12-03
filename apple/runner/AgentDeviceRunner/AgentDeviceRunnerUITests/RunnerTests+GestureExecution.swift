@@ -12,7 +12,9 @@ extension RunnerTests {
     return (gestureStartUptimeMs, currentUptimeMs())
   }
 
-  func synthesizedSwipeFallbackHoldDuration(durationMs: Double) -> TimeInterval {
+  /// The hold of an XCTest coordinate drag a caller asked to run as a synthesized swipe, which only
+  /// platforms without the synthesized lane perform.
+  func profiledCoordinateDragHoldDuration(durationMs: Double) -> TimeInterval {
     min(max((durationMs / 5.0) / 1000.0, 0.016), 0.120)
   }
 

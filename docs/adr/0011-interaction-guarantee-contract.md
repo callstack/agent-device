@@ -398,8 +398,8 @@ The element dispatch-path matrix above intentionally does not include synthesize
 - Synthesized `sequence` tap/drag steps.
 
 They do not resolve selectors or refs, so a claim of the element-targeting guarantees would be misleading.
-Their AX-health, keyboard-probe, frame-source, and activation-preflight rules stay runner-local in `RunnerTests+SynthesizedGesturePolicy.swift`.
-That Swift policy is the source of truth, because the current table has only two behaviors:
+Their AX-health, window-source, and keyboard-probe rules stay runner-local in `RunnerTests+SynthesizedGesturePolicy.swift`.
+That Swift file is the source of truth for keyboard probing, because the current table has only two behaviors:
 
 - A coordinate synthesized tap never probes keyboards.
   This applies to a standalone tap and a `sequence` step.
