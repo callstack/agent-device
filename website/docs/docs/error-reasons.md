@@ -1158,7 +1158,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `revyl_upload_destination_refused` | The storage URL Revyl returned is not an HTTPS URL on a public address. |
 | `revyl_upload_rejected` | Revyl storage answered the upload with a non-2xx status, including a redirect, which is never followed. |
-| `revyl_upload_unreachable` | Revyl storage never answered the upload, or the build stream failed before the upload finished. |
+| `revyl_upload_unreachable` | Revyl storage never answered the upload, or the build stream failed or did not hold exactly its stat'ed size. |
 | `invalid_provider_app` | Revyl installs the app from a URL, so `--provider-app` cannot name a local file. |
 | `unsupported_platform` | Revyl rents an iOS simulator or an Android emulator, and the request names neither. |
 | `unsupported_app_artifact` | Revyl installs an iOS simulator build or an Android .apk, and the build is neither. |
