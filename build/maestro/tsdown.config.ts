@@ -26,7 +26,7 @@ export default defineConfig({
   deps: {
     neverBundle: ['agent-device/plugins'],
     alwaysBundle: [/^@agent-device\//],
-    onlyBundle: ['yaml', 'undici', 'ipaddr.js', 'pngjs', 'jpeg-js'],
+    onlyBundle: ['yaml', 'undici', 'ipaddr.js', 'pngjs', 'jpeg-js', 're2js'],
   },
   inputOptions: {
     onLog(level, log, handler) {
