@@ -394,7 +394,7 @@ export async function sendRequest(
   options: SendRequestOptions,
 ): Promise<DaemonResponse> {
   try {
-    return await sendRequestWithFallback(info, req, preference, statePaths, timeoutMs, options);
+    return await sendRequestWithResend(info, req, preference, statePaths, timeoutMs, options);
   } catch (error) {
     const failure = await recoverFromTimeout(error, info, req, statePaths, options);
     const transport = classifyTransportFailure(failure);
@@ -465,7 +465,7 @@ function classifyTransportFailure(
   }
 }
 
-async function sendRequestWithFallback(
+async function sendRequestWithResend(
   info: DaemonInfo,
   req: DaemonWireRequest,
   preference: DaemonTransportPreference,
