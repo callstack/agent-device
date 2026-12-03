@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
-import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
+import {
+  createRpcPreauthSlots,
+  timingSafeStringEqual,
+  type RpcPreauthSlots,
+  type RpcPreauthWindow,
+} from '@agent-device/host-kit/transport';
 import {
   buildDaemonHealthPayload,
   buildDaemonInstanceMismatchRpcResponse,
@@ -19,6 +24,8 @@ import {
   normalizeTenantId,
   normalizeDaemonPublicOrigin,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_SLOTS,
+  DAEMON_RPC_PREAUTH_TIMEOUT_MS,
   DAEMON_INSTANCE_REASONS,
   DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
   DAEMON_HTTP_CHECKED_RPC_ROUTE,
@@ -159,11 +166,15 @@ const FORWARDED_ARTIFACT_DOWNLOAD_RESPONSE_HEADERS = ['content-length'];
 export function createDaemonProxy(options: DaemonProxyOptions): DaemonProxy {
   const normalized = normalizeProxyOptions(options);
   const instanceId = randomUUID();
+  const acquirePreauth = createRpcPreauthSlots(
+    DAEMON_RPC_PREAUTH_SLOTS,
+    DAEMON_RPC_PREAUTH_TIMEOUT_MS,
+  );
   return {
     instanceId,
     handle: async (request) => {
       try {
-        return await handleProxyRequest(request, normalized, instanceId);
+        return await handleProxyRequest(request, normalized, instanceId, acquirePreauth);
       } catch (error) {
         return proxyErrorResponse(error, request);
       }
@@ -194,6 +205,7 @@ async function handleProxyRequest(
   request: Request,
   options: NormalizedProxyOptions,
   instanceId: string,
+  acquirePreauth: RpcPreauthSlots,
 ): Promise<Response> {
   const route = resolveProxyRoute(request.url);
   if (request.method === 'GET' && route === '/health') {
@@ -206,14 +218,39 @@ async function handleProxyRequest(
 
   if (!isRpcRoute(route)) return await handleDaemonRoute(request, route, options, instanceId);
 
+  // A header token outranks a body token, so without `authenticate` it decides the call before
+  // the proxy buffers any body. Any other caller must finish its body and its authentication
+  // inside the pre-auth deadline.
+  const headerAuthenticated =
+    !options.authenticate && resolveRequestToken(request, undefined) !== '';
+  if (headerAuthenticated && !isAuthorized(request, options.clientToken ?? '', undefined)) {
+    return unauthorizedResponse(route, null);
+  }
+  const preauth = headerAuthenticated ? undefined : acquirePreauth(request.signal);
+  if (preauth === null) return (await import('./rpc-ingress.ts')).preauthBusyResponse();
+  return await handleRpcRoute(request, route, options, instanceId, preauth).finally(() =>
+    preauth?.end(),
+  );
+}
+
+async function handleRpcRoute(
+  request: Request,
+  route: string,
+  options: NormalizedProxyOptions,
+  instanceId: string,
+  preauth: RpcPreauthWindow | undefined,
+): Promise<Response> {
+  const { readRequestText, refuseInvalidRpcEnvelope } = await import('./rpc-ingress.ts');
   let rpcBody: string;
   try {
     rpcBody = await readRequestText(
       request,
       options.maxRpcBodyBytes,
       'Proxy request body is too large.',
+      preauth?.signal,
     );
   } catch (error) {
+    if (preauth?.deadline.aborted) return unauthorizedResponse(route, null);
     return rpcErrorResponse(null, error);
   }
   // The checked route checks its envelope after authentication and the protocol: a caller on
@@ -222,7 +259,7 @@ async function handleProxyRequest(
     route === DAEMON_HTTP_CHECKED_RPC_ROUTE ? null : refuseInvalidRpcEnvelope(rpcBody);
   if (envelopeRefusal) return envelopeRefusal;
   try {
-    return await handleDaemonRoute(request, route, options, instanceId, rpcBody);
+    return await handleDaemonRoute(request, route, options, instanceId, rpcBody, preauth);
   } catch (error) {
     return rpcErrorResponse(readJsonRpcId(rpcBody), error);
   }
@@ -234,14 +271,17 @@ async function handleDaemonRoute(
   options: NormalizedProxyOptions,
   instanceId: string,
   rpcBody?: string,
+  preauth?: RpcPreauthWindow,
 ): Promise<Response> {
-  const caller = await authenticateCaller(request, options, rpcBody);
+  const caller = await authenticateCaller(request, options, rpcBody, preauth);
+  preauth?.end();
   if (!caller) {
     return unauthorizedResponse(route, readJsonRpcId(rpcBody));
   }
   if (route === DAEMON_HTTP_CHECKED_RPC_ROUTE) {
     // Loaded only on the checked route: authentication, then the protocol, then the envelope.
     const { refuseCheckedRpcProtocol } = await import('./checked-rpc-admission.ts');
+    const { refuseInvalidRpcEnvelope } = await import('./rpc-ingress.ts');
     const refusal =
       (await refuseCheckedRpcProtocol(request, readJsonRpcId(rpcBody))) ??
       refuseInvalidRpcEnvelope(rpcBody ?? '');
@@ -276,20 +316,30 @@ async function authenticateCaller(
   request: Request,
   options: NormalizedProxyOptions,
   rpcBody: string | undefined,
+  preauth: RpcPreauthWindow | undefined,
 ): Promise<ProxyCaller | null> {
   if (!options.authenticate) {
     return isAuthorized(request, options.clientToken ?? '', rpcBody)
       ? { uploadHeaders: buildDaemonHttpAuthHeaders(options.clientToken) }
       : null;
   }
-  const result = await options.authenticate(
+  // Loaded before the call: an await between the call and awaitWithSignal would leave a rejection unhandled.
+  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
+  const authentication = options.authenticate(
     forwardedRequest(request, request.url, {
       method: request.method,
       headers: request.headers,
-      signal: request.signal,
+      signal: preauth?.signal ?? request.signal,
       ...(rpcBody !== undefined ? { body: rpcBody } : {}),
     }),
   );
+  let result;
+  try {
+    result = await awaitWithSignal(Promise.resolve(authentication), preauth?.signal);
+  } catch (error) {
+    if (preauth?.deadline.aborted) return null;
+    throw error;
+  }
   if (!result) return null;
   const tenantId = normalizeTenantId(
     typeof result.tenantId === 'string' ? result.tenantId : undefined,
@@ -757,28 +807,6 @@ function resolveUpstreamBody(
   return request.body;
 }
 
-async function readRequestText(
-  request: Request,
-  maxBodyBytes: number,
-  tooLargeMessage: string,
-): Promise<string> {
-  if (!request.body) return '';
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bodyBytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bodyBytes += value.byteLength;
-    if (bodyBytes > maxBodyBytes) {
-      await reader.cancel();
-      throw new AppError('INVALID_ARGS', tooLargeMessage);
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 function isAuthorized(request: Request, expectedToken: string, rpcBody: string | undefined) {
   const requestToken = resolveRequestToken(request, rpcBody);
   return requestToken.length > 0 && timingSafeStringEqual(requestToken, expectedToken);
@@ -922,36 +950,6 @@ function tenantRpcMethodRefusedResponse(rpcId: unknown): Response {
       error: { code: -32001, message: error.message, data: normalizeError(error) },
     },
     { status: 401 },
-  );
-}
-
-const JSON_RPC_PARSE_ERROR = -32700;
-const JSON_RPC_INVALID_REQUEST = -32600;
-
-/** Refuses an `/rpc` body that is not JSON, or not one object, as the daemon itself does. */
-function refuseInvalidRpcEnvelope(body: string): Response | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return rpcRefusalResponse(JSON_RPC_PARSE_ERROR, 'Parse error');
-  }
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return null;
-  return rpcRefusalResponse(JSON_RPC_INVALID_REQUEST, 'Invalid Request');
-}
-
-function rpcRefusalResponse(code: number, message: string): Response {
-  return Response.json(
-    {
-      jsonrpc: '2.0',
-      id: null,
-      error: {
-        code,
-        message,
-        data: normalizeError(new AppError('INVALID_ARGS', message)),
-      },
-    },
-    { status: 400 },
   );
 }
 

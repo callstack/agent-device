@@ -1,10 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import {
-  loadReplayScriptSourceBundle,
-  REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
-} from '@agent-device/replay-port/script-source-bundle';
+import { loadReplayScriptSourceBundle } from '@agent-device/replay-port/script-source-bundle';
+import { REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES } from '@agent-device/replay-port/script-source';
 import { DAEMON_REQUEST_MAX_BYTES } from '@agent-device/contracts/daemon-http';
 import { mkdtempForTestSync } from '../tmp-dir.fixtures.ts';
 
