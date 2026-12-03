@@ -188,9 +188,9 @@ function catalogRow(node: Record<string, unknown>): CatalogRow | undefined {
 
 /** A hint is a command line fragment. Deleting a separator would join two arguments. */
 function bookHint(value: unknown): string | undefined {
-  if (!isCloudText(value)) return undefined;
+  if (typeof value !== 'string') return undefined;
   if ([...value].some((char) => isControl(char.codePointAt(0)!))) throw invalidCatalogView();
-  return value;
+  return isCloudText(value) ? value : undefined;
 }
 
 /** The node's output as a deferred render, or undefined when the node emits nothing. */

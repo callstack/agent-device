@@ -202,3 +202,18 @@ test('charges the untrimmed cost of a wide table to the output limit before buil
   );
   expect(renderCloudCatalogView(empty).length).toBeLessThan(2_100_000);
 });
+
+test.each(['\t', '\n', ' \t ', '--platform\nios'])(
+  'rejects the control-character book hint %j',
+  (book) => {
+    expect(() => renderCloudCatalogView(offerGroup({ kind: 'row', cells: ['a'], book }))).toThrow(
+      AppError,
+    );
+  },
+);
+
+test('treats a blank book hint without control characters as absent', () => {
+  expect(renderCloudCatalogView(offerGroup({ kind: 'row', cells: ['a'], book: '  ' }))).toBe(
+    'Device\n  offer  price\n  a',
+  );
+});
