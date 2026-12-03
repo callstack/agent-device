@@ -116,6 +116,7 @@ function publishVerifiedRecording(
 export async function collectSuiteRecordingOutputs(
   store: SessionStore,
   ref: SessionRef,
+  committedRecordings: ReadonlySet<string>,
 ): Promise<ReplaySuiteRecordingArtifact[] | null> {
   const copied: string[] = [];
   try {
@@ -124,6 +125,7 @@ export async function collectSuiteRecordingOutputs(
     );
     if (record.status !== 'decoded' || record.envelope.lifecycle !== 'completed') return [];
     const { envelope } = record;
+    if (!committedRecordings.has(envelope.fence.token)) return [];
     const archivePath = envelope.metadata?.suiteRecordingArchivePath;
     if (
       typeof archivePath !== 'string' ||

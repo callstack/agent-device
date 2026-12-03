@@ -26,7 +26,7 @@ import type {
   BindExactDeviceRuntime,
 } from '../../../core/request-runtime-binding.ts';
 import type { SessionState } from '../../../core/session-state.ts';
-import { handleRecordCommand } from '../record-runtime.ts';
+import { handleRecordCommand, type RecordRuntimeHandlerParams } from '../record-runtime.ts';
 
 type RuntimeOptions = {
   reattachActive?: boolean;
@@ -102,10 +102,12 @@ export function makeRecordRuntimeHarness(
       flags?: DaemonRequest['flags'],
       internal?: DaemonRequest['internal'],
       asSessionName: string = sessionName,
+      suiteRecording?: RecordRuntimeHandlerParams['suiteRecording'],
     ) =>
       handleRecordCommand({
         platformServices: daemonPlatformServicesFixture(),
         ...common,
+        ...(suiteRecording ? { suiteRecording } : {}),
         sessionName: asSessionName,
         req: {
           token: 'token',

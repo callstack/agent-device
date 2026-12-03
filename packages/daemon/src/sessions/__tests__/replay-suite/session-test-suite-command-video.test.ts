@@ -294,6 +294,7 @@ test('test finalizes replay video exactly once when cancellation arrives after s
     screenRecordingAdmissionLedger,
     requestScope,
     throwIfCanceled,
+    onSuiteRecordingCommitted: () => {},
   });
   if (!video) throw new Error('Expected replay video owner');
 

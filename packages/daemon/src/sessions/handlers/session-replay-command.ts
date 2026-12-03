@@ -138,8 +138,10 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
   };
   const completed = (name: string) => (attempts.get(name)?.running ? undefined : pinned(name));
   const recordingOutputs = new Map<string, ReplaySuiteRecordingArtifact>();
+  const committedRecordings = new Set<string>();
   const video = createReplayTestVideoOwner({
     suiteRequest: req,
+    onSuiteRecordingCommitted: (fenceToken) => committedRecordings.add(fenceToken),
     sessionStore,
     withSessionExecutionLock,
     sessionRef: (name, phase) => (phase === 'start' ? running(name) : completed(name)),
@@ -284,7 +286,11 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
         return warnings;
       }
       const { collectSuiteRecordingOutputs } = await import('../recording-outputs.ts');
-      const outputs = await collectSuiteRecordingOutputs(sessionStore, closingRef);
+      const outputs = await collectSuiteRecordingOutputs(
+        sessionStore,
+        closingRef,
+        committedRecordings,
+      );
       if (outputs === null) {
         return [
           ...warnings,

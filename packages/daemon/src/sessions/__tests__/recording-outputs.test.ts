@@ -31,7 +31,7 @@ import {
   listDownloadableArtifacts,
 } from '../../resources/artifact-tracking.ts';
 import { tryHandleDownloadableArtifactHttpRoute } from '../../server/downloadable-artifact-http.ts';
-import { commitRecordingOutputs } from '../recording-outputs.ts';
+import { collectSuiteRecordingOutputs, commitRecordingOutputs } from '../recording-outputs.ts';
 import { teardownSessionResources } from '../session-teardown.ts';
 import { makeRecordRuntimeHarness } from '../handlers/__tests__/record-runtime.fixtures.ts';
 import { finishLiveScreenRecording } from '@agent-device/capture-kit/screen-recording-session-resource';
@@ -496,4 +496,44 @@ test('a teardown that replays a committed recording does not publish it', async 
   await teardown(harness.sessionStore);
 
   expect(await listDownloadableArtifacts(OWNER, process.env)).toEqual([]);
+});
+
+test.each([
+  { name: 'committed', replayed: false, published: 1 },
+  { name: 'replayed', replayed: true, published: 0 },
+])('suite cleanup publishes a recording only when its stop $name it', async (c) => {
+  const harness = makeRecordRuntimeHarness('agent-device-suite-recording-', {
+    sessionName: ADDRESS,
+    lease: { backend: 'ios-simulator', leaseId: LEASE_ID, tenantId: TENANT, runId: 'run-1' },
+  });
+  const start = harness.runtime.start.getMockImplementation()!;
+  harness.runtime.start.mockImplementation(async (input) => {
+    fs.writeFileSync(input.outputPath, 'video');
+    return await start(input);
+  });
+  const archivePath = path.join(mkdtempForTestSync('suite-recording-archive-'), 'recording.mp4');
+  const committedRecordings = new Set<string>();
+  const suite = { onCommitted: (fence: string) => void committedRecordings.add(fence) };
+  const run = (positionals: string[]) =>
+    harness.run(positionals, undefined, undefined, REMOTE_LEASED_REQUEST, undefined, suite);
+  expect(await run(['start', archivePath])).toMatchObject({ ok: true });
+  const ref = harness.sessionStore.lookup(ADDRESS)!;
+  if (c.replayed) {
+    const live = ref.session.screenRecording!;
+    await finishLiveScreenRecording({
+      binding: bindSessionScreenRecording(harness.sessionStore, ref),
+      intent: 'capture',
+    });
+    harness.sessionStore.update(ref, { screenRecording: live });
+  }
+
+  await run(['stop']);
+  const outputs = await collectSuiteRecordingOutputs(
+    harness.sessionStore,
+    ref,
+    committedRecordings,
+  );
+
+  expect(outputs).toHaveLength(c.published);
+  expect(fs.existsSync(archivePath)).toBe(c.published === 1);
 });

@@ -26,6 +26,7 @@ export type ReplayTestVideoOwnerParams = Readonly<{
   requestScope?: PlatformRequestScope;
   throwIfCanceled?: () => void;
   suiteRequest?: DaemonRequest;
+  onSuiteRecordingCommitted(fenceToken: string): void;
 }>;
 
 export function createReplayTestVideoOwner(
@@ -78,7 +79,7 @@ export function createReplayTestVideoOwner(
           suiteRecording:
             params.suiteRequest?.internal?.publicNetworkOnly ||
             params.suiteRequest?.meta?.clientArtifactPaths?.artifactsDir
-              ? true
+              ? { onCommitted: params.onSuiteRecordingCommitted }
               : undefined,
           sessionName: ref.address,
           sessionRef: ref,
