@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
 import { postCloudAuthJson } from '../cli/cloud-auth-request.ts';
-import { listCloudVendors } from '../cli/connection/cloud-catalog.ts';
+import { fetchCloudCatalogView } from '../cli/connection/cloud-catalog.ts';
 import {
   createCloudSession,
   readCloudSessionRequest,
@@ -196,10 +196,12 @@ test.each([401, 404])('sign-in reports a %i web page as not the cloud API', asyn
   ).rejects.toMatchObject({ details: { reason, origin: access.cloudBaseUrl, status } });
 });
 
-test('the vendor catalog reports an origin that serves a web page', async () => {
+test('the catalog view reports an origin that serves a web page', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(page(200)));
 
-  await expect(listCloudVendors(access.cloudBaseUrl, access.accessToken)).rejects.toMatchObject({
+  await expect(
+    fetchCloudCatalogView(access.cloudBaseUrl, access.accessToken),
+  ).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     details: { reason, origin: access.cloudBaseUrl, status: 200, hint: originHint },
   });

@@ -2700,7 +2700,15 @@ agent-device disconnect --remote-config ./agent-device.remote.json
 
 ### Cloud catalog
 
-Use `connect cloud list` for the catalog when a provider owns the name `list`.
+Use `connect cloud list` to pick a device. It prints each device, its OS versions, and the offers for each OS. The cloud service decides the groups, labels, and order. Use `connect cloud list` for the catalog when a provider owns the name `list`.
+
+Each offer row ends with a `book` hint. Pass those flags to `connect cloud` with a session name. If the hint omits `--platform` or `--os`, also pass the platform and OS version shown for the offer. A default `osVersion` would otherwise change the booked OS.
+
+```bash
+agent-device connect cloud list --platform ios
+agent-device connect cloud list --device iphone-17e --os "iOS 27"
+agent-device connect cloud --session <name> <book flags>
+```
 
 Authenticate with the selected cloud's CLI login or `AGENT_DEVICE_CLOUD_API_KEY`. A custom origin also requires the key's origin in `AGENT_DEVICE_CLOUD_API_KEY_ORIGIN`.
 
@@ -2708,8 +2716,14 @@ Authenticate with the selected cloud's CLI login or `AGENT_DEVICE_CLOUD_API_KEY`
 | --- | --- |
 | `--config <path>` | Read operator settings, including the state directory, from this config file |
 | `--state-dir <path>` | Read the stored CLI login from this state directory |
+| `--platform <platform>` | Show only devices of this platform |
+| `--form <form>` | Show only devices of this form, for example `phone` or `tablet` |
+| `--device <model>` | Show only this device |
+| `--os <version>` | Show only this OS version, for example `"iOS 27"` |
 | `--live` | Request advisory availability |
-| `--json` | Print the catalog rows as JSON |
+| `--json` | Print the offer rows as JSON |
+
+You can set default filters with the `platform` and `device` config file keys. The `osVersion` key works only in a user config file or in a config file you select with `--config`. A project `agent-device.json` rejects it. Command-line filters take precedence. A filter value that matches no device prints an empty catalog with a note.
 
 The following option table describes `connect [provider]`.
 
@@ -2718,7 +2732,7 @@ The following option table describes `connect [provider]`.
 Configure remote or provider state.
 
 ```bash
-agent-device connect [cloud] list [--live] [--json] | connect cloud --platform ios|android [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]
+agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--device <model>] [--os <version>] [--live] [--json] | connect cloud --platform ios|android [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]
 ```
 
 | Option | What it does |
