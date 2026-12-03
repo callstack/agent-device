@@ -105,15 +105,8 @@ extension RunnerTests {
       orientation: orientation
     )
 #if targetEnvironment(simulator)
-    switch try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline) {
-    case .performed:
-      return .performed
-    case .deadlineExceeded:
-      return nil
-    case .unavailable:
-      break
-    }
-#endif
+    return try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline)
+#else
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
       withApplication: app,
@@ -139,6 +132,7 @@ extension RunnerTests {
         hint: "Inspect the current app before deciding whether to act again."
       )
     }
+#endif
 #elseif os(tvOS)
     return .unsupported(
       message: "coordinate tap is not supported on tvOS; move focus with swipe or scroll, then select the focused element",
@@ -610,36 +604,30 @@ extension RunnerTests {
   }
 
 #if targetEnvironment(simulator)
-  /// How a simulator HID tap ended. `.unavailable` sent nothing, so the XCTest synthesis may run.
-  enum SimulatorHIDTapResult {
-    case performed
-    case deadlineExceeded
-    case unavailable
-  }
-
   /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
-  /// simulator. XCTest event synthesis spends about 280 ms per tap waiting on its own round trip;
-  /// this contact returns once the finger lifts. A contact that went down and then failed may have
-  /// reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing repeats it.
+  /// simulator, its only tap route. XCTest event synthesis spends about 280 ms per tap waiting on its
+  /// own round trip; this contact returns once the finger lifts. A contact that cannot be prepared,
+  /// or that never went down, sent nothing: it throws `RunnerGestureRefusedWithoutFallback`, because
+  /// that is a broken simulator runtime, which no XCTest gesture may hide. A contact that went down
+  /// and then failed may have reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing
+  /// repeats it. Nil: the deadline passed before the contact.
   @MainActor
   private func simulatorHIDTap(
     app: XCUIApplication,
     point: CGPoint,
     resolvedWindow: XCUIElement?,
     deadline: Date?
-  ) throws -> SimulatorHIDTapResult {
+  ) throws -> RunnerInteractionOutcome? {
     let startedAt = Date()
     var failure: NSString?
     guard let screenSize = simulatorTouchDisplayPortraitSize(),
           let touch = RunnerSimulatorTouch.prepare(application: app, resolvedWindow: resolvedWindow, failure: &failure)
     else {
-      NSLog(
-        "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@",
-        (failure as String?) ?? "display size unreadable"
-      )
-      return .unavailable
+      let reason = (failure as String?) ?? "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
+      throw Self.simulatorHIDTapRefusal(reason: reason)
     }
-    if let deadline, deadline.timeIntervalSinceNow <= 0 { return .deadlineExceeded }
+    if let deadline, deadline.timeIntervalSinceNow <= 0 { return nil }
     let preparedAt = Date()
     var touchDown: ObjCBool = false
     let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
@@ -650,10 +638,17 @@ extension RunnerTests {
       Date().timeIntervalSince(preparedAt) * 1000
     )
     guard let message else { return .performed }
-    guard touchDown.boolValue else { return .unavailable }
+    guard touchDown.boolValue else { throw Self.simulatorHIDTapRefusal(reason: message) }
     throw RunnerGestureOutcomeUnknown(
       message: message,
       hint: "Check the screen with snapshot before you retry; the tap may already have run."
+    )
+  }
+
+  static func simulatorHIDTapRefusal(reason: String) -> RunnerGestureRefusedWithoutFallback {
+    RunnerGestureRefusedWithoutFallback(
+      message: "simulator tap could not send a touchscreen HID contact: \(reason)",
+      hint: "Retry after the app is foregrounded on a simulator display with a touchscreen."
     )
   }
 #endif

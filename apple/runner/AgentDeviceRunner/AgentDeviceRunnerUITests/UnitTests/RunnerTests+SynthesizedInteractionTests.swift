@@ -697,12 +697,13 @@ extension RunnerTests {
     XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))
   }
 
+#if targetEnvironment(simulator)
   /// A refused coordinate tap answers `UNSUPPORTED_OPERATION` with a hint, not an uncoded failure:
   /// the daemon surfaces the code, and the runner stays up.
   @MainActor
   func testRefusedCoordinateTapAnswersACodedUnsupportedOperationWithAHint() throws {
-    let restoreSynthesizedTap = try forceSynthesizedTapFailure()
-    defer { restoreSynthesizedTap() }
+    let restoreHIDTap = try makeSimulatorHIDTapUnavailable()
+    defer { restoreHIDTap() }
     app.launch()
     mainOwned.app = app
     let restoreXCTest = try simulateUnserializableAppTree()
@@ -720,6 +721,7 @@ extension RunnerTests {
     XCTAssertNotNil(response.error?.hint)
     XCTAssertEqual(RunnerCoordinateTapCounter.taps, 0)
   }
+#endif
 
   /// With the penalty lapsed and the windows query failing, a probe that still answers an input
   /// carries the fill through the synthesized replacement: one value decides the route, the
@@ -976,10 +978,12 @@ extension RunnerTests {
     XCTAssertEqual(unscopedDigitizerBasis(app: app, window: placedWindow, interfaceOrientation: landscape), measured)
   }
 
-  /// #4091: a portrait turn leaves the point as it is, so an unreadable display box neither refuses
-  /// it nor is read for it: the tap is dispatched even through a placed window on either family.
+#if targetEnvironment(simulator)
+  /// #4091: a portrait turn leaves the point as it is, so an unreadable display box does not refuse
+  /// it through a placed window. On a simulator the HID contact then needs that display size, so the
+  /// tap answers the HID refusal and sends nothing.
   @MainActor
-  func testPortraitTapDispatchesWhenTheSoleDisplayCannotBeMeasured() throws {
+  func testPortraitTapOnAnUnmeasuredSoleDisplayAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
     let (context, cleanup) = try launchWithUnreadableDisplay(landscape: false, windowFrame: placedWindow)
@@ -989,17 +993,14 @@ extension RunnerTests {
       RunnerInterfaceOrientation.portrait
     )
 
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
-    guard case .performed? = outcome else {
-      return XCTFail("expected a portrait tap to be dispatched, got \(String(describing: outcome))")
-    }
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40, context: context) }
   }
 
   /// #4091: with the window query rejected (a tree XCTest cannot serialize) and the display
   /// unreadable there is no box at all. A portrait turn leaves the point as it is, so an admitted sole
-  /// screen still takes the tap as given.
+  /// screen admits the tap as given; on a simulator its HID contact then answers the refusal.
   @MainActor
-  func testWindowlessPortraitTapDispatchesWhenTheSoleDisplayCannotBeMeasured() throws {
+  func testWindowlessPortraitTapOnAnUnmeasuredSoleDisplayAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let (_, cleanup) = try launchWithUnreadableDisplay(landscape: false, windowQueryRejected: true)
     defer { cleanup() }
@@ -1012,11 +1013,26 @@ extension RunnerTests {
       RunnerInterfaceOrientation.portrait
     )
 
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40)
-    guard case .performed? = outcome else {
-      return XCTFail("expected a window-less portrait tap to be dispatched, got \(String(describing: outcome))")
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40) }
+  }
+
+  /// The HID refusal, not a rotation refusal, shows that the point resolved and only the contact
+  /// failed for want of the display size.
+  private func assertUnmeasuredDisplayHIDRefusal(
+    _ tap: () throws -> RunnerInteractionOutcome?,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    XCTAssertThrowsError(try tap(), file: file, line: line) { error in
+      XCTAssertEqual(
+        (error as? RunnerGestureRefusedWithoutFallback)?.message,
+        Self.simulatorHIDTapRefusal(reason: "the display size could not be read").message,
+        file: file,
+        line: line
+      )
     }
   }
+#endif
 
   /// #4091: a landscape turn needs the box, and with the window query rejected no window can stand in
   /// for an unreadable display, so the tap refuses before it dispatches instead of falling back to the
@@ -1049,11 +1065,12 @@ extension RunnerTests {
     XCTAssertEqual(message, "synthesized coordinate drag could not resolve an app window with a finite screen frame")
   }
 
+#if targetEnvironment(simulator)
   /// #4091: when the device's only screen will not report its size, an app the sole-screen rule
   /// proves full-screen (an iPhone by its idiom) has a window that is the display, so its tap still
-  /// turns about that window and is dispatched.
+  /// turns about that window. On a simulator its HID contact then answers the refusal.
   @MainActor
-  func testTapTurnsAboutTheWindowWhenTheSoleDisplayCannotBeMeasuredOnAFullScreenApp() throws {
+  func testTapTurnsAboutTheWindowOnAnUnmeasuredSoleDisplayAndAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let (context, cleanup) = try launchWithUnreadableDisplay(landscape: true)
     defer { cleanup() }
@@ -1068,11 +1085,9 @@ extension RunnerTests {
       unscopedDigitizerBasis(app: app, window: windowFrame, interfaceOrientation: orientation),
       windowFrame
     )
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
-    guard case .performed? = outcome else {
-      return XCTFail("expected the tap to be dispatched about the window, got \(String(describing: outcome))")
-    }
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40, context: context) }
   }
+#endif
 
   /// #4091: when the device's only screen will not report its size and the app is not proven to fill
   /// it, a placed window's smaller box is no basis to turn about (#3899), so a tap through a resolved
