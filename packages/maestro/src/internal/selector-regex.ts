@@ -10,6 +10,8 @@ const REGEX_SYNTAX = new Set(String.raw`^$\.*+?()[]{}|`);
 const MAX_PATTERN_LENGTH = 256;
 const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
 const LINE_TERMINATOR_RUN = /\r\n|[\r\u2028\u2029]/g;
+// A pattern names terminators raw or as `\r`/`\u2028` escapes; `\\` keeps an escaped backslash intact.
+const PATTERN_TERMINATOR = /\\\\|\\r\\n|\\r|\\u202[89]|\r\n|[\r\u2028\u2029]/g;
 // Same matches as JavaScript RegExp `^(?:pattern)$` with the `ims` flags.
 const MAESTRO_REGEX_FLAGS = RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE | RE2JS.DOTALL;
 
@@ -18,12 +20,17 @@ export type MaestroTextMatcher = (value: string) => boolean;
 /** Compiles a Maestro selector value to a linear-time matcher, or throws `maestro_selector_regex_unsafe`. */
 export function compileMaestroRegex(pattern: string): MaestroTextMatcher {
   const literal = pattern.toLocaleLowerCase();
-  const anchored = `^(?:${pattern})$`;
+  // Values are normalized to `\n`, so the pattern must name `\n` for its terminators too.
+  const normalized = pattern.replace(PATTERN_TERMINATOR, (match) =>
+    match === '\\\\' ? match : '\n',
+  );
+  const anchored = `^(?:${normalized})$`;
   if (![...pattern].some((character) => REGEX_SYNTAX.has(character))) {
     // Matches a whole line, like `^`/`$` under the multiline flag.
+    const wanted = normalized.toLocaleLowerCase();
     return (value) => {
-      const lowered = value.toLocaleLowerCase();
-      return lowered === literal || lowered.split(LINE_TERMINATOR).includes(literal);
+      const lowered = value.toLocaleLowerCase().replace(LINE_TERMINATOR_RUN, '\n');
+      return lowered === wanted || lowered.split(LINE_TERMINATOR).includes(wanted);
     };
   }
   try {

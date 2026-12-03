@@ -80,3 +80,10 @@ test('anchors on every JavaScript line terminator', () => {
     expect(matches(`Save${terminator}Now`)).toBe(true);
   }
 });
+
+test('matches patterns that name a line terminator', () => {
+  expect(matches('Line 1\r\nLine 2', 'Line 1\r\nLine 2')).toBe(true);
+  expect(matches('Line 1\r\nLine 2', String.raw`Line 1\r\nLine 2`)).toBe(true);
+  expect(matches('a b', String.raw`a b`)).toBe(true);
+  expect(matches('a\rb', 'a(\r|x)b')).toBe(true);
+});
