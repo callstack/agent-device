@@ -232,6 +232,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      detachedFromSessionDevice: () => true,
       ...ADMISSION_AND_LOCK_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -349,6 +350,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
       sessionKind: 'inventory',
       lockPolicySelectorOverride: true,
       allowSessionlessDefaultDevice: allowAnyDeviceSessionless,
+      detachedFromSessionDevice: (req) => req.flags?.remote === true,
       ...REQUEST_EXECUTION_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
