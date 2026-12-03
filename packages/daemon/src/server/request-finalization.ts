@@ -29,15 +29,14 @@ import type {
 import { isDeviceRotation, type DeviceRotation } from '@agent-device/contracts/device';
 import {
   claimRequestDiagnosticsRecord,
-  leaseVerifier,
+  requestArtifactOwner,
   requestDiagnosticsRecordId,
   type TrackDownloadableArtifact,
 } from '../resources/artifact-tracking.ts';
 import { tenantScopedSessionName } from '../core/session-tenant-scope.ts';
 import {
-  captureOutputLeaseVerifier,
+  captureOutputOwner,
   captureOutputOwnership,
-  captureOutputTenantId,
   daemonDeliveredArtifact,
 } from '../core/capture-output-ownership.ts';
 
@@ -154,14 +153,10 @@ function registerDownloadableArtifacts(
   trackArtifact: TrackDownloadableArtifact,
 ): DaemonResponseData | undefined {
   if (!data) return data;
-  const admittedLeaseId = req.internal?.admittedLease?.leaseId;
-  const producer = captureOutputLeaseVerifier(data);
-  const admittedOwner = admittedLeaseId && leaseVerifier(admittedLeaseId);
-  const tenantId = captureOutputTenantId(data) ?? req.meta?.tenantId;
+  // Capture output that an earlier request produced carries that producer; other output is this request's.
+  const producer = captureOutputOwner(data) ?? requestArtifactOwner(req);
   const register = (artifact: PendingArtifact): DaemonArtifact => {
     const artifactPath = artifact.path as string;
-    const delivered = daemonDeliveredArtifact(artifact);
-    const owner = delivered || producer === undefined ? admittedOwner : producer;
     return {
       field: artifact.field,
       // Omitted (not null/undefined-valued) when untyped, matching the
@@ -169,8 +164,7 @@ function registerDownloadableArtifacts(
       ...(artifact.artifactType !== undefined ? { artifactType: artifact.artifactType } : {}),
       artifactId: trackArtifact({
         artifactPath,
-        tenantId: delivered ? delivered.tenantId : tenantId,
-        ...(owner ? { leaseVerifier: owner } : {}),
+        owner: daemonDeliveredArtifact(artifact) ?? producer,
         artifactType: artifact.artifactType,
         fileName: artifact.fileName,
         ...(artifact.deleteAfterDownload === false ? { deleteAfterDownload: false } : {}),

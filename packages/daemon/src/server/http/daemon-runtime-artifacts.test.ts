@@ -3,11 +3,9 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
 import { daemonRuntimeDepsFixture } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
-import {
-  cleanupDownloadableArtifact,
-  trackDownloadableArtifact,
-} from '../../resources/artifact-tracking.ts';
+import { cleanupDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { startDaemonRuntime } from './daemon-runtime.ts';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 async function downloadTrackedArtifact(env: Record<string, string>, awaitConsumption: boolean) {
   const stateDir = mkdtempForTestSync('agent-device-daemon-runtime-artifacts-');
@@ -28,7 +26,7 @@ async function downloadTrackedArtifact(env: Record<string, string>, awaitConsump
     composeDeps: daemonRuntimeDepsFixture(),
   });
   const artifactId = runtime.run(() =>
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath,
       artifactType: 'runtime-artifact',
       fileName: 'runtime-artifact.txt',
