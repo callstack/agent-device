@@ -364,7 +364,11 @@ const NON_TARGET_TAIL_ROLES = new Set([
 ]);
 
 function isNonTargetSettleNode(node: SnapshotNode): boolean {
-  return NON_TARGET_TAIL_ROLES.has(formatRole(node.type ?? 'Element'));
+  const type = node.type ?? 'Element';
+  if (!NON_TARGET_TAIL_ROLES.has(formatRole(type))) return false;
+  // Android publishes `hittable` only for clickable or focusable views, so a hittable TextView is
+  // pressable text. iOS reports every visible `StaticText` as hittable, so it stays non-target.
+  return !(node.hittable === true && /textview$/i.test(type));
 }
 
 function rankSettleTailCandidates<T extends SnapshotNode>(candidates: readonly T[]): T[] {

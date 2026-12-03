@@ -386,6 +386,8 @@ const TARGET_ROLE_CASES: ReadonlyArray<readonly [type: string, label: string, hi
     ['android.view.ViewGroup', 'Filter card', true],
     ['TextField', 'Email', true],
     ['android.widget.EditText', 'Search', true],
+    // Android publishes hittable only for clickable or focusable views: pressable text.
+    ['android.widget.TextView', 'Resend code', true],
   ];
 
 for (const [type, label, hittable] of TARGET_ROLE_CASES) {
@@ -446,8 +448,12 @@ for (const [type, label, hittable] of TARGET_ROLE_CASES) {
   });
 }
 
-const NON_TARGET_ROLE_CASES: ReadonlyArray<readonly [type: string, label: string]> = [
+const NON_TARGET_ROLE_CASES: ReadonlyArray<
+  readonly [type: string, label: string, hittable?: boolean]
+> = [
   ['StaticText', 'Banner copy'],
+  // iOS reports every visible StaticText as hittable, so hittable says nothing there.
+  ['StaticText', 'Visible copy', true],
   ['android.widget.TextView', 'Android copy'],
   ['ScrollView', 'Feed scroll'],
   ['android.widget.HorizontalScrollView', 'Carousel scroll'],
@@ -456,8 +462,8 @@ const NON_TARGET_ROLE_CASES: ReadonlyArray<readonly [type: string, label: string
   ['Table', 'Settings table'],
 ];
 
-for (const [type, label] of NON_TARGET_ROLE_CASES) {
-  test(`non-target role ${type} does not suppress the tail when added and ranks after controls`, async () => {
+for (const [type, label, hittable] of NON_TARGET_ROLE_CASES) {
+  test(`non-target role ${type}${hittable ? ' (hittable)' : ''} does not suppress the tail when added and ranks after controls`, async () => {
     const before = makeSnapshotState([
       {
         index: 0,
@@ -469,7 +475,7 @@ for (const [type, label] of NON_TARGET_ROLE_CASES) {
       },
     ]);
     const after = makeSnapshotState([
-      { index: 0, depth: 0, type, label, rect: { x: 16, y: 80, width: 200, height: 44 } },
+      { index: 0, depth: 0, type, label, rect: { x: 16, y: 80, width: 200, height: 44 }, hittable },
       {
         index: 1,
         depth: 0,
