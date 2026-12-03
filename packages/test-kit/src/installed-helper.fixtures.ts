@@ -1,13 +1,13 @@
 import fs from 'node:fs';
-import type { AndroidAdbExecutorResult } from './adb-executor.ts';
 
+/** Answers the adb calls that admit an already installed, byte-identical Android helper. */
 export function trustedInstalledSnapshotHelperResult(
   args: readonly string[],
   artifact: {
     apkPath: string;
     manifest: { packageName: string; versionCode: number };
   },
-): AndroidAdbExecutorResult | undefined {
+): { exitCode: number; stdout: string; stderr: string } | undefined {
   const packageName = artifact.manifest.packageName;
   if (args.join(' ').includes('dumpsys package') && args.includes(packageName)) {
     return {

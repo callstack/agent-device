@@ -1,5 +1,5 @@
 import type { AndroidSnapshotHelperArtifact } from '@agent-device/platform-android/mechanics';
-import { trustedInstalledSnapshotHelperResult as installedHelperResult } from '@agent-device/platform-android/installed-helper-fixtures';
+import { trustedInstalledSnapshotHelperResult as installedHelperResult } from '@agent-device/test-kit';
 import { fileURLToPath } from 'node:url';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
