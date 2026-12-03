@@ -420,6 +420,19 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
   });
 }
 
+async function readResponseBody(response: Response, request: RevylRequest): Promise<Uint8Array> {
+  try {
+    return await readBoundedResponse(
+      response,
+      response.ok && request.largeResponse ? PROVIDER_LARGE_BODY_LIMIT_BYTES : undefined,
+    );
+  } catch (error) {
+    // An oversized error page keeps its status, so the status classifier still runs.
+    if (response.ok || !(error instanceof AppError)) throw error;
+    return new Uint8Array();
+  }
+}
+
 async function sendOnce(
   backendUrl: string,
   fetchImpl: typeof fetch,
@@ -439,17 +452,7 @@ async function sendOnce(
       redirect: 'error',
       signal,
     });
-    let body: Uint8Array;
-    try {
-      body = await readBoundedResponse(
-        response,
-        response.ok && request.largeResponse ? PROVIDER_LARGE_BODY_LIMIT_BYTES : undefined,
-      );
-    } catch (error) {
-      // An oversized error page keeps its status, so the status classifier still runs.
-      if (response.ok || !(error instanceof AppError)) throw error;
-      body = new Uint8Array();
-    }
+    const body = await readResponseBody(response, request);
     return Object.freeze({
       status: response.status,
       contentType: response.headers.get('content-type') ?? undefined,
