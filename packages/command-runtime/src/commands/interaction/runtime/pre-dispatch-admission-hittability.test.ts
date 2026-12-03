@@ -8,7 +8,7 @@ import { createLocalArtifactAdapter } from '@agent-device/host-kit/local-artifac
 import { localCommandPolicy } from '@agent-device/contracts/command-policy';
 import { createAgentDevice } from '../../../runtime.ts';
 import { createMemorySessionStore } from '../../../command-runtime/runtime-factory.ts';
-import { ref } from './selector-read-utils.ts';
+import { ref, selector } from './selector-read-utils.ts';
 
 // The pre-dispatch hittability check on the press route: which targets pay for the native read, and
 // what each verdict does. The pure gate and the verdict mapping have their own tests beside them.
@@ -88,10 +88,24 @@ for (const verdict of ['hittable', 'unknown'] as const) {
   });
 }
 
-test('a top-level press pays for no probe even when the backend would refuse', async () => {
+test('a top-level ref press gets the receiver check too (#5367)', async () => {
   const { device, probes, taps } = createPressDevice('notHittable');
 
-  await device.interactions.press(refOf('Add item'));
+  await assert.rejects(device.interactions.press(refOf('Add item')), (error: unknown) => {
+    const { details } = error as { details?: Record<string, unknown> };
+    assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetNotHittable.reason);
+    assert.equal(details?.dispatched, 'no');
+    return true;
+  });
+
+  assert.deepEqual(probes, ['Add item']);
+  assert.deepEqual(taps, []);
+});
+
+test('a selector press still pays for no probe unless the control is nested', async () => {
+  const { device, probes, taps } = createPressDevice('notHittable');
+
+  await device.interactions.press(selector('label="Add item"'));
 
   assert.deepEqual(probes, []);
   assert.equal(taps.length, 1);

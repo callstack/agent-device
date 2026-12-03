@@ -222,11 +222,15 @@ async function awaitRest(
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
- * Whether the resolved target is worth a native hittability read: a touch control nested inside a
- * larger touch control of the tree that measured it, the shape of a swipe action beside its row.
- * Every other press pays nothing.
+ * Whether the resolved target is worth a native hittability read: every `@ref` press, plus a touch
+ * control nested inside a larger touch control of the tree that measured it (the shape of a swipe
+ * action beside its row). A ref press acts on a stored frame's element, so an overlay that
+ * appeared after the snapshot would otherwise receive the tap and still report success (#5367).
+ * Selector presses keep the nested-control-only read — they already pay a live capture to resolve,
+ * and a raw point has no resolved element to re-observe. Backends without the probe pay nothing.
  */
 function needsHittabilityRead(resolved: ResolvedElementTarget): boolean {
+  if (resolved.target.kind === 'ref') return Boolean(resolved.node);
   const nodes = resolved.preAction?.nodes;
   return Boolean(resolved.node && nodes && isNestedTouchControl(nodes, resolved.node));
 }
@@ -234,8 +238,10 @@ function needsHittabilityRead(resolved: ResolvedElementTarget): boolean {
 /**
  * Asks the backend whether the gated target is hittable, and refuses before any dispatch when the
  * platform says it is not. Every other verdict, and a backend without the probe, admits the target
- * unchanged. `read` carries the admission budget, so cancellation and the request deadline end the
- * look the way they end every other admission wait.
+ * unchanged: an `unknown` verdict (a failed, ambiguous, or transport-broken read) is not occlusion
+ * evidence, so the policy is to proceed as if the probe did not exist — the same default the
+ * backend contract states for `probeTargetHittability`. `read` carries the admission budget, so
+ * cancellation and the request deadline end the look the way they end every other admission wait.
  */
 async function refuseUnhittableTarget(
   runtime: AgentDeviceRuntime,
