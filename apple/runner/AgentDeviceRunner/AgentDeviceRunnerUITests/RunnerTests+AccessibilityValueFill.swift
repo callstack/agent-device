@@ -26,8 +26,9 @@ extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
   /// Replaces the focused input's value through accessibility and confirms it with the replacement
   /// read-back policy, reading the same accessibility element. Nil when the request or the input
-  /// needs keystrokes, or when the application's first responder is not the input the focus step
-  /// bound. In each nil case nothing was dispatched, so the caller types as before.
+  /// needs keystrokes, when the application's first responder is not the input the focus step
+  /// bound, or when the value set raised. In each nil case nothing was dispatched, so the caller
+  /// types as before.
   @MainActor
   func fillThroughAccessibilityValue(
     app: XCUIApplication,
@@ -60,7 +61,9 @@ extension RunnerTests {
     let placeholder = snapshot.placeholderValue
     let contentTranslation = input.contentTranslation
     func observation(_ read: RunnerAXTextInputRead) -> TextEntryObservation? {
-      guard let value = read.value, !Self.isMaskedTextValue(value) else { return nil }
+      // A nil value is an empty field, as the shared `textValueRead(for:)` reads it.
+      let value = read.value ?? ""
+      guard !Self.isMaskedTextValue(value) else { return nil }
       return TextEntryObservation(
         value: Self.isPlaceholderText(value, placeholder: placeholder) ? "" : value,
         identity: TextEntryElementIdentity(
@@ -75,16 +78,19 @@ extension RunnerTests {
     let setStartedAt = Date()
     let delivered = focused.replaceValue(text)
     logTextEntryPhase(commandId: commandId, phase: "ax-set", startedAt: setStartedAt, chars: text.count, mode: mode)
-    var result: TextEntryResult
-    if delivered {
-      let verifyStartedAt = Date()
-      result = observeAccessibilityValueReplacement(focused, requested: text, baseline: baseline, observation: observation)
-      logTextEntryPhase(commandId: commandId, phase: "verify", startedAt: verifyStartedAt, chars: text.count, mode: mode)
-    } else {
-      result = TextEntryResult(
-        verified: nil, repaired: false, expectedText: text, observedText: nil, failure: .commitNotObserved
-      )
+    guard delivered else {
+      return nil
     }
+    let verifyStartedAt = Date()
+    var result = try observeAccessibilityValueReplacement(
+      app: app,
+      target: reader.target,
+      focused,
+      requested: text,
+      baseline: baseline,
+      observation: observation
+    )
+    logTextEntryPhase(commandId: commandId, phase: "verify", startedAt: verifyStartedAt, chars: text.count, mode: mode)
     logTextEntryPhase(commandId: commandId, phase: "total", startedAt: startedAt, chars: text.count, mode: mode)
     result.textEntryRoute = "accessibility-value"
     return result
@@ -94,18 +100,23 @@ extension RunnerTests {
   /// the value re-applies it after the change, so one read straight after the set cannot show what
   /// the field keeps.
   private func observeAccessibilityValueReplacement(
+    app: XCUIApplication,
+    target: TextEntryTarget,
     _ focused: RunnerAXFocusedTextInput,
     requested: String,
     baseline: TextEntryObservation?,
     observation: (RunnerAXTextInputRead) -> TextEntryObservation?
-  ) -> TextEntryResult {
+  ) throws -> TextEntryResult {
     var confirmation = ReplacementTextEntryConfirmation(requested: requested, baseline: baseline, startedAt: Date())
     while true {
-      // A read that raised or carries no value does not show what the field holds.
-      guard let read = focused.read(), read.value != nil else {
-        return TextEntryResult(
-          verified: nil, repaired: false, expectedText: requested, observedText: nil, failure: .commitNotObserved
-        )
+      // A read that raised shows nothing about the field. The keystroke route's evidence tells an
+      // input the app removed after delivery from one that cannot be read.
+      guard let read = focused.read() else {
+        let inputIsGone = try boundTextEntryInputIsGone(app: app, target: target)
+        if inputIsGone {
+          NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_INPUT_REMOVED_AFTER_DELIVERY")
+        }
+        return Self.accessibilityReadLostResult(requested: requested, inputIsGone: inputIsGone)
       }
       // A masked value is unreadable, which the keystroke route also leaves unverified.
       guard let observed = observation(read) else {
@@ -118,6 +129,19 @@ extension RunnerTests {
     }
   }
 #endif
+
+  /// The answer when the read-back raised after the value was set. An input the app removed after
+  /// delivery, as an auto-submitting code field does, is unverified success; any other raised read
+  /// did not observe the commit.
+  static func accessibilityReadLostResult(requested: String, inputIsGone: Bool) -> TextEntryResult {
+    TextEntryResult(
+      verified: nil,
+      repaired: false,
+      expectedText: requested,
+      observedText: nil,
+      failure: inputIsGone ? nil : .commitNotObserved
+    )
+  }
 
   /// A screen frame in the snapshot space the keystroke route reports targets in.
   static func snapshotFrame(ofScreenFrame frame: CGRect, contentTranslation: TextEntryContentTranslation) -> CGRect {

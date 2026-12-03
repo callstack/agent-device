@@ -22,6 +22,16 @@ extension RunnerTests {
     XCTAssertFalse(Self.inputAcceptsAccessibilityValue(elementType: .button, valueRead: .text("")))
   }
 
+  func testAccessibilityValueFillAnswersUnverifiedWhenTheInputIsGoneAfterDelivery() {
+    let gone = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: true)
+    XCTAssertNil(gone.verified)
+    XCTAssertNil(gone.failure)
+    XCTAssertEqual(gone.expectedText, "123456")
+    let unreadable = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: false)
+    XCTAssertNil(unreadable.verified)
+    XCTAssertEqual(unreadable.failure, .commitNotObserved)
+  }
+
   func testAccessibilityValueFillBindsTheFirstResponderToTheFocusedInput() {
     let frame = CGRect(x: 16, y: 120, width: 300, height: 44)
     XCTAssertTrue(Self.accessibilityInputMatches(
