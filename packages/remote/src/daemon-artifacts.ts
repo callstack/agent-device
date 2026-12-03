@@ -584,6 +584,12 @@ async function downloadResponseArtifacts(
   return { ok: true, data: nextData };
 }
 
+/** Why a remote trace or perf capture is refused before any local path is prepared. */
+const REMOTE_CAPTURE_OUTPUT_REASONS = {
+  // The daemon returned a directory-shaped artifact for a trace or perf output, which is one file.
+  directoryShaped: { reason: 'remote_capture_output_directory_shaped' },
+} as const satisfies ReasonTable<'remote transfer'>;
+
 async function downloadOneArtifact(
   endpoint: RemoteDaemonArtifactEndpoint,
   req: DaemonWireRequest,
@@ -602,6 +608,13 @@ async function downloadOneArtifact(
   },
 ): Promise<void> {
   if (typeof artifact.field !== 'string' || isClientOwnedResponseField(artifact.field)) return;
+  if (isCaptureOutPath(req, artifact) && artifact.artifactType === 'test-artifacts') {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `The remote ${req.command} capture came back as a directory, so the client wrote nothing.`,
+      { reason: REMOTE_CAPTURE_OUTPUT_REASONS.directoryShaped.reason },
+    );
+  }
   const destination = resolveMaterializedArtifactPath(artifact, req, host);
   if (!destination || destination.path.includes('\0')) {
     dropped.push({ field: artifact.field, reason: 'artifact_name_invalid' });
@@ -730,29 +743,13 @@ function withoutScriptFieldOwner(
   return kept;
 }
 
-/**
- * Whether this request finishes a trace or perf capture whose destination the daemon echoes
- * from an earlier request. The finishing actions mirror `request-finalization.ts`.
- */
-function finishesEarlierClientCapture(req: DaemonWireRequest): boolean {
-  const [first, second, third] = (req.positionals ?? []).map((value) => value.toLowerCase());
-  switch (req.command) {
-    case 'trace':
-      return first === 'stop';
-    case 'perf':
-      return third === 'stop' || third === 'report' || (first === 'trace' && second === 'stop');
-    default:
-      return false;
-  }
-}
-
 function isRecordStop(req: DaemonWireRequest): boolean {
   return req.command === 'record' && req.positionals?.[0]?.toLowerCase() === 'stop';
 }
 
 /**
  * A path from this request wins. A record stop without one can use only a plain name in cwd.
- * Trace and perf stop or report can still use an echoed destination from an earlier request.
+ * Trace and perf output without one goes to a locally named file in cwd.
  * A NUL in a response file name cannot provide a fallback destination.
  */
 function resolveMaterializedArtifactPath(
@@ -762,20 +759,53 @@ function resolveMaterializedArtifactPath(
 ): { path: string; fallback: boolean } | undefined {
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
   if (hasNonEmptyString(requestedPath)) return { path: requestedPath, fallback: false };
-  if (isRecordStop(req)) {
-    const requested = artifact.field === 'outPath' ? req.positionals[1] : undefined;
-    if (hasNonEmptyString(requested)) {
-      return { path: resolveAbsoluteClientPath(requested, req.meta?.cwd, host), fallback: false };
-    }
-    if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
-    const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
-    return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
-  }
-  if (hasNonEmptyString(artifact.localPath) && finishesEarlierClientCapture(req)) {
-    return { path: artifact.localPath, fallback: false };
+  if (isRecordStop(req)) return resolveRecordStopPath(artifact, req, host);
+  if (isCaptureOutPath(req, artifact)) {
+    return { path: generatedCapturePath(req, host), fallback: false };
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
   return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
+}
+
+function isCaptureOutPath(req: DaemonWireRequest, artifact: DaemonArtifact): boolean {
+  return (req.command === 'trace' || req.command === 'perf') && artifact.field === 'outPath';
+}
+
+function resolveRecordStopPath(
+  artifact: DaemonArtifact,
+  req: DaemonWireRequest,
+  host: HostEnvironment,
+): { path: string; fallback: boolean } | undefined {
+  const requested = artifact.field === 'outPath' ? req.positionals?.[1] : undefined;
+  if (hasNonEmptyString(requested)) {
+    return { path: resolveAbsoluteClientPath(requested, req.meta?.cwd, host), fallback: false };
+  }
+  if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
+  const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
+  return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
+}
+
+function generatedCapturePath(req: DaemonWireRequest, host: HostEnvironment): string {
+  const name = `${req.command}-${crypto.randomUUID()}${generatedCaptureSuffix(req)}`;
+  return path.resolve(req.meta?.cwd ?? host.cwd, name);
+}
+
+const CAPTURE_KIND_SUFFIXES = new Map([
+  ['xctrace', '.tar.gz'],
+  ['perfetto', '.perfetto-trace'],
+  ['simpleperf', '.perf.data'],
+  ['android-hprof', '.hprof'],
+  ['memgraph', '.memgraph'],
+]);
+
+/** The suffix comes from the local command and capture kind, never from a daemon-supplied name. */
+function generatedCaptureSuffix(req: DaemonWireRequest): string {
+  if (req.command === 'trace') return '.log';
+  const words = (req.positionals ?? []).map((value) => value.toLowerCase());
+  if (words[0] === 'cpu' && words[2] === 'report') return '.json';
+  const flagKind = typeof req.flags?.kind === 'string' ? req.flags.kind.toLowerCase() : undefined;
+  const kind = flagKind ?? words.find((word) => CAPTURE_KIND_SUFFIXES.has(word));
+  return (kind && CAPTURE_KIND_SUFFIXES.get(kind)) || '';
 }
 
 function resolveOrdinaryArtifactFallbackPath(
