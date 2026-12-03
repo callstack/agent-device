@@ -186,3 +186,43 @@ test.for(REFUSAL_ROUTES)(
     }
   },
 );
+
+test('a ticket that expires between preflight and PUT completes through the legacy upload', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'expired ticket coverage')) return;
+  const daemonRequests: string[] = [];
+  const daemon = await startServer((req, res) => {
+    daemonRequests.push(`${req.method} ${req.url}`);
+    req.resume();
+    req.on('end', () => {
+      if (req.url === '/upload/preflight') {
+        const url = `${daemon.baseUrl}/upload/direct/t`;
+        return answerJson(res, { ok: true, uploadId: 't', upload: { url, headers: {} } });
+      }
+      if (req.url === '/upload/direct/t') {
+        res.statusCode = 404;
+        return answerJson(res, {
+          ok: false,
+          error: 'Expired',
+          code: 'NOT_FOUND',
+          reason: 'RESOURCE_EXPIRED',
+        });
+      }
+      answerJson(res, { ok: true, uploadId: 'legacy-upload' });
+    });
+  });
+  const localPath = path.join(mkdtempForTestSync('agent-device-upload-expired-'), 'app.apk');
+  fs.writeFileSync(localPath, 'apk-bytes');
+
+  try {
+    const uploadId = await uploadArtifact({
+      localPath,
+      baseUrl: daemon.baseUrl,
+      token: 'token',
+      env: process.env,
+    });
+    assert.equal(uploadId, 'legacy-upload');
+    assert.equal(daemonRequests.at(-1), 'POST /upload');
+  } finally {
+    await daemon.close();
+  }
+});

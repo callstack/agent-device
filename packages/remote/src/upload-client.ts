@@ -187,7 +187,7 @@ async function tryDirectUploadWithResume(options: {
     // re-preflighting would ask the daemon for a fresh ticket to send bytes nobody is waiting on.
     if (options.signal.aborted) throw error;
     // An expired phase is this client's own deadline, never a transport break to retry.
-    if (isTransferPhaseTimeoutError(error) || error instanceof UploadRefusal) throw error;
+    if (isTransferPhaseTimeoutError(error) || isDefinitiveRefusal(error)) throw error;
     if (!shouldRetryDirectUpload(error)) return undefined;
     return await retryDirectUpload(options, uploadOnce);
   }
@@ -234,15 +234,28 @@ async function retryDirectUpload(
       return await uploadOnce(retryPreflight);
     } catch (error) {
       options.signal.throwIfAborted();
-      if (isTransferPhaseTimeoutError(error) || error instanceof UploadRefusal) throw error;
+      if (isTransferPhaseTimeoutError(error) || isDefinitiveRefusal(error)) throw error;
       return undefined;
     }
   }
   return undefined;
 }
 
-/** A daemon refusal with a typed reason, such as an upload limit. It ends the upload without a fallback. */
+/** A daemon refusal with a typed reason, such as an upload limit. */
 class UploadRefusal extends AppError {}
+
+/** Authorization, scope, and capacity reasons hold for the legacy route too; any other falls back. */
+const DEFINITIVE_REFUSAL_REASONS: ReadonlySet<unknown> = new Set([
+  'LEASE_SESSION_MISMATCH',
+  'LEASE_SCOPE_MISMATCH',
+  'LEASE_OUTPUT_MISMATCH',
+  'TENANT_OUTPUT_MISMATCH',
+  'UPLOAD_LIMIT_REACHED',
+]);
+
+function isDefinitiveRefusal(error: unknown): error is UploadRefusal {
+  return error instanceof UploadRefusal && DEFINITIVE_REFUSAL_REASONS.has(error.details?.reason);
+}
 
 /** Statuses of a daemon without the preflight route; the legacy upload is its only route. */
 const UNSUPPORTED_PREFLIGHT_STATUSES = new Set([404, 405, 501]);
@@ -356,13 +369,13 @@ async function requestUploadPreflight(options: {
   });
 
   if (!result?.response.ok) {
-    // A typed refusal, such as a lease or tenant scope or an upload limit, holds for the legacy
-    // route too. Only an unsupported route or an untyped failure takes the legacy upload.
+    // A definitive refusal, such as a lease or tenant scope or an upload limit, holds for the legacy
+    // route too. Any other failure takes the legacy upload.
     const refusal =
       result && !UNSUPPORTED_PREFLIGHT_STATUSES.has(result.response.status)
         ? readUploadRefusal(result.body)
         : undefined;
-    if (refusal) throw refusal;
+    if (isDefinitiveRefusal(refusal)) throw refusal;
     return undefined;
   }
 
