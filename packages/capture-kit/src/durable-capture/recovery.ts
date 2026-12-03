@@ -246,9 +246,7 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
   }
 }
 
-export function allowsDurableCaptureDescriptorCleanup(
-  reason: ResourceUnreattachableReason,
-): boolean {
+function allowsDurableCaptureDescriptorCleanup(reason: ResourceUnreattachableReason): boolean {
   switch (reason) {
     case DURABLE_RESOURCE_REASONS.descriptorInvalid.reason:
     case DURABLE_RESOURCE_REASONS.descriptorVersionUnsupported.reason:
