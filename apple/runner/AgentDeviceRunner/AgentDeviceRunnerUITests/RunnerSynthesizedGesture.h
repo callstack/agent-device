@@ -37,6 +37,7 @@ typedef struct {
                                 interfaceOrientation:(NSInteger)interfaceOrientation
                                                point:(CGPoint)point
                                             deadline:(NSDate * _Nullable)deadline
+                                          dispatched:(BOOL * _Nullable)dispatched
                                         errorMessage:(NSString * _Nullable * _Nullable)errorMessage;
 
 // Each pointer is an ordered array of { x, y, offsetMs } samples. The first sample

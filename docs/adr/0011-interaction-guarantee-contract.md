@@ -447,8 +447,11 @@ Rejected: accessibility activation (`AXElement press`). It reports success on a 
 #### No XCUICoordinate fallback (amendment, 2026-12)
 
 This amendment withdraws a permission: a synthesized tap, long press, drag, `sequence` step, or one-contact `gesture` plan may no longer fall back to an `XCUICoordinate` gesture when its XCTest event record is refused.
-A synthesis that fails answers its refusal with the synthesis hint.
-The code is `SYNTHESIZED_GESTURE_NOT_DISPATCHED` when nothing was sent, and `UNSUPPORTED_OPERATION` otherwise.
+A synthesis that fails answers by how far it got, with the synthesis hint, and nothing falls back in either case:
+- Nothing sent: the event synthesis refused before it handed XCTest its record, and answers `SYNTHESIZED_GESTURE_NOT_DISPATCHED`.
+  A check that refuses before the synthesis, such as invalid input or the simulator tap's HID refusal above, keeps `UNSUPPORTED_OPERATION`.
+- Sent, then failed: the record or HID contact failed after hand-off, and answers `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
+  The gesture may have run, so nothing repeats it, and `back` sends no edge swipe after such a tap.
 Responses no longer carry the `gestureFallback` wire fields.
 
 The reason: both routes go through testmanagerd event synthesis, and they differ only when a private XCTest selector is missing.

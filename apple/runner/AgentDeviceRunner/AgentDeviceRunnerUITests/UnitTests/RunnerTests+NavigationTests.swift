@@ -4,6 +4,27 @@ import XCTest
 import ObjectiveC.runtime
 #endif
 
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
+/// Stands in for a prepared `RunnerSimulatorTouch` whose tap contact goes down and then fails. It
+/// counts the edge swipes sent through it.
+private final class InterruptedTapSimulatorTouch: NSObject {
+  var swipes = 0
+
+  @objc(dispatchTapAtPoint:screenSize:touchDown:)
+  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    touchDown.pointee = true
+    return "contact interrupted by the test"
+  }
+
+  @objc(dispatchSamples:screenSize:touchDown:)
+  func dispatch(samples: NSArray, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    swipes += 1
+    touchDown.pointee = true
+    return nil
+  }
+}
+#endif
+
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
 #if os(iOS)
@@ -543,6 +564,23 @@ extension RunnerTests {
     XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
     XCTAssertTrue(payload.message.contains("longer than the screen had been still"))
     XCTAssertEqual(status.label, "Back performed", "the swipe itself still ran")
+  }
+
+  /// A back button tap whose contact went down and then failed may have popped, so back answers its
+  /// unknown outcome and never follows it with the edge swipe.
+  @MainActor
+  func testInAppBackAfterAnInterruptedBackButtonTapSendsNoSwipe() throws {
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    let touch = InterruptedTapSimulatorTouch()
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _ in touch }
+    defer { restore() }
+
+    XCTAssertThrowsError(try performInAppBack(app: app)) { error in
+      XCTAssertTrue(error is RunnerGestureOutcomeUnknown, "got \(error)")
+    }
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.found, "yes", "the tap went to the bar's back button")
+    XCTAssertEqual(touch.swipes, 0)
   }
 
   /// Delays every `XCUIScreen.screenshot` by `seconds`, calling `onCapture` for each.

@@ -74,6 +74,7 @@ static RunnerTapSynthesisStatus RunnerTrySynthesizeTap(
   NSInteger interfaceOrientation,
   CGPoint point,
   NSDate * _Nullable deadline,
+  BOOL * _Nullable dispatched,
   NSString * _Nullable * _Nullable errorMessage
 );
 // XCTest's proven swipe profile reaches the endpoint in 100 ms, then holds for the planned
@@ -111,10 +112,14 @@ static id RunnerTapPointerPath(
                                 interfaceOrientation:(NSInteger)interfaceOrientation
                                                point:(CGPoint)point
                                             deadline:(NSDate * _Nullable)deadline
+                                          dispatched:(BOOL * _Nullable)dispatched
                                         errorMessage:(NSString * _Nullable * _Nullable)errorMessage {
+  if (dispatched != NULL) *dispatched = NO;
   if (errorMessage != NULL) *errorMessage = nil;
   @try {
-    return RunnerTrySynthesizeTap(application, resolvedWindow, interfaceOrientation, point, deadline, errorMessage);
+    return RunnerTrySynthesizeTap(
+      application, resolvedWindow, interfaceOrientation, point, deadline, dispatched, errorMessage
+    );
   } @catch (NSException *exception) {
     if (errorMessage != NULL) {
       *errorMessage = RunnerFormatXCTestException(exception, @"private XCTest event synthesis failed");
@@ -221,6 +226,7 @@ static RunnerTapSynthesisStatus RunnerTrySynthesizeTap(
   NSInteger interfaceOrientation,
   CGPoint point,
   NSDate * _Nullable deadline,
+  BOOL * _Nullable dispatched,
   NSString * _Nullable * _Nullable errorMessage
 ) {
   RunnerGestureEventBridge bridge;
@@ -247,6 +253,7 @@ static RunnerTapSynthesisStatus RunnerTrySynthesizeTap(
   if (deadline != nil && deadline.timeIntervalSinceNow <= 0) {
     return RunnerTapSynthesisStatusDeadlineExceeded;
   }
+  if (dispatched != NULL) *dispatched = YES;
   error = RunnerSynthesizeEventRecord(&bridge, record);
   if (errorMessage != NULL) *errorMessage = error;
   return error == nil ? RunnerTapSynthesisStatusSucceeded : RunnerTapSynthesisStatusFailed;

@@ -107,6 +107,7 @@ extension RunnerTests {
 #if targetEnvironment(simulator)
     return try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline)
 #else
+    var dispatched: ObjCBool = false
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
       withApplication: app,
@@ -114,24 +115,15 @@ extension RunnerTests {
       interfaceOrientation: orientation,
       point: point,
       deadline: deadline,
+      dispatched: &dispatched,
       errorMessage: &message
     )
-    switch status {
-    case .succeeded:
-      return .performed
-    case .deadlineExceeded:
-      return nil
-    case .failed:
-      return .unsupported(
-        message: message as String? ?? "private XCTest event synthesis failed",
-        hint: "This tap uses private XCTest event-synthesis APIs; rebuild the runner with a supported Xcode if this persists."
-      )
-    @unknown default:
-      return .unsupported(
-        message: "private XCTest event synthesis returned an unknown status",
-        hint: "Inspect the current app before deciding whether to act again."
-      )
-    }
+    if status == .deadlineExceeded { return nil }
+    return try Self.synthesizedGestureOutcome(
+      failure: status == .succeeded ? nil : (message as String? ?? "private XCTest event synthesis failed"),
+      dispatched: dispatched.boolValue,
+      refusalHint: "This tap uses private XCTest event-synthesis APIs; rebuild the runner with a supported Xcode if this persists."
+    )
 #endif
 #elseif os(tvOS)
     return .unsupported(

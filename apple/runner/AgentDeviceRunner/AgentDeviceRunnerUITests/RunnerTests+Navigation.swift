@@ -244,7 +244,8 @@ extension RunnerTests {
     }
     trace.found = "yes"
     // The synthesized tap returns once the touch is delivered; an XCTest tap would also wait out the
-    // pop animation, which the bar check below reads sooner.
+    // pop animation, which the bar check below reads sooner. A refused tap sent nothing, so the swipe
+    // may still run; a tap that failed after it was handed off throws its unknown outcome instead.
     guard case .performed = try performSynthesizedTapGesture(app: app, x: frame.midX, y: frame.midY, context: context)
     else { return nil }
     trace.pressed = true

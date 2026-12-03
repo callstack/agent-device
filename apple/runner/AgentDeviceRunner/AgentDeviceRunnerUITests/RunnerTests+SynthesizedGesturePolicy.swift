@@ -103,9 +103,11 @@ func synthesizedKind(forSequenceStep step: SequenceStep) -> SynthesizedSequenceS
 /// A synthesized gesture's result for its call site.
 enum SynthesizedGestureAttempt {
   case performed(timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double))
-  /// Synthesis failed. `refusal` is the producer's `.unsupported` or `.notDispatched` outcome,
-  /// never `.performed`. No XCTest coordinate gesture replaces it: both routes run through the same
-  /// testmanagerd event synthesis, and the XCTest route ends the runner test on a tree it cannot read.
+  /// Synthesis refused before anything was sent. `refusal` is the producer's `.unsupported` or
+  /// `.notDispatched` outcome, never `.performed`. A failure after the events or HID contact were
+  /// handed off throws `RunnerGestureOutcomeUnknown` instead. No XCTest coordinate gesture replaces
+  /// a refusal: both routes run through the same testmanagerd event synthesis, and the XCTest route
+  /// ends the runner test on a tree it cannot read.
   case refused(
     timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double),
     refusal: RunnerInteractionOutcome
