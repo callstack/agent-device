@@ -34,6 +34,10 @@
       "types": "./src/mechanics.ts",
       "default": "./src/mechanics.ts"
     },
+    "./installed-helper-fixtures": {
+      "types": "./src/installed-helper.fixtures.ts",
+      "default": "./src/installed-helper.fixtures.ts"
+    },
     "./snapshot-capture-fixtures": {
       "types": "./src/snapshot-capture.fixtures.ts",
       "default": "./src/snapshot-capture.fixtures.ts"

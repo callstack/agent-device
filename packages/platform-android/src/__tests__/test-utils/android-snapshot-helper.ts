@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import type { AndroidAdbExecutor, AndroidAdbExecutorResult } from '../../adb-executor.ts';
-import { trustedInstalledSnapshotHelperResult as installedHelperResult } from '../../snapshot-capture.fixtures.ts';
+import { trustedInstalledSnapshotHelperResult as installedHelperResult } from '../../installed-helper.fixtures.ts';
 import type { AndroidSnapshotHelperArtifact } from '../../snapshot-helper-types.ts';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
