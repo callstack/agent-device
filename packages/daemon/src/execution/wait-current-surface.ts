@@ -134,8 +134,16 @@ function compareSurfacePriority(a: SnapshotNode, b: SnapshotNode): number {
 
 function surfacePriority(node: SnapshotNode): number {
   const hasHumanText = Boolean(extractSurfaceText(node, { includeIdentifiers: false }));
-  const chromePenalty = isChromeLikeNode(node) ? 2 : 0;
-  return chromePenalty + (hasHumanText ? 0 : 1);
+  const chromePenalty = isChromeLikeNode(node) ? 3 : 0;
+  // Static text carries the screen's state (errors, empty states), so it outranks the header
+  // controls that sit above it.
+  if (!hasHumanText) return chromePenalty + 2;
+  return chromePenalty + (isStaticTextNode(node) ? 0 : 1);
+}
+
+function isStaticTextNode(node: SnapshotNode): boolean {
+  const type = normalizeType(node.type ?? '');
+  return type === 'statictext' || type === 'textview';
 }
 
 function compareSurfaceOrder(a: SnapshotNode, b: SnapshotNode): number {

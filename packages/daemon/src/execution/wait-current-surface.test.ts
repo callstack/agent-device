@@ -173,6 +173,45 @@ test('the surface summary prefers content labels over chrome and identifier nois
   });
 });
 
+test('the surface summary leads with static text below header controls', async () => {
+  const node = (index: number, type: string, label: string, y: number) => ({
+    index,
+    depth: 1,
+    type: `XCUIElementType${type}`,
+    label,
+    rect: { x: 16, y, width: 361, height: 32 },
+  });
+  const capture = boundCapture([
+    node(0, 'Toolbar', 'Toolbar', 50),
+    node(1, 'Button', 'Notifications', 60),
+    node(2, 'TextField', 'Search for Chats', 110),
+    node(3, 'Other', 'All', 160),
+    node(4, 'Other', 'Unread', 160.5),
+    node(5, 'Other', 'Groups', 161),
+    node(6, 'Other', 'Public Groups', 161.5),
+    node(7, 'StaticText', 'Could not load chats', 400),
+    node(8, 'Button', 'Try Again', 450),
+  ]);
+
+  const result = await maybeWaitTimeoutSurfaceResponse(
+    { req, session: undefined, device: ANDROID_EMULATOR, capture },
+    {
+      ok: false as const,
+      error: {
+        code: 'COMMAND_FAILED' as const,
+        message: 'wait timed out for text: Chats',
+        details: { reason: 'wait_target_absent' },
+      },
+    },
+  );
+
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.message).toBe(
+    'wait timed out for text: Chats. Current surface: Could not load chats, Toolbar, Notifications, Search for Chats.',
+  );
+});
+
 test('a capture-stalled wait failure is returned untouched without inspecting the surface', async () => {
   const capture = boundCapture([]);
   const response = {
