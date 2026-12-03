@@ -73,3 +73,10 @@ test('extracts only patterns that are exact literals', () => {
   expect(literalFromMaestroRegex(String.raw`item \d{2}`)).toBeUndefined();
   expect(literalFromMaestroRegex('item [ready')).toBe('item [ready');
 });
+
+test('anchors on every JavaScript line terminator', () => {
+  const matches = compileMaestroRegex('^Save$');
+  for (const terminator of ['\r\n', '\r', '\u2028', '\u2029']) {
+    expect(matches(`Save${terminator}Now`)).toBe(true);
+  }
+});

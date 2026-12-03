@@ -9,6 +9,7 @@ const MAESTRO_SELECTOR_REGEX_REASONS = {
 const REGEX_SYNTAX = new Set(String.raw`^$\.*+?()[]{}|`);
 const MAX_PATTERN_LENGTH = 256;
 const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
+const LINE_TERMINATOR_RUN = /\r\n|[\r\u2028\u2029]/g;
 // Same matches as JavaScript RegExp `^(?:pattern)$` with the `ims` flags.
 const MAESTRO_REGEX_FLAGS = RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE | RE2JS.DOTALL;
 
@@ -43,7 +44,8 @@ export function compileMaestroRegex(pattern: string): MaestroTextMatcher {
   } catch {
     unsafeMaestroRegex({ limit: 'syntax' });
   }
-  return (value) => regex.test(value);
+  // RE2 anchors on `\n` only; JavaScript also breaks lines at `\r`, U+2028, and U+2029.
+  return (value) => regex.test(value.replace(LINE_TERMINATOR_RUN, '\n'));
 }
 
 function unsafeMaestroRegex(

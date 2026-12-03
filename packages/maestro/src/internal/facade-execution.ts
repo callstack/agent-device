@@ -192,9 +192,13 @@ export function collectMaestroFailureSuggestions(
   const platform = failure[failurePlan].platform;
   if (!query || (platform !== 'android' && platform !== 'ios')) return [];
   try {
+    const textSelector =
+      query.selector.id === undefined && query.selector.text !== undefined
+        ? compileMaestroSelector({ text: query.selector.text })
+        : undefined;
     return rankMaestroCandidates(snapshot, query.selector, platform).ranked.map((node) => ({
       node,
-      basis: suggestionBasis(query.selector, node),
+      basis: suggestionBasis(query.selector, textSelector, node),
     }));
   } catch (error) {
     // The step already failed on this selector. The report keeps that failure and lists no suggestions.
@@ -307,15 +311,13 @@ function suggestionQuery(command: MaestroEngineEvent['command']): SuggestionQuer
 
 function suggestionBasis(
   selector: SuggestionQuery['selector'],
+  textSelector: ReturnType<typeof compileMaestroSelector> | undefined,
   node: SnapshotNode,
 ): 'id' | 'label' | 'other' {
   if (selector.id !== undefined) return 'id';
   if (
-    selector.text !== undefined &&
-    matchesMaestroTypedSelector(
-      { ...node, label: undefined, value: undefined },
-      compileMaestroSelector({ text: selector.text }),
-    )
+    textSelector &&
+    matchesMaestroTypedSelector({ ...node, label: undefined, value: undefined }, textSelector)
   ) {
     return 'id';
   }
