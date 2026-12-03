@@ -1,6 +1,37 @@
 import { expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { readReplayScriptSourceFile } from '../script-source.ts';
+import {
+  assertReplayRequestScriptSources,
+  readReplayScriptSourceFile,
+  REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
+} from '../script-source.ts';
+
+test('a path the bundle does not own is missing, even when the prototype names it', () => {
+  const bundle = { entry: '/flows/login.ad', files: { '/flows/login.ad': 'back\n' } };
+  for (const inherited of ['__proto__', 'constructor', 'toString']) {
+    expect(() => readReplayScriptSourceFile(bundle, inherited)).toThrow(AppError);
+  }
+});
+
+test('a suite may carry bundles whose total is over the per-bundle limit', () => {
+  const script = 'a'.repeat(REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES - 1024);
+  const bundle = (entry: string) => ({ entry, files: { [entry]: script } });
+  expect(() =>
+    assertReplayRequestScriptSources({
+      replayScriptSources: [bundle('/flows/a.ad'), bundle('/flows/b.ad')],
+    }),
+  ).not.toThrow();
+  expect(() =>
+    assertReplayRequestScriptSources({
+      replayScriptSource: { entry: '/flows/c.ad', files: { '/flows/c.ad': `${script}${script}` } },
+    }),
+  ).toThrow(/over the 2097152-byte limit/);
+  expect(() =>
+    assertReplayRequestScriptSources({
+      replayScriptSources: [{ entry: '/flows/d.ad', files: { '/flows/d.ad': 1 } }],
+    }),
+  ).toThrow(AppError);
+});
 
 test('reading a file the bundle does not carry names the file and the entry', () => {
   const bundle = { entry: '/flows/login.yaml', files: { '/flows/login.yaml': '---\n- back\n' } };

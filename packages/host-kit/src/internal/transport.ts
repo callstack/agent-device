@@ -297,3 +297,45 @@ export function observeClientRequestPhases(
     },
   };
 }
+
+/** One unauthenticated `/rpc` caller's window: it must send its body and authenticate inside it. */
+export type RpcPreauthWindow = {
+  /** Aborts at the deadline or when the caller leaves. */
+  signal: AbortSignal;
+  /** Aborts only at the deadline. */
+  deadline: AbortSignal;
+  /** Ends the window. The slot retires exactly once, here or when `signal` aborts. */
+  end(): void;
+};
+
+/** Opens a caller's window, or `null` when every slot is held. `onDeadline` runs at expiry. */
+export type RpcPreauthSlots = (
+  callerGone: AbortSignal,
+  onDeadline?: () => void,
+) => RpcPreauthWindow | null;
+
+/** The pre-auth slots of one daemon or one proxy. */
+export function createRpcPreauthSlots(slots: number, timeoutMs: number): RpcPreauthSlots {
+  let free = slots;
+  return (callerGone, onDeadline) => {
+    if (free === 0) return null;
+    free -= 1;
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort();
+      onDeadline?.();
+    }, timeoutMs);
+    const signal = AbortSignal.any([callerGone, deadline.signal]);
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', end);
+      free += 1;
+    };
+    signal.addEventListener('abort', end, { once: true });
+    if (signal.aborted) end();
+    return { signal, deadline: deadline.signal, end };
+  };
+}

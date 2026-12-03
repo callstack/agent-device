@@ -1,5 +1,6 @@
 export {
   consumeTextLines,
+  createRpcPreauthSlots,
   createTransferPhaseWatchdog,
   isTransferPhaseTimeoutError,
   loadNodeHttpRequester,
@@ -11,6 +12,8 @@ export {
   TRANSFER_BODY_INACTIVITY_TIMEOUT_MS,
   TRANSFER_CONNECT_TIMEOUT_MS,
   TRANSFER_RESPONSE_HEADER_TIMEOUT_MS,
+  type RpcPreauthSlots,
+  type RpcPreauthWindow,
   type TransferPhaseWatchdog,
   type NodeHttpRequester,
 } from './internal/transport.ts';
