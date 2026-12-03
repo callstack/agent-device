@@ -77,6 +77,7 @@ type MaterializationCase = {
   name: string;
   command: string;
   positionals?: string[];
+  flags?: { kind: string };
   registered?: string;
   localPath: string;
   field?: string;
@@ -143,6 +144,7 @@ test.for<MaterializationCase>([
     name: 'a perf cpu profile stop refuses a hostile response localPath',
     command: 'perf',
     positionals: ['cpu', 'profile', 'stop'],
+    field: 'outPath',
     localPath: '../../etc/x',
     fileName: 'cpu.trace',
     generatedName: /^perf-[0-9a-f-]{36}$/,
@@ -160,6 +162,7 @@ test.for<MaterializationCase>([
     name: 'a perf cpu profile report keeps a json suffix, not the daemon-supplied name',
     command: 'perf',
     positionals: ['cpu', 'profile', 'report', 'xctrace'],
+    field: 'outPath',
     localPath: '/etc/x',
     fileName: 'report.sh',
     generatedName: /^perf-[0-9a-f-]{36}\.json$/,
@@ -168,9 +171,30 @@ test.for<MaterializationCase>([
     name: 'an xctrace capture stop keeps an archive suffix',
     command: 'perf',
     positionals: ['trace', 'stop', 'xctrace'],
+    field: 'outPath',
     localPath: '/etc/x',
     fileName: 'capture.exe',
     generatedName: /^perf-[0-9a-f-]{36}\.tar\.gz$/,
+  },
+  {
+    name: 'a perf memory snapshot keeps the suffix of its kind',
+    command: 'perf',
+    positionals: ['memory', 'snapshot'],
+    flags: { kind: 'android-hprof' },
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'heap.sh',
+    generatedName: /^perf-[0-9a-f-]{36}\.hprof$/,
+  },
+  {
+    name: 'a perfetto trace stop keeps the suffix of its kind',
+    command: 'perf',
+    positionals: ['trace', 'stop'],
+    flags: { kind: 'perfetto' },
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'x.sh',
+    generatedName: /^perf-[0-9a-f-]{36}\.perfetto-trace$/,
   },
   {
     name: 'a trace stop with its own --out writes there',
@@ -197,6 +221,7 @@ test.for<MaterializationCase>([
         command: c.command,
         session: 'capture',
         positionals: c.positionals ?? ['stop'],
+        ...(c.flags ? { flags: c.flags } : {}),
         meta: {
           cwd: inRoot('cwd'),
           ...(c.registered ? { clientArtifactPaths: { [field]: inRoot(c.registered) } } : {}),

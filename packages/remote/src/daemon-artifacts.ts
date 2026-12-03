@@ -746,35 +746,49 @@ function resolveMaterializedArtifactPath(
 ): { path: string; fallback: boolean } | undefined {
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
   if (hasNonEmptyString(requestedPath)) return { path: requestedPath, fallback: false };
-  if (isRecordStop(req)) {
-    const requested = artifact.field === 'outPath' ? req.positionals[1] : undefined;
-    if (hasNonEmptyString(requested)) {
-      return { path: resolveAbsoluteClientPath(requested, req.meta?.cwd, host), fallback: false };
-    }
-    if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
-    const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
-    return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
-  }
-  if (req.command === 'trace' || req.command === 'perf') {
-    return {
-      path: path.resolve(
-        req.meta?.cwd ?? host.cwd,
-        `${req.command}-${crypto.randomUUID()}${generatedCaptureSuffix(req)}`,
-      ),
-      fallback: false,
-    };
+  if (isRecordStop(req)) return resolveRecordStopPath(artifact, req, host);
+  if ((req.command === 'trace' || req.command === 'perf') && artifact.field === 'outPath') {
+    return { path: generatedCapturePath(req, host), fallback: false };
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
   return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
 }
 
+function resolveRecordStopPath(
+  artifact: DaemonArtifact,
+  req: DaemonWireRequest,
+  host: HostEnvironment,
+): { path: string; fallback: boolean } | undefined {
+  const requested = artifact.field === 'outPath' ? req.positionals?.[1] : undefined;
+  if (hasNonEmptyString(requested)) {
+    return { path: resolveAbsoluteClientPath(requested, req.meta?.cwd, host), fallback: false };
+  }
+  if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
+  const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
+  return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
+}
+
+function generatedCapturePath(req: DaemonWireRequest, host: HostEnvironment): string {
+  const name = `${req.command}-${crypto.randomUUID()}${generatedCaptureSuffix(req)}`;
+  return path.resolve(req.meta?.cwd ?? host.cwd, name);
+}
+
+const CAPTURE_KIND_SUFFIXES = new Map([
+  ['xctrace', '.tar.gz'],
+  ['perfetto', '.perfetto-trace'],
+  ['simpleperf', '.perf.data'],
+  ['android-hprof', '.hprof'],
+  ['memgraph', '.memgraph'],
+]);
+
 /** The suffix comes from the local command and capture kind, never from a daemon-supplied name. */
 function generatedCaptureSuffix(req: DaemonWireRequest): string {
   if (req.command === 'trace') return '.log';
-  const [area, ...rest] = (req.positionals ?? []).map((value) => value.toLowerCase());
-  const [action, kind] = area === 'cpu' ? rest.slice(1) : rest;
-  if (area === 'cpu' && action === 'report') return '.json';
-  return kind === 'xctrace' ? '.tar.gz' : '';
+  const words = (req.positionals ?? []).map((value) => value.toLowerCase());
+  if (words[0] === 'cpu' && words[2] === 'report') return '.json';
+  const flagKind = typeof req.flags?.kind === 'string' ? req.flags.kind.toLowerCase() : undefined;
+  const kind = flagKind ?? words.find((word) => CAPTURE_KIND_SUFFIXES.has(word));
+  return (kind && CAPTURE_KIND_SUFFIXES.get(kind)) || '';
 }
 
 function resolveOrdinaryArtifactFallbackPath(
