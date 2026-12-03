@@ -22,7 +22,7 @@ export function compileMaestroRegex(pattern: string): MaestroTextMatcher {
   const literal = pattern.toLocaleLowerCase();
   // Values are normalized to `\n`, so the pattern must name `\n` for its terminators too.
   const normalized = pattern.replace(PATTERN_TERMINATOR, (match) =>
-    match === '\\\\' ? match : '\n',
+    match === String.raw`\\` ? match : '\n',
   );
   const anchored = `^(?:${normalized})$`;
   if (![...pattern].some((character) => REGEX_SYNTAX.has(character))) {
