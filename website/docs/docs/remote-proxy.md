@@ -112,8 +112,9 @@ Use the same tenant and lease to stop, report, and download a capture. Another l
 `UNAUTHORIZED` and reason `LEASE_OUTPUT_MISMATCH`. Another tenant gets `UNAUTHORIZED` and reason
 `TENANT_OUTPUT_MISMATCH`. An artifact or upload made without a tenant is
 available only to a request without a tenant.
-A tenant can hold at most 32 uploads that no command has used yet. Another upload fails with reason
-`UPLOAD_LIMIT_REACHED` until one is used or expires.
+Each tenant can hold at most 32 uploads that no command has used yet. All uploads made without a
+tenant share one limit of 32. Another upload fails with reason `UPLOAD_LIMIT_REACHED` until one is
+used or expires.
 
 Stop and download remote recordings before restarting or upgrading the daemon.
 The download IDs expire when the daemon stops.
