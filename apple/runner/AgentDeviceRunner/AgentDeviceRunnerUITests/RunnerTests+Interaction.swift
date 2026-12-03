@@ -5,8 +5,9 @@ import AgentDeviceSnapshotPresentation
 import CoreGraphics
 #endif
 
-/// A coordinate gesture refused before XCTest could build a coordinate from an app it cannot
-/// snapshot. `executeOnMainPrepared` answers it as `UNSUPPORTED_OPERATION` with its hint.
+/// A command refused before it dispatched anything: a coordinate gesture on an app XCTest cannot
+/// snapshot, or a simulator `fill` whose accessibility runtime is unusable. `executeOnMainPrepared`
+/// answers it as `UNSUPPORTED_OPERATION` with its hint.
 struct RunnerCoordinateRefusal: Error {
   let message: String
   let hint: String?

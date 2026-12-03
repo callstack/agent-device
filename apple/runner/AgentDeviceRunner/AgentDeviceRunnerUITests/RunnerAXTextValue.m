@@ -40,9 +40,9 @@ static BOOL RunnerAXTextValueResponds(id object, SEL selector) {
   return object != nil && [object respondsToSelector:selector];
 }
 
-static pid_t RunnerAXTextValuePid(id element) {
-  if (!RunnerAXTextValueResponds(element, NSSelectorFromString(@"pid"))) return 0;
-  return ((pid_t (*)(id, SEL))objc_msgSend)(element, NSSelectorFromString(@"pid"));
+static pid_t RunnerAXTextValuePid(id<AgentDeviceForegroundElement> element) {
+  if (!RunnerAXTextValueResponds(element, @selector(pid))) return 0;
+  return [element pid];
 }
 
 static NSString *_Nullable RunnerAXTextValueString(id element, SEL selector) {
@@ -64,23 +64,26 @@ static NSString *_Nullable RunnerAXTextValueString(id element, SEL selector) {
   return self;
 }
 
-+ (nullable RunnerAXFocusedTextInput *)lookUpForProcessIdentifier:(pid_t)processIdentifier {
++ (nullable RunnerAXFocusedTextInput *)lookUpForProcessIdentifier:(pid_t)processIdentifier
+                                                           failure:(NSString *_Nullable *_Nonnull)failure {
+  *failure = nil;
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
-  Class elementClass = RunnerAXElementClass();
-  SEL primaryApp = NSSelectorFromString(@"primaryApp");
+  Class<AgentDeviceForegroundElement> elementClass = (Class<AgentDeviceForegroundElement>)RunnerAXElementClass();
+  SEL primaryApp = @selector(primaryApp);
   SEL firstResponder = NSSelectorFromString(@"firstResponder");
   SEL hasTextEntry = NSSelectorFromString(@"hasTextEntry");
   if (processIdentifier <= 0 || elementClass == Nil || ![elementClass respondsToSelector:primaryApp]) {
+    *failure = @"AXRuntime has no AXElement primaryApp";
     return nil;
   }
   __block id focused = nil;
   __block id remote = nil;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
-    id application = ((id (*)(id, SEL))objc_msgSend)(elementClass, primaryApp);
+    id<AgentDeviceForegroundElement> application = [elementClass primaryApp];
     if (RunnerAXTextValuePid(application) != processIdentifier) return;
     if (!RunnerAXTextValueResponds(application, firstResponder)) return;
     id responder = ((id (*)(id, SEL))objc_msgSend)(application, firstResponder);
-    if (RunnerAXTextValuePid(responder) != processIdentifier) return;
+    if (RunnerAXTextValuePid((id<AgentDeviceForegroundElement>)responder) != processIdentifier) return;
     if (!RunnerAXTextValueResponds(responder, hasTextEntry) ||
         !RunnerAXTextValueResponds(responder, NSSelectorFromString(@"setValue:")) ||
         !RunnerAXTextValueResponds(responder, NSSelectorFromString(@"frame"))) {
@@ -101,10 +104,12 @@ static NSString *_Nullable RunnerAXTextValueString(id element, SEL selector) {
   }];
   if (exception != nil) {
     NSLog(@"AGENT_DEVICE_RUNNER_AX_TEXT_VALUE_LOOKUP_RAISED=%@", exception);
+    *failure = [NSString stringWithFormat:@"the AXRuntime first responder lookup raised %@", exception];
     return nil;
   }
   return focused == nil ? nil : [[self alloc] initWithElement:focused remoteElement:remote];
 #else
+  *failure = @"AXRuntime is available on an iOS simulator only";
   return nil;
 #endif
 }

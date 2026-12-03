@@ -21,9 +21,11 @@ NS_ASSUME_NONNULL_BEGIN
 @interface RunnerAXFocusedTextInput : NSObject
 
 /// The first responder of the primary application, when that application runs as
-/// `processIdentifier` and its first responder accepts text entry. Nil otherwise, or when AXRuntime
-/// is unavailable or raised.
-+ (nullable RunnerAXFocusedTextInput *)lookUpForProcessIdentifier:(pid_t)processIdentifier;
+/// `processIdentifier` and its first responder accepts text entry. Nil with `failure` unset when
+/// the first responder is not a text input of that process. Nil with `failure` set when AXRuntime
+/// is unusable: the element class or `primaryApp` is missing, or the lookup raised.
++ (nullable RunnerAXFocusedTextInput *)lookUpForProcessIdentifier:(pid_t)processIdentifier
+                                                           failure:(NSString *_Nullable *_Nonnull)failure;
 
 - (instancetype)init NS_UNAVAILABLE;
 

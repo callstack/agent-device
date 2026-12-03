@@ -22,6 +22,22 @@ extension RunnerTests {
     XCTAssertFalse(Self.inputAcceptsAccessibilityValue(elementType: .button, valueRead: .text("")))
   }
 
+#if os(iOS) && targetEnvironment(simulator)
+  func testAccessibilityValueFillRefusesABrokenRuntimeInsteadOfTyping() {
+    let refusal = Self.accessibilityRuntimeRefusal(reason: "the focused input could not be read")
+    XCTAssertTrue(refusal.message.contains("the focused input could not be read"), refusal.message)
+    XCTAssertEqual(refusal.hint, Self.simulatorRuntimeRefusalHint)
+  }
+
+  func testAccessibilityValueFillSetRaisedLeavesTheFieldForInspection() {
+    let result = Self.accessibilitySetRaisedResult(requested: "tart")
+    XCTAssertEqual(result.failure, .commitNotObserved)
+    XCTAssertNil(result.verified)
+    XCTAssertEqual(result.expectedText, "tart")
+    XCTAssertEqual(result.textEntryRoute, "accessibility-value")
+  }
+#endif
+
   func testAccessibilityValueFillReadLostAnswersLikeTheKeystrokeRoute() {
     let gone = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: true, isBound: true)
     XCTAssertNil(gone.verified)
@@ -55,7 +71,13 @@ extension RunnerTests {
   func testAccessibilityValueFillBindsTheFirstResponderToTheFocusedInput() {
     let frame = CGRect(x: 16, y: 120, width: 300, height: 44)
     XCTAssertTrue(Self.accessibilityInputMatches(
-      readIdentifier: "catalog-search", readFrame: .zero, identifier: "catalog-search", frameOnScreen: frame
+      readIdentifier: "catalog-search", readFrame: frame, identifier: "catalog-search", frameOnScreen: frame
+    ))
+    XCTAssertTrue(Self.accessibilityInputMatches(
+      readIdentifier: "catalog-search", readFrame: .zero, identifier: "catalog-search", frameOnScreen: nil
+    ))
+    XCTAssertFalse(Self.accessibilityInputMatches(
+      readIdentifier: "field-name", readFrame: frame.offsetBy(dx: 0, dy: 60), identifier: "field-name", frameOnScreen: frame
     ))
     XCTAssertFalse(Self.accessibilityInputMatches(
       readIdentifier: "field-email", readFrame: frame, identifier: "field-name", frameOnScreen: frame

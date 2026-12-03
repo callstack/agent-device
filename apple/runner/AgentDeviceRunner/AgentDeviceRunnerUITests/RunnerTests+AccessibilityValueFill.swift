@@ -26,9 +26,11 @@ extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
   /// Replaces the focused input's value through accessibility and confirms it with the replacement
   /// read-back policy, reading the same accessibility element. Nil when the request or the input
-  /// needs keystrokes, when the application's first responder is not the input the focus step
-  /// bound, or when the value set raised. In each nil case nothing was dispatched, so the caller
-  /// types as before.
+  /// needs keystrokes, or when the application's first responder is not the input the focus step
+  /// bound, as in a web view or another process. Each nil is decided before anything is
+  /// dispatched, so the caller types. An unusable accessibility runtime throws a refusal. A value
+  /// set that raised answers `TEXT_INPUT_COMMIT_NOT_OBSERVED`: the set may have landed, so nothing
+  /// types after it.
   @MainActor
   func fillThroughAccessibilityValue(
     app: XCUIApplication,
@@ -44,17 +46,29 @@ extension RunnerTests {
     let startedAt = Date()
     var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: app, target: $0) }
     guard let input = try reader.input(), let snapshot = input.snapshot,
-      Self.inputAcceptsAccessibilityValue(elementType: snapshot.elementType, valueRead: textValueRead(for: snapshot)),
-      let processIdentifier = Self.processIdentifier(of: app),
-      let focused = RunnerAXFocusedTextInput.lookUp(forProcessIdentifier: pid_t(processIdentifier)),
-      let before = focused.read(),
-      Self.accessibilityInputMatches(
-        readIdentifier: before.identifier,
-        readFrame: before.frame,
-        identifier: snapshot.identifier,
-        frameOnScreen: input.frameOnScreen
-      )
+      Self.inputAcceptsAccessibilityValue(elementType: snapshot.elementType, valueRead: textValueRead(for: snapshot))
     else {
+      return nil
+    }
+    guard let processIdentifier = Self.processIdentifier(of: app) else {
+      throw Self.accessibilityRuntimeRefusal(reason: "the application has no process identifier")
+    }
+    var lookUpFailure: NSString?
+    guard let focused = RunnerAXFocusedTextInput.lookUp(
+      forProcessIdentifier: pid_t(processIdentifier), failure: &lookUpFailure
+    ) else {
+      if let lookUpFailure { throw Self.accessibilityRuntimeRefusal(reason: lookUpFailure as String) }
+      return nil
+    }
+    guard let before = focused.read() else {
+      throw Self.accessibilityRuntimeRefusal(reason: "the focused input could not be read")
+    }
+    guard Self.accessibilityInputMatches(
+      readIdentifier: before.identifier,
+      readFrame: before.frame,
+      identifier: snapshot.identifier,
+      frameOnScreen: input.frameOnScreen
+    ) else {
       return nil
     }
     let elementType = elementTypeName(snapshot.elementType)
@@ -82,7 +96,7 @@ extension RunnerTests {
     let delivered = focused.replaceValue(text)
     logTextEntryPhase(commandId: commandId, phase: "ax-set", startedAt: setStartedAt, chars: text.count, mode: mode)
     guard delivered else {
-      return nil
+      return Self.accessibilitySetRaisedResult(requested: text)
     }
     let verifyStartedAt = Date()
     var result = try observeAccessibilityValueReplacement(
@@ -133,6 +147,25 @@ extension RunnerTests {
       sleepFor(TextEntryTiming.pollInterval)
     }
   }
+
+  /// The refusal of a simulator `fill` whose accessibility runtime cannot reach the focused input.
+  /// Typing after it could not tell a broken runtime from a field that takes no accessibility set.
+  static func accessibilityRuntimeRefusal(reason: String) -> RunnerCoordinateRefusal {
+    RunnerCoordinateRefusal(
+      message: "simulator fill could not use the accessibility runtime: \(reason)",
+      hint: simulatorRuntimeRefusalHint
+    )
+  }
+
+  /// The answer when the value set raised. The set may have landed, so typing afterwards could
+  /// enter the text twice; the caller inspects the field instead.
+  static func accessibilitySetRaisedResult(requested: String) -> TextEntryResult {
+    var result = TextEntryResult(
+      verified: nil, repaired: false, expectedText: requested, observedText: nil, failure: .commitNotObserved
+    )
+    result.textEntryRoute = "accessibility-value"
+    return result
+  }
 #endif
 
   /// The answer when the read-back raised after the value was set. An input the app removed after
@@ -164,17 +197,25 @@ extension RunnerTests {
   }
 
   /// Whether the accessibility first responder is the input the focus step bound: the same
-  /// identifier when the input has one, otherwise the same screen frame.
+  /// identifier when the input has one, and the same screen frame when one is known.
   static func accessibilityInputMatches(
     readIdentifier: String,
     readFrame: CGRect,
     identifier: String,
     frameOnScreen: CGRect?
   ) -> Bool {
+    let hasFrame = frameOnScreen.map { !$0.isEmpty } ?? false
     if !identifier.isEmpty || !readIdentifier.isEmpty {
-      return identifier == readIdentifier
+      // A repeated identifier cannot bind a sibling field: the frame must agree when it is known.
+      guard identifier == readIdentifier else { return false }
+      guard hasFrame, let frameOnScreen else { return true }
+      return framesAgree(frameOnScreen, readFrame)
     }
-    guard let frameOnScreen, !frameOnScreen.isEmpty else { return false }
+    guard hasFrame, let frameOnScreen else { return false }
+    return framesAgree(frameOnScreen, readFrame)
+  }
+
+  private static func framesAgree(_ frameOnScreen: CGRect, _ readFrame: CGRect) -> Bool {
     let tolerance: CGFloat = 1
     return abs(frameOnScreen.minX - readFrame.minX) <= tolerance
       && abs(frameOnScreen.minY - readFrame.minY) <= tolerance
