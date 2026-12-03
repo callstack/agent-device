@@ -1,11 +1,12 @@
 #import "RunnerAXTextValue.h"
 
 #import <TargetConditionals.h>
-#import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+#import "ForegroundApplicationGeometry.h"
 #import "RunnerObjCExceptionCatcher.h"
+#import "RunnerXCTestEventBridge.h"
 
 @interface RunnerAXTextInputRead ()
 - (instancetype)initWithIdentifier:(NSString *)identifier value:(nullable NSString *)value frame:(CGRect)frame;
@@ -34,23 +35,6 @@
 @end
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
-
-static NSString *const RunnerAXTextValueRuntimePath =
-  @"/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime";
-
-static Class _Nullable RunnerAXTextValueElementClass(void) {
-  static Class cached = Nil;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    Class element = objc_lookUpClass("AXElement");
-    if (element == Nil) {
-      dlopen(RunnerAXTextValueRuntimePath.UTF8String, RTLD_NOW);
-      element = objc_lookUpClass("AXElement");
-    }
-    cached = element;
-  });
-  return cached;
-}
 
 static BOOL RunnerAXTextValueResponds(id object, SEL selector) {
   return object != nil && [object respondsToSelector:selector];
@@ -82,7 +66,7 @@ static NSString *_Nullable RunnerAXTextValueString(id element, SEL selector) {
 
 + (nullable RunnerAXFocusedTextInput *)lookUpForProcessIdentifier:(pid_t)processIdentifier {
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
-  Class elementClass = RunnerAXTextValueElementClass();
+  Class elementClass = RunnerAXElementClass();
   SEL primaryApp = NSSelectorFromString(@"primaryApp");
   SEL firstResponder = NSSelectorFromString(@"firstResponder");
   SEL hasTextEntry = NSSelectorFromString(@"hasTextEntry");
@@ -130,9 +114,9 @@ static NSString *_Nullable RunnerAXTextValueString(id element, SEL selector) {
   __block RunnerAXTextInputRead *read = nil;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
     id element = ((id (*)(id, SEL, id))objc_msgSend)(
-      RunnerAXTextValueElementClass(), NSSelectorFromString(@"elementWithAXUIElement:"), self.remoteElement);
+      RunnerAXElementClass(), NSSelectorFromString(@"elementWithAXUIElement:"), self.remoteElement);
     if (!RunnerAXTextValueResponds(element, NSSelectorFromString(@"frame"))) return;
-    CGRect frame = ((CGRect (*)(id, SEL))objc_msgSend)(element, NSSelectorFromString(@"frame"));
+    CGRect frame = [(id<AgentDeviceForegroundElement>)element frame];
     read = [[RunnerAXTextInputRead alloc]
       initWithIdentifier:RunnerAXTextValueString(element, NSSelectorFromString(@"axIdentifier")) ?: @""
                    value:RunnerAXTextValueString(element, NSSelectorFromString(@"value"))

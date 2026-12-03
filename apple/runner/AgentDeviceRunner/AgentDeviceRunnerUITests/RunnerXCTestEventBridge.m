@@ -426,6 +426,10 @@ static Class<AgentDeviceForegroundElement> _Nullable RunnerForegroundElementClas
   return cached;
 }
 
+Class _Nullable RunnerAXElementClass(void) {
+  return RunnerForegroundElementClass();
+}
+
 CGSize RunnerSoleScreenSize(void) {
   __block NSUInteger screenCount = 0;
   __block CGRect bounds = CGRectNull;

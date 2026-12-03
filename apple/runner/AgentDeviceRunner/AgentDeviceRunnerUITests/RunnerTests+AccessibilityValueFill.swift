@@ -62,7 +62,7 @@ extension RunnerTests {
     func observation(_ read: RunnerAXTextInputRead) -> TextEntryObservation? {
       guard let value = read.value, !Self.isMaskedTextValue(value) else { return nil }
       return TextEntryObservation(
-        value: Self.textMatchesPlaceholder(value, placeholder: placeholder) ? "" : value,
+        value: Self.isPlaceholderText(value, placeholder: placeholder) ? "" : value,
         identity: TextEntryElementIdentity(
           identifier: read.identifier.isEmpty ? nil : read.identifier,
           elementType: elementType,

@@ -42,6 +42,9 @@ extension RunnerTests {
     XCTAssertFalse(Self.accessibilityInputMatches(
       readIdentifier: "", readFrame: frame, identifier: "", frameOnScreen: nil
     ))
+    XCTAssertFalse(Self.accessibilityInputMatches(
+      readIdentifier: "", readFrame: .zero, identifier: "", frameOnScreen: .zero
+    ))
   }
 #endif
 }
