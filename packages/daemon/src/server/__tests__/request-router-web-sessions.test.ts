@@ -187,6 +187,7 @@ test('remote web open is refused before a browser runtime binds', async () => {
     ok: false,
     error: {
       code: 'UNSUPPORTED_OPERATION',
+      retriable: false,
       details: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' },
     },
   });
@@ -218,7 +219,7 @@ test('remote requests cannot use an existing web session', async () => {
   });
   expect(result).toMatchObject({
     ok: false,
-    error: { details: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' } },
+    error: { retriable: false, details: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' } },
   });
   expect(binds).toBe(0);
 });

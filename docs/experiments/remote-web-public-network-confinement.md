@@ -2,10 +2,10 @@
 
 ## Status
 
-Design proposal. [#5243](https://github.com/callstack/agent-device/pull/5243) introduces
-`REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED` for remote tenant web commands.
-The refusal is absent from the `main` revision that this proposal targets.
-Land #5243 before landing the confinement implementation. Keep its refusal until the final phase.
+Design proposal. [#5348](https://github.com/callstack/agent-device/pull/5348) adds
+`REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED` for remote tenant web commands on 0.22.
+The proxy-based confinement design is not implemented. #5272 is superseded.
+Keep the refusal until the final phase of the confinement implementation.
 
 ## Security invariant
 
@@ -185,10 +185,10 @@ fail-closed when the evidence lane is absent or fails.
 
 ## Phased implementation
 
-After #5243 lands, each phase can merge while `assertRemoteWebDeviceAdmitted` refuses remote web.
+After #5348 lands, each phase can merge while `assertRemoteWebDeviceAdmitted` refuses remote web.
 Keep that refusal and the independent launch guard until the final phase.
 
-1. Use the `publicNetworkOnly` provider context from #5265, carried by #5243. Preserve the trusted
+1. Use the `publicNetworkOnly` provider context from #5265. Preserve the trusted
    marker through default web provider construction. Prove that nested batch and replay requests
    cannot clear the marker.
 2. Add a private `@agent-device/platform-web` public-destination classifier. Cover every IPv4 and
