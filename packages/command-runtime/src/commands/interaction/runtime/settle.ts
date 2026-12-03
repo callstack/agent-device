@@ -319,6 +319,10 @@ function buildSettleDiffAndTail(
  *   point are re-descriptions of the element the caller JUST acted on (a
  *   filled field re-labels itself with its new value, and its ancestor
  *   wrappers inherit that label), not something new to press next.
+ * - Static refs: added text, headings, scroll areas and progress indicators
+ *   (a carousel swapping its slide copy, a scroll area appearing next to the
+ *   keyboard) describe content, not a next target; counting them hid the
+ *   unchanged control the caller needed to press next (#5330).
  *
  * Refs already present on the diff's added lines (meaningful or not) are also
  * excluded from the tail itself so it never repeats what the diff already
@@ -337,7 +341,10 @@ function buildSettleTail(
   const byRef = new Map(settledNodes.filter((node) => node.ref).map((node) => [node.ref, node]));
   const hasMeaningfulAddedRef = [...addedRefs].some(
     (ref) =>
-      ref !== undefined && !chromeRefs.has(ref) && !isSelfEchoNode(byRef.get(ref), actionPoint),
+      ref !== undefined &&
+      !chromeRefs.has(ref) &&
+      !isStaticTailNode(byRef.get(ref)) &&
+      !isSelfEchoNode(byRef.get(ref), actionPoint),
   );
   if (hasMeaningfulAddedRef) return {};
   return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
@@ -360,6 +367,21 @@ function isSelfEchoNode(node: SnapshotNode | undefined, actionPoint: Point | und
 // still lists these lines, but the tail exists specifically to name pressable
 // targets, so it drops them rather than spend budget on chrome.
 const STRUCTURAL_TAIL_ROLES = new Set(['application', 'window']);
+
+// Static content roles: they can still appear in the tail (they carry refs),
+// but they never count as a new target on the diff's added lines and rank
+// behind actionable controls under the tail cap (#5330).
+const STATIC_TAIL_ROLES = new Set([
+  'text',
+  'heading',
+  'scroll-area',
+  'activity-indicator',
+  'progress-indicator',
+]);
+
+function isStaticTailNode(node: SnapshotNode | undefined): boolean {
+  return node !== undefined && STATIC_TAIL_ROLES.has(formatRole(node.type ?? 'Element'));
+}
 
 /**
  * The filtering/cap step behind `buildSettleTail`, split out so the dedup
@@ -394,11 +416,21 @@ export function buildSettleTailEntries(
     .filter(hasSnapshotRef)
     .filter((node) => !excludeRefs.has(node.ref) && !chromeRefs.has(node.ref));
   if (candidates.length === 0) return {};
-  const tail: SettleTailEntry[] = candidates.slice(0, MAX_SETTLE_TAIL_ENTRIES).map((node) => {
-    const role = formatRole(node.type ?? 'Element');
-    const label = displayLabel(node, role);
-    return { ref: node.ref, role, ...(label ? { label } : {}) };
-  });
+  // Actionable controls win cap slots ahead of static content; the kept
+  // entries stay in tree order.
+  const kept = new Set(
+    [
+      ...candidates.filter((node) => !isStaticTailNode(node)),
+      ...candidates.filter((node) => isStaticTailNode(node)),
+    ].slice(0, MAX_SETTLE_TAIL_ENTRIES),
+  );
+  const tail: SettleTailEntry[] = candidates
+    .filter((node) => kept.has(node))
+    .map((node) => {
+      const role = formatRole(node.type ?? 'Element');
+      const label = displayLabel(node, role);
+      return { ref: node.ref, role, ...(label ? { label } : {}) };
+    });
   return {
     tail,
     ...(candidates.length > tail.length ? { tailTruncated: true as const } : {}),
