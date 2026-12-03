@@ -95,8 +95,6 @@ extension RunnerTests {
           inputAtRefreshPoint: reached.input,
           postFocusRead: reached.read
         )
-      case .xctestFallback:
-        break
       case .refused(_, let refusal):
         return refusalResponse(refusal)
       }

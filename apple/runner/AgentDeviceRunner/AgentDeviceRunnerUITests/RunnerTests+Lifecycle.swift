@@ -215,7 +215,6 @@ extension RunnerTests {
     clearRememberedTextEntryTap()
     snapshotXCTestPenaltyWarmupExemption.isPending = false
     lastLoggedFastAppGuardLine = nil
-    lastLoggedGesturePolicyLines.removeAll()
   }
 
   @MainActor

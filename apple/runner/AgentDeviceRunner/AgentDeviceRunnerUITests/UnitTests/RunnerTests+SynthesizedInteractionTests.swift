@@ -254,17 +254,17 @@ extension RunnerTests {
   }
 
   /// A long press whose synthesis failed after its events reached XCTest may have run, so it reports
-  /// an unknown outcome and no XCTest fallback presses a second time.
+  /// an unknown outcome and no XCTest press repeats it.
   @MainActor
-  func testLongPressSynthesisFailingAfterDispatchIsUnknownAndNeverFallsBack() throws {
+  func testLongPressSynthesisFailingAfterDispatchIsUnknownAndNeverRepeated() throws {
     let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: true, health: .healthy)
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureOutcomeUnknown)
-    XCTAssertEqual(presses, 0, "no XCTest fallback repeats a gesture that may have run")
+    XCTAssertEqual(presses, 0, "no XCTest press repeats a gesture that may have run")
   }
 
   /// A sequence step whose synthesis failed after hand-off reports the same unknown code as the
-  /// standalone command, keeps its gesture window, and stops the sequence: no XCTest fallback press,
+  /// standalone command, keeps its gesture window, and stops the sequence: no XCTest press,
   /// and the next step never runs.
   @MainActor
   func testSequenceLongPressFailingAfterDispatchReportsTheUnknownCodeAndStops() throws {
@@ -289,8 +289,9 @@ extension RunnerTests {
   }
 
   /// A sequence long-press step refused before its events reached XCTest reports the same
-  /// not-dispatched code as the standalone command, whether or not an earlier step ran. The host
-  /// reads the sequence as sent nothing only when no earlier step ran.
+  /// not-dispatched code as the standalone command, whether or not an earlier step ran, and on a
+  /// healthy tree no XCTest press replaces it. The host reads the sequence as sent nothing only when
+  /// no earlier step ran.
   @MainActor
   func testSequenceLongPressRefusedBeforeDispatchIsNotDispatched() throws {
     for (steps, failedIndex) in [
@@ -299,7 +300,7 @@ extension RunnerTests {
     ] {
       let (response, presses) = try longPressWithFailingSynthesis(
         dispatchedBeforeFailing: false,
-        health: .unavailable,
+        health: .healthy,
         command: #"{"command":"sequence","commandId":"refused-synthesis-sequence-\#(failedIndex)","steps":\#(steps)}"#
       )
 
@@ -311,12 +312,14 @@ extension RunnerTests {
     }
   }
 
-  /// One refused before its events reached XCTest sent nothing, and says so.
+  /// One refused before its events reached XCTest sent nothing, and says so with the synthesis
+  /// hint: on a healthy tree too, no XCTest press replaces it.
   @MainActor
   func testLongPressSynthesisRefusedBeforeDispatchIsNotDispatched() throws {
-    let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: false, health: .unavailable)
+    let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: false, health: .healthy)
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
+    XCTAssertNotNil(response.error?.hint)
     XCTAssertEqual(presses, 0)
   }
 
@@ -444,7 +447,7 @@ extension RunnerTests {
       return XCTFail("no failure is performed")
     }
     guard case .notDispatched = try Self.synthesizedGestureOutcome(failure: "x", dispatched: false, refusalHint: "") else {
-      return XCTFail("a failure before dispatch is a refusal a fallback may answer")
+      return XCTFail("a failure before dispatch is a not-dispatched refusal")
     }
     XCTAssertThrowsError(try Self.synthesizedGestureOutcome(failure: "x", dispatched: true, refusalHint: "")) {
       XCTAssertTrue($0 is RunnerGestureOutcomeUnknown)
@@ -519,7 +522,6 @@ extension RunnerTests {
       XCTAssertEqual(longPressResponse.data?.message, "long pressed")
       XCTAssertTrue(pressSeriesResponse.ok, String(describing: pressSeriesResponse.error))
       XCTAssertEqual(longPressCoordinatePresses, 0)
-      XCTAssertNil(longPressResponse.data?.gestureFallback)
       XCTAssertEqual(pressSeriesResponse.data?.completedSteps, 2)
       XCTAssertEqual(RunnerCoordinatePressCounter.presses, 0)
       XCTAssertEqual(RunnerUnserializableTreeStub.frameReads, 0)
@@ -1025,7 +1027,7 @@ extension RunnerTests {
   ) {
     XCTAssertThrowsError(try tap(), file: file, line: line) { error in
       XCTAssertEqual(
-        (error as? RunnerGestureRefusedWithoutFallback)?.message,
+        (error as? RunnerGestureNotSent)?.message,
         Self.simulatorHIDTapRefusal(reason: "the display size could not be read").message,
         file: file,
         line: line

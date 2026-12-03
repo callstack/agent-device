@@ -56,17 +56,6 @@ extension RunnerTests {
     case drag(DragVisualizationFrame)
   }
 
-  struct GestureFallback {
-    let strategy: String
-    let message: String
-    let hint: String?
-
-    static func coordinateTap(_ message: String, hint: String?) -> Self {
-      Self(strategy: "xctest-coordinate-tap", message: message, hint: hint)
-    }
-  }
-
-
   /// Runs a gesture action with uniform timing capture. Touch gestures pass `idleTimeout: true`
   /// (the default) to run inside the scroll idle-timeout + quiescence-skip wrapper; synthesis
   /// pointer-plan gestures pass `false` because RunnerSynthesizedGesture governs their
@@ -99,7 +88,6 @@ extension RunnerTests {
     message: String,
     timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double),
     frame: GestureFrame = .none,
-    fallback: GestureFallback? = nil,
     maestroNonHittableCoordinateFallbackUsed: Bool? = nil
   ) -> Response {
     let data: DataPayload
@@ -109,9 +97,6 @@ extension RunnerTests {
         message: message,
         gestureStartUptimeMs: timing.gestureStartUptimeMs,
         gestureEndUptimeMs: timing.gestureEndUptimeMs,
-        gestureFallback: fallback?.strategy,
-        gestureFallbackMessage: fallback?.message,
-        gestureFallbackHint: fallback?.hint,
         maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed
       )
     case .touch(let f):
@@ -123,9 +108,6 @@ extension RunnerTests {
         y: f?.y,
         referenceWidth: f?.referenceWidth,
         referenceHeight: f?.referenceHeight,
-        gestureFallback: fallback?.strategy,
-        gestureFallbackMessage: fallback?.message,
-        gestureFallbackHint: fallback?.hint,
         maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed
       )
     case .drag(let f):
@@ -138,17 +120,14 @@ extension RunnerTests {
         x2: f.x2,
         y2: f.y2,
         referenceWidth: f.referenceWidth,
-        referenceHeight: f.referenceHeight,
-        gestureFallback: fallback?.strategy,
-        gestureFallbackMessage: fallback?.message,
-        gestureFallbackHint: fallback?.hint
+        referenceHeight: f.referenceHeight
       )
     }
     return Response(ok: true, data: data)
   }
 
   /// Gesture plans already return canonical centroid endpoints from the portable runtime.
-  /// Keep runner timing/fallback diagnostics, but do not leak the coordinate-drag adapter's
+  /// Keep runner timing, but do not leak the coordinate-drag adapter's
   /// visualization frame into only the fast-fling response shape.
   func canonicalPlannedGestureResponse(_ response: Response) -> Response {
     guard response.ok, let data = response.data else { return response }
@@ -157,10 +136,7 @@ extension RunnerTests {
       data: DataPayload(
         message: data.message,
         gestureStartUptimeMs: data.gestureStartUptimeMs,
-        gestureEndUptimeMs: data.gestureEndUptimeMs,
-        gestureFallback: data.gestureFallback,
-        gestureFallbackMessage: data.gestureFallbackMessage,
-        gestureFallbackHint: data.gestureFallbackHint
+        gestureEndUptimeMs: data.gestureEndUptimeMs
       )
     )
   }
