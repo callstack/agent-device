@@ -141,12 +141,12 @@ test('a stalled rejection body respects the launch deadline and does not claim t
   const readStarted = new Promise<void>((resolve) => {
     markReadStarted = resolve;
   });
-  const readText = Response.prototype.text;
+  const readBody = Object.getOwnPropertyDescriptor(Response.prototype, 'body')!.get!;
   const responseBody = vi
-    .spyOn(Response.prototype, 'text')
+    .spyOn(Response.prototype, 'body', 'get')
     .mockImplementation(function (this: Response) {
       if (this.status === 409) markReadStarted();
-      return readText.call(this);
+      return readBody.call(this);
     });
   const realTimeout = AbortSignal.timeout.bind(AbortSignal);
   const timer = vi
@@ -241,14 +241,29 @@ test.each([
   const conflict = new Promise<void>((resolve) => {
     conflictRead = resolve;
   });
-  const originalText = Response.prototype.text;
-  const responseBody = vi
-    .spyOn(Response.prototype, 'text')
-    .mockImplementation(async function (this: Response) {
-      const body = await originalText.call(this);
-      if (this.status === 409) conflictRead();
-      return body;
+  const readBody = Object.getOwnPropertyDescriptor(Response.prototype, 'body')!.get!;
+  const decode = TextDecoder.prototype.decode;
+  let conflictBodyRequested = false;
+  const bodyGetter = vi
+    .spyOn(Response.prototype, 'body', 'get')
+    .mockImplementation(function (this: Response) {
+      if (this.status === 409) conflictBodyRequested = true;
+      return readBody.call(this);
     });
+  const decoder = vi.spyOn(TextDecoder.prototype, 'decode').mockImplementation(function (
+    this: TextDecoder,
+    ...args
+  ) {
+    const text = decode.apply(this, args);
+    if (conflictBodyRequested) conflictRead();
+    return text;
+  });
+  const responseBody = {
+    mockRestore() {
+      bodyGetter.mockRestore();
+      decoder.mockRestore();
+    },
+  };
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   try {
     const restart = new AbortController();

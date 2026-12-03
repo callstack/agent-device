@@ -154,10 +154,13 @@ async function downloadReleaseRunner(
   const name = `agent-device-${platform}-runner-${input.version}`;
   const release = `https://github.com/callstack/agent-device/releases/download/v${input.version}`;
   const manifestPath = path.join(input.directory, 'manifest.json');
+  const { PROVIDER_METADATA_BODY_LIMIT_BYTES } =
+    await import('@agent-device/host-kit/response-body');
   await downloadLimrunFile({
     url: `${release}/${name}.manifest.json`,
     destinationPath: manifestPath,
     timeoutMs: 120_000,
+    maxBytes: PROVIDER_METADATA_BODY_LIMIT_BYTES,
     signal: input.signal,
   });
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as Record<string, unknown>;
@@ -309,8 +312,10 @@ export async function uploadLimrunRunnerProducts(
           },
         );
       }
+      const { readBoundedResponseText } = await import('@agent-device/host-kit/response-body');
+      const text = await readBoundedResponseText(response);
       try {
-        return (await response.json()) as { ok?: boolean; needFull?: string[] };
+        return JSON.parse(text) as { ok?: boolean; needFull?: string[] };
       } catch {
         signal.throwIfAborted();
         throw limrunRunnerError('uploadFailed', 'Limrun runner upload returned invalid JSON', {

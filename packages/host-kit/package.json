@@ -100,6 +100,10 @@
       "types": "./src/retry.ts",
       "default": "./src/retry.ts"
     },
+    "./response-body": {
+      "types": "./src/response-body.ts",
+      "default": "./src/response-body.ts"
+    },
     "./runtime-transport-hints": {
       "types": "./src/runtime-transport-hints.ts",
       "default": "./src/runtime-transport-hints.ts"
