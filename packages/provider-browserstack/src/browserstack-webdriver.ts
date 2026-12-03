@@ -35,6 +35,7 @@ function createBrowserStackWebDriver(host: ProviderPluginHost): CloudWebDriverRu
   const { env, clientVersion } = host;
   return {
     clientVersion: host.clientVersion,
+    env,
     diagnostics: host.diagnostics,
     provider: PROVIDER,
     profileFields: BROWSERSTACK_PROFILE_FIELDS,
@@ -45,6 +46,7 @@ function createBrowserStackWebDriver(host: ProviderPluginHost): CloudWebDriverRu
     listArtifacts: async ({ provider, providerSessionId }) =>
       await listBrowserStackCloudArtifacts(provider, providerSessionId, {
         clientVersion,
+        env,
         ...requireBrowserStackCredentials(env, 'BrowserStack artifact lookup'),
         endpoint: env.BROWSERSTACK_SESSION_DETAILS_ENDPOINT,
       }),
@@ -60,6 +62,7 @@ function createBrowserStackWebDriver(host: ProviderPluginHost): CloudWebDriverRu
       );
       const upload = {
         clientVersion,
+        env,
         ...credentials,
         endpoint: env.BROWSERSTACK_APP_UPLOAD_ENDPOINT ?? BROWSERSTACK_APP_UPLOAD_ENDPOINT,
       };

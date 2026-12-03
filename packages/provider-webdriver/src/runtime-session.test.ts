@@ -163,6 +163,7 @@ test('cloud artifact lookup does not accept a provider session id without its le
 function makeRuntime(overrides: Partial<CloudWebDriverRuntimeOptions> = {}) {
   return createCloudWebDriverRuntime({
     clientVersion: 'test',
+    env: {},
     provider: 'webdriver-test',
     endpoint: 'https://webdriver.test/wd/hub/',
     platform: 'android',
