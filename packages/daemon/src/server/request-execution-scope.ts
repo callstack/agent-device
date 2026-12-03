@@ -1,9 +1,6 @@
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
-import {
-  assertRemoteWebDeviceAdmitted,
-  restrictRemoteHostInputs,
-} from './remote-host-input-policy.ts';
+import { restrictRemoteHostInputs, withRemoteWebAdmission } from './remote-host-input-policy.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { heldKeyedLockKeys } from '@agent-device/kernel/keyed-lock';
@@ -806,6 +803,7 @@ function createRequestDeviceAccess(params: {
       trackDisposal: params.trackClaimRecoveryDisposal,
     }),
   });
+  const admitPin = withRemoteWebAdmission(params.req, params.admitDevicePin);
   return {
     claimAdmission,
     runtimeBindings: createRequestRuntimeBindings({
@@ -814,13 +812,9 @@ function createRequestDeviceAccess(params: {
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
       admitDevice:
-        params.admitDevicePin ||
-        daemonPolicy ||
-        claimPolicy === 'require-owner' ||
-        params.req.internal?.publicNetworkOnly
+        admitPin || daemonPolicy || claimPolicy === 'require-owner'
           ? (device) => {
-              assertRemoteWebDeviceAdmitted(params.req, device);
-              params.admitDevicePin?.(device);
+              admitPin?.(device);
               if (daemonPolicy) {
                 assertDaemonPolicyAdmitsDevice(daemonPolicy, device);
               }
