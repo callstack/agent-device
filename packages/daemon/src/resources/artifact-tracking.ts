@@ -64,7 +64,6 @@ export function requestArtifactOwner(
   };
 }
 
-/** Refuses a request that is not the producer of a capture: another tenant or another lease. */
 export function assertRequestOwnsCapture(
   owner: ArtifactOwner,
   req: Pick<DaemonRequest, 'internal' | 'meta' | 'flags'>,
@@ -933,6 +932,7 @@ function cleanupDirectoryArchive(entry: ArtifactEntry): void {
 const UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_STAGED_UPLOADS_PER_TENANT = 32;
 const STAGED_UPLOAD_REASONS = {
+  // The tenant already holds the maximum number of uploaded artifacts that no command consumed yet.
   limitReached: { reason: 'UPLOAD_LIMIT_REACHED' },
 } as const satisfies ReasonTable<'uploads'>;
 
