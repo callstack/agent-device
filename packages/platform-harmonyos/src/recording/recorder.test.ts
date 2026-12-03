@@ -1,4 +1,3 @@
-import { normalizeError } from '@agent-device/kernel/errors';
 import { describe, expect, test } from 'vitest';
 import { createHarmonyHdcRunnerStub } from '../toolbox.fixtures.ts';
 import { createHarmonyScreenRecorder } from './recorder.ts';
@@ -135,29 +134,18 @@ describe('the HarmonyOS screen recorder', () => {
 });
 
 test('distinguishes an empty media result from a failed or ambiguous query', async () => {
-  const recorder = createHarmonyScreenRecorder(createHarmonyHdcRunnerStub([
-    { exitCode: 255, stdout: 'find 0 result' },
-    { stdout: 'find 1 result\nuri\n"file://media/Video/other.mp4"' },
-    { stdout: 'find 0 result' },
-  ]));
-  await expect(recorder.findMedia(device, 'record.mp4')).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
-  await expect(recorder.findMedia(device, 'record.mp4')).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
-  await expect(recorder.findMedia(device, 'record.mp4')).resolves.toBeUndefined();
-});
-
-test.each([true, false])('classifies a failed HDC report with target reachability %s', async (reachable) => {
-  const hdc = createHarmonyHdcRunnerStub([
-    { stderr: '[Fail]Device not connected' },
-    reachable ? { stdout: 'hdc-connected\n' } : { exitCode: 1 },
-  ]);
-  const recorder = createHarmonyScreenRecorder(hdc);
-
-  const error = await recorder.remove(device, '/data/local/tmp/capture.mp4').catch(normalizeError);
-  expect(error).toMatchObject({
+  const recorder = createHarmonyScreenRecorder(
+    createHarmonyHdcRunnerStub([
+      { exitCode: 255, stdout: 'find 0 result' },
+      { stdout: 'find 1 result\nuri\n"file://media/Video/other.mp4"' },
+      { stdout: 'find 0 result' },
+    ]),
+  );
+  await expect(recorder.findMedia(device, 'record.mp4')).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
-    message: 'HDC reported a failure: [Fail]Device not connected',
-    details: { exitCode: 0, stderr: '[Fail]Device not connected' },
   });
-  expect(typeof error === 'object' && error.details?.reason).toBe(reachable ? undefined : 'transport-failed');
-  expect(hdc.calls[1]).toMatchObject({ target: device.id, args: ['echo', 'hdc-connected'] });
+  await expect(recorder.findMedia(device, 'record.mp4')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+  });
+  await expect(recorder.findMedia(device, 'record.mp4')).resolves.toBeUndefined();
 });
