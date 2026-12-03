@@ -164,10 +164,10 @@ Diagnostics and traces:
   perf xctrace keeps the .trace artifact on disk; CPU report returns a bounded weighted top-function summary. Do not dump .trace contents into context.
   For Android native CPU/trace evidence, use perf artifacts instead of raw adb/simpleperf/perfetto output:
     agent-device perf cpu profile start --kind simpleperf --out /tmp/cpu.perf.data
-    agent-device perf cpu profile stop --kind simpleperf
+    agent-device perf cpu profile stop --kind simpleperf --out /tmp/cpu.perf.data
     agent-device perf cpu profile report --kind simpleperf --out /tmp/cpu-report.json
     agent-device perf trace start --kind perfetto --out /tmp/app.perfetto-trace
-    agent-device perf trace stop --kind perfetto
+    agent-device perf trace stop --kind perfetto --out /tmp/app.perfetto-trace
   Treat native perf output as the agent evidence: for example, state=stopped, outPath=/tmp/app.perfetto-trace, sizeBytes=5392410, method=adb-shell-perfetto. The 5.3 MB raw trace stays in the artifact.
   Keep the saved Simpleperf profile at its stop output path until you generate the report.
   CPU reports return at most ten top functions in structured data and print five in default CLI output.
