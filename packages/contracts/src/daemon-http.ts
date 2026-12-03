@@ -139,6 +139,15 @@ export const DAEMON_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
  * and on the proxy: its body and its authentication must both finish inside this window.
  */
 export const DAEMON_RPC_PREAUTH_TIMEOUT_MS = 30_000;
+/** How many unauthenticated `/rpc` callers one daemon or one proxy holds at once. */
+export const DAEMON_RPC_PREAUTH_SLOTS = 4;
+
+/** Why a daemon or proxy refused an `/rpc` caller before it read the request body. */
+export const DAEMON_RPC_PREAUTH_REASONS = {
+  // The daemon or proxy already holds its limit of callers that have not authenticated yet, so it
+  // answered HTTP 503 and closed the connection before it read the body. Retry after a short delay.
+  preauthBusy: { reason: 'remote_preauth_busy' },
+} as const satisfies ReasonTable<'remote connection'>;
 
 export const DAEMON_HTTP_INSTANCE_HEADER = 'x-agent-device-instance';
 export const DAEMON_HTTP_UPSTREAM_INSTANCE_HEADER = 'x-agent-device-upstream-instance';

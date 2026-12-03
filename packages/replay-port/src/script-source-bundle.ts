@@ -1,12 +1,10 @@
 import fs from 'node:fs';
 import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
 import { AppError } from '@agent-device/kernel/errors';
-import { isRecord } from '@agent-device/kernel/record';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { resolveReplayFormat } from '@agent-device/ad-script';
-
-export const REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
+import { assertBundleWithinLimit } from './daemon-port/script-source.ts';
 
 export type ReplayScriptSourceRequest = {
   inputPath: string;
@@ -51,37 +49,12 @@ function finishBundle(
   files: Record<string, string>,
   inputPath: string,
 ): ReplayScriptSourceBundle {
-  assertBundleWithinLimit(files, inputPath);
-  return { entry, files };
-}
-
-/**
- * The daemon's check of the script sources a client sent: each bundle is an entry plus text files
- * and stays within the per-bundle limit. A suite may carry any number of bundles.
- */
-export function assertReplayRequestScriptSources(
-  flags: { replayScriptSource?: unknown; replayScriptSources?: unknown } | undefined,
-): void {
-  const { replayScriptSource: single, replayScriptSources: suite = [] } = flags ?? {};
-  if (!Array.isArray(suite)) throw invalidScriptSourceBundle();
-  for (const bundle of single === undefined ? suite : [single, ...suite]) {
-    if (
-      !isRecord(bundle) ||
-      typeof bundle.entry !== 'string' ||
-      !isRecord(bundle.files) ||
-      !Object.values(bundle.files).every((script) => typeof script === 'string')
-    ) {
-      throw invalidScriptSourceBundle();
-    }
-    assertBundleWithinLimit(bundle.files as Record<string, string>, bundle.entry);
-  }
-}
-
-function invalidScriptSourceBundle(): AppError {
-  return new AppError(
-    'INVALID_ARGS',
-    'replay script sources must be bundles of an entry path and text files.',
+  const totalBytes = Object.values(files).reduce(
+    (total, script) => total + Buffer.byteLength(script, 'utf8'),
+    0,
   );
+  assertBundleWithinLimit(totalBytes, inputPath);
+  return { entry, files };
 }
 
 function readReplayEntryScript(resolvedPath: string, inputPath: string): string {
@@ -106,17 +79,4 @@ function tryReadScriptFile(resolvedPath: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function assertBundleWithinLimit(files: Record<string, string>, inputPath: string): void {
-  const totalBytes = Object.values(files).reduce(
-    (total, script) => total + Buffer.byteLength(script, 'utf8'),
-    0,
-  );
-  if (totalBytes <= REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES) return;
-  throw new AppError(
-    'INVALID_ARGS',
-    `replay script sources for ${inputPath} total ${totalBytes} bytes, over the ${REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES}-byte limit; split the flow or drop unused runFlow includes.`,
-    { limitBytes: REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES, totalBytes },
-  );
 }

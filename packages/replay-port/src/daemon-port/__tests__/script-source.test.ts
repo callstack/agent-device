@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { readReplayScriptSourceFile } from '../script-source.ts';
 import {
   assertReplayRequestScriptSources,
+  readReplayScriptSourceFile,
   REPLAY_SCRIPT_SOURCE_BUNDLE_MAX_BYTES,
-} from '../../script-source-bundle.ts';
+} from '../script-source.ts';
 
 test('a path the bundle does not own is missing, even when the prototype names it', () => {
   const bundle = { entry: '/flows/login.ad', files: { '/flows/login.ad': 'back\n' } };

@@ -23,6 +23,9 @@ export async function serveProxyRequest(
   const response = await proxy.handle(toWebRequest(url, req, res));
   res.statusCode = response.status;
   for (const [name, value] of response.headers) res.setHeader(name, value);
+  // An answer sent before the body was read, such as an early refusal, closes the connection
+  // instead of leaving Node to read and discard the rest of that body.
+  if (!req.complete) res.setHeader('connection', 'close');
   if (!response.body) {
     res.end();
     return;
