@@ -34,12 +34,11 @@ test('snapshotLinux maps the app surface to the frontmost app and forwards the s
   assert.deepEqual(mockCapture.mock.calls[0], ['frontmost-app', { signal }]);
 });
 
-test('snapshotLinux falls back to desktop for the unsupported menubar surface', async () => {
+test('snapshotLinux refuses the menubar surface Linux never opens', async () => {
   captureNodes([]);
 
-  await snapshotLinux('menubar');
-
-  assert.equal(mockCapture.mock.calls[0]?.[0], 'desktop');
+  await assert.rejects(snapshotLinux('menubar'), { code: 'INVALID_ARGS' });
+  assert.equal(mockCapture.mock.calls.length, 0);
 });
 
 test('readLinuxTextAtPoint prefers the deepest match and the smaller area at equal depth', async () => {
