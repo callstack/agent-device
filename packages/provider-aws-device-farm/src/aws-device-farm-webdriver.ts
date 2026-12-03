@@ -36,6 +36,7 @@ export function createAwsDeviceFarmWebDriver(
     createAwsCliDeviceFarmClient({ runHostCommand, region });
   return {
     clientVersion: host.clientVersion,
+    env,
     diagnostics: host.diagnostics,
     provider: AWS_DEVICE_FARM_PROVIDER,
     profileFields: AWS_DEVICE_FARM_PROFILE_FIELDS,

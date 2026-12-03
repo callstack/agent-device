@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { PROVIDER_LARGE_BODY_LIMIT_BYTES } from '@agent-device/host-kit/response-body';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   isWebDriverInvalidSession,
@@ -296,7 +297,10 @@ export class WebDriverClient {
    * hand its `signal` down rather than abandon a read still running server-side.
    */
   async source(overrides?: WebDriverRequestOverrides): Promise<string> {
-    const value = await this.sessionRequest('GET', '/source', undefined, overrides);
+    const value = await this.sessionRequest('GET', '/source', undefined, {
+      ...overrides,
+      responseLimitBytes: overrides?.responseLimitBytes ?? PROVIDER_LARGE_BODY_LIMIT_BYTES,
+    });
     if (typeof value !== 'string') {
       throw new AppError('COMMAND_FAILED', 'WebDriver source response was not a string', {
         valueType: typeof value,
@@ -306,7 +310,9 @@ export class WebDriverClient {
   }
 
   async screenshot(outPath: string): Promise<void> {
-    const value = await this.sessionRequest('GET', '/screenshot');
+    const value = await this.sessionRequest('GET', '/screenshot', undefined, {
+      responseLimitBytes: PROVIDER_LARGE_BODY_LIMIT_BYTES,
+    });
     if (typeof value !== 'string') {
       throw new AppError('COMMAND_FAILED', 'WebDriver screenshot response was not base64 text', {
         valueType: typeof value,
