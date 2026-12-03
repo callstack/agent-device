@@ -125,6 +125,7 @@ export async function collectSuiteRecordingOutputs(
     if (record.status !== 'decoded' || record.envelope.lifecycle !== 'completed') return [];
     const { envelope } = record;
     if (!store.hasSuiteRecordingCommit(envelope.fence.token)) return [];
+    store.consumeSuiteRecordingCommit(envelope.fence.token);
     const archivePath = envelope.metadata?.suiteRecordingArchivePath;
     if (
       typeof archivePath !== 'string' ||
@@ -158,7 +159,6 @@ export async function collectSuiteRecordingOutputs(
         path: copied[index],
       }),
     );
-    store.consumeSuiteRecordingCommit(envelope.fence.token);
     return published;
   } catch (error) {
     await Promise.allSettled(copied.map((file) => fs.promises.unlink(file)));
