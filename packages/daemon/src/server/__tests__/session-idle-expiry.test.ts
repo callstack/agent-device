@@ -170,7 +170,15 @@ test('a session with any capture running is never idle-expired', () => {
     ['app logs', (s) => (s.appLog = makeTestCaptureResource(s, 'app-log'))],
     ['audio probe', (s) => (s.audioProbe = makeTestCaptureResource(s, 'audio-probe'))],
     ['performance capture', (s) => (s.perfCapture = makeTestCaptureResource(s, 'perf-capture'))],
-    ['trace', (s) => (s.trace = { outPath: '/tmp/trace.trace', startedAt: 1 })],
+    [
+      'trace',
+      (s) =>
+        (s.trace = {
+          outPath: '/tmp/trace.trace',
+          startedAt: 1,
+          owner: { tenantId: undefined, leaseVerifier: null },
+        }),
+    ],
   ];
   for (const [name, attach] of running) {
     const session = claimHoldingSession();

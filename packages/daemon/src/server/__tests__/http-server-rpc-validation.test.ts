@@ -271,7 +271,11 @@ test('remote HTTP accepts an uploaded path artifact without resolving the client
   const root = mkdtempForTestSync('agent-device-http-uploaded-path-');
   const artifactPath = path.join(root, 'uploaded.apk');
   fs.writeFileSync(artifactPath, 'uploaded');
-  const uploadedArtifactId = trackUploadedArtifact({ artifactPath, tempDir: root });
+  const uploadedArtifactId = trackUploadedArtifact({
+    artifactPath,
+    tempDir: root,
+    tenantId: 'tenant-test',
+  });
   const hookPath = writeAllowingAuthHook(root);
   const received: DaemonRequest[] = [];
   const server = await createDaemonHttpServer({
