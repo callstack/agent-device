@@ -584,6 +584,12 @@ async function downloadResponseArtifacts(
   return { ok: true, data: nextData };
 }
 
+/** Why a remote trace or perf capture is refused before any local path is prepared. */
+const REMOTE_CAPTURE_OUTPUT_REASONS = {
+  // The daemon returned a directory-shaped artifact for a trace or perf output, which is one file.
+  directoryShaped: { reason: 'remote_capture_output_directory_shaped' },
+} as const satisfies ReasonTable<'remote transfer'>;
+
 async function downloadOneArtifact(
   endpoint: RemoteDaemonArtifactEndpoint,
   req: DaemonWireRequest,
@@ -602,6 +608,13 @@ async function downloadOneArtifact(
   },
 ): Promise<void> {
   if (typeof artifact.field !== 'string' || isClientOwnedResponseField(artifact.field)) return;
+  if (isCaptureOutPath(req, artifact) && artifact.artifactType === 'test-artifacts') {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `The remote ${req.command} capture came back as a directory, so the client wrote nothing.`,
+      { reason: REMOTE_CAPTURE_OUTPUT_REASONS.directoryShaped.reason },
+    );
+  }
   const destination = resolveMaterializedArtifactPath(artifact, req, host);
   if (!destination || destination.path.includes('\0')) {
     dropped.push({ field: artifact.field, reason: 'artifact_name_invalid' });
@@ -616,11 +629,7 @@ async function downloadOneArtifact(
     // response, before any bytes arrive, so cleanup-on-error can be decided up front instead of
     // racing the response headers (a directory destination must never be `rm`'d wholesale; see
     // `downloadRemoteArtifact`).
-    // A trace or perf `outPath` is always one file, whatever artifact type the daemon names.
-    isDirectory:
-      recording === undefined &&
-      artifact.artifactType === 'test-artifacts' &&
-      !isCaptureOutPath(req, artifact),
+    isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
     stagedFile: recording !== undefined,
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);

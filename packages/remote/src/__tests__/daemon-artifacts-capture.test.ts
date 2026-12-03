@@ -81,7 +81,6 @@ type MaterializationCase = {
   registered?: string;
   localPath: string;
   field?: string;
-  artifactType?: string;
   fileName?: string;
   expected?: string;
   generatedName?: RegExp;
@@ -198,16 +197,6 @@ test.for<MaterializationCase>([
     generatedName: /^perf-[0-9a-f-]{36}\.perfetto-trace$/,
   },
   {
-    name: 'a trace stop with its own --out writes one file for a directory-shaped response',
-    command: 'trace',
-    positionals: ['stop', 'client/t.trace'],
-    field: 'outPath',
-    artifactType: 'test-artifacts',
-    registered: 'client/t.trace',
-    localPath: '/etc/x',
-    expected: 'client/t.trace',
-  },
-  {
     name: 'a trace stop with its own --out writes there',
     command: 'trace',
     positionals: ['stop', 'client/t.trace'],
@@ -245,7 +234,7 @@ test.for<MaterializationCase>([
             {
               artifactId: 'a1',
               field,
-              artifactType: c.artifactType ?? 'screenshot',
+              artifactType: 'screenshot',
               path: '/daemon/x',
               localPath: inRoot(c.localPath),
               ...(c.fileName === undefined ? {} : { fileName: c.fileName }),
@@ -264,6 +253,52 @@ test.for<MaterializationCase>([
     }
     expect(fs.readFileSync(String(saved), 'utf8')).toBe('artifact-bytes');
     expect(fs.existsSync(inRoot('outside'))).toBe(false);
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});
+
+test('a directory-shaped trace response is refused and keeps the existing output file', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote artifact download')) return;
+  const root = mkdtempForTestSync('agent-device-remote-artifact-capture-dir-');
+  const outPath = path.join(root, 't.trace');
+  fs.writeFileSync(outPath, 'previous-bytes');
+  let requests = 0;
+  const server = http.createServer((_req, res) => {
+    requests += 1;
+    res.writeHead(500).end();
+  });
+  try {
+    const port = await listenOnLoopback(server);
+    await expect(
+      materializeRemoteArtifacts(
+        { baseUrl: `http://127.0.0.1:${port}`, token: 'secret' },
+        {
+          token: 'secret',
+          command: 'trace',
+          session: 'capture',
+          positionals: ['stop', outPath],
+          meta: { cwd: root, clientArtifactPaths: { outPath } },
+        },
+        {
+          ok: true,
+          data: {
+            artifacts: [
+              {
+                artifactId: 'a1',
+                field: 'outPath',
+                artifactType: 'test-artifacts',
+                path: '/daemon/x',
+              },
+            ],
+          },
+        },
+        createTestHostEnvironment(),
+        path.join(root, 'state'),
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'remote_capture_output_directory_shaped' } });
+    expect(requests).toBe(0);
+    expect(fs.readFileSync(outPath, 'utf8')).toBe('previous-bytes');
   } finally {
     await closeLoopbackServer(server);
   }

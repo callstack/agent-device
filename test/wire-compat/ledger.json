@@ -248,7 +248,7 @@
     "packages/daemon-contracts/src/daemon-resolution.ts#DaemonCapability": "sha256:2a5acf280a72e3d54c5ad7b52aece3ced37a30e4e721ef106a98e3bbd18ddbc3",
     "packages/daemon-contracts/src/daemon-resolution.ts#readDaemonCapabilities": "sha256:e410d36be74d307f7e5d8ddae63af5aae77f8eef77951ce9eeb7724f2fefae88",
     "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:5259010d194d123cb1a9f0eee38bbaef12337613c80b531c5f554953b8c1ada1",
-    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:ada768dad0b185ce5689b887671767207dcd7a748adf7a3f3a89aa1b506ea5b8",
+    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:6e8daf83c809a30f95594ab77f0e5e02fe30f0000d73d0c6d6ac39b225320e7c",
     "packages/remote/src/daemon-artifacts.ts#DroppedArtifact": "sha256:c340f0a9a4b99d0664f8c32ac78b3a054c95e7f171cf3531331f7cdc143e0cfb",
     "packages/remote/src/session-script-destination.ts#SessionScriptDelivery": "sha256:741fafbb8e2b43e2e967b2f4206f1d60017a636f63e3cde68b6258fd4efefa18",
     "packages/remote/src/script-version-publisher.ts#publishScriptVersion": "sha256:c5fd24804377237c8da43a5e17e5469496e7ac76f01a3a6099859e815a6c9c04",
@@ -774,8 +774,8 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact",
-      "digest": "sha256:ada768dad0b185ce5689b887671767207dcd7a748adf7a3f3a89aa1b506ea5b8",
-      "rationale": "The file and directory download paths inherit the client-local handoff through their endpoint. #5338 writes a trace or perf capture to its client-chosen or generated path as one file and keeps directory delivery for the suite directory only; this is a client-local choice. Routes, headers and body framing are unchanged."
+      "digest": "sha256:6e8daf83c809a30f95594ab77f0e5e02fe30f0000d73d0c6d6ac39b225320e7c",
+      "rationale": "The file and directory download paths inherit the client-local handoff through their endpoint. #5338 writes a trace or perf capture to its client-chosen or generated path as one file and refuses a directory-shaped answer for it before any local path is prepared; suite directory delivery is unchanged. This is a client-local choice. Routes, headers and body framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/artifact-download.ts#RemoteArtifactRequest",
