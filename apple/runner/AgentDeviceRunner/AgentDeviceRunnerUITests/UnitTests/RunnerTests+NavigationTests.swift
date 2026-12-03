@@ -565,22 +565,9 @@ extension RunnerTests {
 
   /// Delays resolving the edge touch (display, HID client, touchscreen sender) by `seconds`.
   private func slowEdgeTouchPreparation(by seconds: TimeInterval) throws -> () -> Void {
-    let selector = NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")
-    let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorTouch.self, selector))
-    let original = method_getImplementation(method)
-    typealias Prepare = @convention(c) (
-      AnyObject, Selector, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>
-    ) -> AnyObject?
-    let slowed = imp_implementationWithBlock({ (
-      target: AnyObject, application: AnyObject, window: AnyObject?, failure: AutoreleasingUnsafeMutablePointer<NSString?>
-    ) -> AnyObject? in
+    try replaceSimulatorTouchPreparation { _, _, _, original in
       Thread.sleep(forTimeInterval: seconds)
-      return unsafeBitCast(original, to: Prepare.self)(target, selector, application, window, failure)
-    } as @convention(block) (AnyObject, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject?)
-    method_setImplementation(method, slowed)
-    return {
-      method_setImplementation(method, original)
-      imp_removeBlock(slowed)
+      return original()
     }
   }
 
