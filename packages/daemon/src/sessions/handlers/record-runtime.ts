@@ -482,12 +482,10 @@ async function stopRecording(
   return !remote && response.ok && response.data
     ? {
         ...response,
-        data: withCaptureOutputOwnership(
-          response.data,
-          'caller',
-          undefined,
-          recordingOutputLeaseVerifier(envelope.metadata),
-        ),
+        data: withCaptureOutputOwnership(response.data, 'caller', {
+          tenantId: normalizeTenantId(envelope.metadata?.remoteCaptureTenantId),
+          leaseVerifier: recordingOutputLeaseVerifier(envelope.metadata) ?? null,
+        }),
       }
     : response;
 }

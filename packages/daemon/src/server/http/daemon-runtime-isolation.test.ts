@@ -6,8 +6,8 @@ import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/tes
 import { daemonRuntimeDepsFixture } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
 import { interactorResolution } from '../../core/interactor-resolution.ts';
 import { isActiveProviderDevice } from '../../core/provider-device-admission.ts';
-import { trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { startDaemonRuntime } from './daemon-runtime.ts';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 async function startIsolatedRuntime(label: string, interactorTag: string, providerActive: boolean) {
   const stateDir = mkdtempForTestSync(`agent-device-daemon-isolation-${label}-`);
@@ -77,7 +77,7 @@ test('two runtimes in one process serve, close and keep their state independentl
     const artifactPath = path.join(a.stateDir, 'artifact.txt');
     fs.writeFileSync(artifactPath, 'artifact-a');
     const artifactId = a.runtime.run(() =>
-      trackDownloadableArtifact({
+      trackTestArtifact({
         artifactPath,
         artifactType: 'runtime-artifact',
         fileName: 'artifact.txt',

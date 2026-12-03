@@ -58,7 +58,10 @@ import {
   markPostOpenStabilization,
 } from '../../../core/deferred-interaction-outcome.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { requestDiagnosticsRecordId } from '../../../resources/artifact-tracking.ts';
+import {
+  requestArtifactOwner,
+  requestDiagnosticsRecordId,
+} from '../../../resources/artifact-tracking.ts';
 import {
   prepareOpenCommandDetails,
   type ReplacedRuntimeHints,
@@ -445,11 +448,12 @@ function recordPublishedOpen(params: {
   } else if (runtimeHints) {
     bindStoredRuntimeHintsToApp(sessionStore, sessionName, appBundleId);
   }
+  const remoteOpen = remoteScriptOpen(req.meta);
   applyOrdinaryScriptRecordingOpenOutcome({
     session,
     existingSession: params.sessionReused ? session : undefined,
     saveScriptRequested: Boolean(req.flags?.saveScript),
-    remoteDelivery: remoteScriptOpen(req.meta),
+    remoteDelivery: remoteOpen && { ...remoteOpen, owner: requestArtifactOwner(req) },
     responseData: result,
     hostCwd: sessionStore.host.cwd,
   });
