@@ -1,5 +1,5 @@
 import type { AndroidSnapshotHelperArtifact } from '@agent-device/platform-android/mechanics';
-import fs from 'node:fs';
+import { trustedInstalledSnapshotHelperResult as installedHelperResult } from '@agent-device/platform-android/snapshot-capture-fixtures';
 import { fileURLToPath } from 'node:url';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
@@ -29,29 +29,7 @@ export const ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT: AndroidSnapshotHelperArti
 export function trustedInstalledSnapshotHelperResult(
   args: readonly string[],
 ): { exitCode: number; stdout: string; stderr: string } | undefined {
-  if (args.join(' ') === `shell dumpsys package ${SNAPSHOT_HELPER_PACKAGE}`) {
-    return {
-      exitCode: 0,
-      stdout: `Package [${SNAPSHOT_HELPER_PACKAGE}] (0):\n    versionCode=${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
-      stderr: '',
-    };
-  }
-  if (args.join(' ') === `shell pm path ${SNAPSHOT_HELPER_PACKAGE}`) {
-    return {
-      exitCode: 0,
-      stdout: `package:/data/app/${SNAPSHOT_HELPER_PACKAGE}/base.apk\n`,
-      stderr: '',
-    };
-  }
-  if (
-    args[0] === 'pull' &&
-    args[1] === `/data/app/${SNAPSHOT_HELPER_PACKAGE}/base.apk` &&
-    args[2]
-  ) {
-    fs.copyFileSync(SNAPSHOT_HELPER_FIXTURE_APK_PATH, args[2]);
-    return { exitCode: 0, stdout: '1 file pulled\n', stderr: '' };
-  }
-  return undefined;
+  return installedHelperResult(args, ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT);
 }
 
 export function androidSnapshotHelperOutput(

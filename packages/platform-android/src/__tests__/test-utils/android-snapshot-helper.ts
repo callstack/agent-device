@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import fs from 'node:fs';
 import type { AndroidAdbExecutor, AndroidAdbExecutorResult } from '../../adb-executor.ts';
+import { trustedInstalledSnapshotHelperResult as installedHelperResult } from '../../snapshot-capture.fixtures.ts';
 import type { AndroidSnapshotHelperArtifact } from '../../snapshot-helper-types.ts';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
@@ -29,27 +29,9 @@ export const ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT: AndroidSnapshotHelperArti
 
 export function trustedInstalledSnapshotHelperResult(
   args: readonly string[],
-  artifact: {
-    apkPath: string;
-    manifest: { packageName: string; versionCode: number };
-  } = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  artifact: Parameters<typeof installedHelperResult>[1] = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
 ): AndroidAdbExecutorResult | undefined {
-  const packageName = artifact.manifest.packageName;
-  if (args.join(' ').includes('dumpsys package') && args.includes(packageName)) {
-    return {
-      exitCode: 0,
-      stdout: `Package [${packageName}] (0):\n    versionCode=${artifact.manifest.versionCode}\n`,
-      stderr: '',
-    };
-  }
-  if (args.join(' ') === `shell pm path ${packageName}`) {
-    return { exitCode: 0, stdout: `package:/data/app/${packageName}/base.apk\n`, stderr: '' };
-  }
-  if (args[0] === 'pull' && args[1] === `/data/app/${packageName}/base.apk` && args[2]) {
-    fs.copyFileSync(artifact.apkPath, args[2]);
-    return { exitCode: 0, stdout: '1 file pulled\n', stderr: '' };
-  }
-  return undefined;
+  return installedHelperResult(args, artifact);
 }
 
 export function createAndroidSnapshotHelperExecutor(options: {

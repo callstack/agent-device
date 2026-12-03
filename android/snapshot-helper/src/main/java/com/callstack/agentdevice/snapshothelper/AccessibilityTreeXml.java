@@ -12,7 +12,7 @@ import java.util.Map;
 
 /** Serializes accessibility nodes using the helper's host-consumed XML contract. */
 final class AccessibilityTreeXml {
-  /** Admits a complete 64 KiB fill value; longer app text keeps this prefix and `text-clipped`. */
+  /** Longest text emitted whole; longer app text keeps this prefix and adds `text-clipped`. */
   static final int MAX_TEXT_CHARS = 64 * 1024;
 
   private AccessibilityTreeXml() {}

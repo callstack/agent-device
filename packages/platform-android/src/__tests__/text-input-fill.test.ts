@@ -560,6 +560,16 @@ test('a clipped text prefix never verifies a fill or answers a text read', () =>
   assert.equal(readAndroidTextAtPointInHierarchy(clipped, 10, 10), null);
 });
 
+test('a clipped text prefix verifies a longer expected value only when it is that value prefix', () => {
+  const clipped = androidInputXml({ text: 'abcde' }).replace(
+    'text="abcde"',
+    'text="abcde" text-clipped="true"',
+  );
+
+  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'abcdefgh').ok, true);
+  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'abcxefgh').ok, false);
+});
+
 test('verifyAndroidFilledTextInHierarchy does not treat inputmethod substring as IME ownership', () => {
   const verification = verifyAndroidFilledTextInHierarchy(
     appPackageWithInputMethodSubstringHierarchy(),

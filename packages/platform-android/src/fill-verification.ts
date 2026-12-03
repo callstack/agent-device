@@ -344,6 +344,17 @@ function verifyAndroidFilledTextInObservation(
   }
 
   if (inspection.actualInput?.textClipped) {
+    const clippedText = inspection.actualInput.text ?? '';
+    // A value longer than the helper's text clip is observable only as its prefix.
+    if (expected.length > clippedText.length && expected.startsWith(clippedText)) {
+      return {
+        ok: true,
+        actual: clippedText,
+        reason: 'text_mismatch',
+        targetInput: inspection.targetInput,
+        actualInput: inspection.actualInput,
+      };
+    }
     // The clipped prefix is neither the value nor safe to echo into the failure.
     return {
       ok: false,
