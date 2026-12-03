@@ -195,6 +195,7 @@ for (const workflow of workflows) {
       const repositories: Record<string, Record<string, string>> = {
         caller: {
           '${{ inputs.checkout_ref || github.ref }}': historical,
+          '${{ github.ref }}': historical,
           '${{ github.workflow_sha }}': historical,
           '${{ job.workflow_sha }}': historical,
         },
