@@ -1125,6 +1125,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `REMOTE_HOST_INPUT_DENIED` | A remote request supplied a host path or other host input (`details.field`), which a remote daemon refuses. |
+| `REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED` | A remote request tried to use the managed browser on the daemon host, which cannot enforce a public-network-only policy. |
 
 ### Remote transfer
 
