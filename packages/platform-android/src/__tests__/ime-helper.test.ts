@@ -119,10 +119,11 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
   assert.deepEqual(installCalls, [{ apkPath, replace: true }]);
 });
 
-test('ensureAndroidImeHelper skips install when a newer version is already present', async () => {
-  const tmpDir = await mkdtempForTest('ime-helper-current-');
+test('ensureAndroidImeHelper replaces a newer installed version with the trusted artifact', async () => {
+  const tmpDir = await mkdtempForTest('ime-helper-newer-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
+  const calls: string[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
     if (args.includes('--show-versioncode')) {
       return {
@@ -131,12 +132,17 @@ test('ensureAndroidImeHelper skips install when a newer version is already prese
         stderr: '',
       };
     }
-    throw new Error(`unexpected adb call: ${args.join(' ')}`);
+    if (isImeListCall(args)) {
+      return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
+    }
+    calls.push(args.join(' '));
+    return { exitCode: 0, stdout: '', stderr: '' };
   };
   const adbProvider: AndroidAdbProvider = {
     exec: adb,
-    install: async () => {
-      throw new Error('install should not be called when a newer version is present');
+    install: async (installApkPath) => {
+      calls.push(`install ${installApkPath}`);
+      return { exitCode: 0, stdout: '', stderr: '' };
     },
   };
 
@@ -147,8 +153,9 @@ test('ensureAndroidImeHelper skips install when a newer version is already prese
     deviceKey: 'android:emulator-5554',
   });
 
-  assert.equal(result.installed, false);
-  assert.equal(result.reason, 'current');
+  assert.equal(result.installed, true);
+  assert.equal(result.reason, 'newer');
+  assert.deepEqual(calls.slice(0, 2), [`uninstall ${PACKAGE}`, `install ${apkPath}`]);
 });
 
 test('ensureAndroidImeHelper returns from an install once the IME is registered', async () => {
@@ -231,6 +238,10 @@ test('ensureAndroidImeHelper reinstalls a remembered helper the device no longer
           }
         : { exitCode: 0, stdout: '', stderr: '' };
     }
+    if (args.join(' ') === `shell pm path ${PACKAGE}`) {
+      const stdout = present ? `package:/data/app/${PACKAGE}-1/base.apk\n` : '';
+      return { exitCode: present ? 0 : 1, stdout, stderr: '' };
+    }
     if (isImeListCall(args)) {
       return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
     }
@@ -242,6 +253,10 @@ test('ensureAndroidImeHelper reinstalls a remembered helper the device no longer
     install: async () => {
       installs += 1;
       present = true;
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+    pull: async (_remotePath, localPath) => {
+      await fs.writeFile(localPath, 'helper-apk');
       return { exitCode: 0, stdout: '', stderr: '' };
     },
   };

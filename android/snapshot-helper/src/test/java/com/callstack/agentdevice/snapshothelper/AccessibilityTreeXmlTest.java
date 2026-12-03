@@ -10,6 +10,21 @@ public final class AccessibilityTreeXmlTest {
         " window-bounds=\"[-2147483648,-1][0,2147483647]\"");
     assertLongClickable(true, " long-clickable=\"true\"");
     assertLongClickable(false, " long-clickable=\"false\"");
+    assertTextClipping();
+  }
+
+  private static void assertTextClipping() {
+    String complete = "x".repeat(AccessibilityTreeXml.MAX_TEXT_CHARS);
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.appendTextAttribute(xml, complete);
+    if (!xml.toString().equals(" text=\"" + complete + "\"")) {
+      throw new AssertionError("Text at the limit must stay complete and unmarked");
+    }
+    xml.setLength(0);
+    AccessibilityTreeXml.appendTextAttribute(xml, complete + "y");
+    if (!xml.toString().equals(" text=\"" + complete + "\" text-clipped=\"true\"")) {
+      throw new AssertionError("Text past the limit must keep its prefix and mark the clip");
+    }
   }
 
   private static void assertLongClickable(boolean longClickable, String expected) {

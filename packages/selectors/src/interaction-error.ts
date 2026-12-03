@@ -69,6 +69,8 @@ export const INTERACTION_ERROR_REASONS = {
    */
   // Every tappable region of the target belongs to one of its interactive children.
   coveredByInteractiveDescendants: { reason: 'covered_by_interactive_descendants' },
+  // The snapshot holds only a prefix of the element text, so `is text` and `get text` cannot use it.
+  textClipped: { reason: 'text_clipped' },
 } as const satisfies ReasonTable<'interaction'>;
 
 /**

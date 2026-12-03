@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { expect, test } from 'vitest';
 import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import type { AppError } from '@agent-device/kernel/errors';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   checkIsPredicate,
@@ -345,6 +346,30 @@ test('the text predicate never consults the visibility index', () => {
 
   assert.equal(match.pass, true);
   assert.deepEqual(materialized, { nodeMap: 0, viewportRects: 0 });
+});
+
+test('the text predicate refuses a clipped text and passes the complete one', () => {
+  const node: SnapshotNode = {
+    index: 0,
+    ref: 'e1',
+    type: 'android.widget.TextView',
+    kind: formatRole('android.widget.TextView'),
+    label: 'Terms',
+  };
+  const evaluate = (candidate: SnapshotNode) =>
+    evaluateIsPredicate({
+      predicate: 'text',
+      node: candidate,
+      visibility: createSnapshotVisibility([candidate]),
+      expectedText: 'Terms',
+      platform: 'android',
+    });
+
+  assert.equal(evaluate(node).pass, true);
+  assert.throws(
+    () => evaluate({ ...node, textClipped: true }),
+    (error: unknown) => (error as AppError).details?.reason === 'text_clipped',
+  );
 });
 
 test('checked predicate passes only on an explicitly checked node', () => {

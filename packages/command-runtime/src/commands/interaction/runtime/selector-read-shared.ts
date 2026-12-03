@@ -20,6 +20,7 @@ import {
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import {
   formatSelectorFailure,
+  refuseClippedText,
   selectorFailureHint,
   STALE_REF_HINT,
   type SelectorResolution,
@@ -129,6 +130,7 @@ export async function readText(
   capture: CapturedSnapshot,
   node: SnapshotNode,
 ): Promise<string> {
+  refuseClippedText(node);
   if (runtime.backend.readText) {
     const result = await runtime.backend.readText(
       toBackendContext(runtime, {

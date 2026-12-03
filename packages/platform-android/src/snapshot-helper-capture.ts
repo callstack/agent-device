@@ -22,6 +22,7 @@ import {
   ANDROID_SNAPSHOT_HELPER_COMMAND_OVERHEAD_MS,
   ANDROID_SNAPSHOT_HELPER_COMMAND_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_OUTPUT_FORMAT,
+  ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES,
   ANDROID_SNAPSHOT_HELPER_PACKAGE,
   ANDROID_SNAPSHOT_HELPER_PROTOCOL,
   ANDROID_SNAPSHOT_HELPER_WAIT_FOR_IDLE_QUIET_MS,
@@ -107,6 +108,7 @@ export async function captureAndroidSnapshotWithHelper(
       {
         allowFailure: true,
         timeoutMs: resolved.commandTimeoutMs,
+        maxBuffer: ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES,
         signal: options.signal,
       },
     );

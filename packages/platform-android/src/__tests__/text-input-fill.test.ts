@@ -540,6 +540,19 @@ test('verifyAndroidFilledTextInHierarchy rejects near-complete prefixes', () => 
   assert.equal(verification.actual, 'filed the expens');
 });
 
+test('a clipped text prefix never verifies a fill or answers a text read', () => {
+  const complete = androidInputXml({ text: 'filed the expense' });
+  const clipped = complete.replace(
+    'text="filed the expense"',
+    'text="filed the expense" text-clipped="true"',
+  );
+
+  assert.equal(verifyAndroidFilledTextInHierarchy(complete, 10, 10, 'filed the expense').ok, true);
+  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'filed the expense').ok, false);
+  assert.equal(readAndroidTextAtPointInHierarchy(complete, 10, 10), 'filed the expense');
+  assert.equal(readAndroidTextAtPointInHierarchy(clipped, 10, 10), null);
+});
+
 test('verifyAndroidFilledTextInHierarchy does not treat inputmethod substring as IME ownership', () => {
   const verification = verifyAndroidFilledTextInHierarchy(
     appPackageWithInputMethodSubstringHierarchy(),
@@ -711,7 +724,13 @@ test('fillAndroid confirms a moved clear through one warm helper', async () => {
       exec: async (args, options) => {
         if (isDeleteKey(args)) typed = '';
         if (isTextInput(args)) typed = args[3] ?? '';
-        if (args.includes('--show-versioncode')) return provider.exec(args, options);
+        if (
+          args.includes('--show-versioncode') ||
+          (args[0] === 'shell' && args[1] === 'pm' && args[2] === 'path') ||
+          args[0] === 'pull'
+        ) {
+          return provider.exec(args, options);
+        }
         if (args[0] === 'shell' && args[1] !== 'am') return adbResult('');
         return await provider.exec(args, options);
       },
