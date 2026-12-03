@@ -158,7 +158,7 @@ derive delivery from step results.
 Remote requests ignore `meta.cwd`. They refuse host tooling paths and `--launch-console`
 with reason `REMOTE_HOST_INPUT_DENIED`. They also refuse daemon host paths as `install`
 and `reinstall` binaries, `push` payload files, and xctrace template files. `open` targets and launch
-URLs cannot use the `file:` scheme. Serve local web content over HTTP(S) instead. Upload binaries with the
+URLs cannot use the `file:` scheme. Remote web browser use is refused, so run web sessions locally. Upload binaries with the
 client, send `push` payloads as inline JSON, and name xctrace templates. Omit these inputs, or use a local daemon for
 host tooling. Test suite artifacts also use a daemon-chosen output root.
 
@@ -408,6 +408,8 @@ daemons omit it.
 ```json
 {"ok":true,"service":"agent-device-proxy","version":"0.21.39-dev","rpcProtocolVersion":3,"instanceId":"5f0c2d7e-8a41-4b7e-9c3a-2e6d1f4b8a90","hostArch":"arm64","upstream":{"ok":true,"service":"agent-device-daemon","version":"0.21.39-dev","rpcProtocolVersion":3,"instanceId":"b3e9a6c1-4d2f-4f8e-a0b7-7c5d9e1f2a34","hostArch":"arm64"}}
 ```
+
+A remote request cannot use the managed browser on the daemon host, because that browser could reach the host's private network. A remote command that would use it returns `UNSUPPORTED_OPERATION` with `details.reason: "REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED"`. `close` stays allowed. Automating public sites through a remote managed browser is intentionally disabled.
 
 ## Clean up
 
