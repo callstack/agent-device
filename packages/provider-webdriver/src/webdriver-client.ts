@@ -299,7 +299,7 @@ export class WebDriverClient {
   async source(overrides?: WebDriverRequestOverrides): Promise<string> {
     const value = await this.sessionRequest('GET', '/source', undefined, {
       ...overrides,
-      responseLimitBytes: PROVIDER_LARGE_BODY_LIMIT_BYTES,
+      responseLimitBytes: overrides?.responseLimitBytes ?? PROVIDER_LARGE_BODY_LIMIT_BYTES,
     });
     if (typeof value !== 'string') {
       throw new AppError('COMMAND_FAILED', 'WebDriver source response was not a string', {

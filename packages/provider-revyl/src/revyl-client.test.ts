@@ -457,20 +457,26 @@ function jsonError(status: number, detail: string): Response {
   });
 }
 
-function oversizedResponse(bytes: number, status = 200): Response {
+function oversizedResponse(bytes: number, status = 200, onCancel?: () => void): Response {
   return new Response(
     new ReadableStream({
       start(controller) {
         controller.enqueue(new Uint8Array(bytes));
-        controller.close();
+        if (!onCancel) controller.close();
       },
+      cancel: onCancel,
     }),
     { status },
   );
 }
 
 test('an oversized JSON reply is canceled at the text budget', async () => {
-  const client = clientResponding(() => oversizedResponse(1024 * 1024 + 1));
+  let canceled = 0;
+  const client = clientResponding(() =>
+    oversizedResponse(1024 * 1024 + 1, 200, () => {
+      canceled += 1;
+    }),
+  );
   await assert.rejects(
     client.verifyCredentials(),
     (error) =>
@@ -478,6 +484,7 @@ test('an oversized JSON reply is canceled at the text budget', async () => {
       error.details?.reason === 'provider_response_too_large' &&
       error.details?.limitBytes === 1024 * 1024,
   );
+  assert.equal(canceled, 1);
 });
 
 test('a successful hierarchy gets the large budget and an error reply keeps the text budget', async () => {
@@ -486,6 +493,9 @@ test('a successful hierarchy gets the large budget and an error reply keeps the 
   const failing = clientResponding(() => oversizedResponse(1024 * 1024 + 1, 400));
   await assert.rejects(
     failing.getWorkerHierarchy('run-1'),
-    (error) => error instanceof AppError && error.details?.limitBytes === 1024 * 1024,
+    (error) =>
+      error instanceof AppError &&
+      error.details?.reason !== 'provider_response_too_large' &&
+      error.details?.providerStatus === 400,
   );
 });

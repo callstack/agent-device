@@ -599,6 +599,15 @@ test('a credentialed redirect is refused with a typed reason', async () => {
   );
 });
 
+test('an uncredentialed transport follows a redirect', async () => {
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(init?.redirect, 'follow');
+    return new Response(JSON.stringify({ value: { ready: true } }));
+  };
+  const transport = new WebDriverTransport({ ...credentialed, auth: undefined });
+  assert.deepEqual(await transport.requestValue('GET', 'status'), { ready: true });
+});
+
 test('an oversized answer is canceled at the text budget, and a screenshot gets the large budget', async () => {
   const cancel = vi.fn();
   globalThis.fetch = async () => oversizedBody(1024 * 1024 + 1, cancel);

@@ -4,12 +4,8 @@ import type { DiagnosticEventInput } from '@agent-device/contracts/host-diagnost
 import { AppError, type DispatchDisclosure, type ReasonTable } from '@agent-device/kernel/errors';
 import { readBoundedResponseText, refuseRedirect } from '@agent-device/host-kit/response-body';
 import { agentDeviceRequestHeaders } from './request-headers.ts';
-import {
-  admitCredentialedEndpoint,
-  basicAuthHeader,
-  trimLeadingSlash,
-  withTrailingSlash,
-} from './webdriver-utils.ts';
+import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
+import { basicAuthHeader, trimLeadingSlash, withTrailingSlash } from './webdriver-utils.ts';
 
 /** Why a WebDriver request failed at the transport. */
 const WEBDRIVER_TRANSPORT_REASONS = {
@@ -150,17 +146,16 @@ export type WebDriverAnswer = { status: number; value: unknown };
 /** Focused HTTP/retry policy for one WebDriver endpoint; session semantics stay in WebDriverClient. */
 export class WebDriverTransport {
   private readonly endpoint: URL;
+  private readonly credentialed: boolean;
   private readonly headers: Record<string, string>;
   private readonly requestPolicy: ResolvedWebDriverRequestPolicy;
   private readonly diagnostics: WebDriverTransportOptions['diagnostics'];
 
   constructor(options: WebDriverTransportOptions) {
     this.diagnostics = options.diagnostics;
-    this.endpoint = withTrailingSlash(
-      options.auth
-        ? admitCredentialedEndpoint(options.endpoint, options.env)
-        : new URL(options.endpoint),
-    );
+    this.credentialed = options.auth !== undefined;
+    if (options.auth) admitCredentialDestination(String(options.endpoint), options.env);
+    this.endpoint = withTrailingSlash(new URL(options.endpoint));
     this.headers = {
       ...agentDeviceRequestHeaders(options.clientVersion),
       ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
@@ -265,7 +260,7 @@ export class WebDriverTransport {
     try {
       response = await fetch(url, {
         method,
-        redirect: 'manual',
+        redirect: this.credentialed ? 'manual' : 'follow',
         headers: {
           Accept: 'application/json',
           ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -278,7 +273,7 @@ export class WebDriverTransport {
       throw classifyWebDriverFetchFailure(error, failure, 'request');
     }
     try {
-      await refuseRedirect(response);
+      if (this.credentialed) await refuseRedirect(response);
       return {
         ok: response.ok,
         status: response.status,

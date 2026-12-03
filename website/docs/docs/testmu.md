@@ -208,4 +208,4 @@ app list that `connect` uses to check credentials always comes from
 
 To enter text, see [Fill text on hosted WebDriver sessions](/docs/device-clouds#fill-text-on-hosted-webdriver-sessions).
 
-Endpoints that receive credentials must use HTTPS. HTTP is accepted on loopback, or when `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` is set. Redirects from credentialed requests are refused (`provider_redirect_refused`), so configure a credentialed HTTPS gateway that redirects to its canonical hub path with the final URL.
+Endpoints that receive credentials must use HTTPS. HTTP is accepted on loopback, or when `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` is set. Redirects from credentialed requests are refused (`provider_redirect_refused`), so configure each credentialed endpoint with its final HTTPS URL, not a URL that redirects.

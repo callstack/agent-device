@@ -111,12 +111,15 @@ test('the hub upload helper fails typed when its deadline ends a stalled upload'
   // Only the deadline the upload arms can end this fetch; without it the spy is never called.
   const deadline = new AbortController();
   const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => deadline.signal);
+  let fetchStarted = false;
   globalThis.fetch = async (_input, init) =>
     await new Promise<Response>((_resolve, reject) => {
+      fetchStarted = true;
       init?.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error));
     });
   try {
     const pending = postHubAppUpload(new FormData(), hub);
+    await vi.waitFor(() => assert.ok(fetchStarted));
     assert.deepEqual(timeoutSpy.mock.calls, [[15 * 60_000]]);
     const timeout = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
     deadline.abort(timeout);

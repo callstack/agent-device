@@ -12,10 +12,6 @@ import {
   createRequestCanceledError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import {
-  PROVIDER_METADATA_BODY_LIMIT_BYTES,
-  readBoundedResponseText,
-} from '@agent-device/host-kit/response-body';
 import { downloadLimrunFile } from './download-file.ts';
 import type { LimrunIosHost } from './ios-host.ts';
 
@@ -30,6 +26,7 @@ const LIMRUN_FILE_REASONS = {
 } as const satisfies ReasonTable<'limrun'>;
 
 async function readFileReply<T>(response: Response, signal: AbortSignal): Promise<T> {
+  const { readBoundedResponseText } = await import('@agent-device/host-kit/response-body');
   const text = await readBoundedResponseText(response);
   try {
     return JSON.parse(text) as T;
@@ -220,6 +217,8 @@ export async function readLimrunAppInfo(
       bundleId,
       containerType: 'app',
     }).toString();
+    const { PROVIDER_METADATA_BODY_LIMIT_BYTES } =
+      await import('@agent-device/host-kit/response-body');
     await downloadLimrunFile({
       url: url.href,
       instance: access,

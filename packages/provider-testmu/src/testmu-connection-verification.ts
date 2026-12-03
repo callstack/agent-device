@@ -41,14 +41,14 @@ const TESTMU_APP_LIST_TYPES: Record<ProviderDeviceType, Record<'android' | 'ios'
   virtual: { android: 'emulator', ios: 'simulator' },
 };
 
+/** The host facts a connection check sends with every credentialed request. */
+type ProviderRequestClient = { clientVersion: string; env: Readonly<EnvMap> };
+
 /**
  * Verifies a TestMu device selection without creating a session: the public capability catalog
  * of the selected pool (real or virtual) confirms the device/OS pair exists, and the
  * authenticated app listing confirms the credentials and, for an `lt://` reference, the upload.
  */
-/** The host facts a connection check sends with every credentialed request. */
-type ProviderRequestClient = { clientVersion: string; env: Readonly<EnvMap> };
-
 export async function verifyTestMuConnection(
   options: TestMuOptions,
   client: ProviderRequestClient,
@@ -111,13 +111,13 @@ async function verifyTestMuApp(
 ): Promise<ProviderConnectionResource> {
   const { app } = options;
   // The listing is authenticated, so it doubles as the credential check for every app kind.
-  const appsUrl = admitCredentialedEndpoint(
+  const appsUrl = await admitCredentialedEndpoint(
     options.appsEndpoint ?? TESTMU_APPS_ENDPOINT,
     client.env,
   );
   appsUrl.searchParams.set('type', TESTMU_APP_LIST_TYPES[deviceType][options.platform]);
   appsUrl.searchParams.set('level', 'user');
-  const apps = await fetchTestMuJson(appsUrl, auth, client, true);
+  const apps = await fetchTestMuJson(appsUrl, auth, client);
   if (isTestMuAppReference(app)) {
     const matched = readTestMuApps(apps).find((entry) => entry.reference === app);
     if (!matched) {
@@ -148,11 +148,9 @@ async function fetchTestMuJson(
   endpoint: string | URL,
   auth: TestMuAuth | undefined,
   client: ProviderRequestClient,
-  largeBody = false,
 ): Promise<unknown> {
   return await fetchProviderVerificationJson(endpoint, {
     ...client,
-    largeBody,
     auth,
     hints: {
       service: 'TestMu AI',

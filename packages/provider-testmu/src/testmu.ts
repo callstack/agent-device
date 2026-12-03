@@ -232,7 +232,7 @@ async function fetchTestMuSessionDetails(
   options: TestMuSessionDetailsOptions,
 ): Promise<Record<string, unknown>> {
   const endpoint = appendUrlPath(
-    admitCredentialedEndpoint(options.endpoint ?? TESTMU_API_ENDPOINT, options.env),
+    await admitCredentialedEndpoint(options.endpoint ?? TESTMU_API_ENDPOINT, options.env),
     `sessions/${encodeURIComponent(sessionId)}`,
   );
   let json: Record<string, unknown>;

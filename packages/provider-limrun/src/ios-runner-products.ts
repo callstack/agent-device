@@ -8,10 +8,6 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
-import {
-  PROVIDER_METADATA_BODY_LIMIT_BYTES,
-  readBoundedResponseText,
-} from '@agent-device/host-kit/response-body';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import { downloadLimrunFile } from './download-file.ts';
 
@@ -158,6 +154,8 @@ async function downloadReleaseRunner(
   const name = `agent-device-${platform}-runner-${input.version}`;
   const release = `https://github.com/callstack/agent-device/releases/download/v${input.version}`;
   const manifestPath = path.join(input.directory, 'manifest.json');
+  const { PROVIDER_METADATA_BODY_LIMIT_BYTES } =
+    await import('@agent-device/host-kit/response-body');
   await downloadLimrunFile({
     url: `${release}/${name}.manifest.json`,
     destinationPath: manifestPath,
@@ -314,6 +312,7 @@ export async function uploadLimrunRunnerProducts(
           },
         );
       }
+      const { readBoundedResponseText } = await import('@agent-device/host-kit/response-body');
       const text = await readBoundedResponseText(response);
       try {
         return JSON.parse(text) as { ok?: boolean; needFull?: string[] };

@@ -29,6 +29,7 @@ export async function readBoundedResponse(
         throw new AppError('COMMAND_FAILED', 'Provider response exceeds the size limit.', {
           reason: PROVIDER_RESPONSE_REASONS.tooLarge.reason,
           limitBytes: maxBytes,
+          status: response.status,
         });
       }
       chunks.push(value);

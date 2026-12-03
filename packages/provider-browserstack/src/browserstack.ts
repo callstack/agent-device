@@ -187,7 +187,7 @@ async function fetchBrowserStackSessionDetails(
   options: BrowserStackSessionDetailsOptions,
 ): Promise<Record<string, unknown>> {
   const endpoint = appendUrlPath(
-    admitCredentialedEndpoint(
+    await admitCredentialedEndpoint(
       options.endpoint ?? BROWSERSTACK_SESSION_DETAILS_ENDPOINT,
       options.env,
     ),

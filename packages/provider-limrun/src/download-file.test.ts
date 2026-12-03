@@ -379,6 +379,7 @@ test('a download past its byte budget fails typed and leaves no file', async () 
   await expect(
     downloadLimrunFile({ url, destinationPath, timeoutMs: 5_000, maxBytes: 4 }),
   ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
     details: { reason: 'limrun_download_too_large', limitBytes: 4 },
   });
   expect(fs.existsSync(destinationPath)).toBe(false);

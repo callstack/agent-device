@@ -3,7 +3,6 @@ import { createInstanceStreamScrubber, safeInstanceErrorText } from './error-tex
 import { scrubInstanceDiagnostic } from './instance-error-scrubbing.ts';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import type { DeadlineClock } from '@agent-device/host-kit/retry';
-import { readBoundedResponseText } from '@agent-device/host-kit/response-body';
 import { createLimrunAppleToolProvider } from './ios-tools.ts';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
 import { createLimrunAppleApplicationTools } from './ios-application-tools.ts';
@@ -186,6 +185,8 @@ export async function createLimrunIosRunner(
             launchSignal,
           );
           if (!result.ok) {
+            const { readBoundedResponseText } =
+              await import('@agent-device/host-kit/response-body');
             const responseText = await awaitWithSignal(
               readBoundedResponseText(result),
               launchSignal,
