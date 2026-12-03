@@ -63,7 +63,7 @@ function unsafeMaestroRegex(
   throw new AppError(
     'INVALID_ARGS',
     limit.limit === 'syntax'
-      ? 'Maestro selector regular expression uses unsupported syntax (backreference, lookahead, or lookbehind).'
+      ? 'Maestro selector regular expression uses syntax the linear-time engine does not support (for example backreferences or lookaround).'
       : `Maestro selector regular expression is longer than ${MAX_PATTERN_LENGTH} characters.`,
     {
       reason: MAESTRO_SELECTOR_REGEX_REASONS.unsafe.reason,

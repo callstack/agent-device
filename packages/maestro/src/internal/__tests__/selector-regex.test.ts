@@ -87,3 +87,10 @@ test('matches patterns that name a line terminator', () => {
   expect(matches('a b', String.raw`a b`)).toBe(true);
   expect(matches('a\rb', 'a(\r|x)b')).toBe(true);
 });
+
+test('matches whitespace classes against ASCII whitespace only, like Maestro', () => {
+  expect(matches('Hello World', String.raw`Hello\sWorld`)).toBe(true);
+  expect(matches('Hello\u00a0World', String.raw`Hello\sWorld`)).toBe(false);
+  expect(matches('10:30\u202fAM', String.raw`\d+:\d+\sAM`)).toBe(false);
+  expect(matches('a\u00a0b', String.raw`a\Sb`)).toBe(true);
+});
