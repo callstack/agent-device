@@ -38,6 +38,7 @@ export function harmonyRecordingHost(
   overrides: Partial<HarmonyScreenRecorder> & {
     complete?: ScreenRecordingRuntimeHost['finalize']['complete'];
     sniff?: ScreenRecordingRuntimeHost['finalize']['sniff'];
+    sha256?: ScreenRecordingRuntimeHost['outputs']['sha256'];
     prepare?: ScreenRecordingRuntimeHost['outputs']['prepare'];
   } = {},
 ): HarmonyScreenRecordingOperationHost {
@@ -48,10 +49,6 @@ export function harmonyRecordingHost(
     stageMedia: overrides.stageMedia ?? (async () => true),
     stagedFileSize: overrides.stagedFileSize ?? (async () => 12),
     pull: overrides.pull ?? (async () => ({ stdout: '', stderr: '', exitCode: 0 })),
-    exportSha256:
-      overrides.exportSha256 ??
-      (async (outputPath) =>
-        createHash('sha256').update(fs.readFileSync(outputPath)).digest('hex')),
     remove: overrides.remove ?? (async () => true),
     removeMedia: overrides.removeMedia ?? (async () => true),
   };
@@ -60,6 +57,9 @@ export function harmonyRecordingHost(
     screenRecording: {
       outputs: {
         ...recordingFileStore().outputs,
+        sha256:
+          overrides.sha256 ??
+          (async (path) => createHash('sha256').update(fs.readFileSync(path)).digest('hex')),
         prepare: overrides.prepare ?? (async () => {}),
       },
       finalize: {

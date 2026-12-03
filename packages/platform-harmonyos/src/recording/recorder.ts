@@ -1,7 +1,9 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
-import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/command';
+import {
+  AppError,
+  commandFailureDetails,
+  DURABLE_RESOURCE_REASONS,
+  requireCommandSuccess,
+} from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
@@ -35,7 +37,6 @@ export type HarmonyScreenRecorder = Readonly<{
     input: Readonly<{ remotePath: string; outputPath: string }>,
     signal?: AbortSignal,
   ): Promise<HostCommandResult>;
-  exportSha256(outputPath: string): Promise<string>;
   remove(device: DeviceInfo, remotePath: string, signal?: AbortSignal): Promise<boolean>;
   removeMedia(device: DeviceInfo, mediaUri: string, signal?: AbortSignal): Promise<boolean>;
 }>;
@@ -60,7 +61,7 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
     throw new AppError(
       'COMMAND_FAILED',
       'HDC reported a failure',
-      execFailureDetails(
+      commandFailureDetails(
         result,
         connected ? undefined : { reason: DURABLE_RESOURCE_REASONS.transportFailed.reason },
       ),
@@ -89,7 +90,7 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
       ),
     findMedia: async (device, fileName, signal) => {
       const result = await hdcShell(device, ['mediatool', 'query', fileName, '-u'], signal);
-      requireExecSuccess(result, 'Failed to query HarmonyOS recording media');
+      requireCommandSuccess(result, 'Failed to query HarmonyOS recording media');
       const uri = /^find 1 result\s+uri\s+"(file:\/\/[^\s"']+)"$/.exec(result.stdout.trim())?.[1];
       if (uri?.endsWith(`/${fileName}`) && !result.stderr.trim()) return uri;
       if (result.stdout.trim() === 'find 0 result' && !result.stderr.trim()) return undefined;
@@ -117,11 +118,6 @@ export function createHarmonyScreenRecorder(hdc: HarmonyHdcRunner): HarmonyScree
         }),
         signal,
       ),
-    exportSha256: async (outputPath) => {
-      const hash = createHash('sha256');
-      for await (const chunk of createReadStream(outputPath)) hash.update(chunk);
-      return hash.digest('hex');
-    },
     remove: async (device, remotePath, signal) =>
       (await hdcShell(device, ['rm', '-f', remotePath], signal)).exitCode === 0,
     removeMedia: async (device, mediaUri, signal) =>

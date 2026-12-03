@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   AppError,
@@ -281,7 +280,7 @@ async function resumeHarmonyExport(
   if (
     saved?.outPath === snapshot.outPath &&
     typeof progress.learned?.harmonyExportSha256 === 'string' &&
-    (await host.recorder.exportSha256(saved.outPath).catch(() => undefined)) ===
+    (await host.screenRecording.outputs.sha256(saved.outPath).catch(() => undefined)) ===
       progress.learned.harmonyExportSha256
   ) {
     return harmonyExportDisposal(
@@ -370,7 +369,9 @@ async function exportHarmonyRecording(
       targetLabel: 'HarmonyOS recording',
     });
     if (progress) {
-      progress.record({ harmonyExportSha256: await recorder.exportSha256(snapshot.outPath) });
+      progress.record({
+        harmonyExportSha256: await host.screenRecording.outputs.sha256(snapshot.outPath),
+      });
     }
     const completion = createScreenRecordingCompletion(snapshot, finalization, {
       stopObservation: { recorder: 'confirmed' },
@@ -446,6 +447,14 @@ function harmonyExportDisposal(
   };
 }
 
+function isHarmonyCommandTimeout(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.code === 'COMMAND_FAILED' &&
+    typeof error.details?.timeoutMs === 'number'
+  );
+}
+
 async function stageHarmonyMedia(
   host: HarmonyScreenRecordingOperationHost,
   device: DeviceInfo,
@@ -455,7 +464,7 @@ async function stageHarmonyMedia(
   let previousNonzeroSize: number | undefined;
   for (let attempt = 0; attempt < 40; attempt += 1) {
     await host.recorder.remove(device, descriptor.remotePath).catch((error) => {
-      if (isCommandTimeoutError(error)) throw error;
+      if (isHarmonyCommandTimeout(error)) throw error;
     });
     let size: number | undefined;
     try {
@@ -468,7 +477,7 @@ async function stageHarmonyMedia(
       }
     } catch (error) {
       if (
-        isCommandTimeoutError(error) ||
+        isHarmonyCommandTimeout(error) ||
         !(error instanceof AppError) ||
         error.code !== 'COMMAND_FAILED' ||
         isRequestCanceledError(error) ||

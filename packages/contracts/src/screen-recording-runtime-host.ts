@@ -307,6 +307,7 @@ export type ScreenRecordingFinalizer = Readonly<{
 
 /** Destructive output preparation occurs only after package-owned semantic validation. */
 export type ScreenRecordingOutputHost = Readonly<{
+  sha256(filePath: string): Promise<string>;
   prepare(outputPath: string): Promise<void>;
   /**
    * Copies one recording file to another host path, replacing whatever sits at `to` (ADR 0024 2.3).
