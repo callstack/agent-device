@@ -934,6 +934,7 @@ function describe(outcome: Settled<unknown>): string {
 function makeRuntime(overrides: Partial<CloudWebDriverRuntimeOptions> = {}) {
   return createCloudWebDriverRuntime({
     clientVersion: 'test',
+    env: {},
     provider: 'webdriver-test',
     endpoint: 'https://webdriver.test/wd/hub/',
     platform: 'android',

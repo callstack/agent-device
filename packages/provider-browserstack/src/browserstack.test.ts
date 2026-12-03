@@ -37,6 +37,7 @@ test('BrowserStack upload aborts while the provider request is in flight', async
       appPath,
       {
         clientVersion: '0.0.0-test',
+        env: {},
         username: 'user',
         accessKey: 'key',
       },
@@ -51,7 +52,7 @@ test('BrowserStack upload aborts while the provider request is in flight', async
   }
 });
 
-const upload = { clientVersion: '0.0.0-test', username: 'user', accessKey: 'key' };
+const upload = { clientVersion: '0.0.0-test', env: {}, username: 'user', accessKey: 'key' };
 
 test('BrowserStack upload sends the file field and fails typed on a gateway error page', async () => {
   const tempDir = await mkdtempForTest('agent-device-browserstack-upload-error-');

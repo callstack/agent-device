@@ -1164,6 +1164,9 @@ importers:
       '@agent-device/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@agent-device/host-kit':
+        specifier: workspace:*
+        version: link:../host-kit
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
@@ -1174,9 +1177,6 @@ importers:
       '@agent-device/gestures':
         specifier: workspace:*
         version: link:../gestures
-      '@agent-device/host-kit':
-        specifier: workspace:*
-        version: link:../host-kit
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit

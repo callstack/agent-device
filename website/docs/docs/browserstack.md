@@ -139,3 +139,5 @@ After `close`, BrowserStack can return session video, Appium logs, device logs, 
 BrowserStack errors distinguish rejected credentials, an unavailable device/OS pair, a missing `bs://` upload, and a missing local app file.
 
 To enter text, see [Fill text on hosted WebDriver sessions](/docs/device-clouds#fill-text-on-hosted-webdriver-sessions).
+
+Endpoints that receive credentials must use HTTPS. HTTP is accepted on loopback, or when `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` is set. Redirects from credentialed requests are refused.

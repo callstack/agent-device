@@ -7,6 +7,10 @@ import {
 } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
+import {
+  PROVIDER_LARGE_BODY_LIMIT_BYTES,
+  readBoundedResponse,
+} from '@agent-device/host-kit/response-body';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -121,6 +125,8 @@ type RevylRequest = Readonly<{
   path: string;
   body?: unknown;
   timeoutMs?: number;
+  /** A successful answer may carry up to the large byte budget; any other answer gets the text budget. */
+  largeResponse?: boolean;
   /**
    * Defaults to true for GET and false for POST. A POST opts in only when Revyl documents it as
    * idempotent, which `/stop` is; a device action is never replayed.
@@ -262,7 +268,7 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
 
   /** A successful call whose body is raw text or bytes; a binary action still reports errors as JSON. */
   async function body(request: RevylRequest): Promise<Uint8Array> {
-    const response = await send(request);
+    const response = await send({ ...request, largeResponse: true });
     assertSuccess(request, response, proxy !== undefined);
     return response.body;
   }
@@ -414,6 +420,19 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
   });
 }
 
+async function readResponseBody(response: Response, request: RevylRequest): Promise<Uint8Array> {
+  try {
+    return await readBoundedResponse(
+      response,
+      response.ok && request.largeResponse ? PROVIDER_LARGE_BODY_LIMIT_BYTES : undefined,
+    );
+  } catch (error) {
+    // An oversized error page keeps its status, so the status classifier still runs.
+    if (response.ok || !(error instanceof AppError)) throw error;
+    return new Uint8Array();
+  }
+}
+
 async function sendOnce(
   backendUrl: string,
   fetchImpl: typeof fetch,
@@ -433,12 +452,14 @@ async function sendOnce(
       redirect: 'error',
       signal,
     });
+    const body = await readResponseBody(response, request);
     return Object.freeze({
       status: response.status,
       contentType: response.headers.get('content-type') ?? undefined,
-      body: new Uint8Array(await response.arrayBuffer()),
+      body,
     });
   } catch (error) {
+    if (error instanceof AppError) return error;
     if (request.signal?.aborted) return requestCanceled(request, error);
     if (timeout.aborted) return requestTimedOut(request, error);
     return new AppError(

@@ -72,7 +72,7 @@ export function createBrowserStackConnection(
           ),
           app: requireResolvedProfileValue(flags.providerApp, 'BrowserStack profile missed app.'),
         },
-        host.clientVersion,
+        { clientVersion: host.clientVersion, env: host.env },
       ),
   };
 }

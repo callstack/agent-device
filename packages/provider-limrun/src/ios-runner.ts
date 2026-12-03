@@ -185,9 +185,12 @@ export async function createLimrunIosRunner(
             launchSignal,
           );
           if (!result.ok) {
-            const responseText = await awaitWithSignal(result.text(), launchSignal).catch(
-              () => undefined,
-            );
+            const { readBoundedResponseText } =
+              await import('@agent-device/host-kit/response-body');
+            const responseText = await awaitWithSignal(
+              readBoundedResponseText(result),
+              launchSignal,
+            ).catch(() => undefined);
             const failure = limrunRunnerError(
               result.status === 409 ? 'xctestSlotOccupied' : 'launchFailed',
               `Limrun XCTest launch failed (${result.status})`,
