@@ -353,11 +353,9 @@ function runBuildSettings(project: RunnerBuildFixture): string[] {
 function plutilStandInDir(): string {
   const dir = mkdtempForTestSync('runner-plutil-stand-in-');
   const plutilPath = path.join(dir, 'plutil');
-  fs.writeFileSync(
-    plutilPath,
-    '#!/bin/sh\n# plutil -convert json -o - <file>\nexec cat "$5"\n',
-    { mode: 0o755 },
-  );
+  fs.writeFileSync(plutilPath, '#!/bin/sh\n# plutil -convert json -o - <file>\nexec cat "$5"\n', {
+    mode: 0o755,
+  });
   return dir;
 }
 
