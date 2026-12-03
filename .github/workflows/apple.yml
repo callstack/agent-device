@@ -397,3 +397,4 @@ jobs:
             ${{ env.VISIONOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
             ${{ env.WATCHOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
           if-no-files-found: ignore
+          include-hidden-files: true
