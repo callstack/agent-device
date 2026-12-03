@@ -82,15 +82,15 @@ async function activateAndroidTestImeAfterStartupRecovery(
   const adbProvider = resolveAndroidAdbProvider(device);
   const deviceKey = getAndroidImeHelperDeviceKey(device);
 
+  // Reinstalling the active helper lets Android pick a fallback keyboard, which must not
+  // replace the recorded user keyboard as the restore target.
+  const imeBeforeInstall = await readAndroidDefaultInputMethod(adb);
   // The acquisition seam, and the only step whose failure is an outcome rather than a rejection.
   let artifact: Awaited<ReturnType<typeof selectAndroidImeHelperArtifact>>;
   let helperDisplacedByInstall: boolean;
   try {
     artifact = await selectAndroidImeHelperArtifact(adbProvider);
-    // Reinstalling the active helper lets Android pick a fallback keyboard, which must not
-    // replace the recorded user keyboard as the restore target.
-    const helperWasActive =
-      (await readAndroidDefaultInputMethod(adb)) === artifact.manifest.serviceComponent;
+    const helperWasActive = imeBeforeInstall === artifact.manifest.serviceComponent;
     const decision = await ensureAndroidImeHelper({ adb, adbProvider, artifact, deviceKey });
     helperDisplacedByInstall = helperWasActive && decision.installed;
   } catch (error) {

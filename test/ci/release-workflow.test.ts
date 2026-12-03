@@ -10,6 +10,7 @@ type Job = {
   'cache-mode'?: string;
   'runs-on'?: string;
   environment?: string;
+  env?: Record<string, string>;
   permissions?: Record<string, string>;
   steps?: Array<{
     id?: string;
@@ -55,6 +56,9 @@ test('the publisher authenticates through OIDC alone', () => {
   expect(workflow.jobs.build?.environment).toBe(
     "${{ needs.plan.outputs.mode != 'dry-run' && 'release' || '' }}",
   );
+  expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe(
+    "${{ needs.plan.outputs.mode != 'dry-run' && '1' || '' }}",
+  );
   const withSecrets = Object.entries(workflow.jobs)
     .map(([name, job]) => [name, secretsOf(job)] as const)
     .filter(([, names]) => names.length > 0);
@@ -97,6 +101,9 @@ test('the version stamping entrypoint is pinned to the workflow commit', () => {
     (step) => step.with?.path === '.release-tools',
   );
   expect(entrypoint?.with?.ref).toBe('${{ github.workflow_sha }}');
+  expect(
+    workflow.jobs.build?.steps?.find((step) => step.name === 'Setup Android helper signing')?.uses,
+  ).toBe('./.release-tools/.github/actions/setup-android-helper-signing');
 });
 
 test('both nightly schedules keep separate concurrency groups for cron and manual selection', () => {
