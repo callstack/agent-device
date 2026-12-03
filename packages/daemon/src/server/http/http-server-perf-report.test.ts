@@ -28,6 +28,7 @@ import {
 } from '../../resources/artifact-tracking.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { successfulData, withHttp } from './http-output.fixtures.ts';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 const tenantId = 'report-tenant';
 const positionals = ['cpu', 'profile', 'report', 'xctrace'];
@@ -82,7 +83,7 @@ function reportFixture() {
   });
   const profilePath = path.join(root, 'retained.trace');
   fs.mkdirSync(profilePath);
-  const retainProfile = (name: string, leaseId?: string) => {
+  const retainProfile = (name: string, leaseId?: string, owner?: string) => {
     sessionStore.publish(
       name,
       makeIosAppSession(name, {
@@ -96,7 +97,10 @@ function reportFixture() {
             outPath: profilePath,
             template: 'Time Profiler',
           },
-          leaseVerifier: leaseId ? leaseVerifier(leaseId) : null,
+          owner: {
+            tenantId: leaseId ? tenantId : owner,
+            leaseVerifier: leaseId ? leaseVerifier(leaseId) : null,
+          },
         },
       }),
     );
@@ -175,17 +179,17 @@ test.each(['xctrace', 'simpleperf'] as const)(
       'capture',
       makeSession('capture', { appBundleId: 'com.example.app' }),
     );
+    const scope = { tenantId, runId: 'producer', leaseBackend: 'android-instance' } as const;
+    const meta = { ...scope, leaseId: fixture.leaseRegistry.allocateLease(scope).leaseId };
     const reporter = fixture.sessionStore.publish('reporter', makeSession('reporter'));
     if (kind === 'simpleperf') {
       fixture.sessionStore.update(reporter, {
         lastPerfProfile: {
           profile: simpleperfHandoff(path.join(fixture.profilePath, 'local.perf.data')),
-          leaseVerifier: null,
+          owner: { tenantId, leaseVerifier: leaseVerifier(meta.leaseId) },
         },
       });
     }
-    const scope = { tenantId, runId: 'producer', leaseBackend: 'android-instance' } as const;
-    const meta = { ...scope, leaseId: fixture.leaseRegistry.allocateLease(scope).leaseId };
     await withHttp(fixture.handler, async (post) => {
       const complete = async () => {
         successfulData(await post(captureRequest('start', meta, kind)));
@@ -323,7 +327,7 @@ test('a local Simpleperf report uses the stopped handoff when its export has mov
     'capture',
     makeAndroidSession('capture', {
       appBundleId: profile.packageName,
-      lastPerfProfile: { profile, leaseVerifier: null },
+      lastPerfProfile: { profile, owner: { tenantId: undefined, leaseVerifier: null } },
     }),
   );
   await withHttp(fixture.handler, async (post) => {
@@ -351,7 +355,7 @@ test.each(['HTTP request', 'direct daemon request'])(
   'an unleased %s perf report is downloadable by the requester tenant',
   async (origin) => {
     const fixture = reportFixture();
-    fixture.retainProfile('capture');
+    fixture.retainProfile('capture', undefined, tenantId);
     await withHttp(fixture.handler, async (post, base) => {
       const request = { command: 'perf', session: 'capture', positionals };
       const report = successfulData(
@@ -399,7 +403,7 @@ test.each(['retained in another session', 'registered as an artifact', 'also ret
     if (owner === 'also retained locally') fixture.retainProfile('capture');
     else fixture.sessionStore.publish('capture', makeIosAppSession('capture'));
     if (owner === 'registered as an artifact') {
-      const id = trackDownloadableArtifact({
+      const id = trackTestArtifact({
         artifactPath: fixture.profilePath,
         artifactType: 'performance',
         leaseVerifier: leaseVerifier(lease.leaseId),

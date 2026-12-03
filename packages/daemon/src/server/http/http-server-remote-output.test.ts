@@ -543,13 +543,8 @@ test.each([
                     output = value;
                   },
                   finish: async () => {
-                    fs.mkdirSync(kind === 'xctrace' ? output : path.dirname(output), {
-                      recursive: true,
-                    });
-                    fs.writeFileSync(
-                      kind === 'xctrace' ? path.join(output, 'capture.bin') : output,
-                      'generated-capture',
-                    );
+                    fs.mkdirSync(path.dirname(captureFile(kind, output)), { recursive: true });
+                    fs.writeFileSync(captureFile(kind, output), 'generated-capture');
                     return { status: 'completed', result: snapshot(true) };
                   },
                   forceCleanup: async () => ({ status: 'cleaned' }),
@@ -576,12 +571,9 @@ test.each([
                   expect(profile).toBeUndefined();
                   expect(template).toBeUndefined();
                 }
-                expect(
-                  fs.readFileSync(
-                    kind === 'xctrace' ? path.join(tracePath, 'capture.bin') : tracePath,
-                    'utf8',
-                  ),
-                ).toBe(explicit ? 'independent-capture' : 'generated-capture');
+                expect(fs.readFileSync(captureFile(kind, tracePath), 'utf8')).toBe(
+                  explicit ? 'independent-capture' : 'generated-capture',
+                );
                 fs.writeFileSync(outPath, 'generated-report');
                 return { outPath };
               },
@@ -625,12 +617,7 @@ test.each([
       if (origin === 'local' || origin === 'relocated') {
         expect(artifact?.artifactId).toBeUndefined();
         expect(stoppedData.outPath).toBe(callerOutput);
-        expect(
-          fs.readFileSync(
-            kind === 'xctrace' ? path.join(callerOutput, 'capture.bin') : callerOutput,
-            'utf8',
-          ),
-        ).toBe('generated-capture');
+        expect(fs.readFileSync(captureFile(kind, callerOutput), 'utf8')).toBe('generated-capture');
         return;
       }
       expect(artifact?.artifactId).toBeTypeOf('string');
@@ -641,37 +628,22 @@ test.each([
       });
       expect(download.status).toBe(200);
       const payload = Buffer.from(await download.arrayBuffer());
-      expect(
-        kind === 'xctrace'
-          ? gunzipSync(payload).includes(Buffer.from('generated-capture'))
-          : payload.toString() === 'generated-capture',
-      ).toBe(true);
+      expect(payloadHoldsCapture(kind, payload)).toBe(true);
       restoreProfile();
       if (area === 'cpu') {
-        expect(
-          fs.readFileSync(kind === 'xctrace' ? path.join(output, 'capture.bin') : output, 'utf8'),
-        ).toBe('generated-capture');
+        expect(fs.readFileSync(captureFile(kind, output), 'utf8')).toBe('generated-capture');
         await ownership.refuseUnowned(() =>
           post({ command: 'perf', session: 'capture', positionals: positionals('report') }),
         );
         if (kind === 'xctrace' && origin === 'leased') {
-          fs.mkdirSync(explicitTrace);
-          fs.writeFileSync(path.join(explicitTrace, 'capture.bin'), 'independent-capture');
-          const reportPath = path.join(root, 'explicit-report.json');
-          const explicitReport = (source: string) =>
-            post(
-              {
-                command: 'perf',
-                session: 'capture',
-                positionals: [...positionals('report'), '', reportPath, source],
-              },
-              false,
-            );
-          successfulData(await explicitReport(explicitTrace));
-          expect(fs.readFileSync(reportPath, 'utf8')).toBe('generated-report');
-          const alias = path.join(root, 'retained-alias.trace');
-          fs.symlinkSync(output, alias, 'dir');
-          await ownership.refuseUnowned(() => explicitReport(alias));
+          await expectIndependentXctraceReport({
+            post,
+            ownership,
+            reportPositionals: positionals('report'),
+            root,
+            explicitTrace,
+            output,
+          });
         }
         const report = await post({
           command: 'perf',
@@ -679,6 +651,10 @@ test.each([
           positionals: positionals('report'),
           meta: reporter.meta,
         });
+        if (reporter !== ownership) {
+          expect(report.error?.data).toMatchObject({ code: 'UNAUTHORIZED' });
+          return;
+        }
         const reportData = successfulData(report);
         await reporter.expectReport(
           `${baseUrl}/artifacts/${reportData.artifacts?.[0]?.artifactId}`,
@@ -844,7 +820,7 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       trackDownloadableArtifact: (entry) => {
-        registrations.push({ path: entry.artifactPath, tenant: entry.tenantId });
+        registrations.push({ path: entry.artifactPath, tenant: entry.owner.tenantId });
         return trackDownloadableArtifact(entry);
       },
     });
@@ -937,6 +913,44 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
   }
 });
 
+function captureFile(kind: string, output: string): string {
+  return kind === 'xctrace' ? path.join(output, 'capture.bin') : output;
+}
+
+function payloadHoldsCapture(kind: string, payload: Buffer): boolean {
+  return kind === 'xctrace'
+    ? gunzipSync(payload).includes(Buffer.from('generated-capture'))
+    : payload.toString() === 'generated-capture';
+}
+
+async function expectIndependentXctraceReport(input: {
+  post: Parameters<Parameters<typeof withHttp>[1]>[0];
+  ownership: ReturnType<typeof nativePerfOwnership>;
+  reportPositionals: string[];
+  root: string;
+  explicitTrace: string;
+  output: string;
+}): Promise<void> {
+  const { post, ownership, reportPositionals, root, explicitTrace, output } = input;
+  fs.mkdirSync(explicitTrace);
+  fs.writeFileSync(path.join(explicitTrace, 'capture.bin'), 'independent-capture');
+  const reportPath = path.join(root, 'explicit-report.json');
+  const explicitReport = (source: string) =>
+    post(
+      {
+        command: 'perf',
+        session: 'capture',
+        positionals: [...reportPositionals, '', reportPath, source],
+      },
+      false,
+    );
+  successfulData(await explicitReport(explicitTrace));
+  expect(fs.readFileSync(reportPath, 'utf8')).toBe('generated-report');
+  const alias = path.join(root, 'retained-alias.trace');
+  fs.symlinkSync(output, alias, 'dir');
+  await ownership.refuseUnowned(() => explicitReport(alias));
+}
+
 function replaceXctraceProfile(kind: string, area: string, output: string): () => void {
   if (kind !== 'xctrace' || area !== 'cpu') return () => {};
   const profile = path.join(output, 'capture.bin');
@@ -977,9 +991,9 @@ function nativePerfOwnership(registry: LeaseRegistry, leased: boolean, tenantId?
       expect(await download.text()).toBe('generated-report');
     },
     refuseUnowned: async (run: () => Promise<{ error?: { data?: unknown } }>) => {
-      if (lease)
+      if (lease || tenantId)
         expect((await run()).error?.data).toMatchObject({
-          details: { reason: 'LEASE_OUTPUT_MISMATCH' },
+          details: { reason: lease ? 'LEASE_OUTPUT_MISMATCH' : 'TENANT_OUTPUT_MISMATCH' },
         });
     },
   };
