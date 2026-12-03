@@ -310,8 +310,9 @@ function buildSettleDiffAndTail(
  * Unchanged interactive refs tail: attached ONLY when the settled diff carries
  * zero MEANINGFUL added-line refs (a modal-dismiss/toast-only diff shows
  * removals but nothing added, so the next actionable target is otherwise
- * invisible). "Meaningful" excludes two ref classes that are provably not a
- * NEW target (live-verified on the July 2026 React Navigation benchmark flow):
+ * invisible). "Meaningful" excludes three ref classes that are provably not a
+ * NEW target (the first two live-verified on the July 2026 React Navigation
+ * benchmark flow):
  *
  * - Keyboard chrome refs: a fill that summons the keyboard adds the keyboard
  *   container line, but that is not a next target the caller asked for.
@@ -319,6 +320,11 @@ function buildSettleDiffAndTail(
  *   point are re-descriptions of the element the caller JUST acted on (a
  *   filled field re-labels itself with its new value, and its ancestor
  *   wrappers inherit that label), not something new to press next.
+ * - Content-only refs (#5330): added static text or scroll containers state
+ *   what the screen now says but name no pressable target, so a carousel that
+ *   swaps slides under a persistent "Next" button must not lose the tail. An
+ *   Android TextView reported hittable stays a target despite its `text` role
+ *   (isContentOnlyTailNode below).
  *
  * Refs already present on the diff's added lines (meaningful or not) are also
  * excluded from the tail itself so it never repeats what the diff already
@@ -335,10 +341,11 @@ function buildSettleTail(
   );
   const chromeRefs = collectSettleChromeRefs(settledNodes, appBundleId);
   const byRef = new Map(settledNodes.filter((node) => node.ref).map((node) => [node.ref, node]));
-  const hasMeaningfulAddedRef = [...addedRefs].some(
-    (ref) =>
-      ref !== undefined && !chromeRefs.has(ref) && !isSelfEchoNode(byRef.get(ref), actionPoint),
-  );
+  const hasMeaningfulAddedRef = [...addedRefs].some((ref) => {
+    if (ref === undefined || chromeRefs.has(ref)) return false;
+    if (isSelfEchoNode(byRef.get(ref), actionPoint)) return false;
+    return !isContentOnlyTailNode(byRef.get(ref));
+  });
   if (hasMeaningfulAddedRef) return {};
   return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
 }
@@ -360,6 +367,45 @@ function isSelfEchoNode(node: SnapshotNode | undefined, actionPoint: Point | und
 // still lists these lines, but the tail exists specifically to name pressable
 // targets, so it drops them rather than spend budget on chrome.
 const STRUCTURAL_TAIL_ROLES = new Set(['application', 'window']);
+
+// Roles that describe what the screen says or how it scrolls but name no
+// pressable target: static text and scroll containers (#5330). They neither
+// make a settled diff self-sufficient (the gate above) nor outrank controls
+// for the tail's entry cap below. Every role here is never a control —
+// `text-view` deliberately stays out, since an iOS `XCUIElementTypeTextView`/
+// `textarea` is a fillable control (#5358 review). The gate and the cap
+// ordering both refine the role check with isContentOnlyTailNode below.
+const CONTENT_ONLY_TAIL_ROLES = new Set([
+  'text',
+  'scroll-area',
+  'list',
+  'collection',
+  'table',
+  'horizontalscrollview',
+]);
+
+/**
+ * Whether a settled node only states content and never names a target. Roles
+ * carry most of the answer, with one node-level refinement: an Android
+ * `TextView` (or `CheckedTextView`) that the capture reports hittable is a
+ * clickable/focusable control mapped to the `text` role, so it counts as a
+ * target. iOS `StaticText` also reports hittable, so the exemption keys on
+ * the Android class prefix rather than the flag alone (#5330 review).
+ */
+function isContentOnlyTailNode(node: SnapshotNode | undefined): boolean {
+  if (!node) return false;
+  const type = node.type ?? '';
+  if (CONTENT_ONLY_TAIL_ROLES.has(formatRole(type || 'Element'))) {
+    if (node.hittable === true) {
+      const isAndroidClass =
+        type.includes('.') &&
+        (type.startsWith('android.') || type.startsWith('androidx.') || type.startsWith('com.'));
+      if (isAndroidClass) return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 /**
  * The filtering/cap step behind `buildSettleTail`, split out so the dedup
@@ -394,7 +440,17 @@ export function buildSettleTailEntries(
     .filter(hasSnapshotRef)
     .filter((node) => !excludeRefs.has(node.ref) && !chromeRefs.has(node.ref));
   if (candidates.length === 0) return {};
-  const tail: SettleTailEntry[] = candidates.slice(0, MAX_SETTLE_TAIL_ENTRIES).map((node) => {
+  // When the cap binds, actionable controls rank ahead of content-only roles
+  // so a tree-order text pile cannot push the next press target past the
+  // cutoff (#5330). The sort is stable: tree order holds within each rank.
+  // When everything fits, the tree order is kept untouched.
+  const bounded =
+    candidates.length > MAX_SETTLE_TAIL_ENTRIES
+      ? [...candidates].sort(
+          (a, b) => Number(isContentOnlyTailNode(a)) - Number(isContentOnlyTailNode(b)),
+        )
+      : candidates;
+  const tail: SettleTailEntry[] = bounded.slice(0, MAX_SETTLE_TAIL_ENTRIES).map((node) => {
     const role = formatRole(node.type ?? 'Element');
     const label = displayLabel(node, role);
     return { ref: node.ref, role, ...(label ? { label } : {}) };

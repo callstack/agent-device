@@ -1,1 +1,9 @@
-{}
+{
+  "settle.digest.json": {
+    "bytes": {
+      "from": 274,
+      "to": 341
+    },
+    "reason": "#5330: the settle digest scenario's added refs are static text, which no longer counts as a meaningful added ref, so the unchanged interactive tail now attaches (one tail entry)."
+  }
+}
