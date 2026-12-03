@@ -220,19 +220,23 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
   });
 }
 
+export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+  if (!request.internal?.publicNetworkOnly) return;
+  if (device.platform !== 'web' || request.command === 'close') return;
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'The managed web browser cannot enforce public-network-only access for remote requests.',
+    { reason: REMOTE_HOST_INPUT_REASONS.webPublicNetworkUnenforced.reason, retriable: false },
+  );
+}
+
 export function withRemoteWebAdmission(
   request: DaemonRequest,
   admitPin: ((device: DeviceInfo) => void) | undefined,
 ): ((device: DeviceInfo) => void) | undefined {
   if (!request.internal?.publicNetworkOnly) return admitPin;
   return (device) => {
-    if (device.platform === 'web' && request.command !== 'close') {
-      throw new AppError(
-        'UNSUPPORTED_OPERATION',
-        'The managed web browser cannot enforce public-network-only access for remote requests.',
-        { reason: REMOTE_HOST_INPUT_REASONS.webPublicNetworkUnenforced.reason, retriable: false },
-      );
-    }
+    assertRemoteWebDeviceAdmitted(request, device);
     admitPin?.(device);
   };
 }

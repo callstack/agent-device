@@ -185,7 +185,7 @@ fail-closed when the evidence lane is absent or fails.
 
 ## Phased implementation
 
-After #5348 lands, each phase can merge while `withRemoteWebAdmission` refuses remote web.
+After #5348 lands, each phase can merge while `assertRemoteWebDeviceAdmitted` refuses remote web.
 Keep that refusal and the independent launch guard until the final phase.
 
 1. Use the `publicNetworkOnly` provider context from #5265. Preserve the trusted
@@ -211,7 +211,7 @@ Keep that refusal and the independent launch guard until the final phase.
 5. Add real Chromium integration evidence for every row in the coverage table. Observe attempted
    egress outside the proxy process. Include public positive controls, a local listener replacement
    attempt after proxy death, and fail-closed behavior on macOS, Linux, and Windows.
-6. Replace the routing refusal in `withRemoteWebAdmission` with confinement lease admission.
+6. Replace the refusal in `assertRemoteWebDeviceAdmitted` with confinement lease admission.
    At launch, keep `remote_web_browser_unconfined` unless the backend can prove it has the matching
    proxy. Keep `close` available when either check fails. Update help and security docs in the same
    change.

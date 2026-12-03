@@ -25,6 +25,10 @@ import {
   lifecycleDeviceRuntimeGateway,
 } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
+import {
+  installInteractorResolution,
+  interactorResolution,
+} from '../../core/interactor-resolution.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
 import { resolveCommandDevice } from '../../resources/session-device-resolution.ts';
@@ -222,6 +226,30 @@ test('remote requests cannot use an existing web session', async () => {
     error: { retriable: false, details: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' } },
   });
   expect(binds).toBe(0);
+});
+
+test('remote replay on an existing web session is refused before any snapshot', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-remote-web-replay-');
+  store.publish('existing-web', makeSession('existing-web', { device: WEB_DESKTOP_DEVICE }));
+  const replayPath = path.join(mkdtempForTestSync('agent-device-remote-web-replay-'), 'flow.ad');
+  fs.writeFileSync(replayPath, 'context platform=web\nclick "Save"\n');
+  const snapshot = vi.fn(async () => ({ nodes: [] }));
+  const previous = interactorResolution();
+  installInteractorResolution({ resolve: async () => ({ snapshot }) as never });
+  try {
+    const result = await createOpenHandler(store)({
+      ...freshWebRequest('replay', 'existing-web', replayPath),
+      internal: { publicNetworkOnly: true },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { retriable: false, details: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' } },
+    });
+    expect(snapshot).not.toHaveBeenCalled();
+  } finally {
+    installInteractorResolution(previous);
+  }
 });
 
 test('remote close can release an existing web session', async () => {
