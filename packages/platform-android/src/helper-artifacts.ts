@@ -62,6 +62,8 @@ export const ANDROID_HELPER_INSTALL_STATE_REASONS = {
   missing: { reason: 'missing' },
   // The installed helper's versionCode is below the bundled artifact's.
   outdated: { reason: 'outdated' },
+  // The installed helper's versionCode is above the bundled artifact's, so it is not the trusted build.
+  newer: { reason: 'newer' },
   // The installed helper matches the artifact's versionCode but not its APK checksum.
   mismatched: { reason: 'mismatched' },
   // The installed helper's APK checksum could not be read, so its currency stays unproven.
@@ -81,6 +83,7 @@ export type InstalledAndroidHelperState =
   | {
       reason:
         | AndroidHelperInstallStateRows['outdated']['reason']
+        | AndroidHelperInstallStateRows['newer']['reason']
         | AndroidHelperInstallStateRows['unverifiable']['reason'];
       installedVersionCode: number;
       installedSha256?: never;
@@ -90,7 +93,7 @@ export type InstalledAndroidHelperState =
       installedVersionCode: number;
       installedSha256: string;
     }
-  | { reason: 'current'; installedVersionCode: number; installedSha256?: string };
+  | { reason: 'current'; installedVersionCode: number; installedSha256: string; apkPath: string };
 
 // --- Manifest field validators, shared by every helper's manifest parser ---------------------
 

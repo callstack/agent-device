@@ -45,7 +45,7 @@ function openSettleWindow(): { settleBy: number } {
 }
 
 function isHelperVersionProbe(args: readonly string[]): boolean {
-  return args.includes('--show-versioncode');
+  return args.join(' ').includes('dumpsys package');
 }
 
 test('a transient capture releases a helper session it had to start', async () => {
