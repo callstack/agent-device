@@ -148,15 +148,21 @@ touch apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerIsolationCan
 mkdir -p "$DERIVED_PATH/Logs"
 BUILD_LOG="$DERIVED_PATH/Logs/agent-device-build-for-testing.log"
 BUILD_STATUS_FILE="$DERIVED_PATH/Logs/agent-device-build-for-testing.status"
+# The build log keeps the full transcript. The console gets only diagnostics and results: CI
+# reads a background step's output at about 100 lines per second, and the roughly 1,800-line
+# transcript left `pnpm gate` more output than it could flush before its exit deadline.
+BUILD_CONSOLE_PATTERN='(^|: )((fatal )?error|warning): |^ld: |^\*\* .* \*\*$|^The following build commands failed:|^	|^\([0-9]+ failures?\)$'
 {
   BUILD_STATUS=0
   build_for_testing 2>&1 || BUILD_STATUS=$?
   printf '%s\n' "$BUILD_STATUS" > "$BUILD_STATUS_FILE"
-} | tee "$BUILD_LOG"
+} | tee "$BUILD_LOG" | { grep --line-buffered -E "$BUILD_CONSOLE_PATTERN" || true; }
 BUILD_STATUS="$(cat "$BUILD_STATUS_FILE")"
 if [ "$BUILD_STATUS" -ne 0 ]; then
+  echo "xcodebuild exited with status $BUILD_STATUS. Full log: $BUILD_LOG" >&2
   exit "$BUILD_STATUS"
 fi
+echo "Full xcodebuild log: $BUILD_LOG"
 if [ "$REUSED_DERIVED_DATA" = 1 ]; then
   echo "Isolation scan covers only the files this build recompiled: it reused DerivedData at $DERIVED_PATH. Run pnpm build:xcuitest:$PLATFORM:clean to scan every file." >&2
 fi
