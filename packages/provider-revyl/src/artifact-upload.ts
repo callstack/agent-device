@@ -53,7 +53,7 @@ export async function uploadRevylArtifact(
         },
         (response) => {
           response.resume();
-          response.on('error', reject);
+          response.on('error', fail);
           answered = response.statusCode ?? 0;
           settle();
         },
@@ -64,9 +64,14 @@ export async function uploadRevylArtifact(
       const settle = () => {
         if (answered !== undefined && streamed) resolve(answered);
       };
+      // A refusal that arrives before the connection drops still names its status; an incomplete 2xx body is no success.
+      const fail = (error: Error) => {
+        if (answered !== undefined && (answered < 200 || answered >= 300)) resolve(answered);
+        else reject(error);
+      };
       pipeline(fs.createReadStream(file.filePath), request, (error) => {
         if (error) {
-          reject(error);
+          fail(error);
           return;
         }
         streamed = true;

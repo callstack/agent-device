@@ -114,3 +114,23 @@ test('an early 200 does not hide a build stream that fails after the answer', as
     details: { reason: 'revyl_upload_unreachable' },
   });
 });
+
+test('a 403 answer survives a connection reset before the body finishes', async () => {
+  vi.spyOn(storageAdmission, 'approveDownloadSourceUrl').mockResolvedValue({
+    address: '203.0.113.1',
+    family: 4,
+  });
+  vi.spyOn(https, 'request').mockImplementation(((
+    _url: URL,
+    _options: https.RequestOptions,
+    callback: (response: Readable) => void,
+  ) => {
+    queueMicrotask(() => callback(Object.assign(Readable.from([]), { statusCode: 403 })));
+    return new Writable({
+      write: (_chunk, _encoding, done) => setImmediate(() => done(new Error('connection reset'))),
+    });
+  }) as unknown as typeof https.request);
+  await expect(upload('https://storage.test/put')).rejects.toMatchObject({
+    details: { reason: 'revyl_upload_rejected', status: 403 },
+  });
+});
