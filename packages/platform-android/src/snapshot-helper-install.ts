@@ -1,7 +1,7 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   inspectInstalledAndroidHelper,
-  installAndroidHelperPackage,
+  installAndroidHelperReplacingInstalled,
   verifyAndroidHelperApkChecksum,
 } from './helper-package-install.ts';
 import {
@@ -170,8 +170,8 @@ export async function ensureAndroidSnapshotHelper(options: {
 
   let result: Awaited<ReturnType<AndroidAdbExecutor>>;
   try {
-    result = await installAndroidSnapshotHelper(adb, options.adbProvider ?? adb, artifact.apkPath, {
-      packageName,
+    result = await installAndroidHelperReplacingInstalled(adb, artifact.apkPath, packageName, {
+      provider: options.adbProvider ?? adb,
       timeoutMs: options.timeoutMs,
       signal: options.signal,
     });
@@ -246,49 +246,6 @@ async function readInstalledVersionCode(
   return undefined;
 }
 
-async function installAndroidSnapshotHelper(
-  adb: AndroidAdbExecutor,
-  adbProvider: AndroidAdbProvider | AndroidAdbExecutor,
-  apkPath: string,
-  options: { packageName: string; timeoutMs?: number; signal?: AbortSignal },
-): Promise<Awaited<ReturnType<AndroidAdbExecutor>>> {
-  const install = async () =>
-    await installAndroidHelperPackage(apkPath, {
-      allowFailure: true,
-      provider: adbProvider,
-      replace: true,
-      timeoutMs: options.timeoutMs,
-      signal: options.signal,
-    });
-
-  const result = await install();
-  if (result.exitCode === 0 || !isInstallUpdateIncompatible(result)) {
-    return result;
-  }
-
-  const uninstall = await adb(['uninstall', options.packageName], {
-    allowFailure: true,
-    timeoutMs: options.timeoutMs,
-    signal: options.signal,
-  });
-  const retry = await install();
-  if (retry.exitCode === 0) {
-    return retry;
-  }
-
-  return {
-    ...retry,
-    stderr: [
-      retry.stderr,
-      uninstall.stderr
-        ? `Previous uninstall stderr after INSTALL_FAILED_UPDATE_INCOMPATIBLE: ${uninstall.stderr}`
-        : '',
-    ]
-      .filter(Boolean)
-      .join('\n'),
-  };
-}
-
 function parsePackageListVersionCode(output: string, packageName: string): number | undefined {
   const packagePrefix = `package:${packageName}`;
   for (const line of output.split(/\r?\n/)) {
@@ -304,8 +261,4 @@ function parsePackageListVersionCode(output: string, packageName: string): numbe
     }
   }
   return undefined;
-}
-
-function isInstallUpdateIncompatible(result: { stdout: string; stderr: string }): boolean {
-  return `${result.stdout}\n${result.stderr}`.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE');
 }
