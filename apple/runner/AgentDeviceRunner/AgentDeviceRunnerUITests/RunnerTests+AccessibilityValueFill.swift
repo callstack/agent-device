@@ -1,0 +1,146 @@
+import XCTest
+
+// The simulator `fill` route that replaces a focused input's value with one accessibility value set
+// instead of a clear and per-character keystrokes. Physical devices keep the keystroke route:
+// AXRuntime reports no application to a runner on a device.
+extension RunnerTests {
+  /// Whether a request can set its value in one accessibility change, decided before anything is
+  /// dispatched. A request that needs keystrokes keeps them: `type` appends at the caret,
+  /// `--delay-ms` asks for paced characters, and a newline is a return key press.
+  static func fillRequestUsesAccessibilityValue(mode: TextTypingRepairMode, text: String, delaySeconds: Double) -> Bool {
+    mode == .replacement && delaySeconds <= 0 && !text.contains(where: { $0 == "\n" || $0 == "\r" })
+  }
+
+  /// Whether an input kind takes an accessibility value set that its read-back can verify. A secure
+  /// field or a masked value cannot be read back, so it keeps the keystroke route.
+  static func inputAcceptsAccessibilityValue(elementType: XCUIElement.ElementType, valueRead: TextValueRead) -> Bool {
+    switch elementType {
+    case .textField, .searchField, .textView:
+      if case .text = valueRead { return true }
+      return false
+    default:
+      return false
+    }
+  }
+
+#if os(iOS) && targetEnvironment(simulator)
+  /// Replaces the focused input's value through accessibility and confirms it with the replacement
+  /// read-back policy, reading the same accessibility element. Nil when the request or the input
+  /// needs keystrokes, or when the application's first responder is not the input the focus step
+  /// bound. In each nil case nothing was dispatched, so the caller types as before.
+  @MainActor
+  func fillThroughAccessibilityValue(
+    app: XCUIApplication,
+    target: TextEntryTarget,
+    text: String,
+    delaySeconds: Double,
+    mode: TextTypingRepairMode,
+    commandId: String?
+  ) throws -> TextEntryResult? {
+    guard Self.fillRequestUsesAccessibilityValue(mode: mode, text: text, delaySeconds: delaySeconds) else {
+      return nil
+    }
+    let startedAt = Date()
+    var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: app, target: $0) }
+    guard let input = try reader.input(), let snapshot = input.snapshot,
+      Self.inputAcceptsAccessibilityValue(elementType: snapshot.elementType, valueRead: textValueRead(for: snapshot)),
+      let processIdentifier = Self.processIdentifier(of: app),
+      let focused = RunnerAXFocusedTextInput.lookUp(forProcessIdentifier: pid_t(processIdentifier)),
+      let before = focused.read(),
+      Self.accessibilityInputMatches(
+        readIdentifier: before.identifier,
+        readFrame: before.frame,
+        identifier: snapshot.identifier,
+        frameOnScreen: input.frameOnScreen
+      )
+    else {
+      return nil
+    }
+    let elementType = elementTypeName(snapshot.elementType)
+    let placeholder = snapshot.placeholderValue
+    let contentTranslation = input.contentTranslation
+    func observation(_ read: RunnerAXTextInputRead) -> TextEntryObservation? {
+      guard let value = read.value, !Self.isMaskedTextValue(value) else { return nil }
+      return TextEntryObservation(
+        value: Self.textMatchesPlaceholder(value, placeholder: placeholder) ? "" : value,
+        identity: TextEntryElementIdentity(
+          identifier: read.identifier.isEmpty ? nil : read.identifier,
+          elementType: elementType,
+          frame: Self.snapshotFrame(ofScreenFrame: read.frame, contentTranslation: contentTranslation)
+        ),
+        isFocused: true
+      )
+    }
+    let baseline = observation(before)
+    let setStartedAt = Date()
+    let delivered = focused.replaceValue(text)
+    logTextEntryPhase(commandId: commandId, phase: "ax-set", startedAt: setStartedAt, chars: text.count, mode: mode)
+    var result: TextEntryResult
+    if delivered {
+      let verifyStartedAt = Date()
+      result = observeAccessibilityValueReplacement(focused, requested: text, baseline: baseline, observation: observation)
+      logTextEntryPhase(commandId: commandId, phase: "verify", startedAt: verifyStartedAt, chars: text.count, mode: mode)
+    } else {
+      result = TextEntryResult(
+        verified: nil, repaired: false, expectedText: text, observedText: nil, failure: .commitNotObserved
+      )
+    }
+    logTextEntryPhase(commandId: commandId, phase: "total", startedAt: startedAt, chars: text.count, mode: mode)
+    result.textEntryRoute = "accessibility-value"
+    return result
+  }
+
+  /// Polls the element the value was set on until the replacement policy settles. An app that owns
+  /// the value re-applies it after the change, so one read straight after the set cannot show what
+  /// the field keeps.
+  private func observeAccessibilityValueReplacement(
+    _ focused: RunnerAXFocusedTextInput,
+    requested: String,
+    baseline: TextEntryObservation?,
+    observation: (RunnerAXTextInputRead) -> TextEntryObservation?
+  ) -> TextEntryResult {
+    var confirmation = ReplacementTextEntryConfirmation(requested: requested, baseline: baseline, startedAt: Date())
+    while true {
+      // A read that raised or carries no value does not show what the field holds.
+      guard let read = focused.read(), read.value != nil else {
+        return TextEntryResult(
+          verified: nil, repaired: false, expectedText: requested, observedText: nil, failure: .commitNotObserved
+        )
+      }
+      // A masked value is unreadable, which the keystroke route also leaves unverified.
+      guard let observed = observation(read) else {
+        return TextEntryResult(verified: nil, repaired: false, expectedText: requested, observedText: nil)
+      }
+      if let result = confirmation.observe(observed, at: Date()) {
+        return result
+      }
+      sleepFor(TextEntryTiming.pollInterval)
+    }
+  }
+#endif
+
+  /// A screen frame in the snapshot space the keystroke route reports targets in.
+  static func snapshotFrame(ofScreenFrame frame: CGRect, contentTranslation: TextEntryContentTranslation) -> CGRect {
+    guard case .known(let offset) = contentTranslation else { return frame }
+    return frame.offsetBy(dx: -offset.width, dy: -offset.height)
+  }
+
+  /// Whether the accessibility first responder is the input the focus step bound: the same
+  /// identifier when the input has one, otherwise the same screen frame.
+  static func accessibilityInputMatches(
+    readIdentifier: String,
+    readFrame: CGRect,
+    identifier: String,
+    frameOnScreen: CGRect?
+  ) -> Bool {
+    if !identifier.isEmpty || !readIdentifier.isEmpty {
+      return identifier == readIdentifier
+    }
+    guard let frameOnScreen, !frameOnScreen.isEmpty else { return false }
+    let tolerance: CGFloat = 1
+    return abs(frameOnScreen.minX - readFrame.minX) <= tolerance
+      && abs(frameOnScreen.minY - readFrame.minY) <= tolerance
+      && abs(frameOnScreen.width - readFrame.width) <= tolerance
+      && abs(frameOnScreen.height - readFrame.height) <= tolerance
+  }
+}
