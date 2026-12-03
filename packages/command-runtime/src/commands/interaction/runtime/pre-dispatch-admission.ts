@@ -96,9 +96,9 @@ type AdmissionBudget = Readonly<{
 
 function requestBudget(runtime: AgentDeviceRuntime, options: CommandContext): AdmissionBudget {
   const signal = options.signal ?? runtime.signal;
-  // The first read that runs until the deadline arms its timer, so an idle press builds none. The
-  // timer arms only within its 32-bit range; a later, infinite or absent deadline is still held by
-  // the clock checks.
+  // The first read that runs until the deadline arms its timer, so only a press with such a read,
+  // such as the touch receiver read, builds one. The timer arms only within its 32-bit range; a
+  // later, infinite or absent deadline is still held by the clock checks.
   let deadlineSignals:
     | Readonly<{ read: AbortSignal | undefined; deadline: AbortSignal | undefined }>
     | undefined;
