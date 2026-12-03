@@ -51,6 +51,9 @@ export async function runCloudCatalog(options: {
   });
   await writeCommandOutput({ json }, view.data, () => {
     const rendered = renderCloudCatalogView(view.nodes);
+    if (containsCloudCredential(rendered, [accessToken, ...(catalogCredentials ?? [])])) {
+      throw invalidCatalogView();
+    }
     return rendered.trim() ? rendered : 'No cloud catalog offers to display.';
   });
 }
@@ -89,9 +92,13 @@ export async function fetchCloudCatalogView(
     !hasCatalogJsonDepth(body, 0) ||
     containsCloudCredential(body, [accessToken, ...(options.catalogCredentials ?? [])])
   ) {
-    throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid catalog view.');
+    throw invalidCatalogView();
   }
   return { version: view.version, nodes: view.nodes, data: view.data };
+}
+
+function invalidCatalogView(): AppError {
+  return new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid catalog view.');
 }
 
 function hasCatalogJsonDepth(value: unknown, depth: number): boolean {

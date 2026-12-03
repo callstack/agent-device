@@ -2720,7 +2720,7 @@ Authenticate with the selected cloud's CLI login or `AGENT_DEVICE_CLOUD_API_KEY`
 | `--live` | Request advisory availability |
 | `--json` | Print the offer rows as JSON |
 
-A filter value that matches no device prints an empty catalog with a note.
+You can set default filters with the `platform`, `device`, and `osVersion` config file keys. Command-line filters take precedence. A filter value that matches no device prints an empty catalog with a note.
 
 The following option table describes `connect [provider]`.
 

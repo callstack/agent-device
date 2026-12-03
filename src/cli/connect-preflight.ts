@@ -58,10 +58,10 @@ async function runCatalogPreflight(
     env: host.env,
     live: flags.live,
     filters: {
-      platform: flags.platform ?? defaults.flags.platform,
+      platform: flags.platform ?? defaults.configFileFlags.platform,
       form: flags.form,
-      os: flags.osVersion ?? defaults.flags.osVersion,
-      device: flags.device ?? defaults.flags.device,
+      os: flags.osVersion ?? defaults.configFileFlags.osVersion,
+      device: flags.device ?? defaults.configFileFlags.device,
     },
     json: flags.json,
   });

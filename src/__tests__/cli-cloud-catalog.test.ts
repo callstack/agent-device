@@ -225,6 +225,7 @@ test('catalog applies configured filters and gives explicit CLI filters preceden
   const env = {
     AGENT_DEVICE_CONFIG: config,
     AGENT_DEVICE_CLOUD_API_KEY: 'catalog-fixture-key',
+    AGENT_DEVICE_PLATFORM: 'ios',
   };
 
   const result = await runCliCapture(['connect', 'cloud', 'list', '--device', 'tv'], { env });
@@ -232,6 +233,30 @@ test('catalog applies configured filters and gives explicit CLI filters preceden
   expect(result.code, result.stdout + result.stderr).toBeNull();
   expect(fetchMock.mock.calls[0]?.[0].search).toBe('?platform=android&os=14&device=tv');
   expect(result.stdout).toBe('No cloud catalog offers to display.\n');
+});
+
+test.each(['environment', 'device pin'])('catalog ignores a selector from %s', async (source) => {
+  const home = mkdtempForTestSync('agent-device-catalog-selector-');
+  const env = {
+    AGENT_DEVICE_HOME: home,
+    AGENT_DEVICE_CLOUD_API_KEY: 'catalog-fixture-key',
+    ...(source === 'environment' && { AGENT_DEVICE_PLATFORM: 'android' }),
+  };
+  if (source === 'device pin') {
+    fs.writeFileSync(
+      path.join(home, 'config.json'),
+      JSON.stringify({ devicePin: { platform: 'android', device: 'tablet' } }),
+    );
+  }
+  const fetchMock = vi.fn(async (_url: URL) => Response.json(emptyView));
+  vi.stubGlobal('fetch', fetchMock);
+
+  const all = await runCliCapture(['connect', 'cloud', 'list'], { env });
+  const filtered = await runCliCapture(['connect', 'cloud', 'list', '--platform', 'ios'], { env });
+
+  expect(all.code, all.stderr).toBeNull();
+  expect(filtered.code, filtered.stderr).toBeNull();
+  expect(fetchMock.mock.calls.map(([url]) => url.search)).toEqual(['', '?platform=ios']);
 });
 
 test('an ambient self-hosted token does not hide a stored default-cloud login', async () => {
@@ -355,6 +380,20 @@ test.each([
   expect(result.code).toBe(1);
   expect(result.stdout + result.stderr).toContain('invalid catalog view');
   expect(result.stdout + result.stderr).not.toContain(credential);
+});
+
+test('refuses a credential formed when catalog text is sanitized', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ ...emptyView, nodes: [{ kind: 'text', text: 'catalog-\u0000fixture-key' }] }),
+  );
+  const result = await runCliCapture(['connect', 'cloud', 'list'], {
+    env: { AGENT_DEVICE_CLOUD_API_KEY: 'catalog-fixture-key' },
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toContain('invalid catalog view');
+  expect(result.stderr).not.toContain('catalog-fixture-key');
 });
 
 test('a provider named list keeps the provider route and ignores ambient live', async () => {
