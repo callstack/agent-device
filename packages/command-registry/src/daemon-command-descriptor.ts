@@ -48,6 +48,8 @@ export type DaemonCommandDescriptor<TRequest = DispatchedCommand> = {
    * that session and stays refused.
    */
   ignoresSessionLease?: boolean;
+  /** This request reads only session metadata or its own lease scope, never the session's device. */
+  detachedFromSessionDevice?: (req: TRequest) => boolean;
   /**
    * packages/daemon/docs/remote-device-lease-contracts.md: this command may run under a `macos-app` lease, or on a daemon whose policy requires
    * one. A command without it is refused there, `leaseAdmissionExempt` or not, so a command

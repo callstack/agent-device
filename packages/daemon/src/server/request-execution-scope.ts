@@ -1,6 +1,6 @@
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
-import { restrictRemoteHostInputs } from './remote-host-input-policy.ts';
+import * as remoteInput from './remote-host-input-policy.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { heldKeyedLockKeys } from '@agent-device/kernel/keyed-lock';
@@ -230,7 +230,7 @@ export async function createRequestExecutionScope(params: {
 }): Promise<RequestExecutionScope> {
   const { sessionStore, leaseRegistry } = params;
   // Bound here, before this request takes a lock.
-  const unscopedReq = restrictRemoteHostInputs(params.req);
+  const unscopedReq = remoteInput.restrictRemoteHostInputs(params.req);
   const tenantScopedReq = scopeRequestSession(unscopedReq);
   // A nested batch or replay step arrives with the identity of the request that spawned it, and its
   // own name is already the store key.
@@ -629,6 +629,7 @@ export async function createRequestExecutionScope(params: {
         let admissionCompleted = false;
         try {
           const existingRef = resolveRequestSessionRef(scopedReq, addressed, leaseRegistry);
+          remoteInput.assertRemoteWebSessionAdmitted(scopedReq, existingRef?.session);
           const existingDevice = existingRef?.session.device;
           if (isAndroidSessionObservation(scopedReq, existingDevice))
             return await runObservation(existingDevice);
@@ -810,7 +811,8 @@ function createRequestDeviceAccess(params: {
       scope: platformRequestScope,
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
-      admitDevice:
+      admitDevice: remoteInput.withRemoteWebAdmission(
+        params.req,
         params.admitDevicePin || daemonPolicy || claimPolicy === 'require-owner'
           ? (device) => {
               params.admitDevicePin?.(device);
@@ -840,6 +842,7 @@ function createRequestDeviceAccess(params: {
               }
             }
           : undefined,
+      ),
     }),
   };
 }
