@@ -105,6 +105,7 @@ function androidBuildFixture(helper: 'snapshot' | 'ime') {
   f.tool('javac', ':');
   f.tool('java', ':');
   f.tool('zip', ':');
+  f.tool('keytool', ':');
   f.tool(
     'd8',
     `while [ "$#" -gt 0 ]; do
@@ -140,9 +141,6 @@ printf signed > "$output"`,
   for (const name of ['aapt2', 'd8', 'zipalign', 'apksigner']) {
     fs.symlinkSync(path.join(f.env.PATH, name), path.join(buildTools, name));
   }
-  const snapshot = path.join(f.root, 'android', 'snapshot-helper');
-  fs.mkdirSync(snapshot, { recursive: true });
-  fs.writeFileSync(path.join(snapshot, 'debug.keystore'), '');
   for (const sourceSet of ['main', 'test']) {
     fs.mkdirSync(path.join(f.root, 'android', `${helper}-helper`, 'src', sourceSet, 'java'), {
       recursive: true,
@@ -197,6 +195,7 @@ for (const workflow of workflows) {
       const repositories: Record<string, Record<string, string>> = {
         caller: {
           '${{ inputs.checkout_ref || github.ref }}': historical,
+          '${{ github.ref }}': historical,
           '${{ github.workflow_sha }}': historical,
           '${{ job.workflow_sha }}': historical,
         },
@@ -345,3 +344,16 @@ for (const helper of ['snapshot', 'ime'] as const) {
     });
   }
 }
+
+test('a publishing helper build without a release keystore fails instead of using a throwaway key', () => {
+  const f = androidBuildFixture('snapshot');
+  const result = run(
+    f.root,
+    { ...f.env, AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1' },
+    path.join(f.scripts, 'build-android-helper.sh'),
+    ['1.2.3', path.join(f.root, 'output')],
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /requires AGENT_DEVICE_ANDROID_KEYSTORE/);
+  assert.equal(fs.existsSync(path.join(f.root, '.tmp', 'android-helper-dev.keystore')), false);
+});

@@ -8,8 +8,8 @@ unavailable, it falls back to the active-window root.
 
 The helper is intentionally provider-neutral. Local `adb`, cloud ADB tunnels, and remote device
 providers can all install and run the same APK as long as they can execute ADB-style operations.
-Released helper APKs use the committed `debug.keystore`; do not rotate it casually, because Android
-requires a stable signing certificate for `adb install -r` upgrades.
+Release helper APKs are signed from the `ANDROID_HELPER_KEYSTORE_BASE64` and
+`ANDROID_HELPER_KEYSTORE_PASSWORD` secrets. Other builds use a throwaway key under `.tmp`.
 
 ## Accessibility services
 

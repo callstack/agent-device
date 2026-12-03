@@ -10,6 +10,7 @@ type Job = {
   'cache-mode'?: string;
   'runs-on'?: string;
   environment?: string;
+  env?: Record<string, string>;
   permissions?: Record<string, string>;
   steps?: Array<{
     id?: string;
@@ -40,19 +41,31 @@ test('only the npm publisher and the MCP Registry call can mint an id-token', ()
 });
 
 /** The secret names a job references, wherever in the job they appear. */
-const secretsOf = (job: Job) =>
-  [...JSON.stringify(job).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map(([, name]) => name);
+const secretsOf = (job: Job) => [
+  ...new Set(
+    [...JSON.stringify(job).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map(([, name]) => name),
+  ),
+];
 
 test('the publisher authenticates through OIDC alone', () => {
   expect(source).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
-  // No secret reaches the jobs that build or publish the packages. The one secret in the file
-  // is the site's deploy hook, which only the redeploy job after a stable release reads.
+  // No secret reaches the publisher. The build reads only the Android helper keystore, and only
+  // in the protected `release` environment that PR dry runs never enter. The site's deploy hook
+  // is read only by the redeploy job after a stable release.
   expect(secretsOf(workflow.jobs.publish ?? {})).toEqual([]);
-  expect(secretsOf(workflow.jobs.build ?? {})).toEqual([]);
+  expect(workflow.jobs.build?.environment).toBe(
+    "${{ needs.plan.outputs.mode != 'dry-run' && 'release' || '' }}",
+  );
+  expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe(
+    "${{ needs.plan.outputs.mode != 'dry-run' && '1' || '' }}",
+  );
   const withSecrets = Object.entries(workflow.jobs)
     .map(([name, job]) => [name, secretsOf(job)] as const)
     .filter(([, names]) => names.length > 0);
-  expect(withSecrets).toEqual([['redeploy-site', ['VERCEL_SITE_DEPLOY_HOOK']]]);
+  expect(withSecrets).toEqual([
+    ['build', ['ANDROID_HELPER_KEYSTORE_BASE64', 'ANDROID_HELPER_KEYSTORE_PASSWORD']],
+    ['redeploy-site', ['VERCEL_SITE_DEPLOY_HOOK']],
+  ]);
   const setupNode = workflow.jobs.publish?.steps?.find((step) =>
     step.uses?.startsWith('actions/setup-node@'),
   );
@@ -88,6 +101,9 @@ test('the version stamping entrypoint is pinned to the workflow commit', () => {
     (step) => step.with?.path === '.release-tools',
   );
   expect(entrypoint?.with?.ref).toBe('${{ github.workflow_sha }}');
+  expect(
+    workflow.jobs.build?.steps?.find((step) => step.name === 'Setup Android helper signing')?.uses,
+  ).toBe('./.release-tools/.github/actions/setup-android-helper-signing');
 });
 
 test('both nightly schedules keep separate concurrency groups for cron and manual selection', () => {
