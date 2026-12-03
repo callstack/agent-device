@@ -652,7 +652,6 @@ test.each([
           meta: reporter.meta,
         });
         if (reporter !== ownership) {
-          // Another tenant and lease than the capture's producer cannot report its profile.
           expect(report.error?.data).toMatchObject({ code: 'UNAUTHORIZED' });
           return;
         }

@@ -108,8 +108,9 @@ The same header is required to read the diagnostics record of a request on a lea
 This holds after the session closes, for as long as the daemon keeps the file.
 An artifact belongs to the tenant and lease of the request that produced it. For a capture that a
 later request stops, such as a trace or a performance capture, that is the request that started it.
-Use the same tenant and lease to stop, report, and download a capture. Another tenant gets
-`UNAUTHORIZED` and reason `TENANT_OUTPUT_MISMATCH`. An artifact or upload made without a tenant is
+Use the same tenant and lease to stop, report, and download a capture. Another lease gets
+`UNAUTHORIZED` and reason `LEASE_OUTPUT_MISMATCH`. Another tenant gets `UNAUTHORIZED` and reason
+`TENANT_OUTPUT_MISMATCH`. An artifact or upload made without a tenant is
 available only to a request without a tenant.
 A tenant can hold at most 32 uploads that no command has used yet. Another upload fails with reason
 `UPLOAD_LIMIT_REACHED` until one is used or expires.

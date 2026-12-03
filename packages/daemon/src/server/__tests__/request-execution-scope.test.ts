@@ -761,16 +761,9 @@ test('prepareLockedRequestScope passes the session runner log path into handler 
 test('prepareLockedRequestScope streams ordinary diagnostics into the active trace', async () => {
   const sessionStore = makeSessionStore('agent-device-request-scope-');
   const tracePath = path.join(TEST_ROOT, 'active-session.trace');
-  sessionStore.publish(
-    'default',
-    makeIosSession('default', {
-      trace: {
-        outPath: tracePath,
-        startedAt: Date.now(),
-        owner: { tenantId: undefined, leaseVerifier: null },
-      },
-    }),
-  );
+  const owner = { tenantId: undefined, leaseVerifier: null };
+  const trace = { outPath: tracePath, startedAt: Date.now(), owner };
+  sessionStore.publish('default', makeIosSession('default', { trace }));
   const scope = await createTestRequestScope({
     req: makeRequest({ command: 'snapshot' }),
     sessionStore,

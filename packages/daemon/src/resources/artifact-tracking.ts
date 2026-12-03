@@ -53,7 +53,6 @@ export function admittedOutputLeaseVerifier(req: Pick<DaemonRequest, 'internal'>
   return leaseId === undefined ? null : leaseVerifier(leaseId);
 }
 
-/** The owner of the output that this request produces. */
 export function requestArtifactOwner(
   req: Pick<DaemonRequest, 'internal' | 'meta' | 'flags'>,
 ): ArtifactOwner {
@@ -933,9 +932,7 @@ function cleanupDirectoryArchive(entry: ArtifactEntry): void {
 
 const UPLOAD_CLEANUP_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_STAGED_UPLOADS_PER_TENANT = 32;
-
 const STAGED_UPLOAD_REASONS = {
-  // The tenant already holds the maximum number of uploaded artifacts that no command consumed yet.
   limitReached: { reason: 'UPLOAD_LIMIT_REACHED' },
 } as const satisfies ReasonTable<'uploads'>;
 
