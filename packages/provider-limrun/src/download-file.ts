@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, type Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import {
@@ -20,6 +20,8 @@ const LIMRUN_DOWNLOAD_REASONS = {
   timeout: { reason: 'limrun_download_timeout' },
   // The request or transfer failed, including when an authenticated endpoint redirects.
   failed: { reason: 'limrun_download_failed' },
+  // The download body is larger than the byte budget, so the transfer stopped.
+  tooLarge: { reason: 'limrun_download_too_large' },
   // An authenticated download requires HTTPS on the instance origin.
   endpointBlocked: { reason: 'limrun_download_endpoint_blocked' },
 } as const satisfies ReasonTable<'limrun'>;
@@ -39,7 +41,25 @@ export async function downloadLimrunFile(options: LimrunFileDownload): Promise<v
     const url = instance ? instanceDownloadUrl(instance.apiUrl, options.url) : options.url;
     await fs.promises.mkdir(path.dirname(options.destinationPath), { recursive: true });
     const body = await openFetchDownload(url, instance?.token, signal);
-    await writeDownloadBody(body, options.destinationPath, signal);
+    const { createByteLimitStream, MAX_ARTIFACT_COMPRESSED_BYTES } =
+      await import('@agent-device/host-kit/archive');
+    const maxBytes = Math.min(
+      options.maxBytes ?? MAX_ARTIFACT_COMPRESSED_BYTES,
+      MAX_ARTIFACT_COMPRESSED_BYTES,
+    );
+    await writeDownloadBody(
+      body,
+      options.destinationPath,
+      signal,
+      createByteLimitStream({
+        maxBytes,
+        createLimitError: () =>
+          new AppError('COMMAND_FAILED', 'Limrun download exceeds the size limit', {
+            reason: LIMRUN_DOWNLOAD_REASONS.tooLarge.reason,
+            limitBytes: maxBytes,
+          }),
+      }),
+    );
   } catch (error) {
     await fs.promises.rm(options.destinationPath, { force: true }).catch(() => {});
     throw downloadFailure(error, options, timeout, signal);
@@ -69,6 +89,7 @@ async function writeDownloadBody(
   body: WebReadableStream<Uint8Array> | null,
   destinationPath: string,
   signal: AbortSignal,
+  limit: Transform,
 ): Promise<void> {
   if (!body) {
     throw new AppError('COMMAND_FAILED', 'Limrun download returned no body', {
@@ -76,7 +97,7 @@ async function writeDownloadBody(
       destination: path.basename(destinationPath),
     });
   }
-  await pipeline(Readable.fromWeb(body), fs.createWriteStream(destinationPath), { signal });
+  await pipeline(Readable.fromWeb(body), limit, fs.createWriteStream(destinationPath), { signal });
 }
 
 function instanceDownloadUrl(apiUrl: string, value: string): URL {

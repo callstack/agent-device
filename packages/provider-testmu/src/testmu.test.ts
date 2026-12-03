@@ -15,7 +15,7 @@ import { buildCloudWebDriverBaseCapabilities } from '@agent-device/provider-webd
 import { mkdtempForTest } from './tmp-dir.fixtures.ts';
 
 const realFetch = globalThis.fetch;
-const auth = { clientVersion: '0.0.0-test', username: 'user', accessKey: 'key' };
+const auth = { clientVersion: '0.0.0-test', env: {}, username: 'user', accessKey: 'key' };
 
 afterEach(() => {
   globalThis.fetch = realFetch;

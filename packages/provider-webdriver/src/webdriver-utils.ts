@@ -1,3 +1,4 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import fs from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -74,6 +75,30 @@ export function withTrailingSlash(url: URL): URL {
 
 type HubCredentials = { username: string; accessKey: string };
 
+/** Refuses a cleartext public endpoint before a credential is built for it. */
+export async function admitCredentialedEndpoint(
+  endpoint: string | URL,
+  env: Readonly<EnvMap>,
+): Promise<URL> {
+  const { admitCredentialDestination } =
+    await import('@agent-device/host-kit/credential-admission');
+  admitCredentialDestination(String(endpoint), env);
+  try {
+    return new URL(endpoint);
+  } catch (error) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'Provider endpoint is not a valid URL.',
+      { hint: 'Set the provider endpoint to an absolute HTTPS URL.' },
+      error,
+    );
+  }
+}
+
+async function loadResponseBody() {
+  return await import('@agent-device/host-kit/response-body');
+}
+
 /**
  * A multipart form carrying the local app file under the hub's field name. Upload APIs take one
  * regular file, so anything else (an extracted `.app` directory, a missing path) is refused here,
@@ -121,16 +146,19 @@ export async function postHubAppUpload(
     service: string;
     endpoint: string | URL;
     clientVersion: string;
+    env: Readonly<EnvMap>;
     auth: HubCredentials;
     readAppReference: (body: unknown) => string | undefined;
   },
   signal?: AbortSignal,
 ): Promise<string> {
+  const endpoint = await admitCredentialedEndpoint(options.endpoint, options.env);
   const timeoutSignal = AbortSignal.timeout(HUB_APP_UPLOAD_TIMEOUT_MS);
   let response: Response;
   let json: unknown;
   try {
-    response = await fetch(options.endpoint, {
+    response = await fetch(endpoint, {
+      redirect: 'manual',
       method: 'POST',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
@@ -139,9 +167,10 @@ export async function postHubAppUpload(
       body: form,
       signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
     });
+    await (await loadResponseBody()).refuseRedirect(response);
     json = await readProviderJsonBody(response);
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || error instanceof AppError) throw error;
     const timedOut = timeoutSignal.aborted;
     throw new AppError(
       'COMMAND_FAILED',
@@ -255,6 +284,7 @@ export async function fetchProviderVerificationJson(
   endpoint: string | URL,
   options: {
     clientVersion: string;
+    env: Readonly<EnvMap>;
     /** Omitted for a public catalog endpoint. */
     auth?: { username: string; accessKey: string };
     hints: ProviderJsonFailureHints;
@@ -262,14 +292,19 @@ export async function fetchProviderVerificationJson(
 ): Promise<unknown> {
   const { service, unauthorizedHint, networkHint } = options.hints;
   const serviceHint = `Retry connect or check the ${service} service status.`;
+  const destination = options.auth
+    ? await admitCredentialedEndpoint(endpoint, options.env)
+    : endpoint;
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch(destination, {
+      redirect: options.auth ? 'manual' : 'follow',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         ...(options.auth ? { Authorization: basicAuthHeader(options.auth) } : {}),
       },
       signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
     });
+    if (options.auth) await (await loadResponseBody()).refuseRedirect(response);
     if (!response.ok) {
       const unauthorized = response.status === 401 || response.status === 403;
       throw new AppError(
@@ -281,7 +316,8 @@ export async function fetchProviderVerificationJson(
         },
       );
     }
-    const json = await readProviderJsonBody(response);
+    // A catalog or app list may be a large inventory.
+    const json = await readProviderJsonBody(response, 'large');
     if (json === undefined) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -309,22 +345,27 @@ export async function fetchProviderSessionDetails(
   endpoint: string | URL,
   options: {
     clientVersion: string;
+    env: Readonly<EnvMap>;
     auth: { username: string; accessKey: string };
     service: string;
   },
 ): Promise<Record<string, unknown>> {
+  const destination = await admitCredentialedEndpoint(endpoint, options.env);
   let response: Response;
   let json: unknown;
   try {
-    response = await fetch(endpoint, {
+    response = await fetch(destination, {
+      redirect: 'manual',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         Authorization: basicAuthHeader(options.auth),
       },
       signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
     });
+    await (await loadResponseBody()).refuseRedirect(response);
     json = await readProviderJsonBody(response);
   } catch (error) {
+    if (error instanceof AppError) throw error;
     throw new AppError(
       'COMMAND_FAILED',
       `${options.service} session details lookup failed.`,
@@ -346,8 +387,12 @@ export async function fetchProviderSessionDetails(
 }
 
 /** A provider response body parsed as JSON, or `undefined` when it is empty or not JSON (a gateway error page). */
-async function readProviderJsonBody(response: Response): Promise<unknown> {
-  const text = await response.text();
+async function readProviderJsonBody(response: Response, budget?: 'large'): Promise<unknown> {
+  const { PROVIDER_LARGE_BODY_LIMIT_BYTES, readBoundedResponseText } = await loadResponseBody();
+  const text = await readBoundedResponseText(
+    response,
+    budget === 'large' ? PROVIDER_LARGE_BODY_LIMIT_BYTES : undefined,
+  );
   if (text.length === 0) return undefined;
   try {
     return JSON.parse(text) as unknown;

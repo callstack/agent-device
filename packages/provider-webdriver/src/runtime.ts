@@ -1,3 +1,4 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import type {
   CloudArtifactProvider,
   CloudArtifactsResult,
@@ -90,6 +91,7 @@ export type CloudWebDriverPrepareSession = (params: {
 
 export type CloudWebDriverRuntimeOptions = {
   clientVersion: string;
+  env: Readonly<EnvMap>;
   diagnostics?: WebDriverClientOptions['diagnostics'];
   provider: string;
   endpoint: string | URL;

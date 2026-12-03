@@ -53,12 +53,14 @@ function createTestMuWebDriver(host: ProviderPluginHost): CloudWebDriverRuntimeO
   ) {
     return await listTestMuCloudArtifacts(provider, providerSessionId, {
       clientVersion: host.clientVersion,
+      env,
       ...requireTestMuCredentials(env, 'TestMu AI artifact lookup'),
       endpoint: env.TESTMU_API_ENDPOINT,
     });
   }
   return {
     clientVersion: host.clientVersion,
+    env,
     diagnostics: host.diagnostics,
     provider: 'testmu',
     profileFields: TESTMU_PROFILE_FIELDS,
@@ -82,7 +84,7 @@ function createTestMuWebDriver(host: ProviderPluginHost): CloudWebDriverRuntimeO
       );
       const upload = {
         clientVersion: host.clientVersion,
-
+        env,
         ...credentials,
         deviceType,
         endpoint: uploadEndpoint,

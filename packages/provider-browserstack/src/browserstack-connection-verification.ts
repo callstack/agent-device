@@ -1,3 +1,4 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
 import type {
@@ -28,9 +29,12 @@ export type BrowserStackConnectionVerification = ProviderConnectionVerification 
   project?: never;
 };
 
+/** The host facts a connection check sends with every credentialed request. */
+type ProviderRequestClient = { clientVersion: string; env: Readonly<EnvMap> };
+
 export async function verifyBrowserStackConnection(
   options: BrowserStackConnectionVerificationOptions,
-  clientVersion: string,
+  client: ProviderRequestClient,
 ): Promise<BrowserStackConnectionVerification> {
   const { parseBrowserStackAppReference } = await import('./browserstack.ts');
   const { sameOsVersion } = await import('@agent-device/provider-webdriver/plugin');
@@ -39,7 +43,7 @@ export async function verifyBrowserStackConnection(
   const devices = await fetchBrowserStackJson(
     options.devicesEndpoint ?? BROWSERSTACK_DEVICES_ENDPOINT,
     auth,
-    clientVersion,
+    client,
   );
   const matchedDevice = readBrowserStackDevices(devices).find(
     (device) =>
@@ -57,7 +61,7 @@ export async function verifyBrowserStackConnection(
     );
   }
 
-  const app = await verifyBrowserStackApp(providerApp, options, auth, clientVersion);
+  const app = await verifyBrowserStackApp(providerApp, options, auth, client);
   return {
     provider: 'browserstack',
     service: 'BrowserStack',
@@ -79,14 +83,14 @@ async function verifyBrowserStackApp(
   app: string,
   options: BrowserStackConnectionVerificationOptions,
   auth: { username: string; accessKey: string },
-  clientVersion: string,
+  client: ProviderRequestClient,
 ): Promise<ProviderConnectionResource> {
   const { isBrowserStackAppReference } = await import('./providers.ts');
   if (isBrowserStackAppReference(app)) {
     const apps = await fetchBrowserStackJson(
       options.appsEndpoint ?? BROWSERSTACK_APPS_ENDPOINT,
       auth,
-      clientVersion,
+      client,
     );
     const matched = readBrowserStackApps(apps).find((entry) => entry.reference === app);
     if (!matched) {
@@ -117,11 +121,11 @@ async function verifyBrowserStackApp(
 async function fetchBrowserStackJson(
   endpoint: string | URL,
   auth: { username: string; accessKey: string },
-  clientVersion: string,
+  client: ProviderRequestClient,
 ): Promise<unknown> {
   const { fetchProviderVerificationJson } = await import('@agent-device/provider-webdriver/plugin');
   return await fetchProviderVerificationJson(endpoint, {
-    clientVersion,
+    ...client,
     auth,
     hints: {
       service: 'BrowserStack',

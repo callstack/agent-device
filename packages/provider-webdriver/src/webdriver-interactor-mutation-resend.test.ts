@@ -84,6 +84,7 @@ async function connectedWebDriverInteractor(options: {
   globalThis.fetch = fetch;
   const client = new WebDriverClient({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 20, retryDelayMs: 5, sessionCreateTimeoutMs: 20 },
     diagnostics: { emit: emitDiagnostic },

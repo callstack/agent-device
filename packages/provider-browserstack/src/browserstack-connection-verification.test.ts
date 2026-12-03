@@ -3,7 +3,7 @@ import { afterEach, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { verifyBrowserStackConnection } from './browserstack-connection-verification.ts';
 
-const CLIENT_VERSION = '1.2.3';
+const CLIENT_VERSION = { clientVersion: '1.2.3', env: {} };
 
 const browserStackOptions = {
   username: 'browser-user',
