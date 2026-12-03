@@ -159,7 +159,9 @@ BUILD_CONSOLE_PATTERN='(^|: )((fatal )?error|warning): |^ld: |^\*\* .* \*\*$|^Th
 } | tee "$BUILD_LOG" | { grep --line-buffered -E "$BUILD_CONSOLE_PATTERN" || true; }
 BUILD_STATUS="$(cat "$BUILD_STATUS_FILE")"
 if [ "$BUILD_STATUS" -ne 0 ]; then
-  echo "xcodebuild exited with status $BUILD_STATUS. Full log: $BUILD_LOG" >&2
+  # Lanes that do not upload the log still get the failure context.
+  echo "xcodebuild exited with status $BUILD_STATUS. Last 50 lines of $BUILD_LOG:" >&2
+  tail -n 50 "$BUILD_LOG" >&2
   exit "$BUILD_STATUS"
 fi
 echo "Full xcodebuild log: $BUILD_LOG"
