@@ -27,8 +27,28 @@ private struct RecordedSurfaceDispatch {
   let displayID: UInt
   let start: CGPoint
   let end: CGPoint?
-  let orientation: Int
+  /// Nil for a simulator HID tap, whose point is already in native portrait points.
+  let orientation: Int?
 }
+
+#if targetEnvironment(simulator)
+/// Stands in for a prepared `RunnerSimulatorTouch`: records its tap as the probe's dispatch.
+@MainActor
+private final class LitPanelSimulatorTouch: NSObject {
+  let window: AnyObject?
+
+  init(window: AnyObject?) {
+    self.window = window
+  }
+
+  @objc(dispatchTapAtPoint:screenSize:touchDown:)
+  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    touchDown.pointee = true
+    LitPanelBookingProbe.record(window: window, orientation: nil, start: point)
+    return nil
+  }
+}
+#endif
 
 @MainActor
 private final class LitPanelBookingProbe: NSObject {
@@ -135,12 +155,13 @@ private final class LitPanelBookingProbe: NSObject {
     return unsafeBitCast(SurfaceSelectorQuery(elements), to: XCUIElementQuery.self)
   }
 
-  @objc(synthesizeTapWithApplication:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:)
-  class func synthesizeTap(_ app: AnyObject, resolvedWindow: AnyObject?, interfaceOrientation: Int, point: CGPoint,
-                          deadline: NSDate?, errorMessage: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Int {
-    record(window: resolvedWindow, orientation: interfaceOrientation, start: point)
-    return 0
+#if targetEnvironment(simulator)
+  @objc(prepareWithApplication:resolvedWindow:failure:)
+  class func prepareSimulatorTouch(_ app: AnyObject, resolvedWindow: AnyObject?,
+                                   failure: AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject? {
+    LitPanelSimulatorTouch(window: resolvedWindow)
   }
+#endif
 
   @objc(synthesizeDragWithApplication:resolvedWindow:interfaceOrientation:drag:dispatched:)
   class func synthesizeDrag(_ app: AnyObject, resolvedWindow: AnyObject?, interfaceOrientation: Int,
@@ -166,7 +187,7 @@ private final class LitPanelBookingProbe: NSObject {
     return nil
   }
 
-  private static func record(window: AnyObject?, orientation: Int, start: CGPoint, end: CGPoint? = nil) {
+  static func record(window: AnyObject?, orientation: Int?, start: CGPoint, end: CGPoint? = nil) {
     var display: UInt = 0
     if let window { _ = RunnerResolveWindowDisplayID(window, &display) }
     dispatches.append(RecordedSurfaceDispatch(window: window, displayID: display, start: start, end: end, orientation: orientation))
@@ -287,7 +308,6 @@ extension RunnerTests {
               let dispatch = try XCTUnwrap(LitPanelBookingProbe.dispatches.first)
               XCTAssertEqual(dispatch.displayID, 3)
               XCTAssertEqual(dispatch.start, CGPoint(x: 200, y: 150))
-              XCTAssertEqual(dispatch.orientation, RunnerInterfaceOrientation.portrait)
             }
           }
         }
@@ -393,7 +413,6 @@ extension RunnerTests {
         XCTAssertEqual(LitPanelBookingProbe.dispatches.count, 1)
         let dispatch = try XCTUnwrap(LitPanelBookingProbe.dispatches.first)
         XCTAssertEqual(dispatch.displayID, 1)
-        XCTAssertEqual(dispatch.orientation, RunnerInterfaceOrientation.landscapeRight)
         XCTAssertEqual(dispatch.start, CGPoint(x: 624, y: 300))
         XCTAssertTrue(dispatch.window === LitPanelBookingProbe.window)
         XCTAssertEqual((dispatch.window as? XCUIElement)?.frame, CGRect(x: 224, y: 207, width: 386, height: 682))
@@ -765,10 +784,14 @@ extension RunnerTests {
       (#selector(getter: XCUIElement.frame), #selector(getter: LitPanelBookingProbe.frame)),
       (#selector(XCUIElement.descendants(matching:)), #selector(LitPanelBookingProbe.descendants(matching:))),
     ].map { (class_getInstanceMethod(windowClass, $0.0), class_getInstanceMethod(LitPanelBookingProbe.self, $0.1)) }
-    let synthesisSwap = (
-      class_getClassMethod(RunnerSynthesizedGesture.self, NSSelectorFromString("synthesizeTapWithApplication:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:")),
-      class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.synthesizeTap(_:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:)))
-    )
+#if targetEnvironment(simulator)
+    let tapSwaps: [(Method?, Method?)] = [(
+      class_getClassMethod(RunnerSimulatorTouch.self, NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")),
+      class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.prepareSimulatorTouch(_:resolvedWindow:failure:)))
+    )]
+#else
+    let tapSwaps: [(Method?, Method?)] = []
+#endif
     let dragStub = class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.synthesizeDrag(_:resolvedWindow:interfaceOrientation:drag:dispatched:)))
     let composedSwaps: [(Method?, Method?)] = [
       (class_getInstanceMethod(try XCTUnwrap(object_getClass(app)), NSSelectorFromString("keyboards")),
@@ -806,7 +829,7 @@ extension RunnerTests {
       litPanelState.panel = nil
       litPanelState.surface = nil
     }
-    for (method, stub) in swaps + (composed ? attributeSwaps + [synthesisSwap] + composedSwaps : []) {
+    for (method, stub) in swaps + (composed ? attributeSwaps + tapSwaps + composedSwaps : []) {
       let method = try XCTUnwrap(method)
       let stub = try XCTUnwrap(stub)
       originals.append((method, method_setImplementation(method, method_getImplementation(stub))))

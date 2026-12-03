@@ -429,9 +429,12 @@ The reason: those sources can diverge from full-screen screenshot coordinates on
 On an iOS Simulator, the runner dispatches a synthesized tap as one touchscreen HID contact from inside the simulator.
 The contact goes down at the resolved native point, holds 50 ms, and lifts, as the XCTest tap record does.
 It uses the touchscreen sender of the app's display, the same sender the screen-edge touch uses.
-The XCTest event record is used only when the HID contact cannot be prepared, because then nothing was sent.
+A synthesized simulator tap has no XCTest event record and no XCUICoordinate fallback.
+If the HID contact cannot be prepared, or does not go down, the tap answers `UNSUPPORTED_OPERATION` with the HID reason and a hint, and sends nothing.
+These cases include missing IOKit symbols, a missing, ambiguous, or unrecognized touchscreen service, an unreadable display size, and HID client or event creation failures before touch-down.
+They are a broken simulator runtime, so the refusal surfaces them, as the screen-edge touch does.
 A contact that went down and then failed answers `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`, and no fallback repeats it.
-Physical devices keep the XCTest event record, because only a simulator accepts this HID dispatch.
+Physical devices keep the XCTest event record and may use its XCUICoordinate fallback when the accessibility tree is readable, because only a simulator accepts this HID dispatch.
 
 The reason: XCTest event synthesis spends about 280 ms of its own round trip on every tap, and the HID contact returns when the finger lifts.
 The runner process is inside the simulator, so provider simulators get the same route as local ones.

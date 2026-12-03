@@ -29,55 +29,52 @@ extension RunnerTests {
       imp_removeBlock(replacement)
     })
   }
-
-  /// Makes private tap synthesis fail until the returned closure restores it.
-  func forceSynthesizedTapFailure() throws -> () -> Void {
-    let selector = NSSelectorFromString("synthesizeTapWithApplication:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:")
-    let synthesizedTapMethod = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, selector))
-    let failureStubMethod = try XCTUnwrap(class_getClassMethod(RunnerTapSynthesisStub.self, selector))
-    let originalImplementation = method_getImplementation(synthesizedTapMethod)
-    method_setImplementation(synthesizedTapMethod, method_getImplementation(failureStubMethod))
-    let restoreSimulatorHIDTap = try disableSimulatorHIDTap()
-    let status = RunnerTapSynthesisStub.status
-    RunnerTapSynthesisStub.status = .failed
-    return {
-      restoreSimulatorHIDTap()
-      RunnerTapSynthesisStub.status = status
-      RunnerTapSynthesisStub.interruptionHandlingDisabled = nil
-      method_setImplementation(synthesizedTapMethod, originalImplementation)
-    }
-  }
 }
 #endif
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
-#if os(iOS)
+#if os(iOS) && targetEnvironment(simulator)
+  /// On a simulator a synthesized tap whose HID contact cannot be prepared refuses with the HID
+  /// reason; no XCTest coordinate tap stands in for it, even on a healthy tree.
   @MainActor
-  func testSelectorTapFallsBackToXCTestCoordinateWhenPrivateSynthesisFails() throws {
-    let restoreSynthesizedTap = try forceSynthesizedTapFailure()
+  func testSelectorTapRefusesWithoutAnXCTestCoordinateWhenTheSimulatorHIDTapCannotBePrepared() throws {
+    try assertSelectorTapRefusesWithoutAnXCTestCoordinate(stubbedBy: makeSimulatorHIDTapUnavailable)
+  }
+
+  /// A prepared touch whose contact never went down sent nothing, so it refuses like an unprepared
+  /// one and no XCTest coordinate tap replaces it.
+  @MainActor
+  func testSelectorTapRefusesWithoutAnXCTestCoordinateWhenThePreparedContactNeverWentDown() throws {
+    try assertSelectorTapRefusesWithoutAnXCTestCoordinate(stubbedBy: makeSimulatorHIDContactNeverDown)
+  }
+
+  @MainActor
+  private func assertSelectorTapRefusesWithoutAnXCTestCoordinate(stubbedBy stub: () throws -> () -> Void) throws {
+    let restoreHIDTap = try stub()
     app.launch()
     mainOwned.app = app
     mainOwned.accessibilityHealth = .healthy
+    let taps = try observeCoordinateTaps()
     defer {
-      restoreSynthesizedTap()
+      taps.restore()
+      restoreHIDTap()
       invalidateCachedTarget(reason: "unit_test_cleanup")
       app.terminate()
     }
     let command = try runnerCommandFixture(
-      #"{"command":"tap","commandId":"selector-tap-fallback","selectorKey":"label","selectorValue":"Agent Device Runner","synthesized":true}"#
+      #"{"command":"tap","commandId":"selector-tap-hid-refusal","selectorKey":"label","selectorValue":"Agent Device Runner","synthesized":true}"#
     )
 
     let response = try executeOnMainPrepared(command: command, activeApp: app)
 
-    XCTAssertTrue(response.ok)
-    XCTAssertEqual(response.data?.message, "tapped")
-    XCTAssertEqual(response.data?.gestureFallback, "xctest-coordinate-tap")
-    XCTAssertEqual(response.data?.gestureFallbackMessage, "forced private synthesis failure")
-    XCTAssertEqual(
-      response.data?.gestureFallbackHint,
-      "Falling back to XCTest coordinate tap may be slower and can still need a healthy accessibility tree."
-    )
+    let refusal = Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure)
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, "UNSUPPORTED_OPERATION")
+    XCTAssertEqual(response.error?.message, refusal.message)
+    XCTAssertEqual(response.error?.hint, refusal.hint)
+    XCTAssertNil(response.data?.gestureFallback)
+    XCTAssertEqual(taps.observer.count, 0)
   }
 #endif
 

@@ -173,12 +173,19 @@ extension RunnerTests {
   ) throws -> SynthesizedGestureAttempt {
     var outcome: RunnerInteractionOutcome?
     let timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double)
+    let gestureStartUptimeMs = currentUptimeMs()
     do {
       timing = try measureGesture { outcome = try synthesize() }
     } catch let unknown as RunnerGestureOutcomeUnknown {
       // A gesture that may have run is never repeated through a fallback.
       logSynthesizedGesturePolicyDecision(kind: kind, context: context, fallbackAttempted: false)
       throw unknown
+    } catch let refusal as RunnerGestureRefusedWithoutFallback {
+      logSynthesizedGesturePolicyDecision(kind: kind, context: context, fallbackAttempted: false)
+      return .refused(
+        timing: (gestureStartUptimeMs, currentUptimeMs()),
+        refusal: .unsupported(message: refusal.message, hint: refusal.hint)
+      )
     }
     guard let outcome else {
       logSynthesizedGesturePolicyDecision(kind: kind, context: context, fallbackAttempted: false)

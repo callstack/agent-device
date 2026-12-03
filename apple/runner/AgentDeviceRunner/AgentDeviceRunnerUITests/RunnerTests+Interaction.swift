@@ -20,6 +20,14 @@ struct RunnerGestureOutcomeUnknown: Error {
   let hint: String?
 }
 
+/// A synthesized gesture that sent nothing and that no XCTest gesture may replace: on a simulator a
+/// tap whose touchscreen HID contact cannot be sent. Thrown rather than returned so that no fallback
+/// policy answers it; `performSynthesizedGesture` turns it into an `UNSUPPORTED_OPERATION` refusal.
+struct RunnerGestureRefusedWithoutFallback: Error {
+  let message: String
+  let hint: String?
+}
+
 private struct RunnerUnsupportedOperationError: LocalizedError {
   let message: String
 

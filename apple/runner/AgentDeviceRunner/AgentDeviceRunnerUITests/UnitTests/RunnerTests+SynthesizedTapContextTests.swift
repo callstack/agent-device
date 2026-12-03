@@ -107,6 +107,28 @@ extension RunnerTests {
     )
   }
 
+  /// A refusal that no XCTest gesture may replace stays the answer on a healthy tree, where any
+  /// other tap refusal takes the XCTest fallback, and no windows query runs to decide it.
+  @MainActor
+  func testRefusalWithoutFallbackSkipsTheXCTestFallbackOnAHealthyTree() throws {
+    let health = mainOwned.accessibilityHealth
+    defer { mainOwned.accessibilityHealth = health }
+    mainOwned.accessibilityHealth = .healthy
+
+    let (attempt, queries) = try countingElementQueries {
+      try performSynthesizedGesture(app, kind: .coordinateTap, context: nil) {
+        throw RunnerGestureRefusedWithoutFallback(message: "injected refusal", hint: "injected hint")
+      }
+    }
+
+    XCTAssertEqual(queries, 0)
+    guard case .refused(_, .unsupported(let message, let hint)) = attempt else {
+      return XCTFail("the refusal must not take the XCTest fallback: \(attempt)")
+    }
+    XCTAssertEqual(message, "injected refusal")
+    XCTAssertEqual(hint, "injected hint")
+  }
+
   /// A resolved window that fills an iPhone's only screen routes its records to that screen, so
   /// dispatch does not re-read the window; the window stays on the context for its other reads.
   @MainActor
