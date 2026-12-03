@@ -227,7 +227,7 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
   });
 }
 
-export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
   if (!request.internal?.publicNetworkOnly) return;
   if (device.platform !== 'web' || request.command === 'close') return;
   throw new AppError(
