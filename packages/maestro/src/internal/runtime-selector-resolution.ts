@@ -11,8 +11,7 @@ import {
   selectMaestroPositionMatches,
   type MaestroPositionRelation,
 } from './runtime-target-position.ts';
-import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
-import { assertMaestroRegexSupported } from './selector-regex.ts';
+import { compileMaestroSelector, matchesMaestroTypedSelector } from './runtime-target-policy.ts';
 
 export type MaestroSelectorResolution = {
   /** Relation-composed matches in snapshot order, before this selector's own index. */
@@ -167,12 +166,11 @@ function resolveWithoutOwnIndex(
     containsDescendants,
     ...leaf
   } = selector;
-  for (const pattern of [leaf.id, leaf.text]) {
-    if (pattern !== undefined) assertMaestroRegexSupported(pattern);
+  let matches = [...snapshot.nodes];
+  if (hasMaestroLeafSelectorFields(leaf)) {
+    const matcher = compileMaestroSelector(leaf);
+    matches = matches.filter((node) => matchesMaestroTypedSelector(node, matcher));
   }
-  let matches = hasMaestroLeafSelectorFields(leaf)
-    ? snapshot.nodes.filter((node) => matchesMaestroTypedSelector(node, leaf))
-    : [...snapshot.nodes];
 
   if (childOf) {
     const parentIndexes = new Set(resolve(childOf).indexed.map((node) => node.index));

@@ -1,52 +1,54 @@
 import { expect, test } from 'vitest';
-import { literalFromMaestroRegex, matchesMaestroRegex } from '../selector-regex.ts';
+import { compileMaestroRegex, literalFromMaestroRegex } from '../selector-regex.ts';
 
-test('matches Maestro regex as case-insensitive full patterns', () => {
-  expect(matchesMaestroRegex('Item 22\nready', String.raw`item \d{2}.+ready`)).toBe(true);
-  expect(matchesMaestroRegex('Item 22 ready later', 'Item 22 ready')).toBe(false);
-  expect(matchesMaestroRegex('Item [ready', 'item [ready')).toBe(true);
-});
-
-const unsafe = { details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }) };
+const matches = (value: string, pattern: string) => compileMaestroRegex(pattern)(value);
 
 test.each([
-  '(a+)+$',
-  '(a|a)+$',
-  '(a*)*b',
-  'a*b*a*',
-  'a+(?:|a)a+b',
-  String.raw`(\w+)\1`,
-  '(?=a)a',
-  '.*a.*b.*',
-  `${'a?'.repeat(40)}${'a'.repeat(40)}`,
-])('refuses catastrophic pattern %s', (pattern) => {
-  expect(() => matchesMaestroRegex('aaaa', pattern)).toThrowError(expect.objectContaining(unsafe));
+  [String.raw`item \d{2}.+ready`, 'Item 22\nready'],
+  [String.raw`Item \d+`, 'header\nItem 22\nfooter'],
+  ['^item.$', 'ITEM\n'],
+  ['item 2(2|3)', 'Item 22 ready later'],
+  [String.raw`caf\u00e9`, 'CAFÉ'],
+])('maps %s to the JavaScript ^(?:pattern)$ ims result', (pattern, value) => {
+  expect(matches(value, pattern)).toBe(new RegExp(`^(?:${pattern})$`, 'ims').test(value));
 });
 
-test.each([
-  [String.raw`\d+ of \d+`, '3 of 10'],
-  [String.raw`\w+ \w+`, 'Hello world'],
-  [String.raw`\S+ \S+`, 'Hello world'],
-  ['(Login|Sign in)', 'sign in'],
-  ['.*ready.*', 'Item is ready now'],
-])('accepts common pattern %s', (pattern, value) => {
-  expect(matchesMaestroRegex(value, pattern)).toBe(true);
-});
-
-test('refuses regex patterns and values over the length caps', () => {
-  expect(() => matchesMaestroRegex('a', `${'a'.repeat(256)}.*`)).toThrowError(
-    expect.objectContaining(unsafe),
-  );
-  expect(() => matchesMaestroRegex('a'.repeat(4097), 'a+')).toThrowError(
-    expect.objectContaining(unsafe),
-  );
-});
-
-test('compares patterns without regex syntax as literals', () => {
+test('compares invalid JavaScript patterns and patterns without regex syntax as literals', () => {
+  expect(matches('Item [ready', 'item [ready')).toBe(true);
   const long = 'x'.repeat(1000);
-  expect(matchesMaestroRegex(long.toUpperCase(), long)).toBe(true);
-  expect(matchesMaestroRegex('y', long)).toBe(false);
+  expect(matches(long.toUpperCase(), long)).toBe(true);
+  expect(matches('y', long)).toBe(false);
 });
+
+test.each([
+  ['.*Welcome.*back.*', 'Oh, welcome Ann, glad to have you back!'],
+  ['Welcome( back)?', 'Welcome back'],
+  ['(Sign in|Log in)', 'log in'],
+  [String.raw`\d+ of \d+`, '3 of 10'],
+  ['.*ready', `${'x'.repeat(10_000)} ready`],
+])('matches %s', (pattern, value) => {
+  expect(matches(value, pattern)).toBe(true);
+});
+
+test.each(['(a+)+$', '(a|a)*b'])(
+  'matches %s over a non-matching input in linear time',
+  (pattern) => {
+    const started = performance.now();
+    expect(matches(`${'a'.repeat(30)}!`, pattern)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
+  },
+);
+
+test.each([String.raw`(\w+)\1`, '(?=a)a', '(?<=a)b', `${'a'.repeat(256)}.*`])(
+  'refuses %s with the typed reason',
+  (pattern) => {
+    expect(() => compileMaestroRegex(pattern)).toThrowError(
+      expect.objectContaining({
+        details: expect.objectContaining({ reason: 'maestro_selector_regex_unsafe' }),
+      }),
+    );
+  },
+);
 
 test('extracts only patterns that are exact literals', () => {
   expect(literalFromMaestroRegex('checkout-submit')).toBe('checkout-submit');

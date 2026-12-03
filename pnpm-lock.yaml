@@ -739,12 +739,12 @@ importers:
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
-      '@eslint-community/regexpp':
-        specifier: 4.12.2
-        version: 4.12.2
       agent-device:
         specifier: workspace:*
         version: link:../..
+      re2js:
+        specifier: 2.10.0
+        version: 2.10.0
       undici:
         specifier: 7.30.1
         version: 7.30.1
@@ -5290,6 +5290,10 @@ packages:
 
   radix3@1.1.2:
     resolution: {integrity: sha512-b484I/7b8rDEdSDKckSSBA8knMpcdsXudlE/LNL639wFoHKwLbEkQFZHWEYwDC0wa0FKUcCY+GAF73Z7wxNVFA==}
+
+  re2js@2.10.0:
+    resolution: {integrity: sha512-/P6FNnLbHjXJMRF1dPoZoVTyHvFcuVhbDpzml9DPMlbeErYlZ18GueAaG9GhYhAm/9AN7i7Y6crmDrLX0DeJ4Q==}
+    engines: {node: '>=20.0.0'}
 
   readdirp@5.1.1:
     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
@@ -9882,6 +9886,8 @@ snapshots:
   quansync@1.0.0: {}
 
   radix3@1.1.2: {}
+
+  re2js@2.10.0: {}
 
   readdirp@5.1.1: {}
 

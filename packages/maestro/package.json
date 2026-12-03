@@ -45,7 +45,7 @@
     "@agent-device/selectors": "workspace:*",
     "agent-device": "workspace:*",
     "@agent-device/plugins": "workspace:*",
-    "@eslint-community/regexpp": "4.12.2"
+    "re2js": "2.10.0"
   },
   "scripts": {
     "build": "tsdown --config ../../build/maestro/tsdown.config.ts",

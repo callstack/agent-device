@@ -1026,7 +1026,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `maestro_selector_regex_unsafe` | The selector pattern or the text matched against it exceeds the bounded matcher's limits. |
+| `maestro_selector_regex_unsafe` | The selector pattern exceeds 256 characters or needs backreferences or lookaround. |
 
 ### Metro reload
 

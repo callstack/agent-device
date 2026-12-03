@@ -26,7 +26,7 @@ import {
   resolveMaestroReplayStartIndex,
 } from './replay-plan.ts';
 import type { MaestroReplayPlan } from './replay-plan-types.ts';
-import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
+import { compileMaestroSelector, matchesMaestroTypedSelector } from './runtime-target-policy.ts';
 import { rankMaestroCandidates } from './runtime-target-ranking.ts';
 
 const flowProgram = Symbol('maestroFlowProgram');
@@ -307,7 +307,7 @@ function suggestionBasis(
     selector.text !== undefined &&
     matchesMaestroTypedSelector(
       { ...node, label: undefined, value: undefined },
-      { text: selector.text },
+      compileMaestroSelector({ text: selector.text }),
     )
   ) {
     return 'id';
