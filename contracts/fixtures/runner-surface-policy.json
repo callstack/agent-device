@@ -11,6 +11,7 @@
   "findText": "app-windows",
   "querySelector": "app-windows",
   "readText": "app-windows",
+  "touchReceiver": "none",
   "snapshot": "app-windows",
   "snapshotBridge": "none",
   "screenshot": "observed-screen",

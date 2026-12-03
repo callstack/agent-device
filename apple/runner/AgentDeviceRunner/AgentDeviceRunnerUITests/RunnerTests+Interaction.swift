@@ -537,6 +537,26 @@ extension RunnerTests {
     )
   }
 
+  /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up to
+  /// the first element that holds the target's frame. Snapshot rects and tap points are in the app's
+  /// space and the hit test is in screen space, so the read is measured only while the app fills
+  /// the screen.
+  @MainActor
+  func probeTouchReceiver(app: XCUIApplication, point: CGPoint, targetFrame: CGRect) -> Response {
+#if os(iOS)
+    if Self.fullScreenFrame(of: app, soleScreenSize: { commandSoleScreenSize() }).isNull {
+      return Response(ok: true, data: DataPayload(receiverRead: "windowed"))
+    }
+    if let chain = RunnerAXSnapshotBridge.touchReceiverChain(at: point, targetFrame: targetFrame) {
+      let elements = chain.compactMap(TouchReceiverElementPayload.init)
+      if elements.count == chain.count {
+        return Response(ok: true, data: DataPayload(receiverRead: "measured", receiverChain: elements))
+      }
+    }
+#endif
+    return Response(ok: true, data: DataPayload(receiverRead: "failed"))
+  }
+
   func queryElement(app: XCUIApplication, selectorKey: String, selectorValue: String) throws -> Response {
     // querySelector is a read — it backs get/is/wait and the offscreen-refusal
     // double-check, none of which mutate. The fail-closed raw-match rule exists

@@ -107,6 +107,15 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 + (NSInteger)processIdentifierOfElementAtPoint:(CGPoint)point
   NS_SWIFT_NAME(processIdentifierOfElement(at:));
 
+/// The element that testmanagerd hit-tests at a screen point, then its accessibility ancestors,
+/// nearest first. Each entry holds `rect` and, when set, `identifier` and `label`. The walk
+/// ends at the first element larger than `targetFrame` that holds it, or at the root. Call it
+/// on the main thread. Nil when the hit test or any read fails, or the walk does not end within
+/// one second.
++ (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
+                                                                    targetFrame:(CGRect)targetFrame
+  NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:));
+
 /// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
 /// vanished or whose re-rooted request fails must count as missed, never as drained.
 + (nullable NSDictionary *)extendSnapshotFrontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers

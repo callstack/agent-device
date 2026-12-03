@@ -29,6 +29,12 @@ static NSString *const RunnerAXCustomActionsAttribute = @"XC_kAXXCAttributeCusto
 // swallow the whole capture's budget and starve every remaining candidate.
 static const NSTimeInterval RunnerAXCustomActionReadTimeout = 1.0;
 static const NSTimeInterval RunnerAXElementAtPointTimeout = 1.0;
+// Bounds the whole touch receiver walk: the hit test and every read of every element it visits.
+static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
+// The walk visits the hit element and at most this many ancestors in all.
+static const NSUInteger RunnerAXTouchReceiverMaxElements = 32;
+// Points by which an element's frame may miss the target's and still hold it.
+static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 
 // The AX call is a synchronous XPC round trip that cannot be cancelled once issued, so the
 // timeout above only frees the caller — the call keeps running. Containment needs both parts:
@@ -716,12 +722,19 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
 + (NSInteger)processIdentifierOfElementAtPoint:(CGPoint)point
 {
-  // The AX client's own hit test is macOS-only; on iOS the runner daemon session asks testmanagerd.
+  id element = [self elementAtPoint:point];
+  return nil == element ? 0 : [self integerFrom:element selectorName:@"processIdentifier"];
+}
+
+// The AX client's own hit test is macOS-only; on iOS the runner daemon session asks testmanagerd,
+// which answers on a physical device too. Nil when the hit test does not answer within one second.
++ (nullable id)elementAtPoint:(CGPoint)point
+{
   Class sessionClass = NSClassFromString(@"XCTRunnerDaemonSession");
   id session = [self objectFrom:sessionClass selectorName:@"sharedSession"];
   SEL selector = NSSelectorFromString(@"requestElementAtPoint:reply:");
   if (nil == session || ![session respondsToSelector:selector]) {
-    return 0;
+    return nil;
   }
   // The reply is asynchronous, so the wait is bounded. On timeout the box is never read, so a late
   // reply cannot race this thread.
@@ -737,15 +750,118 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       dispatch_semaphore_signal(finished);
     });
   } @catch (NSException *exception) {
-    return 0;
+    return nil;
   }
   long waited = dispatch_semaphore_wait(
     finished,
     dispatch_time(DISPATCH_TIME_NOW, (int64_t)(RunnerAXElementAtPointTimeout * NSEC_PER_SEC)));
-  if (waited != 0 || nil == box.firstObject) {
-    return 0;
+  return waited == 0 ? box.firstObject : nil;
+}
+
++ (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
+                                                                    targetFrame:(CGRect)targetFrame
+{
+  id axClient = [self accessibilityClient];
+  SEL attributesSelector = NSSelectorFromString(@"attributesForElement:attributes:error:");
+  if (nil == axClient || ![axClient respondsToSelector:attributesSelector]) {
+    NSLog(@"AGENT_DEVICE_RUNNER_TOUCH_RECEIVER_FAILED stage=client");
+    return nil;
   }
-  return [self integerFrom:box.firstObject selectorName:@"processIdentifier"];
+  NSString *identifierKey = @"XC_kAXXCAttributeIdentifier";
+  NSString *labelKey = @"XC_kAXXCAttributeLabel";
+  NSString *frameKey = @"XC_kAXXCAttributeFrame";
+  NSString *parentKey = @"XC_kAXXCAttributeParent";
+  NSArray *attributes = @[ identifierKey, labelKey, frameKey, parentKey ];
+  typedef id (*RunnerAXAttributesMsgSend)(id, SEL, id, id, NSError **);
+  RunnerAXAttributesMsgSend send = (RunnerAXAttributesMsgSend)objc_msgSend;
+  // The walk runs on the calling thread. testmanagerd delivers attribute replies through that
+  // thread's run loop, so a read from another queue while this thread waits stalls about 100 ms.
+  // Each read is a sub-millisecond round trip with no timeout of its own, so the deadline is
+  // checked between reads.
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
+  NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
+  NSString *stage = @"limit";
+  @try {
+    id current = [self elementAtPoint:point];
+    if (nil == current) {
+      stage = @"hit-test";
+    }
+    while (nil != current && chain.count < RunnerAXTouchReceiverMaxElements) {
+      if (deadline.timeIntervalSinceNow <= 0) {
+        stage = @"timeout";
+        break;
+      }
+      NSError *error = nil;
+      id values = send(axClient, attributesSelector, current, attributes, &error);
+      CGRect frame = CGRectNull;
+      if (![values isKindOfClass:NSDictionary.class] ||
+          ![self readFrame:((NSDictionary *)values)[frameKey] into:&frame]) {
+        stage = @"read";
+        break;
+      }
+      NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
+      entry[@"rect"] = @{
+        @"x": @(CGRectGetMinX(frame)),
+        @"y": @(CGRectGetMinY(frame)),
+        @"width": @(CGRectGetWidth(frame)),
+        @"height": @(CGRectGetHeight(frame)),
+      };
+      id identifier = ((NSDictionary *)values)[identifierKey];
+      if ([identifier isKindOfClass:NSString.class] && [identifier length] > 0) {
+        entry[@"identifier"] = identifier;
+      }
+      id label = ((NSDictionary *)values)[labelKey];
+      if ([label isKindOfClass:NSString.class] && [label length] > 0) {
+        entry[@"label"] = label;
+      }
+      [chain addObject:entry];
+      id parent = ((NSDictionary *)values)[parentKey];
+      // The walk stops at the first element larger than the target that holds it: no ancestor
+      // past it can be the target.
+      if ([self frame:frame holdsLargerThanTargetFrame:targetFrame] || nil == parent ||
+          [parent isKindOfClass:NSNull.class]) {
+        return chain;
+      }
+      current = parent;
+    }
+  } @catch (NSException *exception) {
+    stage = [NSString stringWithFormat:@"raised(%@)", exception.reason ?: exception.name];
+  }
+  NSLog(@"AGENT_DEVICE_RUNNER_TOUCH_RECEIVER_FAILED stage=%@ read=%lu", stage,
+        (unsigned long)chain.count);
+  return nil;
+}
+
++ (BOOL)readFrame:(id)value into:(CGRect *)frame
+{
+  CGRect read = CGRectNull;
+  if ([value isKindOfClass:NSValue.class] && strcmp([(NSValue *)value objCType], @encode(CGRect)) == 0) {
+    [(NSValue *)value getValue:&read];
+  } else if ([value isKindOfClass:NSDictionary.class]) {
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)value, &read)) {
+      return NO;
+    }
+  } else {
+    return NO;
+  }
+  if (CGRectIsNull(read) || CGRectIsInfinite(read)) {
+    return NO;
+  }
+  *frame = read;
+  return YES;
+}
+
++ (BOOL)frame:(CGRect)frame holdsLargerThanTargetFrame:(CGRect)target
+{
+  CGFloat tolerance = RunnerAXTouchReceiverFrameTolerance;
+  CGRect grown = CGRectInset(frame, -tolerance, -tolerance);
+  if (!CGRectContainsRect(grown, target)) {
+    return NO;
+  }
+  return fabs(CGRectGetMinX(frame) - CGRectGetMinX(target)) > tolerance ||
+      fabs(CGRectGetMinY(frame) - CGRectGetMinY(target)) > tolerance ||
+      fabs(CGRectGetMaxX(frame) - CGRectGetMaxX(target)) > tolerance ||
+      fabs(CGRectGetMaxY(frame) - CGRectGetMaxY(target)) > tolerance;
 }
 
 + (id)accessibilityApplicationForApplication:(XCUIApplication *)application axClient:(id)axClient

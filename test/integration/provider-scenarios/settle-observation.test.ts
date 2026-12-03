@@ -7,6 +7,7 @@ import {
   createAppleRunnerProviderFromTranscript,
   createRecordingAppleToolProvider,
   simctlDeviceLifecycleHandler,
+  iosRunnerTouchReceiverReachesTarget,
 } from './providers.ts';
 import { createProviderTranscript, type ProviderScenarioProviderEntry } from './transcript.ts';
 import { PARALLEL_PROVIDER_SCENARIO_TIMEOUT_MS } from './test-timeouts.ts';
@@ -178,6 +179,7 @@ test(
   { timeout: PARALLEL_PROVIDER_SCENARIO_TIMEOUT_MS },
   async () => {
     const runnerTranscript = createProviderTranscript([
+      iosRunnerTouchReceiverReachesTarget(),
       // The first capture after open settles over a quiet pair of first-screen reads.
       snapshotEntry(FIRST_SCREEN_NODES),
       snapshotEntry(FIRST_SCREEN_NODES),
@@ -281,12 +283,12 @@ test(
         assert.equal(followUpData.warning, undefined);
         assert.equal(followUpData.x, 200);
         assert.equal(followUpData.y, 522);
-        // The round trip settle exists to remove: the follow-up spends a tap and
-        // nothing else. Asserted directly, since a quiet-UI entry would happily
-        // serve a stray capture.
+        // The round trip settle exists to remove: the follow-up spends one
+        // touch receiver read and a tap, and no capture. Asserted directly,
+        // since a quiet-UI entry would happily serve a stray capture.
         assert.deepEqual(
           runnerTranscript.calls.slice(callsBeforeFollowUp).map((call) => call.command),
-          ['ios.runner.tap'],
+          ['ios.runner.touchReceiver', 'ios.runner.tap'],
         );
 
         runnerTranscript.assertComplete();
@@ -313,6 +315,7 @@ test('Provider-backed integration never-settled press --settle does not issue di
     },
   ];
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     // The first capture after open settles over a quiet pair of first-screen reads.
     snapshotEntry(FIRST_SCREEN_NODES),
     snapshotEntry(FIRST_SCREEN_NODES),
@@ -377,6 +380,7 @@ test('Provider-backed integration never-settled press --settle does not issue di
 
 test('Provider-backed integration modal-dismiss press --settle attaches the unchanged interactive tail', async () => {
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     // The first capture after open settles over a quiet pair of first-screen reads.
     snapshotEntry(FIRST_SCREEN_NODES),
     snapshotEntry(FIRST_SCREEN_NODES),
@@ -463,7 +467,7 @@ test('Provider-backed integration modal-dismiss press --settle attaches the unch
       assert.equal(followUpData.y, 322);
       assert.deepEqual(
         runnerTranscript.calls.slice(callsBeforeFollowUp).map((call) => call.command),
-        ['ios.runner.tap'],
+        ['ios.runner.touchReceiver', 'ios.runner.tap'],
       );
 
       runnerTranscript.assertComplete();
@@ -716,6 +720,7 @@ const FILL_SETTLED_NODES = [
 
 test('Provider-backed integration fill --settle summoning the keyboard still attaches the unchanged interactive tail', async () => {
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     // snapshot -i: issues refs; the first capture after open settles: one extra read
     snapshotEntry(FILL_BEFORE_NODES),
     snapshotEntry(FILL_BEFORE_NODES),
@@ -803,7 +808,7 @@ test('Provider-backed integration fill --settle summoning the keyboard still att
       assert.equal(followUpData.y, 202);
       assert.deepEqual(
         runnerTranscript.calls.slice(callsBeforeFollowUp).map((call) => call.command),
-        ['ios.runner.tap'],
+        ['ios.runner.touchReceiver', 'ios.runner.tap'],
       );
 
       runnerTranscript.assertComplete();
@@ -891,6 +896,7 @@ const CAROUSEL_SLIDE_2_NODES = [
 
 test('Provider-backed integration press --settle with text-only additions emits tail and admits follow-up press (#5330)', async () => {
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     snapshotEntry(CAROUSEL_SLIDE_1_NODES),
     snapshotEntry(CAROUSEL_SLIDE_1_NODES),
     tapEntry(195, 766),
@@ -947,7 +953,7 @@ test('Provider-backed integration press --settle with text-only additions emits 
       assert.equal(followUp.y, 766);
       assert.deepEqual(
         runnerTranscript.calls.slice(callsBeforeFollowUp).map((call) => call.command),
-        ['ios.runner.tap'],
+        ['ios.runner.touchReceiver', 'ios.runner.tap'],
       );
 
       runnerTranscript.assertComplete();

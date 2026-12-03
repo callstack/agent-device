@@ -7,6 +7,7 @@ import {
   createAppleRunnerProviderFromTranscript,
   createRecordingAppleToolProvider,
   simctlDeviceLifecycleHandler,
+  iosRunnerTouchReceiverReachesTarget,
 } from './providers.ts';
 import { createProviderTranscript, type ProviderScenarioProviderEntry } from './transcript.ts';
 
@@ -67,6 +68,7 @@ async function withPressSelectorDaemon(
   // The scripted open is not read back, so the first capture after it settles over a quiet pair of
   // reads. A snapshot consumes that pair here, keeping the scenario's own captures one-for-one.
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     snapshotEntry(FIRST_SCREEN_NODES),
     snapshotEntry(FIRST_SCREEN_NODES),
     ...entries,
@@ -106,7 +108,7 @@ test('press resolving on the first capture costs exactly one snapshot call', asy
       assertRpcOk(press);
       assert.deepEqual(
         transcript.calls.slice(callsBeforePress).map((call) => call.command),
-        ['ios.runner.snapshot', 'ios.runner.tap'],
+        ['ios.runner.snapshot', 'ios.runner.touchReceiver', 'ios.runner.tap'],
       );
       transcript.assertComplete();
     },
@@ -171,7 +173,13 @@ test('press after a zero-pass scroll --until still rechecks a target the earlier
       // again and taps the settled rect instead of the point the transition was leaving.
       assert.deepEqual(
         transcript.calls.slice(callsBeforePress).map((call) => call.command),
-        ['ios.runner.snapshot', 'ios.runner.snapshot', 'ios.runner.snapshot', 'ios.runner.tap'],
+        [
+          'ios.runner.snapshot',
+          'ios.runner.snapshot',
+          'ios.runner.snapshot',
+          'ios.runner.touchReceiver',
+          'ios.runner.tap',
+        ],
       );
       const tap = transcript.calls.at(-1)?.request as { x?: number; y?: number };
       assert.deepEqual({ x: tap.x, y: tap.y }, { x: 200, y: 322 });

@@ -15,6 +15,8 @@ enum CommandType: String, Codable, CaseIterable {
   case findText
   case querySelector
   case readText
+  /// Hit-tests the screen at a point and reads the receiving element up to the target's frame.
+  case touchReceiver
   case snapshot
   case accessibilityAudit
   case screenshot
@@ -252,6 +254,8 @@ struct Command: Codable {
   let selectorValue: String?
   /// `querySelector` only: answer the lean per-element hittability read instead of a node.
   let hittabilityProbe: Bool?
+  /// `touchReceiver` only: the frame of the element the press means to reach.
+  let targetRect: SnapshotRect?
   let allowNonHittableCoordinateFallback: Bool?
   let delayMs: Int?
   let textEntryMode: String?
@@ -306,7 +310,8 @@ extension Command {
          .keyboardDismiss, .keyboardReturn, .sequence, .gesture:
       return .interaction
 
-    case .findText, .readText, .gestureViewport, .keyboardStatus, .accessibilityAudit:
+    case .findText, .readText, .touchReceiver, .gestureViewport, .keyboardStatus,
+         .accessibilityAudit:
       return .appRead(retainsJournalResponseJson: true)
 
     case .snapshot:
@@ -601,6 +606,31 @@ struct DataPayload: Codable {
   var matchCount: Int?
   var hittable: Bool?
   var rect: SnapshotRect?
+  /// The `touchReceiver` read: `measured` beside `receiverChain`, `windowed` when the app does
+  /// not fill the screen, or `failed` when the hit test or a read failed.
+  var receiverRead: String?
+  /// The element hit-tested at the point, then its ancestors, nearest first, up to the first
+  /// one whose frame holds the target's frame.
+  var receiverChain: [TouchReceiverElementPayload]?
+}
+
+/// One element of a `touchReceiver` chain, in screen points.
+struct TouchReceiverElementPayload: Codable, Equatable {
+  let identifier: String?
+  let label: String?
+  let rect: SnapshotRect
+
+  init?(_ entry: [String: Any]) {
+    guard let rect = entry["rect"] as? [String: Any],
+      let x = (rect["x"] as? NSNumber)?.doubleValue,
+      let y = (rect["y"] as? NSNumber)?.doubleValue,
+      let width = (rect["width"] as? NSNumber)?.doubleValue,
+      let height = (rect["height"] as? NSNumber)?.doubleValue
+    else { return nil }
+    self.identifier = entry["identifier"] as? String
+    self.label = entry["label"] as? String
+    self.rect = SnapshotRect(x: x, y: y, width: width, height: height)
+  }
 }
 
 /// Mirrors the TS `FillVerificationTarget`; its nullable identity fields encode as explicit nulls.

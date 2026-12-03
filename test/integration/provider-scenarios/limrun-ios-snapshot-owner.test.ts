@@ -292,6 +292,10 @@ function limrunRuntimeDependencies(): LimrunRuntimeDependencies {
 function runnerAnswer(command: Record<string, unknown>): Record<string, unknown> {
   if (command.command === 'appState') return { applicationState: 'notRunning' };
   if (command.command === 'snapshotBridge') return bridgeAnswer(command);
+  // The touch receiver read before a press: the hit test reaches the target.
+  if (command.command === 'touchReceiver') {
+    return { receiverRead: 'measured', receiverChain: [{ rect: command.targetRect }] };
+  }
   return {
     nodes: [
       {

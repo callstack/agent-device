@@ -73,6 +73,10 @@ test('usageForCommand resolves manual QA help topic', async () => {
   assert.match(help, /Target covered by other visible UI: refused with target_covered/);
   assert.match(
     help,
+    /iOS simulator hit test: .* target_receiver_unconfirmed means the check could not tell/,
+  );
+  assert.match(
+    help,
     /dismiss or close the cover only when it is dismissible \(sheet, dialog, alert\)/,
   );
   assert.match(

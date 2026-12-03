@@ -7,6 +7,7 @@ import {
   createAppleRunnerProviderFromTranscript,
   createRecordingAppleToolProvider,
   simctlDeviceLifecycleHandler,
+  iosRunnerTouchReceiverReachesTarget,
 } from './providers.ts';
 import { createProviderTranscript, type ProviderScenarioProviderEntry } from './transcript.ts';
 
@@ -82,6 +83,7 @@ function tapEntry(x: number, y: number): ProviderScenarioProviderEntry {
 
 test('Provider-backed integration iOS @refs reject after a selector press replaces the tree', async () => {
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     // The first capture after open settles over a quiet pair of first-screen reads.
     snapshotEntry(FIRST_SCREEN_NODES),
     snapshotEntry(FIRST_SCREEN_NODES),
@@ -153,6 +155,7 @@ test('Provider-backed integration iOS @refs reject after a selector press replac
 
 test('Provider-backed iOS press rejects a stale ref after navigation', async () => {
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     // The first capture after open settles over a quiet pair of first-screen reads.
     snapshotEntry(FIRST_SCREEN_NODES),
     snapshotEntry(FIRST_SCREEN_NODES),

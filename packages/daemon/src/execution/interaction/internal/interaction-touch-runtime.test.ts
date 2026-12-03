@@ -110,9 +110,8 @@ test('press @ref hands the command surface a rescue hook that reads the live rec
   const rescued = await confirm!({}, FAR_ITEM, ROOT_VIEWPORT);
   expect(rescued).toEqual({ x: 20, y: 400, width: 120, height: 44 });
   expect(mockQuerySelector).toHaveBeenCalledTimes(1);
-  expect(mockQuerySelector.mock.calls[0]?.[0].selector).toEqual({
-    key: 'id',
-    value: 'far_item',
+  expect(mockQuerySelector.mock.calls[0]?.[0]).toMatchObject({
+    selector: { key: 'id', value: 'far_item' },
   });
 });
 

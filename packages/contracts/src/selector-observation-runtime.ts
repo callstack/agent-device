@@ -1,4 +1,4 @@
-import type { Rect } from '@agent-device/kernel/snapshot';
+import type { Point, Rect } from '@agent-device/kernel/snapshot';
 import type { ElementSelectorKey } from './interactor-types.ts';
 import type { RuntimeOperationFact } from './platform-runtime.ts';
 import type { SessionSurface } from './session-surface.ts';
@@ -13,14 +13,25 @@ type ObservationInput = Readonly<{
 export type FindTextInput = ObservationInput & Readonly<{ text: string }>;
 
 export type QuerySelectorInput = ObservationInput &
-  Readonly<{
-    selector: Readonly<{ key: ElementSelectorKey; value: string }>;
-    /**
-     * `hittability` swaps the read for the lean one-element probe: no property enumeration, no
-     * hittable preference among matches. The answer is `QuerySelectorResult.hittability`.
-     */
-    probe?: 'hittability';
-  }>;
+  (
+    | Readonly<{
+        selector: Readonly<{ key: ElementSelectorKey; value: string }>;
+        /**
+         * `hittability` swaps the read for the lean one-element probe: no property enumeration, no
+         * hittable preference among matches. The answer is `QuerySelectorResult.hittability`.
+         */
+        probe?: 'hittability';
+      }>
+    | Readonly<{
+        /**
+         * The live hit test at `point` that admission reads before a press. It needs no selector.
+         * The answer is `QuerySelectorResult.touchReceiver`.
+         */
+        probe: 'touchReceiver';
+        point: Point;
+        targetRect: Rect;
+      }>
+  );
 
 /**
  * Positive native observations are authoritative and preserve matches that an advertising owner's
@@ -51,10 +62,28 @@ export type HittabilityProbeReading = Readonly<{
   rect?: Rect;
 }>;
 
+/**
+ * What the live hit test read. `measured`: the element hit at the point, then its ancestors,
+ * nearest first, up to the first one larger than the target that holds it. `windowed`: the app
+ * does not fill the screen, so the hit test and snapshot rects are in different spaces. `failed`:
+ * the hit test or a read failed.
+ */
+export type TouchReceiverReading =
+  | Readonly<{ kind: 'measured'; chain: readonly TouchReceiverChainElement[] }>
+  | Readonly<{ kind: 'windowed' }>
+  | Readonly<{ kind: 'failed' }>;
+
+export type TouchReceiverChainElement = Readonly<{
+  identifier?: string;
+  label?: string;
+  rect: Rect;
+}>;
+
 export type QuerySelectorResult = SelectorObservationResult &
   Readonly<{
     node?: QuerySelectorNodeReading;
     hittability?: HittabilityProbeReading;
+    touchReceiver?: TouchReceiverReading;
   }>;
 
 export type SelectorObservationRuntimeOperations = Readonly<{

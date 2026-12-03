@@ -29,7 +29,28 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 // The backend's public leaf platform (approach b): backends distinguish iOS from
 // macOS (e.g. snapshot backend routing, the macOS surface guard), so this carries the
 // leaf string, not the internal collapsed `apple`.
-export type TargetHittability = 'hittable' | 'notHittable' | 'unknown';
+/** One element a touch receiver read found, in the space of snapshot rects. */
+export type TouchReceiverElement = Readonly<{ identifier?: string; label?: string; rect: Rect }>;
+
+/**
+ * What a live read found at the tap point before dispatch. `target`: the element hit at the point
+ * is the target or inside it. `other`: another element receives the touch, and `receiver` is the
+ * element hit at the point. `inapplicable`: the backend does not read this press, so admission
+ * is unchanged. `unknown`: the read ran and could not tell.
+ */
+export type TouchReceiverVerdict =
+  | Readonly<{ kind: 'target' }>
+  | Readonly<{ kind: 'other'; receiver: TouchReceiverElement }>
+  | Readonly<{ kind: 'inapplicable' }>
+  | Readonly<{ kind: 'unknown' }>;
+
+/** The resolved press a touch receiver read judges. */
+export type TouchReceiverTarget = Readonly<{
+  node: Pick<SnapshotNode, 'identifier' | 'label' | 'rect'>;
+  point: Point;
+  /** The target is a touch control nested in a larger touch control of its tree. */
+  nestedTouchControl: boolean;
+}>;
 
 export type AgentDeviceBackendPlatform = PublicPlatform;
 
@@ -445,17 +466,13 @@ export type AgentDeviceBackend = {
     rootViewport: Rect | null,
   ): Promise<Rect | null>;
   /**
-   * Pre-dispatch hittability probe of ONE resolved target. `notHittable` means the platform
-   * reports the element and says a tap would not reach it; `hittable` means it reports it
-   * reachable; `unknown` is every other outcome (no selector, no match, an ambiguous match, a
-   * frame that is not the target's own, or a transport failure) and the caller proceeds as if
-   * the probe did not exist. Never throws on a failed read. Backends without a live per-element
-   * read omit this method.
+   * Pre-dispatch read of what receives a touch at the resolved point (ADR 0039). Never throws on a
+   * failed read: it answers `unknown`. Backends without a live hit test omit this method.
    */
-  probeTargetHittability?(
+  probeTouchReceiver?(
     context: BackendCommandContext,
-    node: Pick<SnapshotNode, 'identifier' | 'label' | 'rect'>,
-  ): Promise<TargetHittability>;
+    target: TouchReceiverTarget,
+  ): Promise<TouchReceiverVerdict>;
   tap?(
     context: BackendCommandContext,
     point: Point,

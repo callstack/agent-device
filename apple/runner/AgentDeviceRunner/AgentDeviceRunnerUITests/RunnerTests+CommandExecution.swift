@@ -444,6 +444,15 @@ extension RunnerTests {
         return try probeElementHittability(app: activeApp, selectorKey: selectorKey, selectorValue: selectorValue)
       }
       return try queryElement(app: activeApp, selectorKey: selectorKey, selectorValue: selectorValue)
+    case .touchReceiver:
+      guard let x = command.x, let y = command.y, let target = command.targetRect else {
+        return Response(ok: false, error: ErrorPayload(message: "touchReceiver requires x, y and targetRect"))
+      }
+      return probeTouchReceiver(
+        app: activeApp,
+        point: CGPoint(x: x, y: y),
+        targetFrame: target.cgRect
+      )
     case .readText:
       guard let x = command.x, let y = command.y else {
         return Response(ok: false, error: ErrorPayload(message: "readText requires x and y"))

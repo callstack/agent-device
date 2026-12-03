@@ -8,7 +8,7 @@ import type {
   AppleToolSubcommandExecutor,
 } from '@agent-device/platform-apple/tool-provider';
 import { type ExecOptions, type ExecResult } from '@agent-device/host-kit/command';
-import type { ProviderScenarioTranscript } from './transcript.ts';
+import type { ProviderScenarioProviderEntry, ProviderScenarioTranscript } from './transcript.ts';
 
 export type FlatToolCall = [string, ...string[]];
 
@@ -32,6 +32,22 @@ export function createAppleRunnerProviderFromTranscript(
       }) as Record<string, unknown>,
     // A scripted runner has no startup: the transcript answers every command directly.
     hasLiveSession: () => true,
+  };
+}
+
+/**
+ * Answers every pre-dispatch `touchReceiver` read of an iOS press: the element hit at the tap point
+ * is the target itself. A scenario that is not about the read scripts it with this one entry.
+ */
+export function iosRunnerTouchReceiverReachesTarget(): ProviderScenarioProviderEntry {
+  return {
+    command: 'ios.runner.touchReceiver',
+    platform: 'apple',
+    repeat: true,
+    result: (request) => ({
+      receiverRead: 'measured',
+      receiverChain: [{ rect: (request as { targetRect?: unknown }).targetRect }],
+    }),
   };
 }
 

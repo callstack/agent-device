@@ -16,6 +16,7 @@ import {
   createRecordingAppleToolProvider,
   simctlListDevicesResult,
   type FlatToolCall,
+  iosRunnerTouchReceiverReachesTarget,
 } from './providers.ts';
 
 type IosSettingsWorld = {
@@ -33,6 +34,7 @@ export async function createIosSettingsWorld(): Promise<IosSettingsWorld> {
   const { tempRoot, appPath } = createDemoIosApp('agent-device-provider-scenario-ios-deploy-');
   const inventoryRequests: DeviceInventoryRequest[] = [];
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     {
       command: 'ios.runner.uptime',
       deviceId: PROVIDER_SCENARIO_IOS_SIMULATOR.id,
@@ -295,7 +297,11 @@ export async function createIosBottomTabsSnapshotWorld(): Promise<IosBottomTabsS
     },
   };
   // The snapshot is the first capture after an `unobservable` open, so it settles over a quiet pair.
-  const runnerTranscript = createProviderTranscript([bottomTabsSnapshot, bottomTabsSnapshot]);
+  const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
+    bottomTabsSnapshot,
+    bottomTabsSnapshot,
+  ]);
   const appleRunnerProvider = createAppleRunnerProviderFromTranscript(
     runnerTranscript,
     'ios.runner',
@@ -349,6 +355,7 @@ export async function createIosSettledClickWorld(): Promise<IosSettledClickWorld
   // The list is still sliding in on the first read after open and rests 87 points lower on the
   // next two. The quiet-window loop must consume all three before the click resolves its target.
   const runnerTranscript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     generalCellSnapshot({ y: 319 }),
     generalCellSnapshot({ y: 406 }),
     generalCellSnapshot({ y: 406 }),
