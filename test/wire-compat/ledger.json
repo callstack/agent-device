@@ -176,15 +176,15 @@
     "packages/remote/src/upload-client.ts#UploadPreflightResponse": "sha256:196a1d9ef41a1aec192589fa7ccb30cf71d971a005349d5d73eed42e6ab21327",
     "packages/remote/src/upload-client.ts#UploadPreflightResult": "sha256:bd8fc6d617c0630325455fd64d0fe319daaced198ee6745e4673a8ace3df460d",
     "packages/remote/src/upload-client.ts#UploadResponse": "sha256:499e01466b5e0e03413f8d3f1986f5af6bc120704c50a3747d84de422b3f0314",
-    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:a947153dc39b154776b0d2f2ae8bbf184026ec832e41e4ad34280be277ed8724",
+    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:b26241013b8c04d5632266a0ed357036ba30ffd087f2f6dda83bc43408e00b67",
     "packages/remote/src/upload-client.ts#isStringRecord": "sha256:b6d6b571b90baf0976d9c347c4a45a4363a4df5ad184ea1087cb3b9febd4b624",
     "packages/remote/src/upload-client.ts#parseUploadPreflightResult": "sha256:7ce3f43b45c03df8b7f2690432beedc7a537c1bba540961716862f8a632d5623",
-    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:0d6d02e327a0fe791817525cbd9cb72ac4c66d704540f582e2d1aa872e0ed3ff",
-    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:e43a2aa251d0881b77a1c29858b5c6007dc38c59971275a0e7472ac8b330dd81",
+    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:b7634060cfe7cb9f4f2e1aba6b2e4adc43c3ad30a310f2ddd3276ffb1ec0d992",
+    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:e6202ce3dc197853e95387e171c76860127ef148f6a38b62396ed17ef8d31fce",
     "packages/remote/src/upload-client.ts#shouldRetryDirectUpload": "sha256:29059f076ff7f2b9540ad15408be48792b2d63a601ef2b9fb2d54f5576d49bbd",
-    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:cb90256a3d3d85b7f7b2db8d354327c89d2c6477de8155fdf29066d4f8de00f9",
-    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:97fb5ccba0a36326fe05e190d14068b68a3bbafa33f5f650f5e5bb0292b99908",
-    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:0fe842e708b3ebeb0e252a0b1e650a85335b99c4f8d1a8a519a51dc48821f851",
+    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:147c6ae98240ecdb330914840e3c0505161f28b70c31c854cfaa6b96d9b31ab3",
+    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:d5aeaefecaf729f962966822acab02cb9385e0a345ee8a94f280dd8c2df18a07",
+    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:dc43d41475f612f5f8a027ac5d27d3729d6ab4291df600052b4c74885fac6242",
     "packages/remote/src/upload-stream.ts#MAX_UPLOAD_REDIRECTS": "sha256:12ff46dfe33a1dce95bdb79c90c17a3ba4f3919e7dc4b3a1b04590fff430f79f",
     "packages/remote/src/upload-stream.ts#UploadHandoff": "sha256:1e1a07668b0491ceffd178090b493e65dcee74c66cf7e434710861f2148db009",
     "packages/remote/src/upload-stream.ts#UploadStreamResponse": "sha256:724e284c2a6bd7b4b3a49b1d8c61c8923d6cc24777c3d76224a69d190e56adce",
@@ -509,18 +509,18 @@
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#uploadDirectArtifact",
-      "digest": "sha256:97fb5ccba0a36326fe05e190d14068b68a3bbafa33f5f650f5e5bb0292b99908",
-      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). #4441 also stops passing a timeout message and hint that no caller could see, and requires the preparation aggregate's signal. The ticket PUT keeps its route, method, headers and body. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages."
+      "digest": "sha256:d5aeaefecaf729f962966822acab02cb9385e0a345ee8a94f280dd8c2df18a07",
+      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). #4441 also stops passing a timeout message and hint that no caller could see, and requires the preparation aggregate's signal. The ticket PUT keeps its route, method, headers and body. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#tryDirectUploadWithResume",
-      "digest": "sha256:cb90256a3d3d85b7f7b2db8d354327c89d2c6477de8155fdf29066d4f8de00f9",
-      "rationale": "#4441 ends the direct-upload sequence when a transfer phase's own budget expires, instead of re-preflighting for a fresh ticket or falling back, because a second attempt would be permission that budget already refused. Preflight, ticket PUT and finalize requests are unchanged in route, method, headers and body, so a protocol-2 daemon parses everything it parsed before; it just receives no further legs once the caller's aggregate has expired. Its signal is now required, because the preparation aggregate is always the one passed down, and it is read directly; no request changes. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client judges a retry ticket URL locally."
+      "digest": "sha256:147c6ae98240ecdb330914840e3c0505161f28b70c31c854cfaa6b96d9b31ab3",
+      "rationale": "#4441 ends the direct-upload sequence when a transfer phase's own budget expires, instead of re-preflighting for a fresh ticket or falling back, because a second attempt would be permission that budget already refused. Preflight, ticket PUT and finalize requests are unchanged in route, method, headers and body, so a protocol-2 daemon parses everything it parsed before; it just receives no further legs once the caller's aggregate has expired. Its signal is now required, because the preparation aggregate is always the one passed down, and it is read directly; no request changes. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client judges a retry ticket URL locally. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#uploadLegacyArtifact",
-      "digest": "sha256:0fe842e708b3ebeb0e252a0b1e650a85335b99c4f8d1a8a519a51dc48821f851",
-      "rationale": "#4441 drops the hint that named the removed 5-minute timeout, and an expired transfer phase is no longer treated as a transport break, so this route is not re-entered by a fallback after the client's own budget ended the attempt. The POST /upload request itself is unchanged: same method, headers, chunked body and response parsing. A protocol-2 daemon sees the identical request in every case that completes, and no further request in a stalled one. The unreachable timeout message and hint are no longer passed, and the aggregate signal is required. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages."
+      "digest": "sha256:dc43d41475f612f5f8a027ac5d27d3729d6ab4291df600052b4c74885fac6242",
+      "rationale": "#4441 drops the hint that named the removed 5-minute timeout, and an expired transfer phase is no longer treated as a transport break, so this route is not re-entered by a fallback after the client's own budget ended the attempt. The POST /upload request itself is unchanged: same method, headers, chunked body and response parsing. A protocol-2 daemon sees the identical request in every case that completes, and no further request in a stalled one. The unreachable timeout message and hint are no longer passed, and the aggregate signal is required. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-progress.ts#shouldReadDaemonProgressStream",
@@ -579,18 +579,18 @@
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#requestUploadControl",
-      "digest": "sha256:0d6d02e327a0fe791817525cbd9cb72ac4c66d704540f582e2d1aa872e0ed3ff",
-      "rationale": "Lists the shared control Fetch/JSON owner so changes to method, headers, body or redirect forwarding remain wire-gated. Existing preflight/finalize routes and protocol-2 payloads are preserved; the original 30-second ceiling now retains typed local phase expiry and stops later legs. Non-success status handling is unchanged. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client starts the network watchdog at admission and explicitly hands off streamed headers before releasing it. Request headers, route, body framing and response parsing are unchanged."
+      "digest": "sha256:b7634060cfe7cb9f4f2e1aba6b2e4adc43c3ad30a310f2ddd3276ffb1ec0d992",
+      "rationale": "Lists the shared control Fetch/JSON owner so changes to method, headers, body or redirect forwarding remain wire-gated. Existing preflight/finalize routes and protocol-2 payloads are preserved; the original 30-second ceiling now retains typed local phase expiry and stops later legs. Non-success status handling is unchanged. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client starts the network watchdog at admission and explicitly hands off streamed headers before releasing it. Request headers, route, body framing and response parsing are unchanged. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#requestUploadPreflight",
-      "digest": "sha256:e43a2aa251d0881b77a1c29858b5c6007dc38c59971275a0e7472ac8b330dd81",
-      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. An inadmissible ticket URL is refused locally before sending and the legacy upload route remains available."
+      "digest": "sha256:e6202ce3dc197853e95387e171c76860127ef148f6a38b62396ed17ef8d31fce",
+      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. An inadmissible ticket URL is refused locally before sending and the legacy upload route remains available. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#finalizeDirectUpload",
-      "digest": "sha256:a947153dc39b154776b0d2f2ae8bbf184026ec832e41e4ad34280be277ed8724",
-      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages."
+      "digest": "sha256:b26241013b8c04d5632266a0ed357036ba30ffd087f2f6dda83bc43408e00b67",
+      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/daemon/src/server/http/http-rpc-methods.ts#toInstallFromSourceDaemonRequest",
