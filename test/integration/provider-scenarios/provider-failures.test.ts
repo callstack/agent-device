@@ -39,7 +39,7 @@ test('Provider-backed integration normalizes provider failures through the reque
       );
       assert.equal(typeof response.json?.error?.data?.diagnosticId, 'string');
       assert.ok(
-        adbCalls.some((call) => call.includes('--show-versioncode')),
+        adbCalls.some((call) => call.join(' ').includes('dumpsys package')),
         JSON.stringify(adbCalls),
       );
       assert.equal(

@@ -110,7 +110,7 @@ test('snapshotAndroid gives an actionable hint when the helper artifact is missi
 
 test('snapshotAndroid distinguishes a device-side install rejection from a missing build artifact', async () => {
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       // No installed package reported, so ensureAndroidSnapshotHelper treats the
       // helper as missing and attempts a real install.
       return { exitCode: 0, stdout: '', stderr: '' };
@@ -244,7 +244,7 @@ test('snapshotAndroid re-probes helper install after helper capture failure', as
   let versionProbeCount = 0;
   let instrumentAttempts = 0;
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) versionProbeCount += 1;
+    if (args.join(' ').includes('dumpsys package')) versionProbeCount += 1;
     const installedHelper = trustedInstalledSnapshotHelperResult(args);
     if (installedHelper) return installedHelper;
     if (args.includes('instrument')) {

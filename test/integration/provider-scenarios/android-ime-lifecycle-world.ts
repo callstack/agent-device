@@ -92,11 +92,9 @@ export function androidImeLifecycleAdbResult(
   args: readonly string[],
   state: AndroidProviderShellState | undefined,
 ): AndroidImeAdbResult | undefined {
-  if (
-    key === 'shell cmd package list packages --show-versioncode com.callstack.agentdevice.imehelper'
-  ) {
+  if (key === 'shell dumpsys package com.callstack.agentdevice.imehelper') {
     return {
-      stdout: `package:${IME_PACKAGE} versionCode:${ANDROID_IME_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
+      stdout: `Package [${IME_PACKAGE}] (0):\n    versionCode=${ANDROID_IME_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
       stderr: '',
       exitCode: 0,
     };

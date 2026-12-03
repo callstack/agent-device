@@ -725,7 +725,7 @@ test('fillAndroid confirms a moved clear through one warm helper', async () => {
         if (isDeleteKey(args)) typed = '';
         if (isTextInput(args)) typed = args[3] ?? '';
         if (
-          args.includes('--show-versioncode') ||
+          args.join(' ').includes('dumpsys package') ||
           (args[0] === 'shell' && args[1] === 'pm' && args[2] === 'path') ||
           args[0] === 'pull'
         ) {

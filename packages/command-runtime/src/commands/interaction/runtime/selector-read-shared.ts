@@ -20,7 +20,6 @@ import {
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import {
   formatSelectorFailure,
-  refuseClippedText,
   selectorFailureHint,
   STALE_REF_HINT,
   type SelectorResolution,
@@ -123,6 +122,18 @@ export async function captureSelectorSnapshot(
     await runtime.sessions.set({ ...session, snapshot });
   }
   return { sessionName, session, snapshot };
+}
+
+/** A clipped text is only a prefix, so no text read or assertion may use it as the value. */
+export function refuseClippedText(node: Pick<SnapshotNode, 'textClipped'>): void {
+  if (node.textClipped !== true) return;
+  throw new AppError(
+    'COMMAND_FAILED',
+    'The element text is clipped, so its full value is unknown',
+    {
+      reason: INTERACTION_ERROR_REASONS.textClipped.reason,
+    },
+  );
 }
 
 export async function readText(

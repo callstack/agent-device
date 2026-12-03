@@ -14,7 +14,7 @@ const PACKAGE = 'com.callstack.agentdevice.snapshothelper';
 const VERSION_CODE = 13003;
 const HELPER_BYTES = 'helper-apk';
 const APK = `/data/app/~~a1==/${PACKAGE}-b2==/base.apk`;
-const VERSION_QUERY = `shell cmd package list packages --show-versioncode ${PACKAGE}`;
+const VERSION_QUERY = `shell dumpsys package ${PACKAGE}`;
 const LOCALE_COMMAND =
   /^shell env '?CLASSPATH=([^'\s]+)'? app_process \/system\/bin \S+\.SystemLocaleCommand (\S+)$/;
 
@@ -77,7 +77,7 @@ async function withHelperDevice<T>(
       if (flat === VERSION_QUERY) {
         return helper.versionCode === undefined
           ? { stderr: '', exitCode: 1 }
-          : `package:${PACKAGE} versionCode:${helper.versionCode}\n`;
+          : `Package [${PACKAGE}] (0):\n    versionCode=${helper.versionCode}\n`;
       }
       if (flat === `shell pm path ${PACKAGE}`) {
         // A split comes first: only the base APK holds the helper classes.

@@ -88,7 +88,7 @@ function createFillWorld(
         fieldText = args[3] ?? '';
       }
       if (
-        args.includes('--show-versioncode') ||
+        args.join(' ').includes('dumpsys package') ||
         args.join(' ') === 'shell pm path com.callstack.agentdevice.snapshothelper' ||
         args[0] === 'pull'
       ) {

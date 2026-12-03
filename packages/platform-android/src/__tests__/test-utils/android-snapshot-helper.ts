@@ -35,10 +35,10 @@ export function trustedInstalledSnapshotHelperResult(
   } = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
 ): AndroidAdbExecutorResult | undefined {
   const packageName = artifact.manifest.packageName;
-  if (args.includes('--show-versioncode') && args.includes(packageName)) {
+  if (args.join(' ').includes('dumpsys package') && args.includes(packageName)) {
     return {
       exitCode: 0,
-      stdout: `package:${packageName} versionCode:${artifact.manifest.versionCode}\n`,
+      stdout: `Package [${packageName}] (0):\n    versionCode=${artifact.manifest.versionCode}\n`,
       stderr: '',
     };
   }

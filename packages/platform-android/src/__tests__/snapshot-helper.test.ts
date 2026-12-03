@@ -184,7 +184,7 @@ test('ensureAndroidSnapshotHelper installs when missing and replaces a newer ver
   const calls: (readonly string[])[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
     calls.push(args);
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     return { exitCode: 0, stdout: '', stderr: '' };
@@ -204,10 +204,11 @@ test('ensureAndroidSnapshotHelper installs when missing and replaces a newer ver
   const replaced = await ensureAndroidSnapshotHelper({
     adb: async (args) => {
       newerCalls.push(args);
-      return args.includes('--show-versioncode')
+      return args.join(' ').includes('dumpsys package')
         ? {
             exitCode: 0,
-            stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+            stdout:
+              'Package [com.callstack.agentdevice.snapshothelper] (0):\n    versionCode=13004',
             stderr: '',
           }
         : { exitCode: 0, stdout: '', stderr: '' };
@@ -228,7 +229,7 @@ test('ensureAndroidSnapshotHelper tags a device-side install rejection distinctl
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     if (args[0] === 'install') {
@@ -267,7 +268,7 @@ test('ensureAndroidSnapshotHelper tags a rejected provider install without losin
     hint: 'The Android package installer rejected the APK — see the INSTALL_FAILED code in the error output for the exact cause.',
   });
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     throw new Error(`unexpected adb call: ${args.join(' ')}`);
@@ -307,10 +308,10 @@ test('ensureAndroidSnapshotHelper replaces same-version helper when APK bytes di
   };
   const installs: string[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: `package:${localManifest.packageName} versionCode:${localManifest.versionCode}`,
+        stdout: `Package [${localManifest.packageName}] (0):\n    versionCode=${localManifest.versionCode}`,
         stderr: '',
       };
     }
@@ -354,10 +355,10 @@ test('installing a same-version different-sha helper evicts the stale install me
   let installedBytes = 'helper-apk-a';
   const installs: string[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode}`,
+        stdout: `Package [${manifest.packageName}] (0):\n    versionCode=${manifest.versionCode}`,
         stderr: '',
       };
     }
@@ -417,10 +418,10 @@ function installedHelperDevice(packageName: string, installedPath: () => string)
   const calls: string[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
     calls.push(args.join(' '));
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: `package:${packageName} versionCode:${manifest.versionCode}`,
+        stdout: `Package [${packageName}] (0):\n    versionCode=${manifest.versionCode}`,
         stderr: '',
       };
     }
@@ -454,7 +455,7 @@ test('ensureAndroidSnapshotHelper admits a warm helper by its verified APK path 
   const { adb, adbProvider, calls } = installedHelperDevice(packageName, () => installedPath);
   const ensure = () =>
     ensureAndroidSnapshotHelper({ adb, adbProvider, artifact, deviceKey: 'android:emulator-5554' });
-  const versionProbe = `shell cmd package list packages --show-versioncode ${packageName}`;
+  const versionProbe = `shell dumpsys package ${packageName}`;
   const pathProbe = `shell pm path ${packageName}`;
 
   assert.equal((await ensure()).reason, 'current');
@@ -514,10 +515,7 @@ test('ensureAndroidSnapshotHelper always policy bypasses cached install result',
   assert.equal(cached.reason, 'current');
   assert.equal(forced.reason, 'forced');
   assert.equal(forced.installed, true);
-  assert.deepEqual(calls, [
-    `shell cmd package list packages --show-versioncode ${packageName}`,
-    `install ${apkPath}`,
-  ]);
+  assert.deepEqual(calls, [`shell dumpsys package ${packageName}`, `install ${apkPath}`]);
 });
 
 test('shared Android helper verifier rejects snapshot helper checksum mismatch', async () => {
@@ -558,10 +556,10 @@ test('ensureAndroidSnapshotHelper uninstalls and retries when signatures differ'
   const result = await ensureAndroidSnapshotHelper({
     adb: async (args) => {
       calls.push(args);
-      if (args.includes('--show-versioncode')) {
+      if (args.join(' ').includes('dumpsys package')) {
         return {
           exitCode: 0,
-          stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:1',
+          stdout: 'Package [com.callstack.agentdevice.snapshothelper] (0):\n    versionCode=1',
           stderr: '',
         };
       }
@@ -596,7 +594,7 @@ test('ensureAndroidSnapshotHelper uses provider install capability with a replac
   await fs.writeFile(apkPath, 'helper-apk');
   const installCalls: Array<{ apkPath: string; replace?: boolean }> = [];
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     throw new Error(`unexpected adb call: ${args.join(' ')}`);
@@ -631,10 +629,10 @@ test('ensureAndroidSnapshotHelper retry install also uses provider install capab
   let installAttempts = 0;
   const adb: AndroidAdbExecutor = async (args) => {
     adbCalls.push(args);
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:1',
+        stdout: 'Package [com.callstack.agentdevice.snapshothelper] (0):\n    versionCode=1',
         stderr: '',
       };
     }

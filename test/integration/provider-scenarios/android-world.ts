@@ -666,10 +666,7 @@ function androidPackageDumpsysAdbResult(args: string[]): AndroidAdbResult | unde
 }
 
 function androidSnapshotHelperProbeAdbResult(key: string): AndroidAdbResult | undefined {
-  if (
-    key ===
-    'shell cmd package list packages --show-versioncode com.callstack.agentdevice.snapshothelper'
-  ) {
+  if (key === 'shell dumpsys package com.callstack.agentdevice.snapshothelper') {
     return { stdout: '', stderr: '', exitCode: 1 };
   }
   return undefined;

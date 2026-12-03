@@ -88,7 +88,7 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
     replace?: boolean;
   }> = [];
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     if (isImeListCall(args)) {
@@ -125,10 +125,10 @@ test('ensureAndroidImeHelper replaces a newer installed version with the trusted
   await fs.writeFile(apkPath, 'helper-apk');
   const calls: string[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode + 1}`,
+        stdout: `Package [${manifest.packageName}] (0):\n    versionCode=${manifest.versionCode + 1}`,
         stderr: '',
       };
     }
@@ -164,7 +164,7 @@ test('ensureAndroidImeHelper returns from an install once the IME is registered'
   await fs.writeFile(apkPath, 'helper-apk');
   let imeListCalls = 0;
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 0, stdout: '', stderr: '' };
     }
     if (isImeListCall(args)) {
@@ -195,7 +195,7 @@ test('ensureAndroidImeHelper returns the install when the registration listing t
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 0, stdout: '', stderr: '' };
     }
     if (isImeListCall(args)) {
@@ -229,11 +229,11 @@ test('ensureAndroidImeHelper reinstalls a remembered helper the device no longer
   await fs.writeFile(apkPath, 'helper-apk');
   let present = false;
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return present
         ? {
             exitCode: 0,
-            stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode}`,
+            stdout: `Package [${manifest.packageName}] (0):\n    versionCode=${manifest.versionCode}`,
             stderr: '',
           }
         : { exitCode: 0, stdout: '', stderr: '' };
@@ -283,7 +283,7 @@ test('ensureAndroidImeHelper install timeout points at the OEM install dialog', 
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     throw new Error(`unexpected adb call: ${args.join(' ')}`);

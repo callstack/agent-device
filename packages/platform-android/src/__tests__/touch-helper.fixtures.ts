@@ -84,10 +84,10 @@ export function currentVersionAdb(handleInstrument: AndroidAdbExecutor): Android
 // replaces the APK (install.installed === true) before the wrapped call runs.
 export function outdatedVersionAdb(handleInstrument: AndroidAdbExecutor): AndroidAdbExecutor {
   return async (args, options) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: `package:${ANDROID_TOUCH_HELPER_MANIFEST.packageName} versionCode:1`,
+        stdout: `Package [${ANDROID_TOUCH_HELPER_MANIFEST.packageName}] (0):\n    versionCode=1`,
         stderr: '',
       };
     }

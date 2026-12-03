@@ -29,13 +29,10 @@ export const ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT: AndroidSnapshotHelperArti
 export function trustedInstalledSnapshotHelperResult(
   args: readonly string[],
 ): { exitCode: number; stdout: string; stderr: string } | undefined {
-  if (
-    args.join(' ') ===
-    `shell cmd package list packages --show-versioncode ${SNAPSHOT_HELPER_PACKAGE}`
-  ) {
+  if (args.join(' ') === `shell dumpsys package ${SNAPSHOT_HELPER_PACKAGE}`) {
     return {
       exitCode: 0,
-      stdout: `package:${SNAPSHOT_HELPER_PACKAGE} versionCode:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
+      stdout: `Package [${SNAPSHOT_HELPER_PACKAGE}] (0):\n    versionCode=${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
       stderr: '',
     };
   }

@@ -28,10 +28,10 @@ function trustedSnapshotHelperResponse(
   args: readonly string[],
 ): AndroidAdbExecutorResult | undefined {
   const packageName = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName;
-  if (args.join(' ') === `shell cmd package list packages --show-versioncode ${packageName}`) {
+  if (args.join(' ') === `shell dumpsys package ${packageName}`) {
     return {
       exitCode: 0,
-      stdout: `package:${packageName} versionCode:${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
+      stdout: `Package [${packageName}] (0):\n    versionCode=${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.versionCode}\n`,
       stderr: '',
     };
   }

@@ -3,12 +3,12 @@ import {
   inspectInstalledAndroidHelper,
   installAndroidHelperPackage,
   readAndroidHelperBaseApkPath,
+  readInstalledAndroidHelperVersionCode,
   verifyAndroidHelperApkChecksum,
 } from './helper-package-install.ts';
 import { ANDROID_HELPER_INSTALL_STATE_REASONS } from './helper-artifacts.ts';
 import {
   androidAdbResultError,
-  runAdbShell,
   type AndroidAdbExecutor,
   type AndroidAdbProvider,
 } from './adb-executor.ts';
@@ -110,10 +110,9 @@ export async function ensureAndroidSnapshotHelper(options: {
   const installedState =
     installPolicy === 'always'
       ? {
-          installedVersionCode: await readInstalledVersionCode(
+          installedVersionCode: await readInstalledAndroidHelperVersionCode(
             adb,
             packageName,
-            options.timeoutMs,
             options.signal,
           ),
           reason: 'forced' as const,
@@ -208,27 +207,6 @@ function normalizeAdbProvider(
   return typeof provider === 'function' ? { exec: provider } : provider;
 }
 
-async function readInstalledVersionCode(
-  adb: AndroidAdbExecutor,
-  packageName: string,
-  timeoutMs: number | undefined,
-  signal: AbortSignal | undefined,
-): Promise<number | undefined> {
-  const result = await runAdbShell(
-    adb,
-    ['cmd', 'package', 'list', 'packages', '--show-versioncode', packageName],
-    {
-      allowFailure: true,
-      timeoutMs,
-      signal,
-    },
-  );
-  if (result.exitCode === 0) {
-    return parsePackageListVersionCode(`${result.stdout}\n${result.stderr}`, packageName);
-  }
-  return undefined;
-}
-
 async function installAndroidSnapshotHelper(
   adb: AndroidAdbExecutor,
   adbProvider: AndroidAdbProvider | AndroidAdbExecutor,
@@ -279,23 +257,6 @@ async function installAndroidSnapshotHelper(
       .filter(Boolean)
       .join('\n'),
   };
-}
-
-function parsePackageListVersionCode(output: string, packageName: string): number | undefined {
-  const packagePrefix = `package:${packageName}`;
-  for (const line of output.split(/\r?\n/)) {
-    if (
-      !line.startsWith(packagePrefix) ||
-      (line.length > packagePrefix.length && !/\s/.test(line[packagePrefix.length] ?? ''))
-    ) {
-      continue;
-    }
-    const match = /(?:^|\s)versionCode:(\d+)(?:\s|$)/.exec(line);
-    if (match) {
-      return Number(match[1]);
-    }
-  }
-  return undefined;
 }
 
 function isInstallUpdateIncompatible(result: { stdout: string; stderr: string }): boolean {

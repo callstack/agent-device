@@ -154,7 +154,7 @@ export async function inspectInstalledAndroidHelper(options: {
   signal?: AbortSignal;
 }): Promise<InstalledAndroidHelperState> {
   const { adb, adbProvider, packageName, versionCode, sha256, signal } = options;
-  const installedVersionCode = await readInstalledAndroidPackageVersionCode(
+  const installedVersionCode = await readInstalledAndroidHelperVersionCode(
     adb,
     packageName,
     signal,
@@ -252,20 +252,24 @@ export function makeEnsureAndroidHelperInstalled<
   };
 }
 
-async function readInstalledAndroidPackageVersionCode(
+/**
+ * The installed versionCode from `dumpsys package`, which every supported Android level answers.
+ * `pm list packages --show-versioncode` is absent before Android 8.0.
+ */
+export async function readInstalledAndroidHelperVersionCode(
   adb: AndroidAdbExecutor,
   packageName: string,
   signal?: AbortSignal,
 ): Promise<number | undefined> {
-  const result = await runAdbShell(
-    adb,
-    ['cmd', 'package', 'list', 'packages', '--show-versioncode', packageName],
-    { allowFailure: true, timeoutMs: 5_000, signal },
-  );
+  const result = await runAdbShell(adb, ['dumpsys', 'package', packageName], {
+    allowFailure: true,
+    timeoutMs: 5_000,
+    signal,
+  });
   if (result.exitCode !== 0) return undefined;
   const match = new RegExp(
-    `package:${escapeRegExp(packageName)}(?:\\s|$).*versionCode:(\\d+)`,
-  ).exec(`${result.stdout}\n${result.stderr}`);
+    `Package \\[${escapeRegExp(packageName)}\\][\\s\\S]*?\\bversionCode=(\\d+)`,
+  ).exec(result.stdout);
   return match ? Number(match[1]) : undefined;
 }
 

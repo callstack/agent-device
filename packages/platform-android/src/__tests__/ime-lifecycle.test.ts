@@ -106,7 +106,7 @@ function fakeDeviceState(initialIme: string) {
 
   function handleShowVersionCode(): FakeAdbResult {
     return installed
-      ? ok('package:com.callstack.agentdevice.imehelper versionCode:1')
+      ? ok('Package [com.callstack.agentdevice.imehelper] (0):\n    versionCode=1')
       : { exitCode: 1, stdout: '', stderr: 'not found' };
   }
 
@@ -158,7 +158,7 @@ function fakeDeviceState(initialIme: string) {
   };
 
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) return handleShowVersionCode();
+    if (args.join(' ').includes('dumpsys package')) return handleShowVersionCode();
     if (args.join(' ') === 'shell pm path com.callstack.agentdevice.imehelper') {
       return ok('package:/data/app/com.callstack.agentdevice.imehelper/base.apk\n');
     }

@@ -1,7 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import { refuse, type SelectorArgumentRefusal } from './argument-refusal.ts';
-import { INTERACTION_ERROR_REASONS } from '../interaction-error.ts';
 
 import { IS_PREDICATES, type IsPredicate } from '@agent-device/contracts/is-predicate';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
@@ -61,18 +58,6 @@ export function normalizeIsPositionals(positionals: string[]): string[] {
   return positionals;
 }
 
-/** A clipped text is only a prefix, so no text read or assertion may use it as the value. */
-export function refuseClippedText(node: Pick<SnapshotNode, 'textClipped'>): void {
-  if (node.textClipped !== true) return;
-  throw new AppError(
-    'COMMAND_FAILED',
-    'The element text is clipped, so its full value is unknown',
-    {
-      reason: INTERACTION_ERROR_REASONS.textClipped.reason,
-    },
-  );
-}
-
 export function evaluateIsPredicate(params: {
   predicate: Exclude<IsPredicate, 'exists' | 'absent'>;
   node: SnapshotState['nodes'][number];
@@ -87,7 +72,6 @@ export function evaluateIsPredicate(params: {
   platform: Platform | PublicPlatform;
 }): { pass: boolean; actualText: string; details: string } {
   const { predicate, node, visibility, expectedText, platform } = params;
-  if (predicate === 'text') refuseClippedText(node);
   const actualText = extractNodeText(node);
   const editable = isNodeEditable(node, platform);
   const selected = node.selected === true;

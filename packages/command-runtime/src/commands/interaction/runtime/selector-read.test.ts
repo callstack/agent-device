@@ -39,7 +39,7 @@ test('runtime get reads text from a selector target', async () => {
   ]);
 });
 
-test('runtime get text refuses a clipped node and reads the complete one', async () => {
+test('runtime get text and is text refuse a clipped node and accept the complete one', async () => {
   const complete = selectorReadSnapshot();
   const clipped = makeSnapshotState([{ ...complete.nodes[0]!, textClipped: true }]);
   const read = (snapshot: typeof complete) =>
@@ -49,11 +49,20 @@ test('runtime get text refuses a clipped node and reads the complete one', async
       target: { kind: 'selector', selector: 'label=Continue' },
     });
 
+  const assertText = (snapshot: typeof complete) =>
+    createSelectorDevice(snapshot).selectors.is({
+      session: 'default',
+      predicate: 'text',
+      selector: 'label=Continue',
+      expectedText: 'Continue',
+    });
+  const isClipped = (error: unknown) =>
+    error instanceof AppError && error.details?.reason === 'text_clipped';
+
   assert.equal((await read(complete)).kind, 'text');
-  await assert.rejects(
-    read(clipped),
-    (error: unknown) => error instanceof AppError && error.details?.reason === 'text_clipped',
-  );
+  await assertText(complete);
+  await assert.rejects(read(clipped), isClipped);
+  await assert.rejects(assertText(clipped), isClipped);
 });
 
 test('runtime get selector target captures fresh snapshot without a stored session snapshot', async () => {

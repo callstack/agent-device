@@ -29,7 +29,7 @@ import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snaps
 
 export const ANDROID_HELPER_INSTALLED_VERSION_PROBE = {
   exitCode: 0,
-  stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13003',
+  stdout: 'Package [com.callstack.agentdevice.snapshothelper] (0):\n    versionCode=13003',
   stderr: '',
 };
 

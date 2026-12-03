@@ -66,9 +66,9 @@ function helperRouteAdb(window: {
   keyboard?: { x: number; y: number; width: number; height: number };
 }) {
   return (args: string[]) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
-        stdout: `package:${HELPER_MANIFEST.packageName} versionCode:999999`,
+        stdout: `Package [${HELPER_MANIFEST.packageName}] (0):\n    versionCode=999999`,
         stderr: '',
       };
     }
