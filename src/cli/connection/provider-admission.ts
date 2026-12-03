@@ -24,10 +24,11 @@ export async function preflightConnect(
     await primeProviderConnection(provider, host.env);
     if (!isConnectProviderName(provider, host.env)) return parsed;
   }
-  if (parsed.providedFlags.some(({ key }) => key === 'live')) {
+  const listingOnly = parsed.providedFlags.find(({ key }) => key === 'live' || key === 'form');
+  if (listingOnly) {
     throw new AppError(
       'INVALID_ARGS',
-      '--live requires a catalog listing. Use connect cloud list.',
+      `${listingOnly.token} requires a catalog listing. Use connect cloud list.`,
     );
   }
   if (
