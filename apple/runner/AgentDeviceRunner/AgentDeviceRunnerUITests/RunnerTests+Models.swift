@@ -562,9 +562,6 @@ struct DataPayload: Codable {
   /// readable. Absent when the key carries none, or there is no key to read.
   var keyboardReturnKeyLabel: String?
   var orientation: String?
-  var gestureFallback: String?
-  var gestureFallbackMessage: String?
-  var gestureFallbackHint: String?
   // Scroll keyboard avoidance evidence (#2500): the swipe was clipped to the band above an
   // on-screen keyboard, and where that band ended. `referenceHeight` already names the clipped axis.
   var keyboardAvoided: Bool?

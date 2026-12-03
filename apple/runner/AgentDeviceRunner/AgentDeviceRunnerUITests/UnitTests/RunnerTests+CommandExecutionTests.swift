@@ -73,7 +73,6 @@ extension RunnerTests {
     XCTAssertEqual(response.error?.code, "UNSUPPORTED_OPERATION")
     XCTAssertEqual(response.error?.message, refusal.message)
     XCTAssertEqual(response.error?.hint, refusal.hint)
-    XCTAssertNil(response.data?.gestureFallback)
     XCTAssertEqual(taps.observer.count, 0)
   }
 #endif

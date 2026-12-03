@@ -197,13 +197,11 @@ extension RunnerTests {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
   @MainActor
-  func testResettingTargetBoundStateForgetsTheLastWrittenMarkers() {
+  func testResettingTargetBoundStateForgetsTheLastWrittenMarker() {
     defer { invalidateCachedTarget(reason: "unit_test_cleanup") }
     lastLoggedFastAppGuardLine = "AGENT_DEVICE_RUNNER_FAST_APP_GUARD bundle=app state=4"
-    lastLoggedGesturePolicyLines[.scroll] = "AGENT_DEVICE_RUNNER_SYNTHESIZED_GESTURE_POLICY kind=scroll"
     resetTargetBoundState()
     XCTAssertNil(lastLoggedFastAppGuardLine, "a rebind must state the guard once more")
-    XCTAssertTrue(lastLoggedGesturePolicyLines.isEmpty, "a rebind must state the policy once more")
   }
 
   @MainActor

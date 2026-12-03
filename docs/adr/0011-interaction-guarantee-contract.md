@@ -398,15 +398,14 @@ The element dispatch-path matrix above intentionally does not include synthesize
 - Synthesized `sequence` tap/drag steps.
 
 They do not resolve selectors or refs, so a claim of the element-targeting guarantees would be misleading.
-Their AX-health, keyboard-probe, frame-source, activation-preflight, and XCTest-coordinate fallback rules stay runner-local in `RunnerTests+SynthesizedGesturePolicy.swift`.
-That Swift policy is the source of truth, because the current table has only three behaviors:
+Their AX-health, window-source, and keyboard-probe rules stay runner-local in `RunnerTests+SynthesizedGesturePolicy.swift`.
+That Swift file is the source of truth for keyboard probing, because the current table has only two behaviors:
 
-- A coordinate synthesized tap never probes keyboards and may use the coordinate fallback.
+- A coordinate synthesized tap never probes keyboards.
   This applies to a standalone tap and a `sequence` step.
 - Default iOS scroll probes keyboards whenever AX is not stamped unavailable, including while health is still unknown (#2500).
-  It must not fall back to `XCUICoordinate`.
-- Synthesized one-contact `gesture` plans may still use the coordinate fallback before AX health is known.
-  After a snapshot stamps AX unavailable, they stop using it.
+
+No synthesized gesture falls back to `XCUICoordinate` (see the amendment below).
 
 Gated XCTest policy tests cover the non-obvious parts, instead of a cross-language mirror.
 A future sibling registry should be introduced only once one of these conditions is true:
@@ -429,12 +428,12 @@ The reason: those sources can diverge from full-screen screenshot coordinates on
 On an iOS Simulator, the runner dispatches a synthesized tap as one touchscreen HID contact from inside the simulator.
 The contact goes down at the resolved native point, holds 50 ms, and lifts, as the XCTest tap record does.
 It uses the touchscreen sender of the app's display, the same sender the screen-edge touch uses.
-A synthesized simulator tap has no XCTest event record and no XCUICoordinate fallback.
+A synthesized simulator tap has no XCTest event record.
 If the HID contact cannot be prepared, or does not go down, the tap answers `UNSUPPORTED_OPERATION` with the HID reason and a hint, and sends nothing.
 These cases include missing IOKit symbols, a missing, ambiguous, or unrecognized touchscreen service, an unreadable display size, and HID client or event creation failures before touch-down.
 They are a broken simulator runtime, so the refusal surfaces them, as the screen-edge touch does.
-A contact that went down and then failed answers `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`, and no fallback repeats it.
-Physical devices keep the XCTest event record and may use its XCUICoordinate fallback when the accessibility tree is readable, because only a simulator accepts this HID dispatch.
+A contact that went down and then failed answers `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`, and nothing repeats it.
+Physical devices keep the XCTest event record, because only a simulator accepts this HID dispatch.
 
 The reason: XCTest event synthesis spends about 280 ms of its own round trip on every tap, and the HID contact returns when the finger lifts.
 The runner process is inside the simulator, so provider simulators get the same route as local ones.
@@ -444,6 +443,23 @@ Measured on the fixture Settle lab, a 500 ms delayed update went from 8/8 seen t
 Settle keeps its quiet-window rule; a delayed result needs `wait` on the expected state.
 Rejected: host-side HID through the simulator host. It works only on a local Mac and not on provider simulators.
 Rejected: accessibility activation (`AXElement press`). It reports success on a React Native `Pressable` without running its press handler.
+
+#### No XCUICoordinate fallback (amendment, 2026-12)
+
+This amendment withdraws a permission: a synthesized tap, long press, drag, `sequence` step, or one-contact `gesture` plan may no longer fall back to an `XCUICoordinate` gesture when its XCTest event record is refused.
+A synthesis that fails answers by how far it got, with the synthesis hint, and nothing falls back in either case:
+- Nothing sent: the event synthesis refused before it handed XCTest its record, and answers `SYNTHESIZED_GESTURE_NOT_DISPATCHED`.
+  A check that refuses before the synthesis, such as invalid input or the simulator tap's HID refusal above, keeps `UNSUPPORTED_OPERATION`.
+- Sent, then failed: the record or HID contact failed after hand-off, and answers `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
+  The gesture may have run, so nothing repeats it, and `back` sends no edge swipe after such a tap.
+Responses no longer carry the `gestureFallback` wire fields.
+
+The reason: both routes go through testmanagerd event synthesis, and they differ only when a private XCTest selector is missing.
+Scroll uses the same event record with no fallback, so it shows a missing selector first.
+The `XCUICoordinate` route also needs the application snapshot, and it ended the runner test when XCTest rejected the AX root (#4274).
+No report showed the fallback running.
+Consequence: an event-record failure that only a physical device shows now refuses instead of running the slower XCTest gesture.
+Rejected: keep the fallback on physical devices only. It keeps a second dispatch route that no test exercises.
 
 Target-authored `gesture drag` is classified as the `target-drag` path above, because it resolves two elements.
 Therefore, it inherits the element guarantees and the ADR 0012 identity requirements for both elements.
