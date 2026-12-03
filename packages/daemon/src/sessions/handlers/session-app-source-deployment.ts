@@ -138,19 +138,27 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     }
     return { ok: false, error: normalizeError(error) };
   } finally {
-    let cleanupError: unknown;
-    try {
-      await materialized?.cleanup();
-    } catch (error) {
-      cleanupError = error;
-    }
-    try {
-      resolvedSource?.cleanup();
-    } catch (error) {
-      cleanupError ??= error;
-    }
-    if (cleanupError !== undefined) throw cleanupError;
+    await cleanupInstallSources(materialized, resolvedSource);
   }
+}
+
+/** Runs both cleanups and rethrows the first failure. */
+async function cleanupInstallSources(
+  materialized: MaterializedAppSource | undefined,
+  resolvedSource: ReturnType<typeof resolveInstallSource> | undefined,
+): Promise<void> {
+  let cleanupError: unknown;
+  try {
+    await materialized?.cleanup();
+  } catch (error) {
+    cleanupError = error;
+  }
+  try {
+    resolvedSource?.cleanup();
+  } catch (error) {
+    cleanupError ??= error;
+  }
+  if (cleanupError !== undefined) throw cleanupError;
 }
 
 export async function handleReleaseMaterializedPathsCommand(params: {
