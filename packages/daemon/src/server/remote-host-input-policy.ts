@@ -1,3 +1,4 @@
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { validateAndNormalizeBatchSteps } from '@agent-device/command-registry/batch';
@@ -9,6 +10,9 @@ const REMOTE_HOST_INPUT_REASONS = {
   // A remote request supplied a host path or other host input (`details.field`), which a remote
   // daemon refuses.
   denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
+  // A remote request targeted the managed web browser, which cannot enforce a public-network-only
+  // policy on the daemon host.
+  webPublicNetworkUnenforced: { reason: 'remote_web_public_network_unenforced' },
 } as const satisfies ReasonTable<'remote daemon'>;
 
 const HOST_PATH_FIELDS = [
@@ -214,4 +218,18 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
     retriable: false,
     hint,
   });
+}
+
+export function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+  if (
+    !request.internal?.publicNetworkOnly ||
+    device.platform !== 'web' ||
+    request.command === 'close'
+  )
+    return;
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'The managed web browser cannot enforce public-network-only access for remote requests.',
+    { reason: REMOTE_HOST_INPUT_REASONS.webPublicNetworkUnenforced.reason, retriable: false },
+  );
 }

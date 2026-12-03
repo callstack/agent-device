@@ -167,6 +167,88 @@ function openWebRequest(session: string): DaemonRequest {
   };
 }
 
+test('remote web open is refused before a browser runtime binds', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-remote-web-denied-');
+  let binds = 0;
+  const handler = createOpenHandler(store, new LeaseRegistry(), {
+    ...lifecycleDeviceRuntimeGateway,
+    bind: async (request) => {
+      binds += 1;
+      return await lifecycleDeviceRuntimeGateway.bind(request);
+    },
+  });
+
+  const result = await handler({
+    ...openWebRequest('remote-web'),
+    internal: { publicNetworkOnly: true },
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'remote_web_public_network_unenforced' },
+    },
+  });
+  expect(binds).toBe(0);
+  expect(store.toArray()).toEqual([]);
+});
+
+test('remote requests cannot use an existing web session', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-remote-web-existing-');
+  store.publish('existing-web', makeSession('existing-web', { device: WEB_DESKTOP_DEVICE }));
+  let binds = 0;
+  const handler = createOpenHandler(store, new LeaseRegistry(), {
+    ...lifecycleDeviceRuntimeGateway,
+    bind: async (request) => {
+      binds += 1;
+      return await lifecycleDeviceRuntimeGateway.bind(request);
+    },
+  });
+
+  const result = await handler({
+    token: 'test-token',
+    session: 'existing-web',
+    command: 'snapshot',
+    positionals: [],
+    flags: {},
+    meta: { requestId: 'remote-existing-web', sessionExplicit: true },
+    internal: { publicNetworkOnly: true },
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: { details: { reason: 'remote_web_public_network_unenforced' } },
+  });
+  expect(binds).toBe(0);
+});
+
+test('remote close can release an existing web session', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-remote-web-close-');
+  store.publish('existing-web', makeSession('existing-web', { device: WEB_DESKTOP_DEVICE }));
+  const handler = createOpenHandler(store);
+
+  const result = await handler({
+    token: 'test-token',
+    session: 'existing-web',
+    command: 'close',
+    positionals: [],
+    flags: {},
+    meta: { requestId: 'remote-close-web', sessionExplicit: true },
+    internal: { publicNetworkOnly: true },
+  });
+  expect(result).toMatchObject({ ok: true });
+  expect(store.get('existing-web')).toBeUndefined();
+});
+
+test('local web open is unaffected by the remote web refusal', async () => {
+  mockResolveTargetDevice.mockImplementation(webSessionResolution);
+  const store = makeSessionStore('agent-device-local-web-open-');
+  const result = await createOpenHandler(store)(openWebRequest('local-web'));
+  expect(result).toMatchObject({ ok: true });
+});
+
 test('implicit web sessions isolate workspaces and retain their device on follow-up requests', async () => {
   mockResolveTargetDevice.mockImplementation(webSessionResolution);
   const claimsDir = mkdtempForTestSync('agent-device-web-workspace-claims-');

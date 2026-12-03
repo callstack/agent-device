@@ -409,6 +409,8 @@ daemons omit it.
 {"ok":true,"service":"agent-device-proxy","version":"0.21.39-dev","rpcProtocolVersion":3,"instanceId":"5f0c2d7e-8a41-4b7e-9c3a-2e6d1f4b8a90","hostArch":"arm64","upstream":{"ok":true,"service":"agent-device-daemon","version":"0.21.39-dev","rpcProtocolVersion":3,"instanceId":"b3e9a6c1-4d2f-4f8e-a0b7-7c5d9e1f2a34","hostArch":"arm64"}}
 ```
 
+A remote request cannot use the managed web browser on the daemon host, because that browser could reach the host's private network. Every remote web command except `close` returns `UNSUPPORTED_OPERATION` with `details.reason: "remote_web_public_network_unenforced"`.
+
 ## Clean up
 
 Run `agent-device disconnect` when you finish the remote session. Stop the tunnel and the `agent-device proxy` process only when the host should stop accepting remote clients. Restarting the proxy generates a fresh token unless you supplied `--daemon-auth-token` explicitly.
