@@ -7,8 +7,13 @@ import type {
   AppleToolProvider,
   AppleToolSubcommandExecutor,
 } from '@agent-device/platform-apple/tool-provider';
+import { isDeepStrictEqual } from 'node:util';
 import { type ExecOptions, type ExecResult } from '@agent-device/host-kit/command';
-import type { ProviderScenarioProviderEntry, ProviderScenarioTranscript } from './transcript.ts';
+import type {
+  ProviderScenarioProviderCall,
+  ProviderScenarioProviderEntry,
+  ProviderScenarioTranscript,
+} from './transcript.ts';
 
 export type FlatToolCall = [string, ...string[]];
 
@@ -37,18 +42,40 @@ export function createAppleRunnerProviderFromTranscript(
 
 /**
  * Answers every pre-dispatch `touchReceiver` read of an iOS press: the element hit at the tap point
- * is the target itself. A scenario that is not about the read scripts it with this one entry.
+ * is the target itself, the node at the request's `targetRect` in the latest snapshot the runner
+ * served, so the answer carries its names. A scenario that is not about the read scripts it with
+ * this one entry.
  */
 export function iosRunnerTouchReceiverReachesTarget(): ProviderScenarioProviderEntry {
   return {
     command: 'ios.runner.touchReceiver',
     platform: 'apple',
     repeat: true,
-    result: (request: unknown) => ({
-      receiverRead: 'measured',
-      receiverChain: [{ rect: (request as { targetRect?: unknown }).targetRect }],
-    }),
+    result: (request: unknown, served: readonly ProviderScenarioProviderCall[]) => {
+      const { targetRect } = request as { targetRect?: unknown };
+      const target = latestSnapshotNodes(served).find((node) =>
+        isDeepStrictEqual(node.rect, targetRect),
+      );
+      return {
+        receiverRead: 'measured',
+        receiverChain: [
+          {
+            ...(target?.identifier ? { identifier: target.identifier } : {}),
+            ...(target?.label ? { label: target.label } : {}),
+            rect: targetRect,
+          },
+        ],
+      };
+    },
   };
+}
+
+function latestSnapshotNodes(
+  served: readonly ProviderScenarioProviderCall[],
+): Array<{ rect?: unknown; identifier?: string; label?: string }> {
+  const snapshot = [...served].reverse().find((call) => call.command === 'ios.runner.snapshot');
+  const nodes = (snapshot?.result as { nodes?: unknown } | undefined)?.nodes;
+  return Array.isArray(nodes) ? nodes : [];
 }
 
 export function createAppleRunnerScreenRecordingTransportFromTranscript(

@@ -11,6 +11,7 @@ import {
 import {
   createAppleRunnerProviderFromTranscript,
   createRecordingAppleToolProvider,
+  iosRunnerTouchReceiverReachesTarget,
   simctlDeviceLifecycleHandler,
 } from '../provider-scenarios/providers.ts';
 import {
@@ -42,6 +43,7 @@ export async function withIosContractDaemon(
   options: { saveScript?: boolean | string } = {},
 ): Promise<void> {
   const transcript = createProviderTranscript([
+    iosRunnerTouchReceiverReachesTarget(),
     ...Array.from({ length: SETTLING_CAPTURE_READS }, () =>
       runnerSnapshotEntry(FIRST_SCREEN_NODES),
     ),

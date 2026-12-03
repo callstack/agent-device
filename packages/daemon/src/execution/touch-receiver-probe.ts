@@ -1,5 +1,8 @@
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { areRectsApproximatelyEqual } from '@agent-device/kernel/rect-center';
+import {
+  areCapturedRectsAtSamePosition,
+  isCapturedRectWithin,
+} from '@agent-device/kernel/rect-center';
 import type {
   TouchReceiverElement,
   TouchReceiverTarget,
@@ -15,9 +18,8 @@ import type { SessionState } from '../core/session-state.ts';
 
 /**
  * Maps one live hit test to a verdict about the resolved target. The touch reaches the target when
- * one element of the chain is the target: its frame is the target's frame, and no name of it
- * contradicts the target's. The identifier decides when both carry one, else the label decides
- * when both carry one. Any other measured chain names the element hit at the point as the receiver.
+ * one element of the chain is the target, so a hit on its own child also reaches it. Any other
+ * measured chain names the element hit at the point as the receiver.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
@@ -30,17 +32,31 @@ export function classifyTouchReceiverReading(
   return { kind: 'other', receiver: describeReceiver(hit) };
 }
 
+/**
+ * A named target is the element that carries its identifier, or, when either side has no
+ * identifier, its label, and whose frame nests with the snapshot rect either way. A snapshot clips
+ * the rect of a partly scrolled-out target to the visible area, and the live frame is whole. An
+ * element without the target's name never confirms it. An unnamed target is only an unnamed
+ * element at the same position.
+ */
 function isTargetElement(
   element: TouchReceiverChainElement,
   node: Pick<SnapshotNode, 'identifier' | 'label' | 'rect'>,
 ): boolean {
-  if (!areRectsApproximatelyEqual(element.rect, node.rect)) return false;
   const identifier = normalizedText(node.identifier);
-  const elementIdentifier = normalizedText(element.identifier);
-  if (identifier && elementIdentifier) return elementIdentifier === identifier;
   const label = normalizedText(node.label);
+  const elementIdentifier = normalizedText(element.identifier);
   const elementLabel = normalizedText(element.label);
-  return !label || !elementLabel || elementLabel === label;
+  if (!identifier && !label) {
+    return (
+      !elementIdentifier && !elementLabel && areCapturedRectsAtSamePosition(element.rect, node.rect)
+    );
+  }
+  const nested =
+    isCapturedRectWithin(node.rect, element.rect) || isCapturedRectWithin(element.rect, node.rect);
+  if (!nested) return false;
+  if (identifier && elementIdentifier) return elementIdentifier === identifier;
+  return label !== '' && elementLabel === label;
 }
 
 function normalizedText(text: string | undefined): string {

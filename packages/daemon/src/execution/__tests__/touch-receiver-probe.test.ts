@@ -81,13 +81,43 @@ test('classifyTouchReceiverReading: a target-sized element with another identity
   assert.equal(classifyTouchReceiverReading(measured(relabelled), INCREMENT).kind, 'other');
 });
 
-test('classifyTouchReceiverReading: a name only one side carries does not decide', () => {
-  const unnamed = { rect: TARGET };
-  assert.equal(classifyTouchReceiverReading(measured(unnamed), INCREMENT).kind, 'target');
+test('classifyTouchReceiverReading: an element without the target name does not confirm it', () => {
+  const unnamedOverlay = { rect: TARGET };
+  assert.equal(classifyTouchReceiverReading(measured(unnamedOverlay), INCREMENT).kind, 'other');
   const labelOnly = { label: 'Increment', rect: TARGET };
   assert.equal(classifyTouchReceiverReading(measured(labelOnly), INCREMENT).kind, 'target');
-  const elsewhere = { rect: { ...TARGET, y: TARGET.y + 60 } };
+  const elsewhere = { label: 'Increment', rect: { ...TARGET, y: TARGET.y + 60 } };
   assert.equal(classifyTouchReceiverReading(measured(elsewhere), INCREMENT).kind, 'other');
+});
+
+test('classifyTouchReceiverReading: a live frame within the capture band still names the target', () => {
+  const drifted = { ...INCREMENT, rect: { ...TARGET, y: TARGET.y + 0.8, height: 43.2 } };
+  assert.equal(classifyTouchReceiverReading(measured(drifted), INCREMENT).kind, 'target');
+});
+
+test('classifyTouchReceiverReading: a partly scrolled-out target is its whole live frame', () => {
+  // The smoke `automation-press` button: the snapshot clips its rect to the scroll view, and the
+  // hit test answers the whole button, larger than the clipped rect, so the walk stops there.
+  const clipped = {
+    identifier: 'automation-press',
+    label: 'Press canary',
+    rect: { x: 34.33333396911621, y: 815.9999809265137, width: 333.33331298828125, height: 24 },
+  };
+  const live = {
+    label: 'Press canary',
+    rect: { x: 34.33333396911621, y: 815.9999809265137, width: 333.33331298828125, height: 44.67 },
+  };
+  assert.deepEqual(classifyTouchReceiverReading(measured(live), clipped), { kind: 'target' });
+  const unnamedCover = { rect: live.rect };
+  assert.equal(classifyTouchReceiverReading(measured(unnamedCover), clipped).kind, 'other');
+});
+
+test('classifyTouchReceiverReading: an unnamed target is an unnamed element at its position', () => {
+  const icon = { rect: TARGET };
+  assert.equal(classifyTouchReceiverReading(measured({ rect: TARGET }), icon).kind, 'target');
+  const named = { label: 'Overlay', rect: TARGET };
+  assert.equal(classifyTouchReceiverReading(measured(named), icon).kind, 'other');
+  assert.equal(classifyTouchReceiverReading(measured({ rect: SCREEN }), icon).kind, 'other');
 });
 
 test('classifyTouchReceiverReading: a windowed app is inapplicable, a failed read unknown', () => {

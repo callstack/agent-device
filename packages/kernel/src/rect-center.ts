@@ -72,6 +72,23 @@ export function areCapturedRectsAtSamePosition(
   );
 }
 
+/**
+ * Whether `nested` lies inside `container` once the band of
+ * {@link areCapturedRectsAtSamePosition} absorbs capture rounding at each edge. The rects are
+ * observations captured at different instants, so the same normalization applies.
+ */
+export function isCapturedRectWithin(nested: Rect | undefined, container: Rect | undefined): boolean {
+  const inner = normalizeRect(nested);
+  const outer = normalizeRect(container);
+  if (!inner || !outer) return false;
+  return (
+    inner.x >= outer.x - CAPTURE_RECT_TOLERANCE_PX &&
+    inner.y >= outer.y - CAPTURE_RECT_TOLERANCE_PX &&
+    inner.x + inner.width <= outer.x + outer.width + CAPTURE_RECT_TOLERANCE_PX &&
+    inner.y + inner.height <= outer.y + outer.height + CAPTURE_RECT_TOLERANCE_PX
+  );
+}
+
 export function pointInsideRect(rect: Rect): Point {
   return {
     x: interiorCoordinate(rect.x, rect.width),
