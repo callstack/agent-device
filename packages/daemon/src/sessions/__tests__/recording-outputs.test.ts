@@ -31,9 +31,11 @@ import {
   listDownloadableArtifacts,
 } from '../../resources/artifact-tracking.ts';
 import { tryHandleDownloadableArtifactHttpRoute } from '../../server/downloadable-artifact-http.ts';
-import { commitRecordingOutputs } from '../recording-outputs.ts';
+import { collectSuiteRecordingOutputs, commitRecordingOutputs } from '../recording-outputs.ts';
 import { teardownSessionResources } from '../session-teardown.ts';
 import { makeRecordRuntimeHarness } from '../handlers/__tests__/record-runtime.fixtures.ts';
+import { finishLiveScreenRecording } from '@agent-device/capture-kit/screen-recording-session-resource';
+import { bindSessionScreenRecording } from '../../core/session-capture-binding.ts';
 
 const TENANT = 'tenant-a';
 const LEASE_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -423,3 +425,109 @@ test.each([
     expect(fs.readFileSync(output.outPath, 'utf8')).toBe('video');
   },
 );
+
+const REMOTE_LEASED_REQUEST = {
+  publicNetworkOnly: true,
+  admittedLease: {
+    leaseId: LEASE_ID,
+    tenantId: TENANT,
+    runId: 'run-1',
+    backend: 'ios-simulator',
+    createdAt: 0,
+    heartbeatAt: 0,
+    expiresAt: 0,
+  },
+} as const;
+
+/** A remote leased recording whose completion another call committed while the live handle stays bound. */
+async function commitWithoutPublishing(prefix: string) {
+  const harness = makeRecordRuntimeHarness(prefix, {
+    sessionName: ADDRESS,
+    lease: { backend: 'ios-simulator', leaseId: LEASE_ID, tenantId: TENANT, runId: 'run-1' },
+  });
+  const start = harness.runtime.start.getMockImplementation()!;
+  harness.runtime.start.mockImplementation(async (input) => {
+    fs.writeFileSync(input.outputPath, 'video');
+    return await start(input);
+  });
+  expect(await harness.run(['start'], undefined, undefined, REMOTE_LEASED_REQUEST)).toMatchObject({
+    ok: true,
+  });
+  const ref = harness.sessionStore.lookup(ADDRESS)!;
+  const live = ref.session.screenRecording!;
+  await finishLiveScreenRecording({
+    binding: bindSessionScreenRecording(harness.sessionStore, ref),
+    intent: 'capture',
+  });
+  harness.sessionStore.update(ref, { screenRecording: live });
+  return harness;
+}
+
+test('a live stop that replays a committed recording does not publish it', async () => {
+  const harness = await commitWithoutPublishing('agent-device-recording-replayed-stop-');
+
+  const replayed = await harness.run(['stop'], undefined, undefined, REMOTE_LEASED_REQUEST);
+
+  expect(replayed).toMatchObject({
+    ok: false,
+    error: { details: { reason: 'RESOURCE_EXPIRED' } },
+  });
+  expect(await listDownloadableArtifacts(OWNER, process.env)).toEqual([]);
+});
+
+test('a committed recording is not published once its download window has passed', async () => {
+  const harness = await commitWithoutPublishing('agent-device-recording-expired-');
+  const record = screenRecordingResourceStore.read(
+    screenRecordingResourceStore.resolvePath(harness.sessionStore.resolveSessionDir(ADDRESS)),
+  );
+  if (record.status !== 'decoded') throw new Error('Expected completed recording manifest');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() + 15 * 60 * 1000);
+
+  expect(() => commitRecordingOutputs(record.envelope, true)).toThrow(
+    expect.objectContaining({ details: expect.objectContaining({ reason: 'RESOURCE_EXPIRED' }) }),
+  );
+  expect(await listDownloadableArtifacts(OWNER, process.env)).toEqual([]);
+});
+
+test('a teardown that replays a committed recording does not publish it', async () => {
+  const harness = await commitWithoutPublishing('agent-device-recording-replayed-teardown-');
+
+  await teardown(harness.sessionStore);
+
+  expect(await listDownloadableArtifacts(OWNER, process.env)).toEqual([]);
+});
+
+test.each([
+  { name: 'committed', replayed: false, published: 1 },
+  { name: 'replayed', replayed: true, published: 0 },
+])('suite cleanup publishes a recording only when its stop was $name', async (c) => {
+  const harness = makeRecordRuntimeHarness('agent-device-suite-recording-', {
+    sessionName: ADDRESS,
+    lease: { backend: 'ios-simulator', leaseId: LEASE_ID, tenantId: TENANT, runId: 'run-1' },
+  });
+  const start = harness.runtime.start.getMockImplementation()!;
+  harness.runtime.start.mockImplementation(async (input) => {
+    fs.writeFileSync(input.outputPath, 'video');
+    return await start(input);
+  });
+  const archivePath = path.join(mkdtempForTestSync('suite-recording-archive-'), 'recording.mp4');
+  const run = (positionals: string[]) =>
+    harness.run(positionals, undefined, undefined, REMOTE_LEASED_REQUEST, undefined, true);
+  expect(await run(['start', archivePath])).toMatchObject({ ok: true });
+  const ref = harness.sessionStore.lookup(ADDRESS)!;
+  if (c.replayed) {
+    const live = ref.session.screenRecording!;
+    await finishLiveScreenRecording({
+      binding: bindSessionScreenRecording(harness.sessionStore, ref),
+      intent: 'capture',
+    });
+    harness.sessionStore.update(ref, { screenRecording: live });
+  }
+
+  await run(['stop']);
+  const outputs = await collectSuiteRecordingOutputs(harness.sessionStore, ref);
+
+  expect(outputs).toHaveLength(c.published);
+  expect(fs.existsSync(archivePath)).toBe(c.published === 1);
+});
