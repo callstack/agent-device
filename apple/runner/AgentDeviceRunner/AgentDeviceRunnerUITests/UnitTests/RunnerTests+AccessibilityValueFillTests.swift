@@ -22,14 +22,34 @@ extension RunnerTests {
     XCTAssertFalse(Self.inputAcceptsAccessibilityValue(elementType: .button, valueRead: .text("")))
   }
 
-  func testAccessibilityValueFillAnswersUnverifiedWhenTheInputIsGoneAfterDelivery() {
-    let gone = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: true)
+  func testAccessibilityValueFillReadLostAnswersLikeTheKeystrokeRoute() {
+    let gone = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: true, isBound: true)
     XCTAssertNil(gone.verified)
     XCTAssertNil(gone.failure)
     XCTAssertEqual(gone.expectedText, "123456")
-    let unreadable = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: false)
-    XCTAssertNil(unreadable.verified)
-    XCTAssertEqual(unreadable.failure, .commitNotObserved)
+    let stillThere = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: false, isBound: true)
+    XCTAssertNil(stillThere.verified)
+    XCTAssertEqual(stillThere.failure, .commitNotObserved)
+    let unbound = Self.accessibilityReadLostResult(requested: "123456", inputIsGone: false, isBound: false)
+    XCTAssertNil(unbound.verified)
+    XCTAssertNil(unbound.failure)
+  }
+
+  func testAccessibilityValueFillReportsSnapshotSpaceFrames() {
+    let screen = CGRect(x: 120, y: 220, width: 300, height: 44)
+    let snapshot = CGRect(x: 20, y: 120, width: 300, height: 44)
+    XCTAssertEqual(
+      Self.snapshotFrame(
+        ofScreenFrame: screen, contentTranslation: .known(CGSize(width: 100, height: 100)), resolvedSnapshotFrame: snapshot
+      ),
+      snapshot
+    )
+    XCTAssertEqual(
+      Self.snapshotFrame(ofScreenFrame: screen, contentTranslation: .none, resolvedSnapshotFrame: snapshot), screen
+    )
+    XCTAssertEqual(
+      Self.snapshotFrame(ofScreenFrame: screen, contentTranslation: .unknown, resolvedSnapshotFrame: snapshot), snapshot
+    )
   }
 
   func testAccessibilityValueFillBindsTheFirstResponderToTheFocusedInput() {

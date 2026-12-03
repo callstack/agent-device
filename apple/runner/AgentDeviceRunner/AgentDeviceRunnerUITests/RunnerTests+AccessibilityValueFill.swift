@@ -60,6 +60,7 @@ extension RunnerTests {
     let elementType = elementTypeName(snapshot.elementType)
     let placeholder = snapshot.placeholderValue
     let contentTranslation = input.contentTranslation
+    let snapshotFrame = snapshot.frame
     func observation(_ read: RunnerAXTextInputRead) -> TextEntryObservation? {
       // A nil value is an empty field, as the shared `textValueRead(for:)` reads it.
       let value = read.value ?? ""
@@ -69,7 +70,9 @@ extension RunnerTests {
         identity: TextEntryElementIdentity(
           identifier: read.identifier.isEmpty ? nil : read.identifier,
           elementType: elementType,
-          frame: Self.snapshotFrame(ofScreenFrame: read.frame, contentTranslation: contentTranslation)
+          frame: Self.snapshotFrame(
+            ofScreenFrame: read.frame, contentTranslation: contentTranslation, resolvedSnapshotFrame: snapshotFrame
+          )
         ),
         isFocused: true
       )
@@ -113,10 +116,12 @@ extension RunnerTests {
       // input the app removed after delivery from one that cannot be read.
       guard let read = focused.read() else {
         let inputIsGone = try boundTextEntryInputIsGone(app: app, target: target)
-        if inputIsGone {
+        if target.boundIdentity != nil && inputIsGone {
           NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_INPUT_REMOVED_AFTER_DELIVERY")
         }
-        return Self.accessibilityReadLostResult(requested: requested, inputIsGone: inputIsGone)
+        return Self.accessibilityReadLostResult(
+          requested: requested, inputIsGone: inputIsGone, isBound: target.boundIdentity != nil
+        )
       }
       // A masked value is unreadable, which the keystroke route also leaves unverified.
       guard let observed = observation(read) else {
@@ -131,22 +136,31 @@ extension RunnerTests {
 #endif
 
   /// The answer when the read-back raised after the value was set. An input the app removed after
-  /// delivery, as an auto-submitting code field does, is unverified success; any other raised read
-  /// did not observe the commit.
-  static func accessibilityReadLostResult(requested: String, inputIsGone: Bool) -> TextEntryResult {
+  /// delivery, as an auto-submitting code field does, is unverified success, and so is a target the
+  /// focus step never bound. Only a bound target whose input is still there did not observe the
+  /// commit, as `observeReplacementTextEntry` answers.
+  static func accessibilityReadLostResult(requested: String, inputIsGone: Bool, isBound: Bool) -> TextEntryResult {
     TextEntryResult(
       verified: nil,
       repaired: false,
       expectedText: requested,
       observedText: nil,
-      failure: inputIsGone ? nil : .commitNotObserved
+      failure: isBound && !inputIsGone ? .commitNotObserved : nil
     )
   }
 
-  /// A screen frame in the snapshot space the keystroke route reports targets in.
-  static func snapshotFrame(ofScreenFrame frame: CGRect, contentTranslation: TextEntryContentTranslation) -> CGRect {
-    guard case .known(let offset) = contentTranslation else { return frame }
-    return frame.offsetBy(dx: -offset.width, dy: -offset.height)
+  /// A screen frame in the snapshot space the keystroke route reports targets in. An `.unknown`
+  /// vector cannot convert a screen frame, so the frame the resolution snapshot reported stands in.
+  static func snapshotFrame(
+    ofScreenFrame frame: CGRect,
+    contentTranslation: TextEntryContentTranslation,
+    resolvedSnapshotFrame: CGRect
+  ) -> CGRect {
+    switch contentTranslation {
+    case .known(let offset): return frame.offsetBy(dx: -offset.width, dy: -offset.height)
+    case .none: return frame
+    case .unknown: return resolvedSnapshotFrame
+    }
   }
 
   /// Whether the accessibility first responder is the input the focus step bound: the same
