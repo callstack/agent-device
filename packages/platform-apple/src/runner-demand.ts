@@ -96,6 +96,8 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   performTargetAuthoredDrag: 'runner',
   performDirectionalFlingPlan: 'runner',
   gestureViewport: 'runner',
+  // Apple declares no density read: snapshots are already in points.
+  readDisplayDensity: 'simulator',
   setViewport: 'runner',
   back: 'runner',
   home: 'runner',

@@ -2,7 +2,8 @@ import { expect, test, vi } from 'vitest';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { ensureAndroidReady } from './runtime.ts';
+import { bindAndroidAdbHostStub } from '../adb-host.fixtures.ts';
+import { confirmAndroidDeviceOnline, ensureAndroidReady } from './runtime.ts';
 
 test('cancellation interrupts Android boot polling and terminates the emulator launched by the request', async () => {
   const controller = new AbortController();
@@ -73,6 +74,27 @@ function timedHost(overrides: { bootCompleted: string; discover: () => DeviceInf
   } as unknown as PlatformRuntimeHost;
   return { host, run, launch, terminate, elapsed: () => now - 1_000 };
 }
+
+test('retries the claimed emulator once after an offline refusal', async () => {
+  const { host, run } = timedHost({ bootCompleted: '1', discover: () => [] });
+  const ready = { stdout: '1', stderr: '', exitCode: 0 };
+  const execAdb = vi
+    .fn<ReturnType<typeof bindAndroidAdbHostStub>['execAdb']>()
+    .mockResolvedValueOnce({ stdout: '', stderr: 'adb: device offline', exitCode: 1 })
+    .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 })
+    .mockResolvedValueOnce(ready);
+  bindAndroidAdbHostStub({ execAdb });
+
+  await confirmAndroidDeviceOnline(host, runningEmulator(), 5_000, new AbortController().signal);
+
+  expect(run).not.toHaveBeenCalled();
+  expect(execAdb.mock.calls.map(([invocation]) => invocation.command)).toEqual([
+    ['shell', 'getprop', 'sys.boot_completed'],
+    [],
+    ['shell', 'getprop', 'sys.boot_completed'],
+  ]);
+  expect(execAdb.mock.calls[1]?.[0].target.waitFor).toBe('wait-for-device');
+});
 
 test('a startup deadline bounds the emulator boot wait and expiry reports boot_timeout without killing the emulator', async () => {
   const { host, run, terminate, elapsed } = timedHost({

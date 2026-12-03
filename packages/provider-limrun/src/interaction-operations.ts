@@ -88,6 +88,8 @@ export function limrunAndroidInteractionFacts(device: DeviceInfo) {
       plan: available,
       directionalFling: available,
       viewport: available,
+      // The Android interactor reads `wm density` through this session's own adb route.
+      displayDensity: available,
       multiTouch: tv
         ? unavailableFact(
             PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
@@ -197,6 +199,8 @@ export function limrunAndroidSettingsFacts(
       animations: available,
       appearance: available,
       'text-size': available,
+      timezone: available,
+      locale: available,
       fingerprint: available,
       'clear-app-state': available,
       permission: available,
@@ -219,6 +223,14 @@ export function limrunAppleSettingsFacts(
             'reset-keychain': unavailableFact(
               PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
               'Limrun does not expose keychain reset.',
+            ),
+            timezone: unavailableFact(
+              PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+              'Limrun iOS does not expose simulator launchd time zone overrides; set it on a local simulator.',
+            ),
+            locale: unavailableFact(
+              PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+              'Limrun iOS does not expose simulator locale preferences; set it on a local simulator.',
             ),
           },
         }

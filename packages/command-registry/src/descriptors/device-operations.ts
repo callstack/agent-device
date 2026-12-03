@@ -227,6 +227,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     // stuck Apple runner work.
     {
       name: 'click',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -251,6 +252,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'fill',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -266,6 +268,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'longpress',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -286,6 +289,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'hover',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -307,6 +311,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'press',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -343,6 +348,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'get',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -394,6 +400,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'gesture',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -411,7 +418,8 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
       // R52 retires this command's capability bucket: admission is the owner's gesture-tier facts,
       // which the retired `requireGestureSupported` used to decide inside the daemon. The declared
       // uses are the four tiers one gesture input can select between (ADR 0019 §9).
-      timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+      timeoutPolicy: postActionObservationTimeoutPolicy('gesture', DEFAULT_TIMEOUT_POLICY),
+      postActionObservation: postActionObservation('gesture'),
       batchable: true,
       compositeResource: 'none',
       platformExecution: { kind: 'device-runtime', uses: gestureRuntimePlanUses },
@@ -482,6 +490,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'scroll',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/daemon/src/execution/scroll-runtime.ts'] as const }
         : {}),
@@ -498,6 +507,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'swipe',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -513,13 +523,15 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
       },
       // R54 retires this command's capability bucket. A swipe always normalizes to a coordinate
       // fling, so it declares only the one-contact plan it can select.
-      timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+      timeoutPolicy: postActionObservationTimeoutPolicy('swipe', DEFAULT_TIMEOUT_POLICY),
+      postActionObservation: postActionObservation('swipe'),
       batchable: true,
       compositeResource: 'none',
       platformExecution: { kind: 'device-runtime', uses: swipeRuntimePlanUses },
     },
     {
       name: 'focus',
+      carriesScreenGeometry: true,
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
         : {}),
@@ -533,6 +545,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'screenshot',
+      carriesScreenGeometry: true,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? {

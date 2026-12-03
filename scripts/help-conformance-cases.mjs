@@ -661,7 +661,7 @@ Use the output already shown to determine whether the feed-search UI is present,
   },
   {
     id: 'sample-output-device-claim-inspects-owner',
-    docs: ['--help:first30', 'debugging'],
+    docs: ['--help:first30', 'physical-device'],
     recovery: { code: 'DEVICE_IN_USE', sample: DEVICE_CLAIM_IN_USE_SAMPLE },
     task: quiz(
       DEVICE_CLAIM_IN_USE_SAMPLE,

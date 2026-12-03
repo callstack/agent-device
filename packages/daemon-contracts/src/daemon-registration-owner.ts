@@ -26,7 +26,7 @@ import {
 } from '@agent-device/host-kit/process';
 import {
   publishFileSync,
-  inspectProcessLock,
+  readProcessLock,
   tryAcquireProcessLock,
   acquireProcessLockAcquisition,
   type ProcessLockAttempt,
@@ -36,7 +36,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import { withDaemonDiagnosticsScope } from './daemon-diagnostics-scope.ts';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
   admitDaemonStateRoot,
   resolveDaemonPaths,
@@ -347,7 +347,7 @@ function recoverStartupBirth(paths: DaemonPaths, startup: OwnedStartup): void {
   if (startup.startTime || startup.joined) return;
   const registration = readRegisteredDaemonIdentity(paths.infoPath);
   if (registration?.pid !== startup.launch.pid || !registration.startTime) return;
-  const lock = inspectProcessLock(paths.lockPath);
+  const lock = readProcessLock(paths.lockPath);
   if (!processLockHoldsDaemonIdentity(lock, registration)) return;
   startup.startTime = registration.startTime;
 }

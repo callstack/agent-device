@@ -18,7 +18,8 @@ import {
 import { bindAndroidAdbHostStub, type AndroidAdbHostStub } from '../adb-host.fixtures.ts';
 import { flushRecordSerials, seedRestoreRecord } from '../ime-device.fixtures.ts';
 
-const run = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+const disconnected = { stdout: '', stderr: 'adb: no devices/emulators found', exitCode: 1 };
+const run = vi.fn<DeviceShutdownRuntimeDependencies['commands']['run']>();
 const commands: DeviceShutdownRuntimeDependencies['commands'] = {
   which: async () => 'adb',
   run,
@@ -41,7 +42,9 @@ let host: AndroidAdbHostStub;
 
 beforeEach(() => {
   run.mockReset();
-  run.mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
+  run.mockImplementation(async ({ args }) =>
+    args.at(-1) === 'get-state' ? disconnected : success(),
+  );
   sleep.mockReset();
   resetAndroidTestImeActivationCacheForTests();
   host = bindAndroidAdbHostStub();
@@ -70,6 +73,35 @@ test('an active emulator shuts down through the owning adb command', async () =>
     },
     expect.any(AbortSignal),
   );
+});
+
+test.each(['adb: device offline', 'error: protocol fault', 'adb: unable to connect to adb daemon'])(
+  'waits for the emulator to disappear after a probe reports %s',
+  async (stderr) => {
+    const device = androidDevice();
+    const available = { stdout: '', stderr, exitCode: 1 };
+    run.mockResolvedValueOnce(success()).mockResolvedValueOnce(available);
+    const runtime = createAndroidShutdownRuntime({ commands, stateDir: STATE_DIR });
+
+    await expect(runtime.shutdownTarget(device, signal())).resolves.toEqual(success());
+    expect(run.mock.calls).toHaveLength(3);
+    expect(sleep).toHaveBeenCalledWith(100, expect.any(AbortSignal));
+  },
+);
+
+test('a terminal confirmation error does not count as a disconnect', async () => {
+  const device = androidDevice();
+  run
+    .mockResolvedValueOnce(success())
+    .mockResolvedValueOnce({ stdout: '', stderr: 'adb: device unauthorized', exitCode: 1 });
+
+  const runtime = createAndroidShutdownRuntime({ commands, stateDir: STATE_DIR });
+
+  await expect(runtime.shutdownTarget(device, signal())).resolves.toMatchObject({
+    success: false,
+    error: { details: { adbFailure: 'device_unauthorized' } },
+  });
+  expect(sleep).not.toHaveBeenCalled();
 });
 
 test('only Android emulators are available', () => {
@@ -109,7 +141,7 @@ test('a kill waits out a registered test-IME flush window before running adb emu
   settling.resolve();
   await expect(pendingKill).resolves.toEqual(success());
 
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
   expect(run).toHaveBeenCalledWith(
     expect.objectContaining({ args: ['-s', device.id, 'emu', 'kill'] }),
     expect.any(AbortSignal),
@@ -155,7 +187,7 @@ test('a kill started while a restore write is in flight waits for it to register
 
   settling.resolve();
   await expect(pendingKill).resolves.toEqual(success());
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
   expect(flushRecordSerials(host)).toEqual([]);
 });
 
@@ -177,7 +209,7 @@ test('a pending write that closes with no registered record releases the kill as
 
   await expect(pendingKill).resolves.toEqual(success());
   expect(sleep).not.toHaveBeenCalled();
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
 });
 
 // A restore landing mid-wait must EXTEND this very kill's wait, not just survive for some
@@ -220,7 +252,7 @@ test('a restore landing mid-wait extends the pending kill instead of releasing i
   secondSettling.resolve();
   await expect(pendingKill).resolves.toEqual(success());
 
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
   expect(flushRecordSerials(host)).toEqual([]);
 });
 
@@ -267,7 +299,7 @@ test('a kill after a daemon restart waits out the window the previous daemon rec
 
   settling.resolve();
   await expect(pendingKill).resolves.toEqual(success());
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
   expect(flushRecordSerials(host)).toEqual([]);
 });
 
@@ -285,7 +317,7 @@ test('an expired flush record costs no wait and is retired by the kill', async (
   ).resolves.toEqual(success());
 
   expect(sleep).not.toHaveBeenCalled();
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
   expect(flushRecordSerials(host)).toEqual([]);
 });
 
@@ -306,7 +338,7 @@ test('a record whose deadline reads far ahead over-waits by at most one window',
 
   expect(sleep).toHaveBeenCalledTimes(1);
   expect(sleep.mock.calls[0]?.[0]).toBe(SETTINGS_PROVIDER_FLUSH_SETTLE_MS);
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
   expect(flushRecordSerials(host)).toEqual([]);
 });
 
@@ -321,7 +353,7 @@ test('a kill skips the wait entirely when no flush window is open', async () => 
   ).resolves.toEqual(success());
 
   expect(sleep).not.toHaveBeenCalled();
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(2);
 });
 
 test('a kill cancelled inside the flush window never reaches adb emu kill', async () => {

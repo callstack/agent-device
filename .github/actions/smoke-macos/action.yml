@@ -7,22 +7,6 @@ runs:
       uses: ./.github/actions/run-gate
       with:
         gate: macos-coverage
-    - name: Check the packaged runner Swift parses and keeps its line numbering
-      uses: ./.github/actions/run-gate
-      with:
-        gate: packaged-runner-swift
-    - name: Run iOS snapshot Swift/TypeScript differential
-      uses: ./.github/actions/run-gate
-      with:
-        gate: ios-snapshot-differential
-    - name: Restore and build macOS XCTest runner
-      uses: ./.github/actions/setup-apple-runner-build
-      with:
-        derived-path: ${{ env.AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH }}
-        cache-key-prefix: macos-runner-prebuilt
-        gate: swift-runner-macos
-        xcuitest-platform: macos
-        xcuitest-destination: platform=macOS,arch=arm64
     - name: Run the host-runnable runner XCTests
       run: |
         set -euo pipefail

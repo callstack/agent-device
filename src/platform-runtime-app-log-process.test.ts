@@ -109,9 +109,18 @@ describe('managed app-log process host', () => {
   test('rolls back start when process identity is incomplete', async () => {
     processIdentity.startTime = null;
     const fixture = processFixture({ settled: true });
-    await expect(
-      createManagedAppLogProcesses(fixture.sessionsDir, process.env).start(fixture.request),
-    ).rejects.toThrow('complete ownership marker');
+    const write = Promise.withResolvers<void>();
+    const started = createManagedAppLogProcesses(fixture.sessionsDir, process.env).start({
+      ...fixture.request,
+      output: { ...fixture.request.output, write: () => write.promise },
+    });
+    await Promise.resolve();
+    fixture.child.stdout.write('queued');
+    try {
+      await expect(started).rejects.toThrow('complete ownership marker');
+    } finally {
+      write.resolve();
+    }
     expect(fixture.child.kill).toHaveBeenCalledWith('SIGKILL');
     expect(fs.existsSync(fixture.markerPath)).toBe(false);
   });
@@ -184,6 +193,26 @@ describe('managed app-log process host', () => {
     await vi.waitFor(() => expect(fixture.child.kill).toHaveBeenCalledWith('SIGKILL'));
     fixture.resolveWait();
     await expect(running.wait).rejects.toThrow('sink failed');
+  });
+
+  test('holds the marker until queued output drains after a rejected process wait', async () => {
+    const fixture = processFixture();
+    const processWait = Promise.withResolvers<never>();
+    const write = Promise.withResolvers<void>();
+    const writing = vi.fn(() => write.promise);
+    const running = await createManagedAppLogProcesses(fixture.sessionsDir, process.env, {
+      launch: () => ({ child: fixture.child, wait: processWait.promise }),
+    }).start({ ...fixture.request, output: { ...fixture.request.output, write: writing } });
+    fixture.child.stdout.write('last line');
+    await vi.waitFor(() => expect(writing).toHaveBeenCalledOnce());
+    const failure = new Error('stream disconnected');
+    const stopped = expect(running.wait).rejects.toBe(failure);
+    processWait.reject(failure);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(fs.existsSync(fixture.markerPath)).toBe(true);
+    write.resolve();
+    await stopped;
+    expect(fs.existsSync(fixture.markerPath)).toBe(false);
   });
 
   test('terminates the owned child exactly once across terminate and async disposal', async () => {

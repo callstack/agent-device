@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { APP_LOG_ENVELOPE_FIXTURE } from './durable-resource-envelope.fixtures.ts';
-import { decodeDurableResourceEnvelope } from './durable-resource-envelope.ts';
+import {
+  createOpenResourceEnvelope,
+  decodeDurableResourceEnvelope,
+} from './durable-resource-envelope.ts';
 
 test('neutral envelope decoding validates and freezes persisted JSON before facet selection', () => {
   const result = decodeDurableResourceEnvelope(
@@ -14,6 +17,44 @@ test('neutral envelope decoding validates and freezes persisted JSON before face
   assert.ok(Object.isFrozen(result.envelope));
   assert.ok(Object.isFrozen(result.envelope.descriptor.body));
   assert.ok(Object.isFrozen(result.envelope.metadata));
+});
+
+test('an open resource envelope fences the starting session and keeps only device identity', () => {
+  const envelope = createOpenResourceEnvelope('screen-recording', {
+    device: {
+      platform: 'apple',
+      appleOs: 'ios',
+      id: '00008130-000A',
+      name: 'Test iPhone',
+      kind: 'device',
+      target: 'mobile',
+      model: 'iPhone 15 Pro',
+      osVersion: '18.0',
+      booted: true,
+      iosPhysicalDeviceBackend: 'coredevice',
+    },
+    owner: { kind: 'local-family', family: 'apple' },
+    input: { sessionId: 'session-7', fence: { token: 'fence-3', generation: 3 } },
+    descriptor: { version: 1, body: { pid: 7 } },
+  });
+
+  assert.deepEqual(envelope, {
+    envelopeVersion: APP_LOG_ENVELOPE_FIXTURE.envelopeVersion,
+    resourceKind: 'screen-recording',
+    sessionId: 'session-7',
+    device: {
+      id: '00008130-000A',
+      family: 'apple',
+      appleOs: 'ios',
+      kind: 'device',
+      target: 'mobile',
+      iosPhysicalDeviceBackend: 'coredevice',
+    },
+    owner: { kind: 'local-family', family: 'apple' },
+    fence: { token: 'fence-3', generation: 3 },
+    lifecycle: 'open',
+    descriptor: { version: 1, body: { pid: 7 } },
+  });
 });
 
 test('neutral envelope decoding retains invalid and unsupported-version evidence', () => {

@@ -306,7 +306,8 @@ export function readCommonInput(
   const input: Record<string, unknown> = {};
   for (const [key, field] of COMMON_INPUT_ROWS) {
     if (!field.read) continue;
-    input[key] = field.read(record, options);
+    const value = field.read(record, options);
+    if (value !== undefined) input[key] = value;
   }
   return input as CommonCommandInput;
 }

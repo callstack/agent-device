@@ -61,18 +61,19 @@ const GESTURE_NUMERIC_FLAG_MAP = new Map<string, 'pointerCount' | 'holdMs' | 'co
 const TYPING_NUMERIC_FLAG_MAP = new Map<string, 'delayMs'>([['--delay-ms', 'delayMs']]);
 
 /**
- * `scroll`'s stop condition, in the script grammar beside its `recorded: true`
- * declaration (#3197): the hunt for an off-screen element IS the step, so a
- * recorded `scroll down --until <selector>` carries it and a hand-written script
- * can say the same. Without this the tokens fall through as positionals and the
- * daemon reads `--until` as the scroll amount. Distance stays a positional
- * (`scroll down 0.8`): `--pixels` and `--duration-ms` are `recorded: false`, and a
- * script grammar that accepted a flag the recorder cannot carry would write a line
- * the recording path could never reproduce.
+ * `scroll`'s stop condition and explicit distance, in the script grammar beside their
+ * `recorded: true` declarations (#3197, #5298): the hunt for an off-screen element IS
+ * the step, so a recorded `scroll down --until <selector>` carries it and a hand-written
+ * script can say the same. Without this the tokens fall through as positionals and the
+ * daemon reads `--until` as the scroll amount. Relative distance stays a positional
+ * (`scroll down 0.8`), while explicit pixel distance uses `--pixels <n>`. `--duration-ms`
+ * remains `recorded: false`, and a script grammar that accepted a flag the recorder cannot
+ * carry would write a line the recording path could never reproduce.
  */
 const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--until', { key: 'until', kind: 'string' }],
   ['--max-passes', { key: 'maxPasses', kind: 'int' }],
+  ['--pixels', { key: 'pixels', kind: 'int', min: 1, max: 100_000 }],
 ]);
 
 /**
@@ -94,8 +95,10 @@ const WAIT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
 
 /** How one script flag token carries its value. */
 type ScriptFlagEntry = {
-  key: 'until' | 'maxPasses' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
+  key: 'until' | 'maxPasses' | 'pixels' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
   kind: 'boolean' | 'int' | 'string';
+  min?: number;
+  max?: number;
 };
 
 /** The commands whose script line carries flags (`scroll`, `wait`). */
@@ -143,6 +146,20 @@ function isScriptFlagCommand(command: string): command is ScriptFlagCommand {
  * declared script flags and, for a value kind, a value token follows; anything
  * else stays positional, so a hand-written target or text value is untouched.
  */
+function parseScriptIntFlag(entry: ScriptFlagEntry, token: string): number | null {
+  return entry.min !== undefined || entry.max !== undefined
+    ? parseIntTokenInRange(token, entry.min ?? 0, entry.max)
+    : parseNonNegativeIntToken(token);
+}
+
+function parseScriptFlagValue(
+  entry: ScriptFlagEntry,
+  nextArg: string | undefined,
+): string | number | null {
+  if (nextArg === undefined) return null;
+  return entry.kind === 'int' ? parseScriptIntFlag(entry, nextArg) : nextArg;
+}
+
 export function parseReplayCommandFlags(
   command: ScriptFlagCommand,
   args: string[],
@@ -154,8 +171,7 @@ export function parseReplayCommandFlags(
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     const entry = flagMap.get(token);
-    const nextArg = args[index + 1];
-    if (entry === undefined || (entry.kind !== 'boolean' && nextArg === undefined)) {
+    if (entry === undefined) {
       positionals.push(token);
       continue;
     }
@@ -163,16 +179,12 @@ export function parseReplayCommandFlags(
       Object.assign(flags, { [entry.key]: true });
       continue;
     }
-    if (entry.kind === 'int') {
-      const parsed = parseNonNegativeIntToken(nextArg);
-      if (parsed === null) {
-        positionals.push(token);
-        continue;
-      }
-      Object.assign(flags, { [entry.key]: parsed });
-    } else {
-      Object.assign(flags, { [entry.key]: nextArg });
+    const value = parseScriptFlagValue(entry, args[index + 1]);
+    if (value === null) {
+      positionals.push(token);
+      continue;
     }
+    Object.assign(flags, { [entry.key]: value });
     index += 1;
   }
 
@@ -399,6 +411,9 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
   if (action.command === 'scroll' && typeof action.flags.maxPasses === 'number') {
     parts.push('--max-passes', String(action.flags.maxPasses));
   }
+  if (action.command === 'scroll' && typeof action.flags.pixels === 'number') {
+    parts.push('--pixels', String(action.flags.pixels));
+  }
   if (action.command === 'wait') {
     appendWaitSnapshotScriptFlags(parts, action.flags);
   }
@@ -539,4 +554,15 @@ function parseNonNegativeIntToken(token: string | undefined): number | null {
   const value = Number(token);
   if (!Number.isFinite(value) || value < 0) return null;
   return Math.floor(value);
+}
+
+function parseIntTokenInRange(
+  token: string | undefined,
+  min: number,
+  max: number | undefined,
+): number | null {
+  if (!token) return null;
+  const value = Number(token);
+  if (!Number.isInteger(value) || value < min || (max !== undefined && value > max)) return null;
+  return value;
 }

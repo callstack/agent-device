@@ -50,6 +50,26 @@ function psInstalledAt(installed: readonly string[]): void {
   });
 }
 
+const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
+/** A Linux host, on any runner, whose `/proc` answers exactly these pids, with these states. */
+function linuxHostWithProc(states: Readonly<Record<number, string>>): void {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
+  mockProcReads((path) => {
+    if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+    const pid = Number(/^\/proc\/(\d+)\/stat$/.exec(path)?.[1]);
+    const state = states[pid];
+    if (state === undefined) throw new Error('ENOENT');
+    return `${pid} (a) b) ${state} ${Array(18).fill('0').join(' ')} ${pid}00 0`;
+  });
+}
+
+/** One fake for the identity reader's file reads, blocking and off the event loop. */
+function mockProcReads(read: (path: string) => string): void {
+  vi.spyOn(fs, 'readFileSync').mockImplementation((path) => read(String(path)));
+  vi.spyOn(fs.promises, 'readFile').mockImplementation(async (path) => read(String(path)));
+}
+
 beforeEach(() => {
   mockLinuxProcessStatAbsent();
   mockRunCmdSync.mockReset();
@@ -58,6 +78,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  Object.defineProperty(process, 'platform', HOST_PLATFORM);
 });
 
 test('isProcessZombie detects the Z state code with trailing flags', () => {
@@ -289,9 +310,9 @@ for (const probe of ['single', 'sync', 'async'] as const) {
   test.skipIf(process.platform !== 'linux')(
     `Linux ${probe} identity survives a wall-clock step`,
     async () => {
-      vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
-        if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
-        if (String(path) === '/proc/4242/stat') {
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+        if (path === '/proc/4242/stat') {
           return `4242 (a) b) S ${Array(18).fill('0').join(' ')} 5371442 0`;
         }
         throw new Error('ENOENT');
@@ -323,23 +344,16 @@ for (const [psState, procState, zombie] of [
     async () => {
       // A pid reused between the ps snapshot and the /proc read must not pair one lifetime's
       // start token with the other lifetime's state.
-      vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
-        if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
-        if (String(path) === '/proc/4242/stat') {
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+        if (path === '/proc/4242/stat') {
           return `4242 (a) ${procState} ${Array(18).fill('0').join(' ')} 5371442 0`;
         }
         throw new Error('ENOENT');
       });
       const row = `4242 ${psState} Mon Nov  9 23:54:54 2026\n`;
-      psReturns(row);
       psAnswersIdentity({ identity: row, command: '4242 y\n' });
-      const expected = { state: procState, startTime: 'linux:test-boot:5371442' };
 
-      assert.deepEqual(readHostProcessIdentityObservations([4242]).get(4242), expected);
-      assert.deepEqual(
-        (await readHostProcessIdentityObservationsAsync([4242])).get(4242),
-        expected,
-      );
       assert.deepEqual(await readProcessIdentityFacts(4242), {
         startTime: 'linux:test-boot:5371442',
         command: 'y',
@@ -357,8 +371,8 @@ test.skipIf(process.platform !== 'linux')(
       '4242 (broken) S 0',
       `4242 (broken) S ${Array(18).fill('0').join(' ')} nope`,
     ]) {
-      vi.spyOn(fs, 'readFileSync').mockImplementation((path) => {
-        if (String(path) === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
         if (stat === null) throw new Error('ENOENT');
         return stat;
       });
@@ -378,22 +392,121 @@ test.skipIf(process.platform !== 'linux')(
   },
 );
 
-/** The `-o` value of a ps call: `lstart=`-bearing reads pin locale and clock, the others must not. */
+for (const probe of ['sync', 'async'] as const) {
+  const observe = async (pids: number[]) => [
+    ...(probe === 'sync'
+      ? readHostProcessIdentityObservations(pids)
+      : await readHostProcessIdentityObservationsAsync(pids)),
+  ];
+  const probeMock = probe === 'sync' ? mockRunCmdSync : mockRunCmd;
+  const psAnswers = (stdout: string, exitCode = 0) => {
+    const result = { stdout, stderr: '', exitCode };
+    probeMock.mockReturnValue(probe === 'sync' ? result : Promise.resolve(result));
+  };
+  const psRuns = () =>
+    [...mockRunCmdSync.mock.calls, ...mockRunCmd.mock.calls].map((call) => call[1]);
+  const live = [101, { state: 'S', startTime: 'linux:test-boot:10100' }];
+
+  test(`a Linux ${probe} snapshot of pids /proc answers runs no ps`, async () => {
+    linuxHostWithProc({ 101: 'S', 202: 'Z' });
+
+    assert.deepEqual(await observe([101, 202, 101]), [
+      live,
+      [202, { state: 'Z', startTime: 'linux:test-boot:20200' }],
+    ]);
+    assert.deepEqual(psRuns(), []);
+  });
+
+  test(`a Linux ${probe} snapshot asks one ps only about the pids /proc left unread`, async () => {
+    linuxHostWithProc({ 101: 'S' });
+    // 303 and 404 are listed by ps alone, 505 renders no token, and 606 is gone.
+    psAnswers(`303 Ss Mon Aug 10 20:00:00 2026
+404 Z Mon Aug 10 20:01:00 2026
+505 Ss 17 nov. 2026
+`);
+
+    assert.deepEqual(await observe([303, 101, 404, 505, 606]), [
+      live,
+      [303, { state: 'Ss', startTime: posixToken(2026, 7, 10, 20, 0, 0) }],
+      [404, { state: 'Z', startTime: posixToken(2026, 7, 10, 20, 1, 0) }],
+    ]);
+    assert.deepEqual(psRuns(), [['-p', '303,404,505,606', '-o', 'pid=,state=,lstart=']]);
+    assert.equal(probeMock.mock.calls.length, 1);
+  });
+
+  test(`a Linux ${probe} snapshot keeps /proc answers when ps answers nothing`, async () => {
+    linuxHostWithProc({ 101: 'S' });
+    psAnswers('', 1);
+    assert.deepEqual(await observe([101, 606]), [live]);
+
+    probeMock.mockImplementation(() => {
+      throw new Error('ps timed out');
+    });
+    assert.deepEqual(await observe([101, 606]), [live]);
+    assert.equal(psRuns().length, 2);
+  });
+}
+
+for (const probe of ['sync', 'async'] as const) {
+  for (const [psState, procState] of [
+    ['Z', 'S'],
+    ['S', 'Z'],
+  ] as const) {
+    test(`a Linux ${probe} snapshot reads a listed pid again after a failed first read (ps ${psState}, /proc ${procState})`, async () => {
+      linuxHostWithProc({});
+      let statReads = 0;
+      mockProcReads((path) => {
+        if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
+        if (++statReads === 1) throw new Error('EIO');
+        return `303 (a) ${procState} ${Array(18).fill('0').join(' ')} 30300 0`;
+      });
+      const row = `303 ${psState} Mon Aug 10 20:00:00 2026\n`;
+      psReturns(row);
+      psAnswersIdentity({ identity: row });
+
+      const observations =
+        probe === 'sync'
+          ? readHostProcessIdentityObservations([303])
+          : await readHostProcessIdentityObservationsAsync([303]);
+
+      assert.deepEqual(
+        [...observations],
+        [[303, { state: procState, startTime: 'linux:test-boot:30300' }]],
+      );
+      assert.equal(statReads, 2);
+    });
+  }
+}
+
+test('Linux async identity reads never block on /proc', async () => {
+  linuxHostWithProc({ 101: 'S' });
+  psAnswersIdentity({ identity: '303 Ss Mon Aug 10 20:00:00 2026\n', command: '303 y\n' });
+  const blockingReads = () => vi.mocked(fs.readFileSync).mock.calls.length;
+
+  assert.equal((await readHostProcessIdentityObservationsAsync([101, 303])).size, 2);
+  assert.equal((await readProcessIdentities([101, 303])).get(303)?.command, 'y');
+  assert.equal(blockingReads(), 0);
+
+  // The control: the blocking snapshot reads the boot id and the stat line this way.
+  readHostProcessIdentityObservations([101]);
+  assert.equal(blockingReads(), 2);
+});
+
+/** The `-o` value of a ps call. */
 function psFieldOf(args: readonly string[]): string {
   return args.find((arg) => arg.endsWith('=')) ?? '';
 }
 
-test('only lstart-bearing ps reads pin LC_ALL=C and TZ=UTC; command and state reads keep the caller env', async () => {
-  // BSD/macOS ps escapes non-ASCII argv bytes under LC_ALL=C, so a pinned command read would
-  // disagree byte-for-byte with the unpinned listHostProcesses scan and break managed-process
-  // ownership for non-ASCII paths. The rule: every read whose output carries lstart pins the C
-  // locale and the UTC clock (so the output never depends on the zone the ps child inherited),
-  // and no command-text read is pinned.
-  const utf8Command = '/Users/mich/é/ü/agent-device/dist/src/internal/daemon.js';
+test('every host ps read pins LC_ALL=C.UTF-8 and TZ=UTC, so a C-locale daemon reads the UTF-8 command another daemon recorded', async () => {
+  // BSD/macOS ps renders non-ASCII argv bytes as escapes in the C locale and as text in a UTF-8
+  // locale, and a daemon inherits its client's locale. A record written under one locale must
+  // match the next daemon's read, or recovery leaves the recorded process running.
+  const utf8Command = '/cache/bin/ios-usb-capture --device-name Michał’s iPhone';
   const escapeLikeCLocalePs = (text: string) =>
     text.replaceAll(/[^\u0020-\u007E]/g, (ch) => `M-C${ch}`);
+  // The caller's own locale is C, as for a daemon a client without LANG started.
   const commandFor = (options?: { envOverrides?: NodeJS.ProcessEnv }) =>
-    options?.envOverrides?.LC_ALL === 'C' ? escapeLikeCLocalePs(utf8Command) : utf8Command;
+    options?.envOverrides?.LC_ALL === 'C.UTF-8' ? utf8Command : escapeLikeCLocalePs(utf8Command);
   mockRunCmdSync.mockImplementation(
     (_cmd: string, args: readonly string[], options?: { envOverrides?: NodeJS.ProcessEnv }) => {
       const field = psFieldOf(args);
@@ -413,6 +526,8 @@ test('only lstart-bearing ps reads pin LC_ALL=C and TZ=UTC; command and state re
       options?: { envOverrides?: NodeJS.ProcessEnv },
     ) => {
       const field = psFieldOf(args);
+      if (field === 'pid=,ppid=,command=')
+        return { stdout: `4242 1 ${commandFor(options)}\n`, stderr: '', exitCode: 0 };
       if (field.includes('command='))
         return { stdout: `4242 ${commandFor(options)}\n`, stderr: '', exitCode: 0 };
       return { stdout: '4242 Ss   Mon Aug 10 20:00:00 2026\n', stderr: '', exitCode: 0 };
@@ -421,43 +536,25 @@ test('only lstart-bearing ps reads pin LC_ALL=C and TZ=UTC; command and state re
 
   readHostProcessIdentityObservations([4242]);
   await readHostProcessIdentityObservationsAsync([4242]);
-  await readProcessIdentityFacts(4242);
+  assert.equal((await readProcessIdentityFacts(4242)).command, utf8Command);
   assert.equal(readProcessStartTime(4242), posixToken(2026, 7, 10, 20, 0, 0));
-  assert.equal(
-    readProcessCommand(4242),
-    utf8Command,
-    'command text must read as UTF-8, not as C-locale escapes',
-  );
+  assert.equal(readProcessCommand(4242), utf8Command);
   isProcessZombie(4242);
-  await listHostProcesses({ timeoutMs: 1_000 });
+  assert.deepEqual(await listHostProcesses({ timeoutMs: 1_000 }), [
+    { pid: 4242, ppid: 1, command: utf8Command },
+  ]);
 
   const calls = [...mockRunCmdSync.mock.calls, ...mockRunCmd.mock.calls];
   assert.ok(calls.length > 0);
-  let sawCommandRead = false;
   for (const call of calls) {
     const field = psFieldOf(call[1] ?? []);
-    if (field.includes('lstart=')) {
-      assert.deepEqual(
-        call[2]?.envOverrides,
-        { LC_ALL: 'C', TZ: 'UTC' },
-        `lstart-bearing read (${field}) must pin LC_ALL=C and TZ=UTC over the inherited env`,
-      );
-      assert.equal(call[2]?.env, undefined, 'the pin must be an override, not a whole env');
-    } else {
-      sawCommandRead ||= field.includes('command=');
-      assert.equal(
-        call[2]?.env,
-        undefined,
-        `non-lstart read (${field}) must carry no env, so command text keeps one encoding`,
-      );
-      assert.equal(
-        call[2]?.envOverrides,
-        undefined,
-        `non-lstart read (${field}) must carry no locale pin, so command text keeps one encoding`,
-      );
-    }
+    assert.deepEqual(
+      call[2]?.envOverrides,
+      { LC_ALL: 'C.UTF-8', TZ: 'UTC' },
+      `ps read (${field}) must pin LC_ALL=C.UTF-8 and TZ=UTC over the inherited env`,
+    );
+    assert.equal(call[2]?.env, undefined, 'the pin must be an override, not a whole env');
   }
-  assert.ok(sawCommandRead, 'the pid=,command= batch read must have run');
 });
 
 test.runIf(process.platform !== 'win32')(

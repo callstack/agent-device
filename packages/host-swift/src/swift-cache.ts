@@ -6,7 +6,10 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   commandDeveloperDir,
   runCmd,
+  runCmdBackground,
   withCommandHost,
+  type ExecBackgroundOptions,
+  type ExecBackgroundResult,
   type ExecOptions,
   type ExecResult,
 } from '@agent-device/host-kit/command';
@@ -289,12 +292,27 @@ export async function runSwiftHelper(
   host: HostEnvironment,
   executablePath: string,
   args: readonly string[],
-  options: Omit<ExecOptions, 'env'> = {},
+  options: Omit<ExecOptions, 'env' | 'envOverrides'> = {},
 ): Promise<ExecResult> {
   return await withCommandHost(
     { host, requestEnv: {} },
     async () =>
       await runCmd(executablePath, args, { ...options, env: buildSwiftToolEnv(host.env) }),
+  );
+}
+
+/**
+ * Starts a compiled helper that outlives the request, with the same constructed environment and empty request
+ * overlay as {@link runSwiftHelper}. The caller owns the returned child and its exit.
+ */
+export async function startSwiftHelper(
+  host: HostEnvironment,
+  executablePath: string,
+  args: readonly string[],
+  options: Omit<ExecBackgroundOptions, 'env' | 'envOverrides'> = {},
+): Promise<ExecBackgroundResult> {
+  return await withCommandHost({ host, requestEnv: {} }, async () =>
+    runCmdBackground(executablePath, args, { ...options, env: buildSwiftToolEnv(host.env) }),
   );
 }
 

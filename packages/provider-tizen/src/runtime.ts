@@ -44,7 +44,8 @@ export function createTizenRuntime(options: TizenOptions, host: TizenRuntimeHost
     return {
       id: tv.serial,
       name: requested ?? tv.serial,
-      launch: async (appId, { signal }) => await tv.launch(appId, { signal }),
+      launch: (appId, { signal, retainFailedRemoval }) =>
+        tv.launch(appId, { signal, retainFailedRemoval }),
       close: (appId, options) => tv.kill(appId, options?.signal),
       listApps: (options) => tv.listApps(options?.signal),
     };

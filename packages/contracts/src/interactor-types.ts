@@ -5,7 +5,7 @@ import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
 import type { DeviceRotation, LockScreenState } from './device-rotation.ts';
-import type { FillUnconfirmedVerification } from './fill-evidence.ts';
+import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 import type { ScrollDirection } from './scroll-gesture.ts';
 import type { ScrollExecutionOptions } from './scroll-command.ts';
 import type { TvRemoteButton } from './tv-remote.ts';
@@ -174,12 +174,14 @@ export type CloudTextEntryReadiness = (typeof CLOUD_TEXT_ENTRY_READINESS)[number
  * an accessibility value that does not echo the entry). The Apple runner
  * carries its own readiness equivalent in Swift.
  */
-export type FillBackendResult =
-  | {
-      textEntryReadiness?: CloudTextEntryReadiness;
-      verification?: never;
-    }
-  | ({ textEntryReadiness?: CloudTextEntryReadiness } & FillUnconfirmedVerification);
+export type FillBackendResult = FillTargetIdentityEvidence &
+  (
+    | {
+        textEntryReadiness?: CloudTextEntryReadiness;
+        verification?: never;
+      }
+    | ({ textEntryReadiness?: CloudTextEntryReadiness } & FillUnconfirmedVerification)
+  );
 
 export type SnapshotOptions = BaseSnapshotOptions & {
   appBundleId?: string;
@@ -380,7 +382,7 @@ export type Interactor = {
     y: number,
     text: string,
     delayMs?: number,
-    options?: { allowNonHittableCoordinateFallback?: boolean },
+    options?: { allowNonHittableCoordinateFallback?: boolean; target?: ElementTextTarget },
   ): Promise<Record<string, unknown> | void>;
   fillRef?(ref: string, text: string, delayMs?: number): Promise<Record<string, unknown> | void>;
   scroll(
@@ -417,6 +419,12 @@ export type Interactor = {
     found: boolean;
   }>;
   gestureViewport?(scope?: GestureViewportScope): Promise<Rect>;
+  /**
+   * Physical pixels per density-independent pixel of the display the gesture frame is measured
+   * on, read from the device now; `undefined` when the owner could not read one. The owner bounds
+   * the read and stops it when `signal` aborts.
+   */
+  readDisplayDensity?(options?: { signal?: AbortSignal }): Promise<number | undefined>;
   back(mode?: BackMode): Promise<void>;
   /**
    * Optional (parity with `actionButton`): opens the springboard, a control not every owner

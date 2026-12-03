@@ -366,3 +366,42 @@ test('unknown command without flags reports unknown command', async () => {
   assert.equal(result.calls.length, 0);
   assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: bogus-cmd/);
 });
+
+test('help accepts device selection flags and rejects unrelated flags', async () => {
+  for (const args of [
+    ['help'],
+    ['help', 'gestures'],
+    ['--help'],
+    ['appstate', '--help'],
+    ['web', '--help'],
+  ]) {
+    const baseline = await runCliCapture(args);
+    for (const flags of [
+      ['--platform', 'ios', '--udid', 'X'],
+      ['--platform', 'web'],
+      ['--device', 'phone', '--serial', 'X', '--session', 's', '--target', 'mobile'],
+    ]) {
+      const result = await runCliCapture([...args, ...flags]);
+      assert.equal(result.code, baseline.code);
+      assert.equal(result.stdout, baseline.stdout);
+      assert.equal(result.calls.length, 0);
+    }
+  }
+  const invalid = await runCliCapture(['help', 'gestures', '--timeout', '5']);
+  assert.equal(invalid.code, 1);
+  assert.equal(invalid.calls.length, 0);
+  assert.match(invalid.stderr, /not supported for command help/);
+});
+
+test('help ignores invalid environment defaults', async () => {
+  for (const args of [
+    ['help', 'gestures'],
+    ['appstate', '--help'],
+  ]) {
+    const baseline = await runCliCapture(args);
+    const result = await runCliCapture(args, { env: { AGENT_DEVICE_PLATFORM: 'bogus' } });
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, baseline.stdout);
+    assert.equal(result.calls.length, 0);
+  }
+});

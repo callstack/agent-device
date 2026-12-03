@@ -487,7 +487,12 @@ test('an unrecordable window from an ordinary close still holds a later standalo
     },
   });
   setAndroidTestImeActiveForTests(DEVICE, true);
-  const run = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+  const run = vi.fn(async ({ args }: { args: readonly string[] }) => {
+    if (args.at(-1) === 'get-state') {
+      return { stdout: '', stderr: 'adb: no devices/emulators found', exitCode: 1 };
+    }
+    return { stdout: '', stderr: '', exitCode: 0 };
+  });
   let releaseSleep!: () => void;
   const settled = new Promise<void>((resolve) => {
     releaseSleep = resolve;
@@ -508,7 +513,10 @@ test('an unrecordable window from an ordinary close still holds a later standalo
   expect(run).not.toHaveBeenCalled();
   releaseSleep();
   await expect(kill).resolves.toMatchObject({ success: true });
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run.mock.calls.map(([request]) => request.args)).toEqual([
+    ['-s', DEVICE.id, 'emu', 'kill'],
+    ['-s', DEVICE.id, 'get-state'],
+  ]);
 });
 
 test('an unrecorded newer write outranks an older confirmed record for the marker clear', async () => {

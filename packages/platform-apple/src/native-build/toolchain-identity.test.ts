@@ -6,12 +6,13 @@ import {
   type ExecOptions,
   type ExecResult,
 } from '@agent-device/host-kit/command';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { createNativeBuildDeadline, type NativeBuildDeadline } from './deadline.ts';
 import { NativeBuildError } from './errors.ts';
 import { createNativeBuildHost, type NativeBuildHost } from './host.ts';
 import { readHostToolchainIdentity } from './toolchain-identity.ts';
 import { execKillTimeoutError } from './__tests__/exec-timeout-fixture.ts';
+import { SW_VERS_OUTPUT } from './__tests__/sw-vers-fixture.ts';
 
 // Apple's syspolicyd signature scan blocks the first exec of an Xcode-owned tool after a fresh
 // macOS host boots for roughly 18 to 19 seconds; the immediate next exec of the same tool is
@@ -64,7 +65,7 @@ test('a host arch that outlives the request budget reports the deadline', async 
   const clock = { nowMs: 0 };
   const host: NativeBuildHost = {
     ...createNativeBuildHost(async (command, args) => {
-      if (command === 'sw_vers' && args.includes('-buildVersion')) clock.nowMs = 39_990;
+      if (command === 'sw_vers') clock.nowMs = 39_990;
       return toolchainAnswer(command, args);
     }),
     cpuArch: () => new Promise<string>(() => {}),
@@ -81,12 +82,13 @@ test('a host arch that outlives the request budget reports the deadline', async 
 
 test('a cold-start toolchain probe recovers on retry, and the retry gets only what the stall left', async () => {
   const clock = { nowMs: 0 };
-  const timeouts: number[] = [];
-  let calls = 0;
+  const probed: string[] = [];
+  const xcodeTimeouts: number[] = [];
   const host = fakeToolchainHost(async (command, args, options) => {
-    calls += 1;
-    timeouts.push(options.timeoutMs ?? 0);
-    if (calls === 1) throw await blockForWholeTimeout(clock, options);
+    probed.push(command);
+    if (command !== 'xcodebuild') return toolchainAnswer(command, args);
+    xcodeTimeouts.push(options.timeoutMs ?? 0);
+    if (xcodeTimeouts.length === 1) throw await blockForWholeTimeout(clock, options);
     return toolchainAnswer(command, args);
   });
 
@@ -97,35 +99,117 @@ test('a cold-start toolchain probe recovers on retry, and the retry gets only wh
   assert.equal(identity.architecture, 'arm64');
   // The stalled first attempt is capped at the 30 s per-probe ceiling; the
   // retry runs on the 10 s the shared deadline has left, not a second 30 s.
-  assert.deepEqual(timeouts.slice(0, 2), [30_000, 10_000]);
+  assert.deepEqual(xcodeTimeouts, [30_000, 10_000]);
   assert.equal(clock.nowMs, 30_000);
-  // 3 baseline probes (xcodebuild, sw_vers x2) plus the one
-  // retry that recovered the first, timed-out call.
-  assert.equal(calls, 4);
+  // Only the stalled probe is retried.
+  assert.deepEqual(probed, ['xcodebuild', 'sw_vers', 'xcodebuild']);
 });
 
 // The identity read is allowed to exec one Xcode-owned binary. The Simulator SDK a second
 // `xcrun` probe used to report ships inside the selected `Xcode.app`, so it cannot move under a
 // `xcodebuild -version` build that already pins it -- and every extra Xcode-owned exec is another
 // toolchain the job can wait on and fail against (#2712).
-test('the toolchain identity execs one Xcode-owned binary, and no xcrun', async () => {
+test('the toolchain identity execs one Xcode-owned binary and one sw_vers, and no xcrun', async () => {
   const clock = { nowMs: 0 };
-  const probed: string[] = [];
+  const probed: string[][] = [];
   const host = fakeToolchainHost((command, args) => {
-    probed.push(command);
+    probed.push([command, ...args]);
     return toolchainAnswer(command, args);
   });
 
-  await readHostToolchainIdentity(host, fakeClockDeadline(120_000, clock));
+  const identity = await readHostToolchainIdentity(host, fakeClockDeadline(120_000, clock));
 
-  assert.deepEqual(probed, ['xcodebuild', 'sw_vers', 'sw_vers']);
+  assert.deepEqual(probed, [['xcodebuild', '-version'], ['sw_vers']]);
+  assert.deepEqual(identity, {
+    xcode: 'Xcode 26.2\nBuild version 17C52',
+    macosProductVersion: '15.6',
+    macosBuild: '24G90',
+    architecture: 'arm64',
+  });
+});
+
+test.each([
+  {
+    field: 'ProductVersion',
+    stdout: 'ProductName:\t\tmacOS\nProductVersionExtra:\t(a)\nBuildVersion:\t\t24G90\n',
+  },
+  { field: 'BuildVersion', stdout: 'ProductName:\t\tmacOS\nProductVersion:\t\t15.6\n' },
+  { field: 'ProductVersion', stdout: 'ProductVersion:\t\t\nBuildVersion:\t\t24G90\n' },
+])('sw_vers output without a $field value fails and names the field', async ({ field, stdout }) => {
+  const host = fakeToolchainHost((command, args) =>
+    command === 'sw_vers' ? { stdout, stderr: '', exitCode: 0 } : toolchainAnswer(command, args),
+  );
+
+  await assert.rejects(
+    readHostToolchainIdentity(host, createNativeBuildDeadline(40_000, undefined)),
+    (error: unknown) => {
+      assert.ok(error instanceof NativeBuildError);
+      assert.equal(error.buildFailureKind, 'unsupported');
+      assert.equal(error.buildFailureCode, 'toolchain-probe-field-missing');
+      assert.deepEqual(error.buildDetails, { command: 'sw_vers', field });
+      return true;
+    },
+  );
+});
+
+test('both probes start before either answers, and a failed one waits for the other', async () => {
+  const started: string[] = [];
+  const xcode = Promise.withResolvers<ExecResult>();
+  const os = Promise.withResolvers<ExecResult>();
+  const host = fakeToolchainHost((command) => {
+    started.push(command);
+    return command === 'xcodebuild' ? xcode.promise : os.promise;
+  });
+  let settled = false;
+  const read = readHostToolchainIdentity(
+    host,
+    createNativeBuildDeadline(40_000, undefined),
+  ).finally(() => {
+    settled = true;
+  });
+  const rejected = assert.rejects(read, (error: unknown) => {
+    assert.ok(error instanceof NativeBuildError);
+    assert.equal(error.buildDetails.command, 'xcodebuild');
+    return true;
+  });
+
+  assert.deepEqual(started, ['xcodebuild', 'sw_vers']);
+  // The OS probe fails first, and the Xcode failure is still the one reported.
+  os.resolve({ stdout: '', stderr: 'os failed', exitCode: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  xcode.resolve({ stdout: '', stderr: 'xcode failed', exitCode: 1 });
+  await rejected;
+});
+
+test('a cancellation reaches both running probes and neither is retried', async () => {
+  const request = new AbortController();
+  const probed: string[] = [];
+  const host = fakeToolchainHost((command, _args, options) => {
+    probed.push(command);
+    return new Promise<ExecResult>((_, reject) => {
+      options.signal?.addEventListener('abort', () => reject(createRequestCanceledError()));
+    });
+  });
+  const rejected = assert.rejects(
+    readHostToolchainIdentity(host, createNativeBuildDeadline(40_000, request.signal)),
+    (error: unknown) =>
+      error instanceof NativeBuildError &&
+      error.buildFailureKind === 'cancelled' &&
+      error.buildFailureCode === 'abort-signal',
+  );
+
+  request.abort();
+
+  await rejected;
+  assert.deepEqual(probed, ['xcodebuild', 'sw_vers']);
 });
 
 test('a toolchain host that never returns reports the stalled probe after one retry', async () => {
   const clock = { nowMs: 0 };
-  const timeouts: number[] = [];
-  const host = fakeToolchainHost(async (_command, _args, options) => {
-    timeouts.push(options.timeoutMs ?? 0);
+  const xcodeTimeouts: number[] = [];
+  const host = fakeToolchainHost(async (command, _args, options) => {
+    if (command === 'xcodebuild') xcodeTimeouts.push(options.timeoutMs ?? 0);
     throw await blockForWholeTimeout(clock, options);
   });
 
@@ -139,7 +223,8 @@ test('a toolchain host that never returns reports the stalled probe after one re
   // Exactly one retry, not an unbounded loop: with 90 s left after the first 30 s stall, the
   // retry still gets the full per-probe ceiling. The cold-start case above is where the retry is
   // charged the remainder instead ([30_000, 10_000]).
-  assert.deepEqual(timeouts, [30_000, 30_000]);
+  assert.deepEqual(xcodeTimeouts, [30_000, 30_000]);
+  // Both probes stall side by side, so two attempts cost 60 s rather than 120 s.
   assert.equal(clock.nowMs, 60_000);
 });
 
@@ -147,12 +232,10 @@ test('a toolchain host that never returns reports the stalled probe after one re
 // `sw_vers` answers late must not read as an Xcode problem.
 test('a later probe that stalls out names that probe and its own attempts', async () => {
   const clock = { nowMs: 0 };
-  let macosBuildCalls = 0;
+  let macosCalls = 0;
   const host = fakeToolchainHost(async (command, args, options) => {
-    if (command !== 'sw_vers' || !args.includes('-buildVersion')) {
-      return toolchainAnswer(command, args);
-    }
-    macosBuildCalls += 1;
+    if (command !== 'sw_vers') return toolchainAnswer(command, args);
+    macosCalls += 1;
     throw await blockForWholeTimeout(clock, options);
   });
 
@@ -163,14 +246,14 @@ test('a later probe that stalls out names that probe and its own attempts', asyn
       return true;
     },
   );
-  assert.equal(macosBuildCalls, 2);
+  assert.equal(macosCalls, 2);
 });
 
 test('a probe that failed on its own and merely says "timed out" in its message is not retried', async () => {
   const clock = { nowMs: 0 };
-  let calls = 0;
+  const probed: string[] = [];
   const host = fakeToolchainHost((command) => {
-    calls += 1;
+    probed.push(command);
     // No `timeoutMs` detail: the tool reported its own failure, the exec layer
     // did not kill it at a timeout we asked for. Retrying that just doubles a
     // failure the retry cannot fix.
@@ -182,7 +265,7 @@ test('a probe that failed on its own and merely says "timed out" in its message 
     (error: unknown) =>
       error instanceof AppError && error.message === 'xcodebuild timed out after 10ms',
   );
-  assert.equal(calls, 1);
+  assert.deepEqual(probed, ['xcodebuild', 'sw_vers']);
 });
 
 /**
@@ -193,7 +276,7 @@ test('a probe that failed on its own and merely says "timed out" in its message 
  */
 type ToolchainProbeCancellationCase = {
   label: string;
-  /** How the first probe ends; later probes answer. Absent when no probe runs at all. */
+  /** How the first Xcode probe ends; other execs answer. Absent when no probe runs at all. */
   firstProbe?: 'exec-timeout' | 'command-failure';
   /**
    * When the owning request aborts: never, before the phase even opens its deadline, while
@@ -203,7 +286,7 @@ type ToolchainProbeCancellationCase = {
   /** The phase deadline. 30 s is spent in full by one stalled probe, leaving no retry. */
   deadlineMs: number;
   expected: 'cancelled' | 'probe-stall' | 'command-failure';
-  execs: number;
+  xcodeExecs: number;
   clockMs: number;
 };
 
@@ -213,7 +296,7 @@ const CANCELLATION_CASES: ToolchainProbeCancellationCase[] = [
     aborts: 'before-the-deadline',
     deadlineMs: 120_000,
     expected: 'cancelled',
-    execs: 0,
+    xcodeExecs: 0,
     clockMs: 0,
   },
   {
@@ -223,7 +306,7 @@ const CANCELLATION_CASES: ToolchainProbeCancellationCase[] = [
     aborts: 'while-it-blocks',
     deadlineMs: 120_000,
     expected: 'cancelled',
-    execs: 1,
+    xcodeExecs: 1,
     clockMs: 30_000,
   },
   {
@@ -234,7 +317,7 @@ const CANCELLATION_CASES: ToolchainProbeCancellationCase[] = [
     aborts: 'while-it-blocks',
     deadlineMs: 120_000,
     expected: 'command-failure',
-    execs: 1,
+    xcodeExecs: 1,
     clockMs: 0,
   },
   {
@@ -243,7 +326,7 @@ const CANCELLATION_CASES: ToolchainProbeCancellationCase[] = [
     aborts: 'as-it-unwinds',
     deadlineMs: 120_000,
     expected: 'cancelled',
-    execs: 1,
+    xcodeExecs: 1,
     clockMs: 30_000,
   },
   {
@@ -253,7 +336,7 @@ const CANCELLATION_CASES: ToolchainProbeCancellationCase[] = [
     aborts: 'never',
     deadlineMs: 30_000,
     expected: 'probe-stall',
-    execs: 1,
+    xcodeExecs: 1,
     clockMs: 30_000,
   },
 ];
@@ -262,10 +345,11 @@ test.each(CANCELLATION_CASES)('cancellation matrix: $label', async (testCase) =>
   const clock = { nowMs: 0 };
   const request = new AbortController();
   if (testCase.aborts === 'before-the-deadline') request.abort();
-  let execs = 0;
+  let xcodeExecs = 0;
   const host = fakeToolchainHost(async (command, args, options) => {
-    execs += 1;
-    if (execs > 1 || !testCase.firstProbe) return toolchainAnswer(command, args);
+    if (command !== 'xcodebuild') return toolchainAnswer(command, args);
+    xcodeExecs += 1;
+    if (xcodeExecs > 1 || !testCase.firstProbe) return toolchainAnswer(command, args);
     if (testCase.aborts === 'while-it-blocks') request.abort();
     const failure =
       testCase.firstProbe === 'exec-timeout'
@@ -289,7 +373,7 @@ test.each(CANCELLATION_CASES)('cancellation matrix: $label', async (testCase) =>
       return true;
     },
   );
-  assert.equal(execs, testCase.execs, `${testCase.label}: exec count`);
+  assert.equal(xcodeExecs, testCase.xcodeExecs, `${testCase.label}: Xcode exec count`);
   assert.equal(clock.nowMs, testCase.clockMs, `${testCase.label}: wall clock spent`);
 });
 
@@ -339,15 +423,18 @@ function fakeClockDeadline(timeoutMs: number, clock: { nowMs: number }): NativeB
 }
 
 /**
- * A probe that blocked for its whole timeout and was then killed. The fake clock advances by the
- * budget the probe was handed, and the failure is the one `exec.ts` really raises for that kill.
+ * A probe that blocked for its whole timeout and was then killed. The fake clock moves to the end of
+ * the budget the probe was handed, counted from its start so that concurrent stalls overlap, and the
+ * failure is the one `exec.ts` really raises for that kill.
  */
 async function blockForWholeTimeout(
   clock: { nowMs: number },
   options: ExecOptions,
 ): Promise<unknown> {
-  clock.nowMs += options.timeoutMs ?? 0;
-  return await execKillTimeoutError();
+  const endsAtMs = clock.nowMs + (options.timeoutMs ?? 0);
+  const failure = await execKillTimeoutError();
+  clock.nowMs = Math.max(clock.nowMs, endsAtMs);
+  return failure;
 }
 
 /**
@@ -358,8 +445,8 @@ function toolchainAnswer(command: string, args: string[]): ExecResult {
   if (command === 'xcodebuild') {
     return { stdout: 'Xcode 26.2\nBuild version 17C52', stderr: '', exitCode: 0 };
   }
-  if (command === 'sw_vers') {
-    return { stdout: args.includes('-buildVersion') ? '24G90' : '15.6', stderr: '', exitCode: 0 };
+  if (command === 'sw_vers' && args.length === 0) {
+    return { stdout: SW_VERS_OUTPUT, stderr: '', exitCode: 0 };
   }
   throw new Error(`the identity read execed ${command} ${args.join(' ')}`);
 }

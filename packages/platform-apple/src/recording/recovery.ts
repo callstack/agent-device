@@ -1,5 +1,5 @@
 import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
-import { deviceIdentity, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import type {
   CleanupOutcome,
   ReattachOutcome,
@@ -23,7 +23,7 @@ import {
   type ScreenRecordingLiveSnapshot,
   type ScreenRecordingStartInput,
 } from '@agent-device/contracts/screen-recording-runtime';
-import { createDurableResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
+import { createOpenResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
 import {
   RECORDING_FACTS_KEYS,
   recordingFactsAreValid,
@@ -39,33 +39,36 @@ export type AppleScreenRecordingOperationHost = Readonly<{
 }>;
 
 /**
- * The export a simulator recording owes its caller, durable so a `record stop` that lost its daemon
+ * The export a host recording owes its caller, durable so a `record stop` that lost its daemon
  * mid-export can still produce it. These are the caller-facing facts of the live snapshot, never the
  * recorder's: `outPath` is the path the caller asked for, which is not the descriptor's `outputPath`
- * (that one is where `simctl` writes), and `startedAt` is the launch the duration is measured from.
+ * (that one is where the host recorder writes), and `startedAt` is the launch the duration is measured from.
  *
  * A manifest written before these coordinates existed cannot name an export it never recorded, so
  * the field stays optional and its absence is answered exactly as such a manifest was answered then.
  */
 /** The live-snapshot keys a recovered export is described by, which is the caller's own request. */
-const SIMULATOR_EXPORT_KEYS = [
+const HOST_RECORDER_EXPORT_KEYS = [
   'outPath',
   'startedAt',
   'clientOutPath',
   ...RECORDING_FACTS_KEYS,
 ] as const;
 
-export type AppleSimulatorExportCoordinates = Pick<
+export type AppleHostRecorderExportCoordinates = Pick<
   ScreenRecordingLiveSnapshot,
-  (typeof SIMULATOR_EXPORT_KEYS)[number]
+  (typeof HOST_RECORDER_EXPORT_KEYS)[number]
 >;
+
+/** The host recorders: `simctl recordVideo` for a simulator, USB screen capture for a cabled iOS device. */
+export type AppleHostRecorderBackend = 'simctl' | 'usb-capture';
 
 export type AppleRecordingDescriptor =
   | Readonly<{
-      backend: 'simctl';
+      backend: AppleHostRecorderBackend;
       outputPath: string;
       processes: readonly ManagedProcessIdentity[];
-      recording?: AppleSimulatorExportCoordinates;
+      recording?: AppleHostRecorderExportCoordinates;
     }>
   | Readonly<{
       backend: 'runner';
@@ -82,7 +85,7 @@ type AppleRecordingDescriptorCodec = DurableDescriptorCodec<
 >;
 
 const encodeAppleRecordingDescriptor: AppleRecordingDescriptorCodec['encode'] = (descriptor) => {
-  if (descriptor.backend === 'simctl') {
+  if (descriptor.backend !== 'runner') {
     const encoded: ReturnType<AppleRecordingDescriptorCodec['encode']> = {
       backend: descriptor.backend,
       outputPath: descriptor.outputPath,
@@ -115,15 +118,9 @@ export function createAppleRecordingEnvelope(params: {
   input: ScreenRecordingStartInput;
   descriptor: AppleRecordingDescriptor;
 }) {
-  const { device, owner, input, descriptor } = params;
-  return createDurableResourceEnvelope({
-    resourceKind: SCREEN_RECORDING_RESOURCE_KIND,
-    sessionId: input.sessionId,
-    device: deviceIdentity(device),
-    owner,
-    fence: input.fence,
-    lifecycle: 'open',
-    descriptor: encodeDurableDescriptor(descriptorCodec, descriptor),
+  return createOpenResourceEnvelope(SCREEN_RECORDING_RESOURCE_KIND, {
+    ...params,
+    descriptor: encodeDurableDescriptor(descriptorCodec, params.descriptor),
   });
 }
 
@@ -132,14 +129,14 @@ export function createAppleRecordingEnvelope(params: {
  * events, the touch reference frame, a runner's clock — is deliberately absent: recovery cannot invent
  * it, and a recovered export states what it could not honour instead of pretending otherwise.
  */
-export function simulatorExportCoordinates(
+export function hostRecorderExportCoordinates(
   snapshot: ScreenRecordingLiveSnapshot,
-): AppleSimulatorExportCoordinates {
-  const coordinates: Partial<AppleSimulatorExportCoordinates> = {};
-  for (const key of SIMULATOR_EXPORT_KEYS) {
+): AppleHostRecorderExportCoordinates {
+  const coordinates: Partial<AppleHostRecorderExportCoordinates> = {};
+  for (const key of HOST_RECORDER_EXPORT_KEYS) {
     if (snapshot[key] !== undefined) Object.assign(coordinates, { [key]: snapshot[key] });
   }
-  return coordinates as AppleSimulatorExportCoordinates;
+  return coordinates as AppleHostRecorderExportCoordinates;
 }
 
 export async function cleanupAppleRecording(
@@ -155,13 +152,13 @@ export async function cleanupAppleRecording(
       reason: DURABLE_RESOURCE_REASONS.manualRecoveryRequired.reason,
     };
   }
-  if (decoded.descriptor.backend === 'simctl') {
-    return await cleanupSimulator(host, decoded.descriptor.processes, sessionId);
+  if (decoded.descriptor.backend !== 'runner') {
+    return await cleanupHostRecorder(host, decoded.descriptor.processes, sessionId);
   }
   return await cleanupRunner(host, device, decoded.descriptor);
 }
 
-async function cleanupSimulator(
+async function cleanupHostRecorder(
   host: AppleScreenRecordingOperationHost,
   processes: readonly ManagedProcessIdentity[],
   sessionId?: string,
@@ -240,10 +237,11 @@ async function cleanupRunner(
   }
 }
 
-/** What a recovered simulator export needs besides the coordinates its manifest kept. */
-export type AppleSimulatorExportRestore = Readonly<{
-  recording: AppleSimulatorExportCoordinates;
-  /** The file `simctl` wrote, or the copy a first attempt already collected. */
+/** What a recovered host-recorder export needs besides the coordinates its manifest kept. */
+export type AppleHostRecorderExportRestore = Readonly<{
+  backend: AppleHostRecorderBackend;
+  recording: AppleHostRecorderExportCoordinates;
+  /** The file the host recorder wrote, or the copy a first attempt already collected. */
   nativePath: string;
   cleanup(): Promise<CleanupOutcome>;
 }>;
@@ -255,7 +253,7 @@ export type AppleSimulatorExportRestore = Readonly<{
  */
 export type AppleRecordingReattachment =
   | ReattachOutcome<ScreenRecordingLiveHandle, ScreenRecordingCompletion>
-  | (AppleSimulatorExportRestore & Readonly<{ status: 'restore-export' }>);
+  | (AppleHostRecorderExportRestore & Readonly<{ status: 'restore-export' }>);
 
 export async function reattachAppleRecording(
   params: Readonly<{
@@ -278,30 +276,24 @@ export async function reattachAppleRecording(
       'Apple screen-recording descriptor does not match the bound device.',
     );
   }
-  return decoded.descriptor.backend === 'simctl'
-    ? await reattachSimulatorRecording(params, decoded.descriptor)
-    : await reattachRunnerRecording(host, device, decoded.descriptor);
+  return decoded.descriptor.backend === 'runner'
+    ? await reattachRunnerRecording(host, device, decoded.descriptor)
+    : await reattachHostRecording(params, decoded.descriptor);
 }
 
 /**
- * A `simctl` recorder that is proven gone is the ordinary state of a recording whose daemon died,
- * and it says nothing about the file that recorder already wrote (ADR 0024 2.2). The manifest's
- * coordinates plus that file are what a retried `record stop` still owes the caller, so this answers
- * with a handle that finishes the export instead of with a loss nobody observed.
- */
-/**
- * A `simctl` recorder that is proven gone is the ordinary state of a recording whose daemon died, and it
- * says nothing about what the export can still become (ADR 0024 2.2). So the answer comes from what a
+ * A host recorder (`simctl` or `usb-capture`) that is proven gone is the ordinary state of a recording
+ * whose daemon died, and it says nothing about what the export can still become (ADR 0024 2.2). So the answer comes from what a
  * resumed stop would still have to read: nothing when the first attempt journaled a finalization, that
  * copy when it journaled one, and otherwise the recorder's own file. Nothing reachable is reported as a
  * loss.
  */
-async function reattachSimulatorRecording(
+async function reattachHostRecording(
   params: Readonly<{
     host: AppleScreenRecordingOperationHost;
     envelope: DurableResourceEnvelope<typeof SCREEN_RECORDING_RESOURCE_KIND>;
   }>,
-  descriptor: Extract<AppleRecordingDescriptor, { backend: 'simctl' }>,
+  descriptor: Extract<AppleRecordingDescriptor, { backend: AppleHostRecorderBackend }>,
 ): Promise<AppleRecordingReattachment> {
   const ownership = await Promise.all(
     descriptor.processes.map(
@@ -329,10 +321,11 @@ async function reattachSimulatorRecording(
   }
   return {
     status: 'restore-export',
+    backend: descriptor.backend,
     recording,
     nativePath: descriptor.outputPath,
     cleanup: async () =>
-      await cleanupSimulator(params.host, descriptor.processes, params.envelope.sessionId),
+      await cleanupHostRecorder(params.host, descriptor.processes, params.envelope.sessionId),
   };
 }
 
@@ -403,19 +396,25 @@ function decodeAppleRecordingDescriptor(
 ) {
   if (typeof body.outputPath !== 'string' || body.outputPath.length === 0)
     return invalidDescriptor();
-  if (body.backend === 'simctl') return decodeSimulatorDescriptor(body, body.outputPath);
+  if (body.backend === 'simctl' || body.backend === 'usb-capture') {
+    return decodeHostRecorderDescriptor(body, body.backend, body.outputPath);
+  }
   if (body.backend === 'runner') return decodeRunnerDescriptor(body, body.outputPath);
   return invalidDescriptor();
 }
 
-function decodeSimulatorDescriptor(body: Record<string, unknown>, outputPath: string) {
+function decodeHostRecorderDescriptor(
+  body: Record<string, unknown>,
+  backend: AppleHostRecorderBackend,
+  outputPath: string,
+) {
   const processes = decodeProcessIdentities(body.processes);
-  const recording = readSimulatorExportCoordinates(body.recording);
+  const recording = readHostRecorderExportCoordinates(body.recording);
   if (!processes || recording === 'invalid') return invalidDescriptor();
   return {
     status: 'decoded' as const,
     descriptor: Object.freeze({
-      backend: 'simctl' as const,
+      backend,
       outputPath,
       processes,
       ...(recording === undefined ? {} : { recording }),
@@ -428,19 +427,19 @@ function decodeSimulatorDescriptor(body: Record<string, unknown>, outputPath: st
  * facet cannot be trusted, which is answered exactly like any other unreadable descriptor: no
  * reattach, no cleanup, the record stays for a human.
  */
-function readSimulatorExportCoordinates(
+function readHostRecorderExportCoordinates(
   value: unknown,
-): AppleSimulatorExportCoordinates | undefined | 'invalid' {
+): AppleHostRecorderExportCoordinates | undefined | 'invalid' {
   if (value === undefined) return undefined;
   return isRecord(value) && isWholeExportCoordinates(value)
-    ? Object.freeze(value as unknown as AppleSimulatorExportCoordinates)
+    ? Object.freeze(value as unknown as AppleHostRecorderExportCoordinates)
     : 'invalid';
 }
 
 /** The facts a recovered export computes on rather than repeats, whole or absent. */
 function isWholeExportCoordinates(
   value: Record<string, unknown>,
-): value is AppleSimulatorExportCoordinates {
+): value is AppleHostRecorderExportCoordinates {
   return (
     isNonemptyString(value.outPath) &&
     isFiniteNumber(value.startedAt) &&
@@ -496,7 +495,12 @@ function descriptorMatchesAppleDevice(
   descriptor: AppleRecordingDescriptor,
 ): boolean {
   if (device.kind === 'simulator') return descriptor.backend === 'simctl';
-  if (descriptor.backend !== 'runner') return false;
+  if (descriptor.backend !== 'runner') {
+    return (
+      descriptor.backend === 'usb-capture' &&
+      (device.appleOs === 'ios' || device.appleOs === 'ipados')
+    );
+  }
   if (device.appleOs === 'macos') return descriptor.remotePath === undefined;
   return isIosFamily(device)
     ? descriptor.remotePath !== undefined && isCanonicalRunnerRemotePath(descriptor.remotePath)

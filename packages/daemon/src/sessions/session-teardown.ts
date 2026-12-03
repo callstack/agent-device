@@ -93,6 +93,8 @@ export function reportSessionCleanupFailures(params: {
 }): AppError | undefined {
   if (params.failures.length === 0) return undefined;
   const failedSteps = params.failures.map(({ step }) => step);
+  const webFailure = params.failures.find(({ step }) => step === 'web_browser')?.error;
+  const webHint = webFailure instanceof AppError ? webFailure.details?.hint : undefined;
   const stepMessages = params.failures.map(
     ({ step, error }) => `${step}: ${error instanceof Error ? error.message : String(error)}`,
   );
@@ -112,9 +114,13 @@ export function reportSessionCleanupFailures(params: {
       reason: SESSION_TEARDOWN_REASONS.cleanupIncomplete.reason,
       session: params.sessionName,
       failedSteps,
-      hint:
+      hint: [
         params.hint ??
-        'Some session resources failed to release. The session was retired; inspect the session log, device state, and retained claims before recovery. Do not retry close on the retired session.',
+          'Some session resources failed to release. The session was retired; inspect the session log, device state, and retained claims before recovery. Do not retry close on the retired session.',
+        webHint,
+      ]
+        .filter(Boolean)
+        .join(' '),
     },
   );
 }

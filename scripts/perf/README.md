@@ -10,7 +10,10 @@ For each platform, the suite records a reason for each catalog command that it d
 ## Run locally
 
 1. Run `pnpm build`. The suite drives the built CLI and the built SDK.
-2. Use your own booted simulator or emulator. Install a current Release fixture on it. For the cached CI build and the JavaScript repack, see `examples/test-app/README.md`.
+2. Use your own booted simulator or emulator. For Android, install the cached Release fixture with
+   `pnpm test-app:android:fixture --serial <serial>`. It needs `pnpm test-app:install` run once, `gh` auth, and
+   `ANDROID_HOME`, and it checks the installed package afterwards. For iOS, install a current Release fixture; see
+   `examples/test-app/README.md`.
 3. For iOS, set `AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH` to a path in your worktree.
 4. For Android, run `pnpm build:android` once. The snapshot helper APK must be in `android/snapshot-helper/dist/`.
 5. Run the suite:
@@ -21,20 +24,10 @@ pnpm perf --platform android --serial <serial> --rounds 3 --warmup 1 --out-dir .
 ```
 
 `--rounds` is at least 3. `--scenarios lifecycle,heavy-feed` runs a subset. `--app-id` changes the fixture bundle id or package name.
-To install the cached Android Release fixture, use an empty download directory:
-
-```sh
-pnpm test-app:install
-NAME="$(sh .github/actions/setup-fixture-app/resolve-artifact-name.sh android)"
-RUN="$(gh api "repos/callstack/agent-device/actions/artifacts?name=$NAME" --jq '.artifacts[0].workflow_run.id')"
-gh run download "$RUN" --repo callstack/agent-device --name "$NAME" --dir <download-dir>
-tar -xzf <download-dir>/binary.tar.gz -C <download-dir>
-ANDROID_HOME=<sdk> bash .github/actions/setup-fixture-app/repack-android-apk.sh <download-dir>/app-release.apk <apk-dir>/fixture-app.apk
-adb -s <serial> install -r <apk-dir>/fixture-app.apk
-```
-
-The repack puts the current JavaScript into the cached native build.
-If no artifact has the current fingerprint, build the APK as `.github/workflows/test-app-build-cache.yml` does.
+The Android suite and `pnpm bench:android:automation` check the installed package before the first timed sample.
+A debuggable build, or one that carries expo-dev-launcher, ignores the suite's deep links, so the check stops the run and names `pnpm test-app:android:fixture --serial <serial>`.
+The fixture command repacks the cached native build with the current JavaScript.
+If no artifact has the current fingerprint, it fails and points at `.github/workflows/test-app-build-cache.yml`; build the APK the way that workflow does.
 
 The suite uses its own temporary state directory and daemon. It stops them at the end.
 At the end, or on SIGINT or SIGTERM, the suite saves the logs to `raw/state/`, stops the session and daemon within a deadline, and saves the logs again.
@@ -154,3 +147,36 @@ When failures are new or more, a faster median is `insufficient-samples`, not `i
 The samples that still pass do not show that the step got faster.
 Regressions and worse failures are workflow warnings. The job stays green.
 The thresholds are in `compare.ts`.
+
+### Executable origin
+
+`metadata.origin` in `summary.json` records the origin of the CLI and of the SDK that the run measured.
+The origin is `checkout`, `installed-package`, or `unknown`, with the version and the commit where known.
+`metadata.commit` and `metadata.agentDeviceVersion` describe the harness checkout.
+`AGENT_DEVICE_PERF_CLI` replaces the CLI. It does not replace the SDK.
+The override is `unknown` unless it is one path to the `bin` entry of an installed `agent-device` package or of a git checkout.
+Older harness versions did not record `metadata.origin`.
+If such a summary has a `runId`, has the `ref` `main`, and is not `dirty`, the comparison reads it as `checkout`.
+Each other summary without `metadata.origin` is `unknown`.
+
+If an origin is `unknown`, or if the CLI or SDK origin differs between the compared runs, each step that both sides measured gets the timing verdict `incomparable-origin`.
+The comparison names those runs. It still judges failures.
+Versions and commits can differ.
+
+## Operation counts
+
+After the timing verdicts, the comparison reports per step how many operations one request used:
+daemon process spawns, runner command sends, and runner preflights.
+`OPERATION_COUNTERS` in `profile.ts` lists what each count covers.
+
+- A run's count is the median over its successful samples that have a profile.
+- A count is `more` or `fewer` when tonight is above or below the count of every baseline night that has a covered count.
+  Nights with a `missing profile` or `no successful sample` are skipped.
+  So a lasting change is reported until one night with the new count joins the baseline.
+- `0` is a measured zero. `missing profile` means that no successful sample has a readable request log.
+  `no successful sample` and `not instrumented` are not zeros either.
+  Android does not instrument runner sends or preflights.
+- If the target or any baseline night has an unknown executable origin, no step of the target gets a count comparison.
+  The same applies if the CLI or SDK origin of any baseline night differs from the target.
+
+A changed count is a workflow warning. No count fails the run.

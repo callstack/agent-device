@@ -114,7 +114,16 @@ export const bootTargetHeadlessUse = defineUse({
   required: ['bootTargetHeadless'],
 });
 export const appsRuntimeUse = defineUse({ required: ['ensureReady', 'listApps'] });
-export const captureSnapshotUse = defineUse({ required: ['captureSnapshot'] });
+/**
+ * `keyboardEnter` and `keyboardDismiss` are CONDITIONAL on every `snapshot`/`diff` capture use
+ * (ADR 0019 §2): a text snapshot may fold the software keyboard into one notice only when its owner
+ * serves the routes that notice names. Otherwise every key line stays, Return included, as the only
+ * way to submit.
+ */
+export const captureSnapshotUse = defineUse({
+  required: ['captureSnapshot'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
+});
 export const viewportRuntimeUse = defineUse({ required: ['setViewport'] });
 export const focusRuntimeUse = defineUse({ required: ['focusPoint'] });
 export const typeTextRuntimeUse = defineUse({ required: ['typeText'] });
@@ -316,6 +325,9 @@ const gestureTargetAuthoredDragUse = defineUse({
  */
 export const gestureViewportRuntimeUse = defineUse({ required: ['gestureViewport'] });
 
+/** The owner's own display density read, for converting dp at the coordinate boundary. */
+export const displayDensityRuntimeUse = defineUse({ required: ['readDisplayDensity'] });
+
 /**
  * `scroll <direction>` executes one pass, and the capture that lets it answer with the movement it
  * observed (#2714) is CONDITIONAL — not `preferred`, not `required` (ADR 0019 §2). Not preferred:
@@ -463,9 +475,11 @@ export function resolveScrollRuntimePlan(
 }
 const captureSnapshotWithCustomActionsUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithCustomActions'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 const captureSnapshotWithoutActiveAppUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 const captureSnapshotWithCustomActionsWithoutActiveAppUse = defineUse({
   required: [
@@ -473,6 +487,7 @@ const captureSnapshotWithCustomActionsWithoutActiveAppUse = defineUse({
     'captureSnapshotWithCustomActions',
     'captureSnapshotWithoutActiveApp',
   ],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 
 const selectorCaptureUse = defineUse({

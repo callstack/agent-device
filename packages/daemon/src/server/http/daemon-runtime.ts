@@ -36,10 +36,8 @@ import {
   leaseReleaseDiagnosticEvent,
 } from '../provider-lease-expiry.ts';
 import { createRequestHandler } from '../request-router.ts';
-import {
-  createLeaseSessionEnd,
-  getLeaseRegistryExecutionLocks,
-} from '../request-execution-scope.ts';
+import { createLeaseSessionEnd } from '../lease-session-end.ts';
+import { getLeaseRegistryExecutionLocks } from '../request-execution-scope.ts';
 import type { LeaseEndReason } from '../../sessions/lease-lifecycle.ts';
 import { teardownSessionResources } from '../../sessions/session-teardown.ts';
 import { resolveDaemonSessionTeardownTimeoutMs } from '../../sessions/session-teardown-budget.ts';
@@ -76,7 +74,7 @@ import {
   type RuntimeStateHandle,
 } from '@agent-device/host-kit/runtime-slots';
 import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   readCurrentOwnerIdentity,
@@ -88,8 +86,7 @@ import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   parseIntegerEnv,
   readVersion,
-  resolveDaemonCodeOrigin,
-  resolveDaemonCodeSignature,
+  resolveRunningDaemonCodeIdentity,
 } from './server-lifecycle.ts';
 import {
   tryAcquireDaemonRegistration,
@@ -136,7 +133,7 @@ export type DaemonRuntimeOptions = {
    */
   ownership?: DaemonRuntimeOwnership;
   /** The daemon code an embedder loaded; its process entry belongs to the host application. */
-  codeIdentity?: { origin: DaemonCodeOrigin; codeSignature?: string };
+  codeIdentity?: DaemonCodeIdentity;
   /** Receives each startup phase; the detached daemon entry passes its launch channel here. */
   startupProgress?: DaemonStartupProgress;
 };
@@ -179,10 +176,7 @@ export async function startDaemonRuntime(
 ): Promise<DaemonRuntimeController> {
   const runtimeOptions = {
     ...options,
-    codeIdentity: options.codeIdentity ?? {
-      origin: resolveDaemonCodeOrigin(),
-      codeSignature: resolveDaemonCodeSignature(),
-    },
+    codeIdentity: options.codeIdentity ?? (await resolveRunningDaemonCodeIdentity()),
   };
   const runtimeState = createRuntimeStateHandle();
   return await runtimeState.run(
@@ -569,6 +563,7 @@ async function startDaemonRuntimeOnHost(
     await deps.ownerLifecycle.clearDaemonLockConfiguration();
   });
   rollback.onRollback(async () => {
+    expiredProviderLeaseReleaser.finishPersistence({ retainRegistration: false });
     await finishDaemonRegistration({
       registration,
       infoPath,
@@ -626,7 +621,7 @@ async function startDaemonRuntimeOnHost(
   });
   await reapOwnedProcessRecordsAtStartup(deps.ownedProcessRecords, {
     openWebSessionNames: openWebSessionNames(sessionStore),
-    purposes: ['simctl-screen-recording'],
+    purposes: ['simctl-screen-recording', 'ios-usb-capture-recording'],
     termTimeoutMs: DAEMON_RECORDING_REAP_TERM_TIMEOUT_MS,
   });
   await deps.cleanupManagedWebOrphans({
@@ -876,6 +871,12 @@ async function startDaemonRuntimeOnHost(
         settleWithin(async () => await releasePngWorker(), DAEMON_PNG_WORKER_TERMINATE_TIMEOUT_MS),
         Promise.resolve().then(() => pluginClose.close()),
       ]);
+      const retainRegistration = hasUnfinishedWork();
+      await Promise.allSettled([
+        withDaemonDiagnosticsScope({ logPath }, async () => {
+          expiredProviderLeaseReleaser.finishPersistence({ retainRegistration });
+        }),
+      ]);
       await Promise.allSettled([
         finishDaemonRegistration({
           registration,
@@ -883,11 +884,11 @@ async function startDaemonRuntimeOnHost(
           logPath,
           outcome: shutdownOutcome,
           close: {
-            retainRegistration: hasUnfinishedWork(),
+            retainRegistration,
           },
         }),
       ]);
-      if (!hasUnfinishedWork()) {
+      if (!retainRegistration) {
         try {
           await deps.ownerLifecycle.clearDaemonLockConfiguration();
         } catch {}

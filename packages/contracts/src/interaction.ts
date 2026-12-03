@@ -5,9 +5,9 @@ import type {
   SnapshotNode,
   SnapshotPresentation,
 } from '@agent-device/kernel/snapshot';
-import type { ResponseCost } from '@agent-device/kernel/contracts';
+import type { ResponseCoordinates, ResponseCost } from '@agent-device/kernel/contracts';
 import type { ClickButton } from './click-button.ts';
-import type { FillUnconfirmedVerification } from './fill-evidence.ts';
+import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 
 export type InteractionSelectorTarget = {
   kind: 'selector';
@@ -392,6 +392,8 @@ type TouchResponseDataBase = {
   settle?: SettleObservation;
   resolution?: ResolutionDisclosure;
   cost?: ResponseCost;
+  /** The unit of the geometry above, present when the request asked for `coordinateUnit: 'dp'`. */
+  coordinates?: ResponseCoordinates;
   /** Direct iOS Maestro coordinate-fallback signals. */
   maestroNonHittableCoordinateFallbackAllowed?: boolean;
   maestroNonHittableCoordinateFallbackUsed?: boolean;
@@ -441,16 +443,17 @@ export type ClickCommandResponseData = PressCommandResponseData;
 type TouchFillExtras = {
   text: string;
   delayMs?: number;
-} & (
-  | {
-      verification?: never;
-      requested?: never;
-      before?: never;
-      after?: never;
-      target?: never;
-    }
-  | FillUnconfirmedVerification
-);
+} & FillTargetIdentityEvidence &
+  (
+    | {
+        verification?: never;
+        requested?: never;
+        before?: never;
+        after?: never;
+        target?: never;
+      }
+    | FillUnconfirmedVerification
+  );
 
 export type FillCommandResponseData =
   | (TouchResponsePoint & TouchFillExtras)
@@ -566,6 +569,8 @@ export type FindCommandResponseData = {
   hint?: string;
   settle?: SettleObservation;
   cost?: ResponseCost;
+  /** The unit of the geometry above, present when the request asked for `coordinateUnit: 'dp'`. */
+  coordinates?: ResponseCoordinates;
 };
 
 /**

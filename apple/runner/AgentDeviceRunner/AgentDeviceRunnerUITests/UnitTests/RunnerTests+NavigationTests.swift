@@ -73,6 +73,7 @@ extension RunnerTests {
       return XCTFail("a visible navigation bar back button must be pressed")
     }
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true, "the button, not the swipe, popped")
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.poppedBy, .backButtons, "the root has no back button, so the bars are not read")
     let popped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Back pressed"), object: status)
     XCTAssertEqual(XCTWaiter().wait(for: [popped], timeout: 5), .completed)
   }
@@ -86,6 +87,20 @@ extension RunnerTests {
     XCTAssertEqual(app.navigationBars.buttons.matching(identifier: Self.navigationBarBackButtonIdentifier).count, 0)
 
     try assertBackPressesTheButtonAndPops(status, "a floating back button beside a navigation bar must be pressed and confirmed")
+  }
+
+  /// A floating back button that stays after the pop, as on the closed iPhone Duo, keeps the back
+  /// buttons' labels, so the pop is confirmed through the bar's title, which needs the bars read.
+  @MainActor
+  func testInAppBackConfirmsThroughTheBarTitleWhenTheFloatingBackButtonStays() throws {
+    let status = try launchBackNavigationFixture(
+      ["--agent-device-back-navigation-bar", "--floating-back", "--persistent-floating-back"]
+    )
+    defer { endBackFixture() }
+
+    try assertBackPressesTheButtonAndPops(status, "a floating back button that stays must be pressed and confirmed")
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.poppedBy, .bars)
+    XCTAssertEqual(app.buttons.matching(identifier: Self.navigationBarBackButtonIdentifier).count, 1, "the button stays after the pop")
   }
 
   /// A bar that retitles itself, such as a countdown, never holds still for an unlabeled back button,
@@ -157,6 +172,33 @@ extension RunnerTests {
     }
     XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
     XCTAssertTrue(app.navigationBars["Detail"].exists)
+  }
+
+  /// A tap that navigates nowhere beside an in-content `BackButton` keeps the bar's back button, so
+  /// the labels of every back button still hold the state before the tap: the bars are read and
+  /// back reports an unknown outcome.
+  @MainActor
+  func testInAppBackReportsAPressedBackButtonThatDoesNotNavigateBesideAnInContentBackButtonAsUnverified() throws {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back", "--content-back-button"])
+    defer { endBackFixture() }
+    XCTAssertEqual(app.buttons.matching(identifier: Self.navigationBarBackButtonIdentifier).count, 2)
+
+    guard case .unconfirmed(let payload) = try performInAppBack(app: app) else {
+      return XCTFail("an in-content back button must not make a tap that navigated nowhere read as a pop")
+    }
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+  }
+
+  /// A back button read starts no snapshot after its deadline, so it proves nothing then.
+  @MainActor
+  func testBackButtonReadTakesNoSnapshotAfterItsDeadline() throws {
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+
+    XCTAssertEqual(readBackButtons(app: app, deadlineMs: currentUptimeMs() + Self.navigationBarBackReadBudgetMs)?.labels.count, 1)
+    XCTAssertNil(readBackButtons(app: app, deadlineMs: currentUptimeMs() - 1))
   }
 
   /// A back tap that presents an alert covers the bar's back button instead of popping: the button
@@ -251,16 +293,17 @@ extension RunnerTests {
     XCTAssertTrue(app.navigationBars["Detail"].exists, "nothing popped the detail screen")
   }
 
-  /// A hung query after a delivered tap stays visible to XCTest, and back answers unverified at once
-  /// instead of querying the hung tree again.
+  /// A hung bar query after a delivered tap stays visible to XCTest, and back answers unverified at
+  /// once instead of querying the hung tree again. The floating button stays after the pop, so the
+  /// confirmation must query the bars.
   @MainActor
   func testInAppBackWithAHungQueryInTheConfirmationAnswersUnverified() throws {
-    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--floating-back", "--persistent-floating-back"])
     defer { endBackFixture() }
-    defer { navigationBarBackReadForTesting = nil }
+    defer { navigationBarQueryForTesting = nil }
 
     let outcome = try expectingHungQueryRecorded {
-      navigationBarBackReadForTesting = { $0 == .confirmation ? Self.hungQueryIssue : nil }
+      navigationBarQueryForTesting = { $0 == .confirmation ? Self.hungQueryIssue : nil }
       return try performInAppBack(app: app)
     }
 
@@ -268,6 +311,31 @@ extension RunnerTests {
     XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
+  }
+
+  /// A pop that the back buttons alone show sends no bar query, so a bar query that would fail or hang
+  /// after the tap cannot turn it unverified.
+  @MainActor
+  func testInAppBackConfirmsFromTheBackButtonsWhenTheBarQueryWouldFail() throws {
+    for issue in [Self.hungQueryIssue, Self.vanishedBackButtonIssue] {
+      let status = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+      defer { endBackFixture() }
+      var confirmationBarQueries = 0
+      navigationBarQueryForTesting = { phase in
+        guard phase != .lookup else { return nil }
+        confirmationBarQueries += 1
+        return issue
+      }
+      defer { navigationBarQueryForTesting = nil }
+
+      guard case .performed = try performInAppBack(app: app) else {
+        return XCTFail("a pop the back buttons show must not depend on the bar query: \(issue)")
+      }
+      XCTAssertEqual(lastNavigationBarBackTraceForTesting?.poppedBy, .backButtons)
+      XCTAssertEqual(confirmationBarQueries, 0)
+      let popped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Back pressed"), object: status)
+      XCTAssertEqual(XCTWaiter().wait(for: [popped], timeout: 5), .completed)
+    }
   }
 
   /// Two hittable system back buttons, one per stack, are ambiguous: back presses neither and
@@ -301,14 +369,17 @@ extension RunnerTests {
     XCTAssertEqual(trace.lookupMs, 0)
   }
 
-  /// An XCTest issue in every read after a delivered tap proves nothing: back answers unverified and
-  /// never swipes after the tap. An escaped issue would fail this test.
+  /// An XCTest issue in every bar query after a delivered tap proves nothing: back answers unverified
+  /// and never swipes after the tap. The floating button stays after the pop, so every confirmation
+  /// read queries the bars. An escaped issue would fail this test.
   @MainActor
   func testInAppBackWithAnIssueInTheConfirmationAnswersUnverified() throws {
-    let status = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    let status = try launchBackNavigationFixture(
+      ["--agent-device-back-navigation-bar", "--floating-back", "--persistent-floating-back"]
+    )
     defer { endBackFixture() }
-    navigationBarBackReadForTesting = { $0 == .lookup ? nil : Self.vanishedBackButtonIssue }
-    defer { navigationBarBackReadForTesting = nil }
+    navigationBarQueryForTesting = { $0 == .lookup ? nil : Self.vanishedBackButtonIssue }
+    defer { navigationBarQueryForTesting = nil }
 
     let response = try execute(command: try runnerCommandFixture(
       #"{"command":"backInApp","commandId":"back-confirmation-issue","appBundleId":"com.callstack.agentdevice.runner"}"#
@@ -316,7 +387,7 @@ extension RunnerTests {
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.backSwipeUnverified)
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
-    navigationBarBackReadForTesting = nil
+    navigationBarQueryForTesting = nil
     let popped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Back pressed"), object: status)
     XCTAssertEqual(XCTWaiter().wait(for: [popped], timeout: 5), .completed, "the tap itself was delivered")
   }
@@ -873,6 +944,21 @@ extension RunnerTests {
     // Without a bar title an unlabeled button could never confirm its pop, so it is not tapped.
     XCTAssertFalse(NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: [""]).canShowAPop)
     XCTAssertTrue(NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button]).canShowAPop)
+  }
+
+  /// The candidates are some of the back buttons in tree order, so they can keep the labels before the
+  /// tap only when those labels are a subsequence of every back button's labels.
+  func testBackButtonLabelsCanHoldOnlyASubsequence() {
+    XCTAssertTrue(Self.backButtonLabels(["General"], canHold: ["General"]))
+    XCTAssertTrue(Self.backButtonLabels(["Content", "General"], canHold: ["General"]))
+    XCTAssertTrue(Self.backButtonLabels(["A", "Content", "B"], canHold: ["A", "B"]))
+    XCTAssertTrue(Self.backButtonLabels([""], canHold: [""]))
+    XCTAssertFalse(Self.backButtonLabels(["Settings"], canHold: ["General"]))
+    XCTAssertFalse(Self.backButtonLabels([], canHold: ["General"]))
+    XCTAssertFalse(Self.backButtonLabels([""], canHold: ["General"]))
+    XCTAssertFalse(Self.backButtonLabels([], canHold: [""]))
+    XCTAssertFalse(Self.backButtonLabels(["B", "A"], canHold: ["A", "B"]))
+    XCTAssertFalse(Self.backButtonLabels(["General"], canHold: ["General", "General"]))
   }
 
   /// The Duo's floating back button (measured on iOS 27.1 in all three poses) and an iPhone's button

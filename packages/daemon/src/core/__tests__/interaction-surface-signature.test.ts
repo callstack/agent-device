@@ -6,6 +6,7 @@ import {
   classifyBaselineSurfaceEvidence,
   areInteractionSurfaceSignaturesStable,
   discriminatingSurfaceChangedWithinRect,
+  hasNewIdentifiedContent,
 } from '../interaction-surface-signature.ts';
 
 test('areInteractionSurfaceSignaturesStable tolerates tiny rect drift', () => {
@@ -27,6 +28,18 @@ test('areInteractionSurfaceSignaturesStable detects material layout movement', (
   const after = buildInteractionSurfaceSignature(makeSnapshot('Inbox', 180).nodes);
 
   assert.equal(areInteractionSurfaceSignaturesStable(before, after), false);
+});
+
+test('new identified content distinguishes an appearing label from shifted or clipped content', () => {
+  const baseline = buildInteractionSurfaceSignature(makeSnapshot('Inbox', 100).nodes);
+  const shifted = buildInteractionSurfaceSignature(makeSnapshot('Inbox', 180).nodes);
+  const withStatus = buildInteractionSurfaceSignature(
+    makeSnapshotWithExtraText('Inbox', 180).nodes,
+  );
+
+  assert.equal(hasNewIdentifiedContent(baseline, shifted), false);
+  assert.equal(hasNewIdentifiedContent(baseline, withStatus), true);
+  assert.equal(hasNewIdentifiedContent(withStatus, shifted), false);
 });
 
 // ---------------------------------------------------------------------------

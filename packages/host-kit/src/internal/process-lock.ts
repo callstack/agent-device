@@ -117,12 +117,20 @@ const liveClaimTokens = new Set<string>();
 /** Which loading of this module issues this process's claims. See `ProcessLockOwnerRecord`. */
 const CLAIM_ISSUER_ID = crypto.randomUUID();
 
-export type ProcessLockInspection =
+type ProcessLockUnheldState =
   | Readonly<{ state: 'absent' | 'publishing' }>
   | Readonly<{
       state: 'unproven';
       reason: 'non-directory' | 'owner-unwritten' | 'owner-unreadable';
-    }>
+    }>;
+
+/** What the lock directory records, without a judgment of whether its owner still runs. */
+export type ProcessLockReading =
+  | ProcessLockUnheldState
+  | Readonly<{ state: 'held'; owner: ProcessLockOwner }>;
+
+export type ProcessLockInspection =
+  | ProcessLockUnheldState
   | Readonly<{ state: 'held'; owner: ProcessLockOwner; liveness: OwnerLiveness }>;
 
 export type ProcessLockAcquisition = Readonly<{
@@ -144,10 +152,34 @@ export function inspectProcessLock(lockDirPath: string): ProcessLockInspection {
   return inspectProcessLockWith(lockDirPath, (owner) => classifyOwnerLiveness({ owner }));
 }
 
+/**
+ * The lock's state and recorded owner. It reads no process table, so a caller that only compares
+ * the recorded owner with another record pays two file reads instead of a `ps` run.
+ */
+export function readProcessLock(lockDirPath: string): ProcessLockReading {
+  const reading = readProcessLockRecord(lockDirPath);
+  if (reading.state !== 'held') return reading;
+  const { pid, startTime, acquiredAtMs } = reading.owner;
+  return { state: 'held', owner: { pid, startTime, acquiredAtMs } };
+}
+
 function inspectProcessLockWith(
   lockDirPath: string,
   judgeOwner: (owner: ProcessLockOwnerRecord) => OwnerLiveness,
 ): ProcessLockInspection {
+  const reading = readProcessLockRecord(lockDirPath);
+  if (reading.state !== 'held') return reading;
+  const { pid, startTime, acquiredAtMs } = reading.owner;
+  return {
+    state: 'held',
+    owner: { pid, startTime, acquiredAtMs },
+    liveness: judgeOwner(reading.owner),
+  };
+}
+
+function readProcessLockRecord(
+  lockDirPath: string,
+): ProcessLockUnheldState | Readonly<{ state: 'held'; owner: ProcessLockOwnerRecord }> {
   let stats: fs.Stats;
   try {
     stats = fs.lstatSync(lockDirPath);
@@ -163,12 +195,7 @@ function inspectProcessLockWith(
       ? { state: 'publishing' }
       : { state: 'unproven', reason: 'owner-unwritten' };
   }
-  const { pid, startTime, acquiredAtMs } = reading.owner;
-  return {
-    state: 'held',
-    owner: { pid, startTime, acquiredAtMs },
-    liveness: judgeOwner(reading.owner),
-  };
+  return { state: 'held', owner: reading.owner };
 }
 
 /**

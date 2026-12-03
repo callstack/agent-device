@@ -1,4 +1,7 @@
-import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
+import type {
+  AndroidBlockingDialogObservation,
+  AndroidObservationAdapter,
+} from '@agent-device/contracts/android-observation';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   detectAndroidEscapeSurface,
@@ -14,7 +17,13 @@ import type { SessionState } from '../../../core/session-state.ts';
  */
 export async function assertAndroidPressStayedInApp(
   session: SessionState,
-  touch: { command: string; targetLabel: string; focusedPackageBefore?: string },
+  touch: {
+    command: string;
+    targetLabel: string;
+    focusedPackageBefore?: string;
+    /** The shared post-dispatch blocking-dialog read. */
+    readAfterAction?: () => Promise<AndroidBlockingDialogObservation | undefined>;
+  },
   observation?: AndroidObservationAdapter,
 ): Promise<string | undefined> {
   // CONSERVATIVE: an unread pre-dispatch focus runs the guard; it is no evidence that an escape
@@ -27,7 +36,15 @@ export async function assertAndroidPressStayedInApp(
   ) {
     return undefined;
   }
-  const surface = await detectAndroidEscapeSurface(session, observation);
+  const observed = await touch.readAfterAction?.();
+  // A clear read that names the focused package answers the app-focus question.
+  const focusedPackage = observed?.status === 'clear' ? observed.focusedPackage : undefined;
+  if (focusedPackage !== undefined && focusedPackage === session.appBundleId) return undefined;
+  // The shared read already asked the helper for focus. The foreground read repeats the app-focus
+  // read's dump fallback.
+  const surface = await detectAndroidEscapeSurface(session, observation, {
+    skipAppFocusRead: observed !== undefined,
+  });
   if (!surface) return undefined;
 
   if (surface.permissionDialog) {

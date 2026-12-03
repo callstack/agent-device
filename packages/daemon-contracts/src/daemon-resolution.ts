@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import {
   admitPrivateRoot,
@@ -13,6 +12,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
+import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
 import type { OwnerIdentity } from '@agent-device/host-kit/process';
 import type { DaemonServerMode, DaemonTransportPreference } from '@agent-device/kernel/contracts';
 export type { DaemonServerMode, DaemonTransportPreference };
@@ -95,6 +95,11 @@ const DAEMON_STATE_ROOT_REASONS = {
 const DAEMON_CAPABILITY_REFUSAL_REASONS = {
   // The remote daemon reports no script-artifacts capability, so it would record to its own disk.
   scriptArtifactsUnsupported: { reason: 'remote_script_artifacts_unsupported' },
+  // The daemon reports no lease-admission capability, so it cannot check a lease no heartbeat checked.
+  leaseAdmissionUnsupported: { reason: 'lease_admission_unsupported' },
+  // The daemon reports no android-dp-coordinates capability, so the client refuses the dp request
+  // before sending it; nothing reached the daemon.
+  dpCoordinatesUnsupported: { reason: 'dp_coordinates_unsupported' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 /** What the operator is told, per problem: how the component fails, and what ends it. */
@@ -259,10 +264,22 @@ export function resolveDaemonServerMode(raw: string | undefined): DaemonServerMo
   return 'socket';
 }
 
-const LOOPBACK_BLOCK_LIST = new net.BlockList();
-LOOPBACK_BLOCK_LIST.addSubnet('127.0.0.0', 8, 'ipv4');
-LOOPBACK_BLOCK_LIST.addAddress('::1', 'ipv6');
-LOOPBACK_BLOCK_LIST.addSubnet('::ffff:127.0.0.0', 104, 'ipv6');
+/**
+ * Whether a daemon started in `mode` answers a client that requires `preference`.
+ *
+ * The two vocabularies name the same two loopback listeners from opposite sides: the mode chooses
+ * which listeners the daemon opens (`socket` opens no HTTP listener, `http` opens no socket
+ * listener, `dual` opens both), and the preference states which one the client will call. `auto`
+ * accepts either listener, so every mode answers it. A pair that does not answer is a configuration
+ * no daemon can satisfy, so a client decides it before it starts, replaces, or quiesces one.
+ */
+export function serverModeAnswersTransport(
+  mode: DaemonServerMode,
+  preference: DaemonTransportPreference,
+): boolean {
+  if (preference === 'auto') return true;
+  return preference === 'http' ? mode !== 'socket' : mode !== 'http';
+}
 
 /**
  * Whether a daemon base URL addresses this machine. A caller on a non-loopback daemon drives devices
@@ -280,18 +297,6 @@ export function daemonBaseUrlIsLocal(raw: string | undefined): boolean {
   return isLoopbackHostname(hostname);
 }
 
-/** Whether an address names this machine: `localhost` or a loopback literal. */
-export function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/, '$1');
-  if (normalized === 'localhost') return true;
-  if (net.isIPv4(normalized)) return LOOPBACK_BLOCK_LIST.check(normalized, 'ipv4');
-  if (net.isIPv6(normalized)) return LOOPBACK_BLOCK_LIST.check(normalized, 'ipv6');
-  return false;
-}
-
 export function resolveDaemonTransportPreference(
   raw: string | undefined,
 ): DaemonTransportPreference {
@@ -304,7 +309,18 @@ export function resolveDaemonTransportPreference(
 }
 
 /** What a daemon can do beyond the base RPC contract, published in its `daemon.json`. */
-export const DAEMON_CAPABILITIES = ['quiesce', 'script-artifacts'] as const;
+// `checked-rpc`: the daemon's HTTP server serves the checked RPC route (ADR 0006). Every daemon that
+// serves it also serves `script-artifacts`. `lease-admission`: request admission refuses an inactive or
+// unknown lease before dispatch with `dispatched: no`, so a client may skip its lease heartbeat.
+// `android-dp-coordinates`: the daemon honors `meta.coordinateUnit: 'dp'` and labels each converted
+// response with `coordinates`.
+export const DAEMON_CAPABILITIES = [
+  'quiesce',
+  'script-artifacts',
+  'checked-rpc',
+  'lease-admission',
+  'android-dp-coordinates',
+] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
 /**
@@ -448,6 +464,64 @@ export function assertScriptArtifactsCapability(capabilities: readonly string[] 
     daemonRequestSent: false,
     hint: 'Upgrade the daemon that owns the session. Through a proxy, the upstream daemon must report the script-artifacts capability in its /health response.',
   });
+}
+
+/**
+ * Refuses, before the send, a `coordinateUnit: 'dp'` request to a daemon that does not report
+ * `android-dp-coordinates`: such a daemon ignores the unit and reads the request's points as pixels.
+ */
+export function assertDpCoordinatesCapability(capabilities: readonly string[] | undefined): void {
+  if (capabilities?.includes('android-dp-coordinates')) return;
+  throw new AppError('UNSUPPORTED_OPERATION', 'The daemon does not convert coordinates to dp.', {
+    reason: DAEMON_CAPABILITY_REFUSAL_REASONS.dpCoordinatesUnsupported.reason,
+    daemonRequestSent: false,
+    dispatched: 'no',
+    hint: 'Upgrade the daemon, or send coordinateUnit native and convert with androidSnapshot.pixelDensity. Through a proxy, the upstream daemon must report android-dp-coordinates in its /health response.',
+  });
+}
+
+/**
+ * The client's own refusal, before the send, of a daemon that does not report `lease-admission`. Only
+ * the client builds this class, so a daemon answer that names the same reason is never one.
+ */
+export class LeaseAdmissionUnsupportedError extends AppError {
+  constructor() {
+    super('UNSUPPORTED_OPERATION', 'The daemon does not check leases at admission.', {
+      reason: DAEMON_CAPABILITY_REFUSAL_REASONS.leaseAdmissionUnsupported.reason,
+      daemonRequestSent: false,
+      dispatched: 'no',
+    });
+  }
+}
+
+/**
+ * Refuses, before the send, a request whose reused lease no heartbeat checked, when the daemon does
+ * not report `lease-admission`. Such a daemon need not refuse an inactive lease before dispatch,
+ * so the caller checks the lease with a heartbeat and sends again.
+ */
+export function assertLeaseAdmissionCapability(capabilities: readonly string[] | undefined): void {
+  if (!capabilities?.includes('lease-admission')) throw new LeaseAdmissionUnsupportedError();
+}
+
+type DaemonHealthIdentity = Readonly<{
+  service?: string;
+  instanceId?: string;
+  capabilities?: readonly DaemonCapability[];
+}>;
+
+/**
+ * The capabilities of the daemon a remote `/health` answer describes. `lease-admission` counts only
+ * when the answer names the instance of every link, the daemon and any proxy in front of it: the
+ * instance fences then hold the next request to the daemon that reported it. A link that calls
+ * itself a proxy is never that daemon, so a proxy counts only through its upstream link.
+ */
+export function remoteDaemonCapabilities(
+  health: DaemonHealthIdentity & Readonly<{ upstream?: DaemonHealthIdentity }>,
+): readonly DaemonCapability[] | undefined {
+  const daemon = health.upstream ?? health;
+  const namesDaemon = daemon.service !== 'agent-device-proxy';
+  if (namesDaemon && health.instanceId && daemon.instanceId) return daemon.capabilities;
+  return daemon.capabilities?.filter((capability) => capability !== 'lease-admission');
 }
 
 export function readDaemonCapabilities(value: unknown): readonly DaemonCapability[] {

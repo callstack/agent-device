@@ -2,22 +2,33 @@ import fs from 'node:fs';
 import type { ExecOptions, ExecResult } from './exec.ts';
 import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
 import type {
+  GracefulStopSignal,
   HostEnvironmentSource,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
   HostProcessInfo,
   ListHostProcessesOptions,
+  ProcessIdentityVerdict,
+  ProcessStopBudget,
+  ProcessStopIdentity,
+  ProcessStopTarget,
+  WindowsProcessRow,
 } from './host-process-types.ts';
 import { sleep } from './retry.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
 export type {
+  GracefulStopSignal,
   HostEnvironmentSource,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
   HostProcessInfo,
   ListHostProcessesOptions,
+  ProcessIdentityVerdict,
+  ProcessStopBudget,
+  ProcessStopIdentity,
+  ProcessStopTarget,
 } from './host-process-types.ts';
 
 /**
@@ -51,6 +62,7 @@ const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
 // Windows process-table read gets at least this budget instead of the `ps` one.
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
 const WINDOWS_PROCESS_TOOL = 'powershell.exe';
+const LINUX_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
 
 /** Copies `source` (an entry point passes `process`) so later changes never reach the capture. */
 export function captureHostEnvironment(source: HostEnvironmentSource): HostEnvironment {
@@ -161,7 +173,7 @@ async function readProcessIdentityRows(
     );
   }
   const [identityRows, commandRows] = await Promise.all([
-    runHostPsAsync(HOST_PROCESS_IDENTITY_PS_ARGS(pids), timeoutMs, parseHostProcessIdentityRows),
+    readPosixIdentityRowsAsync(pids, timeoutMs),
     runHostPsAsync(HOST_PROCESS_COMMAND_PS_ARGS(pids), timeoutMs, parseHostProcessCommandRows),
   ]);
   const identities = new Map(identityRows.map((row) => [row.pid, row]));
@@ -186,7 +198,7 @@ async function runHostPsAsync<Row>(
   parse: (stdout: string) => Row[],
 ): Promise<Row[]> {
   try {
-    const result = await runCmd(hostPsCommand(), args, hostPsOptions(args, timeoutMs));
+    const result = await runCmd(hostPsCommand(), args, hostPsOptions(timeoutMs));
     return result.exitCode !== 0 ? [] : parse(result.stdout);
   } catch {
     // A failed ps read is unknown evidence; callers remain fail-closed.
@@ -209,37 +221,58 @@ function parseHostProcessCommandRows(stdout: string): Array<{ pid: number; comma
 }
 
 /** State and start token from one `/proc/<pid>/stat` read, so a reused pid cannot mix lifetimes. */
-function readLinuxProcessStat(pid: number): { state: string; startTime: string } | null {
+function readLinuxProcessStat(pid: number): HostProcessIdentityObservation | null {
   if (process.platform !== 'linux') return null;
   try {
-    const bootId = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    // comm can contain spaces and closing parentheses; field 3 follows the last one.
-    const end = stat.lastIndexOf(')');
-    if (end < 0) return null;
-    const fields = stat
-      .slice(end + 1)
-      .trim()
-      .split(/\s+/);
-    const state = fields[0];
-    const startTime = fields[19];
-    if (!bootId || !state || !startTime || !/^\d+$/.test(startTime)) return null;
-    return { state, startTime: `linux:${bootId}:${startTime}` };
+    const bootId = fs.readFileSync(LINUX_BOOT_ID_PATH, 'utf8');
+    return parseLinuxProcessStat(bootId, fs.readFileSync(`/proc/${pid}/stat`, 'utf8'));
   } catch {
     return null;
   }
 }
 
-/**
- * `ps` renders `lstart` in the caller's locale and time zone, so every read that carries it pins
- * both, as the final word over the child environment. Readers under different locales or zones
- * then agree on one process. Other fields keep the caller's locale.
- */
-const PS_LSTART_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C', TZ: 'UTC' };
+/** {@link readLinuxProcessStat} off the event loop. */
+async function readLinuxProcessStatAsync(
+  pid: number,
+): Promise<HostProcessIdentityObservation | null> {
+  if (process.platform !== 'linux') return null;
+  try {
+    const bootId = await fs.promises.readFile(LINUX_BOOT_ID_PATH, 'utf8');
+    return parseLinuxProcessStat(bootId, await fs.promises.readFile(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return null;
+  }
+}
 
-function hostPsOptions(args: readonly string[], timeoutMs: number): ExecOptions {
-  const envOverrides = args.some((arg) => arg.includes('lstart=')) ? PS_LSTART_ENV : undefined;
-  return { allowFailure: true, timeoutMs, envOverrides };
+function parseLinuxProcessStat(
+  bootIdText: string,
+  stat: string,
+): HostProcessIdentityObservation | null {
+  const bootId = bootIdText.trim();
+  // comm can contain spaces and closing parentheses; field 3 follows the last one.
+  const end = stat.lastIndexOf(')');
+  if (end < 0) return null;
+  const fields = stat
+    .slice(end + 1)
+    .trim()
+    .split(/\s+/);
+  const state = fields[0];
+  const startTime = fields[19];
+  if (!bootId || !state || !startTime || !/^\d+$/.test(startTime)) return null;
+  return { state, startTime: `linux:${bootId}:${startTime}` };
+}
+
+/**
+ * `ps` renders `lstart` and non-ASCII argv bytes in the caller's locale and `lstart` in its time
+ * zone, and a daemon inherits the locale of the client that started it. Every host `ps` read pins
+ * both, as the final word over the child environment, so a process identity one daemon recorded
+ * reads the same in the next. `C.UTF-8` keeps the POSIX `lstart` form and argv as UTF-8 text; a
+ * host without that locale renders every read in `C`.
+ */
+const PS_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C.UTF-8', TZ: 'UTC' };
+
+function hostPsOptions(timeoutMs: number): ExecOptions {
+  return { allowFailure: true, timeoutMs, envOverrides: PS_ENV };
 }
 
 const PS_LSTART = /^[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
@@ -298,44 +331,48 @@ export function isProcessZombie(pid: number): boolean {
   return readProcessField(pid, 'state=')?.startsWith('Z') ?? false;
 }
 
-/** One blocking process-tool snapshot; unanswered pids are unknown, never absence. Use the async variant from waiting paths. */
+/** One blocking snapshot; unanswered pids are unknown, never absence. Use the async variant from waiting paths. */
 export function readHostProcessIdentityObservations(
   pids: Iterable<number>,
 ): ReadonlyMap<number, HostProcessIdentityObservation> {
   const selected = uniquePositivePids(pids);
-  if (selected.length === 0) return new Map();
-  return readHostProcessIdentitySnapshot(selected, readHostProcessIdentityRowsSync(selected));
+  const stats = selected.map((pid) => readLinuxProcessStat(pid));
+  const { rows, unread } = splitByLinuxStat(selected, stats);
+  if (unread.length > 0) rows.push(...readHostProcessIdentityRowsSync(unread));
+  return identityObservations(rows);
 }
 
-/** {@link readHostProcessIdentityObservations} off the event loop: same snapshot, same fail-closed answer. */
+/** {@link readHostProcessIdentityObservations} off the event loop. */
 export async function readHostProcessIdentityObservationsAsync(
   pids: Iterable<number>,
 ): Promise<ReadonlyMap<number, HostProcessIdentityObservation>> {
   const selected = uniquePositivePids(pids);
-  if (selected.length === 0) return new Map();
+  const stats = await Promise.all(selected.map((pid) => readLinuxProcessStatAsync(pid)));
+  const { rows, unread } = splitByLinuxStat(selected, stats);
+  if (unread.length === 0) return identityObservations(rows);
   // What a host says about a pid is never a toolchain command to route elsewhere, so the
-  // snapshot leaves the executor scope the way the synchronous probe already ignores it.
-  const rows = await withoutCommandExecutorOverride(() =>
-    readHostProcessIdentityRowsAsync(selected),
+  // query leaves the executor scope the way the synchronous probe already ignores it.
+  const listed = await withoutCommandExecutorOverride(() =>
+    readHostProcessIdentityRowsAsync(unread),
   );
-  return readHostProcessIdentitySnapshot(selected, rows);
+  return identityObservations([...rows, ...listed]);
 }
 
-function readHostProcessIdentitySnapshot(
-  pids: Iterable<number>,
-  rows: readonly HostProcessIdentityRow[],
-): ReadonlyMap<number, HostProcessIdentityObservation> {
-  const selected = uniquePositivePids(pids);
-  const observations = new Map<number, HostProcessIdentityObservation>();
-  if (selected.length === 0 || rows.length === 0) return observations;
-  const named = new Set(selected);
-  for (const row of rows) {
-    // A live row is never a zombie on Windows, and a zombie keeps its recorded start time, so
-    // the row the process tool answers is where both facts are.
-    if (!named.has(row.pid)) continue;
-    observations.set(row.pid, { state: row.state, startTime: row.startTime });
-  }
-  return observations;
+/** Linux answers from `/proc`; only the pids left `unread` need the process tool. */
+function splitByLinuxStat(
+  pids: readonly number[],
+  stats: readonly (HostProcessIdentityObservation | null)[],
+) {
+  const rows: HostProcessIdentityRow[] = pids.flatMap((pid, index) =>
+    stats[index] ? [{ pid, ...stats[index] }] : [],
+  );
+  return { rows, unread: pids.filter((_, index) => !stats[index]) };
+}
+
+function identityObservations(rows: readonly HostProcessIdentityRow[]) {
+  return new Map<number, HostProcessIdentityObservation>(
+    rows.map(({ pid, state, startTime }) => [pid, { state, startTime }]),
+  );
 }
 
 type HostProcessIdentityRow = Readonly<{ pid: number; state: string; startTime: string }>;
@@ -355,8 +392,11 @@ function readHostProcessIdentityRowsSync(
   }
   try {
     const args = HOST_PROCESS_IDENTITY_PS_ARGS(pids);
-    const result = runCmdSync(hostPsCommand(), args, hostPsOptions(args, PS_TIMEOUT_MS));
-    return result.exitCode !== 0 ? [] : parseHostProcessIdentityRows(result.stdout);
+    const result = runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS));
+    if (result.exitCode !== 0) return [];
+    return parsePsIdentityRows(result.stdout).flatMap((row) =>
+      identityRows(row, readLinuxProcessStat(row.pid)),
+    );
   } catch {
     // A failed ps snapshot is unknown evidence; callers remain fail-closed.
     return [];
@@ -371,26 +411,42 @@ async function readHostProcessIdentityRowsAsync(
       await readWindowsProcessRowsAsync(pids, WINDOWS_PS_TIMEOUT_MS),
     );
   }
-  return await runHostPsAsync(
-    HOST_PROCESS_IDENTITY_PS_ARGS(pids),
-    PS_TIMEOUT_MS,
-    parseHostProcessIdentityRows,
-  );
+  return await readPosixIdentityRowsAsync(pids, PS_TIMEOUT_MS);
 }
 
-function parseHostProcessIdentityRows(stdout: string): HostProcessIdentityRow[] {
-  const rows: HostProcessIdentityRow[] = [];
-  for (const line of stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
-    if (!match) continue;
-    const pid = Number.parseInt(match[1]!, 10);
-    if (!Number.isInteger(pid) || pid <= 0) continue;
-    // On Linux both facts come from one /proc read; the ps row is the fallback when /proc is unreadable.
-    const linux = readLinuxProcessStat(pid);
-    const startTime = linux ? linux.startTime : posixStartTimeToken(match[3]!);
-    if (startTime !== null) rows.push({ pid, state: linux?.state ?? match[2]!, startTime });
-  }
-  return rows;
+async function readPosixIdentityRowsAsync(
+  pids: readonly number[],
+  timeoutMs: number,
+): Promise<HostProcessIdentityRow[]> {
+  const args = HOST_PROCESS_IDENTITY_PS_ARGS(pids);
+  const listed = await runHostPsAsync(args, timeoutMs, parsePsIdentityRows);
+  const rows = await Promise.all(
+    listed.map(async (row) => identityRows(row, await readLinuxProcessStatAsync(row.pid))),
+  );
+  return rows.flat();
+}
+
+type PsIdentityRow = Readonly<{ pid: number; state: string; lstart: string }>;
+
+function parsePsIdentityRows(stdout: string): PsIdentityRow[] {
+  return parseProcessTableRows(stdout, /^\s*(\d+)()\s+(\S+)\s+(.+?)\s*$/, (match, pid) => ({
+    pid,
+    state: match[3]!,
+    lstart: match[4]!,
+  }));
+}
+
+/**
+ * One `/proc` read gives both facts, else the `ps` row does. An ownership read reads `/proc` first
+ * here; a snapshot retries here, so a brief failure still ends in the recorded `linux:` token form.
+ */
+function identityRows(
+  { pid, state, lstart }: PsIdentityRow,
+  linux: HostProcessIdentityObservation | null,
+): HostProcessIdentityRow[] {
+  if (linux) return [{ pid, ...linux }];
+  const startTime = posixStartTimeToken(lstart);
+  return startTime === null ? [] : [{ pid, state, startTime }];
 }
 
 function windowsProcessIdentityRows(
@@ -415,7 +471,7 @@ function readProcessField(pid: number, field: HostProcessField): string | null {
   try {
     const args = ['-p', String(pid), '-o', field];
     const value = processFieldValue(
-      runCmdSync(hostPsCommand(), args, hostPsOptions(args, PS_TIMEOUT_MS)),
+      runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS)),
     );
     return field === 'lstart=' && value !== null ? posixStartTimeToken(value) : value;
   } catch {
@@ -458,13 +514,6 @@ export function parseHostProcessList(stdout: string): HostProcessInfo[] {
 /* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and
    CommandLine (daemon-identity match), and a terminated process leaves the table, so no live
    row is a zombie. A failed query is unknown evidence, exactly like a failed `ps`. */
-
-type WindowsProcessRow = Readonly<{
-  pid: number;
-  ppid?: number;
-  startTime: string | null;
-  command: string | null;
-}>;
 
 function isWindowsHostPlatform(): boolean {
   return hostPlatform() === 'win32';
@@ -586,10 +635,7 @@ export async function listHostProcesses(
   const result = await (options.runCommand ?? runCmd)(
     options.runCommand ? 'ps' : hostPsCommand(),
     ['-ax', '-o', 'pid=,ppid=,command='],
-    {
-      allowFailure: true,
-      timeoutMs: options.timeoutMs,
-    },
+    hostPsOptions(options.timeoutMs),
   );
   if (result.exitCode !== 0) return [];
   return parseHostProcessList(result.stdout);
@@ -648,9 +694,6 @@ export async function waitForProcessExit(pid: number, timeoutMs: number): Promis
   }
   return !isProcessAlive(pid);
 }
-
-/** The signal a stop opens with, before it escalates to SIGKILL. */
-export type GracefulStopSignal = 'SIGTERM' | 'SIGINT';
 
 type StopSignal = GracefulStopSignal | 'SIGKILL';
 
@@ -744,50 +787,6 @@ export function readConfirmedProcessStopDetails(
     pid,
   };
 }
-
-/**
- * The process to stop, and what the caller recorded about it. A stop signals only a process it can
- * name: an `identity` that claims nothing is unverifiable, and so is one whose claims the host will
- * not confirm.
- */
-export type ProcessStopTarget = Readonly<{
-  pid: number;
-  identity: ProcessStopIdentity;
-}>;
-
-export type ProcessStopIdentity = Readonly<{
-  /** The start time recorded for this pid; a differing one proves the pid changed hands. */
-  startTime?: string;
-  /** Whether `command` names the process this stop is meant for. */
-  matches?: (command: string) => boolean;
-}>;
-
-/**
- * How long each signal stage may wait for the exit. `termTimeoutMs` is the grace the opening
- * signal gets, SIGTERM unless `gracefulSignal` names SIGINT for a process that finalizes its output
- * on an interrupt; `killTimeoutMs` is how long SIGKILL may take to be confirmed.
- */
-export type ProcessStopBudget = Readonly<{
-  termTimeoutMs: number;
-  killTimeoutMs: number;
-  gracefulSignal?: GracefulStopSignal;
-}>;
-
-/**
- * What the host's facts say about the process a caller recorded. One rule answers every identity
- * question before a signal:
- *
- * - `exited`: the host shows the pid as a zombie, so the recorded process already terminated.
- * - `reassigned`: a readable start time contradicts the record, or, when no start time was
- *   recorded, a readable command does: the pid now names a different process and the recorded one
- *   is gone.
- * - `ours`: every recorded claim was read and matches. One confirmed claim beside an unread one is
- *   not enough, because the start-time and command reads can fail independently.
- * - `unverified`: everything else. A claim the host did not answer, no claim at all, or a recorded
- *   start time beside a command that does not match (the same lifetime may have exec'd or rewritten
- *   its argv) is neither proof the recorded process is gone nor permission to signal.
- */
-export type ProcessIdentityVerdict = 'ours' | 'exited' | 'reassigned' | 'unverified';
 
 export function judgeProcessIdentity(
   expected: ProcessStopIdentity,

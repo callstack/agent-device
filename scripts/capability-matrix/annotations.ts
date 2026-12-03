@@ -145,6 +145,16 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         link: docs('commands', 'pointer-and-gestures'),
         advertises: ['performGesturePlan', 'captureSnapshot'],
         note: 'Multi-touch plans are part of `gesture` where the target runs them; a plan using an operation the target lacks fails at that step.',
+        cells: {
+          'revyl-ios': {
+            text: 'One-finger only, on a worker that reports drag duration',
+            admits: ['performGesturePlan', 'captureSnapshot'],
+          },
+          'revyl-android': {
+            text: 'One-finger only, on a worker that reports drag duration',
+            admits: ['performGesturePlan', 'captureSnapshot'],
+          },
+        },
       },
       {
         id: 'hover-viewport',
@@ -303,7 +313,7 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         label: 'Screen recording',
         commands: ['record'],
         link: docs('commands', 'media-and-logs'),
-        note: 'An iOS physical device records runner screenshots, not a native video stream: no audio, and dropped frames are expected. An Android clip covers 180 seconds, and a longer recording arrives as chunks.',
+        note: 'A cabled iPhone or iPad records its USB screen-capture source near 60 fps when the app that runs the daemon has macOS camera access and its capture source appears. agent-device learns the source of a device on a recording when every other Apple device and capture source with the device name is learned for another device; later recordings of that device open the learned source while it has the device name, and otherwise match by name; only a newer exact match replaces what was learned. It falls back to runner screenshots before its first frame otherwise: no audio, the screen must be awake and unlocked, and frames are dropped while the screen is turned away from the orientation it started in. Otherwise an iOS physical device records runner screenshots, not a native video stream: no audio, and dropped frames are expected. An Android clip covers 180 seconds, and a longer recording arrives as chunks.',
       },
       {
         id: 'logs',

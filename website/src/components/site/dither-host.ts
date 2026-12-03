@@ -2,21 +2,36 @@
 // worker so building and drawing the scene never blocks the page; otherwise it runs here.
 import type { DitherOptions } from './dither';
 
-let worker: Worker | undefined;
+let worker: Worker | null | undefined;
 let next = 0;
 
 /** The shared worker, or undefined where workers are unavailable or cannot start. */
 function startWorker(): Worker | undefined {
-  if (worker || typeof Worker === 'undefined') return worker;
+  if (worker === null || typeof Worker === 'undefined') return undefined;
+  if (worker) return worker;
   try {
     worker = new Worker(new URL('./dither.worker.ts', import.meta.url), { type: 'module' });
   } catch (error) {
     console.error('dither: the worker cannot start; drawing on the page instead.', error);
     return undefined;
   }
-  // The canvases already belong to the worker, so a failed load can only be reported.
-  worker.addEventListener('error', (event) =>
-    console.error('dither: the worker failed.', event.message),
+  // Transferred canvases belong to the worker. Later canvases can still draw on the page.
+  const startup = new AbortController();
+  worker.addEventListener(
+    'message',
+    (event) => {
+      if (event.data === 'ready') startup.abort();
+    },
+    { signal: startup.signal },
+  );
+  worker.addEventListener(
+    'error',
+    (event) => {
+      startup.abort();
+      worker = null;
+      console.error('dither: the worker failed.', event.message);
+    },
+    { signal: startup.signal },
   );
   return worker;
 }

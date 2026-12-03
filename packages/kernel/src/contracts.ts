@@ -115,11 +115,54 @@ export function isNonDefaultResponseLevel(level: ResponseLevel | undefined): boo
   return level !== undefined && level !== 'default';
 }
 
+/**
+ * The coordinate unit a request reads and writes screen geometry in. `native` is the platform's
+ * own unit: physical pixels on Android, points on Apple platforms, CSS pixels on the web. `dp` asks
+ * an Android session for density-independent pixels; on every other platform it is the native unit.
+ */
+export const COORDINATE_UNITS = ['native', 'dp'] as const;
+export type CoordinateUnit = (typeof COORDINATE_UNITS)[number];
+
+/**
+ * The unit a `coordinateUnit: 'dp'` response's geometry is in, at `data.coordinates` and, on a
+ * converted error, `error.details.coordinates`. `dp` names the density it divided by. `px` is
+ * physical pixels on Android, which a session gets when no density source answers, and the
+ * native pixels of the other non-Apple platforms. `pt` is Apple points.
+ */
+export type ResponseCoordinates =
+  | Readonly<{ unit: 'dp'; pixelDensity: number }>
+  | Readonly<{ unit: 'px' }>
+  | Readonly<{ unit: 'pt' }>;
+
+/** Reads a `coordinates` label off the wire; anything that is not one reads as absent. */
+export function readResponseCoordinates(value: unknown): ResponseCoordinates | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const unit = 'unit' in value ? value.unit : undefined;
+  const pixelDensity = 'pixelDensity' in value ? value.pixelDensity : undefined;
+  if (unit === 'px' || unit === 'pt') return { unit };
+  if (
+    unit === 'dp' &&
+    typeof pixelDensity === 'number' &&
+    Number.isFinite(pixelDensity) &&
+    pixelDensity > 0
+  ) {
+    return { unit, pixelDensity };
+  }
+  return undefined;
+}
+
 export type DaemonRequestMeta = {
   requestId?: string;
   debug?: boolean;
   includeCost?: boolean;
   responseLevel?: ResponseLevel;
+  coordinateUnit?: CoordinateUnit;
+  /**
+   * Physical pixels per dp the caller vouches for, from an earlier `coordinates.pixelDensity`. A
+   * dp request converts with it only when the daemon measures none itself, such as on a hosted
+   * device before dispatch.
+   */
+  coordinateDensity?: number;
   cwd?: string;
   /** The client's `DEVELOPER_DIR`, applied to the commands a local daemon spawns for this request. */
   developerDir?: string;
@@ -352,6 +395,7 @@ export type ResponseCost = {
 export type DaemonResponseData = Record<string, unknown> & {
   artifacts?: DaemonArtifact[];
   cost?: ResponseCost;
+  coordinates?: ResponseCoordinates;
 };
 
 export type DaemonResponse =

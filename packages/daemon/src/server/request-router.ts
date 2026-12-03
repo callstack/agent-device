@@ -10,10 +10,12 @@ import type { LeaseLifecycleProvider, ProviderAppCatalog } from '@agent-device/c
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { ComposedDeviceInventoryGateways } from '@agent-device/contracts/platform-module';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
+import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import {
   AppError,
   normalizeError,
+  readDispatchDisclosure,
   retriableForErrorCode,
   type DaemonError,
 } from '@agent-device/kernel/errors';
@@ -61,6 +63,7 @@ import { saveScriptFlagResponse } from './request-save-script-policy.ts';
 import {
   deviceSpecInvalidError,
   deviceSpecUnsupportedError,
+  LEASE_REASONS,
   readLeaseDeviceSpec,
 } from '@agent-device/contracts/lease-scope';
 import {
@@ -201,6 +204,28 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     ? restrictDeviceInventoryToDaemonPolicy(deps.deviceInventoryGateways, daemonPolicy)
     : deps.deviceInventoryGateways;
 
+  function createExecutionScope(
+    req: DaemonRequest,
+    platformRequestScope: PlatformRequestScope,
+  ): Promise<RequestExecutionScope> {
+    return createRequestExecutionScope({
+      host,
+      req,
+      sessionStore,
+      leaseRegistry,
+      leaseLifecycleProvider,
+      deviceRuntimeGateway,
+      platformServices,
+      claimRecoveryGateway,
+      trackClaimRecoveryDisposal,
+      platformRequestScope,
+      platformResourceCleanup,
+      providerAppCatalog,
+      daemonPolicy,
+      endSessionsForLease,
+    });
+  }
+
   async function handleRequest(req: DaemonRequest): Promise<DaemonResponse> {
     if (resolveDaemonRequestTimeoutMs(req) !== undefined) {
       req = {
@@ -292,21 +317,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
         },
         async () =>
           await withResolveTargetDeviceCacheScope(async () => {
-            scope = await createRequestExecutionScope({
-              host,
-              req,
-              sessionStore,
-              leaseRegistry,
-              leaseLifecycleProvider,
-              deviceRuntimeGateway,
-              platformServices,
-              claimRecoveryGateway,
-              trackClaimRecoveryDisposal,
-              platformRequestScope,
-              platformResourceCleanup,
-              providerAppCatalog,
-              daemonPolicy,
-            });
+            scope = await createExecutionScope(req, platformRequestScope);
             return await executeRequestScope(scope);
           }),
       );
@@ -377,11 +388,16 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     providerScope: RequestPlatformProviderScope;
     allowReplayActions: boolean;
   }): Promise<DaemonResponse> {
-    const { lockedScope, providerScope, allowReplayActions } = params;
-    return await discloseRequestDispatch(
-      lockedScope.req,
-      lockedScope.dispatchLedger,
-      async () => await routeLockedRequest({ lockedScope, providerScope, allowReplayActions }),
+    const { providerScope, allowReplayActions } = params;
+    const { runInCoordinateUnit } = await import('./coordinate-unit.ts');
+    return await runInCoordinateUnit(
+      params.lockedScope,
+      async (lockedScope) =>
+        await discloseRequestDispatch(
+          lockedScope.req,
+          lockedScope.dispatchLedger,
+          async () => await routeLockedRequest({ lockedScope, providerScope, allowReplayActions }),
+        ),
     );
   }
 
@@ -471,21 +487,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       let response: DaemonResponse;
       try {
         const scopedReq = bindReplayDeviceExecutionLock(req, parentScope);
-        childScope = await createRequestExecutionScope({
-          host,
-          req: scopedReq,
-          sessionStore,
-          leaseRegistry,
-          leaseLifecycleProvider,
-          deviceRuntimeGateway,
-          platformServices,
-          claimRecoveryGateway,
-          trackClaimRecoveryDisposal,
-          platformRequestScope: createPlatformRequestScope(scopedReq),
-          platformResourceCleanup,
-          providerAppCatalog,
-          daemonPolicy,
-        });
+        childScope = await createExecutionScope(scopedReq, createPlatformRequestScope(scopedReq));
         // The outer replay keeps its stable session lock plus the device lock
         // from the first device binding through response projection and ref
         // finalization. A same-session replay action reuses that admitted scope
@@ -625,7 +627,9 @@ const ERROR_TEXT_FIELDS: ReadonlySet<string> = new Set(['message', 'hint', 'caus
  * A backend error can quote the text a sensitive fill failed to type, or the altered text it read
  * back, which `redactFillFailureReadBack` replaces whole. Only that fill's own text is otherwise
  * redacted, and only in the error's text fields: `logPath`, `diagnosticId` and the other
- * daemon-owned fields come back as they are, and so does every other request's error.
+ * daemon-owned fields come back as they are, and so does every other request's error. A typed
+ * `details.dispatched` or a shared lease `details.reason` is daemon vocabulary, so a value that
+ * happens to occur in one (`no`) cannot rewrite it. Any other value in those fields stays redacted.
  */
 function redactSensitiveFillTextInError(req: DaemonRequest, error: DaemonError): DaemonError {
   const text = sensitiveFillText(req);
@@ -635,14 +639,32 @@ function redactSensitiveFillTextInError(req: DaemonRequest, error: DaemonError):
   return Object.fromEntries(
     Object.entries(error).map(([field, value]) => [
       field,
-      ERROR_TEXT_FIELDS.has(field)
-        ? mapErrorStrings(
-            field === 'details' ? redactFillFailureReadBack(value, placeholder) : value,
-            replace,
+      field === 'details'
+        ? withTypedDetails(
+            mapErrorStrings(redactFillFailureReadBack(value, placeholder), replace),
+            error.details,
           )
-        : value,
+        : ERROR_TEXT_FIELDS.has(field)
+          ? mapErrorStrings(value, replace)
+          : value,
     ]),
   ) as DaemonError;
+}
+
+/** The lease reasons a client branches on, which the daemon writes as constants. */
+const LEASE_REASON_VALUES: ReadonlySet<unknown> = new Set(
+  Object.values(LEASE_REASONS).map((row) => row.reason),
+);
+
+function withTypedDetails(redacted: unknown, original: DaemonError['details']): unknown {
+  if (!redacted || typeof redacted !== 'object' || !original) return redacted;
+  const dispatched = readDispatchDisclosure(original);
+  const reason = LEASE_REASON_VALUES.has(original.reason) ? original.reason : undefined;
+  return {
+    ...redacted,
+    ...(reason === undefined ? {} : { reason }),
+    ...(dispatched === undefined ? {} : { dispatched }),
+  };
 }
 
 function mapErrorStrings(value: unknown, replace: (value: string) => string): unknown {
@@ -916,18 +938,23 @@ function applyResponseLevelView(
   const view = RESPONSE_VIEWS[req.command];
   if (!view) return response;
   const data = response.data ?? {};
-  // A view narrows a command's own result; remote script delivery facts are not part of it.
-  const delivery = Object.fromEntries(
-    SCRIPT_DELIVERY_FIELDS.filter((field) => data[field] !== undefined).map((field) => [
+  // A view narrows a command's own result; remote script delivery facts and the coordinate unit
+  // label are not part of it.
+  const kept = Object.fromEntries(
+    LEVEL_INDEPENDENT_FIELDS.filter((field) => data[field] !== undefined).map((field) => [
       field,
       data[field],
     ]),
   );
-  return { ok: true, data: { ...view(data, level), ...delivery } };
+  return { ok: true, data: { ...view(data, level), ...kept } };
 }
 
-/** The remote recording facts (ADR 0016) that every response level keeps. */
-const SCRIPT_DELIVERY_FIELDS = ['scriptPublicationId', 'scriptDeliveryFailure'] as const;
+/** The remote recording facts (ADR 0016) and the coordinate unit label every level keeps. */
+const LEVEL_INDEPENDENT_FIELDS = [
+  'scriptPublicationId',
+  'scriptDeliveryFailure',
+  'coordinates',
+] as const;
 
 // Diagnostic phases emitted once per real iOS-runner round-trip. `..._command_send`
 // is the command itself; `..._readiness_preflight` is the pre-command uptime probe

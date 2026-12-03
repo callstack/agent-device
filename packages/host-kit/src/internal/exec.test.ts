@@ -1,5 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -13,6 +14,7 @@ import {
   runCmdDetached,
   runCmdStreaming,
   runCmdSync,
+  unrefDetachedChannel,
   whichCmd,
   withCommandHost,
   type ExecResult,
@@ -525,3 +527,51 @@ test.skipIf(process.platform === 'win32')(
     assert.equal('signal' in exited, false);
   },
 );
+
+test('the streams and error argv stay byte for byte', async () => {
+  const echoed =
+    '-authenticationKeyPath /secrets/AuthKey_ABCDEF1234.p8 -authenticationKeyID KID12345';
+  const result = await runCmdStreaming(process.execPath, [
+    '-e',
+    `process.stdout.write(${JSON.stringify(echoed)})`,
+    '--',
+    echoed,
+  ]);
+  assert.equal(result.stdout, echoed, 'the retained output is untouched');
+  const failure = await runCmdStreaming(process.execPath, [
+    '-e',
+    'process.exit(3)',
+    '--',
+    echoed,
+  ]).catch((error: unknown) => error as AppError);
+  assert.ok(failure instanceof AppError, 'the failing run is an AppError');
+  assert.deepEqual(
+    failure.details?.args,
+    ['-e', 'process.exit(3)', '--', echoed],
+    'the argv is raw',
+  );
+});
+
+test('unrefDetachedChannel skips a Bun-shaped channel that lacks unref', () => {
+  // Bun exposes the IPC channel without an `unref` method (oven-sh/bun#33593, #5314); an
+  // optional chain only guards a missing channel, so the call must check the method.
+  const child = {
+    channel: {} as ChildProcess['channel'],
+    unref: () => {},
+  } as unknown as ChildProcess;
+  assert.doesNotThrow(() => unrefDetachedChannel(child));
+});
+
+test('unrefDetachedChannel unrefs a channel that carries unref', () => {
+  let unrefCalls = 0;
+  const child = {
+    channel: {
+      unref: () => {
+        unrefCalls += 1;
+      },
+    },
+    unref: () => {},
+  } as unknown as ChildProcess;
+  unrefDetachedChannel(child);
+  assert.equal(unrefCalls, 1);
+});

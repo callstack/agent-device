@@ -1,5 +1,5 @@
 import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
-import { deviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
@@ -11,7 +11,7 @@ import {
 } from '@agent-device/contracts/screen-recording-runtime';
 import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
 import {
-  createDurableResourceEnvelope,
+  createOpenResourceEnvelope,
   encodeDurableDescriptor,
 } from './durable-resource-envelope.ts';
 import { createScreenRecordingCompletion } from './screen-recording-completion.ts';
@@ -117,7 +117,7 @@ export async function startTransportScreenRecording<Collectible>(params: {
     throw error;
   }
   const handle = createScreenRecordingLiveHandle(
-    transportRecordingSnapshot(transport.backend, input),
+    createTransportRecordingSnapshot(transport.backend, input),
     {
       finish: async (current) => {
         const collectible = await stopOnce();
@@ -156,13 +156,10 @@ export async function startTransportScreenRecording<Collectible>(params: {
   );
   return Object.freeze({
     pendingHandle: new PendingTransferGuard(handle),
-    envelope: createDurableResourceEnvelope({
-      resourceKind: SCREEN_RECORDING_RESOURCE_KIND,
-      sessionId: input.sessionId,
-      device: deviceIdentity(device),
+    envelope: createOpenResourceEnvelope(SCREEN_RECORDING_RESOURCE_KIND, {
+      device,
       owner,
-      fence: input.fence,
-      lifecycle: 'open',
+      input,
       descriptor: encodeDurableDescriptor(transportRecordingDescriptorCodec(transport.backend), {
         backend: transport.backend,
         outputPath: input.outputPath,
@@ -181,7 +178,7 @@ function memoizeStop<Collectible>(transport: ScreenRecordingTransport<Collectibl
     }));
 }
 
-function transportRecordingSnapshot(
+export function createTransportRecordingSnapshot(
   backend: string,
   input: ScreenRecordingStartInput,
 ): ScreenRecordingLiveSnapshot {

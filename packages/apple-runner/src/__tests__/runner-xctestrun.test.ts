@@ -18,9 +18,12 @@ import { stubbedAppleDeveloperDir } from './apple-toolchain-fixtures.ts';
 import type { ExecOptions, ExecResult } from '@agent-device/host-kit/command';
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { findXctestrun, scoreXctestrunCandidate } from '../runner-artifact.ts';
 import { evaluateExistingXctestrun } from '../runner-cache.ts';
-import { resolveExistingXctestrunProductPaths } from '../runner-xctestrun-products.ts';
+import {
+  findXctestrun,
+  resolveExistingXctestrunProductPaths,
+  scoreXctestrunCandidate,
+} from '../runner-xctestrun-products.ts';
 import type { RunnerXctestrunCacheArtifacts } from '../runner-cache-metadata.ts';
 import {
   ensureXctestrunArtifact,
@@ -317,6 +320,9 @@ function seedRunnerBuildFixture(root: string): RunnerBuildFixture {
   fs.writeFileSync(executablePath, Buffer.from('runner-executable\n'), { mode: 0o755 });
   fs.mkdirSync(path.join(projectRoot, 'apple', 'runner', 'AgentDeviceRunner'), { recursive: true });
   fs.writeFileSync(path.join(projectRoot, 'package.json'), '{"version":"0.19.0"}\n');
+  // A checkout: its runner sources change under one version, so every read fingerprints them.
+  fs.mkdirSync(path.join(projectRoot, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, 'src', 'daemon.ts'), '');
   fs.writeFileSync(
     path.join(projectRoot, 'apple', 'runner', 'AgentDeviceRunner', 'Runner.swift'),
     'final class Runner {}\n',

@@ -1,7 +1,11 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { attachRefs, type RawSnapshotNode, type SnapshotNode } from '@agent-device/kernel/snapshot';
-import { collectSettleChromeRefs, withoutSettleChrome } from './snapshot-chrome.ts';
+import {
+  collectSettleChromeRefs,
+  withoutKeyboardChrome,
+  withoutSettleChrome,
+} from './snapshot-chrome.ts';
 import { acquireProviderKeyboard } from '@agent-device/contracts/tap-keyboard-occlusion';
 import { iosInteractiveKeyboardCaptureNodes } from './snapshot-chrome.fixtures.ts';
 
@@ -590,5 +594,19 @@ test('tap eligibility of an app assistant action never removes it from settle ob
     const action = refFor(nodes, 'Assistant action');
     assert.equal(collectSettleChromeRefs(nodes, undefined).has(action), false);
     assert.ok(withoutSettleChrome(nodes, undefined).some((node) => node.ref === action));
+  }
+});
+
+test('withoutKeyboardChrome reparents a kept node under a removed host to its nearest kept ancestor', () => {
+  const nodes = attachRefs(iosInteractiveKeyboardCaptureNodes());
+  const kept = withoutKeyboardChrome(nodes);
+  const keptIndexes = new Set(kept.map((node) => node.index));
+
+  // The QuickType scroll wrapper sits under two removed assistant hosts (33, 34).
+  const wrapper = kept.find((node) => node.index === 35);
+  assert.equal(wrapper?.parentIndex, 0);
+  assert.equal(wrapper?.depth, 1);
+  for (const node of kept) {
+    if (node.parentIndex !== undefined) assert.ok(keptIndexes.has(node.parentIndex));
   }
 });

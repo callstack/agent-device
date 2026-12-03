@@ -2,16 +2,33 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { AppError } from '@agent-device/kernel/errors';
 import path from 'node:path';
-import { test } from 'vitest';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
-import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { test, vi } from 'vitest';
+import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
+import { mkdtempForTestSync, withMockedPlatform } from '@agent-device/test-kit';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
+import { inspectProcessLock } from '@agent-device/host-kit/file';
 import {
   readDaemonInfo,
   readRegisteredDaemon,
   type DaemonInfo,
 } from '../daemon-client-metadata.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+
+const processTools = vi.hoisted(() => [] as string[]);
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const recorded =
+    <Run extends (command: string, ...rest: never[]) => unknown>(run: Run) =>
+    (command: string, ...rest: never[]) => {
+      processTools.push(command);
+      return run(command, ...rest);
+    };
+  return {
+    ...actual,
+    spawn: recorded(actual.spawn as never) as typeof actual.spawn,
+    spawnSync: recorded(actual.spawnSync as never) as typeof actual.spawnSync,
+  };
+});
 
 // The reuse decision is only as good as the identity that survives the round trip
 // through `daemon.json`: a client cannot compare what the file lost (#2458).
@@ -132,4 +149,32 @@ test('present invalid or unreadable metadata never admits a new daemon', async (
     (error: unknown) =>
       error instanceof AppError && error.details?.reason === 'daemon-record-unreadable',
   );
+});
+
+test('reading the registered daemon runs no process tool', async () => {
+  // Every client request reads the registration, and its lock owner is compared with the record
+  // only, so a process-table read here would cost each request a blocking `ps` run for nothing.
+  // Linux answers an identity from `/proc`, so claim a host where each identity read runs a tool.
+  await withMockedPlatform('darwin', async () => {
+    const [stateDir] = scratchStateDir();
+    const paths = resolveDaemonPaths(stateDir);
+    const registration = await tryAcquireDaemonRegistration(paths);
+    if (registration.status !== 'acquired') throw new Error('registration refused');
+    registration.owner.publish({
+      httpPort: 41_234,
+      token: 'local-secret',
+      version: '0.0.0-test',
+      codeOrigin: 'installed',
+    });
+    try {
+      processTools.length = 0;
+      assert.equal((await readRegisteredDaemon(paths, { required: true })).token, 'local-secret');
+      assert.deepEqual(processTools, []);
+      // The control: judging the same lock owner's liveness does reach the process table here.
+      assert.equal(inspectProcessLock(paths.lockPath).state, 'held');
+      assert.notDeepEqual(processTools, []);
+    } finally {
+      await registration.owner.finish();
+    }
+  });
 });

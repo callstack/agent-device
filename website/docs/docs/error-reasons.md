@@ -106,6 +106,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `fill_record_as_requires_armed_recording` | `fill --record-as` needs an armed script recording; open a session with `--save-script` first. |
 | `fill_text_stdin_unparameterized_recording` | `fill --text-stdin` needs `--record-as` or `--no-record` while a recording is armed, so the stdin text stays out of the script. |
 | `android_test_ime_rebind_unconfirmed` | The test IME rebind could not be confirmed, so the focused field may have no input session. |
+| `android_fill_target_moved` | No visible node with the resolved identity covers the fill point. |
 | `fill_target_missing` | Only the text arrived: one value that is no target, or a blank target before the text. |
 | `fill_text_stdin_tty` | stdin is a terminal, so the command would wait for input no one is piping. |
 | `fill_text_stdin_too_large` | The piped input passed the byte limit of 64 KiB. |
@@ -204,6 +205,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `launch_confirmation_foreign_app` | iOS asks to open another app's URL scheme instead of the session app's. |
 | `launch_confirmation_unanswered` | The Simulator has not completed the launch URL; an "Open in" prompt may still be waiting. |
 | `invalid-harmony-ability-name` | --activity is not an ability name the module.json5 format can carry. |
+| `launch-arg-not-a-plain-word` | A HarmonyOS --launch-args entry is not a nonempty plain word of letters, digits, and _@%+=:,./-. |
 | `open-not-foreground` | The launch was refused (a locked screen) or the poll answered without the app. |
 | `open-foreground-probe-unreadable` | The poll's every read failed, so the foreground question stayed unanswered. |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
@@ -289,6 +291,12 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `contact_sheet_threshold_invalid` | The change threshold is not a finite share between 0 and 1. |
 | `video_validator_compile_timeout` | The Swift compile is still running past the caller's wait; try the stop again. |
 | `video_validator_unavailable` | The validator could not be built or run at all, so playability stays unverified. |
+| `ios_usb_capture_device_not_found` | Neither the USB screen-capture source learned for the device nor another source with the device name appeared on the host. |
+| `ios_usb_capture_no_frames` | The capture source opened but sent no frame before the first-frame timeout. |
+| `ios_usb_capture_camera_access_not_authorized` | macOS camera access is not authorized for the app that launched the daemon. Nothing prompts for it. |
+| `ios_usb_capture_start_busy` | Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout. |
+| `ios_usb_capture_device_name_shared` | No capture source is learned for the device, and the device name is not unique among the unlearned: another Apple device in the daemon's inventory, cabled or wireless, with no learned source, or another USB capture source on this Mac not learned for another device, has it, or the inventory could not be read. |
+| `ios_usb_capture_source_of_another_device` | Another Apple device learned the capture source that matched the device name while this start ran. |
 | `android_screenrecord_startup_failed` | Android `screenrecord` exited before it began writing; its startup output says why. |
 | `recording-output-unplayable` | The recording's file is not a playable video, which only a recorder still finalizing it can undo. |
 | `native_recovery_evidence_unavailable` | The marker exists but the device could not be read, so it cannot be classified. |
@@ -301,6 +309,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `native_recording_recorder_unproven` | The probe could not prove no recorder is writing the pending artifact. |
 | `recording_destination_not_requested` | A remote recording was saved to the current directory because the request named no destination; a warning. |
 | `apple_simulator_recording_busy` | Another recorder holds the CoreSimulator host lock; `details.exitCode` is the `simctl` verdict. |
+| `ios_usb_capture_start_lock_unusable` | This user cannot use the file at the start lock path, which every user on this Mac shares. |
 
 ### `replay`
 
@@ -375,8 +384,14 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `mobile-data-unreadable` | The device answered the mobile-data read-back with a value that is neither 0 nor 1. |
 | `keep-awake-not-applied` | The device kept the screen turning off after `svc power stayon` accepted the request. |
 | `keep-awake-unreadable` | The device answered the keep-awake read-back with a value that is not a stay-on mask. |
+| `locale-not-applied` | The Android system locale list did not start with the requested locale after the update. |
+| `locale-helper-apk-unverified` | The helper package lists no base APK, or that APK's SHA-256 differs from the trusted manifest. |
+| `locale-api-level-unsupported` | Android before 8.0 can reuse a verified install path for another APK, so the shell route is refused. |
+| `time-zone-not-applied` | `persist.sys.timezone` did not hold the requested zone after `cmd alarm set-timezone`. |
 | `setting_app_not_package` | The named app resolves to an intent such as `settings`, not to an installed package. |
 | `app-no-data-container` | `clear-app-state` was refused because the installed app owns no data container. |
+| `time-zone-unknown-to-simulator` | The Mac's time zone database, which simulator processes read, has no file for the zone. |
+| `ios-notification-permission-unsupported` | iOS simulator notification prompts must be answered with `alert accept` or `alert dismiss`. |
 
 ### `shake`
 
@@ -511,6 +526,8 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `runner_build_settings_mismatch` | The runner build used settings other than those its cache identity records. |
+| `signing_auth_key_incomplete` | The App Store Connect API key variables are set only in part; xcodebuild takes all three or none. |
+| `signing_auth_key_invalid_path` | The App Store Connect API key path names no readable regular file; the build refuses before it starts. |
 | `runner_cache_uncertifiable` | The runner build products cannot be certified for cache reuse; `details.refusalReason` says why. |
 | `runner_busy` | The runner was still busy with an earlier command and refused this one; retry it. |
 | `runner_main_thread_timeout` | The command's work on the app's main thread did not finish in time, so it may have run. |
@@ -575,6 +592,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `flag_value_invalid` | The value is not a number, falls outside the flag's range, or is not one of its enum values. |
 
+### Coordinate units
+
+| Reason | Meaning |
+| --- | --- |
+| `coordinate_unit_density_unknown` | No density is known before dispatch: the device answered no density read and no `coordinateDensity` came with the request, so its dp geometry cannot be converted. Nothing was dispatched. |
+
 ### Daemon lifecycle
 
 | Reason | Meaning |
@@ -591,15 +614,19 @@ These reasons can come from more than one command.
 | `DAEMON_POLICY_MISMATCH` | The running daemon enforces a different daemon policy than `AGENT_DEVICE_DAEMON_POLICY` names. |
 | `startup-exited` | The daemon process ended before it registered a reachable endpoint, for a cause other than a denied loopback listen. |
 | `startup-listen-denied` | The daemon process ended because the host refused its loopback listen, as a sandbox around the launching command does. |
+| `daemon-connect-denied` | The host refused this client's loopback connect to the registered daemon with `EPERM` or `EACCES`, as a sandbox around it does; `details.daemon` names the daemon left alone. A refusal found after a request was written also records `details.daemonRequestSent`, because that request may have run. A connect that failed with another errno is ordinary unreachability. |
 | `startup-stalled` | The daemon stayed registered and reachable but never reported the startup phase that follows. |
 | `startup-ceiling` | Startup passed the ceiling its own startup budget allows, so this client stopped waiting. |
 | `daemon_binding_with_remote_base_url` | The client named both a pinned daemon instance and a daemon base URL, which answer "which daemon" two different ways. |
+| `daemon_server_mode_serves_no_client_transport` | The daemon server mode this client would start opens no listener its own transport preference will call, so the client starts, retires and quiesces nothing; `details.daemonServerMode` and `details.daemonTransport` are the two settings that cannot be satisfied together. |
 | `daemon_startup_admission_closed` | Replay's admission gate is closed, so no new daemon startup is allowed. |
 | `daemon_private_state_unowned` | The private replay state dir does not resolve to the one this host sealed for that capability. |
 | `daemon_private_startup_unowned` | The observed process is not one of the startups this host launched and tracks. |
 | `daemon_state_root_unsafe` | The state directory, or a directory above it, is not private to your account; `details.fix` says how to fix it. |
 | `relative_state_dir_without_cwd` | The state dir is a relative path and the caller gave no working directory to resolve it from. |
 | `remote_script_artifacts_unsupported` | The remote daemon reports no script-artifacts capability, so it would record to its own disk. |
+| `lease_admission_unsupported` | The daemon reports no lease-admission capability, so it cannot check a lease no heartbeat checked. |
+| `dp_coordinates_unsupported` | The daemon reports no android-dp-coordinates capability, so the client refuses the dp request before sending it; nothing reached the daemon. |
 | `daemon-busy` | The daemon still holds work, so it refused to leave; `details` counts that work. |
 | `daemon-instance-mismatch` | The request names a different daemon instance than the one answering it. |
 | `daemon-owner-embedded` | A live host process owns this daemon and ends it through its own `close()`. |
@@ -639,7 +666,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `daemon_endpoint_unavailable` | The daemon's socket or HTTP endpoint is unreachable; `details.transport` names the one tried. |
 | `daemon_transport_failure` | The connection to the daemon broke; `details.daemonRequestSent` says whether the request was written. |
-| `daemon_transport_timeout` | The daemon did not answer within the request's budget; `details.timeoutMs` is that budget. |
+| `daemon_transport_timeout` | The daemon did not answer within the request's budget; `details.timeoutMs` is that budget. For a sent remote request, `details.remoteResponseStarted` says whether a progress stream had already begun, and `details.remoteHealthAnswered` says whether `/health` answered when it had not. |
 | `daemon_response_invalid` | A message the daemon sent is not a daemon response envelope; `details.line`, when present, carries what arrived. |
 | `daemon_response_read_failure` | The response body could not be read before the connection ended. |
 | `daemon_request_too_large` | The serialized request passes `DAEMON_REQUEST_MAX_BYTES`, so it was refused before being sent. |
@@ -664,8 +691,8 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `DEVICE_CLAIM_LIVE_OWNER` | A live session in another workspace or daemon owns the device. |
-| `DEVICE_CLAIM_RECOVERY_PENDING` | The recorded owner is gone and its resources still need settling before the claim is released. |
-| `DEVICE_CLAIM_OWNER_UNCERTAIN` | A claim exists, but its owner cannot be verified as live or gone. |
+| `DEVICE_CLAIM_RECOVERY_PENDING` | The owner is reclaimable (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs), and its resources still need settling before the claim is released. |
+| `DEVICE_CLAIM_OWNER_UNCERTAIN` | A claim exists, but its owner is neither verified live nor reclaimable, for example its PID was reused or its state directory is gone. |
 
 ### Device inventory
 
@@ -891,7 +918,11 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `insecure_credential_transport` | A first-party credential would go to a configured URL that is neither https nor plain http to a loopback host, and the CLI or SDK environment does not set AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 (@agent-device/proxy has no override). agent-device 0.21.x warns on stderr instead of failing with it; 0.22 refuses with it before sending anything. |
 | `remote_instance_mismatch` | The daemon or proxy behind the remote URL was replaced since the client last read its health, so it refused a request addressed to the earlier instance. The client refreshes health and resends at most once; this reaches the caller when that resend is refused too. |
+| `remote_rpc_protocol_missing` | The checked RPC call named no RPC protocol. An intermediary that strips request headers causes this. |
+| `remote_rpc_protocol_mismatch` | The daemon or proxy speaks a different RPC protocol from the caller. After authentication, `details.service`, `details.version` and `details.rpcProtocolVersion` name the side that refused. |
+| `remote_checked_rpc_unsupported` | The connection sets `daemonRpc: checked`, but the remote does not serve checked RPC: `connect` found no `checked-rpc` capability in its `/health`, or a command got the route answered as unknown. A command is never resent, because an ingress may have answered for one that ran. Update the remote daemon or proxy, or remove `daemonRpc` from the connection. |
 | `REMOTE_SESSION_REQUIRED` | A command on a leased remote connection, or one that would lease one, named no session. |
 | `CONNECTION_DEVICE_CONFLICT` | The connection is bound to another device, or its lease was allocated by another device spec; `details.keys` names the disagreeing keys, and is present only for a device-spec mismatch. |
 | `CONNECTION_PLATFORM_CONFLICT` | The connection is bound to another platform, or the request names one its lease backend does not rent. |

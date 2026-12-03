@@ -12,9 +12,15 @@ export type AndroidReadinessHost = Pick<
 >;
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
-import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { bootFailureHint } from '@agent-device/provision-kit/boot-diagnostics';
-import { androidAdbResultError, attachAdbFailureHint } from '../adb-executor.ts';
+import {
+  type AndroidAdbExecutor,
+  androidAdbResultError,
+  attachAdbFailureHint,
+  resolveAndroidAdbExecutor,
+  runAdbShell,
+} from '../adb-executor.ts';
 import {
   androidBootFailureReason,
   buildAndroidBootError,
@@ -23,6 +29,40 @@ import {
 
 const BOOT_TIMEOUT_MS = 120_000;
 const POLL_MS = 1_000;
+
+export async function confirmAndroidDeviceOnline(
+  host: AndroidReadinessHost,
+  device: DeviceInfo,
+  deadlineAtMs: number | undefined,
+  signal: AbortSignal,
+): Promise<void> {
+  signal.throwIfAborted();
+  const serial = device.id;
+  const observation = await observeBootProbe(
+    host,
+    serial,
+    bootDeadlineAtMs(host, { deadlineAtMs }),
+    signal,
+    resolveAndroidAdbExecutor(device),
+  );
+  signal.throwIfAborted();
+  const failure = observation.failure;
+  if (!failure || failure.details?.bootObservation === 'not_ready') return;
+  switch (failure.details?.adbFailure) {
+    case 'device_not_found':
+    case 'device_offline':
+    case 'no_devices':
+    case 'device_unauthorized':
+      throw new AppError(
+        'DEVICE_NOT_FOUND',
+        `No online Android device with serial ${serial}`,
+        { ...failure.details, serial, dispatched: 'no' },
+        failure,
+      );
+    default:
+      throw discloseDispatch(failure, 'no');
+  }
+}
 
 export async function ensureAndroidReady(
   host: AndroidReadinessHost,
@@ -152,18 +192,23 @@ async function observeBootProbe(
   serial: string,
   deadline: number,
   signal: AbortSignal,
+  adb?: AndroidAdbExecutor,
 ): Promise<BootProbeObservation> {
   let result: HostCommandResult;
   try {
-    result = await host.commands.run(
-      {
-        executable: 'adb',
-        args: deviceShellArgv('adb', 'shell', ['getprop', 'sys.boot_completed'], ['-s', serial]),
-        allowFailure: true,
-        timeoutMs: Math.min(10_000, Math.max(1_000, deadline - host.clock.now())),
-      },
-      signal,
-    );
+    const timeoutMs = Math.min(10_000, Math.max(1, deadline - host.clock.now()));
+    const words = ['getprop', 'sys.boot_completed'];
+    result = adb
+      ? await runAdbShell(adb, words, { allowFailure: true, timeoutMs, signal })
+      : await host.commands.run(
+          {
+            executable: 'adb',
+            args: deviceShellArgv('adb', 'shell', words, ['-s', serial]),
+            allowFailure: true,
+            timeoutMs,
+          },
+          signal,
+        );
   } catch (error) {
     // Cancellation stays immediate and keeps the abort owner's typed reason.
     signal.throwIfAborted();
@@ -171,7 +216,7 @@ async function observeBootProbe(
     // evidence: it never reaches the caller as UNKNOWN.
     return { booted: false, failure: attachAdbFailureHint(asAppError(error, 'COMMAND_FAILED')) };
   }
-  if (result.stdout.trim() === '1') return { booted: true };
+  if (result.stdout.trim() === '1' && (!adb || result.exitCode === 0)) return { booted: true };
   if (result.exitCode === 0) {
     return {
       booted: false,

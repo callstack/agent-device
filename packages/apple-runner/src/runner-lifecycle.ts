@@ -389,6 +389,7 @@ async function executeRunnerCommandAttempt(
       options.logPath,
       timeoutMs,
       signal,
+      options.expectedRunnerSessionId === undefined ? undefined : options.foregroundProbe,
     );
   } catch (error) {
     if (options.expectedRunnerSessionId !== undefined) throw error;

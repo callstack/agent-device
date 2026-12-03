@@ -52,7 +52,7 @@ import {
 } from './snapshot-helper.ts';
 import {
   acquireAndroidSnapshotHelperSession,
-  getLiveAndroidSnapshotHelperSession,
+  releasesAndroidSnapshotHelperSessionAfterCapture,
 } from './snapshot-helper-session-lifecycle.ts';
 import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
 import { isAndroidSnapshotHelperNotCurrentError } from './snapshot-helper-install.ts';
@@ -341,9 +341,13 @@ async function captureAndroidUiHierarchyWithHelper(
   artifact: AndroidSnapshotHelperArtifact,
 ): Promise<AndroidUiHierarchyCapture> {
   const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  const releaseHelperSession = await releasesHelperSessionAfterCapture(options, helperDeviceKey);
+  const releaseHelperSession = await releasesAndroidSnapshotHelperSessionAfterCapture(
+    helperDeviceKey,
+    { transient: options.transient !== undefined, helperSessionScope: options.helperSessionScope },
+  );
   try {
     return await captureAndroidHelperContentWithinWindow({
+      device,
       options,
       adb,
       adbProvider: resolveAndroidAdbProvider(device, options.helperAdb),
@@ -362,6 +366,7 @@ async function captureAndroidUiHierarchyWithHelper(
  * window has closed by the time the next attempt would start.
  */
 async function captureAndroidHelperContentWithinWindow(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
@@ -410,16 +415,6 @@ function resolveContentRecaptureDeadlineMs(options: AndroidSnapshotOptions): num
     Date.now() + HELPER_CONTENT_RECAPTURE_WINDOW_MS,
     options.transient?.settleBy ?? Number.POSITIVE_INFINITY,
   );
-}
-
-/** A transient read keeps a session it found running and releases one it had to start. */
-async function releasesHelperSessionAfterCapture(
-  options: AndroidSnapshotOptions,
-  helperDeviceKey: string,
-): Promise<boolean> {
-  if (options.transient)
-    return (await getLiveAndroidSnapshotHelperSession(helperDeviceKey)) === undefined;
-  return options.helperSessionScope !== 'daemon-session';
 }
 
 /** A transient read never installs the helper; it uses one that is already current. */
@@ -581,6 +576,7 @@ type AndroidHelperContentAttempt =
   | { outcome: 'unusable'; decision: AndroidHelperContentRecoveryDecision };
 
 async function captureAndroidHelperContentAttempt(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
@@ -625,6 +621,10 @@ async function captureAndroidHelperContentAttempt(params: {
     };
   }
 
+  // Every parsed reply measured the display, even one whose tree is about to be rejected. Loaded
+  // here, on the capture path, to keep the module out of this package's eager import closure.
+  const { recordDisplayDensity } = await import('@agent-device/host-kit/display-density-scope');
+  recordDisplayDensity(params.device.id, helperCapture.metadata.pixelDensity);
   const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
     foregroundAppPackage: options.appBundleId,
   });

@@ -82,7 +82,7 @@ export function serializeSnapshotResult(result: CaptureSnapshotResult): Record<s
     ...(result.appName ? { appName: result.appName } : {}),
     ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
     ...(result.visibility ? { visibility: result.visibility } : {}),
-    ...(result.keyboard ? { keyboard: result.keyboard } : {}),
+    ...serializeKeyboardFacts(result),
     ...(result.viewport ? { viewport: result.viewport } : {}),
     ...(result.presentedSurface ? { presentedSurface: result.presentedSurface } : {}),
     ...(result.postGestureOutcome ? { postGestureOutcome: result.postGestureOutcome } : {}),
@@ -102,6 +102,14 @@ export function serializeSnapshotResult(result: CaptureSnapshotResult): Record<s
     // ADR 0014: a ref-issuing snapshot retains its response-level generation so
     // JSON callers can pair a plain `@e12` with `-s<refsGeneration>` before a mutation.
     ...(result.refsGeneration !== undefined ? { refsGeneration: result.refsGeneration } : {}),
+  };
+}
+
+function serializeKeyboardFacts(result: CaptureSnapshotResult): Record<string, unknown> {
+  return {
+    ...(result.keyboard ? { keyboard: result.keyboard } : {}),
+    ...(result.keyboardEnterServed ? { keyboardEnterServed: true } : {}),
+    ...(result.keyboardDismissServed ? { keyboardDismissServed: true } : {}),
   };
 }
 

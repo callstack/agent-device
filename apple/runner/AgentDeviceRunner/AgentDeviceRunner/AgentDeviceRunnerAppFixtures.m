@@ -48,8 +48,9 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 // so its bar changes without any navigation. `--custom-back-item` instead puts a bar button titled
 // "Back" on the root, which is not the system back button and must never be pressed.
 // `--floating-back` hides the bar's back button and floats an unlabeled one in the screen's content
-// beside the bar, as the iPhone Duo does; `--hidden-bar` also hides the bar, so that button is not
-// a navigation bar's. `--content-back-button` adds an in-content button identified `BackButton` at the
+// beside the bar, as the iPhone Duo does; `--persistent-floating-back` floats it over the whole stack
+// instead, so it stays after the pop, as on the closed Duo; `--hidden-bar` also hides the bar, so that
+// button is not a navigation bar's. `--content-back-button` adds an in-content button identified `BackButton` at the
 // bottom of the detail screen, which is not the system back button; `--moving-content-back` also moves
 // it every 0.05 s; `--top-content-back` puts it just below the bar instead. The root's label reports
 // what happened. `--alert-back` makes the back press present an alert over the screen instead of popping.
@@ -105,10 +106,14 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
       [floating addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
         [weakSelf popViewControllerAnimated:NO];
       }] forControlEvents:UIControlEventTouchUpInside];
-      [detail.view addSubview:floating];
+      BOOL persistent = [NSProcessInfo.processInfo.arguments containsObject:@"--persistent-floating-back"];
+      UIView *host = persistent ? self.view : detail.view;
+      [host addSubview:floating];
       [NSLayoutConstraint activateConstraints:@[
-        [floating.topAnchor constraintEqualToAnchor:detail.view.safeAreaLayoutGuide.topAnchor constant:8],
-        [floating.trailingAnchor constraintEqualToAnchor:detail.view.trailingAnchor constant:-16],
+        [floating.topAnchor constraintEqualToAnchor:(persistent ? self.navigationBar.bottomAnchor
+                                                                : detail.view.safeAreaLayoutGuide.topAnchor)
+                                           constant:8],
+        [floating.trailingAnchor constraintEqualToAnchor:host.trailingAnchor constant:-16],
         [floating.widthAnchor constraintEqualToConstant:44],
         [floating.heightAnchor constraintEqualToConstant:44],
       ]];

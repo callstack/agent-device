@@ -385,3 +385,15 @@ test('an .ad tap line with an odd coordinate count reports its source', () => {
     'gesture tap accepts 4 to 10 arguments: x1 y1 x2 y2 [x3 y3 [x4 y4 [x5 y5]]] (line 4).',
   );
 });
+
+test('a positional fling distance is whole pixels, as replay and the CLI send native input', () => {
+  assert.throws(() => gesturePayloadFromPositionals(['fling', 'up', '100', '600', '12.5']), {
+    code: 'INVALID_ARGS',
+    message: 'Expected distance to be an integer.',
+  });
+  assert.equal(
+    (gesturePayloadFromPositionals(['fling', 'up', '100', '600', '12']) as { distance?: number })
+      .distance,
+    12,
+  );
+});

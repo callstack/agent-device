@@ -70,6 +70,7 @@ async function harness(device: DeviceInfo, launch = () => {}) {
         availability: async () => ({ available: true }),
         isRunnerBundleId: async () => false,
         captureClockAnchor: async () => undefined,
+        physicalDeviceRecorder: async () => 'runner',
         startSimulator: async () => {
           launch();
           return {

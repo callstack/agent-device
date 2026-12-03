@@ -58,6 +58,8 @@ export const ANDROID_SETTINGS = [
   'animations',
   'appearance',
   'text-size',
+  'timezone',
+  'locale',
   'fingerprint',
   'clear-app-state',
   'permission',
@@ -228,6 +230,14 @@ export async function setAndroidSetting(
     }
     case 'text-size': {
       return await setAndroidTextSize(device, state);
+    }
+    case 'timezone': {
+      const { setAndroidTimeZone } = await import('./settings-timezone.ts');
+      return await setAndroidTimeZone(device, state);
+    }
+    case 'locale': {
+      const { setAndroidLocale } = await import('./settings-locale.ts');
+      return await setAndroidLocale(device, state, signal);
     }
     default:
       return normalized satisfies never;

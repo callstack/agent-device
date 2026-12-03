@@ -31,7 +31,12 @@ import type {
 } from '@agent-device/contracts/client';
 import type { AgentArtifactsResult } from '@agent-device/contracts/observability';
 import type { MetroPrepareOptions } from '@agent-device/contracts/remote';
-import { isNonDefaultResponseLevel, type ResponseLevel } from '@agent-device/kernel/contracts';
+import {
+  isNonDefaultResponseLevel,
+  readResponseCoordinates,
+  type ResponseCoordinates,
+  type ResponseLevel,
+} from '@agent-device/kernel/contracts';
 import { AppError, throwDaemonError } from '@agent-device/kernel/errors';
 import { createRequestId } from '@agent-device/host-kit/diagnostics';
 import {
@@ -190,7 +195,14 @@ export function createAgentDeviceClient(
     command: DaemonCommandName,
     options: InternalRequestOptions = {},
   ): Promise<T> => {
-    const request = await prepareDaemonCommandRequest(command, options, host);
+    // The configured unit decides, before the send, whether a batch step's pixel amounts may
+    // carry a fraction.
+    const coordinateUnit = mergeClientOptions(config, options).coordinateUnit;
+    const request = await prepareDaemonCommandRequest(
+      command,
+      coordinateUnit === undefined ? options : { ...options, coordinateUnit },
+      host,
+    );
     return (await execute(
       request.command,
       request.positionals,
@@ -378,6 +390,7 @@ export function createAgentDeviceClient(
           device,
           ...normalizeLaunchConfirmation(data),
           ...normalizeOpenForegroundComposition(data),
+          ...optionalCoordinates(data),
           identifiers: {
             session,
             deviceId: device?.id,
@@ -666,6 +679,8 @@ function optionalSnapshotResponseFields(
     | 'unchanged'
     | 'visibility'
     | 'keyboard'
+    | 'keyboardEnterServed'
+    | 'keyboardDismissServed'
     | 'viewport'
     | 'presentedSurface'
     | 'postGestureOutcome'
@@ -674,6 +689,7 @@ function optionalSnapshotResponseFields(
     | 'snapshotDiagnostics'
     | 'fallbackScreenshotPath'
     | 'refsGeneration'
+    | 'coordinates'
   >
 > {
   const visibility = asOptionalRecord(data.visibility);
@@ -684,8 +700,12 @@ function optionalSnapshotResponseFields(
   const presentedSurface = readPresentedSurfaceFact(data);
   const postGestureOutcome = readPostGestureOutcome(data.postGestureOutcome);
   const { scriptDeliveryFailure } = readScriptDeliveryDisclosure(data);
+  const coordinates = readResponseCoordinates(data.coordinates);
   return {
+    ...(coordinates ? { coordinates } : {}),
     ...(keyboard ? { keyboard } : {}),
+    ...(data.keyboardEnterServed === true ? { keyboardEnterServed: true as const } : {}),
+    ...(data.keyboardDismissServed === true ? { keyboardDismissServed: true as const } : {}),
     ...(viewport ? { viewport } : {}),
     ...(presentedSurface ? { presentedSurface } : {}),
     ...(postGestureOutcome ? { postGestureOutcome } : {}),
@@ -751,4 +771,11 @@ function mergeClientOptions(
   options: InternalRequestOptions,
 ): InternalRequestOptions {
   return { ...config, ...options };
+}
+
+function optionalCoordinates(
+  data: Record<string, unknown>,
+): Partial<Record<'coordinates', ResponseCoordinates>> {
+  const coordinates = readResponseCoordinates(data.coordinates);
+  return coordinates ? { coordinates } : {};
 }

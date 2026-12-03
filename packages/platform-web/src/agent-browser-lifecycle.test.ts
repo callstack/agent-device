@@ -250,11 +250,13 @@ function recordedBrowserStore(stateDir: string, pid = NEVER_A_PID) {
   };
 }
 
-test('cleanup skips reaping while the browser fleet holds an opening session', async () => {
-  const stateDir = mkdtempForTestSync('agent-device-web-life-');
-  const ownedProcessRecords = recordedBrowserStore(stateDir);
-  agentBrowserFleetOf(ownedProcessRecords).openStarted('fleet-web');
-  try {
+test.each([false, true])(
+  'cleanup protects another opening session (same name: %s)',
+  async (sameName) => {
+    const stateDir = mkdtempForTestSync('agent-device-web-life-');
+    const ownedProcessRecords = recordedBrowserStore(stateDir);
+    agentBrowserFleetOf(ownedProcessRecords).openStarted('fleet-web');
+    if (sameName) agentBrowserFleetOf(ownedProcessRecords).openStarted('fleet-web');
     installFakeManagedAgentBrowser(stateDir);
     const status = getManagedAgentBrowserStatus({
       stateDir,
@@ -262,6 +264,7 @@ test('cleanup skips reaping while the browser fleet holds an opening session', a
     });
     const result = await cleanupManagedAgentBrowserOrphans(status, 'provider-startup', {
       env: process.env,
+      ...(sameName ? { startingSession: 'fleet-web' } : {}),
       ownedProcessRecords,
     });
 
@@ -269,10 +272,8 @@ test('cleanup skips reaping while the browser fleet holds an opening session', a
     assert.deepEqual(result.skipped?.openWebSessionNames, ['fleet-web']);
     assert.equal(mockRunCmd.mock.calls.length, 0);
     expect(ownedProcessRecords.clear).not.toHaveBeenCalled();
-  } finally {
-    fs.rmSync(stateDir, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test('cleanup reaps when the only fleet session is the one whose open runs it', async () => {
   const stateDir = mkdtempForTestSync('agent-device-web-life-');
@@ -324,14 +325,16 @@ test('cleanup evicts a launched session whose recorded browser exited, then reap
   }
 });
 
-test('cleanup keeps a launched session when the process probe does not answer', async () => {
-  const stateDir = mkdtempForTestSync('agent-device-web-life-');
-  const ownedProcessRecords = recordedBrowserStore(stateDir, process.pid);
-  const fleet = agentBrowserFleetOf(ownedProcessRecords);
-  fleet.openStarted('fleet-web');
-  fleet.openSettled('fleet-web', true);
-  probe.unanswered = true;
-  try {
+test.each([false, true])(
+  'cleanup keeps a launched session with an unanswered probe (same-name reopen: %s)',
+  async (reopening) => {
+    const stateDir = mkdtempForTestSync('agent-device-web-life-');
+    const ownedProcessRecords = recordedBrowserStore(stateDir, process.pid);
+    const fleet = agentBrowserFleetOf(ownedProcessRecords);
+    fleet.openStarted('fleet-web');
+    fleet.openSettled('fleet-web', true);
+    if (reopening) fleet.openStarted('fleet-web');
+    probe.unanswered = true;
     installFakeManagedAgentBrowser(stateDir);
     const status = getManagedAgentBrowserStatus({
       stateDir,
@@ -340,16 +343,15 @@ test('cleanup keeps a launched session when the process probe does not answer', 
     const result = await cleanupManagedAgentBrowserOrphans(status, 'provider-startup', {
       env: process.env,
       ownedProcessRecords,
+      ...(reopening ? { startingSession: 'fleet-web' } : {}),
     });
 
     assert.equal(result.skipped?.reason, 'open-web-session');
     assert.deepEqual(result.skipped?.openWebSessionNames, ['fleet-web']);
     assert.deepEqual(fleet.sessions(), ['fleet-web']);
     expect(ownedProcessRecords.clear).not.toHaveBeenCalled();
-  } finally {
-    fs.rmSync(stateDir, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test('cleanup skips reaping when managed browser socket activity is recent', async () => {
   const stateDir = mkdtempForTestSync('agent-device-web-life-');

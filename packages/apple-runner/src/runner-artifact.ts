@@ -38,6 +38,7 @@ import {
   emitRunnerXctestrunRebuildDecision,
   evaluateExistingXctestrun,
   requireRunnerPhaseRemainingMs,
+  resolveBuildRunnerCacheMetadata,
   resolveExpectedRunnerCacheMetadata,
   resolveRunnerArchBuildSettings,
   resolveRunnerBuildLocationSettings,
@@ -45,6 +46,7 @@ import {
   resolveRunnerDerivedPath,
   resolveRunnerMaxConcurrentDestinationsFlag,
   resolveRunnerPerformanceBuildSettings,
+  resolveRunnerProvisioningAuthArgs,
   resolveRunnerSandboxBuildArgs,
   resolveRunnerSigningBuildSettings,
   requireCertifiedRunnerCacheArtifacts,
@@ -58,12 +60,12 @@ import {
   repairMacOsRunnerProductsIfNeeded,
   isExpectedRunnerRepairFailure,
 } from './runner-macos-products.ts';
-import { resolveExistingXctestrunProductPaths } from './runner-xctestrun-products.ts';
-import { applyXctestRunnerAppIcon } from './runner-icon.ts';
 import {
-  resolveRunnerBuildDestination,
-  resolveRunnerXctestrunHints,
-} from './apple-runner-platform.ts';
+  findXctestrun,
+  resolveExistingXctestrunProductPaths,
+} from './runner-xctestrun-products.ts';
+import { applyXctestRunnerAppIcon } from './runner-icon.ts';
+import { resolveRunnerBuildDestination } from './apple-runner-platform.ts';
 import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
@@ -504,7 +506,7 @@ export async function ensureXctestrunArtifact(
   if (external) return external;
 
   const projectRoot = findProjectRoot();
-  const expectedCacheMetadata = resolveExpectedRunnerCacheMetadata(
+  const expectedCacheMetadata = resolveBuildRunnerCacheMetadata(
     device,
     projectRoot,
     options.budget,
@@ -524,7 +526,7 @@ export async function ensureXctestrunArtifact(
         }),
     });
   });
-  if (artifact.artifact === 'rebuilt') {
+  if (artifact.artifact === 'rebuilt' || artifact.cache === 'release') {
     void evictStaleRunnerCachesBestEffort(derived);
   }
   return artifact;
@@ -597,18 +599,16 @@ async function ensureXctestrunUnderCacheLock(params: {
 }): Promise<RunnerXctestrunArtifact> {
   const { device, options, projectRoot, expectedCacheMetadata, derived } = params;
   unlinkSymlinkedManagedRunnerKey(derived);
-  await cleanRunnerDerivedBeforeEvaluation(derived, params.forceRebuild);
+  const cleanupRequested = await cleanRunnerDerivedBeforeEvaluation(derived, params.forceRebuild);
   const existing = await evaluateExistingXctestrun({
     derived,
     expectedCacheMetadata,
   });
-  const cache = existing.reason === 'reuse_ready' ? 'exact' : 'miss';
   const reusable = await resolveReusableXctestrunArtifact({
     device,
     derived,
     expectedCacheMetadata,
     existing,
-    cache,
   });
   if (reusable) return holdForLaunch(device, reusable);
   if (existing.reason !== 'reuse_ready') {
@@ -621,6 +621,14 @@ async function ensureXctestrunUnderCacheLock(params: {
     assertSafeDerivedCleanup(derived);
     await cleanRunnerDerivedArtifacts(derived);
   }
+  if (!cleanupRequested && existing.reason === 'cache_metadata_missing') {
+    const { resolveReleasedXctestrunArtifact } = await import('./runner-release-artifact.ts');
+    const release = await resolveReleasedXctestrunArtifact({
+      ...params,
+      assertAdmitted: () => assertRunnerStartAdmitsPreparation(device.id, options.startAdmission),
+    });
+    if (release) return holdForLaunch(device, release);
+  }
   return holdForLaunch(
     device,
     await buildXctestrunArtifact({
@@ -629,7 +637,7 @@ async function ensureXctestrunUnderCacheLock(params: {
       projectRoot,
       expectedCacheMetadata,
       derived,
-      cache,
+      cache: existing.reason === 'reuse_ready' ? 'exact' : 'miss',
       reason: existing.reason,
     }),
   );
@@ -649,9 +657,8 @@ async function resolveReusableXctestrunArtifact(params: {
   derived: string;
   expectedCacheMetadata: RunnerXctestrunCacheMetadata;
   existing: ExistingXctestrunState;
-  cache: Exclude<RunnerXctestrunArtifact['cache'], 'external'>;
 }): Promise<RunnerXctestrunArtifact | null> {
-  const { device, derived, expectedCacheMetadata, existing, cache } = params;
+  const { device, derived, expectedCacheMetadata, existing } = params;
   if (existing.reason !== 'reuse_ready') return null;
   const reusableXctestrun = await tryReuseExistingXctestrun(
     device,
@@ -663,7 +670,7 @@ async function resolveReusableXctestrunArtifact(params: {
   return {
     xctestrunPath: reusableXctestrun,
     derived,
-    cache,
+    cache: 'exact',
     cacheKey: resolveRunnerCacheKey(expectedCacheMetadata),
     artifact: 'valid',
     buildMs: 0,
@@ -804,10 +811,9 @@ async function tryReuseExistingXctestrun(
 
 // Cache probe for preflight surfaces (doctor): runs the same no-build reuse
 // evaluation as the ensure path (cache metadata + content-manifest validation),
-// so a partial, restored, or tampered cache never reports as ready. Resolving
-// the expected metadata stats the runner sources and reads tool versions
-// (~100ms, cached per process) and the manifest digests the products (tens of
-// ms) but never builds.
+// so a partial, restored, or tampered cache never reports as ready. It reads the
+// runner source fingerprint (a checkout every call, an installed package once per
+// process) and tool versions, and digests the products, but never builds.
 export async function hasCachedAppleRunnerArtifact(device: DeviceInfo): Promise<boolean> {
   try {
     const projectRoot = findProjectRoot();
@@ -818,84 +824,6 @@ export async function hasCachedAppleRunnerArtifact(device: DeviceInfo): Promise<
   } catch {
     return false;
   }
-}
-
-type XctestrunCandidate = {
-  path: string;
-  mtimeMs: number;
-};
-
-export function findXctestrun(root: string, device?: DeviceInfo): string | null {
-  const candidates = collectXctestrunCandidates(root);
-  if (candidates.length === 0) return null;
-  candidates.sort((left, right) => compareXctestrunCandidates(left, right, device));
-  return candidates[0]?.path ?? null;
-}
-
-function collectXctestrunCandidates(root: string): XctestrunCandidate[] {
-  if (!fs.existsSync(root)) return [];
-  const candidates: XctestrunCandidate[] = [];
-  const stack: string[] = [root];
-  while (stack.length > 0) {
-    const current = stack.pop() as string;
-    const entries = fs.readdirSync(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(full);
-        continue;
-      }
-      if (entry.isFile() && entry.name.endsWith('.xctestrun')) {
-        try {
-          const stat = fs.statSync(full);
-          candidates.push({ path: full, mtimeMs: stat.mtimeMs });
-        } catch {}
-      }
-    }
-  }
-  return candidates;
-}
-
-function compareXctestrunCandidates(
-  left: XctestrunCandidate,
-  right: XctestrunCandidate,
-  device: DeviceInfo | undefined,
-): number {
-  if (device) {
-    const scoreDiff =
-      scoreXctestrunCandidate(right.path, device) - scoreXctestrunCandidate(left.path, device);
-    if (scoreDiff !== 0) return scoreDiff;
-  }
-  return right.mtimeMs - left.mtimeMs || left.path.localeCompare(right.path);
-}
-
-export function scoreXctestrunCandidate(candidatePath: string, device: DeviceInfo): number {
-  let score = 0;
-  const normalizedPath = candidatePath.toLowerCase();
-  const fileName = path.basename(normalizedPath);
-
-  if (fileName.startsWith('agentdevicerunner.env.')) {
-    score -= 1_000;
-  }
-
-  if (normalizedPath.includes(`${path.sep}macos${path.sep}`)) {
-    score -= 5_000;
-  }
-
-  const platformHints = resolveRunnerXctestrunHints(device);
-  if (platformHints.preferred.length > 0) {
-    if (platformHints.preferred.some((hint) => normalizedPath.includes(hint))) {
-      score += 2_000;
-    } else {
-      score -= 500;
-    }
-  }
-
-  if (platformHints.disallowed.some((hint) => normalizedPath.includes(hint))) {
-    score -= 2_500;
-  }
-
-  return score;
 }
 
 async function buildRunnerXctestrun(
@@ -918,10 +846,14 @@ async function buildRunnerXctestrun(
     device.kind === 'device',
     device,
   );
-  const provisioningArgs = device.kind === 'device' ? ['-allowProvisioningUpdates'] : [];
+  const forDeviceBuild = device.kind === 'device';
+  const provisioningArgs = forDeviceBuild ? ['-allowProvisioningUpdates'] : [];
+  const provisioningAuthArgs = resolveRunnerProvisioningAuthArgs(env, forDeviceBuild, device);
   const performanceBuildSettings = resolveRunnerPerformanceBuildSettings();
   const archBuildSettings = resolveRunnerArchBuildSettings(env);
   const sandboxBuildArgs = resolveRunnerSandboxBuildArgs(env);
+  const logBuildChunk = (chunk: string) =>
+    logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
   try {
     await runCmdStreaming(
       'xcodebuild',
@@ -944,6 +876,7 @@ async function buildRunnerXctestrun(
         ...sandboxBuildArgs,
         ...runnerBundleBuildSettings,
         ...provisioningArgs,
+        ...provisioningAuthArgs,
         ...signingBuildSettings,
       ],
       {
@@ -953,12 +886,8 @@ async function buildRunnerXctestrun(
         onSpawn: (child) => {
           registerRunnerPrepProcess(device.id, child, options.startAdmission);
         },
-        onStdoutChunk: (chunk) => {
-          logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
-        },
-        onStderrChunk: (chunk) => {
-          logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
-        },
+        onStdoutChunk: logBuildChunk,
+        onStderrChunk: logBuildChunk,
       },
     );
   } catch (error) {

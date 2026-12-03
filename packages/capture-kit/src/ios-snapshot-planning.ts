@@ -7,6 +7,8 @@ import type {
   IosSnapshotRequest,
   IosSnapshotRequestInput,
 } from '@agent-device/contracts/ios-snapshot';
+import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
+import { snapshotProducerFacts } from '@agent-device/contracts/snapshot-producers';
 
 export function createIosSnapshotRequest(input: IosSnapshotRequestInput = {}): IosSnapshotRequest {
   return Object.freeze({
@@ -45,12 +47,43 @@ export function deriveIosCaptureHint(request: IosSnapshotRequest): CaptureHint {
 }
 
 export function iosSnapshotComparisonIdentityKey(identity: IosSnapshotComparisonIdentity): string {
+  return iosSnapshotIdentityKey(identity, true);
+}
+
+/** A quiet pair can compare captures on the same target without proving its process generation. */
+function iosSnapshotQuietComparisonKey(
+  identity: IosSnapshotComparisonIdentity,
+): string | undefined {
+  if (!identity.residue.some((residue) => residue.kind === 'unknown-generation')) return undefined;
+  return iosSnapshotIdentityKey(identity, false);
+}
+
+export function iosSnapshotComparisonFacts(
+  identity: IosSnapshotComparisonIdentity | undefined,
+): Pick<SnapshotState, 'comparisonKey' | 'quietComparisonKey' | 'orderedAcquisition'> {
+  if (!identity) return {};
+  const quietComparisonKey = iosSnapshotQuietComparisonKey(identity);
+  return {
+    comparisonKey: iosSnapshotComparisonIdentityKey(identity),
+    ...(quietComparisonKey === undefined ? {} : { quietComparisonKey }),
+    ...(snapshotProducerFacts(identity.producer)?.orderedAcquisition
+      ? { orderedAcquisition: true }
+      : {}),
+  };
+}
+
+function iosSnapshotIdentityKey(
+  identity: IosSnapshotComparisonIdentity,
+  includeUnknownGenerationCaptureId: boolean,
+): string {
   return JSON.stringify({
     producer: identity.producer,
     intent: identity.intent,
     lineage: identity.lineage,
     presentationKey: identity.presentationKey,
-    residue: identity.residue.map(residueIdentity).sort(),
+    residue: identity.residue
+      .map((residue) => residueIdentity(residue, includeUnknownGenerationCaptureId))
+      .sort(),
   });
 }
 
@@ -76,7 +109,10 @@ export function buildIosSnapshotComparisonIdentity(
   });
 }
 
-function residueIdentity(residue: IosAcquisitionResidue): string {
+function residueIdentity(
+  residue: IosAcquisitionResidue,
+  includeUnknownGenerationCaptureId: boolean,
+): string {
   switch (residue.kind) {
     case 'provider-pruned':
       return JSON.stringify({ kind: residue.kind, fields: [...residue.fields].sort() });
@@ -91,7 +127,10 @@ function residueIdentity(residue: IosAcquisitionResidue): string {
         observed: residue.observed,
       });
     case 'unknown-generation':
-      return JSON.stringify({ kind: residue.kind, captureId: residue.captureId });
+      return JSON.stringify({
+        kind: residue.kind,
+        ...(includeUnknownGenerationCaptureId ? { captureId: residue.captureId } : {}),
+      });
     case 'unavailable-fact':
       return JSON.stringify({ kind: residue.kind, fact: residue.fact });
     case 'fallback-source':

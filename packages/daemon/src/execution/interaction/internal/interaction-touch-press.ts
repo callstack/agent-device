@@ -122,7 +122,7 @@ function buildTargetedRuntimeOptions(
         expectedResolvedTarget: req.internal?.replayTargetGuard,
         preresolvedTarget: req.internal?.findResolvedTarget,
       }),
-    afterRun: async (result, readiness) => {
+    afterRun: async (result, readiness, afterAction) => {
       if (session.lease?.leaseProvider) return undefined;
       return await assertAndroidPressStayedInApp(
         session,
@@ -130,6 +130,7 @@ function buildTargetedRuntimeOptions(
           command,
           targetLabel: formatTouchTargetLabel(target, result),
           focusedPackageBefore: readiness.status === 'clear' ? readiness.focusedPackage : undefined,
+          readAfterAction: afterAction.read,
         },
         params.androidObservation,
       );

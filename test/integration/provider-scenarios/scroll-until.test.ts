@@ -155,3 +155,94 @@ test('Provider-backed integration scroll rejects --until on the edge directions'
     },
   );
 });
+
+/** Counts helper captures so a test can read how many the next command spent. */
+function countingHierarchy(targetTop: () => number): {
+  snapshotXml: () => string;
+  takeCaptures: () => number;
+} {
+  const hierarchy = climbingHierarchy(targetTop);
+  let captures = 0;
+  return {
+    snapshotXml: () => {
+      captures += 1;
+      return hierarchy();
+    },
+    takeCaptures: () => {
+      const spent = captures;
+      captures = 0;
+      return spent;
+    },
+  };
+}
+
+test('Provider-backed integration scroll --until on a visible target leaves the next snapshot one capture', async () => {
+  const counter = countingHierarchy(() => 200);
+  await withProviderScenarioResource(
+    async () => await createAndroidSettingsWorld({ snapshotXml: counter.snapshotXml }),
+    async (world) => {
+      const client = world.daemon.client();
+      await client.apps.open({ app: 'settings', ...world.selection });
+
+      const result = await client.interactions.scroll({
+        direction: 'down',
+        until: 'text=Terms',
+        ...world.selection,
+      });
+      assert.equal(result.passes, 0);
+
+      counter.takeCaptures();
+      const snapshot = await client.capture.snapshot({ ...world.selection });
+      assert.ok(snapshot.nodes.some((node) => node.label === 'Terms'));
+      // No gesture went out, so nothing owes a quiet window: one plain capture.
+      assert.equal(counter.takeCaptures(), 1);
+    },
+  );
+});
+
+test('Provider-backed integration scroll --until that moved stabilizes the next snapshot', async () => {
+  const counter = countingHierarchy(climbingRow());
+  await withProviderScenarioResource(
+    async () => await createAndroidSettingsWorld({ snapshotXml: counter.snapshotXml }),
+    async (world) => {
+      const client = world.daemon.client();
+      await client.apps.open({ app: 'settings', ...world.selection });
+
+      const result = await client.interactions.scroll({
+        direction: 'down',
+        until: 'text=Terms',
+        ...world.selection,
+      });
+      assert.equal(result.passes, ARRIVAL_PASSES);
+
+      counter.takeCaptures();
+      await client.capture.snapshot({ ...world.selection });
+      // The scroll moved, so the next capture waits for two matching reads.
+      assert.equal(counter.takeCaptures(), 2);
+    },
+  );
+});
+
+test('Provider-backed integration scroll --until on a visible target keeps an earlier scroll stabilization', async () => {
+  const counter = countingHierarchy(() => 200);
+  await withProviderScenarioResource(
+    async () => await createAndroidSettingsWorld({ snapshotXml: counter.snapshotXml }),
+    async (world) => {
+      const client = world.daemon.client();
+      await client.apps.open({ app: 'settings', ...world.selection });
+      await client.interactions.scroll({ direction: 'down', ...world.selection });
+      counter.takeCaptures();
+
+      const result = await client.interactions.scroll({
+        direction: 'down',
+        until: 'text=Terms',
+        ...world.selection,
+      });
+      assert.equal(result.passes, 0);
+      counter.takeCaptures();
+      await client.capture.snapshot({ ...world.selection });
+      // The plain scroll's stabilization is still owed after the zero-pass scroll.
+      assert.equal(counter.takeCaptures(), 2);
+    },
+  );
+});

@@ -188,6 +188,10 @@ final class RunnerTests: XCTestCase {
   /// can also sleep, as a read on a slow host does.
   var navigationBarBackReadForTesting: ((NavigationBarBackReadPhase) -> String?)?
 
+  /// Runs before each navigation bar query of iOS `back`, and records an XCTest issue with the
+  /// description it returns, so a test can fail or hang the bar query alone.
+  var navigationBarQueryForTesting: ((NavigationBarBackReadPhase) -> String?)?
+
   /// What the last iOS `back` saw of the navigation bar back button, so a test can tell the button
   /// path from the swipe when both navigate.
   var lastNavigationBarBackTraceForTesting: NavigationBarBackTrace?

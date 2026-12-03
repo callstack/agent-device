@@ -5,6 +5,77 @@ import { createLocalArtifactAdapter } from '@agent-device/host-kit/local-artifac
 import { localCommandPolicy } from '@agent-device/contracts/command-policy';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import { attachSnapshotScreenReaderOrderEvidence } from '@agent-device/contracts/capture';
+import type { BackendSnapshotOptions } from '@agent-device/contracts/backend';
+
+test('runtime web audit captures rects without adding them to ordinary snapshots', async () => {
+  const captureOptions: Array<BackendSnapshotOptions | undefined> = [];
+  const capture = {
+    snapshot: makeSnapshotState(
+      [
+        {
+          index: 0,
+          ref: 'e1',
+          depth: 0,
+          type: 'button',
+          rect: { x: 0, y: 0, width: 80, height: 40 },
+        },
+        {
+          index: 1,
+          ref: 'e2',
+          depth: 0,
+          type: 'button',
+          label: 'Save',
+          rect: { x: 0, y: 50, width: 80, height: 40 },
+        },
+        {
+          index: 2,
+          ref: 'e3',
+          depth: 0,
+          type: 'button',
+          label: 'Save',
+          rect: { x: 0, y: 100, width: 80, height: 40 },
+        },
+        {
+          index: 3,
+          ref: 'e4',
+          depth: 0,
+          type: 'link',
+          rect: { x: 0, y: 150, width: 80, height: 40 },
+        },
+      ],
+      { backend: 'web', producer: 'agent-browser' },
+    ),
+  };
+  const device = createAgentDevice({
+    backend: {
+      platform: 'web',
+      captureSnapshot: async (_context, options) => {
+        captureOptions.push(options);
+        return capture;
+      },
+    },
+    artifacts: createLocalArtifactAdapter(),
+    sessions: { get: () => undefined, set: () => {} },
+    policy: localCommandPolicy(),
+  });
+
+  const result = await device.capture.auditSnapshot({});
+
+  assert.equal(captureOptions[0]?.includeRects, true);
+  assert.deepEqual(
+    result.findings.map(({ kind, ref }) => [kind, ref]),
+    [
+      ['missing-name', '@e1'],
+      ['ambiguous-name', '@e2'],
+      ['ambiguous-name', '@e3'],
+      ['missing-name', '@e4'],
+    ],
+  );
+
+  await device.capture.snapshot({});
+
+  assert.equal(captureOptions[1]?.includeRects, undefined);
+});
 
 test('runtime audit appends native issues without altering heuristic findings or assigning native refs', async () => {
   const nativeAuditFindings = [

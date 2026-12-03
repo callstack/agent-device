@@ -1,8 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, onTestFinished, vi } from 'vitest';
-import * as codeSignature from '@agent-device/host-kit/code-signature';
-import { resolveLocalDaemonCodeIdentity } from '@agent-device/daemon-client';
+import { expect, test, onTestFinished } from 'vitest';
 import { parseReplayScriptDetailed } from '@agent-device/ad-script';
 import { createProviderScenarioHarness } from './harness.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
@@ -19,13 +17,6 @@ import { createCommandToolExecutor } from '../../../src/mcp/command-tools.ts';
 import { installIsolatedCliTestEnv } from '../../../src/__tests__/cli-test-env.ts';
 
 async function repairPublication(root: string) {
-  // The runtime runs inside Vitest, so publish the daemon entry's identity instead of Vitest's.
-  const identity = await resolveLocalDaemonCodeIdentity();
-  if (identity.origin !== 'checkout') throw new Error('expected checkout identity');
-  const signature = vi
-    .spyOn(codeSignature, 'resolveDaemonCodeSignature')
-    .mockReturnValue(identity.codeSignature);
-  onTestFinished(() => signature.mockRestore());
   const shellState = createAndroidProviderShellState();
   const daemon = await createProviderScenarioHarness({
     androidAdbProvider: () => ({

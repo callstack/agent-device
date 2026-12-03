@@ -62,6 +62,59 @@ test('parseXmlDocumentSync reads cdata text and skips declarations', () => {
   assert.equal(nodes[0]?.children[0]?.text, '<raw>&text</raw>');
 });
 
+test('an overlapping comment delimiter preserves the following root', () => {
+  const roots = parseXmlDocumentSync('<!---><root/><!-- x -->');
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0]?.name, 'root');
+});
+
+test('declaration delimiters inside comments and processing instructions stay literal', () => {
+  for (const markup of ["<!-- it's ignored ]> -->", "<?note it's ignored ]> ?>"]) {
+    const xml = `<!DOCTYPE root [${markup} <!ENTITY value "<!--">]><root/>`;
+    const roots = parseXmlDocumentSync(xml);
+    assert.equal(roots.length, 1);
+    assert.equal(roots[0]?.name, 'root');
+  }
+});
+
+test('a complete subset comment or processing instruction cannot close the declaration', () => {
+  for (const subset of [
+    '<!-- a ]> b -->',
+    '<?pi a ]> b ?>',
+    '<!-- ]>-->',
+    '<!ENTITY a "q"><!-- x ]> y -->',
+  ]) {
+    const declaration = `<!DOCTYPE d [${subset}`;
+    assert.throws(
+      () => parseXmlDocumentSync(`${declaration}<root/>`),
+      /XML declaration is not closed/,
+    );
+    assert.equal(parseXmlDocumentSync(`${declaration}]><root/>`)[0]?.name, 'root');
+  }
+});
+
+test('declarations outside an internal subset end at the first unquoted closing bracket', () => {
+  for (const markup of ['<!-- -->', '<?note?>']) {
+    const roots = parseXmlDocumentSync(`<!DOCTYPE root SYSTEM "a"${markup}<root/>`);
+    assert.equal(roots[0]?.name, 'root');
+  }
+});
+
+test('unterminated markup inside a subset preserves the following root', () => {
+  for (const opener of ['<!--', '<?']) {
+    const roots = parseXmlDocumentSync(`<!DOCTYPE root [${opener} x <a> b]><root/>`);
+    assert.deepEqual(
+      roots.map((node) => node.name),
+      ['root'],
+    );
+  }
+});
+
+test('unterminated top-level markup still requires its own closing delimiter', () => {
+  assert.throws(() => parseXmlDocumentSync('<!-- x'), /Comment is not closed/);
+  assert.throws(() => parseXmlDocumentSync('<? x'), /Processing instruction is not closed/);
+});
+
 test('parseXmlDocumentSync skips UTF-8 byte order marks', () => {
   const nodes = parseXmlDocumentSync('\uFEFF<root/>');
 

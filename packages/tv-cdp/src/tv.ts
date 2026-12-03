@@ -1,3 +1,5 @@
+import { AppError } from '@agent-device/kernel/errors';
+
 import type { CdpSession, CdpTarget } from './cdp.ts';
 import type { RemoteKeys } from './keys.ts';
 import type { PageLog } from './page-log.ts';
@@ -6,7 +8,7 @@ export type PageTunnel = Readonly<{
   target: CdpTarget;
   /** Runs when the tunnel ends, including when the TV sleeps or the network drops. */
   onClose(listener: () => void): void;
-  /** Resolves once the vendor side of the tunnel is gone, and rejects when it could not be removed. */
+  /** Resolves when vendor cleanup is confirmed. Calls after a failure retry cleanup. */
   close(): Promise<void>;
 }>;
 
@@ -21,7 +23,13 @@ export type TvConnection = Readonly<{
   /** The name the lease asked for, which the daemon selects the device by. */
   name: string;
   /** Starts the app and opens a tunnel to its page target. */
-  launch(appId: string, options: Cancellable & { relaunch: boolean }): Promise<PageTunnel>;
+  launch(
+    appId: string,
+    options: Cancellable & {
+      relaunch: boolean;
+      retainFailedRemoval(remove: () => Promise<void>, error: unknown): void;
+    },
+  ): Promise<PageTunnel>;
   close(appId: string, options?: Cancellable): Promise<void>;
   listApps(options?: Cancellable): Promise<InstalledApp[]>;
 }>;
@@ -35,14 +43,42 @@ export type TvPlatform = Readonly<{
   connectTv(requested: string | undefined): Promise<TvConnection>;
 }>;
 
+export type TunnelRemoval = () => Promise<void>;
+export type TunnelRemovalResult = { error: unknown } | undefined;
+
 export type TvSession = {
   readonly tv: TvConnection;
   readonly label: string;
   readonly logs: Map<string, PageLog>;
+  readonly operations: Set<Promise<unknown>>;
+  readonly retirementAbort: AbortController;
   appId?: string;
-  released?: boolean;
+  /** Settles after all queued open and close operations, regardless of their outcomes. */
+  lifecycle?: Promise<void>;
+  /** Concurrent releases share the current cleanup attempt. */
+  releaseAttempt?: Promise<void>;
   tunnel?: PageTunnel;
-  /** Resolves to the first tunnel removal that failed since the last close or release. */
-  teardown?: Promise<unknown>;
+  readonly removals: Map<
+    TunnelRemoval,
+    { pending: Promise<TunnelRemovalResult> } | { error: unknown }
+  >;
   page?: CdpSession;
 };
+
+export function tvLeaseEnded(session: TvSession): AppError {
+  return new AppError('COMMAND_FAILED', `The ${session.label} TV lease ended`);
+}
+
+export async function runTvOperation<T>(
+  session: TvSession,
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (session.retirementAbort.signal.aborted) throw tvLeaseEnded(session);
+  const pending = operation();
+  session.operations.add(pending);
+  try {
+    return await pending;
+  } finally {
+    session.operations.delete(pending);
+  }
+}

@@ -4,6 +4,12 @@ import {
 } from '@agent-device/capture-kit/snapshot-presentation-android-helper';
 import { detectPossibleRepeatedNavSubtree } from '@agent-device/capture-kit/repeated-nav-subtree';
 import {
+  withoutAndroidInputMethodWindow,
+  withoutKeyboardChrome,
+} from '@agent-device/capture-kit/snapshot-chrome';
+import { SOFTWARE_KEYBOARD_KEYS_IN_JSON } from '@agent-device/contracts/android-input-ownership';
+import { readSnapshotKeyboardBandFact } from '@agent-device/kernel/record';
+import {
   buildSnapshotDisplayLines,
   formatSnapshotLine,
 } from '@agent-device/capture-kit/snapshot-lines';
@@ -36,8 +42,14 @@ export function formatSnapshotText(
   const backend = isSnapshotBackend(data.backend) ? data.backend : undefined;
   const useMobilePresentation = usesMobileSnapshotPresentation(backend);
   const helperPresentation = buildAndroidHelperPresentationInput(data, nodes, options);
+  const keyboardCollapse = collapseSoftwareKeyboard(helperPresentation.nodes, data, options);
+  const presentedNodes = keyboardCollapse.nodes;
+  const collapsedKeyboardCount = helperPresentation.nodes.length - presentedNodes.length;
   const prefix = formatSnapshotMetaPrefix(data);
-  const notices = buildSnapshotNotices(data, nodes, options, helperPresentation);
+  const notices = [
+    ...buildSnapshotNotices(data, nodes, options, helperPresentation),
+    ...keyboardCollapseNotice(data, keyboardCollapse.platform, collapsedKeyboardCount),
+  ];
   const noticesBlock = notices.length > 0 ? `${notices.join('\n')}\n` : '';
   const unchanged = options.raw ? null : readUnchangedSnapshot(data);
   if (unchanged) {
@@ -46,9 +58,7 @@ export function formatSnapshotText(
   const pin = scopedRefPin(data, options);
   const scopedRefsLine = scopedRefsDisclosure(pin);
   const visiblePresentation =
-    options.raw || !useMobilePresentation
-      ? null
-      : buildMobileSnapshotPresentation(helperPresentation.nodes);
+    options.raw || !useMobilePresentation ? null : buildMobileSnapshotPresentation(presentedNodes);
   const truncated = Boolean(data.truncated);
   const displayedNodes = visiblePresentation?.nodes ?? nodes;
   const visibility =
@@ -59,7 +69,7 @@ export function formatSnapshotText(
           visiblePresentation,
           displayedNodes.length,
           nodes.length,
-          helperPresentation.filteredCount,
+          helperPresentation.filteredCount + collapsedKeyboardCount,
         );
   const header = formatSnapshotHeader(nodes.length, visibility, truncated);
   if (nodes.length === 0) {
@@ -290,6 +300,57 @@ function buildSnapshotNotices(
     notices.push('Warning: possible repeated nav subtree detected.');
   }
   return notices;
+}
+
+type KeyboardCollapse = { nodes: SnapshotNode[]; platform?: 'iOS' | 'Android' };
+
+/**
+ * Text output without the software keyboard's own nodes, only where the response says the bound
+ * device serves every route the notice names: `keyboard enter` for the iOS keyboard, and also
+ * `keyboard dismiss` for the Android input method window. Elsewhere the key lines are the only
+ * way to submit, so every key stays. `--raw` keeps every node.
+ */
+function collapseSoftwareKeyboard(
+  nodes: SnapshotNode[],
+  data: Record<string, unknown>,
+  options: SnapshotTextOptions,
+): KeyboardCollapse {
+  if (options.raw || data.keyboardEnterServed !== true) return { nodes };
+  const withoutIosKeyboard = withoutKeyboardChrome(nodes);
+  if (withoutIosKeyboard.length < nodes.length)
+    return { nodes: withoutIosKeyboard, platform: 'iOS' };
+  if (data.keyboardDismissServed !== true) return { nodes };
+  const withoutInputMethod = withoutAndroidInputMethodWindow(nodes);
+  return withoutInputMethod.length < nodes.length
+    ? { nodes: withoutInputMethod, platform: 'Android' }
+    : { nodes };
+}
+
+const KEYBOARD_COLLAPSE_ROUTES = {
+  iOS: 'keyboard enter sends Return',
+  Android: 'keyboard enter sends Return and keyboard dismiss hides the keyboard',
+} as const;
+
+/**
+ * The one notice that replaces the software keyboard's nodes in the text snapshot. It names what the
+ * keyboard covers when the capture measured it, the routes the device serves, and where the full
+ * tree is.
+ */
+function keyboardCollapseNotice(
+  data: Record<string, unknown>,
+  platform: KeyboardCollapse['platform'],
+  collapsedCount: number,
+): string[] {
+  if (!platform || collapsedCount === 0) return [];
+  const band = readSnapshotKeyboardBandFact(data.keyboard);
+  const frame = band?.kind === 'visible' || band?.kind === 'derived' ? band.frame : undefined;
+  const covers = frame
+    ? ` (keyboard covers y ${Math.round(frame.y)}-${Math.round(frame.y + frame.height)})`
+    : '';
+  const noun = collapsedCount === 1 ? 'node' : 'nodes';
+  return [
+    `Collapsed ${collapsedCount} ${platform} keyboard ${noun}${covers}; ${KEYBOARD_COLLAPSE_ROUTES[platform]}. ${SOFTWARE_KEYBOARD_KEYS_IN_JSON}`,
+  ];
 }
 
 function fallbackScreenshotNotices(data: Record<string, unknown>): string[] {

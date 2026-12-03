@@ -39,7 +39,7 @@ import {
 import { coveredAndroidReplacementNodeIndexes } from './snapshot/android-replacement-surface-occlusion.ts';
 import { scopeSnapshotNodes } from './snapshot-desktop-projection.ts';
 import { normalizeSnapshotTree, pruneGroupNodes } from './snapshot-tree-ingestion.ts';
-import { iosSnapshotComparisonIdentityKey } from './ios-snapshot-planning.ts';
+import { iosSnapshotComparisonFacts } from './ios-snapshot-planning.ts';
 import type { IosSystemSurfaceProvenance } from '@agent-device/contracts/ios-system-surface';
 import type { IosSnapshotComparisonIdentity } from '@agent-device/contracts/ios-snapshot';
 
@@ -129,9 +129,7 @@ export function buildSnapshotState(
       quality: annotations.quality,
       qualityNotes: annotations.qualityNotes,
     }),
-    ...(data.comparisonIdentity
-      ? { comparisonKey: iosSnapshotComparisonIdentityKey(data.comparisonIdentity) }
-      : {}),
+    ...iosSnapshotComparisonFacts(data.comparisonIdentity),
     ...(data.systemSurface ? { systemSurface: data.systemSurface } : {}),
     ...(data.presentedSurface ? { presentedSurface: data.presentedSurface } : {}),
     ...(data.targetActivation ? { targetActivation: data.targetActivation } : {}),

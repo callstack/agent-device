@@ -332,6 +332,10 @@ test('usageForCommand resolves gestures help topic', async () => {
   assert.match(help, /Rare iOS accessibility gap/);
   assert.match(help, /agent-device click @e66 --button secondary --platform macos/);
   assert.match(help, /fixed pixel wheel steps/);
+  assert.match(
+    help,
+    /reports passes: 0 sent no gesture and adds no wait of its own; a wait owed by an earlier gesture still applies/,
+  );
 });
 
 test('usageForCommand resolves tv help topic', async () => {
@@ -507,6 +511,9 @@ test('usageForCommand resolves physical-device help topic', async () => {
     /A live owner's runner is also reclaimed when the requesting daemon holds the host-global device claim/,
   );
   assert.match(help, /owners outside claim arbitration/);
+  assert.match(help, /Device busy and ownership:/);
+  assert.match(help, /DEVICE_IN_USE has two flavors/);
+  assert.match(help, /agent-device daemon stop --state-dir <owner state dir>/);
 });
 
 test('usageForCommand resolves ios-system-ui help topic', async () => {
@@ -560,6 +567,7 @@ test('usageForCommand resolves react-devtools help topic', async () => {
   assert.match(help, /agent-device logs mark "before catalog search"/);
   assert.match(help, /Every command is an agent-device subcommand/);
   assert.match(help, /agent-device network dump --include headers/);
+  assert.doesNotMatch(help, /DEVICE_IN_USE/);
   assert.doesNotMatch(
     help,
     /agent-react-devtools|wait --connected|get tree|profile export|profile diff|profile report @c/,

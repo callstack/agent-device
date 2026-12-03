@@ -43,6 +43,11 @@ export const RECORDING_FRAMES_SOURCES: readonly EmbeddedSwiftSource[] = [
   { fileName: 'recording-frames.swift', text: ${read('recording-frames.swift')} },
   RECORDING_EXPORT_SUPPORT,
 ];
+
+/** The physical iOS device recorder over USB screen capture: one self-contained file. */
+export const IOS_USB_CAPTURE_SOURCES: readonly EmbeddedSwiftSource[] = [
+  { fileName: 'ios-usb-capture.swift', text: ${read('ios-usb-capture.swift')} },
+];
 `,
 );
 // Written in the repository's format, so a regeneration leaves nothing for `pnpm format` to change.

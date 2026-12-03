@@ -10,6 +10,7 @@ import type { SessionSurface } from './session-surface.ts';
 import type { TargetShutdownResult } from './target-shutdown-contract.ts';
 import type {
   DaemonInstallSource,
+  ResponseCoordinates,
   ScriptDeliveryFailure,
   SessionRuntimeHints,
 } from '@agent-device/kernel/contracts';
@@ -146,6 +147,8 @@ type AppOpenResultBase = {
    * client-only fields like `identifiers`.
    */
   snapshot?: Record<string, unknown>;
+  /** The unit of `snapshot`'s geometry, present when the open asked for `coordinateUnit: 'dp'`. */
+  coordinates?: ResponseCoordinates;
   /**
    * open --foreground: present when the session opened successfully but the
    * composed initial snapshot capture failed. Carries the FULL daemon error

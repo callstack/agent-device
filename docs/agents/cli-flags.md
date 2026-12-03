@@ -35,7 +35,6 @@ Pass a flag only through layers that consume it:
   For an opt-in across commands, set `usageHidden: true` on its flag definition. This excludes it from every synopsis.
 - If the leading positionals select an action, declare `flagsByAction` on the CLI schema.
   Map each action to the options it reads. Derive `allowedFlags` from that table.
-  From caller-supplied keys, the parser rejects typed options that the action never reads.
   Options the selected action ignores stay out of its request, even when config, env, or remote-config defaults set them. Thus, `AGENT_DEVICE_FPS=30` never breaks `record stop`.
   Exclude options that every action reads from the table.
   The parser rejects only options in rows. If it rejected `--json`, it would reject the command.

@@ -68,7 +68,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { appLogDescriptorCodec } from './app-log-descriptor.ts';
 import { supportedRemoteButtons } from './keys.ts';
 import { createPageInteractor, detachPage, finishTeardown } from './page-interactor.ts';
-import type { TvPlatform, TvSession } from './tv.ts';
+import { runTvOperation, type TvPlatform, type TvSession } from './tv.ts';
 
 const INSTANCE = 'local';
 /** The interactor families a TV admits an operation of; every other family stays refused. */
@@ -192,12 +192,15 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
   const devicePrefix = `${provider}:`;
   const sessions = new Map<string, TvSession>();
   const leases = new Map<string, LeasedTv>();
+  const allocations = new Map<string, Promise<{ device: DeviceInfo }>>();
   const owner = providerRuntimeOwner(provider, INSTANCE);
 
   const ownsDevice = (device: DeviceInfo) => device.id.startsWith(devicePrefix);
   const tvId = (device: DeviceInfo) => device.id.slice(devicePrefix.length);
-  const sessionFor = (device: DeviceInfo) =>
-    ownsDevice(device) ? sessions.get(tvId(device)) : undefined;
+  const sessionFor = (device: DeviceInfo) => {
+    const session = ownsDevice(device) ? sessions.get(tvId(device)) : undefined;
+    return session?.retirementAbort.signal.aborted ? undefined : session;
+  };
   const getInteractor = (device: DeviceInfo, signal?: AbortSignal): Interactor | undefined => {
     const session = sessionFor(device);
     return session && createPageInteractor(session, platform.remoteKeys, signal);
@@ -213,36 +216,67 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
   async function allocate(lease: DeviceLease, context?: LeaseLifecycleContext) {
     if (lease.leaseProvider !== provider) return undefined;
     refuseWhileShuttingDown();
-    const leased = leases.get(lease.leaseId);
-    if (leased) return { device: tvDevice(platform, leased) };
-    const flagDevice = context?.flags?.device;
-    const tv = await platform.connectTv(typeof flagDevice === 'string' ? flagDevice : undefined);
-    refuseWhileShuttingDown();
-    const holder = [...leases].find(
-      ([leaseId, held]) => held.id === tv.id && leaseId !== lease.leaseId,
-    );
-    if (holder) {
-      throw host.createError('DEVICE_IN_USE', `${label} TV ${tv.id} is held by another lease`, {
-        hint: 'Disconnect the session that holds the TV, or wait for its lease to expire.',
-      });
+    const { leaseId } = lease;
+    const leased = leases.get(leaseId);
+    if (leased && !sessions.get(leased.id)?.retirementAbort.signal.aborted) {
+      return { device: tvDevice(platform, leased) };
     }
-    if (!sessions.has(tv.id)) sessions.set(tv.id, { tv, label, logs: new Map() });
-    const entry = { id: tv.id, name: tv.name };
-    leases.set(lease.leaseId, entry);
-    return { device: tvDevice(platform, entry) };
+    const existing = allocations.get(leaseId);
+    if (existing) return await existing;
+    const flagDevice = context?.flags?.device;
+    const pending: Promise<{ device: DeviceInfo }> = Promise.resolve().then(async () => {
+      const tv = await platform.connectTv(typeof flagDevice === 'string' ? flagDevice : undefined);
+      refuseWhileShuttingDown();
+      if (allocations.get(leaseId) !== pending) {
+        throw host.createError('COMMAND_FAILED', `The ${label} TV lease ended during allocation`);
+      }
+      if (sessions.has(tv.id) || leases.has(leaseId)) {
+        throw host.createError('DEVICE_IN_USE', `${label} TV ${tv.id} is held by another lease`, {
+          hint: 'Disconnect the session that holds the TV, or wait for its lease to expire.',
+        });
+      }
+      sessions.set(tv.id, {
+        tv,
+        label,
+        logs: new Map(),
+        operations: new Set(),
+        removals: new Map(),
+        retirementAbort: new AbortController(),
+      });
+      const entry = { id: tv.id, name: tv.name };
+      leases.set(leaseId, entry);
+      return { device: tvDevice(platform, entry) };
+    });
+    allocations.set(leaseId, pending);
+    try {
+      return await pending;
+    } finally {
+      if (allocations.get(leaseId) === pending) allocations.delete(leaseId);
+    }
   }
 
   async function releaseLease(leaseId: string) {
+    const cancelledAllocation = allocations.delete(leaseId);
     const leased = leases.get(leaseId);
-    if (!leased) return false;
-    leases.delete(leaseId);
-    const session = sessions.get(leased.id);
-    if (session && ![...leases.values()].some((held) => held.id === leased.id)) {
-      session.released = true;
-      detachPage(session);
-      sessions.delete(leased.id);
-      await finishTeardown(session);
+    if (!leased) return cancelledAllocation;
+    const session = sessions.get(leased.id)!;
+    if (!session.releaseAttempt) {
+      session.releaseAttempt = Promise.resolve().then(async () => {
+        try {
+          // CDP disconnect rejects pending replies. Vendor commands and local capture work
+          // settle on their own promises.
+          detachPage(session);
+          await Promise.allSettled(session.operations);
+          await finishTeardown(session);
+          sessions.delete(leased.id);
+          leases.delete(leaseId);
+        } finally {
+          session.releaseAttempt = undefined;
+        }
+      });
+      session.retirementAbort.abort();
     }
+    await session.releaseAttempt;
     return true;
   }
 
@@ -256,7 +290,9 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     deviceInventoryProvider: async (request: { leaseProvider?: string; leaseId?: string }) => {
       if (request.leaseProvider !== provider || !request.leaseId) return null;
       const leased = leases.get(request.leaseId);
-      return leased ? [tvDevice(platform, leased)] : null;
+      return leased && !sessions.get(leased.id)?.retirementAbort.signal.aborted
+        ? [tvDevice(platform, leased)]
+        : null;
     },
     ownsDevice,
     getInteractor,
@@ -271,7 +307,6 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     owner,
     ownsDevice,
     tvId,
-    getInteractor,
     sessionFor,
   };
   const platformModule = Object.freeze({
@@ -288,12 +323,11 @@ type TvRuntimeContext = Readonly<{
   owner: Owner;
   ownsDevice(device: DeviceInfo): boolean;
   tvId(device: DeviceInfo): string;
-  getInteractor(device: DeviceInfo, signal?: AbortSignal): Interactor | undefined;
   sessionFor(device: DeviceInfo): TvSession | undefined;
 }>;
 
 function createTvPlatformRuntime(
-  { platform, owner, ownsDevice, tvId, getInteractor, sessionFor }: TvRuntimeContext,
+  { platform, owner, ownsDevice, tvId, sessionFor }: TvRuntimeContext,
   host: PlatformRuntimeHost,
 ): PlatformRuntimeOwner {
   const { provider, label } = platform;
@@ -313,9 +347,15 @@ function createTvPlatformRuntime(
       const { device } = request;
       const { signal } = request.scope;
       const { facts, touchFacts } = tvFacts(platform, device, owner);
-      const resolveInteractor = () => getInteractor(device, signal);
+      const boundSession = sessionFor(device);
+      const activeSession = () =>
+        boundSession?.retirementAbort.signal.aborted ? undefined : boundSession;
+      const resolveInteractor = () => {
+        const session = activeSession();
+        return session && createPageInteractor(session, platform.remoteKeys, signal);
+      };
       const requireSession = () => {
-        const session = sessionFor(device);
+        const session = activeSession();
         if (!session) {
           throw new AppError(
             'COMMAND_FAILED',
@@ -343,7 +383,7 @@ function createTvPlatformRuntime(
         unavailableMessage: `${label} app logs require an active session. Run open <appId> first.`,
         codec,
         openCurrent: async () => {
-          const session = sessionFor(device);
+          const session = activeSession();
           return session?.page ? logReader(session) : undefined;
         },
         describe: (_reader, target) => ({
@@ -354,7 +394,7 @@ function createTvPlatformRuntime(
         }),
         matchesDevice: (descriptor) => descriptor.tv === tvId(device),
         reconnect: async (descriptor) => {
-          const session = sessionFor(device);
+          const session = activeSession();
           return session?.page && session.appId === descriptor.appBundleId
             ? { status: 'opened', reader: logReader(session) }
             : { status: 'missing' };
@@ -368,8 +408,16 @@ function createTvPlatformRuntime(
         binding: bindProviderApplicationLifecycleInteractor({ device, signal, resolveInteractor }),
       });
       const appOperations: Pick<PlatformRuntimeOperations, 'listApps' | 'appState'> = {
-        listApps: async () => await requireSession().tv.listApps({ signal }),
-        appState: async () => ({ package: await visibleAttachedApp(requireSession()) }),
+        listApps: async () => {
+          const session = requireSession();
+          return await runTvOperation(session, () => session.tv.listApps({ signal }));
+        },
+        appState: async () => {
+          const session = requireSession();
+          return await runTvOperation(session, async () => ({
+            package: await visibleAttachedApp(session),
+          }));
+        },
       };
       return Object.freeze({
         device,

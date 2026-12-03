@@ -118,9 +118,9 @@ function deviceInventoryGroupForDevice(device: DeviceInfo): DeviceInventoryGroup
 export const DEVICE_CLAIM_CONFLICT_REASONS = {
   // A live session in another workspace or daemon owns the device.
   liveOwner: { reason: 'DEVICE_CLAIM_LIVE_OWNER' },
-  // The recorded owner is gone and its resources still need settling before the claim is released.
+  // The owner is reclaimable (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs), and its resources still need settling before the claim is released.
   recoveryPending: { reason: 'DEVICE_CLAIM_RECOVERY_PENDING' },
-  // A claim exists, but its owner cannot be verified as live or gone.
+  // A claim exists, but its owner is neither verified live nor reclaimable, for example its PID was reused or its state directory is gone.
   ownerUncertain: { reason: 'DEVICE_CLAIM_OWNER_UNCERTAIN' },
 } as const satisfies ReasonTable<'device claims'>;
 

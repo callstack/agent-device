@@ -6,7 +6,10 @@ import {
   summarizeSnapshotDiagnostics,
   type SnapshotDiffSummary,
 } from '@agent-device/contracts/capture';
-import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
+import type {
+  CaptureSnapshotInput,
+  SnapshotResult,
+} from '@agent-device/contracts/snapshot-runtime';
 import { publicPlatformString } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import type { AgentDeviceBackend, BackendSnapshotResult } from '@agent-device/contracts/backend';
@@ -34,8 +37,10 @@ import {
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 
+type SnapshotCaptureOptions = Pick<NonNullable<CaptureSnapshotInput['options']>, 'includeRects'>;
+
 export type SnapshotRuntimeRecord =
-  | { kind: 'snapshot'; nodes: number; truncated: boolean | undefined }
+  | { kind: 'snapshot'; nodeCount: number; truncated: boolean | undefined }
   | {
       kind: 'diff';
       mode: 'snapshot';
@@ -51,6 +56,10 @@ type SnapshotRuntimeCommandParams = SnapshotRuntimeRouteParams & {
     req: DaemonRequest;
     device: SessionState['device'];
     snapshotScope: string | undefined;
+    /** The admitted owner serves `keyboardEnter` (the snapshot use's conditional operation). */
+    keyboardEnterServed: boolean;
+    /** The admitted owner serves `keyboardDismiss` (the snapshot use's conditional operation). */
+    keyboardDismissServed: boolean;
     getSession(): SessionState | undefined;
   }): Promise<{ data: DaemonResponseData; record?: SnapshotRuntimeRecord }>;
 };
@@ -80,7 +89,7 @@ export async function dispatchSnapshotRuntimeCommand(
         device,
         snapshotScope,
         capturedQuality,
-        captureSnapshotData: capture.captureSnapshot,
+        captureSnapshotData: (options) => capture.captureSnapshot(options),
         accessibilityAudit: capture.accessibilityAudit,
       });
       const getSession = () => {
@@ -95,6 +104,8 @@ export async function dispatchSnapshotRuntimeCommand(
           req,
           device,
           snapshotScope,
+          keyboardEnterServed: capture.keyboardEnterServed === true,
+          keyboardDismissServed: capture.keyboardDismissServed === true,
           getSession,
         });
       } catch (error) {
@@ -147,7 +158,7 @@ async function createSnapshotRuntime(params: {
   device: SessionState['device'];
   snapshotScope: string | undefined;
   capturedQuality: CapturedSnapshotQuality;
-  captureSnapshotData: () => Promise<SnapshotResult>;
+  captureSnapshotData: (options?: SnapshotCaptureOptions) => Promise<SnapshotResult>;
   accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
 }) {
   const { req, sessionName, logPath, sessionStore, session, device, snapshotScope } = params;
@@ -255,7 +266,7 @@ function createDaemonSnapshotBackend(params: {
   device: SessionState['device'];
   snapshotScope: string | undefined;
   capturedQuality: CapturedSnapshotQuality;
-  captureSnapshotData: () => Promise<SnapshotResult>;
+  captureSnapshotData: (options?: SnapshotCaptureOptions) => Promise<SnapshotResult>;
   accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
 }): AgentDeviceBackend {
   const { req, logPath, session, device, snapshotScope } = params;
@@ -272,7 +283,7 @@ function createDaemonSnapshotBackend(params: {
             }),
         }
       : {}),
-    captureSnapshot: async (context): Promise<BackendSnapshotResult> => {
+    captureSnapshot: async (context, options): Promise<BackendSnapshotResult> => {
       const capture = await captureSnapshot({
         device,
         session,
@@ -280,7 +291,12 @@ function createDaemonSnapshotBackend(params: {
         logPath,
         snapshotScope,
         signal: context.signal,
-        captureData: params.captureSnapshotData,
+        captureData: () =>
+          params.captureSnapshotData(
+            options?.includeRects === undefined
+              ? undefined
+              : { includeRects: options.includeRects },
+          ),
       });
       const annotations = snapshotCaptureAnnotationsFrom(capture);
       params.capturedQuality.value = annotations.quality;
@@ -326,7 +342,7 @@ function assertSnapshotSessionRecord(
 
 function toRecordedSnapshotRuntimeResult(record: SnapshotRuntimeRecord): Record<string, unknown> {
   if (record.kind === 'snapshot') {
-    return { nodes: record.nodes, truncated: record.truncated };
+    return { nodeCount: record.nodeCount, truncated: record.truncated };
   }
   return {
     mode: record.mode,

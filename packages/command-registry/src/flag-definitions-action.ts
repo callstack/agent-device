@@ -163,7 +163,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--pixels <n>',
     usageDescription: 'Scroll: explicit gesture distance in pixels',
     projectConfig: true,
-    recorded: false,
+    recorded: true,
   },
   {
     key: 'until',

@@ -72,13 +72,23 @@ async function freeLocalPort(): Promise<number> {
   return port;
 }
 
-type LaunchOptions = Readonly<{ signal?: AbortSignal; timeoutMs?: number; settleMs?: number }>;
+type LaunchOptions = Readonly<{
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  settleMs?: number;
+  retainFailedRemoval?: (remove: () => Promise<void>, error: unknown) => void;
+}>;
 
 /** Removes the forward, then rethrows the error that ended the launch, naming a failed removal. */
-async function failAfter(remove: () => Promise<void>, launchError: unknown): Promise<never> {
+async function failAfter(
+  remove: () => Promise<void>,
+  launchError: unknown,
+  retainFailedRemoval: LaunchOptions['retainFailedRemoval'],
+): Promise<never> {
   try {
     await remove();
   } catch (error) {
+    retainFailedRemoval?.(remove, error);
     throw withTunnelRemoval(launchError, error);
   }
   throw launchError;
@@ -146,7 +156,11 @@ export function createSdb(bin: () => string, env: HostEnv) {
 
     // A forward lives in the sdb server, not in a child process, so it ends only when removed; a TV
     // that drops off the network shows up as the page socket closing.
-    async function forward(remotePort: number, signal: AbortSignal | undefined) {
+    async function forward(
+      remotePort: number,
+      signal: AbortSignal | undefined,
+      retainFailedRemoval: LaunchOptions['retainFailedRemoval'],
+    ) {
       const localPort = await freeLocalPort();
       // Removal also runs after a cancel, so it has its own short deadline instead of the request's.
       const remove = async () => {
@@ -160,14 +174,17 @@ export function createSdb(bin: () => string, env: HostEnv) {
         // sdb refused the forward when it exited with a failure; a cancel or timeout may have
         // stopped it after the server made one.
         if (asAppError(error).details?.processExitError === true) throw error;
-        return await failAfter(remove, error);
+        return await failAfter(remove, error, retainFailedRemoval);
       }
       const listeners: (() => void)[] = [];
       let removal: Promise<void> | undefined;
       const close = () => {
         if (removal) return removal;
-        removal = remove();
-        for (const listener of listeners) listener();
+        removal = remove().catch((error: unknown) => {
+          removal = undefined;
+          throw error;
+        });
+        for (const listener of listeners.splice(0)) listener();
         return removal;
       };
       return {
@@ -186,7 +203,12 @@ export function createSdb(bin: () => string, env: HostEnv) {
 
       // A stale forward answers for a dead port, so every launch opens a fresh one.
       async launch(appId: string, options: LaunchOptions = {}): Promise<PageTunnel> {
-        const { signal, timeoutMs = 60_000, settleMs = KILL_SETTLE_MS } = options;
+        const {
+          signal,
+          timeoutMs = 60_000,
+          settleMs = KILL_SETTLE_MS,
+          retainFailedRemoval,
+        } = options;
         await shell0(['was_kill', appId], signal).catch((error: unknown) => {
           if (isRequestCanceledError(error)) throw error;
         });
@@ -194,14 +216,16 @@ export function createSdb(bin: () => string, env: HostEnv) {
         // sleep resolves early on abort; a cancel there must not start the debug launch.
         if (signal?.aborted) throw createRequestCanceledError();
         const remotePort = await debugLaunch(appId, signal, timeoutMs);
-        const tunnel = await forward(remotePort, signal);
+        const tunnel = await forward(remotePort, signal, retainFailedRemoval);
         const { value: target } = await pollUntilSettled({
           deadline: Deadline.fromTimeoutMs(timeoutMs),
           intervalMs: 500,
           signal,
           settled: (found) => found !== undefined,
           probe: async () => (await listTargets(tunnel.localPort, signal).catch(() => []))[0],
-        }).catch(async (error: unknown) => await failAfter(tunnel.close, error));
+        }).catch(
+          async (error: unknown) => await failAfter(tunnel.close, error, retainFailedRemoval),
+        );
         if (target) return { target, onClose: tunnel.onClose, close: tunnel.close };
         return await failAfter(
           tunnel.close,
@@ -210,6 +234,7 @@ export function createSdb(bin: () => string, env: HostEnv) {
             `${appId} opened debug port ${remotePort} but showed no page within ${timeoutMs}ms`,
             { hint: `Retry open ${appId}.` },
           ),
+          retainFailedRemoval,
         );
       },
 

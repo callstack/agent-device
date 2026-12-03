@@ -1,6 +1,7 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import type { Point } from '@agent-device/kernel/snapshot';
+import type { ElementTextTarget } from './element-text-target.ts';
 import {
   localInteractorSource,
   providerInteractorSource,
@@ -43,6 +44,7 @@ export type FillPointInput = TouchExecutionInput &
     text: string;
     delayMs: number;
     allowNonHittableCoordinateFallback: boolean;
+    target?: ElementTextTarget;
   }>;
 export type FillRefInput = TouchExecutionInput &
   Readonly<{ ref: string; text: string; delayMs: number }>;
@@ -160,6 +162,7 @@ function bindTouch(
     const interactor = await interactorFor(input);
     return await interactor.fill(input.point.x, input.point.y, input.text, input.delayMs, {
       allowNonHittableCoordinateFallback: input.allowNonHittableCoordinateFallback,
+      ...(input.target ? { target: input.target } : {}),
     });
   };
   return Object.freeze({
