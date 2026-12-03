@@ -346,7 +346,11 @@ function verifyAndroidFilledTextInObservation(
   if (inspection.actualInput?.textClipped) {
     const clippedText = inspection.actualInput.text ?? '';
     // A value longer than the helper's text clip is observable only as its prefix.
-    if (expected.length > clippedText.length && expected.startsWith(clippedText)) {
+    if (
+      !inspection.actualInput.hintShowing &&
+      expected.length > clippedText.length &&
+      expected.startsWith(clippedText)
+    ) {
       return {
         ok: true,
         actual: clippedText,
@@ -361,7 +365,7 @@ function verifyAndroidFilledTextInObservation(
       actual: null,
       reason: 'text_mismatch',
       targetInput: inspection.targetInput,
-      actualInput: inspection.actualInput,
+      actualInput: { ...inspection.actualInput, text: null },
     };
   }
   return (

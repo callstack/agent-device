@@ -136,10 +136,11 @@ export async function readAndroidHelperBaseApkPath(
   adb: AndroidAdbExecutor,
   packageName: string,
   signal?: AbortSignal,
+  timeoutMs = ANDROID_HELPER_IDENTITY_TIMEOUT_MS,
 ): Promise<string | undefined> {
   const result = await runAdbShell(adb, ['pm', 'path', packageName], {
     allowFailure: true,
-    timeoutMs: ANDROID_HELPER_IDENTITY_TIMEOUT_MS,
+    timeoutMs,
     signal,
   });
   return result.exitCode === 0 ? readBaseApkPath(result.stdout) : undefined;
@@ -260,10 +261,11 @@ export async function readInstalledAndroidHelperVersionCode(
   adb: AndroidAdbExecutor,
   packageName: string,
   signal?: AbortSignal,
+  timeoutMs = 5_000,
 ): Promise<number | undefined> {
   const result = await runAdbShell(adb, ['dumpsys', 'package', packageName], {
     allowFailure: true,
-    timeoutMs: 5_000,
+    timeoutMs,
     signal,
   });
   if (result.exitCode !== 0) return undefined;

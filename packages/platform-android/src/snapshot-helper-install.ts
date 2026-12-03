@@ -94,7 +94,8 @@ export async function ensureAndroidSnapshotHelper(options: {
   if (
     installPolicy !== 'always' &&
     verifiedApkPath !== undefined &&
-    (await readAndroidHelperBaseApkPath(adb, packageName, options.signal)) === verifiedApkPath
+    (await readAndroidHelperBaseApkPath(adb, packageName, options.signal, options.timeoutMs)) ===
+      verifiedApkPath
   ) {
     return {
       packageName,
@@ -114,6 +115,7 @@ export async function ensureAndroidSnapshotHelper(options: {
             adb,
             packageName,
             options.signal,
+            options.timeoutMs,
           ),
           reason: 'forced' as const,
           installedSha256: undefined,
@@ -157,7 +159,9 @@ export async function ensureAndroidSnapshotHelper(options: {
   try {
     result = await installAndroidSnapshotHelper(adb, options.adbProvider ?? adb, artifact.apkPath, {
       packageName,
-      uninstallFirst: reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason,
+      uninstallFirst:
+        reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason ||
+        (installedVersionCode !== undefined && installedVersionCode > versionCode),
       timeoutMs: options.timeoutMs,
       signal: options.signal,
     });

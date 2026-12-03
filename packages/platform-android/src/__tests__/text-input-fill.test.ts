@@ -540,7 +540,7 @@ test('verifyAndroidFilledTextInHierarchy rejects near-complete prefixes', () => 
   assert.equal(verification.actual, 'filed the expens');
 });
 
-test('a clipped text prefix never verifies a fill or answers a text read', () => {
+test('a clipped text prefix does not verify an equal-length fill or answer a text read', () => {
   const complete = androidInputXml({ text: 'filed the expense' });
   const clipped = complete.replace(
     'text="filed the expense"',

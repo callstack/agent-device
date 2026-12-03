@@ -937,7 +937,7 @@ These reasons can come from more than one command.
 | `target_disabled` | `find focus` or `find type` resolved to a disabled text field. |
 | `target_still_moving` | The target did not come to rest before the press; wait for the screen, then retry. |
 | `covered_by_interactive_descendants` | Every tappable region of the target belongs to one of its interactive children. |
-| `text_clipped` | The snapshot holds only a prefix of the element text, so `is text` and `get text` cannot use it. |
+| `text_clipped` | The snapshot holds only a prefix of the element text, so `is text`, `get text`, and `find ... get_text` cannot use it. |
 | `offscreen_selector` | A selector resolved to an element outside the screen, so nothing was pressed. |
 | `offscreen_ref` | An @ref resolved to an element outside the screen, so nothing was pressed. |
 

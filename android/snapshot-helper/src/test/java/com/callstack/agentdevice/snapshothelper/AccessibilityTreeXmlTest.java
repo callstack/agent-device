@@ -25,6 +25,13 @@ public final class AccessibilityTreeXmlTest {
     if (!xml.toString().equals(" text=\"" + complete + "\" text-clipped=\"true\"")) {
       throw new AssertionError("Text past the limit must keep its prefix and mark the clip");
     }
+    String split = "x".repeat(AccessibilityTreeXml.MAX_TEXT_CHARS - 1) + "\uD83D\uDE00";
+    String prefix = split.substring(0, AccessibilityTreeXml.MAX_TEXT_CHARS - 1);
+    xml.setLength(0);
+    AccessibilityTreeXml.appendTextAttribute(xml, split);
+    if (!xml.toString().equals(" text=\"" + prefix + "\" text-clipped=\"true\"")) {
+      throw new AssertionError("A clip must not split a surrogate pair");
+    }
   }
 
   private static void assertLongClickable(boolean longClickable, String expected) {
