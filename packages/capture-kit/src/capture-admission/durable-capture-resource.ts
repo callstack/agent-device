@@ -103,6 +103,7 @@ export function createDurableCaptureResource<
       intent: DurableCaptureFinishIntent;
       confirmedMissing?: () => boolean;
       signal?: AbortSignal;
+      onCompletionCommitted?(): void;
     }): Promise<C | DurableCaptureEnded> {
       return finishLiveDurableCapture(
         definition,
