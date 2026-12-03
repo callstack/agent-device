@@ -1,4 +1,5 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { parseCloudEndpoint } from '../cloud-origin.ts';
 import { asCloudRecord } from '../cloud-response.ts';
 
 export const CLOUD_SETUP_REASONS = {
@@ -8,6 +9,7 @@ export const CLOUD_SETUP_REASONS = {
 
 const DEFAULT_MESSAGE = 'Finish the cloud account setup before you can start a session.';
 const MESSAGE_PATTERN = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,300}$/u;
+const SETUP_PATH = '/app/settings';
 const SETUP_URL_PATTERN = /^[!-~]{1,2048}$/;
 
 /** Reads the 403 answer for an account that has not finished setup. It is not a sign-in failure. */
@@ -23,10 +25,11 @@ export function setupRequired(parsed: unknown): AppError | undefined {
   });
 }
 
-// The setup page lives on the web origin, not the API origin, so only the scheme and form are checked.
+// Diagnostics redaction rewrites any URL query, so the link keeps only its origin and path: the
+// printed link is then the link that is followed, and the web falls back to the current account.
 function readSetupUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || !SETUP_URL_PATTERN.test(value)) return undefined;
-  const url = URL.parse(value);
-  if (!url || url.username || url.password) return undefined;
-  return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+  const url = parseCloudEndpoint(value, 'https:', 'http:');
+  if (!url || url.pathname !== SETUP_PATH) return undefined;
+  return `${url.origin}${url.pathname}`;
 }
