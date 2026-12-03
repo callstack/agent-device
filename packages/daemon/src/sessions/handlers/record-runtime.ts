@@ -103,8 +103,7 @@ export type RecordRuntimeHandlerParams = Readonly<{
   bindExactDevice: BindExactDeviceRuntime;
   admissionLedger: ScreenRecordingAdmissionLedger;
   requestScope: PlatformRequestScope;
-  /** Receives the fence of a suite recording only when this stop committed it. */
-  suiteRecording?: { onCommitted(fenceToken: string): void };
+  suiteRecording?: true;
   retainDeviceExecutionLock(deviceId: string): Promise<void>;
   throwIfCanceled(): void;
 }>;
@@ -467,7 +466,9 @@ async function stopRecording(
   // app, a capture, a claim, or a lease while the recording was being finished.
   if (ref) retireRecordOnlySession(params.sessionStore, ref);
   if (envelope.metadata?.suiteRecordingArchivePath) {
-    if (stopped.publishesOutputs) params.suiteRecording?.onCommitted(envelope.fence.token);
+    if (stopped.publishesOutputs) {
+      (await import('../recording-outputs.ts')).noteSuiteRecordingCommitted(envelope.fence.token);
+    }
     return { ok: true, data: { recording: 'stopped' } };
   }
   const remote =

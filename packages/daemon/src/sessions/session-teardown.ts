@@ -281,7 +281,10 @@ async function finishSessionScreenRecording(params: {
     readDurableCaptureEndedCause(record.envelope) !== undefined
   )
     return;
-  const { retainSessionRecording } = await import('./recording-outputs.ts');
+  const { retainSessionRecording, noteSuiteRecordingCommitted } =
+    await import('./recording-outputs.ts');
+  if (record.envelope.metadata?.suiteRecordingArchivePath !== undefined)
+    noteSuiteRecordingCommitted(record.envelope.fence.token);
   retainSessionRecording(params.ref, record.envelope);
 }
 
