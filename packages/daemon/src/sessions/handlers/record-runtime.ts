@@ -89,6 +89,8 @@ import { resolveRequestTargetDevice } from '../../core/request-device-resolution
 type ScreenRecordingStop = Readonly<{
   envelope: DurableResourceEnvelope<'screen-recording'>;
   recordsSessionAction: boolean;
+  /** Whether this live stop committed the completion. A replay or a recovery never publishes. */
+  publishesOutputs: boolean;
 }>;
 
 export type RecordRuntimeHandlerParams = Readonly<{
@@ -464,6 +466,8 @@ async function stopRecording(
   // app, a capture, a claim, or a lease while the recording was being finished.
   if (ref) retireRecordOnlySession(params.sessionStore, ref);
   if (envelope.metadata?.suiteRecordingArchivePath) {
+    if (stopped.publishesOutputs)
+      params.sessionStore.noteSuiteRecordingCommitted(envelope.fence.token);
     return { ok: true, data: { recording: 'stopped' } };
   }
   const remote =
@@ -471,7 +475,7 @@ async function stopRecording(
   const artifacts = remote
     ? (await import('../recording-outputs.ts')).commitRecordingOutputs(
         envelope,
-        kind === 'stop-live',
+        stopped.publishesOutputs,
       )
     : undefined;
   const response = buildRecordingStopResponse(completion, artifacts, remote);
@@ -516,12 +520,20 @@ async function finishAuthorizedLiveRecording(
   const active = binding.read();
   if (!authorized || !active || !sameRecordingFence(active.envelope, authorized))
     throw leasedOutputRefusal('Recording');
+  let committed = false;
   await finishLiveScreenRecording({
     intent: 'capture',
     binding,
     signal: params.requestScope.signal,
+    onCompletionCommitted: () => {
+      committed = true;
+    },
   });
-  return { envelope: requireFinishedEnvelope(params, authorized, ref), recordsSessionAction: true };
+  return {
+    envelope: requireFinishedEnvelope(params, authorized, ref),
+    recordsSessionAction: true,
+    publishesOutputs: committed,
+  };
 }
 
 function isRemoteRecordingRequest(params: RecordRuntimeHandlerParams): boolean {
@@ -641,7 +653,7 @@ async function finishRecovered(
   });
   if (recovery.kind === 'none') throw new AppError('INVALID_ARGS', 'no active recording');
   if (recovery.kind === 'completed' || recovery.kind === 'ended')
-    return { envelope: recovery.envelope, recordsSessionAction: false };
+    return { envelope: recovery.envelope, recordsSessionAction: false, publishesOutputs: false };
   const acquire = exactRecoveryControl(params, session.device, needsReadiness);
   await finishRecoveredScreenRecording({
     resourcePath: recovery.resourcePath,
@@ -655,6 +667,7 @@ async function finishRecovered(
   return {
     envelope: requireFinishedEnvelope(params, authorized, ref),
     recordsSessionAction: true,
+    publishesOutputs: false,
   };
 }
 
