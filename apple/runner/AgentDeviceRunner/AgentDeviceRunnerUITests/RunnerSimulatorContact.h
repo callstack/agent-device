@@ -215,8 +215,12 @@ static inline NSString * _Nullable RunnerDispatchEdgeContact(
   return failure;
 }
 
+// The tap hold, the same as the XCTest tap record's lift offset, so a tap stays a tap for
+// long-press recognizers.
+static const double RunnerTapHoldMs = 50;
+
 // Owns one stationary contact at `point` (native portrait points) from touch-down to its terminal
-// event, held for `holdMs`. It carries no edge or swipe mask, so UIKit sees a plain finger. The
+// event, held for `RunnerTapHoldMs`. It carries no edge or swipe mask, so UIKit sees a plain finger. The
 // cancel event is built before touch-down, as for an edge contact.
 static inline NSString * _Nullable RunnerDispatchTapContact(
   const RunnerHIDFunctions *functions,
@@ -224,7 +228,6 @@ static inline NSString * _Nullable RunnerDispatchTapContact(
   uint64_t sender,
   CGPoint point,
   CGSize screenSize,
-  double holdMs,
   BOOL *touchDown
 ) {
   CGPoint normalized = CGPointMake(point.x / screenSize.width, point.y / screenSize.height);
@@ -240,7 +243,7 @@ static inline NSString * _Nullable RunnerDispatchTapContact(
   uint64_t startTicks = mach_absolute_time();
   RunnerDispatchAndRelease(functions, client, down);
   *touchDown = YES;
-  RunnerWaitUntil(startTicks, holdMs);
+  RunnerWaitUntil(startTicks, RunnerTapHoldMs);
   RunnerHIDEventRef lift = RunnerCreateFrame(
     functions, sender, normalized, RunnerDigitizerRange | RunnerDigitizerTouch, false);
   if (lift != NULL) {

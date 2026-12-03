@@ -617,10 +617,6 @@ extension RunnerTests {
     case unavailable
   }
 
-  /// The contact hold, the same as the XCTest tap path's lift offset, so a tap stays a tap for
-  /// long-press recognizers.
-  static let simulatorTapHoldMs = 50.0
-
   /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
   /// simulator. XCTest event synthesis spends about 280 ms per tap waiting on its own round trip;
   /// this contact returns once the finger lifts. A contact that went down and then failed may have
@@ -646,7 +642,7 @@ extension RunnerTests {
     if let deadline, deadline.timeIntervalSinceNow <= 0 { return .deadlineExceeded }
     let preparedAt = Date()
     var touchDown: ObjCBool = false
-    let message = touch.dispatchTap(at: point, screenSize: screenSize, holdMs: Self.simulatorTapHoldMs, touchDown: &touchDown)
+    let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
     NSLog(
       "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=%@ prepareMs=%.1f dispatchMs=%.1f",
       message == nil ? "performed" : (touchDown.boolValue ? "interrupted" : "not-sent"),

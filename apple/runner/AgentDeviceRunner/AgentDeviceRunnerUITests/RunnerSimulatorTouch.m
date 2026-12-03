@@ -136,13 +136,12 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
 
 - (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
                                 screenSize:(CGSize)screenSize
-                                    holdMs:(double)holdMs
                                  touchDown:(BOOL *)touchDown {
   *touchDown = NO;
   if (screenSize.width <= 0 || screenSize.height <= 0 || !isfinite(point.x) || !isfinite(point.y)) {
     return @"a simulator tap needs a finite point and a measured screen";
   }
-  return RunnerDispatchTapContact(&_functions, _client, _sender, point, screenSize, holdMs, touchDown);
+  return RunnerDispatchTapContact(&_functions, _client, _sender, point, screenSize, touchDown);
 }
 
 @end

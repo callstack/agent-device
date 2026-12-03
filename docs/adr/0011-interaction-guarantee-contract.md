@@ -435,6 +435,10 @@ Physical devices keep the XCTest event record, because only a simulator accepts 
 
 The reason: XCTest event synthesis spends about 280 ms of its own round trip on every tap, and the HID contact returns when the finger lifts.
 The runner process is inside the simulator, so provider simulators get the same route as local ones.
+Consequence for `--settle`: its first capture now starts about 220 ms sooner after the tap.
+An app that changes 300–600 ms after a tap can then give two equal captures before the change, so settle returns the pre-change screen where it used to see the change.
+Measured on the fixture Settle lab, a 500 ms delayed update went from 8/8 seen to 0/8, and a settled tap took about 200 ms longer.
+Settle keeps its quiet-window rule; a delayed result needs `wait` on the expected state.
 Rejected: host-side HID through the simulator host. It works only on a local Mac and not on provider simulators.
 Rejected: accessibility activation (`AXElement press`). It reports success on a React Native `Pressable` without running its press handler.
 

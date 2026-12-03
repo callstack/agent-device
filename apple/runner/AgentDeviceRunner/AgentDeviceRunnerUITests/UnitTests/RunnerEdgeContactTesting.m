@@ -81,7 +81,7 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
   *touchDown = NO;
   RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
   NSString *result = RunnerDispatchTapContact(
-    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), 1, touchDown);
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), touchDown);
   if (failure != NULL) *failure = result;
   return [RunnerTestingDispatched copy];
 }

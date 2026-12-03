@@ -32,14 +32,13 @@ NS_ASSUME_NONNULL_BEGIN
                               touchDown:(BOOL *)touchDown
   NS_SWIFT_NAME(dispatch(samples:screenSize:touchDown:));
 
-// Runs one stationary contact at `point`, in portrait screen points, held for `holdMs` before it
+// Runs one stationary contact at `point`, in portrait screen points, held for 50 ms before it
 // lifts. `screenSize` is that screen's portrait size in points. The call returns after the lift.
 // Returns nil on success; `touchDown` says whether the contact went down before a failure.
 - (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
                                 screenSize:(CGSize)screenSize
-                                    holdMs:(double)holdMs
                                  touchDown:(BOOL *)touchDown
-  NS_SWIFT_NAME(dispatchTap(at:screenSize:holdMs:touchDown:));
+  NS_SWIFT_NAME(dispatchTap(at:screenSize:touchDown:));
 
 @end
 
