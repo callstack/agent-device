@@ -40,16 +40,11 @@ static void RunnerTestingDispatch(CFTypeRef client, RunnerHIDEventRef event) {
   [RunnerTestingDispatched addObject:[(__bridge NSDictionary *)event copy]];
 }
 
-NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
-  NSInteger failingFrame,
-  NSString **failure,
-  BOOL *touchDown
-) {
-  *touchDown = NO;
+static RunnerHIDFunctions RunnerTestingRecordingFunctions(NSInteger failingFrame) {
   RunnerTestingFailingFrame = failingFrame;
   RunnerTestingCreatedFrames = 0;
   RunnerTestingDispatched = [NSMutableArray array];
-  RunnerHIDFunctions functions = {
+  return (RunnerHIDFunctions){
     .createDigitizerEvent = RunnerTestingCreateHand,
     .createFingerEvent = RunnerTestingCreateFinger,
     .appendEvent = RunnerTestingAppend,
@@ -59,6 +54,15 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
     .setTimeStamp = RunnerTestingSetTimeStamp,
     .dispatchEvent = RunnerTestingDispatch,
   };
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
+  NSInteger failingFrame,
+  NSString **failure,
+  BOOL *touchDown
+) {
+  *touchDown = NO;
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
   NSArray *samples = @[
     @{ @"x": @0, @"y": @50, @"offsetMs": @0 },
     @{ @"x": @100, @"y": @50, @"offsetMs": @48 },
@@ -75,19 +79,7 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
   BOOL *touchDown
 ) {
   *touchDown = NO;
-  RunnerTestingFailingFrame = failingFrame;
-  RunnerTestingCreatedFrames = 0;
-  RunnerTestingDispatched = [NSMutableArray array];
-  RunnerHIDFunctions functions = {
-    .createDigitizerEvent = RunnerTestingCreateHand,
-    .createFingerEvent = RunnerTestingCreateFinger,
-    .appendEvent = RunnerTestingAppend,
-    .setIntegerValue = RunnerTestingSetInteger,
-    .setFloatValue = RunnerTestingSetFloat,
-    .setSenderID = RunnerTestingSetSender,
-    .setTimeStamp = RunnerTestingSetTimeStamp,
-    .dispatchEvent = RunnerTestingDispatch,
-  };
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
   NSString *result = RunnerDispatchTapContact(
     &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), 1, touchDown);
   if (failure != NULL) *failure = result;
