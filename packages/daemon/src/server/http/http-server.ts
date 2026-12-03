@@ -10,6 +10,7 @@ import { responseDisconnectSignal } from './response-disconnect-signal.ts';
 import type { DaemonResponse, DaemonResponseData } from '@agent-device/kernel/contracts';
 import { AsyncResource } from 'node:async_hooks';
 import http from 'node:http';
+import type { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { randomUUID } from 'node:crypto';
 import type { DiagnosticsRecordRef, NormalizedError } from '@agent-device/kernel/errors';
@@ -175,6 +176,11 @@ export async function createDaemonHttpServer(options: {
     DAEMON_RPC_PREAUTH_TIMEOUT_MS,
   );
   const onRequest = AsyncResource.bind((req: http.IncomingMessage, res: http.ServerResponse) => {
+    // Its answer would be dropped by the close, so a request on a closing socket never runs.
+    if (closingSockets.has(req.socket)) {
+      refuseAndClose(res, preauthBusyRefusal());
+      return;
+    }
     const ingressUrl = nodeHttpRequestUrl(req.url, req.rawHeaders, req.socket instanceof TLSSocket);
     if (!ingressUrl) {
       res.writeHead(400);
@@ -261,7 +267,7 @@ export async function createDaemonHttpServer(options: {
       ? undefined
       : openPreauthWindow(acquirePreauth, res);
     if (preauth === null) return;
-    readRpcRequestBody(req, res, (body) => {
+    readRpcRequestBody(req, res, preauth?.deadline, (body) => {
       // The flow owns this request's lifetime, so this call site must neither hold lifetime state
       // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
       // answer is load-bearing: the daemon exits on an `unhandledRejection`, so a rejection dropped
@@ -317,40 +323,62 @@ function headerProvesDaemonToken(
   return !authHook && (!token || !enforceDaemonToken(resolveToken({}, req.headers), token));
 }
 
+/** Sockets whose close is scheduled behind a refusal. */
+const closingSockets = new WeakSet<Socket>();
+
 /**
- * Opens a pre-auth window whose deadline destroys the connection. When every slot is held, it
- * answers a retryable 503 that closes the connection before the body is read, and returns `null`.
+ * Answers `refusal` and closes the socket once it flushes. Answers queued ahead of it still
+ * finish; every later request on the socket is declined before admission.
+ */
+function refuseAndClose(res: http.ServerResponse, refusal: RpcRefusal): void {
+  closingSockets.add(res.req.socket);
+  res.setHeader('connection', 'close');
+  sendRpcRefusal(res, refusal);
+}
+
+function preauthBusyRefusal(): RpcRefusal {
+  const error = new AppError('COMMAND_FAILED', 'Too many unauthenticated requests', {
+    reason: DAEMON_RPC_PREAUTH_REASONS.preauthBusy.reason,
+    dispatched: 'no',
+    retriable: true,
+  });
+  return rpcRefusal(null, -32000, error.message, 503, normalizeError(error));
+}
+
+/**
+ * Opens a pre-auth window whose deadline answers one 401 that closes the connection. When every
+ * slot is held, it answers a retryable 503 that closes the connection, and returns `null`.
  */
 function openPreauthWindow(
   acquire: RpcPreauthSlots,
   res: http.ServerResponse,
 ): RpcPreauthWindow | null {
   const closed = new AbortController();
-  const preauth = acquire(closed.signal, () => res.destroy());
+  const preauth = acquire(closed.signal, () => {
+    const error = new AppError('UNAUTHORIZED', 'Authentication did not finish in time');
+    refuseAndClose(res, rpcRefusal(null, -32000, error.message, 401, normalizeError(error)));
+  });
   if (!preauth) {
-    const error = new AppError('COMMAND_FAILED', 'Too many unauthenticated requests', {
-      reason: DAEMON_RPC_PREAUTH_REASONS.preauthBusy.reason,
-      dispatched: 'no',
-      retriable: true,
-    });
-    res.setHeader('connection', 'close');
-    sendRpcRefusal(res, rpcRefusal(null, -32000, error.message, 503, normalizeError(error)));
+    refuseAndClose(res, preauthBusyRefusal());
     return null;
   }
   res.once('close', () => closed.abort());
   return preauth;
 }
 
-/** Accumulates one `/rpc` body and hands it to the flow once the stream ends. */
+/** Accumulates one `/rpc` body and hands it to the flow, unless `deadline` answered first. */
 function readRpcRequestBody(
   req: http.IncomingMessage,
   res: http.ServerResponse,
+  deadline: AbortSignal | undefined,
   onBody: (body: string) => void,
 ): void {
   let body = '';
   let bodyBytes = 0;
+  deadline?.addEventListener('abort', () => (body = ''), { once: true });
   req.setEncoding('utf8');
   req.on('data', (chunk: string) => {
+    if (deadline?.aborted) return;
     body += chunk;
     bodyBytes += Buffer.byteLength(chunk, 'utf8');
     if (bodyBytes > MAX_HTTP_RPC_BODY_BYTES) {
@@ -368,6 +396,7 @@ function readRpcRequestBody(
   req.on(
     'end',
     AsyncResource.bind(() => {
+      if (deadline?.aborted) return;
       const text = body;
       // A queued response keeps this request alive, so the listener must not keep its body.
       body = '';
@@ -446,6 +475,7 @@ async function handleRpcRequest(params: {
     // pre-auth window that ran out, or a duplicate tracking id. The failure answer is on its
     // way, so a socket closing after it is not a client walking out on work still in flight.
     lifetime.markHandlerCompleted();
+    if (preauth?.deadline.aborted) return; // The deadline answered this caller.
     sendRpcRequestFailure(res, validated.rpcRequest.id, normalizeError(error));
   } finally {
     lifetime.release();

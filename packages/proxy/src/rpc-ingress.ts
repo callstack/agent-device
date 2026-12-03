@@ -20,6 +20,12 @@ export function preauthBusyResponse(): Response {
 }
 
 /**
+ * Per Node adapter request: lets later requests on its socket run. Runs once the caller is
+ * admitted with its body read, since its answer can then no longer close the socket.
+ */
+export const laterRequestReleases = new WeakMap<Request, () => void>();
+
+/**
  * Reads a request body up to `maxBodyBytes`. When `signal` aborts it stops waiting but leaves the
  * stream alone: cancelling it would destroy a Node request before the refusal is written. Over the
  * limit, it starts the cancel without waiting for it, since a source may never settle it.

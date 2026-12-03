@@ -110,6 +110,58 @@ test('over node:http a wrong header token is answered 401 and the connection is 
   expect(received.toLowerCase()).toContain('connection: close');
 });
 
+test('over node:http a header-token call pipelined behind a queued 503 is never forwarded', async () => {
+  const slowAnswer = Promise.withResolvers<void>();
+  let forwarded = 0;
+  const server = createDaemonProxyServer({
+    ...UPSTREAM,
+    clientToken: 'client-secret',
+    upstreamFetch: async () => {
+      forwarded += 1;
+      await slowAnswer.promise;
+      return Response.json({ jsonrpc: '2.0', id: 1, result: {} });
+    },
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as net.AddressInfo;
+  const head =
+    'POST /agent-device/rpc HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n';
+  const call = '{"jsonrpc":"2.0","id":1,"method":"agent_device.command","params":{}}';
+  const authed = `${head}Authorization: Bearer client-secret\r\nContent-Length: ${call.length}\r\n\r\n${call}`;
+  const holder = net.connect(port, '127.0.0.1');
+  const socket = net.connect(port, '127.0.0.1');
+  holder.on('error', () => {});
+  socket.on('error', () => {});
+  try {
+    holder.write(`${head}Content-Length: 1024\r\n\r\n{"jsonrpc":"2.0"`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    let received = '';
+    socket.on('data', (chunk) => (received += chunk.toString('utf8')));
+    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    socket.write(`${authed}${head}Content-Length: 1\r\n\r\nx${authed}`);
+    setTimeout(() => slowAnswer.resolve(), 100);
+    await closed;
+    expect(received.match(/HTTP\/1\.1 \d+/g)).toEqual(['HTTP/1.1 200', 'HTTP/1.1 503']);
+    expect(forwarded).toBe(1);
+  } finally {
+    slowAnswer.resolve();
+    holder.destroy();
+    socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('an authenticate rejection on a first diagnostics request is answered, not leaked', async () => {
+  const proxy = createDaemonProxy({
+    ...UPSTREAM,
+    authenticate: () => Promise.reject(new Error('identity service down')),
+  });
+  const response = await proxy.handle(
+    new Request('https://gateway.example.test/agent-device/sessions/s/requests/r/diagnostics'),
+  );
+  expect(response.status).toBe(500);
+});
+
 test('over node:http a body that stalls past the pre-auth deadline is answered 401 and closed', async () => {
   const received = await stalledNodeExchange(
     createDaemonProxyServer({ ...UPSTREAM, clientToken: 'client-secret' }),

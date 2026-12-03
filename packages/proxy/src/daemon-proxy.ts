@@ -278,6 +278,8 @@ async function handleDaemonRoute(
   if (!caller) {
     return unauthorizedResponse(route, readJsonRpcId(rpcBody));
   }
+  if (rpcBody !== undefined)
+    (await import('./rpc-ingress.ts')).laterRequestReleases.get(request)?.();
   if (route === DAEMON_HTTP_CHECKED_RPC_ROUTE) {
     // Loaded only on the checked route: authentication, then the protocol, then the envelope.
     const { refuseCheckedRpcProtocol } = await import('./checked-rpc-admission.ts');
@@ -323,6 +325,8 @@ async function authenticateCaller(
       ? { uploadHeaders: buildDaemonHttpAuthHeaders(options.clientToken) }
       : null;
   }
+  // Loaded before the hook runs, so its rejection gets a handler at once.
+  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
   const authentication = options.authenticate(
     forwardedRequest(request, request.url, {
       method: request.method,
@@ -331,7 +335,6 @@ async function authenticateCaller(
       ...(rpcBody !== undefined ? { body: rpcBody } : {}),
     }),
   );
-  const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
   let result;
   try {
     result = await awaitWithSignal(Promise.resolve(authentication), preauth?.signal);
