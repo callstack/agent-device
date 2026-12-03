@@ -163,7 +163,8 @@ with the same `--state-dir`, then rerun the command. See
 
 To use a staging or private Revyl backend, set `REVYL_API_URL` to its origin, for example
 `https://backend.example.com`. It must be HTTPS; plain HTTP is accepted only for a loopback address,
-which is what a local fake of the API is for.
+which is what a local fake of the API is for. Build uploads go only to public HTTPS storage, so a
+private or staging backend that returns private storage URLs cannot install local builds.
 
 ## Use it from JavaScript
 

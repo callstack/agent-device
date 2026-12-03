@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import https from 'node:https';
 import path from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { Readable, Writable } from 'node:stream';
+import { afterEach, expect, test, vi } from 'vitest';
+import * as storageAdmission from '@agent-device/provision-kit/install-source-network';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { uploadRevylArtifact } from './artifact-upload.ts';
+
+afterEach(() => vi.restoreAllMocks());
 
 async function buildFile() {
   const filePath = path.join(await mkdtempForTest('revyl-upload-'), 'app.apk');
@@ -11,8 +16,22 @@ async function buildFile() {
   return { filePath, size: 9 };
 }
 
-const upload = async (fetchImpl: typeof fetch, url: string) =>
-  uploadRevylArtifact(fetchImpl, url, await buildFile(), 'application/vnd.android.package-archive');
+/** Stands in for the HTTPS request: it records its arguments and answers with `statusCode`. */
+function stubHttps(statusCode: number) {
+  return vi.spyOn(https, 'request').mockImplementation(
+    ((_url: URL, _options: https.RequestOptions, callback: (response: Readable) => void) =>
+      new Writable({
+        write: (_chunk, _encoding, done) => done(),
+        final: (done) => {
+          callback(Object.assign(Readable.from([]), { statusCode }));
+          done();
+        },
+      })) as unknown as typeof https.request,
+  );
+}
+
+const upload = async (url: string) =>
+  uploadRevylArtifact(url, await buildFile(), 'application/vnd.android.package-archive');
 
 test.each([
   'https://127.0.0.1/put',
@@ -21,35 +40,57 @@ test.each([
   'https://localhost/put',
   'http://8.8.8.8/put',
 ])('refuses %s before reading the build', async (url) => {
-  const fetchImpl = vi.fn<typeof fetch>();
+  const request = stubHttps(200);
   const file = { filePath: '/nonexistent/build.apk', size: 9 };
-  await expect(uploadRevylArtifact(fetchImpl, url, file, 'x')).rejects.toMatchObject({
+  await expect(uploadRevylArtifact(url, file, 'x')).rejects.toMatchObject({
     details: { reason: 'revyl_upload_destination_refused' },
   });
-  assert.equal(fetchImpl.mock.calls.length, 0);
+  assert.equal(request.mock.calls.length, 0);
 });
 
-test('uploads to a public HTTPS address with no redirect and no Authorization header', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }));
-  await upload(fetchImpl, 'https://8.8.8.8/put');
-  const init = fetchImpl.mock.calls[0]![1]!;
-  assert.equal(init.method, 'PUT');
-  assert.equal(init.redirect, 'error');
-  assert.equal(new Headers(init.headers).has('authorization'), false);
-});
-
-test('a redirect from storage is unreachable, not followed', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => {
-    throw new TypeError('fetch failed');
+test('connects to the approved address, not a fresh resolution of the host', async () => {
+  vi.spyOn(storageAdmission, 'approveDownloadSourceUrl').mockResolvedValue({
+    address: '203.0.113.1',
+    family: 4,
   });
-  await expect(upload(fetchImpl, 'https://8.8.8.8/put')).rejects.toMatchObject({
+  const request = stubHttps(200);
+  await upload('https://storage.test/put');
+  const [url, options] = request.mock.calls[0]!;
+  assert.equal((url as URL).hostname, 'storage.test');
+  assert.equal(options!.method, 'PUT');
+  assert.equal(new Headers(options!.headers as HeadersInit).has('authorization'), false);
+  const dialed: unknown[] = [];
+  options!.lookup!('storage.test', {}, (...args: unknown[]) => dialed.push(args));
+  options!.lookup!('storage.test', { all: true }, (...args: unknown[]) => dialed.push(args));
+  assert.deepEqual(dialed, [
+    [null, '203.0.113.1', 4],
+    [null, [{ address: '203.0.113.1', family: 4 }]],
+  ]);
+});
+
+test('an unanswered upload is unreachable', async () => {
+  vi.spyOn(storageAdmission, 'approveDownloadSourceUrl').mockResolvedValue({
+    address: '203.0.113.1',
+    family: 4,
+  });
+  vi.spyOn(https, 'request').mockImplementation(
+    (() =>
+      new Writable({
+        write: (_chunk, _encoding, done) => done(new Error('connect refused')),
+      })) as unknown as typeof https.request,
+  );
+  await expect(upload('https://storage.test/put')).rejects.toMatchObject({
     details: { reason: 'revyl_upload_unreachable' },
   });
 });
 
-test('a non-2xx answer surfaces its status', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 403 }));
-  await expect(upload(fetchImpl, 'https://8.8.8.8/put')).rejects.toMatchObject({
-    details: { reason: 'revyl_upload_rejected', status: 403 },
+test.each([403, 302])('a %s answer is rejected, not followed', async (status) => {
+  vi.spyOn(storageAdmission, 'approveDownloadSourceUrl').mockResolvedValue({
+    address: '203.0.113.1',
+    family: 4,
+  });
+  stubHttps(status);
+  await expect(upload('https://storage.test/put')).rejects.toMatchObject({
+    details: { reason: 'revyl_upload_rejected', status },
   });
 });

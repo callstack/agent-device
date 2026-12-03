@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { Readable } from 'node:stream';
+import https from 'node:https';
+import { pipeline } from 'node:stream';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { approveDownloadSourceUrl } from '@agent-device/provision-kit/install-source-network';
 
@@ -17,16 +18,16 @@ const REVYL_UPLOAD_REASONS = {
  * upload follows no redirect and carries no Revyl credentials.
  */
 export async function uploadRevylArtifact(
-  fetchImpl: typeof fetch,
   uploadUrl: string,
   file: Readonly<{ filePath: string; size: number }>,
   contentType: string,
   signal?: AbortSignal,
 ): Promise<void> {
   const url = URL.parse(uploadUrl);
+  let approved: Awaited<ReturnType<typeof approveDownloadSourceUrl>>;
   try {
     if (url?.protocol !== 'https:') throw new Error('Upload URL is not HTTPS.');
-    await approveDownloadSourceUrl(url, signal);
+    approved = await approveDownloadSourceUrl(url, signal);
   } catch (error) {
     signal?.throwIfAborted();
     throw new AppError(
@@ -36,18 +37,27 @@ export async function uploadRevylArtifact(
       error,
     );
   }
-  // Node streams a request body only in half-duplex mode, which the DOM `RequestInit` type omits.
-  const init: RequestInit & { duplex: 'half' } = {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType, 'Content-Length': String(file.size) },
-    body: Readable.toWeb(fs.createReadStream(file.filePath)) as ReadableStream<Uint8Array>,
-    duplex: 'half',
-    redirect: 'error',
-    ...(signal === undefined ? {} : { signal }),
-  };
-  let response: Response;
+  const { address, family } = approved;
+  let status: number;
   try {
-    response = await fetchImpl(url, init);
+    status = await new Promise<number>((resolve, reject) => {
+      const request = https.request(
+        url,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': contentType, 'Content-Length': String(file.size) },
+          // The socket dials the approved address; the URL host still names SNI, the certificate and Host.
+          lookup: (_host, options, callback) =>
+            options.all ? callback(null, [{ address, family }]) : callback(null, address, family),
+          ...(signal === undefined ? {} : { signal }),
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+        },
+      );
+      pipeline(fs.createReadStream(file.filePath), request, (error) => error && reject(error));
+    });
   } catch (error) {
     signal?.throwIfAborted();
     throw new AppError(
@@ -57,11 +67,11 @@ export async function uploadRevylArtifact(
       error,
     );
   }
-  if (!response.ok) {
+  if (status < 200 || status >= 300) {
     throw new AppError(
       'COMMAND_FAILED',
-      `Revyl storage refused the app upload with HTTP ${response.status}.`,
-      { reason: REVYL_UPLOAD_REASONS.rejected.reason, status: response.status },
+      `Revyl storage refused the app upload with HTTP ${status}.`,
+      { reason: REVYL_UPLOAD_REASONS.rejected.reason, status },
     );
   }
 }

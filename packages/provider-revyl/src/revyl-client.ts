@@ -362,7 +362,7 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       });
     },
     uploadSessionArtifact(uploadUrl, file, contentType, signal) {
-      return uploadRevylArtifact(fetchImpl, uploadUrl, file, contentType, signal);
+      return uploadRevylArtifact(uploadUrl, file, contentType, signal);
     },
     startInstall(workflowRunId, body, signal) {
       return json<RevylInstallAccepted>({
