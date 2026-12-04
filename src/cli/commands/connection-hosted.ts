@@ -81,12 +81,13 @@ import {
   type ConnectTimings,
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
+import { catalogVendorPlatforms } from '../connection/cloud-catalog.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
   requireConnectionTarget,
 } from '../connection/generated-config.ts';
 import { writeStderr } from '../process-exit.ts';
-import { isUnexpectedCloudApiAnswer } from '../cloud-response.ts';
+import { isUnexpectedCloudApiAnswer, showsCloudServerProse } from '../cloud-response.ts';
 import {
   acquireConnectionLease,
   createLeaseLedger,
@@ -156,11 +157,14 @@ export async function connectHostedCloud(
   const { flags, host } = params;
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
   requireConnectionTarget(flags, 'mobile');
-  // Refuse invalid options before sign-in.
-  readCloudSessionRequest(flags);
+  // A --vendor without --platform takes its platform from the catalog after sign-in.
+  const vendor = flags.platform === undefined ? flags.vendor?.trim() : undefined;
+  // Refuse invalid options before sign-in. Any platform stands in for one the catalog supplies.
+  readCloudSessionRequest(vendor ? { ...flags, platform: 'android' } : flags);
   const timings = startConnectTimings();
   try {
-    // Sign-in time is outside the budget: the clock starts once a credential is in hand.
+    // Sign-in time is outside the budget: the clock and the Ctrl-C scope start once a credential is
+    // in hand, and cover every request after it, the catalog read for a vendor's platform included.
     const access = await timings.measure('auth', () =>
       resolveHostedCloudAccess({
         env: host.env,
@@ -169,14 +173,17 @@ export async function connectHostedCloud(
         interactive: true,
       }),
     );
-    return await connectSignedIn(params, location, { ...options, access, timings });
+    return await connectSignedIn(params, location, { ...options, access, timings, vendor });
   } finally {
     // A failed connect reports the stages it ran too.
     reportConnectTimings(timings, location.session);
   }
 }
 
-/** Spends one budget on the lock, allocation, lease, readiness check and publication. */
+/**
+ * Spends one budget on the vendor's platform lookup, the lock, allocation, lease, readiness check
+ * and publication.
+ */
 async function connectSignedIn(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
@@ -186,6 +193,7 @@ async function connectSignedIn(
     activeConnectionConflict: (previous: RemoteConnectionState) => AppError;
     access: HostedCloudAccess;
     timings: ConnectTimings;
+    vendor?: string;
   },
 ): Promise<boolean> {
   const { flags, host } = params;
@@ -197,8 +205,11 @@ async function connectSignedIn(
     totalMs: HOSTED_CONNECT_BUDGET_MS,
     cancel: interrupt.signal,
   });
-  const endLockWait = timings.begin('lock');
   try {
+    if (options.vendor) {
+      flags.platform = await inferVendorPlatform(access, options.vendor, budget);
+    }
+    const endLockWait = timings.begin('lock');
     const connected = await withConnectionLock(
       location.stateDir,
       location.session,
@@ -259,6 +270,37 @@ async function connectSignedIn(
   }
 }
 
+/**
+ * The one platform a vendor offers that `connect cloud` can book, or a refusal that lists the
+ * bookable ones, or says there are none. The catalog read spends the connect budget.
+ */
+async function inferVendorPlatform(
+  access: HostedCloudAccess,
+  vendor: string,
+  budget: ConnectBudget,
+): Promise<'ios' | 'android'> {
+  let platforms: string[];
+  try {
+    platforms = await catalogVendorPlatforms(access, vendor, { signal: budget.signal });
+  } catch (error) {
+    throw budget.stopError('catalog', error) ?? error;
+  }
+  const bookable = platforms.filter(
+    (platform): platform is 'ios' | 'android' => platform === 'ios' || platform === 'android',
+  );
+  if (bookable.length === 1) return bookable[0]!;
+  throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.', {
+    vendor,
+    platforms,
+    hint:
+      bookable.length > 0
+        ? `Vendor ${vendor} offers ${bookable.join(', ')}. Pass --platform with one of them.`
+        : platforms.length > 0
+          ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
+          : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
+  });
+}
+
 function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {
   try {
     return readCloudConnection(location);
@@ -295,10 +337,18 @@ const CLEANUP_TIMEOUT_MS = 15_000;
 const UNCONFIRMED_CLEANUP_HINT =
   'Run agent-device disconnect --session <name> to end what this connect left. If the hosted broker is still allocating, retry it after a minute; the lease and session also expire on their own.';
 
-/** The cleanup guidance for a failed connect. A wrong origin keeps its own hint in front. */
+/**
+ * The cleanup guidance for a failed connect. A wrong origin and a server refusal keep their own hint
+ * in front: a refusal's hint can be its only explanation.
+ */
 function unconfirmedCleanupHint(error: AppError): string {
-  if (!isUnexpectedCloudApiAnswer(error)) return UNCONFIRMED_CLEANUP_HINT;
-  return `${String(error.details?.hint)} Then run connect again: it first retries the cleanup, because this connect may have started a session.`;
+  const hint = error.details?.hint;
+  if (isUnexpectedCloudApiAnswer(error)) {
+    return `${String(hint)} Then run connect again: it first retries the cleanup, because this connect may have started a session.`;
+  }
+  return showsCloudServerProse(error) && typeof hint === 'string'
+    ? `${hint} ${UNCONFIRMED_CLEANUP_HINT}`
+    : UNCONFIRMED_CLEANUP_HINT;
 }
 
 /**
