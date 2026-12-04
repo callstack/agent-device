@@ -1,3 +1,4 @@
+import AgentDeviceSnapshotPresentation
 import Foundation
 import XCTest
 
@@ -28,6 +29,26 @@ extension RunnerTests {
       ErrorPayload.targetAppUnavailable(bundleId: nil).message,
       "runner app is not available"
     )
+  }
+
+  func testTouchReceiverElementKeepsTheBridgeEntryAndRefusesOneWithoutAFrame() throws {
+    let element = try XCTUnwrap(
+      TouchReceiverElementPayload([
+        "rect": ["x": 24, "y": 188.5, "width": 354, "height": 48] as [String: Any],
+        "identifier": "settle-increment",
+        "label": "Increment",
+      ])
+    )
+    XCTAssertEqual(element.rect, SnapshotRect(x: 24, y: 188.5, width: 354, height: 48))
+    XCTAssertEqual(element.identifier, "settle-increment")
+    XCTAssertEqual(element.label, "Increment")
+    let unnamed = try XCTUnwrap(
+      TouchReceiverElementPayload(["rect": ["x": 0, "y": 0, "width": 402, "height": 874]])
+    )
+    XCTAssertNil(unnamed.identifier)
+    XCTAssertNil(unnamed.label)
+    XCTAssertNil(TouchReceiverElementPayload(["identifier": "settle-overlay-panel"]))
+    XCTAssertNil(TouchReceiverElementPayload(["rect": ["x": 0, "y": 0, "width": 402]]))
   }
 
   func runnerCommandFixture(_ json: String) throws -> Command {
@@ -248,10 +269,11 @@ extension RunnerTests {
   /// Commands that did not exist at the merge-base, so no classification of its is compared with
   /// theirs. `appState` arrived with #2929, `pasteboardWrite` with the runner-written simulator
   /// clipboard, `snapshotBridge` with the runner-served Simulator AX bridge, `keyboardStatus` with
-  /// the return key in `keyboard status`, `lockScreen` and `unlockScreen` with `lock-screen`.
+  /// the return key in `keyboard status`, `lockScreen` and `unlockScreen` with `lock-screen`,
+  /// `touchReceiver` with the pre-dispatch receiver read (#5367).
   private static let commandsNewerThanTheMergeBase: Set<CommandType> = [
     .appState, .pasteboardWrite, .volumeUp, .volumeDown, .snapshotBridge, .keyboardStatus, .accessibilityAudit,
-    .lockScreen, .unlockScreen,
+    .lockScreen, .unlockScreen, .touchReceiver,
   ]
 
   /// The commands production never runs through the prepared path's body: `executeOnMain` answers
@@ -271,7 +293,9 @@ extension RunnerTests {
   /// derived trait keeps. The table below pins its
   /// `converts: false`, which is what `invalidatesRememberedTextEntryTap` reads, so the answer is
   /// still asserted — against its own row rather than against a classification the merge-base lacks.
-  private static let commandsWithoutMergeBaseWitness: Set<CommandType> = [.keyboardStatus, .accessibilityAudit]
+  private static let commandsWithoutMergeBaseWitness: Set<CommandType> = [
+    .keyboardStatus, .accessibilityAudit, .touchReceiver,
+  ]
 
   private func assertRememberedTextEntryWitnessInvalidation(
     _ command: Command,
@@ -321,6 +345,7 @@ extension RunnerTests {
         expectation(interaction: false, retry: false, launch: .existingApp, converts: true, retains: true, isReadOnly: true)
       ),
       (.readText, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)),
+      (.touchReceiver, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)),
       (.accessibilityAudit, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)),
       (.snapshot, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: false, isReadOnly: true)),
       (.screenshot, expectation(interaction: false, retry: true, launch: .noApp, converts: false, retains: false, isReadOnly: true)),

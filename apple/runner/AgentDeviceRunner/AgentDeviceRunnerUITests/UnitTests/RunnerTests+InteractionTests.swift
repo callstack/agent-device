@@ -299,3 +299,59 @@ extension RunnerTests {
     }
   }
 #endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
+  extension RunnerTests {
+    /// Only evidence that the app does not fill the screen skips the hit test. A proof that failed
+    /// refuses the press (#5367).
+    func testTouchReceiverReadSkipsTheHitTestOnlyOnProofTheAppDoesNotFillTheScreen() {
+      let probed = CGRect(x: 0, y: 0, width: 402, height: 874)
+      let cases: [(String, RunnerFullScreenEvidence, CGSize, String?)] = [
+        ("fills the screen measures", .fillsScreen, .zero, nil),
+        ("unknown with the sole screen measures", .unknown, probed.size, nil),
+        ("windowed skips", .windowed, .zero, "windowed"),
+        ("foreign primary app skips", .notPrimaryApp, .zero, "windowed"),
+        ("unknown with no sole screen fails", .unknown, .zero, "failed"),
+        ("unknown with a landscape sole screen fails", .unknown, CGSize(width: 874, height: 402), "failed"),
+      ]
+      for (name, evidence, soleScreenSize, expected) in cases {
+        let frame = RunnerFullScreenProofFrame(evidence, probed, soleScreenSize)
+        XCTAssertEqual(
+          Self.unmeasuredTouchReceiverRead(fullScreenFrame: frame, evidence: evidence),
+          expected,
+          name
+        )
+      }
+    }
+
+    /// The live read at a labeled element's centre answers that element within the one-second walk
+    /// deadline. Each read is a bounded testmanagerd request, not the AX client's synchronous read.
+    @MainActor
+    func testTouchReceiverReadAtALabeledElementNamesThatElement() throws {
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let element = try XCTUnwrap(
+        app.descendants(matching: .any).allElementsBoundByIndex.lazy
+          .filter { $0.elementType != .application && $0.elementType != .window }
+          .first { !$0.label.isEmpty && $0.isHittable },
+        "the fixture must show a labeled hittable element"
+      )
+      let frame = element.frame
+      let started = Date()
+      let response = probeTouchReceiver(
+        app: app,
+        point: CGPoint(x: frame.midX, y: frame.midY),
+        targetFrame: frame
+      )
+
+      XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
+      XCTAssertEqual(response.data?.receiverRead, "measured")
+      let chain = try XCTUnwrap(response.data?.receiverChain)
+      XCTAssertTrue(chain.contains { $0.label == element.label }, "\(chain)")
+    }
+  }
+#endif

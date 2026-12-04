@@ -537,6 +537,43 @@ extension RunnerTests {
     )
   }
 
+  /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up to
+  /// the first element that holds the target's frame. Snapshot rects and tap points are in the app's
+  /// space and the hit test is in screen space, so the read is measured only while the app fills
+  /// the screen.
+  @MainActor
+  func probeTouchReceiver(app: XCUIApplication, point: CGPoint, targetFrame: CGRect) -> Response {
+#if os(iOS)
+    var evidence = RunnerFullScreenEvidence.unknown
+    let fullScreenFrame = Self.fullScreenFrame(
+      of: app,
+      soleScreenSize: { commandSoleScreenSize() },
+      evidence: &evidence
+    )
+    if let read = Self.unmeasuredTouchReceiverRead(fullScreenFrame: fullScreenFrame, evidence: evidence) {
+      return Response(ok: true, data: DataPayload(receiverRead: read))
+    }
+    if let chain = RunnerAXSnapshotBridge.touchReceiverChain(at: point, targetFrame: targetFrame) {
+      let elements = chain.compactMap(TouchReceiverElementPayload.init)
+      if elements.count == chain.count {
+        return Response(ok: true, data: DataPayload(receiverRead: "measured", receiverChain: elements))
+      }
+    }
+#endif
+    return Response(ok: true, data: DataPayload(receiverRead: "failed"))
+  }
+
+  /// The touch receiver read that answers without a hit test, or nil when the app fills the screen.
+  /// Evidence that the app does not fill the screen answers `windowed`. A proof that failed answers
+  /// `failed`, so the press refuses instead of dispatching unchecked.
+  static func unmeasuredTouchReceiverRead(
+    fullScreenFrame: CGRect,
+    evidence: RunnerFullScreenEvidence
+  ) -> String? {
+    guard fullScreenFrame.isNull else { return nil }
+    return evidence == .unknown ? "failed" : "windowed"
+  }
+
   func queryElement(app: XCUIApplication, selectorKey: String, selectorValue: String) throws -> Response {
     // querySelector is a read — it backs get/is/wait and the offscreen-refusal
     // double-check, none of which mutate. The fail-closed raw-match rule exists

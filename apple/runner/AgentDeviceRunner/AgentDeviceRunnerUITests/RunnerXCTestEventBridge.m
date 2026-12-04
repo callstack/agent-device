@@ -511,14 +511,16 @@ static RunnerFullScreenEvidence RunnerProbeApplicationFillsScreen(id application
 
 CGRect RunnerFullScreenApplicationFrame(
   id application,
-  CGSize (^NS_NOESCAPE soleScreenSize)(void)
+  CGSize (^NS_NOESCAPE soleScreenSize)(void),
+  RunnerFullScreenEvidence *_Nullable evidence
 ) {
   CGRect screen = CGRectNull;
-  RunnerFullScreenEvidence evidence = RunnerProbeApplicationFillsScreenFrame(application, &screen);
+  RunnerFullScreenEvidence probed = RunnerProbeApplicationFillsScreenFrame(application, &screen);
+  if (evidence != NULL) *evidence = probed;
   return RunnerFullScreenProofFrame(
-    evidence,
+    probed,
     screen,
-    evidence == RunnerFullScreenEvidenceUnknown ? soleScreenSize() : CGSizeZero
+    probed == RunnerFullScreenEvidenceUnknown ? soleScreenSize() : CGSizeZero
   );
 }
 

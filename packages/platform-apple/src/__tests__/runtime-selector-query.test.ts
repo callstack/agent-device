@@ -1,19 +1,24 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { IOS_SIMULATOR } from '../__tests__/device-fixtures.ts';
 
-const { queryAppleRunnerSelector } = vi.hoisted(() => ({
+const { queryAppleRunnerSelector, readAppleRunnerTouchReceiver } = vi.hoisted(() => ({
   queryAppleRunnerSelector: vi.fn(async (): Promise<Record<string, unknown>> => ({
     found: true,
   })),
+  readAppleRunnerTouchReceiver: vi.fn(async (): Promise<Record<string, unknown>> => ({})),
 }));
 
-vi.mock('../core/runner-selector-query.ts', () => ({ queryAppleRunnerSelector }));
+vi.mock('../core/runner-selector-query.ts', () => ({
+  queryAppleRunnerSelector,
+  readAppleRunnerTouchReceiver,
+}));
 
 import { bindAppleQuerySelectorRuntime } from '../runtime-selector-query.ts';
 
 beforeEach(() => {
   queryAppleRunnerSelector.mockReset();
   queryAppleRunnerSelector.mockResolvedValue({ found: true });
+  readAppleRunnerTouchReceiver.mockReset();
 });
 
 const APP = 'com.example.app';
@@ -130,4 +135,65 @@ test('a node without a usable rect answers found without a node (the rescue stay
   await expect(bind().querySelector({ selector: { key: 'label', value: 'Go' } })).resolves.toEqual({
     found: true,
   });
+});
+
+const TARGET_RECT = { x: 24, y: 210, width: 354, height: 44 };
+
+function readTouchReceiver(data: Record<string, unknown>) {
+  readAppleRunnerTouchReceiver.mockResolvedValue(data);
+  return bind().querySelector({
+    probe: 'touchReceiver',
+    point: { x: 201, y: 232 },
+    targetRect: TARGET_RECT,
+    options: { appBundleId: APP },
+  });
+}
+
+test('the touch receiver probe forwards the point and target, and projects a measured chain', async () => {
+  const result = await readTouchReceiver({
+    receiverRead: 'measured',
+    receiverChain: [
+      { identifier: 'increment', label: 'Increment', rect: TARGET_RECT },
+      { rect: { x: 0, y: 0, width: 402, height: 874 }, label: 7 },
+    ],
+  });
+
+  expect(readAppleRunnerTouchReceiver).toHaveBeenCalledWith(
+    IOS_SIMULATOR,
+    { x: 201, y: 232 },
+    TARGET_RECT,
+    APP,
+    expect.anything(),
+  );
+  expect(queryAppleRunnerSelector).not.toHaveBeenCalled();
+  expect(result).toEqual({
+    found: false,
+    touchReceiver: {
+      kind: 'measured',
+      chain: [
+        { identifier: 'increment', label: 'Increment', rect: TARGET_RECT },
+        { rect: { x: 0, y: 0, width: 402, height: 874 } },
+      ],
+    },
+  });
+});
+
+test('the touch receiver probe keeps a windowed answer apart from a failed one', async () => {
+  await expect(readTouchReceiver({ receiverRead: 'windowed' })).resolves.toEqual({
+    found: false,
+    touchReceiver: { kind: 'windowed' },
+  });
+  await expect(readTouchReceiver({ receiverRead: 'failed' })).resolves.toEqual({
+    found: false,
+    touchReceiver: { kind: 'failed' },
+  });
+});
+
+test('a measured touch receiver chain with any unreadable element answers failed', async () => {
+  for (const receiverChain of [[], [{ rect: TARGET_RECT }, { label: 'No frame' }], undefined]) {
+    await expect(readTouchReceiver({ receiverRead: 'measured', receiverChain })).resolves.toEqual({
+      found: false,
+      touchReceiver: { kind: 'failed' },
+    });
+  }
 });
