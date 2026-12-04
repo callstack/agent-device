@@ -11,8 +11,8 @@ import {
   recordedLeaseRelease,
   seedConnectionState,
   type LeaseAllocateRequest,
-  assertRecordChangedReachesCaller,
 } from '../../__tests__/remote-connection.fixtures.ts';
+import { assertRecordChangedReachesCaller } from '../../__tests__/record-changed.fixtures.ts';
 import { materializeRemoteConnectionForCommand } from '../../__tests__/test-utils/materialize-connection.ts';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { AppError } from '@agent-device/kernel/errors';

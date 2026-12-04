@@ -12,8 +12,8 @@ import {
   connectionWorkspace,
   createTestClient,
   seedConnectionState,
-  assertRecordChangedReachesCaller,
 } from '../../__tests__/remote-connection.fixtures.ts';
+import { assertRecordChangedReachesCaller } from '../../__tests__/record-changed.fixtures.ts';
 import { runCliCapture } from '../../__tests__/cli-capture.ts';
 import { disconnectCommand } from '../../__tests__/test-utils/host-bound-commands.ts';
 
