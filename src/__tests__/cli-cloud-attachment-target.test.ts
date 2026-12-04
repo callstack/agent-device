@@ -1,5 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import {
+  readRemoteConnectionState,
+  removeRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import { hostedReadinessReply, runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
@@ -94,6 +97,28 @@ test('connect cloud --target refuses an attachment for another target and ends i
   expect(brokerCalls(broker)).toEqual(['POST', 'DELETE']);
   expect(readCloudConnection(location)).toBeNull();
   expect(readRemoteConnectionState(location)).toBeNull();
+});
+
+test('connect --force --target reports an unknown active target when the connection state is missing', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi(tvFrontDevice);
+  const front = withLeaseAllocation(undefined, { target: 'tv' });
+  const connected = await runCliCapture(connectArgs, { env, sendToDaemon: front });
+  expect(connected.code, connected.stdout).toBeNull();
+  removeRemoteConnectionState(location);
+
+  const refused = await runCliCapture([...connectArgs, '--force', '--target', 'tv'], {
+    env,
+    sendToDaemon: front,
+  });
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    code: 'INVALID_ARGS',
+    details: { target: 'tv', active: 'unknown' },
+  });
+  expect(brokerCalls(broker)).toEqual(['POST']);
+  expect(readCloudConnection(location)?.phase).toBe('committed');
 });
 
 test('a lease granted on another target fails connect before it commits', async () => {
