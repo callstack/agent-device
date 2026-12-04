@@ -101,6 +101,8 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     usageFlags: [],
     flagsByAction: { status: [], login: ['force'], logout: [] },
     supportedFlags: ['stateDir'],
+    // A config or env default must not skip a stored session: only a typed --force signs in again.
+    explicitOnlyFlags: ['force'],
   },
   daemon: {
     text: {
