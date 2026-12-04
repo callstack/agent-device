@@ -5,6 +5,7 @@ import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type {
   AgentDeviceDevice,
   AgentDeviceRequestOverrides,
+  AgentDeviceSelectionOptions,
 } from '@agent-device/contracts/client';
 import {
   HOSTED_READINESS_REASONS,
@@ -38,21 +39,22 @@ const UNSUPPORTED_CODES = new Set([
 
 export type ProbeClient = Pick<AgentDeviceClient, 'devices' | 'settings' | 'capture'>;
 
-/** The request scope the next command uses: route, lease, and a private session address. */
-export type ProbeScope = Pick<
-  AgentDeviceRequestOverrides,
-  | 'session'
-  | 'daemonBaseUrl'
-  | 'daemonAuthToken'
-  | 'daemonTransport'
-  | 'tenant'
-  | 'runId'
-  | 'leaseId'
-  | 'leaseBackend'
-  | 'leaseProvider'
-  | 'clientId'
-  | 'deviceKey'
->;
+/** The request scope the next command uses: route, lease, target, and a private session address. */
+export type ProbeScope = Pick<AgentDeviceSelectionOptions, 'target'> &
+  Pick<
+    AgentDeviceRequestOverrides,
+    | 'session'
+    | 'daemonBaseUrl'
+    | 'daemonAuthToken'
+    | 'daemonTransport'
+    | 'tenant'
+    | 'runId'
+    | 'leaseId'
+    | 'leaseBackend'
+    | 'leaseProvider'
+    | 'clientId'
+    | 'deviceKey'
+  >;
 
 class NotReady extends Error {}
 

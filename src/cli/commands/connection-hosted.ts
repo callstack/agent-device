@@ -42,10 +42,10 @@ import {
 import {
   cloudConnectionUnavailable,
   cloudRequestFingerprint,
+  CLOUD_CONNECTION_FORGET_HINT,
   CLOUD_CONNECTION_REASONS,
   cloudSessionEnded,
   readCloudConnection,
-  readProxyFrontAttachment,
   refuseContendedConnection,
   withConnectionLock,
   writeCloudConnection,
@@ -55,12 +55,15 @@ import {
 import {
   assertUncommittedGenerationAccess,
   sendReceiptWithin,
+  cleanupFailureCodes,
   closeHostedGeneration,
   commitHostedGeneration,
   forgetUncommittedGeneration,
   openHostedGeneration,
   releaseCloudConnection,
+  releaseUncommittedLease,
   type CloudConnectionRelease,
+  type HostedGenerationClose,
   type OpenedHostedGeneration,
 } from '../connection/cloud-connect.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
@@ -88,11 +91,8 @@ import {
 } from '../connection/generated-config.ts';
 import { writeStderr } from '../process-exit.ts';
 import { isUnexpectedCloudApiAnswer, showsCloudServerProse } from '../cloud-response.ts';
-import {
-  acquireConnectionLease,
-  createLeaseLedger,
-  releaseProxyFrontConnectionLease,
-} from './connection-lease-transaction.ts';
+import { acquireConnectionLease, createLeaseLedger } from './connection-lease-transaction.ts';
+import { refusedGrantOf } from './hosted-lease-target.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 import { reconcileHostedLease } from './connection-runtime.ts';
 import type { ResolvedConnectProfile } from '../connection/connect-provider-adapters.ts';
@@ -156,7 +156,6 @@ export async function connectHostedCloud(
 ): Promise<boolean> {
   const { flags, host } = params;
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
-  requireConnectionTarget(flags, 'mobile');
   // A --vendor without --platform takes its platform from the catalog after sign-in.
   const vendor = flags.platform === undefined ? flags.vendor?.trim() : undefined;
   // Refuse invalid options before sign-in. Any platform stands in for one the catalog supplies.
@@ -242,6 +241,7 @@ async function connectSignedIn(
         }
         // A forced hosted replacement ends the previous allocation before it creates the next one.
         if (record || previous?.cloudSession) {
+          refuseForcedTargetSwitch(flags, previous);
           warnLeaseReleaseFailure(
             await timings.measure('cleanup', () =>
               releaseCloudConnection({ ...connection, client: params.client }),
@@ -299,6 +299,25 @@ async function inferVendorPlatform(
           ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
           : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
   });
+}
+
+/**
+ * The cloud API decides a session's target only after it allocates, and a forced replacement ends
+ * the active booking first. So a `--target` other than the active connection's is refused before
+ * that teardown, and the working booking stays: switching targets takes `disconnect` first.
+ */
+function refuseForcedTargetSwitch(flags: CliFlags, previous: RemoteConnectionState | null): void {
+  const active = previous?.target ?? 'mobile';
+  if (!flags.target || flags.target === active) return;
+  throw new AppError(
+    'INVALID_ARGS',
+    `connect --force cannot switch the active ${active} connection to ${flags.target}.`,
+    {
+      target: flags.target,
+      active,
+      hint: 'Run agent-device disconnect --session <name> first, then connect with --target.',
+    },
+  );
 }
 
 function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {
@@ -365,29 +384,54 @@ async function cleanUncommittedGeneration(
   if (!record || record.phase === 'committed') return;
   assertUncommittedGenerationAccess(record, access);
   const closed = await timings.measure('cleanup', () => closeWithin(params, location, access));
-  if (closed !== 'released') {
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Could not confirm that the session an earlier connect left has ended.',
-      {
-        reason: CLOUD_CONNECTION_REASONS.rollbackFailed.reason,
-        cleanup: 'unconfirmed',
-        hint: 'Run agent-device disconnect --session <name> or this connect again to retry ending it. A new session starts only after that is confirmed.',
-      },
-    );
-  }
+  if (closed.kind !== 'released') throw leftoverCleanupFailure(closed.cause);
   forgetUncommittedGeneration(location, record);
 }
 
-/** Closes the uncommitted generation within its own small bound, independent of the budget. */
+const LEFTOVER_CLEANUP_HINT = `Run agent-device disconnect --session <name> or this connect again to retry ending it. A new session starts only after that is confirmed. ${CLOUD_CONNECTION_FORGET_HINT}`;
+
+/**
+ * A typed cleanup failure keeps its code, reason and status; anything else reports the rollback as
+ * unconfirmed. A front or broker can echo a credential in its own text, so none of it is kept.
+ */
+function leftoverCleanupFailure(cause: unknown): AppError {
+  const failure = cleanupFailureCodes(cause);
+  return new AppError(
+    failure.code ?? 'COMMAND_FAILED',
+    'Could not confirm that the session an earlier connect left has ended.',
+    {
+      reason: failure.reason ?? CLOUD_CONNECTION_REASONS.rollbackFailed.reason,
+      ...(failure.status !== undefined ? { status: failure.status } : {}),
+      cleanup: 'unconfirmed',
+      hint: LEFTOVER_CLEANUP_HINT,
+    },
+  );
+}
+
+/**
+ * Closes the uncommitted generation within its own small bound, independent of the budget. Once
+ * the bound passes, the caller leaves the lock, so the close drops any late result.
+ */
 async function closeWithin(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
   access: HostedCloudAccess,
-): Promise<'released' | 'unconfirmed'> {
-  const close = () => closeHostedGeneration(location, access, () => releaseLease(params, location));
-  const outcome = await settleWithin(close, CLEANUP_TIMEOUT_MS).catch(() => undefined);
-  return outcome?.kind === 'settled' ? outcome.value : 'unconfirmed';
+): Promise<HostedGenerationClose> {
+  const abandoned = new AbortController();
+  const close = () =>
+    closeHostedGeneration(
+      location,
+      access,
+      () => releaseLease(params, location, abandoned.signal),
+      abandoned.signal,
+    );
+  const outcome = await settleWithin(close, CLEANUP_TIMEOUT_MS).catch((error: unknown) => ({
+    kind: 'failed' as const,
+    cause: error,
+  }));
+  if (outcome.kind === 'settled') return outcome.value;
+  abandoned.abort();
+  return { kind: 'unconfirmed', cause: outcome.kind === 'failed' ? outcome.cause : undefined };
 }
 
 async function connectCloudProfile(
@@ -431,7 +475,8 @@ async function connectCloudProfile(
     }
   } catch (error) {
     const record = readCloudConnectionQuietly(location);
-    const cleanup = await timings.measure('cleanup', () => closeWithin(params, location, access));
+    const cleanup = (await timings.measure('cleanup', () => closeWithin(params, location, access)))
+      .kind;
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
     if (error instanceof AppError) {
       error.details = {
@@ -516,8 +561,6 @@ async function stageHostedAttachment(
   });
 }
 
-const LEASE_RELEASE_TIMEOUT_MS = 5_000;
-
 /**
  * Ends the lease an uncommitted generation holds: the proxy-front grant, by its granted or
  * proposed id, or the attachment daemon. Throws when the release is not confirmed.
@@ -525,22 +568,13 @@ const LEASE_RELEASE_TIMEOUT_MS = 5_000;
 async function releaseLease(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
+  abandoned?: AbortSignal,
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   const state = readRemoteConnectionState(location);
-  const proxyFront = readProxyFrontAttachment(location);
-  const leaseId = state?.leaseId ?? record?.hostedLeaseId;
-  if (proxyFront && state?.cloudSession && leaseId) {
-    const release = await releaseProxyFrontConnectionLease(
-      params.client,
-      { ...state, leaseId },
-      proxyFront,
-      LEASE_RELEASE_TIMEOUT_MS,
-    );
-    if (!release.released && !release.absent) {
-      throw new AppError('COMMAND_FAILED', 'The proxy front did not confirm the lease release.');
-    }
-  }
+  await releaseUncommittedLease(params.client, location, state, record);
+  // A caller that has left the lock gets no late local cleanup.
+  if (abandoned?.aborted) return;
   const transport = state?.cloudSession?.transport;
   if (record && transport === 'plugin') {
     await stopHostedPluginDaemon(location, record.generation, params.host);
@@ -567,7 +601,9 @@ async function observeBoundGuest(
     writeConnectProgress('waiting for lease', budget);
     budget.assertOpen('lease');
     const acquired = await timings.measure('lease', () =>
-      acquireReadinessLease(client, bound, state, platform, budget),
+      acquireReadinessLease(client, bound, state, platform, budget, {
+        onRefusedGrant: options.onGranted,
+      }),
     );
     nextState = acquired.state;
     leasedId = acquired.flags.udid ?? acquired.flags.serial;
@@ -607,6 +643,7 @@ async function acquireReadinessLease(
   savedState: RemoteConnectionState,
   platform: 'ios' | 'android',
   budget: ConnectBudget,
+  options: { onRefusedGrant?: (state: RemoteConnectionState) => void } = {},
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {
   const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
   // As in command dispatch: a saved lease that the generation no longer names is not renewed.
@@ -628,14 +665,24 @@ async function acquireReadinessLease(
     });
     return { state: acquired.state, flags };
   } catch (error) {
+    // A refused grant whose release is unconfirmed is saved like a grant, so the cleanup that
+    // follows releases that lease by its own id and scope, not the proposed one.
+    const refused = refusedGrantOf(error);
+    if (refused) options.onRefusedGrant?.(refused);
     const stop = budget.stopError('lease', error);
+    // A stop keeps the outcome of the rollback release that it interrupted.
+    const leaseRollback = error instanceof AppError ? error.details?.leaseRollback : undefined;
+    if (stop && leaseRollback !== undefined) stop.details = { ...stop.details, leaseRollback };
     if (stop) throw stop;
     if (error instanceof AppError) error.details = { ...error.details, stage: 'lease' };
     throw error;
   }
 }
 
-/** The lease and device calls of the readiness lease end when the connect budget ends. */
+/**
+ * The lease and device calls of the readiness lease end when the connect budget ends. A rollback
+ * release also has its own short cap, from the shared acquisition, so the cleanup starts in time.
+ */
 function withSignal(client: AgentDeviceClient, signal: AbortSignal): AgentDeviceClient {
   return {
     ...client,
@@ -644,6 +691,11 @@ function withSignal(client: AgentDeviceClient, signal: AbortSignal): AgentDevice
       ...client.leases,
       allocate: (options) => client.leases.allocate({ ...options, signal }),
       heartbeat: (options) => client.leases.heartbeat({ ...options, signal }),
+      release: (options) =>
+        client.leases.release({
+          ...options,
+          signal: options?.signal ? AbortSignal.any([options.signal, signal]) : signal,
+        }),
     },
   };
 }
@@ -683,6 +735,7 @@ function probeScope(
 ): ProbeScope {
   return {
     session: state.session,
+    target: state.target,
     daemonBaseUrl: bound.flags.daemonBaseUrl,
     daemonAuthToken: bound.flags.daemonAuthToken,
     daemonTransport: bound.flags.daemonTransport,
@@ -717,6 +770,7 @@ async function revalidateHostedConnection(
   const binding = state?.cloudSession;
   if (!state || !binding || !record)
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  requireConnectionTarget(params.flags, state.target);
   // An elapsed booking can no longer be renewed or verified.
   if (Date.parse(binding.deadlineAt) <= Date.now()) throw cloudSessionEnded();
   budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(binding.deadlineAt) - Date.now()));
