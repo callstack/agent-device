@@ -1,5 +1,5 @@
-// A create refusal with no reason this client knows shows the server's explanation, sanitized for a
-// terminal and withheld when any view of it reveals a credential.
+// A create refusal with no reason this client knows shows the server's explanation only when every
+// field is plain text that reveals no credential.
 
 import { afterEach, expect, test, vi } from 'vitest';
 import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
@@ -42,47 +42,37 @@ async function refused(status: number, body: unknown, accessToken = KEY) {
 test.each<[string, Record<string, unknown>]>([
   ['URL-encoded in the message', { message: `bad key ${encodeURIComponent(KEY)}` }],
   ['URL-encoded twice in the detail', { detail: encodeURIComponent(encodeURIComponent(KEY)) }],
-  ['URL-encoded in the hint', { hint: `retry without ${encodeURIComponent(KEY.slice(0, 14))}` }],
   ['colored in parts', { message: `key \u001b[31mZq7/Lm\u001b[0m+Px4\u001b[1;33m=Rt9\u001b[m` }],
-  [
-    'colored and URL-encoded',
-    { message: `key \u001b[31m${encodeURIComponent(KEY.slice(0, 12))}\u001b[0m` },
-  ],
+  ['split across fields', { message: 'bad key Zq7/Lm+Px4', hint: '=Rt9/Vw2+Kb' }],
 ])('withholds server text that echoes a credential %s', async (_label, body) => {
   const error = await refused(422, { error: 'offer_paused', ...body });
   expect(error.message).toBe(GENERIC);
   expect(error.details).toEqual({ status: 422 });
 });
 
-test('an unterminated escape in one field cannot hide a colored echo in the next', async () => {
-  const error = await refused(404, {
-    message: 'Sessions are paused.',
-    detail: 'see \u001b]8;;',
-    hint: 'Zq7/Lm\u001b[0m+Px4\u001b[1m=Rt',
-  });
+test.each<[string, Record<string, unknown>]>([
+  ['a percent escape', { message: 'Use 50%25 less memory.' }],
+  ['a percent escape split across fields', { message: 'Sessions are paused at 5%', hint: '41.' }],
+  ['terminal formatting', { message: 'Use less \u001b[1mmemory\u001b[0m.' }],
+  [
+    'an OSC sequence split across fields',
+    { message: 'Sessions are paused. \u001b]8;;https://cloud.example', hint: '\u0007Retry.' },
+  ],
+  ['a bidirectional control', { message: 'Offer \u202epaused\u202c until later.' }],
+  ['a zero-width character', { hint: 'Pick\u200b another vendor.' }],
+])('withholds all server prose when a field holds %s', async (_label, body) => {
+  const error = await refused(404, { hint: 'Retry later.', ...body });
   expect(error.message).toBe(GENERIC);
   expect(error.details).toEqual({ status: 404 });
 });
 
-test('withholds a URL-encoded key that has no letters or digits', async () => {
-  const opaque = '/+=?&/+=?&';
-  const error = await refused(422, { message: `bad key ${encodeURIComponent(opaque)}` }, opaque);
-  expect(error.message).toBe(GENERIC);
-  expect(error.details).toEqual({ status: 422 });
-});
-
-test('keeps server text whose percent escapes and colors reveal no credential', async () => {
-  const error = await refused(422, { message: 'Use 50%25 less \u001b[1mmemory\u001b[0m.' });
-  expect(error.message).toBe(`${GENERIC.slice(0, -1)}: Use 50%25 less  [1mmemory [0m.`);
-});
-
-test('strips bidirectional controls from the refusal text', async () => {
+test('shows plain server text with a percent sign that starts no escape', async () => {
   const error = await refused(422, {
-    message: 'Offer ‮paused‬ until ⁦later⁩.',
-    hint: 'Pick‏ another vendor.',
+    message: 'Capacity is at 95% now.',
+    hint: 'Pick another région.',
   });
-  expect(error.message).toBe(`${GENERIC.slice(0, -1)}: Offer paused until later.`);
-  expect(error.details.hint).toBe('Pick another vendor.');
+  expect(error.message).toBe(`${GENERIC.slice(0, -1)}: Capacity is at 95% now.`);
+  expect(error.details).toEqual({ status: 422, hint: 'Pick another région.' });
 });
 
 test.each([

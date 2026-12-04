@@ -128,31 +128,28 @@ export function showsCloudServerProse(error: object): boolean {
 }
 
 /**
- * The failure to show: its server prose only when no credential appears in it.
+ * The failure to show: its server prose only when every server field is plain text and no credential
+ * appears in it.
  *
  * Threat model: this stops a cloud from accidentally echoing a credential into terminals and agent
  * transcripts, for example in an error message that quotes the request. A malicious cloud is out of
- * scope, because it already holds the credential and needs no echo to misuse it. So the matcher is
- * deliberately simple: every string the failure shows or was built from is viewed on its own, and the
- * same views of all of them are joined, so a credential split across fields still matches while
- * terminal formatting in one field cannot swallow text in the next. A view that holds a credential
- * literally withholds the prose. Otherwise each view and each credential are reduced to ASCII letters
- * and digits after NFKC, so a credential cut at the display limit or spaced with punctuation or
- * invisible characters still matches. Any run of eight or more normalized characters of the
- * credential's secret part withholds the prose, so a partial echo whose punctuation leaves fewer than
- * eight is shown; that is accepted. The known public type prefix, such as `adc_refresh_`, is not
- * secret, so mentioning it alone never does.
+ * scope, because it already holds the credential and needs no echo to misuse it. Encoded or formatted
+ * text can hide an echo from the matcher, so the decision fails closed: a field with a percent
+ * escape, a control character or a format character withholds all server prose. Plain text is then
+ * viewed field by field and joined, so a credential split across fields still matches. A view that
+ * holds a credential literally withholds the prose. Otherwise each view and each credential are
+ * reduced to ASCII letters and digits after NFKC, so a credential cut at the display limit or spaced
+ * with punctuation still matches. Any run of eight or more normalized characters of the credential's
+ * secret part withholds the prose, so a partial echo whose punctuation leaves fewer than eight is
+ * shown; that is accepted. The known public type prefix, such as `adc_refresh_`, is not secret, so
+ * mentioning it alone never does.
  */
 export function withholdRevealingProse(error: AppError, credentials: readonly string[]): AppError {
   const recorded = SERVER_PROSE.get(error);
   if (!recorded) return error;
-  const fieldViews = collectStrings([recorded.fields, error.message, error.details]).map(
-    proseViews,
-  );
-  const joinedViews = PROSE_VIEW_KINDS.map((kind) =>
-    fieldViews.map((views) => views[kind]).join(''),
-  );
-  const views = [...new Set([...fieldViews.flat(), ...joinedViews])];
+  if (!recorded.fields.every(isPlainServerText)) return recorded.withheld;
+  const strings = collectStrings([recorded.fields, error.message, error.details]);
+  const views = [...strings, strings.join('')];
   const texts = views.map(comparable);
   return credentials.some((credential) => {
     if (credential && views.some((view) => view.includes(credential))) return true;
@@ -163,43 +160,14 @@ export function withholdRevealingProse(error: AppError, credentials: readonly st
     : error;
 }
 
-// Enough for a value encoded once by the server and again by a proxy or logger in between.
-const MAX_PERCENT_DECODE_ROUNDS = 4;
-// ANSI CSI and OSC sequences, in their 7-bit and 8-bit forms, and the two-byte escapes.
-const TERMINAL_FORMATTING =
-  // eslint-disable-next-line no-control-regex
-  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)?|\u001b[@-Z\\-_]/g;
+// A percent escape, or the start of one at the end of a field, so an escape split across fields
+// counts too; a C0 or C1 control character, which starts terminal formatting; or a format character,
+// such as a bidirectional override.
+// eslint-disable-next-line no-control-regex
+const NOT_PLAIN_TEXT = /%(?:[0-9a-f]{2}|[0-9a-f]?$)|[\u0000-\u001f\u007f-\u009f]|\p{Cf}/iu;
 
-// Each decode round, as sent and with terminal formatting removed.
-const PROSE_VIEW_KINDS = Array.from({ length: 2 * (MAX_PERCENT_DECODE_ROUNDS + 1) }, (_, k) => k);
-
-/**
- * The text as the server sent it, and as a reader would see it: percent-decoded up to a few rounds,
- * and with terminal formatting removed. Escape digits and color parameters are letters and digits
- * after normalization, so without these views they would split an echoed credential into runs too
- * short to match. Views are indexed by kind, so the same kind of every field can be joined. A text
- * with fewer decode rounds repeats its last one. Each view is no longer than the text.
- */
-function proseViews(text: string): string[] {
-  const decoded = [text];
-  for (let round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round += 1) {
-    const last = decoded.at(-1)!;
-    decoded.push(/%[0-9a-f]{2}/i.test(last) ? decodePercentEscapes(last) : last);
-  }
-  return decoded.flatMap((view) => [view, view.replaceAll(TERMINAL_FORMATTING, '')]);
-}
-
-/** Decodes each run of percent escapes, as UTF-8 when it is valid and byte by byte otherwise. */
-function decodePercentEscapes(text: string): string {
-  return text.replaceAll(/(?:%[0-9a-f]{2})+/gi, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run.replaceAll(/%([0-9a-f]{2})/gi, (_, hex: string) =>
-        String.fromCharCode(Number.parseInt(hex, 16)),
-      );
-    }
-  });
+function isPlainServerText(field: unknown): boolean {
+  return typeof field !== 'string' || !NOT_PLAIN_TEXT.test(field);
 }
 
 function comparable(text: string): string {
