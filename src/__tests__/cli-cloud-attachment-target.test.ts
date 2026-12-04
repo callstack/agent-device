@@ -227,39 +227,51 @@ test('a repeat connect releases a replacement lease granted on another target', 
   expect(readRemoteConnectionState(location)?.leaseId).toBe(committedLease);
 });
 
-test('a lease refused after the broker ended the booking counts as released, so connect books again', async () => {
-  const env = cloudEnv();
-  const location = locationOf(env);
-  const broker = stubCloudApi(proxyFrontDevice);
-  const front = withLeaseAllocation();
-  const failed = await runCliCapture(connectArgs, {
-    env,
-    sendToDaemon: async (req) => {
-      if (req.command === 'lease_allocate') {
-        return { ok: false, error: { code: 'COMMAND_FAILED', message: 'No device is free.' } };
-      }
-      if (req.command === 'lease_release') {
-        return { ok: false, error: { code: 'COMMAND_FAILED', message: 'Front unreachable.' } };
-      }
-      return await front(req);
-    },
-  });
-  expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('unconfirmed');
-  expect(readCloudConnection(location)).toMatchObject({ rollback: true, brokerReleased: true });
+test.each([
+  ['a revoked token', undefined],
+  ['LEASE_SCOPE_REQUIRED', 'LEASE_SCOPE_REQUIRED'],
+  ['LEASE_SCOPE_MISMATCH', 'LEASE_SCOPE_MISMATCH'],
+])(
+  'connect keeps a failed connect fenced when the front refuses its release for %s after an earlier broker end',
+  async (_refusal, reason) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    const broker = stubCloudApi(proxyFrontDevice);
+    const front = withLeaseAllocation();
+    const failed = await runCliCapture(connectArgs, {
+      env,
+      sendToDaemon: async (req) => {
+        if (req.command === 'lease_allocate') {
+          return { ok: false, error: { code: 'COMMAND_FAILED', message: 'No device is free.' } };
+        }
+        if (req.command === 'lease_release') {
+          return { ok: false, error: { code: 'COMMAND_FAILED', message: 'Front unreachable.' } };
+        }
+        return await front(req);
+      },
+    });
+    expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('unconfirmed');
+    expect(readCloudConnection(location)).toMatchObject({ rollback: true, brokerReleased: true });
 
-  // The ended booking revoked the attachment token: the front now refuses the release.
-  const connected = await runCliCapture(connectArgs, {
-    env,
-    sendToDaemon: async (req) =>
-      req.command === 'lease_release' && req.meta?.leaseId === failed.calls[0]?.meta?.leaseId
-        ? { ok: false, error: { code: 'UNAUTHORIZED', message: 'Token revoked.' } }
-        : await front(req),
-  });
-  expect(connected.code, connected.stdout).toBeNull();
-  expect(connected.calls[0]?.command).toBe('lease_release');
-  expect(readCloudConnection(location)?.phase).toBe('committed');
-  expect(brokerCalls(broker)).toEqual(['POST', 'DELETE', 'POST']);
-});
+    // A refusal confirms neither the release nor the lease's absence.
+    const refused = await runCliCapture(connectArgs, {
+      env,
+      sendToDaemon: async (req) =>
+        req.command === 'lease_release'
+          ? {
+              ok: false,
+              error: { code: 'UNAUTHORIZED', message: 'Refused.', details: { reason } },
+            }
+          : await front(req),
+    });
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stdout).error.details.cleanup).toBe('unconfirmed');
+    expect(refused.calls.map(({ command }) => command)).toEqual(['lease_release']);
+    expect(readCloudConnection(location)).toMatchObject({ rollback: true, brokerReleased: true });
+    // No new booking starts while the earlier lease is unconfirmed.
+    expect(brokerCalls(broker)).toEqual(['POST', 'DELETE']);
+  },
+);
 
 test('a stalled off-target rollback release ends at the connect deadline and broker cleanup still runs', async () => {
   const env = cloudEnv();
@@ -311,7 +323,7 @@ test('a stalled off-target rollback release ends at the connect deadline and bro
   expect(readCloudConnection(location)).toBeNull();
 });
 
-test('a lease release refused after a concurrent broker end counts as released', async () => {
+test('a lease release refused after a concurrent broker end keeps the failed connect fenced', async () => {
   const env = cloudEnv();
   const location = locationOf(env);
   const broker = stubCloudApi(proxyFrontDevice);
@@ -340,10 +352,10 @@ test('a lease release refused after a concurrent broker end counts as released',
       return await front(req);
     },
   });
-  expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('released');
+  expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('unconfirmed');
   expect(brokerCalls(broker)).toEqual(['POST', 'DELETE']);
-  expect(readCloudConnection(location)).toBeNull();
-  expect(readRemoteConnectionState(location)).toBeNull();
+  expect(readCloudConnection(location)).toMatchObject({ rollback: true, brokerReleased: true });
+  expect(readRemoteConnectionState(location)).not.toBeNull();
 });
 
 test.each([

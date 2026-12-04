@@ -46,7 +46,6 @@ import {
   CLOUD_CONNECTION_REASONS,
   cloudSessionEnded,
   readCloudConnection,
-  readProxyFrontAttachment,
   refuseContendedConnection,
   withConnectionLock,
   writeCloudConnection,
@@ -62,6 +61,7 @@ import {
   forgetUncommittedGeneration,
   openHostedGeneration,
   releaseCloudConnection,
+  releaseUncommittedLease,
   type CloudConnectionRelease,
   type HostedGenerationClose,
   type OpenedHostedGeneration,
@@ -91,12 +91,8 @@ import {
 } from '../connection/generated-config.ts';
 import { writeStderr } from '../process-exit.ts';
 import { isUnexpectedCloudApiAnswer, showsCloudServerProse } from '../cloud-response.ts';
-import {
-  acquireConnectionLease,
-  createLeaseLedger,
-  releaseProxyFrontConnectionLease,
-} from './connection-lease-transaction.ts';
-import { HOSTED_LEASE_RELEASE_TIMEOUT_MS, refusedGrantOf } from './hosted-lease-target.ts';
+import { acquireConnectionLease, createLeaseLedger } from './connection-lease-transaction.ts';
+import { refusedGrantOf } from './hosted-lease-target.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 import { reconcileHostedLease } from './connection-runtime.ts';
 import type { ResolvedConnectProfile } from '../connection/connect-provider-adapters.ts';
@@ -577,19 +573,7 @@ async function releaseLease(
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   const state = readRemoteConnectionState(location);
-  const proxyFront = readProxyFrontAttachment(location);
-  const leaseId = state?.leaseId ?? record?.hostedLeaseId;
-  if (proxyFront && state?.cloudSession && leaseId) {
-    const release = await releaseProxyFrontConnectionLease(
-      params.client,
-      { ...state, leaseId },
-      proxyFront,
-      HOSTED_LEASE_RELEASE_TIMEOUT_MS,
-    );
-    if (!release.released && !release.absent) {
-      throw new AppError('COMMAND_FAILED', 'The proxy front did not confirm the lease release.');
-    }
-  }
+  await releaseUncommittedLease(params.client, location, state, record);
   // A caller that has left the lock gets no late local cleanup.
   if (abandoned?.aborted) return;
   const transport = state?.cloudSession?.transport;

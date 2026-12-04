@@ -503,6 +503,50 @@ test('disconnect marks a pending connect it closes, so a retry keeps the connect
   }
 });
 
+test('disconnect fences a markerless failed connect from an earlier build until its proposed lease ends', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  stubCloudApi(proxyFrontDevice);
+  const front = withLeaseAllocation();
+  const failed = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) => {
+      if (req.command === 'lease_allocate') return failure('COMMAND_FAILED', 'No device is free.');
+      if (req.command === 'lease_release') return failure('COMMAND_FAILED', 'Front unreachable.');
+      return await front(req);
+    },
+  });
+  expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('unconfirmed');
+  const proposed = failed.calls[0]?.meta?.leaseId;
+  expect(readRemoteConnectionState(location)?.leaseId).toBeUndefined();
+  // An earlier 0.22 build closed the failed connect without the rollback marker.
+  const { rollback: _marker, ...leftover } = readCloudConnection(location)!;
+  writeCloudConnection(location, leftover);
+
+  const refused = await runCliCapture(['disconnect', '--json'], {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'lease_release' ? { ok: true, data: { released: false } } : await front(req),
+  });
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
+  expect(readCloudConnection(location)).toMatchObject({ phase: 'closing', rollback: true });
+  expect(readRemoteConnectionState(location)).not.toBeNull();
+
+  const released: unknown[] = [];
+  const ended = await runCliCapture(['disconnect', '--json'], {
+    env,
+    sendToDaemon: async (req) => {
+      if (req.command !== 'lease_release') return await front(req);
+      released.push(req.meta?.leaseId);
+      return { ok: true, data: { released: true } };
+    },
+  });
+  expect(ended.code, ended.stdout).toBeNull();
+  expect(released).toEqual([proposed]);
+  expect(readCloudConnection(location)).toBeNull();
+});
+
 test('disconnect retried after a stop keeps the committed best-effort lease release', async () => {
   const env = cloudEnv();
   const location = locationOf(env);

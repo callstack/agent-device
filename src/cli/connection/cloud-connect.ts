@@ -181,10 +181,8 @@ export async function closeHostedGeneration(
   ]);
   if (abandoned.aborted) logLateClose(location, lease, broker);
   if (broker.status !== 'fulfilled') return { kind: 'unconfirmed', cause: broker.reason };
-  // A booking the broker ended takes the lease's authority with it. Its end may revoke the token
-  // before the concurrent release arrives, so a refused token counts as released.
-  if (lease.status === 'fulfilled' || isAuthRefusal(lease.reason)) return { kind: 'released' };
-  return { kind: 'unconfirmed', cause: lease.reason };
+  if (lease.status !== 'fulfilled') return { kind: 'unconfirmed', cause: lease.reason };
+  return { kind: 'released' };
 }
 
 /** How the cleanup of an uncommitted generation ended, with the first failure when unconfirmed. */
@@ -220,10 +218,6 @@ function logLateClose(
     phase: 'hosted_close_late_result',
     data: { session: location.session, lease: outcome(lease), broker: outcome(broker) },
   });
-}
-
-function isAuthRefusal(error: unknown): boolean {
-  return error instanceof AppError && error.code === 'UNAUTHORIZED';
 }
 
 /**
@@ -312,13 +306,33 @@ function cloudAttempt(location: ConnectionLocation, record: CloudConnectionRecor
   };
 }
 
+/**
+ * Whether the record belongs to a connect that did not finish. An earlier build closed a failed
+ * connect without the marker: a proxy-front record that proposed a lease its candidate never held
+ * is unfinished too.
+ */
+function isUnfinishedConnect(
+  location: ConnectionLocation,
+  state: RemoteConnectionState | null,
+  record: CloudConnectionRecord,
+): boolean {
+  if (record.phase === 'pending' || record.rollback === true) return true;
+  return (
+    record.phase === 'closing' &&
+    record.hostedLeaseId !== undefined &&
+    !state?.leaseId &&
+    readProxyFrontAttachment(location) !== undefined
+  );
+}
+
 function markCloudConnectionClosing(
   location: ConnectionLocation,
   record: CloudConnectionRecord | null,
+  unfinished: boolean,
 ): void {
   if (!record) return;
   // The marker keeps an unfinished connect apart from a committed disconnect that a stop interrupted.
-  if (record.phase === 'pending') record.rollback = true;
+  if (unfinished) record.rollback = true;
   record.phase = 'closing';
   writeCloudConnection(location, record);
 }
@@ -330,33 +344,47 @@ export type CloudConnectionRelease = {
 };
 
 /**
- * Releases the lease of an uncommitted generation by its granted or proposed id, as connect
- * rollback does, and throws unless the front confirms the release or the lease's absence. A scope
- * or authorization refusal confirms neither: a release without the granted device key is refused.
+ * Releases the proxy-front lease of an uncommitted generation by its granted or proposed id. Connect
+ * cleanup and disconnect share this rule: only a confirmed release or the lease's absence ends it,
+ * and anything else throws. A scope or authorization refusal confirms neither.
  */
+export async function releaseUncommittedLease(
+  client: AgentDeviceClient,
+  location: ConnectionLocation,
+  state: RemoteConnectionState | null,
+  record: CloudConnectionRecord | null,
+): Promise<void> {
+  const proxyFront = readProxyFrontAttachment(location);
+  const leaseId = state?.leaseId ?? record?.hostedLeaseId;
+  if (!proxyFront || !state?.cloudSession || !leaseId) return;
+  const release = await releaseProxyFrontConnectionLease(
+    client,
+    { ...state, leaseId },
+    proxyFront,
+    HOSTED_LEASE_RELEASE_TIMEOUT_MS,
+  );
+  if (!release.released && !release.absent) {
+    throw new AppError('COMMAND_FAILED', 'The proxy front did not confirm the lease release.');
+  }
+}
+
+/** Disconnect keeps the fence of an unfinished connect until its lease release is confirmed. */
 async function confirmUncommittedLeaseRelease(
   client: AgentDeviceClient,
   location: ConnectionLocation,
   state: RemoteConnectionState | null,
   record: CloudConnectionRecord,
 ): Promise<void> {
-  const proxyFront = readProxyFrontAttachment(location);
-  const leaseId = state?.leaseId ?? record.hostedLeaseId;
-  if (!proxyFront || !state?.cloudSession || !leaseId) return;
-  let failure: unknown;
   try {
-    const release = await releaseProxyFrontConnectionLease(
-      client,
-      { ...state, leaseId },
-      proxyFront,
-      HOSTED_LEASE_RELEASE_TIMEOUT_MS,
-    );
-    if (release.released || release.absent) return;
+    await releaseUncommittedLease(client, location, state, record);
   } catch (error) {
-    failure = error;
+    throw unconfirmedRollback(error);
   }
+}
+
+function unconfirmedRollback(failure: unknown): AppError {
   const codes = cleanupFailureCodes(failure);
-  throw new AppError(
+  return new AppError(
     'COMMAND_FAILED',
     'Could not confirm that the lease an earlier connect left has ended.',
     {
@@ -482,8 +510,8 @@ export async function releaseCloudConnection(options: {
   }
   // A failed or unfinished connect keeps its fence and credential until its lease release is
   // confirmed, as connect rollback requires. The broker end is confirmed once this point is reached.
-  const uncommitted = record !== null && (record.phase === 'pending' || record.rollback === true);
-  markCloudConnectionClosing(location, record);
+  const uncommitted = record !== null && isUnfinishedConnect(location, state, record);
+  markCloudConnectionClosing(location, record, uncommitted);
   if (uncommitted) await confirmUncommittedLeaseRelease(client, location, state, record);
   // The lease release needs the attachment token. If it fails, the front ends the lease by TTL.
   const leaseReleaseError = uncommitted
