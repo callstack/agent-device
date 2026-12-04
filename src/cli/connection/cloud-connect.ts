@@ -227,14 +227,17 @@ function logLateClose(
 
 /**
  * Refuses to look up an uncommitted generation with another origin or account: its recovery key
- * means nothing there, so an absent session would prove nothing.
+ * means nothing there, so an absent session would prove nothing. After a confirmed cloud end no
+ * lookup proves the owner, so only a record that names its account lets that account release the
+ * lease; an unbound one is left to `disconnect --forget`.
  */
 export function assertUncommittedGenerationAccess(
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
 ): void {
-  // A confirmed cloud end needs no lookup, so only local cleanup remains.
-  if (record.brokerReleased) return;
+  if (record.brokerReleased && record.accountBinding === undefined) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
+  }
   assertCloudConnectionCaller(record, access);
 }
 

@@ -279,12 +279,38 @@ test('a connect a crash left under another account is never looked up or replace
   expect(readCloudConnection(locationOf(env))).toEqual(leftover);
 });
 
+test('a connect after a confirmed release proof without an account binding needs forget first', async () => {
+  const env = cloudEnv();
+  const leftover = {
+    session: 'cloud-qa',
+    generation: 'crashed-generation',
+    origin: 'https://cloud.example',
+    id: '00000000-0000-4000-8000-0000000000aa',
+    phase: 'closing' as const,
+    brokerReleased: true as const,
+  };
+  writeCloudConnection(locationOf(env), leftover);
+  const broker = stubBroker();
+
+  // After the cloud end nothing shows who owns the lease, so no credential may release it.
+  const refused = await runCliCapture(connectArgs, { env });
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    details: { reason: 'cloud_connection_credential_mismatch' },
+    hint: expect.stringMatching(/disconnect --forget/),
+  });
+  expect(broker.methods()).toEqual([]);
+  expect(readCloudConnection(locationOf(env))).toEqual(leftover);
+
+  const forgotten = await runCliCapture(['disconnect', '--forget', '--session', 'cloud-qa'], {
+    env,
+  });
+  expect(forgotten.code, forgotten.stdout).toBeNull();
+  const connected = await runCliCapture(connectArgs, { env });
+  expect(connected.code, connected.stdout).toBeNull();
+  expect(broker.methods()[0]).toBe('POST /v1/sessions');
+});
+
 test.each([
-  {
-    shape: 'a confirmed release proof',
-    record: { phase: 'closing' as const, brokerReleased: true as const },
-    calls: ['POST /v1/sessions'],
-  },
   {
     shape: 'an unbound pending record',
     record: { phase: 'pending' as const, fingerprint: 'f' },

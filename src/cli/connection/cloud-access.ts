@@ -8,12 +8,15 @@ import {
   readStoredCliSession,
   resolveCliSessionAccess,
 } from '../auth-session.ts';
+import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import { containsCloudCredential } from '../cloud-response.ts';
 import { parseCloudOrigin } from '../cloud-origin.ts';
 import { cloudApiKeyRequired, resolveBoundCloudApiKey } from './cloud-catalog-access.ts';
 import {
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_REASONS,
+  readCloudConnection,
+  samePairedBooking,
   type CloudConnectionRecord,
 } from './cloud-connection-record.ts';
 
@@ -135,6 +138,22 @@ export function admitHostedCaller(
   const verifiable = booking.accountBinding !== undefined;
   if (purpose === 'use' && !verifiable) throw credentialMismatch();
   return { mayUseSavedCredentials: verifiable };
+}
+
+/**
+ * Admits a caller to use the saved booking that `binding` names. The record must still pair with
+ * that binding, so a replacement between the two reads is refused, not mixed.
+ */
+export function admitPairedHostedCaller(
+  location: { stateDir: string; session: string },
+  binding: Pick<CloudSessionBinding, 'generation' | 'id'>,
+  env: EnvMap,
+): void {
+  const record = readCloudConnection(location);
+  if (!record || !samePairedBooking(binding, record)) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
+  admitHostedCaller({ stateDir: location.stateDir, env, booking: record }, 'use');
 }
 
 function presentsCloudCredential(stateDir: string, env: EnvMap): boolean {

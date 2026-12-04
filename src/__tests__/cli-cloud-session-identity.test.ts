@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import {
   readRemoteConnectionState,
   removeRemoteConnectionState,
+  writeRemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { removeCliSession, writeCliSession } from '../cli/auth-session.ts';
 import { createHash } from 'node:crypto';
@@ -516,5 +517,80 @@ test.each(sessions)(
     );
     expect(result.stdout).not.toContain(profile);
     expect(result.calls).toEqual([]);
+  },
+);
+
+/** The booking's environment without a session name, as a bare command sees it. */
+function bareForeignEnv(env: Env): Env {
+  const { AGENT_DEVICE_SESSION: _named, ...rest } = env;
+  return { ...rest, AGENT_DEVICE_CLOUD_API_KEY: foreignKey } as Env;
+}
+
+const bareCommands = [
+  ['open', 'Maps', '--json'],
+  ['snapshot', '--json'],
+];
+
+test('a bare command asks for the session before checking identity on a named-only booking', async () => {
+  const { env, location } = await book('cloud-qa', 'api-key');
+  for (const args of bareCommands) {
+    const result = await runCliCapture(args, { env: bareForeignEnv(env) });
+    expect(JSON.parse(result.stdout).error, args.join(' ')).toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { reason: 'REMOTE_SESSION_REQUIRED' },
+    });
+    expect(result.calls).toEqual([]);
+  }
+  expect(readCloudConnection(location)?.id).toBe(hostedDevice.id);
+});
+
+test.each([
+  ['expired', { deadlineAt: new Date(Date.now() - 1000).toISOString() }],
+  ['broker-released', { phase: 'closing', brokerReleased: true }],
+] as const)(
+  'a bare command asks for the session before checking identity on an unselected %s default',
+  async (_label, change) => {
+    const { env, location } = await book('default', 'api-key');
+    const record = { ...readCloudConnection(location)!, ...change };
+    writeCloudConnection(location, record as Parameters<typeof writeCloudConnection>[1]);
+    if ('deadlineAt' in change) {
+      // The saved state carries the deadline that selection reads.
+      const state = readRemoteConnectionState(location)!;
+      writeRemoteConnectionState({
+        stateDir: location.stateDir,
+        state: {
+          ...state,
+          cloudSession: { ...state.cloudSession!, deadlineAt: change.deadlineAt },
+        },
+      });
+    }
+    for (const args of bareCommands) {
+      const result = await runCliCapture(args, { env: bareForeignEnv(env) });
+      expect(JSON.parse(result.stdout).error, args.join(' ')).toMatchObject({
+        code: 'INVALID_ARGS',
+        details: { reason: 'REMOTE_SESSION_REQUIRED' },
+      });
+      expect(result.calls).toEqual([]);
+    }
+  },
+);
+
+test.each(sessions)(
+  "connect never releases the lease of session %s's unbound released booking",
+  async (session) => {
+    const { env, fetchMock, location } = await book(session, 'api-key');
+    const { accountBinding: _bound, ...unbound } = readCloudConnection(location)!;
+    const released = { ...unbound, phase: 'closing', brokerReleased: true };
+    writeCloudConnection(location, released as Parameters<typeof writeCloudConnection>[1]);
+    const result = await runCliCapture([...connectArgs, '--session', session], {
+      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: foreignKey },
+    });
+    expect(JSON.parse(result.stdout).error.details.reason).toBe(
+      'cloud_connection_credential_mismatch',
+    );
+    expect(result.calls).toEqual([]);
+    expect(brokerCalls(fetchMock)).toEqual([]);
+    expect(readCloudConnection(location)).toEqual(released);
+    expect(readRemoteConnectionState(location)?.cloudSession?.id).toBe(hostedDevice.id);
   },
 );

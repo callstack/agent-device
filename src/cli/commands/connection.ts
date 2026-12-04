@@ -4,10 +4,9 @@ import {
   readCloudConnection,
   refuseContendedConnection,
   removeCloudConnection,
-  samePairedBooking,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
-import { admitHostedCaller } from '../connection/cloud-access.ts';
+import { admitPairedHostedCaller } from '../connection/cloud-access.ts';
 import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
@@ -39,7 +38,6 @@ import {
   connectionPlatformMatchesSelection,
   narrowConnectionPlatform,
   writeRemoteConnectionState,
-  type CloudSessionBinding,
   type RemoteConnectionState,
   type RemoteConnectionRequestMetadata,
 } from '@agent-device/remote/remote-connection-state';
@@ -723,8 +721,9 @@ export const connectionCommand: ClientCommandHandler = async ({ positionals, fla
     await writeNoRemoteConnectionOutput(flags, session);
     return true;
   }
+  // A hosted connection shows its lease, device and vendor only to a caller admitted to use it.
   if (state.cloudSession) {
-    admitHostedStatusCaller({ stateDir, session: state.session }, state.cloudSession, host);
+    admitPairedHostedCaller({ stateDir, session: state.session }, state.cloudSession, host.env);
   }
   // Reading a stored record dispatches nothing, so a plugin this host lacks is not this command's
   // answer; the provider's declared capabilities come from the plugin when it is loaded, and from the
@@ -785,23 +784,6 @@ function formatProviderReleaseWarning(warning: unknown): string | undefined {
   if (typeof entry.message !== 'string' || entry.message.length === 0) return undefined;
   const code = typeof entry.code === 'string' && entry.code.length > 0 ? ` (${entry.code})` : '';
   return `Provider release warning${code}: ${entry.message}`;
-}
-
-/**
- * A hosted connection shows its lease, device and vendor only to a caller admitted to use it. The
- * caller is admitted against the record of the same generation and session ID as the state
- * that status reports, so a replacement between the two reads is refused, not mixed.
- */
-function admitHostedStatusCaller(
-  location: { stateDir: string; session: string },
-  binding: CloudSessionBinding,
-  host: HostEnvironment,
-): void {
-  const record = readCloudConnection(location);
-  if (!record || !samePairedBooking(binding, record)) {
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  }
-  admitHostedCaller({ stateDir: location.stateDir, env: host.env, booking: record }, 'use');
 }
 
 function readRequestedConnectionState(
