@@ -475,9 +475,8 @@ async function connectCloudProfile(
     }
   } catch (error) {
     const record = readCloudConnectionQuietly(location);
-    const cleanup = (
-      await timings.measure('cleanup', () => closeWithin(params, location, access))
-    ).kind;
+    const cleanup = (await timings.measure('cleanup', () => closeWithin(params, location, access)))
+      .kind;
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
     if (error instanceof AppError) {
       error.details = {

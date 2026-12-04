@@ -20,7 +20,7 @@ test('rejecting a second tracked allocation preserves the first lease for rollba
       ledger.track({
         leaseId: 'second',
         rollbackOnFailure: true,
-    hosted: false,
+        hosted: false,
         release: async () => {
           released.push('second');
           return { released: true };
