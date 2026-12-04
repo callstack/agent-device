@@ -44,6 +44,16 @@ case "$HELPER" in
 esac
 
 APK_BASENAME="agent-device-android-$HELPER-helper-$VERSION.apk"
+UNSIGNED_ONLY="${AGENT_DEVICE_ANDROID_HELPER_UNSIGNED:-}"
+SIGNED_HELPERS_DIR="${AGENT_DEVICE_ANDROID_SIGNED_HELPERS_DIR:-}"
+if [ "$UNSIGNED_ONLY" = "1" ] && {
+  [ -n "$SIGNED_HELPERS_DIR" ] ||
+  [ -n "${AGENT_DEVICE_ANDROID_KEYSTORE:-}" ] ||
+  [ "${AGENT_DEVICE_ANDROID_HELPER_RELEASE:-}" = "1" ]
+}; then
+  echo "Unsigned Android helper compilation cannot use signing or release inputs." >&2
+  exit 1
+fi
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
@@ -106,6 +116,43 @@ VERSION_CODE="$(
     { print 1 }
   '
 )"
+
+report_apk() {
+  printf 'apk=%s\n' "$APK_PATH"
+  printf 'package=%s\n' "$PACKAGE_NAME"
+  printf 'version_code=%s\n' "$VERSION_CODE"
+}
+
+if [ -n "$SIGNED_HELPERS_DIR" ]; then
+  SIGNED_APK="$SIGNED_HELPERS_DIR/$APK_BASENAME"
+  EXPECTED_CERTIFICATE="${AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256:?A signed Android helper input requires a certificate fingerprint}"
+  if [ ! -f "$SIGNED_APK" ] || [ -L "$SIGNED_APK" ]; then
+    echo "Missing regular signed helper APK: $APK_BASENAME" >&2
+    exit 1
+  fi
+  CERTIFICATES="$("$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version "$MIN_SDK" --print-certs "$SIGNED_APK")"
+  ACTUAL_CERTIFICATE="$(printf '%s\n' "$CERTIFICATES" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')"
+  if [ "$ACTUAL_CERTIFICATE" != "$EXPECTED_CERTIFICATE" ]; then
+    echo "Signed Android helper certificate does not match the selected fingerprint: $APK_BASENAME" >&2
+    exit 1
+  fi
+
+  BADGING="$("$BUILD_TOOLS_DIR/aapt2" dump badging "$SIGNED_APK")"
+  PACKAGE_IDENTITY="$(printf '%s\n' "$BADGING" | sed -n '/^package: /p')"
+  case "$PACKAGE_IDENTITY" in
+    "package: name='$PACKAGE_NAME' versionCode='$VERSION_CODE' versionName='$VERSION' "*) ;;
+    *)
+      echo "Signed Android helper identity does not match the selected package and version: $APK_BASENAME" >&2
+      exit 1
+      ;;
+  esac
+
+  mkdir -p "$OUTPUT_DIR"
+  APK_PATH="$OUTPUT_DIR/$APK_BASENAME"
+  cp "$SIGNED_APK" "$APK_PATH"
+  report_apk
+  exit 0
+fi
 
 BUILD_DIR="$HELPER_DIR/build"
 CLASSES_DIR="$BUILD_DIR/classes"
@@ -172,6 +219,12 @@ zip -q -j "$UNSIGNED_APK" "$DEX_DIR/classes.dex"
 
 "$BUILD_TOOLS_DIR/zipalign" -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
 
+if [ "$UNSIGNED_ONLY" = "1" ]; then
+  cp "$ALIGNED_APK" "$APK_PATH"
+  report_apk
+  exit 0
+fi
+
 # Release builds sign with the keystore the caller supplies. A publishing job sets
 # AGENT_DEVICE_ANDROID_HELPER_RELEASE=1, and then a missing keystore fails the build. Any other
 # build gets a throwaway key that only this checkout holds, so its APK is never accepted as a
@@ -200,6 +253,4 @@ AGENT_DEVICE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" "$BUILD_TOOLS_DIR/apksigner"
 
 "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version "$MIN_SDK" "$APK_PATH"
 
-printf 'apk=%s\n' "$APK_PATH"
-printf 'package=%s\n' "$PACKAGE_NAME"
-printf 'version_code=%s\n' "$VERSION_CODE"
+report_apk

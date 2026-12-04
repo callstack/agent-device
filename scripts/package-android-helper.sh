@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 
+if [ "${AGENT_DEVICE_ANDROID_HELPER_UNSIGNED:-}" = "1" ]; then
+  echo "Cannot package an unsigned Android helper APK." >&2
+  exit 1
+fi
+
 HELPER="${AGENT_DEVICE_ANDROID_HELPER:-}"
 if [ -z "$HELPER" ]; then
   HELPER="${1:-}"

@@ -2,13 +2,93 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { test as vitestTest } from 'vitest';
 import { parse } from 'yaml';
+import { writeZipFixture } from '@agent-device/host-kit/archive-fixtures';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 const repo = path.resolve(import.meta.dirname, '../..');
 const workflows = ['release-ios-runner.yml', 'release-android-snapshot-helper.yml'];
 const test = vitestTest.skipIf(process.platform === 'win32');
+
+vitestTest(
+  'the unsigned Android helper checker rejects corrupted payloads and trailing bytes',
+  async () => {
+    const apk = path.join(mkdtempForTestSync('unsigned-android-helper-'), 'helper.apk');
+    await writeZipFixture(
+      apk,
+      ['AndroidManifest.xml', 'classes.dex', 'resources.arsc'].map((name) => ({
+        name,
+        mode: 0o100644,
+        data: 'fixture',
+      })),
+    );
+    const check = () =>
+      spawnSync(
+        process.execPath,
+        [path.join(repo, 'scripts/check-unsigned-android-helper.mjs'), apk],
+        {
+          encoding: 'utf8',
+        },
+      );
+    const valid = check();
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.match(valid.stdout, /^[a-f0-9]{64}\n$/);
+
+    const archive = fs.readFileSync(apk);
+    fs.appendFileSync(apk, 'trailing bytes');
+    const trailing = check();
+    assert.equal(trailing.status, 1, trailing.stderr);
+    assert.match(trailing.stderr, /ZIP directory ending at EOF/);
+
+    const firstPayload = 30 + Buffer.byteLength('AndroidManifest.xml');
+    archive.writeUInt8(archive.readUInt8(firstPayload) ^ 1, firstPayload);
+    fs.writeFileSync(apk, archive);
+    const corrupted = check();
+    assert.equal(corrupted.status, 1, corrupted.stderr);
+    assert.match(corrupted.stderr, /APK entry checksum or length mismatch/);
+  },
+);
+
+vitestTest(
+  'the unsigned Android helper checker rejects bytes after the deflate stream',
+  async () => {
+    const apk = path.join(mkdtempForTestSync('unsigned-android-helper-'), 'helper.apk');
+    const names = ['AndroidManifest.xml', 'classes.dex', 'resources.arsc'];
+    await writeZipFixture(
+      apk,
+      names.map((name) => ({ name, mode: 0o100644, data: 'fixture' })),
+    );
+    const archive = fs.readFileSync(apk);
+    const directoryStart = archive.readUInt32LE(archive.length - 6);
+    const directory = archive.subarray(directoryStart);
+    const lastEntry = 2 * 46 + Buffer.byteLength('AndroidManifest.xmlclasses.dex');
+    const lastLocal = directory.readUInt32LE(lastEntry + 42);
+    const payload = directoryStart - Buffer.byteLength('fixture');
+    const deflated = deflateRawSync(archive.subarray(payload, directoryStart));
+    const check = (packed: Buffer) => {
+      archive.writeUInt16LE(8, lastLocal + 8);
+      archive.writeUInt32LE(packed.length, lastLocal + 18);
+      directory.writeUInt16LE(8, lastEntry + 10);
+      directory.writeUInt32LE(packed.length, lastEntry + 20);
+      directory.writeUInt32LE(payload + packed.length, directory.length - 6);
+      fs.writeFileSync(apk, Buffer.concat([archive.subarray(0, payload), packed, directory]));
+      return spawnSync(
+        process.execPath,
+        [path.join(repo, 'scripts/check-unsigned-android-helper.mjs'), apk],
+        {
+          encoding: 'utf8',
+        },
+      );
+    };
+    const valid = check(deflated);
+    assert.equal(valid.status, 0, valid.stderr);
+    const trailing = check(Buffer.concat([deflated, Buffer.from('trailing')]));
+    assert.equal(trailing.status, 1, trailing.stderr);
+    assert.match(trailing.stderr, /unexpected bytes after APK deflate stream/);
+  },
+);
 
 type Step = {
   name: string;
@@ -43,6 +123,7 @@ function fixture(sdk: 'iphonesimulator' | 'watchsimulator' = 'iphonesimulator') 
     'sh',
     'touch',
     'cp',
+    'sed',
   ]) {
     const executable = (process.env.PATH ?? '')
       .split(path.delimiter)
@@ -381,4 +462,70 @@ test('a publishing helper build signs with the supplied keystore', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(f.env.FIXTURE_SIGNING_STORE, 'utf8'), keystore);
   assert.equal(fs.existsSync(f.env.FIXTURE_KEYTOOL_MARKER), false);
+});
+
+test('unsigned compilation writes the aligned APK and packaging refuses it', () => {
+  const f = androidBuildFixture('snapshot');
+  const output = path.join(f.root, 'output');
+  const env = { ...f.env, AGENT_DEVICE_ANDROID_HELPER_UNSIGNED: '1' };
+  const compiled = run(f.root, env, path.join(f.scripts, 'build-android-helper.sh'), [
+    '1.2.3',
+    output,
+  ]);
+  assert.equal(compiled.status, 0, compiled.stderr);
+  assert.equal(
+    fs.readFileSync(path.join(output, 'agent-device-android-snapshot-helper-1.2.3.apk'), 'utf8'),
+    'apk',
+  );
+  const attemptedPackage = run(f.root, env, path.join(f.scripts, 'package-android-helper.sh'), [
+    '1.2.3',
+    'v1.2.3',
+    output,
+  ]);
+  assert.notEqual(attemptedPackage.status, 0);
+  assert.match(attemptedPackage.stderr, /Cannot package an unsigned Android helper APK/);
+  assert.deepEqual(fs.readdirSync(output), ['agent-device-android-snapshot-helper-1.2.3.apk']);
+});
+
+test('release packaging preserves the signed helper bytes after checking certificate and identity', () => {
+  const f = androidBuildFixture('ime');
+  const signed = path.join(f.root, 'signed');
+  const output = path.join(f.root, 'output');
+  const version = '1.2.3';
+  const file = 'agent-device-android-ime-helper-1.2.3.apk';
+  const fingerprint = 'a'.repeat(64);
+  fs.mkdirSync(signed);
+  fs.writeFileSync(path.join(signed, file), 'release-signed APK bytes');
+  f.tool(
+    'apksigner',
+    `[ "$1" = verify ]
+printf '%s\\n' 'Signer #1 certificate SHA-256 digest: ${fingerprint}'`,
+  );
+  f.tool(
+    'aapt2',
+    `[ "$1" = dump ] && [ "$2" = badging ]
+printf '%s\\n' "package: name='com.callstack.agentdevice.imehelper' versionCode='1002003' versionName='1.2.3' platformBuildVersionCode='36'"`,
+  );
+  const env = {
+    ...f.env,
+    AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1',
+    AGENT_DEVICE_ANDROID_SIGNED_HELPERS_DIR: signed,
+    AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: fingerprint,
+  };
+  const script = path.join(f.scripts, 'package-android-helper.sh');
+  const result = run(f.root, env, script, [version, output]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(output, file), 'utf8'), 'release-signed APK bytes');
+  assert.equal(fs.existsSync(f.env.FIXTURE_AAPT_ARGS), false);
+
+  const otherFingerprint = 'b'.repeat(64);
+  const rejected = run(
+    f.root,
+    { ...env, AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: otherFingerprint },
+    script,
+    [version, path.join(f.root, 'rejected')],
+  );
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /certificate does not match/);
+  assert.equal(fs.existsSync(path.join(f.root, 'rejected', file)), false);
 });
