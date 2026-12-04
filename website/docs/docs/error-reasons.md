@@ -1127,6 +1127,8 @@ These reasons can come from more than one command.
 | --- | --- |
 | `connection_session_mismatch` | A saved connection file cannot be used for the session a command named: it names another session, a record from an older build cannot move to its session file because that file already exists, or the active-session pointer path holds a record whose owner is unproven. The refused file is kept, and so is the occupied session file. |
 | `connection_record_owner_unknown` | The session's own saved connection file, or the active-session pointer, could not be read or parsed, so no session is known to own it. It was neither replaced nor removed. |
+| `connection_record_changed` | The saved connection changed after the command selected it. Retry with --state-dir set to the state directory of the original command or its profile, and drop or replace the obsolete --remote-config. |
+| `connection_record_migration_unsupported` | A record from an older build cannot move to its session file, because the volume or the file's permissions refuse the hard link that moves it. The older file is kept. |
 
 ### Remote daemon
 

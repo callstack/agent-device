@@ -7,7 +7,10 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import { mkdtempForTestSync, pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
-import { readActiveConnectionState } from '@agent-device/remote/remote-connection-state';
+import {
+  readActiveConnectionState,
+  readRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 import { resolveProviderPlugins } from '@agent-device/plugins/registry';
 import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection';
 import revyl from '@agent-device/revyl';
@@ -227,4 +230,25 @@ test('connect revyl refuses a local app path and a device type before saving a p
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('generated connections frame NUL-delimited session and device values independently', async () => {
+  await startRevylVerificationStub();
+  const tempRoot = mkdtempForTestSync('agent-device-connect-identity-');
+  const stateDir = path.join(tempRoot, '.state');
+  const connect = async (session: string, device: string) => {
+    await connectWithGeneratedProviderProfile({
+      stateDir,
+      positionals: ['revyl'],
+      flags: { ...connectFlags, session, device },
+    });
+    const saved = readRemoteConnectionState({ stateDir, session });
+    assert.ok(saved?.clientId);
+    return saved;
+  };
+
+  const first = await connect('a\0b', 'c');
+  const second = await connect('a', 'b\0c');
+  assert.notEqual(first.clientId, second.clientId);
+  assert.notEqual(first.runId, second.runId);
 });

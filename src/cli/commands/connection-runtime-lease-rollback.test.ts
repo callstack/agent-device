@@ -12,6 +12,7 @@ import {
   seedConnectionState,
   type LeaseAllocateRequest,
 } from '../../__tests__/remote-connection.fixtures.ts';
+import { assertRecordChangedReachesCaller } from '../../__tests__/record-changed.fixtures.ts';
 import { materializeRemoteConnectionForCommand } from '../../__tests__/test-utils/materialize-connection.ts';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { AppError } from '@agent-device/kernel/errors';
@@ -364,4 +365,59 @@ test('a rollback whose release failed reports it on the Metro failure instead of
   });
 
   fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
+// Error output trims, bounds and collapses whitespace in hints, so the retry advice names no path.
+test.each([
+  ['a plain directory', '.state'],
+  ['a directory with a double space', 'Work  Devices/state'],
+  ['a 300-character directory', null],
+])('a stale open rolls back its own lease and keeps the successor, in %s', async (_label, leaf) => {
+  const workspace = connectionWorkspace('agent-device-open-stale-');
+  const { remoteConfigPath } = workspace;
+  const stateDir =
+    leaf === null
+      ? path.join(workspace.tempRoot, 'd'.repeat(Math.max(1, 300 - workspace.tempRoot.length - 1)))
+      : path.join(workspace.tempRoot, leaf);
+  if (leaf === null) assert.equal(stateDir.length, 300);
+  writeProfile(remoteConfigPath);
+  const replacementProfile = path.join(path.dirname(remoteConfigPath), 'replacement.json');
+  writeProfile(replacementProfile);
+  const location = { stateDir, session: 'adc-android' };
+  const release = recordedLeaseRelease();
+
+  await assert.rejects(
+    () =>
+      materializeRemoteConnectionForCommand({
+        host: createTestHostEnvironment(),
+        command: 'open',
+        flags: {
+          ...metroFlags(stateDir, remoteConfigPath),
+          metroPublicBaseUrl: undefined,
+          metroProxyBaseUrl: undefined,
+        },
+        client: createTestClient({
+          allocate: async (request) => {
+            seedConnectionState({
+              stateDir,
+              state: {
+                session: location.session,
+                remoteConfigPath: replacementProfile,
+                tenant: 'acme',
+                runId: 'replacement',
+              },
+            });
+            return grantedLease(request);
+          },
+          release: release.stub,
+        }),
+      }),
+    (error: AppError) => {
+      assertRecordChangedReachesCaller(error, stateDir);
+      return true;
+    },
+  );
+
+  assert.equal(readRemoteConnectionState(location)?.runId, 'replacement');
+  assert.equal(release.request?.leaseId, 'lease-1');
 });

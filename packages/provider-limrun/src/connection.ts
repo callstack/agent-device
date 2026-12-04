@@ -5,6 +5,7 @@ import {
   rejectRefusedProviderProfileFields,
   requireResolvedProfilePlatform,
 } from '@agent-device/contracts/provider-profile-fields';
+import { connectionIdentityDigests } from '@agent-device/contracts/lease-scope';
 import { leaseBackendForPlatform } from '@agent-device/kernel/contracts';
 import { AppError, PROVIDER_CREDENTIAL_REASONS } from '@agent-device/kernel/errors';
 import {
@@ -20,7 +21,7 @@ import {
 } from './device.ts';
 
 /** The flags and environment one `connect` call gives the provider. */
-type ConnectContext = Pick<PluginConnectionContext, 'flags' | 'env' | 'stateDir'>;
+type ConnectContext = Pick<PluginConnectionContext, 'flags' | 'env' | 'stateDir' | 'previousRunId'>;
 
 /** The connection callbacks Limrun answers `agent-device connect limrun` with. */
 export type LimrunConnection = Pick<PluginConnection, 'capabilities' | 'resolve' | 'verify'>;
@@ -64,7 +65,9 @@ function limrunConnectProfile(context: ConnectContext): RemoteConfigProfile {
     // A Limrun lease is scoped by its run and its provider, and no device is picked before
     // allocation, so the provider names no client of its own and the host's identity stands.
     clientId: undefined,
-    runId: flags.runId ?? limrunRunId(stateDir, flags.session ?? crypto.randomUUID()),
+    runId:
+      flags.runId ??
+      limrunRunId(stateDir, flags.session ?? crypto.randomUUID(), context.previousRunId),
     // The capture opt-in is read at lease allocation, so it must survive into later commands.
     providerNetworkLogs: flags.providerNetworkLogs,
     providerNetworkHosts: flags.providerNetworkHosts,
@@ -72,10 +75,10 @@ function limrunConnectProfile(context: ConnectContext): RemoteConfigProfile {
 }
 
 /** Keep the run identity of saved Limrun sessions so reconnect can reuse them. */
-function limrunRunId(stateDir: string, session: string): string {
-  const identity = [LIMRUN_PROVIDER, stateDir, session].join('\0');
-  const digest = crypto.createHash('sha256').update(identity).digest('hex');
-  return `${LIMRUN_PROVIDER}-${digest.slice(0, 16)}`;
+function limrunRunId(stateDir: string, session: string, previous: string | undefined): string {
+  const { current, earlier } = connectionIdentityDigests([LIMRUN_PROVIDER, stateDir, session]);
+  const legacyRun = `${LIMRUN_PROVIDER}-${earlier}`;
+  return previous === legacyRun ? legacyRun : `${LIMRUN_PROVIDER}-${current}`;
 }
 
 /**

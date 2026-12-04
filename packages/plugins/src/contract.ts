@@ -73,6 +73,8 @@ export type PluginConnectionContext = Readonly<{
   stateDir: string;
   cwd: string;
   env: Readonly<Record<string, string | undefined>>;
+  /** The saved run for the same provider and session on a non-forced reconnect. */
+  previousRunId?: string;
   /** The same host `setup` receives, built from this call's `env`; no runtime is set up. */
   host: ProviderPluginHost;
 }>;
