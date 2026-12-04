@@ -11,10 +11,11 @@ const CLI_SESSION_REUSE_REASONS = {
 } as const satisfies ReasonTable<'auth'>;
 
 /**
- * The stored CLI session that `auth login` keeps instead of signing in again: unexpired, and accepted
- * by its cloud for one token exchange. The exchange refuses a session from another configured origin.
- * A session the cloud refuses is not reusable, so the login proceeds. A cloud that cannot be asked
- * fails the login, because the session can be neither confirmed nor replaced.
+ * The stored CLI session that `auth login` keeps instead of signing in again: issued by the origin a
+ * fresh login would use, unexpired before and after the exchange, and accepted by its cloud with a
+ * live access token. A session the cloud refuses at any step of the exchange is not reusable, so the
+ * login proceeds. A cloud that cannot be asked fails the login, because the session can be neither
+ * confirmed nor replaced.
  */
 export async function readReusableCliSession(options: {
   stateDir: string;
@@ -37,7 +38,7 @@ export async function readReusableCliSession(options: {
   if (!status.authenticated || status.expired) return undefined;
   let access: Awaited<ReturnType<typeof resolveCliSessionAccess>>;
   try {
-    access = await resolveCliSessionAccess(options);
+    access = await resolveCliSessionAccess({ ...options, strict: true });
   } catch (error) {
     if (error instanceof AppError && error.code === 'UNAUTHORIZED') return undefined;
     throw new AppError(

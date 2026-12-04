@@ -474,12 +474,21 @@ export function summarizeCliSession(options: { stateDir: string; now?: () => num
   };
 }
 
+/**
+ * Exchanges the stored CLI session for an access token, or answers `null` when there is no
+ * unexpired session to exchange. `strict` is for a caller that reports the session itself as valid,
+ * as `auth login` does when it keeps one: the session must come from the origin a fresh login would
+ * use, every refusal propagates instead of falling back to an earlier token, and an exchange that
+ * ends with an expired access token or session answers `null`. Other callers only need a token for
+ * this command, so a later optional refresh may fail and keep the earlier one.
+ */
 export async function resolveCliSessionAccess(options: {
   stateDir: string;
   flags: CliFlags;
   env: EnvMap;
   io?: AuthIo;
   catalog?: true;
+  strict?: true;
 }): Promise<{
   accessToken: string;
   sessionId: string;
@@ -491,11 +500,12 @@ export async function resolveCliSessionAccess(options: {
   catalogCredentials?: ReadonlySet<string>;
   credentialSaved: boolean;
 } | null> {
-  const { env, flags, io, stateDir } = options;
+  const { env, flags, io, stateDir, strict } = options;
   // This read only asks whether there is a session to exchange, so a command that has none takes no
   // lock and writes nothing. The credential is read again once the lock is held.
   const stored = readExchangeableCliSession(stateDir);
   if (!stored || isExpired(stored.expiresAt, io?.now)) return null;
+  if (strict && !(await issuedByLoginOrigin(stored, env))) return null;
   await assertStoredSessionDestination(stored, env);
   // A refresh read is not a change the cloud will not repeat: a wait that times out fails with its
   // typed reason, and the next command asks again.
@@ -505,8 +515,16 @@ export async function resolveCliSessionAccess(options: {
     async () => {
       const session = readExchangeableCliSession(stateDir);
       if (!session || isExpired(session.expiresAt, io?.now)) return null;
+      if (strict && !(await issuedByLoginOrigin(session, env))) return null;
       await assertStoredSessionDestination(session, env);
-      return await exchangeCliSessionAccess({ stateDir, session, flags, io, catalogCredentials });
+      return await exchangeCliSessionAccess({
+        stateDir,
+        session,
+        flags,
+        io,
+        catalogCredentials,
+        strict,
+      });
     },
     { io },
   );
@@ -523,6 +541,16 @@ export async function resolveCliSessionAccess(options: {
     // The refresh went to the stored URL. A same-origin override still names the connection.
     cloudBaseUrl: await resolveCloudBaseUrl(env, exchanged.session.cloudBaseUrl),
   };
+}
+
+/**
+ * Whether the session was issued by the origin a fresh `auth login` would sign in to: the override
+ * when one is set, otherwise the default cloud. A session from any other origin is not the one the
+ * user asked to be signed in to, even when the credential could still be sent to its issuer.
+ */
+async function issuedByLoginOrigin(session: CliSessionRecord, env: EnvMap): Promise<boolean> {
+  const loginOrigin = new URL(await resolveCloudBaseUrl(env)).origin;
+  return loginOrigin === new URL(await resolveCloudBaseUrl({}, session.cloudBaseUrl)).origin;
 }
 
 /**
@@ -551,26 +579,53 @@ async function assertStoredSessionDestination(
   );
 }
 
-/**
- * Exchanges a session's stored credential for an access token and answers with the token and the
- * session record the exchange leaves behind: the last one known saved, not one a failed write only
- * changed in memory. When the cloud rotates the credential, the next exchange asks with the
- * replacement even when storing it failed. The session file lock is held here, so the caller's write
- * of the record it exchanges cannot be separated from this exchange.
- */
-async function exchangeCliSessionAccess(options: {
+type CliSessionExchange = {
+  accessToken: string;
+  expiresAt?: string;
+  session: CliSessionRecord;
+  credentialSaved: boolean;
+};
+type CliSessionExchangeOptions = {
   stateDir: string;
   session: CliSessionRecord;
   flags: CliFlags;
   io?: AuthIo;
   catalogCredentials?: Set<string>;
-}): Promise<{
-  accessToken: string;
-  expiresAt?: string;
-  session: CliSessionRecord;
-  credentialSaved: boolean;
-}> {
-  const { flags, io, stateDir, catalogCredentials } = options;
+  strict?: true;
+};
+
+/**
+ * Exchanges a session's stored credential for an access token and answers with the token and the
+ * session record the exchange leaves behind: the last one known saved, not one a failed write only
+ * changed in memory. When the cloud rotates the credential, the next exchange asks with the
+ * replacement even when storing it failed. The session file lock is held here, so the caller's write
+ * of the record it exchanges cannot be separated from this exchange. A strict exchange answers
+ * `null` unless it ends with a live access token and an unexpired session, checked with the same rule
+ * as the stored record: a rotation can carry a session expiry that is already past.
+ */
+async function exchangeCliSessionAccess(
+  options: CliSessionExchangeOptions & { strict?: undefined },
+): Promise<CliSessionExchange>;
+async function exchangeCliSessionAccess(
+  options: CliSessionExchangeOptions,
+): Promise<CliSessionExchange | null>;
+async function exchangeCliSessionAccess(
+  options: CliSessionExchangeOptions,
+): Promise<CliSessionExchange | null> {
+  const { asked, tokenExpired, ...exchanged } = await runCliSessionExchanges(options);
+  const now = options.io?.now;
+  if (options.strict && (tokenExpired || isExpired(asked.expiresAt, now))) return null;
+  return exchanged;
+}
+
+/**
+ * The exchanges behind `exchangeCliSessionAccess`, with the record the last one asked with and
+ * whether the token it answers with is already expired.
+ */
+async function runCliSessionExchanges(
+  options: CliSessionExchangeOptions,
+): Promise<CliSessionExchange & { asked: CliSessionRecord; tokenExpired: boolean }> {
+  const { flags, io, stateDir, catalogCredentials, strict } = options;
   // `asked` follows cloud rotation. `saved` follows the file, which may be behind after a write fails.
   const file = { holds: options.session as CliSessionRecord | null };
   let asked = options.session;
@@ -587,9 +642,18 @@ async function exchangeCliSessionAccess(options: {
         refuseRedirects: catalogCredentials !== undefined,
       });
     } catch (error) {
-      // A failed optional refresh keeps the earlier token unless its session was refused.
-      if (!received || refreshRejected(error, catalogCredentials !== undefined)) throw error;
-      return { ...received, session: saved, credentialSaved: asked === saved };
+      // A failed optional refresh keeps the earlier token unless its session was refused. A strict
+      // exchange has no optional refresh: the earlier token was expired, so the refusal stands.
+      if (!received || strict || refreshRejected(error, catalogCredentials !== undefined)) {
+        throw error;
+      }
+      return {
+        ...received,
+        session: saved,
+        credentialSaved: asked === saved,
+        asked,
+        tokenExpired: true,
+      };
     }
     catalogCredentials?.add(refreshed.accessToken);
     const rotation = readCredentialRotation(refreshed, asked.refreshCredential);
@@ -608,9 +672,10 @@ async function exchangeCliSessionAccess(options: {
       accessToken: refreshed.accessToken,
       ...(hasToken(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
     };
-    if (!isExpired(refreshed.expiresAt, io?.now) || exchange >= MAX_CLI_SESSION_TOKEN_EXCHANGES) {
+    const tokenExpired = isExpired(refreshed.expiresAt, io?.now);
+    if (!tokenExpired || exchange >= MAX_CLI_SESSION_TOKEN_EXCHANGES) {
       // A rotation this command could not save leaves the file behind what the cloud now accepts.
-      return { ...received, session: saved, credentialSaved: asked === saved };
+      return { ...received, session: saved, credentialSaved: asked === saved, asked, tokenExpired };
     }
   }
 }

@@ -103,3 +103,112 @@ test('a rotation for a session a logout removed mid-exchange is not reported as 
       error instanceof AppError && error.details?.reason === 'cli_session_renewal_unsaved',
   );
 });
+
+function refreshSequence(answers: Array<() => Response | Promise<Response>>) {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    io: {
+      now: () => Date.parse('2026-06-01T00:00:00.000Z'),
+      fetch: async () => {
+        const answer = answers[Math.min(calls, answers.length - 1)]!;
+        calls += 1;
+        return await answer();
+      },
+    },
+  };
+}
+
+const json =
+  (body: unknown, status = 200) =>
+  () =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+const expiredToken = json({ accessToken: 'access-stale', expiresAt: '2026-01-01T00:00:00.000Z' });
+
+test.each([
+  ['a bare 401', json({}, 401)],
+  ['a bare 403', json({}, 403)],
+  ['a tokenless 200', json({})],
+  ['another expired token', expiredToken],
+])(
+  'stored-session reuse signs in again when the retry after an expired token answers with %s',
+  async (_label, retry) => {
+    // The first exchange returns an expired token, so it is asked again. That expired token must not
+    // be reported as a confirmed session when the retry does not confirm it.
+    const stateDir = mkdtempForTestSync('agent-device-auth-reuse-retry-');
+    storedSession(stateDir);
+    const sequence = refreshSequence([expiredToken, retry]);
+    assert.equal(
+      await readReusableCliSession({ stateDir, env, flags, io: sequence.io }),
+      undefined,
+    );
+    assert.equal(sequence.calls(), 2);
+  },
+);
+
+test('stored-session reuse fails as unverified when the retry after an expired token cannot reach the cloud', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-reuse-retry-offline-');
+  storedSession(stateDir);
+  const sequence = refreshSequence([
+    expiredToken,
+    () => {
+      throw new TypeError('fetch failed');
+    },
+  ]);
+  await assert.rejects(
+    readReusableCliSession({ stateDir, env, flags, io: sequence.io }),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'cli_session_unverified',
+  );
+});
+
+test('stored-session reuse signs in again when the rotation reports the session already expired', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-reuse-rotated-expired-');
+  storedSession(stateDir);
+  const sequence = refreshSequence([
+    json({
+      accessToken: 'access-live',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      refreshCredential: 'refresh-new',
+      cliSession: { expiresAt: '2026-05-31T00:00:00.000Z' },
+    }),
+  ]);
+  assert.equal(await readReusableCliSession({ stateDir, env, flags, io: sequence.io }), undefined);
+});
+
+test('stored-session reuse keeps a session the retry confirms with a live token', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-reuse-retry-live-');
+  storedSession(stateDir);
+  const sequence = refreshSequence([
+    expiredToken,
+    json({ accessToken: 'access-live', expiresAt: '2099-01-01T00:00:00.000Z' }),
+  ]);
+  const reused = await readReusableCliSession({ stateDir, env, flags, io: sequence.io });
+  assert.equal(reused?.sessionId, 'cli-1');
+});
+
+test('stored-session reuse ignores a custom-cloud session once the override is unset', async () => {
+  // A fresh auth login with no override signs in to the default cloud, so a session issued by the
+  // custom cloud is not the one asked for. Nothing is sent to either cloud.
+  const stateDir = mkdtempForTestSync('agent-device-auth-reuse-default-origin-');
+  storedSession(stateDir);
+  const sequence = refreshSequence([
+    json({ accessToken: 'access-live', expiresAt: '2099-01-01T00:00:00.000Z' }),
+  ]);
+  assert.equal(
+    await readReusableCliSession({ stateDir, env: {}, flags, io: sequence.io }),
+    undefined,
+  );
+  assert.equal(sequence.calls(), 0);
+  // The same origin with another path is still the issuer.
+  const reused = await readReusableCliSession({
+    stateDir,
+    env: { AGENT_DEVICE_CLOUD_BASE_URL: `${cloudBaseUrl}/api` },
+    flags,
+    io: sequence.io,
+  });
+  assert.equal(reused?.sessionId, 'cli-1');
+});
