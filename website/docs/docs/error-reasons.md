@@ -117,6 +117,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
 | `connect_timeout` | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step. |
 | `connect_cancelled` | The caller interrupted connect before the hosted device was ready. |
 | `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
@@ -728,6 +729,7 @@ These reasons can come from more than one command.
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
 
 ### Command flags
 

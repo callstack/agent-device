@@ -41,7 +41,7 @@ export async function readCloudJsonResponse<T>(
   }
   if (!response.ok) {
     // A marker the caller recognizes is its answer to this request, so it is read before the status
-    // is rejected generically. The failure it raises is the caller's own: no body text is copied.
+    // is rejected generically. The failure it raises is the caller's own: it copies only fields the caller validated.
     throw (
       options.classifyRejectedBody?.(parsed) ??
       rejectedCloudRequest(status, options.rejectedMessage)
