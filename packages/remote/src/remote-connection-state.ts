@@ -5,7 +5,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { resolveRemoteConfigPath, resolveRemoteConfigProfile } from './remote-config-core.ts';
 import type { RemoteConfigProfile } from './remote-config-schema.ts';
-import { sessionIdentityDigests } from '@agent-device/kernel/connection-identity';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   deviceIdentityFlag,
@@ -35,6 +34,7 @@ import {
   leaseScopeToConnectionMetadata,
   parseLeaseDeviceKey,
   remoteSessionRequiredError,
+  sessionIdentityDigests,
 } from '@agent-device/contracts/lease-scope';
 import {
   activeConnectionStatePath,

@@ -1,5 +1,5 @@
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
-import { connectionIdentityDigests } from '@agent-device/kernel/connection-identity';
+import { connectionIdentityDigests } from '@agent-device/contracts/lease-scope';
 import type { CliFlags } from '@agent-device/contracts/command';
 
 /** The client ID that stands for `parts`. `stored` is kept when an earlier build derived it from them. */

@@ -517,39 +517,60 @@ export const disconnectCommand: ClientCommandHandler = async ({
         const state = readRemoteConnectionState(location);
         return await disconnectForget({ client, location, state, host }, flags);
       }
-      const record = readCloudConnection(location);
-      const current = readRemoteConnectionState(location);
-      if (claimed && !claimed.cloudSession) {
-        assertRemoteConnectionRecord(location.session, current, claimed);
-      }
-      const state = record || current?.cloudSession || claimed?.cloudSession ? current : claimed;
-      if (record || state?.cloudSession) {
-        return await disconnectCloud({ location, state, record, host }, flags, client);
-      }
-      if (!state) {
-        await writeNoRemoteConnectionOutput(flags, flags.session ?? 'default');
-        return true;
-      }
-      requireLeasedConnectionSession(state, flags.session);
-      if (isLegacyCloudProfile(stateDir, state.remoteConfigPath)) {
-        if (
-          !current ||
-          current.leaseId !== state.leaseId ||
-          current.tenant !== state.tenant ||
-          current.runId !== state.runId ||
-          current.remoteConfigPath !== state.remoteConfigPath ||
-          !remoteConnectionLeaseIdentityMatches(current, state)
-        ) {
-          throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-        }
-        await disconnectLegacyCloud(flags, client, stateDir, current);
-        return true;
-      }
-      return await disconnectProvider(flags, client, stateDir, state);
+      return await disconnectClaimed({ client, host, location, claimed }, flags);
     },
     flags.forget ? undefined : () => refuseContendedConnection(location, 'disconnect', claimed),
   );
 };
+
+/** Tears down the claimed connection under its session lock, once it is still the saved one. */
+async function disconnectClaimed(
+  connection: {
+    client: ConnectionCommandParams['client'];
+    host: HostEnvironment;
+    location: { stateDir: string; session: string };
+    claimed: RemoteConnectionState | null;
+  },
+  flags: CliFlags,
+): Promise<boolean> {
+  const { client, host, location, claimed } = connection;
+  const { stateDir } = location;
+  const record = readCloudConnection(location);
+  const current = readRemoteConnectionState(location);
+  if (claimed && !claimed.cloudSession) {
+    assertRemoteConnectionRecord(location.session, current, claimed);
+  }
+  const state = record || current?.cloudSession || claimed?.cloudSession ? current : claimed;
+  if (record || state?.cloudSession) {
+    return await disconnectCloud({ location, state, record, host }, flags, client);
+  }
+  if (!state) {
+    await writeNoRemoteConnectionOutput(flags, flags.session ?? 'default');
+    return true;
+  }
+  requireLeasedConnectionSession(state, flags.session);
+  if (!isLegacyCloudProfile(stateDir, state.remoteConfigPath)) {
+    return await disconnectProvider(flags, client, stateDir, state);
+  }
+  if (!current || !isSameLegacyConnection(current, state)) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
+  await disconnectLegacyCloud(flags, client, stateDir, current);
+  return true;
+}
+
+function isSameLegacyConnection(
+  current: RemoteConnectionState,
+  claimed: RemoteConnectionState,
+): boolean {
+  return (
+    current.leaseId === claimed.leaseId &&
+    current.tenant === claimed.tenant &&
+    current.runId === claimed.runId &&
+    current.remoteConfigPath === claimed.remoteConfigPath &&
+    remoteConnectionLeaseIdentityMatches(current, claimed)
+  );
+}
 
 async function disconnectForget(
   connection: Parameters<typeof forgetCloudConnection>[0],

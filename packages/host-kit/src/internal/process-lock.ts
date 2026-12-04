@@ -16,21 +16,19 @@ import {
   type HostProcessIdentityObservation,
 } from './host-process.ts';
 import {
+  canObserveGuardHolder,
   classifyOwnerLiveness,
   classifyOwnerLivenessAsync,
   classifyOwnerLivenessFromObservation,
+  currentGuardPidNamespace,
   isProcessPid,
   ownerIdentityMatches,
   readCurrentOwnerIdentity,
   readCurrentOwnerIdentityAsync,
-  type OwnerLiveness,
-} from './owner-identity.ts';
-import {
-  canObserveGuardHolder,
-  currentGuardPidNamespace,
   readGuardHolder,
   type GuardHolder,
-} from './process-lock-guard-holder.ts';
+  type OwnerLiveness,
+} from './owner-identity.ts';
 import type {
   ProcessLockAcquisition,
   ProcessLockAttempt,

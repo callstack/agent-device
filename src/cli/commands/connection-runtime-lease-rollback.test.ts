@@ -400,7 +400,10 @@ test('a stale open rolls back its allocated lease and keeps the successor connec
           release: release.stub,
         }),
       }),
-    (error: AppError) => error.details?.reason === 'connection_record_changed',
+    (error: AppError) =>
+      error.details?.reason === 'connection_record_changed' &&
+      // Repeating the same explicit profile meets the conflicting-profile refusal instead.
+      String(error.details?.hint).includes('drop a --remote-config that names another profile'),
   );
 
   assert.equal(readRemoteConnectionState(location)?.runId, 'replacement');

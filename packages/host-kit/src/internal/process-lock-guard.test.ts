@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import * as diagnostics from './diagnostics.ts';
+import { currentGuardPidNamespace, procStatusProvesOwnPidNamespace } from './owner-identity.ts';
 import { acquireProcessLock, tryAcquireProcessLock, withProcessGuardSync } from './process-lock.ts';
 import {
   currentProcessOwner,
@@ -26,10 +27,7 @@ afterEach(() => {
 // later contender busy until a person removes the file.
 const DEAD_GUARD_HOLDER = {
   pid: 999_999_999,
-  pidNamespace:
-    process.platform === 'linux'
-      ? `${fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:${fs.readlinkSync('/proc/self/ns/pid')}`
-      : undefined,
+  pidNamespace: currentGuardPidNamespace(),
   startTime: null,
   token: '00000000-0000-4000-8000-000000000001',
 };
@@ -282,3 +280,44 @@ test.skipIf(process.platform !== 'linux')(
     assert.equal(fs.readFileSync(mutexPath, 'utf8'), holder);
   },
 );
+
+// A container can see an ancestor's proc mount. There, `/proc/self` can still name this pid, but
+// every other pid resolves in the ancestor namespace, so a holder's start time is someone else's.
+test.skipIf(process.platform !== 'linux')(
+  'a guard of this pid survives every reclaim path when proc is an ancestor mount',
+  async () => {
+    const lockDirPath = path.join(tmpDir, 'step.lock');
+    const mutexPath = path.join(tmpDir, 'step.reclaim.lock');
+    writeGuardOfEarlierOwnerOfThisPid(mutexPath);
+    const holder = fs.readFileSync(mutexPath, 'utf8');
+    const owner = currentProcessOwner();
+    const { readFileSync } = fs;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((target, options) =>
+      String(target) === '/proc/self/status'
+        ? `Name:\tnode\nNSpid:\t${process.pid}\t${process.pid}\n`
+        : readFileSync(target, options)) as typeof fs.readFileSync);
+
+    assert.equal(tryAcquireProcessLock({ lockDirPath, owner }).status, 'busy');
+    await assert.rejects(
+      () => acquireProcessLock({ lockDirPath, owner, timeoutMs: 30, pollMs: 1 }),
+      /Timed out/,
+    );
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 10_000));
+    assert.throws(
+      () => guarded(() => 'ran'),
+      (error: { details?: { reason?: string } }) =>
+        error.details?.reason === 'process_lock_timeout',
+    );
+    assert.equal(fs.readFileSync(mutexPath, 'utf8'), holder);
+  },
+);
+
+test('only a single NSpid entry naming this pid proves the proc mount is our namespace', () => {
+  const status = (nspid: string) => `Name:\tnode\nPid:\t42\nNSpid:${nspid}\nPPid:\t1\n`;
+  assert.equal(procStatusProvesOwnPidNamespace(status('\t42'), 42), true);
+  assert.equal(procStatusProvesOwnPidNamespace(status('\t42\t42'), 42), false);
+  assert.equal(procStatusProvesOwnPidNamespace(status('\t9000\t42'), 42), false);
+  assert.equal(procStatusProvesOwnPidNamespace(status('\t43'), 42), false);
+  assert.equal(procStatusProvesOwnPidNamespace('Name:\tnode\nPid:\t42\n', 42), false);
+});

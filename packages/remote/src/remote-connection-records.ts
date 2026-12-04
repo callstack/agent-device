@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { publishFileSync, withProcessGuardSync } from '@agent-device/host-kit/file';
-import { shellQuote } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const REMOTE_CONNECTION_STATE_REASONS = {
@@ -16,7 +15,8 @@ const REMOTE_CONNECTION_STATE_REASONS = {
   // The session's own saved connection file, or the active-session pointer, could not be read or
   // parsed, so no session is known to own it. It was neither replaced nor removed.
   ownerUnknown: { reason: 'connection_record_owner_unknown' },
-  // The record changed after the command selected it.
+  // The saved connection changed after the command selected it. Retry with the session's current
+  // connection: drop a --remote-config that names another profile, or pass the current profile.
   changed: { reason: 'connection_record_changed' },
   // A record from an older build cannot move to its session file, because the volume or the file's
   // permissions refuse the hard link that moves it. The older file is kept.
@@ -107,7 +107,7 @@ export function recordChangedError(session: string): AppError {
   return new AppError('COMMAND_FAILED', 'The saved connection changed during this command.', {
     reason: REMOTE_CONNECTION_STATE_REASONS.changed.reason,
     session,
-    hint: 'Retry the command to use the current connection.',
+    hint: "Retry with the session's current connection: drop a --remote-config that names another profile, or pass the current profile.",
   });
 }
 
@@ -140,9 +140,15 @@ function migrationUnsupportedError(
       recordPath,
       targetPath,
       cause: cause.message,
-      hint: `After renaming the file, retry an unnamed disconnect with --session=${shellQuote(session)}. Rename ${recordPath} to ${targetPath} only if that path is empty.`,
+      hint: `After renaming the file, retry an unnamed disconnect with --session=${quoteShellWord(session)}. Rename ${recordPath} to ${targetPath} only if that path is empty.`,
     },
   );
+}
+
+// The quoting of `shellQuote` from kernel/device-shell, kept local: the CLI entry evaluates this
+// file eagerly, and that import would add a module to its closure for one hint.
+function quoteShellWord(value: string): string {
+  return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
 
 export function isMissingPathError(error: unknown): boolean {

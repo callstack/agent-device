@@ -356,7 +356,7 @@ test('disconnect refuses a stale direct claim before contacting the daemon', asy
     () =>
       disconnectCommand({
         positionals: [],
-        flags: { help: false, version: false, stateDir, session },
+        flags: { json: false, help: false, version: false, stateDir, session },
         claimedConnection,
         client: createTestClient({ closeSession, release }),
       }),

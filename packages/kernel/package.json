@@ -13,10 +13,6 @@
       "types": "./src/collections.ts",
       "default": "./src/collections.ts"
     },
-    "./connection-identity": {
-      "types": "./src/connection-identity.ts",
-      "default": "./src/connection-identity.ts"
-    },
     "./contracts": {
       "types": "./src/contracts.ts",
       "default": "./src/contracts.ts"

@@ -26,6 +26,7 @@ Mixed access with the legacy host-kit protocol is unsupported.
   An exclusive per-token reap marker admits one reaper, and the reaper removes the guard only if it still names that token.
   An unattributable guard, a legacy directory guard, and a live holder remain retained.
   On Linux, a contender can judge a guard holder only in the same PID namespace on the same boot.
+  The contender must also read `/proc` from a mount of its own PID namespace: `NSpid` in `/proc/self/status` has one entry, equal to its PID.
   If that proof is missing, retain the guard.
 - Before an upgrade, stop every legacy process that uses the shared state or cache paths.
   While hardened users operate those paths, prevent legacy versions from returning.

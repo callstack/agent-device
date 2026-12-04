@@ -31,6 +31,7 @@ vi.mock('./exec.ts', async (importOriginal) => {
 
 import type * as ProcessLock from './process-lock.ts';
 import { mockLinuxProcessStatAbsent } from './host-proc.fixtures.ts';
+import { currentGuardPidNamespace } from './owner-identity.ts';
 import { writeLockOwnerFixture } from './process-lock.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
@@ -113,6 +114,7 @@ test('a release waiting on a long-standing live guard reads its holder about onc
       pid: process.ppid,
       startTime: null,
       token: '00000000-0000-4000-8000-000000000002',
+      pidNamespace: currentGuardPidNamespace(),
     }),
   );
   const standing = new Date(Date.now() - 60_000);

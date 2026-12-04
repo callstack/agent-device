@@ -5,7 +5,7 @@ import {
   rejectRefusedProviderProfileFields,
   requireResolvedProfilePlatform,
 } from '@agent-device/contracts/provider-profile-fields';
-import { connectionIdentityDigests } from '@agent-device/kernel/connection-identity';
+import { connectionIdentityDigests } from '@agent-device/contracts/lease-scope';
 import { leaseBackendForPlatform } from '@agent-device/kernel/contracts';
 import { AppError, PROVIDER_CREDENTIAL_REASONS } from '@agent-device/kernel/errors';
 import {
