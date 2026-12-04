@@ -36,7 +36,10 @@ extension RunnerTests {
             failure: .notFocused
           )
         }
-        try clearTextInput(app: app, reader: &reader)
+        if let failure = try clearTextInput(app: app, reader: &reader) {
+          logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
+          return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil, failure: failure)
+        }
         // nil means the value is unreadable (secure fields), not "not empty": leave `verified`
         // nil there rather than reporting a mismatch the runner cannot actually observe.
         let observed = editableTextValue(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
@@ -125,7 +128,7 @@ extension RunnerTests {
       }
       if textValueForClear(initialTarget?.attributes)?.isEmpty != true {
         let clearStartedAt = Date()
-        try clearTextInput(app: app, reader: &reader)
+        let clearFailure = try clearTextInput(app: app, reader: &reader)
         logTextEntryPhase(
           commandId: commandId,
           phase: "clear",
@@ -133,6 +136,12 @@ extension RunnerTests {
           chars: text.count,
           mode: repairMode
         )
+        if let clearFailure {
+          logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: text.count, mode: repairMode)
+          return TextEntryResult(
+            verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: clearFailure
+          )
+        }
       }
       entryBaseline = textEntryObservation(for: try reader.input())
     }
@@ -478,7 +487,9 @@ extension RunnerTests {
       expectedText.count,
       observedText.count
     )
-    try clearTextInput(app: app, reader: &reader)
+    if let failure = try clearTextInput(app: app, reader: &reader) {
+      return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: failure)
+    }
     // An input the clear removed or let another take the place of has nowhere for the repair to go.
     guard let input = try reader.input() else {
       return TextEntryResult(

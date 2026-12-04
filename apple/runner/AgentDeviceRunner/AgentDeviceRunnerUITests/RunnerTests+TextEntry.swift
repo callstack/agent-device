@@ -421,9 +421,12 @@ extension RunnerTests {
   /// deletes before any caret tap. Otherwise, or when text is left, delete bursts run from the caret,
   /// and a value longer than one burst is read again after each burst until it reads empty, stops
   /// shortening, or has had at least one burst more than it needs.
-  func clearTextInput(app: XCUIApplication, reader: inout TextEntryReader) throws {
+  /// Clears the bound input before a replacement types into it. Returns `.clearNotObserved` when a
+  /// simulator HID clear stopped with text possibly left, so the caller types nothing.
+  @discardableResult
+  func clearTextInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
     guard let input = try reader.input() else {
-      return
+      return nil
     }
     // Skip the clear (edge-tap, select all, delete bursts) ONLY when we can confirm the
     // field is empty. Why skip: the edge-tap computes a point from the element frame, which can
@@ -436,7 +439,7 @@ extension RunnerTests {
     // the masked route below can still prove a masked field empty.
     let existing = textValueForClear(input.attributes)
     if existing?.isEmpty == true {
-      return
+      return nil
     }
     let defersCaretTap = reader.target.reusesCurrentFocus
     var valueLength = normalizedElementText(input.attributes.value).count
@@ -454,7 +457,7 @@ extension RunnerTests {
       }
       if maskedTextShown(by: input) == .empty {
         NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=masked-skip shown=empty")
-        return
+        return nil
       }
       let burst = Self.textClearBurst(valueLength: valueLength)
       reader.dispatch { input.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
@@ -463,7 +466,7 @@ extension RunnerTests {
         let shown = maskedTextShown(by: cleared)
         NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=masked-deletes shown=%@", String(describing: shown))
         if shown != .text {
-          return
+          return nil
         }
       }
     }
@@ -478,7 +481,7 @@ extension RunnerTests {
     guard try reader.input() != nil else {
       let burst = Self.textClearBurst(valueLength: valueLength)
       reader.dispatch { input.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
-      return
+      return nil
     }
 #if os(iOS)
     // The tap aims at the end of what the field shows, which a long value has scrolled past, so
@@ -490,6 +493,8 @@ extension RunnerTests {
 #if targetEnvironment(simulator)
       var keys = ClearKeys.xCTest
       var hidKeyboard: RunnerSimulatorKeyboard?
+      // Set when a HID pass stops the clear: the field may still hold text, and no key repeats it.
+      var hidClearStopped = false
       // The value before the latest HID Delete. The app handles a HID key press after it is
       // dispatched, so the read that follows waits for the value to move off it.
       var hidPassBaseline: TextValueRead?
@@ -514,6 +519,7 @@ extension RunnerTests {
           if let hidKeyboard {
             guard focused else {
               NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=focus-lost passes=%d", passes)
+              hidClearStopped = true
               return .stop
             }
             hidPassBaseline = textValueRead(for: input.attributes, treatingPlaceholderAsEmpty: true)
@@ -523,8 +529,8 @@ extension RunnerTests {
               return hidKeyboard.pressDelete()
             }
             if let failure {
-              // The text is selected and nothing deleted it; the typing that follows replaces it.
               NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=%@", failure)
+              hidClearStopped = true
               return .stop
             }
             return .posted
@@ -550,18 +556,23 @@ extension RunnerTests {
         "AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d outcome=%@",
         keys.rawValue, passes, String(describing: outcome)
       )
+#if targetEnvironment(simulator)
+      if hidClearStopped {
+        return .clearNotObserved
+      }
+#endif
       // Text left after every pass goes to the bursts; an input that no longer resolves is not typed into.
       guard outcome == .notCleared,
             let remaining = try reader.input().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) })
       else {
-        return
+        return nil
       }
       valueLength = remaining.count
     }
 #endif
     if defersCaretTap {
       guard let fallbackInput = try reader.input() else {
-        return
+        return nil
       }
 #if !os(tvOS)
       try reader.dispatch { try moveCaretToEnd(app: app, input: fallbackInput) }
@@ -569,12 +580,12 @@ extension RunnerTests {
       guard try reader.input() != nil else {
         let burst = Self.textClearBurst(valueLength: valueLength)
         reader.dispatch { fallbackInput.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
-        return
+        return nil
       }
     }
     for _ in 0...(valueLength / Self.maxTextClearBurst + 1) {
       guard let input = try reader.input() else {
-        return
+        return nil
       }
       let burst = Self.textClearBurst(valueLength: valueLength)
       reader.dispatch { input.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
@@ -583,10 +594,11 @@ extension RunnerTests {
             let remaining = try reader.input().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) }),
             Self.textClearContinues(clearedLength: valueLength, remainingLength: remaining.count)
       else {
-        return
+        return nil
       }
       valueLength = remaining.count
     }
+    return nil
   }
 
   /// How the element clear deletes the text its XCTest Command-A selected.

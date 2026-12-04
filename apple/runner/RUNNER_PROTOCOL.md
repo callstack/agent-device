@@ -274,10 +274,11 @@ agent-device version, and a configured `iosXctestrunFile` must be too, so no pee
 It is a lifecycle read, so the activation preflight is skipped and the state reported is the one
 the app is in, not the one a repair would leave.
 
-On an iOS Simulator, the `fill` clear of a readable, focused field presses Delete on the simulator
-keyboard HID service. Each read after that Delete repeats every `TextEntryTiming.pollInterval` until
-the value changes, for at most `TextEntryTiming.hidClearObservationWindow` (0.25 s). The app handles
-the key 40–70 ms after its dispatch returns on an iPhone 17 simulator (iOS 27.0).
+On an iOS Simulator, the `fill` clear of a readable, non-empty, focused field presses Delete on the
+simulator keyboard HID service; an empty field gets no clear key. When the first read after that
+Delete still shows the value before it, the read repeats every `TextEntryTiming.pollInterval` until the
+value changes, for at most `TextEntryTiming.hidClearObservationWindow` (0.25 s) after that first read
+returns. The app handles the key 40–70 ms after its dispatch returns on an iPhone 17 simulator (iOS 27.0).
 
 The current command names and per-command traits are defined in:
 

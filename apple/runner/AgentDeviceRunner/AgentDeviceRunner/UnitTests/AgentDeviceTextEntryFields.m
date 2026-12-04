@@ -139,6 +139,11 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
     self.rejectedEdits += 1;
     UITextPosition *start = textField.beginningOfDocument;
     textField.selectedTextRange = [textField textRangeFromPosition:start toPosition:start];
+    if ([arguments containsObject:@"--agent-device-text-entry-witness-resign-on-refusal"]) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [textField resignFirstResponder];
+      });
+    }
     return NO;
   }
   return YES;
