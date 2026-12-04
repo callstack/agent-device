@@ -3,11 +3,12 @@
 #import <TargetConditionals.h>
 #import <mach/mach_time.h>
 #import <dlfcn.h>
+#import "RunnerSimulatorHIDSender.h"
 
 // Simulator HID dispatch from inside the simulator: one touchscreen contact (a tap or an edge swipe),
 // from its reserved terminal event to touch-up, and keyboard key presses. Every declaration here has
-// internal linkage, so the runner exports none of it; RunnerSimulatorTouch.m,
-// RunnerSimulatorKeyboard.m, and their unit tests each compile their own copy.
+// internal linkage, so the runner exports none of it; RunnerSimulatorHIDSender.m,
+// RunnerSimulatorTouch.m, RunnerSimulatorKeyboard.m, and their unit tests each compile their own copy.
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
@@ -47,11 +48,17 @@ typedef struct {
   RunnerCopyServiceProperty copyServiceProperty;
   RunnerGetServiceRegistryID getServiceRegistryID;
   RunnerDispatchEvent dispatchEvent;
-  RunnerCreateKeyboardEvent createKeyboardEvent;
+  // Only key presses need it, so a runtime without it still dispatches touches.
+  RunnerCreateKeyboardEvent _Nullable createKeyboardEvent;
 } RunnerHIDFunctions;
 
 static inline NSString * _Nullable RunnerResolveHIDFunctions(RunnerHIDFunctions *functions) {
-  void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+  // Loaded once, so repeated preparations take no further reference on IOKit.
+  static void *iokit;
+  static dispatch_once_t loadOnce;
+  dispatch_once(&loadOnce, ^{
+    iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+  });
   if (iokit == NULL) {
     return @"simulator HID dispatch is unavailable: IOKit could not be loaded";
   }
@@ -68,7 +75,6 @@ static inline NSString * _Nullable RunnerResolveHIDFunctions(RunnerHIDFunctions 
     { (void **)&functions->copyServiceProperty, "IOHIDServiceClientCopyProperty" },
     { (void **)&functions->getServiceRegistryID, "IOHIDServiceClientGetRegistryID" },
     { (void **)&functions->dispatchEvent, "IOHIDEventSystemClientDispatchEvent" },
-    { (void **)&functions->createKeyboardEvent, "IOHIDEventCreateKeyboardEvent" },
   };
   for (size_t index = 0; index < sizeof(symbols) / sizeof(symbols[0]); index++) {
     *symbols[index].slot = dlsym(iokit, symbols[index].name);
@@ -77,6 +83,7 @@ static inline NSString * _Nullable RunnerResolveHIDFunctions(RunnerHIDFunctions 
                                         symbols[index].name];
     }
   }
+  functions->createKeyboardEvent = dlsym(iokit, "IOHIDEventCreateKeyboardEvent");
   return nil;
 }
 
@@ -545,6 +552,24 @@ static inline NSString * _Nullable RunnerDispatchKeyEvents(
   }
   return nil;
 }
+
+// Chooses the HID service sender for `client`, or returns why none can be trusted.
+typedef NSString * _Nullable (^RunnerHIDSenderSelection)(
+  const RunnerHIDFunctions *functions, CFTypeRef client, uint64_t *sender);
+
+@interface RunnerSimulatorHIDSender ()
+
+// Resolves the IOKit HID entry points, creates the event system client, and keeps the sender that
+// `selectSender` chooses. Returns nil with `failure` set when any of them is missing; nothing has
+// been sent then.
+- (nullable instancetype)initSelectingSender:(RunnerHIDSenderSelection)selectSender
+                                     failure:(NSString * _Nullable __autoreleasing * _Nonnull)failure;
+
+- (const RunnerHIDFunctions *)functions;
+- (CFTypeRef)client;
+- (uint64_t)sender;
+
+@end
 
 NS_ASSUME_NONNULL_END
 

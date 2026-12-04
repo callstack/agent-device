@@ -39,11 +39,7 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
   return failure;
 }
 
-@implementation RunnerSimulatorTouch {
-  RunnerHIDFunctions _functions;
-  CFTypeRef _client;
-  uint64_t _sender;
-}
+@implementation RunnerSimulatorTouch
 
 + (nullable instancetype)prepareWithApplication:(id)application
                                  resolvedWindow:(id _Nullable)resolvedWindow
@@ -58,40 +54,10 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
     *failure = displayError;
     return nil;
   }
-  RunnerHIDFunctions functions = {0};
-  NSString *hidError = RunnerResolveHIDFunctions(&functions);
-  if (hidError != nil) {
-    *failure = hidError;
-    return nil;
-  }
-  CFTypeRef client = functions.createClient(kCFAllocatorDefault);
-  if (client == NULL) {
-    *failure = @"simulator HID dispatch is unavailable: no event system client";
-    return nil;
-  }
-  uint64_t sender = 0;
-  NSString *senderError = RunnerResolveTouchscreenSender(&functions, client, displayID, &sender);
-  if (senderError != nil) {
-    CFRelease(client);
-    *failure = senderError;
-    return nil;
-  }
-  RunnerSimulatorTouch *touch = [[self alloc] initWithFunctions:functions client:client sender:sender];
-  CFRelease(client);
-  return touch;
-}
-
-- (instancetype)initWithFunctions:(RunnerHIDFunctions)functions client:(CFTypeRef)client sender:(uint64_t)sender {
-  if ((self = [super init])) {
-    _functions = functions;
-    _client = CFRetain(client);
-    _sender = sender;
-  }
-  return self;
-}
-
-- (void)dealloc {
-  CFRelease(_client);
+  return [[self alloc] initSelectingSender:^NSString * _Nullable(
+    const RunnerHIDFunctions *functions, CFTypeRef client, uint64_t *sender) {
+    return RunnerResolveTouchscreenSender(functions, client, displayID, sender);
+  } failure:failure];
 }
 
 - (NSString * _Nullable)dispatchSamples:(NSArray<NSDictionary<NSString *, NSNumber *> *> *)samples
@@ -101,7 +67,7 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
   if (samples.count < 2 || screenSize.width <= 0 || screenSize.height <= 0) {
     return @"an edge touch needs at least two samples and a measured screen";
   }
-  return RunnerDispatchEdgeContact(&_functions, _client, _sender, samples, screenSize, touchDown);
+  return RunnerDispatchEdgeContact(self.functions, self.client, self.sender, samples, screenSize, touchDown);
 }
 
 - (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
@@ -111,7 +77,7 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
   if (screenSize.width <= 0 || screenSize.height <= 0 || !isfinite(point.x) || !isfinite(point.y)) {
     return @"a simulator tap needs a finite point and a measured screen";
   }
-  return RunnerDispatchTapContact(&_functions, _client, _sender, point, screenSize, touchDown);
+  return RunnerDispatchTapContact(self.functions, self.client, self.sender, point, screenSize, touchDown);
 }
 
 @end
