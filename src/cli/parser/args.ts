@@ -193,9 +193,7 @@ export function finalizeParsedArgs(
   // This ensures "Unknown command" errors take precedence over flag validation errors
   // However, skip this check if --help is provided, since cli.ts will handle it gracefully
   if (parsed.command && !isKnownCliCommandName(parsed.command) && !flags.help) {
-
     throw new AppError('INVALID_ARGS', formatUnknownCommandMessage(parsed.command));
-
   }
 
   const disallowed = parsed.providedFlags.filter(
@@ -320,9 +318,7 @@ function parseFlagValue(
   }
   if (definition.type === 'enum') {
     if (!definition.enumValues?.includes(value)) {
-
       throw invalidFlagValue(definition, token, value);
-
     }
     return { value, consumeNext: inlineValue === undefined };
   }
@@ -337,7 +333,6 @@ function parseFlagValue(
     (typeof definition.max === 'number' && parsed > definition.max)
   ) {
     throw invalidFlagValue(definition, token, value);
-
   }
   return {
     value: definition.type === 'int' ? Math.floor(parsed) : parsed,
@@ -364,7 +359,8 @@ function invalidFlagValue(definition: FlagDefinition, token: string, value: stri
   // Echo a value only when it is a number. An enum value or arbitrary text in a
   // numeric slot may be a credential the caller typed into the wrong place, and
   // the flag name plus the accepted set is enough to correct it.
-  const echoValue = definition.type !== 'enum' && value.trim() !== '' && Number.isFinite(Number(value));
+  const echoValue =
+    definition.type !== 'enum' && value.trim() !== '' && Number.isFinite(Number(value));
   return new AppError(
     'INVALID_ARGS',
     `Invalid ${labelForFlag(token)}${echoValue ? `: ${value}` : ''}. Expected ${accepted}.`,

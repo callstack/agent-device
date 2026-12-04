@@ -736,7 +736,7 @@ test('parseArgs rejects an orientation the provider cannot start a session in', 
       parseArgs(['connect', 'browserstack', '--provider-device-orientation', 'landscape-left'], {
         strictFlags: true,
       }),
-    /Invalid provider-device-orientation: expected one of portrait, landscape\./,
+    /Invalid provider-device-orientation\. Expected one of: portrait, landscape\./,
   );
 });
 
@@ -852,7 +852,7 @@ test('batch requires exactly one step source', () => {
   assert.equal(inline.flags.steps, '[]');
   assert.throws(
     () => parseArgs(['batch', '--steps', '[]', '--on-error', 'continue'], { strictFlags: true }),
-    /Invalid on-error: expected one of stop\./,
+    /Invalid on-error\. Expected one of: stop\./,
   );
 });
 

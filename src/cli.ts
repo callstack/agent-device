@@ -736,7 +736,6 @@ function isDebugRequested(argv: string[]): boolean {
   }
 }
 
-
 function formatUnhandledCommandMessage(command: string): string {
   if (isKnownCliCommandName(command)) {
     // Registered-but-unhandled means catalog/dispatch drift — make it visible

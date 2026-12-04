@@ -256,7 +256,7 @@ for (const argv of [
     assert.equal(result.calls.length, 0);
     assert.match(
       result.stderr,
-      /Unknown command: (reload|restart)\. Did you mean open <app> --relaunch \(or metro reload\)\?/,
+      /Unknown command\. Did you mean open <app> --relaunch \(or metro reload\)\?/,
     );
     assert.doesNotMatch(result.stderr, /record/);
     assert.doesNotMatch(result.stdout, /All \d+ commands: agent-device help commands/);

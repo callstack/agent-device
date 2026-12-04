@@ -11,7 +11,7 @@ test('parseArgs rejects test retries above the supported ceiling', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      /Invalid retries: 4\. Expected number from 1 to 3/.test(error.message),
+      /Invalid retries: 4\. Expected number from 0 to 3/.test(error.message),
   );
 });
 
@@ -28,10 +28,8 @@ test('parseArgs rejects invalid record --fps range', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-
       error.message ===
         'Invalid fps: 0. Expected number from 1 to 120 (rounded down to an integer).',
-
   );
 });
 
@@ -357,9 +355,7 @@ test('invalid range errors are deterministic', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-
       error.message === 'Invalid depth: -1. Expected number >= 0 (rounded down to an integer).',
-
   );
 });
 

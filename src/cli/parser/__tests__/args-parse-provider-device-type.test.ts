@@ -12,6 +12,6 @@ test('parseArgs reads the TestMu device type and rejects an unknown pool', () =>
       parseArgs(['connect', 'testmu', '--provider-device-type', 'physical'], {
         strictFlags: true,
       }),
-    /Invalid provider-device-type: expected one of real, virtual\./,
+    /Invalid provider-device-type\. Expected one of: real, virtual\./,
   );
 });

@@ -209,7 +209,6 @@ export function createCommandToolExecutor(deps: CommandToolExecutorDeps = {}): C
       const metadata = mcpCommandMetadata.get(toolName);
       if (!metadata) {
         throw new AppError('INVALID_ARGS', 'Unknown command tool.');
-
       }
       const { name } = metadata;
       // Admission boundary. The MCP router (and the AI SDK adapter) forward raw
@@ -553,6 +552,7 @@ function findInadmissibleNestedProperty(
   // bury the real error under a key complaint.
   if (command === undefined || !isRecord(nested)) return undefined;
   const metadata = findCommandMetadata(command);
+  if (metadata === undefined) return undefined;
   const rejection = findInadmissibleInput(command, metadata, nested);
   if (rejection === undefined) return undefined;
   const step = { [commandKey]: command, [key]: commandInputExample(metadata) };

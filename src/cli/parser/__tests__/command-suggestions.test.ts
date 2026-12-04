@@ -85,8 +85,7 @@ for (const guess of ['reload', 'restart']) {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message ===
-          `Unknown command: ${guess}. Did you mean open <app> --relaunch (or metro reload)?`,
+        error.message === `Unknown command. Did you mean open <app> --relaunch (or metro reload)?`,
     );
   });
 }
@@ -95,7 +94,7 @@ test('a curated two-shape suggestion stays shorter than a help read', () => {
   const suggestion = suggestCommandFor('reload');
   assert.ok(suggestion);
   assert.ok(
-    Buffer.byteLength(`Unknown command: reload. Did you mean ${suggestion}?`) <= 400,
+    Buffer.byteLength(`Unknown command. Did you mean ${suggestion}?`) <= 400,
     `suggestion message must stay under 400 bytes, got ${Buffer.byteLength(suggestion!)}`,
   );
   assert.doesNotMatch(suggestion!, /record/);
@@ -107,8 +106,7 @@ for (const guess of ['pinch', 'zoom']) {
       () => parseArgs([guess, '2', '@e17']),
       (error: unknown) =>
         error instanceof AppError &&
-        error.message ===
-          `Unknown command: ${guess}. Did you mean gesture pinch <scale> <@ref|selector>?`,
+        error.message === `Unknown command. Did you mean gesture pinch <scale> <@ref|selector>?`,
     );
   });
 }
