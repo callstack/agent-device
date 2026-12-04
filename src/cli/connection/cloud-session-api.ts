@@ -728,7 +728,7 @@ function insufficientBalance(body: Record<string, unknown> | undefined, origin: 
   );
 }
 
-export function readMicroUsd(value: unknown, { signed = false } = {}): string | undefined {
+function readMicroUsd(value: unknown, { signed = false } = {}): string | undefined {
   if (typeof value !== 'string') return undefined;
   const magnitude = signed ? value.replace(/^-/, '') : value;
   return MICRO_USD_PATTERN.test(magnitude) ? value : undefined;
