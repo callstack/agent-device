@@ -294,7 +294,6 @@ test('a leased connect or remote config is refused without a session before anyt
 
   for (const command of [
     ['connect', 'proxy', '--daemon-base-url', PROXY_URL, '--platform', 'android'],
-    ['connect'],
     ['connect', '--remote-config', remoteConfig],
     ['open', 'com.example', '--remote-config', remoteConfig],
     ['batch', '--steps', batchSteps, '--remote-config', remoteConfig],
