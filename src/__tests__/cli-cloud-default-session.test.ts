@@ -475,3 +475,30 @@ test('an unreadable default sidecar without a saved binding leaves the direct co
     connected: true,
   });
 });
+
+test.each(['environment', 'config file'] as const)(
+  'a bare connect with a daemon URL from the %s does not book default, as on 0.22',
+  async (source) => {
+    const env = bareEnv();
+    const fetchMock = stubBroker();
+    const daemonBaseUrl = 'http://self-hosted.example.test:9124';
+    let sourced: Env & { AGENT_DEVICE_DAEMON_BASE_URL?: string; AGENT_DEVICE_CONFIG?: string };
+    if (source === 'environment') {
+      sourced = { ...env, AGENT_DEVICE_DAEMON_BASE_URL: daemonBaseUrl };
+    } else {
+      const config = path.join(env.AGENT_DEVICE_STATE_DIR, 'agent-device.config.json');
+      fs.writeFileSync(config, JSON.stringify({ daemonBaseUrl }));
+      sourced = { ...env, AGENT_DEVICE_CONFIG: config };
+    }
+    const connected = await runCliCapture(['connect', '--platform', 'ios', '--json'], {
+      env: sourced,
+    });
+    expect(connected.calls).toEqual([]);
+    expect(errorOf(connected)).toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { reason: 'REMOTE_SESSION_REQUIRED' },
+    });
+    expect(brokerCalls(fetchMock)).toEqual([]);
+    expect(readCloudConnection(defaultLocation(env))).toBeNull();
+  },
+);
