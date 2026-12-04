@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import { isControlCharacter } from '../cloud-response.ts';
 
 const SESSION_LABEL_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
@@ -46,11 +47,6 @@ function receiptDeviceValue(value: unknown): string | undefined {
     cut += kept;
   }
   return cut.trim() || undefined;
-}
-
-/** C0 and C1 control characters, including DEL. */
-function isControlCharacter(code: number): boolean {
-  return code < 0x20 || (code >= 0x7f && code <= 0x9f);
 }
 
 /** Iteration yields a surrogate code unit on its own only when it has no partner. */

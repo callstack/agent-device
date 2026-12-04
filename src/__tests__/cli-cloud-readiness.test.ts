@@ -25,15 +25,12 @@ afterEach(() => {
 
 /** A hosted broker with one session per key that records every call and readiness receipt. */
 function stubBroker(
-  options: {
-    session?: typeof hostedDevice;
-    receipt?: (init: RequestInit) => Response | Promise<Response>;
-  } = {},
+  options: { session?: typeof hostedDevice; receipt?: () => Response | Promise<Response> } = {},
 ) {
   const session = options.session ?? hostedDevice;
   const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
     if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
-      return options.receipt?.(init) ?? new Response(null, { status: 204 });
+      return options.receipt?.() ?? new Response(null, { status: 204 });
     }
     if (init.method === 'POST') return Response.json(session, { status: 201 });
     if (init.method === 'GET') return Response.json({ id: session.id, state: 'running' });
@@ -409,51 +406,12 @@ test('a receipt saved without a device, as an older client writes it, is still d
   expect(broker.receipts().at(-1)?.body).toEqual({ elapsedMs: 1200 });
 });
 
-test('a cloud API that rejects the receipt device still records the readiness time', async () => {
-  const env = cloudEnv();
-  const broker = stubBroker({
-    receipt: (init) =>
-      new Response(null, { status: String(init.body).includes('"device"') ? 422 : 204 }),
-  });
-  const connected = await runCliCapture(connectArgs, { env });
-  expect(connected.code, connected.stdout).toBeNull();
-  const elapsedMs = JSON.parse(connected.stdout).data.readyElapsedMs;
-  expect(broker.receipts().map(({ body }) => body)).toEqual([
-    { elapsedMs, device: { model: 'Hosted device' } },
-    { elapsedMs },
-  ]);
-  expect(readCloudConnection(locationOf(env))?.receipt).toBeUndefined();
-});
-
-test('a receipt device refusal is saved before the retry, so a later attempt sends the time alone', async () => {
-  const env = cloudEnv();
-  let fallback: () => Response | Promise<Response> = () => new Promise<never>(() => {});
-  const broker = stubBroker({
-    receipt: (init) =>
-      String(init.body).includes('"device"') ? new Response(null, { status: 422 }) : fallback(),
-  });
-  const connected = await runCliCapture(connectArgs, { env });
-  expect(connected.code, connected.stdout).toBeNull();
-  const elapsedMs = JSON.parse(connected.stdout).data.readyElapsedMs;
-  // The retry never answered within the exit cap; the receipt stays, without the device.
-  expect(readCloudConnection(locationOf(env))?.receipt).toEqual({ elapsedMs });
-
-  fallback = () => new Response(null, { status: 204 });
-  expect((await runCliCapture(['devices', '--json'], { env })).code).toBeNull();
-  await vi.waitFor(() => expect(readCloudConnection(locationOf(env))?.receipt).toBeUndefined());
-  expect(broker.receipts().map(({ body }) => body)).toEqual([
-    { elapsedMs, device: { model: 'Hosted device' } },
-    { elapsedMs },
-    { elapsedMs },
-  ]);
-});
-
-test('a receipt the cloud API refuses with and without the device is dropped and never fails connect', async () => {
+test('a cloud API that rejects the receipt never fails connect and drops the receipt', async () => {
   const env = cloudEnv();
   const broker = stubBroker({ receipt: () => new Response(null, { status: 422 }) });
   const connected = await runCliCapture(connectArgs, { env });
   expect(connected.code, connected.stdout).toBeNull();
-  expect(broker.receipts()).toHaveLength(2);
+  expect(broker.receipts()).toHaveLength(1);
   expect(readCloudConnection(locationOf(env))?.receipt).toBeUndefined();
 });
 
