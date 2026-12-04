@@ -6,6 +6,7 @@ import {
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
+import { admitPairedHostedCaller } from '../connection/cloud-access.ts';
 import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
@@ -715,10 +716,14 @@ export const connectionCommand: ClientCommandHandler = async ({ positionals, fla
   if (positionals[0] !== 'status') {
     throw new AppError('INVALID_ARGS', 'connection accepts only: status');
   }
-  const { session, state } = readRequestedConnectionState(flags, host);
+  const { session, state, stateDir } = readRequestedConnectionState(flags, host);
   if (!state) {
     await writeNoRemoteConnectionOutput(flags, session);
     return true;
+  }
+  // A hosted connection shows its lease, device and vendor only to a caller admitted to use it.
+  if (state.cloudSession) {
+    admitPairedHostedCaller({ stateDir, session: state.session }, state.cloudSession, host.env);
   }
   // Reading a stored record dispatches nothing, so a plugin this host lacks is not this command's
   // answer; the provider's declared capabilities come from the plugin when it is loaded, and from the
@@ -787,6 +792,7 @@ function readRequestedConnectionState(
 ): {
   session: string;
   state: RemoteConnectionState | null;
+  stateDir: string;
 } {
   const session = flags.session ?? 'default';
   const stateDir = resolveConnectionStateDir(flags, host);
@@ -796,7 +802,7 @@ function readRequestedConnectionState(
     readRemoteConnectionState({ stateDir, session }) ??
     (flags.session === undefined ? readActiveConnectionState({ stateDir }) : null);
   if (state) requireLeasedConnectionSession(state, flags.session);
-  return { session, state };
+  return { session, state, stateDir };
 }
 
 function resolveConnectionStateDir(flags: CliFlags, host: HostEnvironment): string {
