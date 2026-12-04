@@ -184,6 +184,7 @@ test('sends --device and --os in the create body only when given', async () => {
     platform: 'ios',
     os: 'iOS 26',
     accepts: ['agent-device-daemon'],
+    sessionName: 'cloud-qa',
   });
 });
 
