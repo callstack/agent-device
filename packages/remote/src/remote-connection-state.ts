@@ -546,7 +546,8 @@ export function resolveRemoteConnectionDefaults(options: {
  *
  * The returned `claimed` record also drives the teardown, so the record is resolved once. A leased
  * record is refused when the caller named no session. The defaults are empty when no record is
- * claimed or the record connects through another `remoteConfig` than the one requested.
+ * claimed or the record connects through another `remoteConfig` than the one requested. A caller that
+ * already claimed the record passes it as `claimed`.
  */
 export function claimRemoteConnectionDefaults(options: {
   stateDir: string;
@@ -554,8 +555,10 @@ export function claimRemoteConnectionDefaults(options: {
   remoteConfig?: string;
   cwd: string;
   env: Record<string, string | undefined>;
+  claimed?: RemoteConnectionState | null;
 }): RemoteConnectionDefaults {
-  const claimed = claimRemoteConnectionState(options);
+  const claimed =
+    options.claimed === undefined ? claimRemoteConnectionState(options) : options.claimed;
   if (claimed) requireLeasedConnectionSession(claimed, options.session);
   const selected = claimed && matchesRequestedRemoteConfig(claimed, options) ? claimed : null;
   const defaults = remoteConnectionDefaults(selected, {

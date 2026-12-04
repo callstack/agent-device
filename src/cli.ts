@@ -399,20 +399,21 @@ async function resolveRunContextOrExit(
 ): Promise<CliRunContext> {
   const explicitFlagKeys = new Set(parsed.providedFlags.map((entry) => entry.key));
   try {
+    const { resolveCommandConnection, selectCommandSession } =
+      await import('./cli/connection/command-connection.ts');
+    const session = selectCommandSession({
+      ...base,
+      flags: parsed.flags,
+      takesSession: runsOnRemoteConnection(base.command),
+    });
     const binding = resolveBindingSettings({
       env: base.host.env,
       policyOverrides: parsed.flags,
       configuredPlatform: parsed.flags.platform,
-      configuredSession: parsed.flags.session,
+      configuredSession: session.flags.session,
     });
     const { bindRunPlatform } = await import('./cli/run-platform-binding.ts');
-    const { resolveCommandConnection, resolveDefaultCloudSession } =
-      await import('./cli/connection/command-connection.ts');
-    const flags = resolveDefaultCloudSession({
-      ...base,
-      flags: bindRunPlatform(parsed.flags, base.command, base.host, binding),
-      takesSession: runsOnRemoteConnection(base.command),
-    });
+    const flags = bindRunPlatform(session.flags, base.command, base.host, binding);
     if (base.command === 'connect' && flags.remoteConfig) {
       const { admitConnectProfileWithDiagnostics } = await import('./cli/connect-preflight.ts');
       await admitConnectProfileWithDiagnostics(
@@ -431,6 +432,7 @@ async function resolveRunContextOrExit(
     }
     const { daemonPaths, effectiveFlags, defaults, connection } = resolveCommandConnection({
       host: base.host,
+      session,
       flags,
       explicitFlagKeys,
       readDefaults:

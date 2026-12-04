@@ -6,7 +6,13 @@ import {
   readRemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { writeCliSession } from '../cli/auth-session.ts';
-import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import {
+  cloudConnectionDir,
+  prepareCloudConnection,
+  readCloudConnection,
+  writeCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
+import { readCloudSessionRequest } from '../cli/connection/cloud-session-api.ts';
 import { runCliCapture } from './cli-capture.ts';
 import {
   cloudEnv,
@@ -320,3 +326,152 @@ test.each(identityCases)(
     }
   },
 );
+
+/** What a daemon request asks of the session lock: its target and the policy that guards it. */
+function lockRequests(result: Awaited<ReturnType<typeof runCliCapture>>) {
+  return result.calls.map(({ command, session, meta, flags }) => [
+    command,
+    session,
+    meta?.lockPolicy,
+    meta?.lockPlatform,
+    flags?.platform,
+  ]);
+}
+
+test('a bare command on the default booking sends the session lock policy --session default sends', async () => {
+  const env = bareEnv();
+  stubBroker();
+  ok(await runCliCapture(connectArgs, { env }));
+  const android = { ...env, AGENT_DEVICE_PLATFORM: 'android' };
+
+  const bare = await runCliCapture(['open', 'Maps', '--json'], { env: android });
+  const named = await runCliCapture(['open', 'Maps', '--session', 'default', '--json'], {
+    env: android,
+  });
+  expect(lockRequests(bare)).toEqual(lockRequests(named));
+  expect(lockRequests(bare)[0]?.slice(0, 4)).toEqual(['open', 'default', 'reject', 'android']);
+});
+
+test.each([
+  { mode: 0o770, label: '0770' },
+  { mode: 0o775, label: '0775' },
+])(
+  'bare commands repair a $label state root without a booking and run as on 0.22',
+  async ({ mode }) => {
+    const env = bareEnv();
+    fs.chmodSync(env.AGENT_DEVICE_STATE_DIR, mode);
+    const opened = await runCliCapture(['open', 'Maps', '--json'], { env });
+    ok(opened);
+    expect(opened.calls.map(({ command, session }) => [command, session])).toEqual([
+      ['open', 'default'],
+    ]);
+    expect(fs.statSync(env.AGENT_DEVICE_STATE_DIR).mode & 0o777).toBe(0o700);
+
+    fs.chmodSync(env.AGENT_DEVICE_STATE_DIR, mode);
+    expect(ok(await runCliCapture(['connection', 'status', '--json'], { env }))).toEqual({
+      connected: false,
+      session: 'default',
+    });
+    expect(fs.statSync(env.AGENT_DEVICE_STATE_DIR).mode & 0o777).toBe(0o700);
+  },
+);
+
+function writePendingDefault(env: Env): void {
+  const record = prepareCloudConnection(
+    'default',
+    readCloudSessionRequest({ platform: 'ios', json: false, help: false, version: false }),
+    env.AGENT_DEVICE_CLOUD_BASE_URL,
+    null,
+  );
+  writeCloudConnection(defaultLocation(env), record);
+}
+
+test('a pending default reservation leaves bare commands on the active direct connection', async () => {
+  const env = bareEnv();
+  const profile = writeDirectProfile(env);
+  const direct = ok(
+    await runCliCapture(['connect', '--remote-config', profile, '--json'], { env }),
+  );
+  writePendingDefault(env);
+
+  const opened = await runCliCapture(['open', 'Maps', '--json'], { env });
+  expect(targets(opened).map(([, session, daemon]) => [session, daemon])).toEqual([
+    [direct.session, 'http://remote-mac.example.test:9124/agent-device'],
+  ]);
+  expect(ok(await runCliCapture(['connection', 'status', '--json'], { env })).session).toBe(
+    direct.session,
+  );
+});
+
+test.each(['expired', 'released'] as const)(
+  'a default booking that is %s falls back to the 0.22 lookup, which refuses it without a session',
+  async (kind) => {
+    const env = bareEnv();
+    stubBroker();
+    ok(await runCliCapture(connectArgs, { env }));
+    const record = readCloudConnection(defaultLocation(env))!;
+    if (kind === 'released') {
+      writeCloudConnection(defaultLocation(env), {
+        ...record,
+        phase: 'closing',
+        brokerReleased: true,
+      });
+    } else {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.parse(record.deadlineAt!) + 1);
+    }
+    const opened = await runCliCapture(['open', 'Maps', '--json'], { env });
+    expect(opened.calls).toEqual([]);
+    expect(errorOf(opened)).toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { reason: 'REMOTE_SESSION_REQUIRED' },
+    });
+  },
+);
+
+/** Books default, then leaves its broker record malformed beside the valid saved binding. */
+async function bookWithMalformedRecord(): Promise<Env> {
+  const env = bareEnv();
+  stubBroker();
+  ok(await runCliCapture(connectArgs, { env }));
+  fs.writeFileSync(path.join(cloudConnectionDir(defaultLocation(env)), 'record.json'), '{');
+  return env;
+}
+
+test.each([
+  ['connection', 'status', '--json'],
+  ['disconnect', '--forget', '--json'],
+])(
+  'a malformed default broker record meets bare %s %s exactly as --session default',
+  async (...args) => {
+    const runs = [];
+    for (const named of [false, true]) {
+      const env = await bookWithMalformedRecord();
+      const result = await runCliCapture(named ? [...args, '--session', 'default'] : args, {
+        env,
+      });
+      runs.push({
+        code: result.code,
+        output: stableOutput(result, env.AGENT_DEVICE_STATE_DIR),
+        connection: readRemoteConnectionState(defaultLocation(env))?.cloudSession?.id ?? null,
+        record: fs.existsSync(path.join(cloudConnectionDir(defaultLocation(env)), 'record.json')),
+      });
+    }
+    expect(runs[0]).toEqual(runs[1]);
+    expect(runs[0]?.code).toBeNull();
+  },
+);
+
+test('an unreadable default sidecar without a saved binding leaves the direct connection in status', async () => {
+  const env = bareEnv();
+  const profile = writeDirectProfile(env);
+  const direct = ok(
+    await runCliCapture(['connect', '--remote-config', profile, '--json'], { env }),
+  );
+  writePendingDefault(env);
+  fs.writeFileSync(path.join(cloudConnectionDir(defaultLocation(env)), 'record.json'), '{');
+
+  expect(ok(await runCliCapture(['connection', 'status', '--json'], { env }))).toMatchObject({
+    session: direct.session,
+    connected: true,
+  });
+});
