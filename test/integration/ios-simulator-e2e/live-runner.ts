@@ -10,6 +10,7 @@ import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { sendToRecordedDaemon } from '../../../scripts/lib/recorded-daemon.ts';
 import { assertPngFile } from '../provider-scenarios/assertions.ts';
 import {
+  assertElementText,
   assertFilesDiffer,
   assertJsonContains,
   assertMp4File,
@@ -318,7 +319,19 @@ async function assertFormInput(context: LiveContext): Promise<void> {
   verifyCommand(context, C.diff, 'snapshot diff reports a non-empty form mutation');
   const name = await runStep(context, 'read filled full name', ['get', 'attrs', 'id="field-name"']);
   assertJsonContains(name, 'Ada Lovelace', 'filled name should be observable');
-  verifyCommand(context, C.fill, 'replacement name text is read back from the fixture field');
+  // The field now holds text, so this fill clears it first: a controlled React Native input whose
+  // clear must leave nothing for the typing to append to.
+  await runStep(context, 'replace prefilled full name', [
+    'fill',
+    'id="field-name"',
+    'Ada Lovelace',
+  ]);
+  await assertElementText(context, 'id="field-name"', 'Ada Lovelace');
+  verifyCommand(
+    context,
+    C.fill,
+    'replacement name text is read back from the fixture field, and a refill replaces it exactly',
+  );
 
   const editable = await runStep(context, 'assert email is editable', [
     'is',

@@ -26,6 +26,8 @@ extension RunnerTests {
       return refusal.response
     } catch let refusal as RunnerCoordinateRefusal {
       return unsupportedResponse(message: refusal.message, hint: refusal.hint)
+    } catch let refusal as RunnerSimulatorKeyboardUnavailable {
+      return unsupportedResponse(message: refusal.message, hint: refusal.hint)
     } catch let unknown as RunnerGestureOutcomeUnknown {
       return Response(
         ok: false,
