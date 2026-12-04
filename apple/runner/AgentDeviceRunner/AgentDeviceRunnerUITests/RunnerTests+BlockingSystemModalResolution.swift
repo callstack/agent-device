@@ -2,7 +2,13 @@ import XCTest
 import AgentDeviceSnapshotPresentation
 
 extension RunnerTests {
-  func resolveBlockingSystemModal(deadline: Date) -> AlertResolution {
+  enum BlockingSystemModalResolution {
+    case absent
+    case unresolved
+    case resolved(RunnerAlert)
+  }
+
+  func resolveBlockingSystemModal(deadline: Date) -> BlockingSystemModalResolution {
     guard Self.hasSpringBoardSystemModalHost else { return .absent }
     do {
       guard let modal = try firstBlockingSystemModal(in: springboard, deadline: deadline) else {

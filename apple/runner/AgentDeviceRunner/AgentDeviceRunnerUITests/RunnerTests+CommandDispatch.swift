@@ -792,7 +792,7 @@ extension RunnerTests {
       switch self.resolveBlockingSystemModal(deadline: deadline) {
       case .resolved: return true
       case .absent: return false
-      case .unresolved, .notActionable: return nil
+      case .unresolved: return nil
       }
     }
 #else
