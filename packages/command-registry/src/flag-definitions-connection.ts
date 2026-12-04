@@ -414,8 +414,7 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--force', '--overwrite'],
     type: 'boolean',
     usageLabel: '--force, --overwrite',
-    usageDescription:
-      'Force replacement of existing state',
+    usageDescription: 'Force replacement of existing state',
     projectConfig: true,
     recorded: true,
   },
