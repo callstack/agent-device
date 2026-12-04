@@ -26,6 +26,7 @@ const sessionCliSchema = {
   positionalArgs: ['list|state-dir|save-script?', 'path?'],
   allowedFlags: ['force'],
   flagsByAction: { list: [], 'state-dir': [], 'save-script': ['force'] },
+  flagDescriptionOverrides: { force: 'Overwrite an existing --save-script target instead of refusing' },
 } as const satisfies CommandSchemaOverride;
 
 const sessionCliReader: CliReader = (positionals, flags) => ({
