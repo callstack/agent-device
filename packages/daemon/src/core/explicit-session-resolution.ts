@@ -7,19 +7,24 @@ import {
   type RefusalDetails,
 } from '@agent-device/kernel/errors';
 import { hasDeviceSelectionInput } from './device/device-selector-intent.ts';
+import { callerSessionName } from './session-tenant-scope.ts';
 import type { SessionState } from './session-state.ts';
 
 /**
  * The answer to a request that names a session this daemon does not hold: the session, not the
  * device, is what is missing, and the command stopped before anything could reach a device.
  */
-export function namedSessionNotFoundError(sessionAddress: string): AppError {
-  const sessionArg = shellQuoteIfNeeded(sessionAddress);
+export function namedSessionNotFoundError(
+  req: Pick<DaemonWireRequest, 'meta'>,
+  sessionAddress: string,
+): AppError {
+  const session = callerSessionName(req, sessionAddress);
+  const sessionArg = shellQuoteIfNeeded(session);
   return new AppError(
     'SESSION_NOT_FOUND',
-    `No active session "${sessionAddress}". Run agent-device open <app> --session ${sessionArg} first, or omit --session to run against a device selector.`,
+    `No active session "${session}". Run agent-device open <app> --session ${sessionArg} first, or omit --session to run against a device selector.`,
     {
-      ...namedSessionNotFoundDetails(sessionAddress),
+      ...namedSessionNotFoundDetails(session),
       hint:
         'Run agent-device session list to see the sessions visible to this request. ' +
         'A leased session is listed only through the connection that owns it, or with its lease id. ' +
@@ -55,5 +60,5 @@ export function requireNamedSessionHoldsDevice(
   if (params.session) return;
   if (!namesSessionExplicitly(params.req)) return;
   if (hasDeviceSelectionInput(params.req.flags)) return;
-  throw namedSessionNotFoundError(params.sessionAddress);
+  throw namedSessionNotFoundError(params.req, params.sessionAddress);
 }
