@@ -784,11 +784,6 @@ extension RunnerTests {
       deadline: probeDeadline,
       penaltyTarget: .mainOwnedTarget
     ) { deadline in
-      #if AGENT_DEVICE_RUNNER_UNIT_TESTS
-      if let override = self.systemModalProbeOverrideForTesting {
-        return override(deadline) != nil
-      }
-      #endif
       switch self.resolveBlockingSystemModal(deadline: deadline) {
       case .resolved: return true
       case .absent: return false
