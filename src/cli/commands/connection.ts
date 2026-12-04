@@ -210,6 +210,7 @@ async function saveConnectProfile(
     env: host.env,
     fallbackFrom: cloud?.fallbackFrom,
     hostedReadiness,
+    verbose: connectFlags.verbose,
   };
   await writeCommandOutput(connectFlags, serializeConnectionState(presentation), () =>
     renderConnectSuccess(presentation),
@@ -233,6 +234,7 @@ async function writeHostedConnectResult(
     readiness: presentConnectReadiness(state, verification, host.env, flags),
     env: host.env,
     hostedReadiness,
+    verbose: flags.verbose,
   };
   await writeCommandOutput(flags, serializeConnectionState(presentation), () =>
     renderConnectSuccess(presentation),
