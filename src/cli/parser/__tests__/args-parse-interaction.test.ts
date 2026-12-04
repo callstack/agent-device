@@ -245,7 +245,10 @@ test('parseArgs rejects removed record --max-size flag with migration guidance',
       parseArgs(['record', 'start', './capture.mp4', '--max-size', '1024'], {
         strictFlags: true,
       }),
-    /Unknown flag: --max-size\. .*record --max-size was removed/,
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.message ===
+        'Unknown flag. screenshot --max-size was removed; use --scale <0.01-1> (or AGENT_DEVICE_SCREENSHOT_SCALE) to downscale proportionally. record --max-size was removed; recordings capture at native resolution.',
   );
 });
 
@@ -255,7 +258,10 @@ test('parseArgs rejects removed screenshot --max-size flag with migration guidan
       parseArgs(['screenshot', 'page.png', '--max-size', '1024'], {
         strictFlags: true,
       }),
-    /Unknown flag: --max-size\. screenshot --max-size was removed; use --scale/,
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.message ===
+        'Unknown flag. screenshot --max-size was removed; use --scale <0.01-1> (or AGENT_DEVICE_SCREENSHOT_SCALE) to downscale proportionally. record --max-size was removed; recordings capture at native resolution.',
   );
 });
 

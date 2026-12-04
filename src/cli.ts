@@ -48,6 +48,7 @@ import {
   getDiagnosticsMeta,
   registerDiagnosticSensitiveValue,
   withDiagnosticsScope,
+  updateDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
 import { resolveCliOptions } from './cli/resolve-cli-options.ts';
 import { maybeRunUpgradeNotifier } from './cli/update-check.ts';
@@ -158,7 +159,6 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
     {
       session: sessionGuess,
       requestId,
-      command: argv[0],
       debug: debugEnabled,
     },
     async () => {
@@ -168,6 +168,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         jsonRequested,
         debugEnabled,
       });
+      // Only a parsed command enters the diagnostic scope; argv[0] may be a rejected value.
+      updateDiagnosticsScope({ command });
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {
         host,
@@ -745,7 +747,7 @@ function formatUnhandledCommandMessage(command: string): string {
     });
     return `Command is registered but no CLI handler accepted it: ${command}`;
   }
-  return `Unknown command: ${command}`;
+  return 'Unknown command.';
 }
 
 function isParsedDebugRequested(
