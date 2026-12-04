@@ -20,7 +20,6 @@ BUILD_TOOLS_VERSION="${3:-${AGENT_DEVICE_ANDROID_BUILD_TOOLS:-}}"
 PROJECT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 MIN_SDK=23
 TARGET_SDK=36
-KEYSTORE="$PROJECT_DIR/android/snapshot-helper/debug.keystore"
 
 # Per-helper config: HELPER_DIR/PACKAGE_NAME/APK name always differ; RUN_TEST_CLASS is
 # only set for the snapshot helper (it has a unit test to compile+run); RESOURCE_DIR is
@@ -173,15 +172,29 @@ zip -q -j "$UNSIGNED_APK" "$DEX_DIR/classes.dex"
 
 "$BUILD_TOOLS_DIR/zipalign" -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
 
-if [ ! -f "$KEYSTORE" ]; then
-  echo "Missing Android helper signing keystore: $KEYSTORE" >&2
+# Release builds sign with the keystore the caller supplies. A publishing job sets
+# AGENT_DEVICE_ANDROID_HELPER_RELEASE=1, and then a missing keystore fails the build. Any other
+# build gets a throwaway key that only this checkout holds, so its APK is never accepted as a
+# release update.
+if [ -n "${AGENT_DEVICE_ANDROID_KEYSTORE:-}" ]; then
+  KEYSTORE="$AGENT_DEVICE_ANDROID_KEYSTORE"
+  KEYSTORE_PASSWORD="${AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD:?AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD is required with AGENT_DEVICE_ANDROID_KEYSTORE}"
+elif [ "${AGENT_DEVICE_ANDROID_HELPER_RELEASE:-}" = "1" ]; then
+  echo "AGENT_DEVICE_ANDROID_HELPER_RELEASE=1 requires AGENT_DEVICE_ANDROID_KEYSTORE: a published helper never uses a throwaway key." >&2
   exit 1
+else
+  KEYSTORE="$PROJECT_DIR/.tmp/android-helper-dev.keystore"
+  KEYSTORE_PASSWORD="android"
+  if [ ! -f "$KEYSTORE" ]; then
+    mkdir -p "$(dirname "$KEYSTORE")"
+    keytool -genkeypair -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" \
+      -alias helper -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=agent-device dev helper" >&2
+  fi
 fi
 
-"$BUILD_TOOLS_DIR/apksigner" sign \
+AGENT_DEVICE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" "$BUILD_TOOLS_DIR/apksigner" sign \
   --ks "$KEYSTORE" \
-  --ks-pass pass:android \
-  --key-pass pass:android \
+  --ks-pass env:AGENT_DEVICE_KEYSTORE_PASSWORD \
   --out "$APK_PATH" \
   "$ALIGNED_APK"
 

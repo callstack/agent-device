@@ -105,6 +105,7 @@ function androidBuildFixture(helper: 'snapshot' | 'ime') {
   f.tool('javac', ':');
   f.tool('java', ':');
   f.tool('zip', ':');
+  f.tool('keytool', 'printf invoked > "$FIXTURE_KEYTOOL_MARKER"');
   f.tool(
     'd8',
     `while [ "$#" -gt 0 ]; do
@@ -126,7 +127,10 @@ done`,
     'apksigner',
     `if [ "$1" = verify ]; then exit 0; fi
 while [ "$#" -gt 0 ]; do
-  case "$1" in --out) shift; output="$1" ;; esac
+  case "$1" in
+    --ks) shift; printf '%s' "$1" > "$FIXTURE_SIGNING_STORE" ;;
+    --out) shift; output="$1" ;;
+  esac
   shift
 done
 printf signed > "$output"`,
@@ -140,9 +144,6 @@ printf signed > "$output"`,
   for (const name of ['aapt2', 'd8', 'zipalign', 'apksigner']) {
     fs.symlinkSync(path.join(f.env.PATH, name), path.join(buildTools, name));
   }
-  const snapshot = path.join(f.root, 'android', 'snapshot-helper');
-  fs.mkdirSync(snapshot, { recursive: true });
-  fs.writeFileSync(path.join(snapshot, 'debug.keystore'), '');
   for (const sourceSet of ['main', 'test']) {
     fs.mkdirSync(path.join(f.root, 'android', `${helper}-helper`, 'src', sourceSet, 'java'), {
       recursive: true,
@@ -156,6 +157,8 @@ printf signed > "$output"`,
       AGENT_DEVICE_ANDROID_BUILD_TOOLS: '36.0.0',
       AGENT_DEVICE_ANDROID_HELPER: helper,
       FIXTURE_AAPT_ARGS: path.join(f.root, 'aapt-args'),
+      FIXTURE_KEYTOOL_MARKER: path.join(f.root, 'keytool-called'),
+      FIXTURE_SIGNING_STORE: path.join(f.root, 'signing-store'),
     },
   };
 }
@@ -346,3 +349,36 @@ for (const helper of ['snapshot', 'ime'] as const) {
     });
   }
 }
+
+test('a publishing helper build without a release keystore fails instead of using a throwaway key', () => {
+  const f = androidBuildFixture('snapshot');
+  const result = run(
+    f.root,
+    { ...f.env, AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1' },
+    path.join(f.scripts, 'build-android-helper.sh'),
+    ['1.2.3', path.join(f.root, 'output')],
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /requires AGENT_DEVICE_ANDROID_KEYSTORE/);
+  assert.equal(fs.existsSync(f.env.FIXTURE_KEYTOOL_MARKER), false);
+});
+
+test('a publishing helper build signs with the supplied keystore', () => {
+  const f = androidBuildFixture('snapshot');
+  const keystore = path.join(f.root, 'release.keystore');
+  fs.writeFileSync(keystore, 'fixture key');
+  const result = run(
+    f.root,
+    {
+      ...f.env,
+      AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1',
+      AGENT_DEVICE_ANDROID_KEYSTORE: keystore,
+      AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: 'fixture-password',
+    },
+    path.join(f.scripts, 'build-android-helper.sh'),
+    ['1.2.3', path.join(f.root, 'output')],
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(f.env.FIXTURE_SIGNING_STORE, 'utf8'), keystore);
+  assert.equal(fs.existsSync(f.env.FIXTURE_KEYTOOL_MARKER), false);
+});

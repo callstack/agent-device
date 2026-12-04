@@ -12,6 +12,7 @@ import {
   clearAndroidImeHelperText,
 } from '../ime-helper.ts';
 import type { AndroidAdbExecutor, AndroidAdbProvider } from '../adb-executor.ts';
+import { installAndroidHelperReplacingInstalled } from '../helper-package-install.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
 const PACKAGE = 'com.callstack.agentdevice.imehelper';
@@ -117,6 +118,80 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
   assert.equal(result.installed, true);
   assert.equal(result.reason, 'missing');
   assert.deepEqual(installCalls, [{ apkPath, replace: true }]);
+});
+
+test('ensureAndroidImeHelper uninstalls then reinstalls a helper signed with another key', async () => {
+  const tmpDir = await mkdtempForTest('ime-helper-incompatible-');
+  const apkPath = path.join(tmpDir, 'helper.apk');
+  await fs.writeFile(apkPath, 'helper-apk');
+  const calls: string[] = [];
+  const adb: AndroidAdbExecutor = async (args) => {
+    if (args.includes('--show-versioncode')) {
+      return {
+        exitCode: 0,
+        stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode - 1}`,
+        stderr: '',
+      };
+    }
+    if (args[0] === 'uninstall') calls.push(`uninstall ${args[1]}`);
+    if (isImeListCall(args)) {
+      return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
+    }
+    return { exitCode: 0, stdout: '', stderr: '' };
+  };
+  let attempts = 0;
+  const adbProvider: AndroidAdbProvider = {
+    exec: adb,
+    install: async () => {
+      calls.push('install');
+      attempts += 1;
+      return attempts === 1
+        ? {
+            exitCode: 1,
+            stdout: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]',
+            stderr: 'adb: device offline',
+          }
+        : { exitCode: 0, stdout: '', stderr: '' };
+    },
+  };
+
+  const result = await ensureAndroidImeHelper({
+    adb,
+    adbProvider,
+    artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
+    deviceKey: 'android:emulator-5554',
+  });
+
+  assert.equal(result.installed, true);
+  assert.deepEqual(calls, ['install', `uninstall ${manifest.packageName}`, 'install']);
+});
+
+test('a failed helper install retry retains the failed uninstall output from both streams', async () => {
+  const adb: AndroidAdbExecutor = async () => ({
+    exitCode: 1,
+    stdout: 'Failure [DELETE_FAILED_INTERNAL_ERROR]',
+    stderr: 'adb uninstall detail',
+  });
+  let attempts = 0;
+  const result = await installAndroidHelperReplacingInstalled(adb, '/fixture/helper.apk', PACKAGE, {
+    provider: {
+      exec: adb,
+      install: async () => {
+        attempts += 1;
+        return {
+          exitCode: 1,
+          stdout: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]',
+          stderr: 'adb install detail',
+        };
+      },
+    },
+  });
+
+  assert.equal(attempts, 2);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /adb install detail/);
+  assert.match(result.stderr, /DELETE_FAILED_INTERNAL_ERROR/);
+  assert.match(result.stderr, /adb uninstall detail/);
 });
 
 test('ensureAndroidImeHelper skips install when a newer version is already present', async () => {
