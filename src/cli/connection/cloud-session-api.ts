@@ -39,6 +39,7 @@ import {
   requireCloudApiAnswer,
   unexpectedCloudApiAnswer,
 } from '../cloud-response.ts';
+import { CLOUD_SETUP_REASONS, setupRequired } from './cloud-setup-required.ts';
 export const CLOUD_SESSION_API_REASONS = {
   // The app URL is not a valid HTTPS archive reference.
   appUrlFormat: { reason: 'cloud_invalid_app_url', commands: ['connect'] },
@@ -493,6 +494,8 @@ async function readCreateResponse(
       origin: url.origin,
       rejectedMessage: CREATE_REJECTED_MESSAGE,
       maxBytes: MAX_SESSION_RESPONSE_BYTES,
+      classifyRejectedBody: (parsed) =>
+        status === 403 ? setupRequired(parsed, url.origin) : undefined,
     }),
   );
   if (!body || !isSessionId(body.id)) throw invalidSession();
@@ -528,6 +531,7 @@ export function isDefinitiveCloudCreateRejection(error: unknown): boolean {
     status === 402 ||
     status === 422 ||
     status === 429 ||
+    reason === CLOUD_SETUP_REASONS.setupRequired.reason ||
     reason === CLOUD_SESSION_API_REASONS.budgetUnsupported.reason ||
     reason === CLOUD_SESSION_API_REASONS.appSourceUnsupported.reason ||
     reason === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason ||
