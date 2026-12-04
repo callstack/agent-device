@@ -195,6 +195,7 @@ const replayCliSchema = {
   // open/close authoring lifecycle the shared flag description documents) and the healed script
   // commits on that transaction's own teardown, not on a plain close.
   flagDescriptionOverrides: {
+    force: 'Overwrite an existing --save-script target instead of refusing',
     saveScript:
       'Arm a repair transaction from this replay (ADR 0012): recording starts at step 1, and the healed script commits when the repair-armed session tears down (close, close --save-script, or idle-reap). Independent of the open/close authoring arm-on-open. Optional custom output path.',
   },
