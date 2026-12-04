@@ -30,6 +30,7 @@ import {
   type AdmissionCheckedLease,
   type ReusedLeaseCheck,
 } from './connection-lease-admission.ts';
+import { refuseOffTargetGrant, withHostedLeaseReleaseCap } from './hosted-lease-target.ts';
 
 type LeaseRelease = () => Promise<{ released: boolean }>;
 
@@ -139,7 +140,8 @@ export async function acquireConnectionLease(options: {
   /** Set when the command's admission, not a heartbeat, checks this reused lease. */
   admissionCheckedLease?: AdmissionCheckedLease;
 }> {
-  const { command, client, state, nextFlags, leaseLedger, hostedLease } = options;
+  const { command, state, nextFlags, leaseLedger, hostedLease } = options;
+  const client = withHostedLeaseReleaseCap(options.client, state);
   const deferredAppSelection = connectionProviderCapabilities(
     state.leaseProvider,
     options.env,
@@ -308,6 +310,15 @@ async function materializeLeaseForCommand(options: {
     materializedLease = bound.materialized;
   }
   const lease = materializedLease.lease;
+  // Connect, revalidation and every command check the device of the final reply itself, before it
+  // merges with the saved metadata that could stand in for a key the reply left out.
+  await refuseOffTargetGrant({
+    state: nextState,
+    deviceKey: admissionCheckedLease ? nextState.deviceKey : lease.deviceKey,
+    granted: () => buildMaterializedLeaseState(nextState, lease, leaseBackend, nextFlags),
+    leaseId: lease.leaseId,
+    leaseLedger,
+  });
   nextFlags.leaseId = lease.leaseId;
   nextFlags.leaseBackend = leaseBackend;
   nextFlags.target = nextState.target ?? nextFlags.target;
@@ -569,7 +580,10 @@ function assertRequestedConnectionTarget(state: RemoteConnectionState, flags: Cl
   if (state.target && flags.target && state.target !== flags.target) {
     throw new AppError(
       'INVALID_ARGS',
-      'Active remote connection is already bound to a different target. Re-run connect --force to replace it.',
+      // A hosted connection never switches targets by replacement: connect --force refuses it.
+      state.cloudSession
+        ? 'Active hosted connection is bound to a different target. Run disconnect, then connect with --target.'
+        : 'Active remote connection is already bound to a different target. Re-run connect --force to replace it.',
       { session: state.session, target: state.target },
     );
   }

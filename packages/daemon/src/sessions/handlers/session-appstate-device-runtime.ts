@@ -30,7 +30,7 @@ export async function queryDeviceRuntimeAppState(
     // only question left is whether this request was admitted without the session it names. A
     // request that named no session keeps the plain session-required refusal.
     if (namedSessionMissing) {
-      return appStateSessionNotFoundResponse(params.sessionName, device.platform);
+      return appStateSessionNotFoundResponse(params.req, params.sessionName, device.platform);
     }
     return appleSessionRequiredRefusal(isMacOs(device) ? 'macos' : 'ios');
   }

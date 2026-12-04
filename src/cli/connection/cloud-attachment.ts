@@ -7,6 +7,7 @@ import { publishFileSync } from '@agent-device/host-kit/file';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import type { DeviceTarget } from '@agent-device/kernel/device';
 import type {
   CloudSessionBinding,
   RemoteConnectionState,
@@ -21,6 +22,7 @@ import {
   type PluginCloudAttachment,
 } from './cloud-attachment-schema.ts';
 import { asCloudRecord } from '../cloud-response.ts';
+import { requireConnectionTarget } from './generated-config.ts';
 import {
   admitCloudCredentialDirectory,
   CLOUD_CONNECTION_REASONS,
@@ -203,6 +205,11 @@ function bindAttachmentFlags(
   const { location, session } = options;
   const { record, state: scope } = readOwnedGeneration(location, session.generation, owner);
   const attachment = resolveCloudAttachment(location, session);
+  // Every transport and lease policy below runs on the saved target: a command can confirm it,
+  // never replace it, so its inventory and device reads stay on the booked target.
+  const target = attachmentTarget(attachment, scope);
+  requireConnectionTarget(options.flags, target);
+  const flags: CliFlags = { ...options.flags, target };
   const env = { ...options.host.env };
   delete env.AGENT_DEVICE_DAEMON_BASE_URL;
   delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
@@ -233,7 +240,7 @@ function bindAttachmentFlags(
         },
       },
       flags: {
-        ...options.flags,
+        ...flags,
         daemonBaseUrl: undefined,
         daemonAuthToken: undefined,
         daemonTransport: 'auto',
@@ -251,20 +258,32 @@ function bindAttachmentFlags(
     proxyFront,
     hostedLease,
     flags: {
-      ...options.flags,
-      ...probedDeviceSelector(options.flags, record.target),
+      ...flags,
+      ...probedDeviceSelector(flags, record.target),
       remoteConfig: undefined,
       daemonBaseUrl: attachment.daemonBaseUrl,
       daemonAuthToken: attachment.daemonAuthToken,
       daemonTransport: 'http',
       // A proxy front keeps the lease scope its connection holds, so every command names the lease.
-      tenant: proxyFront ? (scope.tenant ?? options.flags.tenant) : undefined,
-      runId: proxyFront ? (scope.runId ?? options.flags.runId) : undefined,
+      tenant: proxyFront ? (scope.tenant ?? flags.tenant) : undefined,
+      runId: proxyFront ? (scope.runId ?? flags.runId) : undefined,
       sessionIsolation: undefined,
       leaseId: proxyFront ? scope.leaseId : undefined,
       leaseBackend: proxyFront ? scope.leaseBackend : undefined,
     },
   };
+}
+
+/** The target the hosted session was saved with: a daemon attachment's own, else the connection's. */
+function attachmentTarget(
+  attachment: CloudAttachment,
+  scope: { target?: DeviceTarget },
+): DeviceTarget {
+  return (
+    (attachment.kind === 'agent-device-daemon' ? attachment.target : undefined) ??
+    scope.target ??
+    'mobile'
+  );
 }
 
 /** The device the readiness check answered from, unless the command names a device itself. */

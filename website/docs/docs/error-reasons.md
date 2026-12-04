@@ -978,6 +978,7 @@ These reasons can come from more than one command.
 | `MACOS_APP_LEASE_HOST_OWNED` | Only the host administrator releases a `macos-app` lease. |
 | `MACOS_APP_LEASE_HOST_ALLOCATED` | Only the host administrator allocates a `macos-app` lease. |
 | `LEASE_LEDGER_OVERWRITE` | The CLI already tracks an allocated lease and must release or transfer it before it allocates another. |
+| `hosted_lease_grant_refused` | The hosted lease reply named no recognized device, or a device on another target than the connection. |
 
 ### Limrun
 

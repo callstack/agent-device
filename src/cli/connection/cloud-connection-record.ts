@@ -73,6 +73,11 @@ export type CloudConnectionRecord = {
    */
   attachmentRefresh?: { revision: number; issued?: true };
   brokerReleased?: true;
+  /**
+   * The generation never committed and the connect that started it is ending it. The record stays
+   * until a later `disconnect` or `connect` confirms the cleanup; no command uses its state.
+   */
+  rollback?: true;
   /** The device that answered the readiness check. */
   target?: { platform: 'ios' | 'android'; id: string };
   /** The committed readiness observation, kept until the hosted broker answers for good. */
@@ -264,6 +269,7 @@ function isCloudConnectionRecord(
     ) &&
     hasValidRefreshMarker(record.attachmentRefresh) &&
     (record.brokerReleased === undefined || record.brokerReleased === true) &&
+    (record.rollback === undefined || record.rollback === true) &&
     hasValidReadinessFields(record) &&
     hasValidStoredAccepts(record.accepts) &&
     (record.phase === 'pending' || record.phase === 'committed' || record.phase === 'closing')
@@ -465,6 +471,10 @@ export function readCurrentCloudConnection(
   binding: CloudSessionBinding;
 } {
   const record = readCloudConnection(location);
+  // The candidate state of a connect that failed stays fenced until its cleanup is confirmed.
+  if (record?.rollback && record.generation === generation) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.rollbackFailed.reason);
+  }
   const state = readRemoteConnectionState(location);
   const binding = state?.cloudSession;
   if (
@@ -681,6 +691,8 @@ function cloudConnectionRecoveryHint(
       return `Sign back in to the owning hosted account or use the original API key. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
+    case CLOUD_CONNECTION_REASONS.rollbackFailed.reason:
+      return 'A failed connect did not confirm that the session it started has ended. Run agent-device disconnect --session <name> to finish the cleanup, or run connect again: it retries the cleanup first.';
     case CLOUD_CONNECTION_REASONS.kindConflict.reason:
       return 'Run agent-device disconnect --session <name> first, then connect again. --force does not switch between a direct and a hosted connection.';
     default:

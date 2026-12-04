@@ -1,5 +1,6 @@
 import type { AttachmentInput, AttachmentJson } from '@agent-device/contracts/hosted-attachment';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
+import { DEVICE_TARGETS, type DeviceTarget } from '@agent-device/kernel/device';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
 import {
   asCloudRecord,
@@ -15,6 +16,8 @@ type DaemonCloudAttachment = {
   daemonAuthToken: string;
   /** `proxy-front`: the daemon is a proxy front that requires a lease before commands. */
   leasing?: 'proxy-front';
+  /** The device target the attachment serves. A connection binds `mobile` when it is absent. */
+  target?: DeviceTarget;
 };
 
 /** An attachment that an installed provider plugin drives, rather than a remote daemon. */
@@ -189,18 +192,24 @@ export function isUsablePluginAttachment(
 function parseDaemonAttachment(
   entry: Record<string, unknown> | undefined,
 ): DaemonCloudAttachment | undefined {
-  const { daemonBaseUrl, leasing } = entry ?? {};
+  const { daemonBaseUrl, leasing, target } = entry ?? {};
   const daemonAuthToken = readScopedToken(entry, false);
   if (leasing !== undefined && leasing !== 'proxy-front') return undefined;
+  if (target !== undefined && !isDeviceTarget(target)) return undefined;
   if (isCredentialEndpoint(daemonBaseUrl) && daemonAuthToken) {
     return {
       kind: 'agent-device-daemon' as const,
       daemonBaseUrl,
       daemonAuthToken,
       ...(leasing === 'proxy-front' ? { leasing } : {}),
+      ...(target === undefined ? {} : { target }),
     };
   }
   return undefined;
+}
+
+function isDeviceTarget(value: unknown): value is DeviceTarget {
+  return DEVICE_TARGETS.some((target) => target === value);
 }
 
 export function readScopedToken(value: unknown, pluginServed: boolean): string | undefined {
