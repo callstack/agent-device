@@ -4,11 +4,51 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test as vitestTest } from 'vitest';
 import { parse } from 'yaml';
+import { writeZipFixture } from '@agent-device/host-kit/archive-fixtures';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 const repo = path.resolve(import.meta.dirname, '../..');
 const workflows = ['release-ios-runner.yml', 'release-android-snapshot-helper.yml'];
 const test = vitestTest.skipIf(process.platform === 'win32');
+
+vitestTest(
+  'the unsigned Android helper checker rejects corrupted payloads and trailing bytes',
+  async () => {
+    const apk = path.join(mkdtempForTestSync('unsigned-android-helper-'), 'helper.apk');
+    await writeZipFixture(
+      apk,
+      ['AndroidManifest.xml', 'classes.dex', 'resources.arsc'].map((name) => ({
+        name,
+        mode: 0o100644,
+        data: 'fixture',
+      })),
+    );
+    const check = () =>
+      spawnSync(
+        process.execPath,
+        [path.join(repo, 'scripts/check-unsigned-android-helper.mjs'), apk],
+        {
+          encoding: 'utf8',
+        },
+      );
+    const valid = check();
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.match(valid.stdout, /^[a-f0-9]{64}\n$/);
+
+    const archive = fs.readFileSync(apk);
+    fs.appendFileSync(apk, 'trailing bytes');
+    const trailing = check();
+    assert.equal(trailing.status, 1, trailing.stderr);
+    assert.match(trailing.stderr, /ZIP directory ending at EOF/);
+
+    const firstPayload = 30 + Buffer.byteLength('AndroidManifest.xml');
+    archive.writeUInt8(archive.readUInt8(firstPayload) ^ 1, firstPayload);
+    fs.writeFileSync(apk, archive);
+    const corrupted = check();
+    assert.equal(corrupted.status, 1, corrupted.stderr);
+    assert.match(corrupted.stderr, /APK entry checksum or length mismatch/);
+  },
+);
 
 type Step = {
   name: string;

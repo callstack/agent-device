@@ -22,7 +22,7 @@ fi
 
 for helper in snapshot ime; do
   apk="$UNSIGNED_DIR/agent-device-android-$helper-helper-$VERSION.apk"
-  python3 "$SCRIPTS/check-unsigned-android-helper.py" "$apk" >&2
+  node "$SCRIPTS/check-unsigned-android-helper.mjs" "$apk" >&2
   "$TOOLS/zipalign" -c 4 "$apk"
   badging="$("$TOOLS/aapt2" dump badging "$apk")"
   identity="$(printf '%s\n' "$badging" | sed -n '/^package: /p')"

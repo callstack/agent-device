@@ -9,7 +9,7 @@ on:
       - 'android/ime-helper/**'
       - 'scripts/build-android-helper.sh'
       - 'scripts/package-android-helper.sh'
-      - 'scripts/check-unsigned-android-helper.py'
+      - 'scripts/check-unsigned-android-helper.mjs'
       - 'scripts/rehearse-android-helper-signing.sh'
       - 'scripts/release-version.mjs'
 
@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/actions/setup-android-sdk/action.yml
-            scripts/check-unsigned-android-helper.py
+            scripts/check-unsigned-android-helper.mjs
             scripts/rehearse-android-helper-signing.sh
             scripts/release-version.mjs
           sparse-checkout-cone-mode: false
