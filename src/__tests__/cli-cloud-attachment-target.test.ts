@@ -12,6 +12,7 @@ import {
 } from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -246,4 +247,85 @@ test('a lease refused after the broker ended the booking counts as released, so 
   expect(connected.calls[0]?.command).toBe('lease_release');
   expect(readCloudConnection(location)?.phase).toBe('committed');
   expect(brokerCalls(broker)).toEqual(['POST', 'DELETE', 'POST']);
+});
+
+test('a stalled off-target rollback release ends at the connect deadline and broker cleanup still runs', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi(proxyFrontDevice);
+  const front = withLeaseAllocation(undefined, { target: 'tv' });
+  let markStalled!: () => void;
+  const stalled = new Promise<void>((resolve) => {
+    markStalled = resolve;
+  });
+  let releases = 0;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const connecting = runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req, options) => {
+      if (req.command !== 'lease_release') return await front(req);
+      // The connect cleanup retries the release by the proposed lease id.
+      if (releases++ > 0) return { ok: true, data: { released: true } };
+      markStalled();
+      // The front never answers; only the request signal ends the wait.
+      return await new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), {
+          once: true,
+        });
+      });
+    },
+  });
+  await stalled;
+  await vi.advanceTimersByTimeAsync(300_001);
+  const failed = await connecting;
+  expect(failed.code).toBe(1);
+  const { error } = JSON.parse(failed.stdout);
+  expect(error.details).toMatchObject({
+    reason: 'connect_timeout',
+    stage: 'lease',
+    leaseRollback: { released: false },
+    cleanup: 'released',
+  });
+  expect(failed.calls.map(({ command }) => command)).toEqual([
+    'lease_allocate',
+    'lease_release',
+    'lease_release',
+  ]);
+  expect(brokerCalls(broker)).toEqual(['POST', 'DELETE']);
+  expect(readCloudConnection(location)).toBeNull();
+});
+
+test('a lease release refused after a concurrent broker end counts as released', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi(proxyFrontDevice);
+  let markDeleted!: () => void;
+  const deleted = new Promise<void>((resolve) => {
+    markDeleted = resolve;
+  });
+  broker
+    .mockImplementationOnce(async () => Response.json(proxyFrontDevice, { status: 201 }))
+    .mockImplementationOnce(async () => {
+      markDeleted();
+      return new Response(null, { status: 204 });
+    });
+  const front = withLeaseAllocation();
+  const failed = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) => {
+      if (req.command === 'lease_allocate') {
+        return { ok: false, error: { code: 'COMMAND_FAILED', message: 'No device is free.' } };
+      }
+      if (req.command === 'lease_release') {
+        // The broker ends the booking first, which revokes the attachment token.
+        await deleted;
+        return { ok: false, error: { code: 'UNAUTHORIZED', message: 'Token revoked.' } };
+      }
+      return await front(req);
+    },
+  });
+  expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('released');
+  expect(brokerCalls(broker)).toEqual(['POST', 'DELETE']);
+  expect(readCloudConnection(location)).toBeNull();
+  expect(readRemoteConnectionState(location)).toBeNull();
 });

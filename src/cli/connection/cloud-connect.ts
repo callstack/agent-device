@@ -158,9 +158,8 @@ export async function closeHostedGeneration(
     // The fence goes up before any cleanup step: no command uses the candidate state after this.
     writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
   }
-  // The lease goes first: ending the booking can revoke the token that its release needs.
-  const [lease] = await Promise.allSettled([releaseLease()]);
-  const [broker] = await Promise.allSettled([
+  const [lease, broker] = await Promise.allSettled([
+    releaseLease(),
     // A confirmed end is saved at once, so a later absence of that booking counts as released.
     record.brokerReleased
       ? Promise.resolve()
@@ -170,7 +169,8 @@ export async function closeHostedGeneration(
         }),
   ]);
   if (broker.status !== 'fulfilled') return 'unconfirmed';
-  // A booking the broker ended takes the lease's authority with it: a refused token proves the end.
+  // A booking the broker ended takes the lease's authority with it. Its end may revoke the token
+  // before the concurrent release arrives, so a refused token counts as released.
   return lease.status === 'fulfilled' || isAuthRefusal(lease.reason) ? 'released' : 'unconfirmed';
 }
 

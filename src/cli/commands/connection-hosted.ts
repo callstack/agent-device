@@ -522,13 +522,19 @@ async function acquireReadinessLease(
     return { state: acquired.state, flags };
   } catch (error) {
     const stop = budget.stopError('lease', error);
+    // A stop keeps the outcome of the rollback release that it interrupted.
+    const leaseRollback = error instanceof AppError ? error.details?.leaseRollback : undefined;
+    if (stop && leaseRollback !== undefined) stop.details = { ...stop.details, leaseRollback };
     if (stop) throw stop;
     if (error instanceof AppError) error.details = { ...error.details, stage: 'lease' };
     throw error;
   }
 }
 
-/** The lease and device calls of the readiness lease end when the connect budget ends. */
+/**
+ * The lease and device calls of the readiness lease end when the connect budget ends. A rollback
+ * release also has its own short cap, so the connect cleanup that follows starts in time.
+ */
 function withSignal(client: AgentDeviceClient, signal: AbortSignal): AgentDeviceClient {
   return {
     ...client,
@@ -537,6 +543,11 @@ function withSignal(client: AgentDeviceClient, signal: AbortSignal): AgentDevice
       ...client.leases,
       allocate: (options) => client.leases.allocate({ ...options, signal }),
       heartbeat: (options) => client.leases.heartbeat({ ...options, signal }),
+      release: (options) =>
+        client.leases.release({
+          ...options,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(LEASE_RELEASE_TIMEOUT_MS)]),
+        }),
     },
   };
 }
