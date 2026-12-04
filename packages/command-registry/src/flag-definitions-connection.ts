@@ -414,8 +414,7 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--force', '--overwrite'],
     type: 'boolean',
     usageLabel: '--force, --overwrite',
-    usageDescription:
-      'Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing)',
+    usageDescription: 'Force replacement of existing state',
     projectConfig: true,
     recorded: true,
   },
