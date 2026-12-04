@@ -18,6 +18,7 @@ import {
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from './cloud-session-api.ts';
+import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import type { CloudReceiptDevice } from './cloud-session-labels.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {
@@ -40,6 +41,10 @@ import {
 import { hostedPluginDaemonDir, stopHostedPluginDaemon } from './cloud-plugin-attachment.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
+import {
+  HOSTED_LEASE_RELEASE_TIMEOUT_MS,
+  recognizedReleaseFailure,
+} from '../commands/hosted-lease-target.ts';
 import {
   hostedCloudAccountBinding,
   matchesHostedCloudAccount,
@@ -146,18 +151,21 @@ export function commitHostedGeneration(
 /**
  * Best-effort cleanup of a generation that did not commit, after a stop, a failure, or a crash
  * found by the next connect. The lease release and the broker session end settle independently.
- * Returns `released` only when both are confirmed. It removes no files: the caller, which holds
- * the lock, forgets the generation. The lease TTL and session deadline bound what remains.
+ * Returns `released` only when both are confirmed, or the first failure. It removes no files: the
+ * caller, which holds the lock, forgets the generation. The lease TTL and session deadline bound
+ * what remains. Once `abandoned` fires, the caller has left the lock: a late result is dropped.
  */
 export async function closeHostedGeneration(
   location: ConnectionLocation,
   access: HostedCloudAccess,
   releaseLease: () => Promise<void>,
-): Promise<'released' | 'unconfirmed'> {
+  abandoned: AbortSignal,
+): Promise<HostedGenerationClose> {
   const record = readCloudConnectionQuietly(location);
-  if (!record || record.phase === 'committed') return 'released';
+  if (!record || record.phase === 'committed') return { kind: 'released' };
   if (record.phase === 'pending') {
-    writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing' });
+    // The fence goes up before any cleanup step: no command uses the candidate state after this.
+    writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
   }
   const [lease, broker] = await Promise.allSettled([
     releaseLease(),
@@ -165,11 +173,51 @@ export async function closeHostedGeneration(
     record.brokerReleased
       ? Promise.resolve()
       : endBrokerSession(access, record).then(() => {
+          // The caller has left the lock: a late confirmation is logged below, never saved.
+          if (abandoned.aborted) return;
           const current = readCloudConnectionQuietly(location);
           if (current?.generation === record.generation) persistBrokerRelease(location, current);
         }),
   ]);
-  return lease.status === 'fulfilled' && broker.status === 'fulfilled' ? 'released' : 'unconfirmed';
+  if (abandoned.aborted) logLateClose(location, lease, broker);
+  if (broker.status !== 'fulfilled') return { kind: 'unconfirmed', cause: broker.reason };
+  if (lease.status !== 'fulfilled') return { kind: 'unconfirmed', cause: lease.reason };
+  return { kind: 'released' };
+}
+
+/** How the cleanup of an uncommitted generation ended, with the first failure when unconfirmed. */
+export type HostedGenerationClose = { kind: 'released' } | { kind: 'unconfirmed'; cause?: unknown };
+
+const CLEANUP_REASONS: ReadonlySet<string> = new Set(
+  [CLOUD_CONNECTION_REASONS, CLOUD_SESSION_API_REASONS].flatMap((table) =>
+    Object.values(table).map(({ reason }) => reason),
+  ),
+);
+
+/**
+ * The parts of a cleanup failure that are safe to report: a known error code, a cleanup or lease
+ * reason, and an HTTP status. A front or broker can echo a credential in any text it sends, so
+ * nothing else is kept.
+ */
+export function cleanupFailureCodes(error: unknown): ReturnType<typeof recognizedReleaseFailure> {
+  return recognizedReleaseFailure(error, CLEANUP_REASONS);
+}
+
+/** A cleanup that settled after its caller gave up: its outcome, success or failure, is only logged. */
+function logLateClose(
+  location: ConnectionLocation,
+  lease: PromiseSettledResult<void>,
+  broker: PromiseSettledResult<void>,
+): void {
+  const outcome = (result: PromiseSettledResult<void>) =>
+    result.status === 'fulfilled'
+      ? { outcome: 'released' }
+      : { outcome: 'failed', ...cleanupFailureCodes(result.reason) };
+  emitDiagnostic({
+    level: lease.status === 'fulfilled' && broker.status === 'fulfilled' ? 'info' : 'warn',
+    phase: 'hosted_close_late_result',
+    data: { session: location.session, lease: outcome(lease), broker: outcome(broker) },
+  });
 }
 
 /**
@@ -258,11 +306,36 @@ function cloudAttempt(location: ConnectionLocation, record: CloudConnectionRecor
   };
 }
 
+/**
+ * Whether the record belongs to a connect that did not finish. An earlier build closed a failed
+ * connect without the marker: a proxy-front record that proposed a lease its candidate never held
+ * is unfinished too. A committed record, or one whose lease the connection saw end, held its lease.
+ */
+function isUnfinishedConnect(
+  location: ConnectionLocation,
+  state: RemoteConnectionState | null,
+  record: CloudConnectionRecord,
+): boolean {
+  if (record.phase === 'pending' || record.rollback === true) return true;
+  return (
+    record.phase === 'closing' &&
+    record.hostedLeaseId !== undefined &&
+    record.target === undefined &&
+    record.receipt === undefined &&
+    !state?.leaseId &&
+    state?.endedLeaseId !== record.hostedLeaseId &&
+    readProxyFrontAttachment(location) !== undefined
+  );
+}
+
 function markCloudConnectionClosing(
   location: ConnectionLocation,
   record: CloudConnectionRecord | null,
+  unfinished: boolean,
 ): void {
   if (!record) return;
+  // The marker keeps an unfinished connect apart from a committed disconnect that a stop interrupted.
+  if (unfinished) record.rollback = true;
   record.phase = 'closing';
   writeCloudConnection(location, record);
 }
@@ -272,6 +345,59 @@ export type CloudConnectionRelease = {
   /** Set when a proxy front did not confirm its lease release. Its lease ends by TTL instead. */
   leaseReleaseError?: string;
 };
+
+/**
+ * Releases the proxy-front lease of an uncommitted generation by its granted or proposed id. Connect
+ * cleanup and disconnect share this rule: only a confirmed release or the lease's absence ends it,
+ * and anything else throws. A scope or authorization refusal confirms neither.
+ */
+export async function releaseUncommittedLease(
+  client: AgentDeviceClient,
+  location: ConnectionLocation,
+  state: RemoteConnectionState | null,
+  record: CloudConnectionRecord | null,
+): Promise<void> {
+  const proxyFront = readProxyFrontAttachment(location);
+  const leaseId = state?.leaseId ?? record?.hostedLeaseId;
+  if (!proxyFront || !state?.cloudSession || !leaseId) return;
+  const release = await releaseProxyFrontConnectionLease(
+    client,
+    { ...state, leaseId },
+    proxyFront,
+    HOSTED_LEASE_RELEASE_TIMEOUT_MS,
+  );
+  if (!release.released && !release.absent) {
+    throw new AppError('COMMAND_FAILED', 'The proxy front did not confirm the lease release.');
+  }
+}
+
+/** Disconnect keeps the fence of an unfinished connect until its lease release is confirmed. */
+async function confirmUncommittedLeaseRelease(
+  client: AgentDeviceClient,
+  location: ConnectionLocation,
+  state: RemoteConnectionState | null,
+  record: CloudConnectionRecord,
+): Promise<void> {
+  try {
+    await releaseUncommittedLease(client, location, state, record);
+  } catch (error) {
+    throw unconfirmedRollback(error);
+  }
+}
+
+function unconfirmedRollback(failure: unknown): AppError {
+  const codes = cleanupFailureCodes(failure);
+  return new AppError(
+    'COMMAND_FAILED',
+    'Could not confirm that the lease an earlier connect left has ended.',
+    {
+      reason: CLOUD_CONNECTION_REASONS.rollbackFailed.reason,
+      ...(codes.reason ? { releaseReason: codes.reason } : {}),
+      cleanup: 'unconfirmed',
+      hint: `Run agent-device disconnect --session <name> again to retry the lease release. ${CLOUD_CONNECTION_FORGET_HINT}`,
+    },
+  );
+}
 
 /** Returns the release failure to report, if any. A front without state has no lease id to release. */
 async function releaseProxyFrontTeardownLease(
@@ -385,9 +511,15 @@ export async function releaseCloudConnection(options: {
     const proofRecord = record ?? (binding && prepareReleasedCloudConnection(location, binding));
     if (proofRecord) persistBrokerRelease(location, proofRecord);
   }
-  markCloudConnectionClosing(location, record);
+  // A failed or unfinished connect keeps its fence and credential until its lease release is
+  // confirmed, as connect rollback requires. The broker end is confirmed once this point is reached.
+  const uncommitted = record !== null && isUnfinishedConnect(location, state, record);
+  markCloudConnectionClosing(location, record, uncommitted);
+  if (uncommitted) await confirmUncommittedLeaseRelease(client, location, state, record);
   // The lease release needs the attachment token. If it fails, the front ends the lease by TTL.
-  const leaseReleaseError = await releaseProxyFrontTeardownLease(client, location, state);
+  const leaseReleaseError = uncommitted
+    ? undefined
+    : await releaseProxyFrontTeardownLease(client, location, state);
   removeCloudAttachment(location);
   const daemonGeneration =
     binding?.transport === 'agent-device-daemon' ? undefined : (record ?? binding)?.generation;

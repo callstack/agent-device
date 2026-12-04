@@ -194,7 +194,7 @@ async function resolveUnheldRecordingDevice(
   // A named unheld session only selects the device from its authorized manifest (#3674).
   if (recorded) return await resolveManifestDevice(params, recorded);
   const { namedSessionNotFoundError } = await import('../../core/explicit-session-resolution.ts');
-  throw namedSessionNotFoundError(sessionName);
+  throw namedSessionNotFoundError(req, sessionName);
 }
 
 function namesSessionWithoutTarget(req: DaemonRequest): boolean {
