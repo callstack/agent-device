@@ -123,30 +123,41 @@ export function recordCloudServerProse<T extends object>(
 }
 
 /**
- * The failure to show: its server prose only when no credential hides in it. Every string it shows
- * or was built from is joined without format characters and whitespace, so a credential split across
- * fields, cut at the display limit, or spaced with invisible characters still matches. Any run of
- * eight or more credential characters withholds the prose.
+ * The failure to show: its server prose only when no credential appears in it.
+ *
+ * Threat model: this stops a cloud from accidentally echoing a credential into terminals and agent
+ * transcripts, for example in an error message that quotes the request. A malicious cloud is out of
+ * scope, because it already holds the credential and needs no echo to misuse it. So the matcher is
+ * deliberately simple: every string the failure shows or was built from is joined, and both that text
+ * and each credential are reduced to ASCII letters and digits after NFKC. A credential split across
+ * fields, cut at the display limit, or spaced with punctuation or invisible characters still matches.
+ * Any run of eight or more characters of the credential's secret part withholds the prose. The
+ * public prefix, such as `adc_refresh_`, is not secret, so mentioning it alone never does.
  */
 export function withholdRevealingProse(error: AppError, credentials: readonly string[]): AppError {
   const recorded = SERVER_PROSE.get(error);
   if (!recorded) return error;
   const shown = collectStrings([recorded.fields, error.message, error.details]);
-  const text = shown.map(withoutInvisible).join('');
-  return credentials.some((credential) => revealsCredential(text, withoutInvisible(credential)))
+  const text = comparable(shown.join(''));
+  return credentials.some((credential) => revealsSecret(text, comparable(secretPart(credential))))
     ? recorded.withheld
     : error;
 }
 
-function withoutInvisible(text: string): string {
-  return text.replaceAll(/[\p{Cf}\s]/gu, '');
+function comparable(text: string): string {
+  return text.normalize('NFKC').replaceAll(/[^A-Za-z0-9]/g, '');
 }
 
-function revealsCredential(text: string, credential: string): boolean {
-  if (!credential) return false;
-  if (credential.length <= CREDENTIAL_RUN_LENGTH) return text.includes(credential);
-  for (let start = 0; start + CREDENTIAL_RUN_LENGTH <= credential.length; start += 1) {
-    if (text.includes(credential.slice(start, start + CREDENTIAL_RUN_LENGTH))) return true;
+/** The credential without its public type prefix, such as `adc_live_`. */
+function secretPart(credential: string): string {
+  return credential.replace(/^[a-z]+(?:_[a-z]+)*_/, '');
+}
+
+function revealsSecret(text: string, secret: string): boolean {
+  if (!secret) return false;
+  if (secret.length <= CREDENTIAL_RUN_LENGTH) return text.includes(secret);
+  for (let start = 0; start + CREDENTIAL_RUN_LENGTH <= secret.length; start += 1) {
+    if (text.includes(secret.slice(start, start + CREDENTIAL_RUN_LENGTH))) return true;
   }
   return false;
 }
