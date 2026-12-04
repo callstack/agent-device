@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CliFlags } from '@agent-device/contracts/command';
@@ -9,6 +10,8 @@ import {
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { bindTestCommandHost, mkdtempForTestSync } from '@agent-device/test-kit';
+import { formatHumanError } from '@agent-device/command-output';
+import { normalizeError, type AppError } from '@agent-device/kernel/errors';
 
 // Every suite that imports this runs its tests as a command host.
 bindTestCommandHost();
@@ -350,4 +353,23 @@ export function grantedLease(request: LeaseAllocateRequest, extra: Partial<Lease
     created: true,
     ...extra,
   };
+}
+
+const RECORD_CHANGED_RETRY =
+  'Retry with --state-dir set to the state directory of the original command or its profile, and drop or replace the obsolete --remote-config.';
+
+/**
+ * A `connection_record_changed` refusal reaches the caller with its whole retry advice, in JSON
+ * (normalized) and in terminal text, and with the state directory unchanged in JSON details.
+ */
+export function assertRecordChangedReachesCaller(error: AppError, stateDir: string): void {
+  assert.equal(error.details?.reason, 'connection_record_changed');
+  const json = normalizeError(error);
+  assert.equal(json.hint, RECORD_CHANGED_RETRY);
+  assert.equal(json.details?.stateDir, stateDir);
+  const text = formatHumanError(error);
+  assert.ok(
+    `${text.summary}\n${text.body.join('\n')}`.includes(RECORD_CHANGED_RETRY),
+    text.summary,
+  );
 }

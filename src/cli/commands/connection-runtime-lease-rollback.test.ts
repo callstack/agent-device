@@ -11,6 +11,7 @@ import {
   recordedLeaseRelease,
   seedConnectionState,
   type LeaseAllocateRequest,
+  assertRecordChangedReachesCaller,
 } from '../../__tests__/remote-connection.fixtures.ts';
 import { materializeRemoteConnectionForCommand } from '../../__tests__/test-utils/materialize-connection.ts';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
@@ -366,8 +367,19 @@ test('a rollback whose release failed reports it on the Metro failure instead of
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
-test('a stale open rolls back its allocated lease and keeps the successor connection', async () => {
-  const { stateDir, remoteConfigPath } = connectionWorkspace('agent-device-open-stale-');
+// Error output trims, bounds and collapses whitespace in hints, so the retry advice names no path.
+test.each([
+  ['a plain directory', '.state'],
+  ['a directory with a double space', 'Work  Devices/state'],
+  ['a 300-character directory', null],
+])('a stale open rolls back its own lease and keeps the successor, in %s', async (_label, leaf) => {
+  const workspace = connectionWorkspace('agent-device-open-stale-');
+  const { remoteConfigPath } = workspace;
+  const stateDir =
+    leaf === null
+      ? path.join(workspace.tempRoot, 'd'.repeat(Math.max(1, 300 - workspace.tempRoot.length - 1)))
+      : path.join(workspace.tempRoot, leaf);
+  if (leaf === null) assert.equal(stateDir.length, 300);
   writeProfile(remoteConfigPath);
   const replacementProfile = path.join(path.dirname(remoteConfigPath), 'replacement.json');
   writeProfile(replacementProfile);
@@ -401,13 +413,7 @@ test('a stale open rolls back its allocated lease and keeps the successor connec
         }),
       }),
     (error: AppError) => {
-      assert.equal(error.details?.reason, 'connection_record_changed');
-      // The profile can be what named this state directory, so the retry must name it again.
-      assert.equal(error.details?.stateDir, stateDir);
-      const hint = String(error.details?.hint);
-      assert.ok(hint.includes(`--state-dir '${stateDir}'`), hint);
-      // Repeating the same explicit profile meets the conflicting-profile refusal instead.
-      assert.ok(hint.includes('Drop a --remote-config that names another profile'), hint);
+      assertRecordChangedReachesCaller(error, stateDir);
       return true;
     },
   );

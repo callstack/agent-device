@@ -16,9 +16,8 @@ const REMOTE_CONNECTION_STATE_REASONS = {
   // parsed, so no session is known to own it. It was neither replaced nor removed.
   ownerUnknown: { reason: 'connection_record_owner_unknown' },
   // The saved connection changed after the command selected it. Retry with --state-dir set to the
-  // state directory that holds the session's current connection, so a state directory the old profile
-  // supplied is kept. Then drop a --remote-config that names another profile, or pass the current
-  // profile.
+  // state directory of the original command or its profile, and drop or replace the obsolete
+  // --remote-config.
   changed: { reason: 'connection_record_changed' },
   // A record from an older build cannot move to its session file, because the volume or the file's
   // permissions refuse the hard link that moves it. The older file is kept.
@@ -105,6 +104,9 @@ export function sessionMismatchError(
   });
 }
 
+const RECORD_CHANGED_HINT =
+  'Retry with --state-dir set to the state directory of the original command or its profile, and drop or replace the obsolete --remote-config.';
+
 export function recordChangedError(
   location: Readonly<{ stateDir: string; session: string }>,
 ): AppError {
@@ -113,7 +115,10 @@ export function recordChangedError(
     reason: REMOTE_CONNECTION_STATE_REASONS.changed.reason,
     session,
     stateDir,
-    hint: `Retry with --state-dir ${quoteShellWord(stateDir)}, which holds the session's current connection. Drop a --remote-config that names another profile, or pass the current profile.`,
+    // CONSERVATIVE: The hint names no path. Error output trims, bounds and collapses whitespace in
+    // the hint, which can change a quoted path or cut the advice after it; details.stateDir carries
+    // the path instead. Revisit if error output stops rewriting hints.
+    hint: RECORD_CHANGED_HINT,
   });
 }
 

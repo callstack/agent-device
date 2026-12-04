@@ -12,6 +12,7 @@ import {
   connectionWorkspace,
   createTestClient,
   seedConnectionState,
+  assertRecordChangedReachesCaller,
 } from '../../__tests__/remote-connection.fixtures.ts';
 import { runCliCapture } from '../../__tests__/cli-capture.ts';
 import { disconnectCommand } from '../../__tests__/test-utils/host-bound-commands.ts';
@@ -360,8 +361,10 @@ test('disconnect refuses a stale direct claim before contacting the daemon', asy
         claimedConnection,
         client: createTestClient({ closeSession, release }),
       }),
-    (error: AppError) =>
-      error.details?.reason === 'connection_record_changed' && error.details?.stateDir === stateDir,
+    (error: AppError) => {
+      assertRecordChangedReachesCaller(error, stateDir);
+      return true;
+    },
   );
   assert.equal(closeSession.mock.calls.length, 0);
   assert.equal(release.mock.calls.length, 0);
