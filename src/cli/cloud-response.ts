@@ -131,7 +131,8 @@ export function recordCloudServerProse<T extends object>(
  * deliberately simple: every string the failure shows or was built from is joined, and both that text
  * and each credential are reduced to ASCII letters and digits after NFKC. A credential split across
  * fields, cut at the display limit, or spaced with punctuation or invisible characters still matches.
- * Any run of eight or more characters of the credential's secret part withholds the prose. The
+ * Any run of eight or more normalized characters of the credential's secret part withholds the
+ * prose, so a partial echo whose punctuation leaves fewer than eight is shown; that is accepted. The
  * known public type prefix, such as `adc_refresh_`, is not secret, so mentioning it alone never does.
  */
 export function withholdRevealingProse(error: AppError, credentials: readonly string[]): AppError {
@@ -148,9 +149,10 @@ function comparable(text: string): string {
   return text.normalize('NFKC').replaceAll(/[^A-Za-z0-9]/g, '');
 }
 
-// The public type prefixes of the credentials this CLI sends: API keys, refresh credentials and
-// access tokens. Only these literals are stripped, so no part of a secret is ever taken for one.
-const CREDENTIAL_TYPE_PREFIXES = ['adc_live_', 'adc_refresh_', 'adc_agent_'] as const;
+// The public type prefixes of the credentials the cloud issues: CLI access tokens, refresh
+// credentials and API keys. Only these literals are stripped, so no part of a secret is ever taken
+// for one.
+const CREDENTIAL_TYPE_PREFIXES = ['adc_cli_', 'adc_refresh_', 'adc_live_'] as const;
 
 /** The credential without its public type prefix, when it starts with a known one. */
 function secretPart(credential: string): string {

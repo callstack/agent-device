@@ -380,3 +380,13 @@ test('a short secret is matched whole', async () => {
   const withheld = await refusedWithKey('adc_live_Ab3', { message: 'key adc_live_Ab3 rejected' });
   expect(withheld.message).toBe('Cloud session API could not create a session.');
 });
+
+test('a CLI access token still shows text that names only the adc_cli_ prefix', async () => {
+  const token = 'adc_cli_cr3dQ7x9Lm2Pz4Rt';
+  const shown = await refusedWithKey(token, { message: 'Expected adc_cli_ credentials' });
+  expect(shown.message).toBe(
+    'Cloud session API could not create a session: Expected adc_cli_ credentials',
+  );
+  const withheld = await refusedWithKey(token, { message: `rejected ${token}` });
+  expect(withheld.message).toBe('Cloud session API could not create a session.');
+});
