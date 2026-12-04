@@ -41,6 +41,7 @@ For React Native JavaScript heap growth, heap snapshots, allocation hotspots, or
 For React Native apps, overlays, Metro/Fast Refresh blockers, and routing to profiling or debugging evidence, read `agent-device help react-native`.
 
 Use MCP tools or the CLI in the integrated terminal.
+Run each agent-device call as its own command. When your host runs commands in a sandbox and allows `agent-device` by command name, do not chain it with `;`, `&&`, or `|`, and do not quote its binary path, or the host's allow rule misses the call and it cannot reach the daemon or the device.
 If `agent-device` is not on PATH but the user installed it globally in another shell, resolve the command the same way the user would from a normal terminal session and run that absolute path instead. This may require inspecting shell startup behavior or package-manager/global bin locations; do not assume the agent process `PATH` is the user's `PATH`.
 Do not silently fall back to `npx -y agent-device@latest`; ask or use an exact version.
 MCP exposes structured tools backed by the agent-device client; it does not expose generic shell execution.
@@ -53,6 +54,8 @@ Capture screenshots, logs, network, audio, perf, traces, recordings, and `.ad` r
 ## MCP server
 
 `agent-device mcp` starts the stdio MCP server. It exposes installed CLI commands as tools. Some local workflows are CLI-only and have no MCP tool.
+
+For Metro preparation and reload, run `agent-device help metro` in your terminal for the commands and required options. In a Node.js integration, use `client.metro.prepare(options)` or `client.metro.reload()` from your host code.
 
 Each tool declares a display title and separate read-only and destructive hints. A read-only tool changes no device, app, session, or host state: no device boot, foreground change, or artifact write. Observation and evidence tools that can cause these changes declare a write effect without a destructive hint. This includes `apps` and `appstate`, whose readiness checks can boot a device. Tools that can replace or delete existing data, or dispatch arbitrary app actions, declare a destructive effect; for example, `clipboard` can replace text and `find` can click. These hints help your client present permissions; they do not enforce access controls. Idempotence stays at MCP's default (`idempotentHint: false`).
 
@@ -195,6 +198,20 @@ agent-device open <app-or-url> --platform ios --foreground
 If Codex can't find `agent-device`, see [Fix a missing agent-device command](#fix-a-missing-agent-device-command).
 
 For reviews or planning-only tasks, tell the agent not to touch devices unless you ask.
+
+### Run agent-device with the Codex sandbox on macOS
+
+The Codex `workspace-write` sandbox blocks access to the local agent-device daemon when network access is off. It can also block simulator access. To let Codex run agent-device on the host, add this rule to `~/.codex/rules/agent-device.rules` (or `$CODEX_HOME/rules/agent-device.rules` if you set `CODEX_HOME`), then restart Codex.
+
+```python
+prefix_rule(pattern=["agent-device"], decision="allow")
+```
+
+The rule allows matching commands to run outside the sandbox without a prompt. If a login shell may pick up a different installation, run `command -v agent-device` in the terminal that uses the intended installation. Replace `"agent-device"` in the rule with that absolute path and tell Codex to invoke the same path. See [Codex rules](https://developers.openai.com/codex/exec-policy).
+
+Tell Codex to run each agent-device call as its own shell command and set the working directory separately. The rule won't take a compound command such as `cd app && agent-device snapshot -i` or `pwd; agent-device snapshot -i` outside the sandbox unless every segment has an explicit allow rule.
+
+If you see `daemon-connect-denied`, the host refused the client's loopback connection with a permission error (`EPERM` or `EACCES`), as the sandbox can. Other connection failures, such as `ECONNREFUSED`, a reset, or a timeout, get a different diagnostic and can mean the daemon is stopped or unresponsive.
 
 ## Claude Code
 

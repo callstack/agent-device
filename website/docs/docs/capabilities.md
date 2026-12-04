@@ -114,7 +114,7 @@ What a **Yes** does not claim:
 | [Type into the focused field](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | No | No |
 | [Long press](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Scroll](/docs/commands#scroll) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | Yes | Yes | No | No |
+| [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | Yes | Yes | One-finger only, on a worker that reports drag duration | One-finger only, on a worker that reports drag duration |
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | No | No | No | No | Yes | Yes | No | No |
 | [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Dismiss only; status and enter unsupported | Yes | Dismiss only; status and enter unsupported | Yes | Yes | No | No |
@@ -239,7 +239,7 @@ What a **Yes** does not claim:
 
 What a **Yes** does not claim:
 
-- **Screen recording**: An iOS physical device records runner screenshots, not a native video stream: no audio, and dropped frames are expected. An Android clip covers 180 seconds, and a longer recording arrives as chunks.
+- **Screen recording**: A cabled iPhone or iPad records its USB screen-capture source near 60 fps when the app that runs the daemon has macOS camera access and its capture source appears. agent-device learns the source of a device on a recording when every other Apple device and capture source with the device name is learned for another device; later recordings of that device open the learned source while it has the device name, and otherwise match by name; only a newer exact match replaces what was learned. It falls back to runner screenshots before its first frame otherwise: no audio, the screen must be awake and unlocked, and frames are dropped while the screen is turned away from the orientation it started in. Otherwise an iOS physical device records runner screenshots, not a native video stream: no audio, and dropped frames are expected. An Android clip covers 180 seconds, and a longer recording arrives as chunks.
 - **HTTP(S) request inspection**: Local native app sessions inspect the HTTP(S) entries present in the session app log; traffic absent from those logs is not captured. The three WebDriver provider clouds refuse a live dump: their traffic is on the provider side, and TestMu AI can return provider network-log artifacts after the session ends. Managed web sessions inspect the browser request history.
 - **Audio probe**: A simulator, emulator, or macOS desktop session samples host system audio, which works on a macOS agent host and needs Screen Recording permission there.
 
@@ -255,6 +255,7 @@ What a **Yes** does not claim:
 | [Phone hardware buttons](/docs/commands#navigation) | No | Volume only | Yes | Yes | No | No |
 | [iPhone Action Button](/docs/commands#navigation) | Models with an Action Button only | Models with an Action Button only | No | No | No | No |
 | [Shake](/docs/commands#navigation) | Yes | No | Yes | No | No | No |
+| [Lock screen](/docs/commands#navigation) | Yes | No | Yes | Yes | No | No |
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | Foldable models only | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | No | Yes | Yes | Clear app state only; other settings and reads unsupported | Clear app state only; other settings and reads unsupported |
@@ -273,6 +274,7 @@ What a **Yes** does not claim:
 | [Phone hardware buttons](/docs/commands#navigation) | No | No | No | No | No |
 | [iPhone Action Button](/docs/commands#navigation) | No | No | No | No | No |
 | [Shake](/docs/commands#navigation) | No | No | No | No | No |
+| [Lock screen](/docs/commands#navigation) | No | No | No | No | No |
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | Yes | Yes | Yes | Yes | Yes |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | Yes | Set only; no reads | No | No |
@@ -291,6 +293,7 @@ What a **Yes** does not claim:
 | [Phone hardware buttons](/docs/commands#navigation) | No | No | No | No |
 | [iPhone Action Button](/docs/commands#navigation) | No | No | No | No |
 | [Shake](/docs/commands#navigation) | No | No | No | No |
+| [Lock screen](/docs/commands#navigation) | No | No | No | No |
 | [Foldable pose](/docs/commands#navigation) | No | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Set only; no reads | No | No | No |
@@ -309,6 +312,7 @@ What a **Yes** does not claim:
 | [Phone hardware buttons](/docs/commands#navigation) | Yes | Yes | Yes | Yes | No | Yes | No | No |
 | [iPhone Action Button](/docs/commands#navigation) | No | No | No | No | Models with an Action Button only | No | No | No |
 | [Shake](/docs/commands#navigation) | No | No | No | No | No | No | No | No |
+| [Lock screen](/docs/commands#navigation) | No | No | No | No | Yes | No | No | No |
 | [Foldable pose](/docs/commands#navigation) | No | No | No | No | No | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | No | No | No | No | Yes | Yes | Appearance, location coordinates, permission, clear app state, and reset keychain; no reads | Appearance, location coordinates, permission, and clear app state; no reads |
@@ -320,6 +324,7 @@ What a **Yes** does not claim:
 What a **Yes** does not claim:
 
 - **Phone hardware buttons**: Each button is a separate operation; a target that answers the row still refuses buttons it does not model.
+- **Lock screen**: Unlock refuses a lock that asks for a PIN, pattern, password, or passcode.
 - **System and app settings helpers**: Each helper admits on its own, and a target may run only a subset of the helpers.
 - **Clipboard read and write**: A **Yes** means the target exposes clipboard automation. Android depends on the build: AOSP clipboard services from `android13-release` through `android16-release` have no `cmd clipboard` implementation, so such a build refuses the commands, and on builds that answer, Android focus rules can still make a read come back blank.
 

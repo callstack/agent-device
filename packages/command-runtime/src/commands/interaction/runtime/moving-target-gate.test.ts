@@ -6,6 +6,7 @@ import type { PreresolvedInteractionTarget } from '@agent-device/contracts/inter
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
 import type { Point } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
+import { surfaceScopedNodes } from '@agent-device/capture-kit/snapshot-baseline';
 import { readNodeLocalIdentity, readNodeStructuralDenotation } from '@agent-device/ad-script';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
@@ -53,7 +54,9 @@ function slideTree(x: number, over?: { label?: string; surfaceBundleId?: string 
         hittable: true,
       },
     ],
-    over?.surfaceBundleId ? { iosSystemSurfaceBundleId: over.surfaceBundleId } : undefined,
+    over?.surfaceBundleId
+      ? { systemSurface: { bundleId: over.surfaceBundleId, kind: 'web-auth' } }
+      : undefined,
   );
 }
 
@@ -93,12 +96,7 @@ function createGuardedDevice(params: {
           finishedAt: clock.now() - params.baselineAgeMs,
           // The baseline carries its surface the way a real one does: `surfaceScopedNodes` reads it
           // off the capture, so a fixture that wants a system-surface baseline asks for one.
-          tree: {
-            nodes: baselineTree.nodes,
-            ...(baselineTree.iosSystemSurfaceBundleId
-              ? { surfaceBundleId: baselineTree.iosSystemSurfaceBundleId }
-              : {}),
-          },
+          tree: surfaceScopedNodes(baselineTree),
         };
   const device = createAgentDevice({
     backend: {
@@ -277,7 +275,7 @@ test('a ref the second observation cannot re-measure is refused, never self-agre
     () => device.press('ref'),
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving);
+      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving.reason);
       assert.equal(details?.dispatched, 'no');
       // Nothing was measured, so nothing is reported: a caller reading `movedToRect` would take the
       // stale frame position for a fresh observation of where the target went.
@@ -300,7 +298,7 @@ test('a surface that arrives between the two looks is not rest', async () => {
   // surfaces for exactly the #2438 reason — a system sheet can carry the same control at the same
   // rect — and the two looks that certify rest are the same comparison. Without the surface check, a
   // sheet presented during the sample gap would let a press land on it while reporting agreement.
-  const sheet = 'com.apple.springboard';
+  const sheet = 'com.apple.SafariViewService';
   const device = createGuardedDevice({
     stored: slideTree(MID_FLIGHT_X),
     trees: [
@@ -318,7 +316,7 @@ test('a surface that arrives between the two looks is not rest', async () => {
     () => device.press('selector'),
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving);
+      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving.reason);
       assert.equal(details?.dispatched, 'no');
       // The sheet's rect is not somewhere the app's target moved to, so the refusal reports no
       // position rather than one measured on a presentation this press never asked about.
@@ -345,7 +343,7 @@ test('a target the wait loses is refused by resolution, not by a motion refusal'
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
       // Named, not merely "not the motion refusal": any unrelated rejection would pass otherwise.
-      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.refNotFound);
+      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.refNotFound.reason);
       assert.equal(details?.dispatched, 'no');
       return true;
     },
@@ -358,7 +356,7 @@ test('a target newly arrived on a different surface is re-observed, not certifie
   // sheet arriving over the app can carry the same-identity node at the same rect, and that is the
   // positional coincidence ADR 0014 refuses rather than evidence of rest. The press pays the
   // re-observations instead of tapping on the strength of the other surface's tree.
-  const sheet = 'com.apple.springboard';
+  const sheet = 'com.apple.SafariViewService';
   const device = createGuardedDevice({
     stored: slideTree(MID_FLIGHT_X, { surfaceBundleId: sheet }),
     trees: [
@@ -393,7 +391,7 @@ test('a replacement that took the ref at the frame coordinates is refused, not a
     () => device.press('ref'),
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving);
+      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving.reason);
       // A look that measured no target reports no position: the frame rect is the value the whole
       // window exists to doubt, and publishing it as `movedToRect` would read as a fresh observation.
       assert.equal(details?.movedToRect, undefined);
@@ -442,7 +440,7 @@ test('the refused selector press publishes a wait that survives the shell', asyn
     () => device.pressSelector('label="It\'s moving"'),
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving);
+      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving.reason);
       assert.match(String(details?.hint), /wait 'label="It'\\''s moving"'/);
       return true;
     },
@@ -602,7 +600,7 @@ test('Android refuses to certify an identity duplicated in the new observation',
     (error: unknown) => {
       assert.equal(
         (error as AppError).details?.reason,
-        INTERACTION_ERROR_REASONS.targetStillMoving,
+        INTERACTION_ERROR_REASONS.targetStillMoving.reason,
       );
       return true;
     },
@@ -627,7 +625,7 @@ test('Android refuses to adopt matching identity from another application', asyn
     (error: unknown) => {
       assert.equal(
         (error as AppError).details?.reason,
-        INTERACTION_ERROR_REASONS.targetStillMoving,
+        INTERACTION_ERROR_REASONS.targetStillMoving.reason,
       );
       return true;
     },

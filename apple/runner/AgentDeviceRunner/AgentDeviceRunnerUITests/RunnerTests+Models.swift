@@ -25,6 +25,8 @@ enum CommandType: String, Codable, CaseIterable {
   case actionButton
   case volumeUp
   case volumeDown
+  case lockScreen
+  case unlockScreen
   case keyboardDismiss
   case keyboardReturn
   case keyboardStatus
@@ -255,6 +257,7 @@ struct Command: Codable {
   let textEntryMode: String?
   let action: String?
   let includesKeyboard: Bool?
+  let displayViewport: Bool?
   let x: Double?
   let y: Double?
   let button: String?
@@ -333,7 +336,9 @@ extension Command {
     case .pasteboardWrite:
       return .deviceState
 
-    case .actionButton, .volumeUp, .volumeDown:
+    // The lock screen belongs to the system: activating the session app first would dismiss the
+    // lock screen `lockScreen` shows, or bring forward the app `unlockScreen` must leave in place.
+    case .actionButton, .volumeUp, .volumeDown, .lockScreen, .unlockScreen:
       return .presentedSurfaceMutation
 
     case .querySelector:
@@ -557,9 +562,6 @@ struct DataPayload: Codable {
   /// readable. Absent when the key carries none, or there is no key to read.
   var keyboardReturnKeyLabel: String?
   var orientation: String?
-  var gestureFallback: String?
-  var gestureFallbackMessage: String?
-  var gestureFallbackHint: String?
   // Scroll keyboard avoidance evidence (#2500): the swipe was clipped to the band above an
   // on-screen keyboard, and where that band ended. `referenceHeight` already names the clipped axis.
   var keyboardAvoided: Bool?

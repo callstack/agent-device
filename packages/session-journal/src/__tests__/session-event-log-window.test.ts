@@ -13,8 +13,7 @@ import {
 } from '../session-event-log.ts';
 import { digestEventLogLine } from '../session-event-log-lines.ts';
 import {
-  EVENT_LOG_CURSOR_EXPIRED_REASON,
-  EVENT_LOG_WINDOW_UNVERIFIED_REASON,
+  EVENT_LOG_WINDOW_REASONS,
   resolveRotatedSessionEventLogPath,
   resolveSessionEventLogMaxBytes,
   rotateSessionEventLogIfNeeded,
@@ -26,6 +25,78 @@ afterEach(() => {
   vi.restoreAllMocks();
   if (originalMaxBytes === undefined) delete process.env.AGENT_DEVICE_EVENT_LOG_MAX_BYTES;
   else process.env.AGENT_DEVICE_EVENT_LOG_MAX_BYTES = originalMaxBytes;
+});
+
+test('recreates a removed event log directory on append', async () => {
+  const dir = path.join(mkdtempForTestSync('agent-device-event-log-'), 'session');
+  const eventLogPath = resolveSessionEventLogPath(dir);
+  appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, {});
+  await flushSessionEventLogWrites(eventLogPath);
+  fs.rmSync(dir, { recursive: true });
+  appendSessionEvent(eventLogPath, 'default', { kind: 'request.finished' }, {});
+  await flushSessionEventLogWrites(eventLogPath);
+  assert.equal(JSON.parse(fs.readFileSync(eventLogPath, 'utf8')).kind, 'request.finished');
+});
+
+test.each(['sidecar', 'active log'])(
+  'recreates a directory removed during the %s rename and preserves queued event order',
+  async (renameTarget) => {
+    const dir = path.join(mkdtempForTestSync('event-rotation-removed-'), 'session');
+    fs.mkdirSync(dir);
+    const eventLogPath = resolveSessionEventLogPath(dir);
+    const env = { AGENT_DEVICE_EVENT_LOG_MAX_BYTES: '256' };
+    const windowPath = `${eventLogPath}.window.json`;
+    fs.writeFileSync(
+      eventLogPath,
+      `${JSON.stringify({ version: 1, ts: 'fixed', session: 'default', kind: 'request.started', summary: 'x'.repeat(140) })}\n`,
+    );
+    const rename = fs.promises.rename.bind(fs.promises);
+    let removed = false;
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (source, destination) => {
+      const matches =
+        renameTarget === 'active log' ? source === eventLogPath : destination === windowPath;
+      if (!removed && matches) {
+        if (renameTarget === 'active log') assert.ok(fs.existsSync(windowPath));
+        fs.rmSync(dir, { recursive: true });
+        removed = true;
+      }
+      return rename(source, destination);
+    });
+    appendSessionEvent(eventLogPath, 'default', { kind: 'request.finished' }, env);
+    appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, env);
+    await flushSessionEventLogWrites(eventLogPath);
+
+    assert.ok(removed);
+    const { events } = readSessionEventLog(eventLogPath, { cursor: '0' });
+    assert.deepEqual(
+      events.map((event) => event.kind),
+      ['request.finished', 'request.started'],
+    );
+  },
+);
+
+test.each([
+  ['direct parent', '', 'EEXIST'],
+  ['ancestor', 'session', 'ENOTDIR'],
+])('reports a file at the %s as a mkdir failure', async (_location, child, errno) => {
+  const root = mkdtempForTestSync('event-parent-file-');
+  const parent = path.join(root, 'file');
+  fs.writeFileSync(parent, 'block');
+  const eventLogPath = resolveSessionEventLogPath(path.join(parent, child));
+  const logPath = path.join(root, 'diagnostics.ndjson');
+  await withDiagnosticsScope({ debug: true, logPath }, async () => {
+    appendSessionEvent(eventLogPath, 'default', { kind: 'request.started' }, {});
+    await flushSessionEventLogWrites(eventLogPath);
+  });
+  const records = fs
+    .readFileSync(logPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const failure = records.find((record) => record.phase === 'session_event_log_write_failed');
+  assert.equal(failure?.data.operation, 'mkdir');
+  assert.equal(failure?.data.errno, errno);
+  assert.equal(fs.readFileSync(parent, 'utf8'), 'block');
 });
 
 test('a partial failed append refuses later appends and cursor reads without changing evidence', async () => {
@@ -45,7 +116,10 @@ test('a partial failed append refuses later appends and cursor reads without cha
 
   assert.equal(writes.mock.calls.length, 1);
   assert.equal(fs.readFileSync(eventLogPath, 'utf8'), partial);
-  assert.equal(readError(eventLogPath, '0').details?.reason, EVENT_LOG_WINDOW_UNVERIFIED_REASON);
+  assert.equal(
+    readError(eventLogPath, '0').details?.reason,
+    EVENT_LOG_WINDOW_REASONS.windowUnverified.reason,
+  );
 });
 
 test('a persisted incomplete rotated tail refuses placement even when its digest and line count match', async () => {
@@ -59,7 +133,10 @@ test('a persisted incomplete rotated tail refuses placement even when its digest
   assert.equal(bytes.at(-1), 0x0a);
   fs.truncateSync(rotatedPath, bytes.length - 1);
 
-  assert.equal(readError(eventLogPath, '0').details?.reason, EVENT_LOG_WINDOW_UNVERIFIED_REASON);
+  assert.equal(
+    readError(eventLogPath, '0').details?.reason,
+    EVENT_LOG_WINDOW_REASONS.windowUnverified.reason,
+  );
   assert.deepEqual(fs.readFileSync(rotatedPath), bytes.subarray(0, -1));
 });
 
@@ -217,7 +294,7 @@ test('rotation caps events.ndjson while cursors stay absolute across the retaine
 
   const expired = readError(eventLogPath, '0');
   assert.equal(expired.code, 'COMMAND_FAILED');
-  assert.equal(expired.details?.reason, EVENT_LOG_CURSOR_EXPIRED_REASON);
+  assert.equal(expired.details?.reason, EVENT_LOG_WINDOW_REASONS.cursorExpired.reason);
   assert.equal(expired.details?.earliestCursor, earliest);
   assert.equal(typeof expired.details?.hint, 'string');
 
@@ -242,7 +319,7 @@ test('a hand-deleted rotated generation expires its cursors instead of shifting 
   // Cursors that lived in the deleted generation are refused, not answered
   // with the surviving file's events; the surviving file keeps its own indices.
   const expired = readError(eventLogPath, String(earliest));
-  assert.equal(expired.details?.reason, EVENT_LOG_CURSOR_EXPIRED_REASON);
+  assert.equal(expired.details?.reason, EVENT_LOG_WINDOW_REASONS.cursorExpired.reason);
   assert.equal(expired.details?.earliestCursor, earliest + rotatedLines);
   assert.deepEqual(summaries(eventLogPath, String(earliest + rotatedLines), 1), [
     `event ${earliest + rotatedLines}`,
@@ -305,7 +382,7 @@ test('a retained generation whose length moved is refused rather than mapped', a
   );
 
   const unverified = readError(eventLogPath, '0');
-  assert.equal(unverified.details?.reason, EVENT_LOG_WINDOW_UNVERIFIED_REASON);
+  assert.equal(unverified.details?.reason, EVENT_LOG_WINDOW_REASONS.windowUnverified.reason);
 });
 
 test('an unreadable window sidecar refuses required rotation and preserves the typed cause', async () => {
@@ -319,7 +396,7 @@ test('an unreadable window sidecar refuses required rotation and preserves the t
 
   const unverified = readError(eventLogPath, '0');
   assert.equal(unverified.code, 'COMMAND_FAILED');
-  assert.equal(unverified.details?.reason, EVENT_LOG_WINDOW_UNVERIFIED_REASON);
+  assert.equal(unverified.details?.reason, EVENT_LOG_WINDOW_REASONS.windowUnverified.reason);
   assert.equal(typeof unverified.details?.hint, 'string');
 
   const before = fs.readFileSync(eventLogPath);
@@ -353,8 +430,14 @@ test('an unreadable window sidecar refuses required rotation and preserves the t
   assert.equal(failure?.data.operation, 'rotation');
   assert.equal(failure?.data.errno, undefined);
   assert.equal(failure?.data.error?.code, 'COMMAND_FAILED');
-  assert.equal(failure?.data.error?.details?.reason, EVENT_LOG_WINDOW_UNVERIFIED_REASON);
-  assert.equal(readError(eventLogPath, '0').details?.reason, EVENT_LOG_WINDOW_UNVERIFIED_REASON);
+  assert.equal(
+    failure?.data.error?.details?.reason,
+    EVENT_LOG_WINDOW_REASONS.windowUnverified.reason,
+  );
+  assert.equal(
+    readError(eventLogPath, '0').details?.reason,
+    EVENT_LOG_WINDOW_REASONS.windowUnverified.reason,
+  );
 });
 
 test('a rotated generation with no window record is refused rather than renumbered', async () => {
@@ -363,7 +446,10 @@ test('a rotated generation with no window record is refused rather than renumber
   await appendEvents(eventLogPath, 0, 3);
   fs.copyFileSync(eventLogPath, resolveRotatedSessionEventLogPath(eventLogPath));
 
-  assert.equal(readError(eventLogPath, '0').details?.reason, EVENT_LOG_WINDOW_UNVERIFIED_REASON);
+  assert.equal(
+    readError(eventLogPath, '0').details?.reason,
+    EVENT_LOG_WINDOW_REASONS.windowUnverified.reason,
+  );
 });
 
 test('the default cap leaves an ordinary session log unrotated, and a non-integer override is ignored', async () => {
@@ -718,7 +804,10 @@ test.each([false, true])(
       retainedGeneration ? '6' : '4',
     );
     if (retainedGeneration) {
-      assert.equal(readError(eventLogPath, '0').details?.reason, EVENT_LOG_CURSOR_EXPIRED_REASON);
+      assert.equal(
+        readError(eventLogPath, '0').details?.reason,
+        EVENT_LOG_WINDOW_REASONS.cursorExpired.reason,
+      );
     }
   },
 );
@@ -753,7 +842,8 @@ test('a recorded active generation that shrank is refused without replacing its 
   await assert.rejects(
     rotateSessionEventLogIfNeeded(eventLogPath, 400, 400),
     (error: unknown) =>
-      error instanceof AppError && error.details?.reason === EVENT_LOG_WINDOW_UNVERIFIED_REASON,
+      error instanceof AppError &&
+      error.details?.reason === EVENT_LOG_WINDOW_REASONS.windowUnverified.reason,
   );
   assert.equal(fs.readFileSync(eventLogPath, 'utf8'), shortened);
   assert.deepEqual(fs.readFileSync(windowPath), window);

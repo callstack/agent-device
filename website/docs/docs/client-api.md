@@ -39,6 +39,7 @@ Entry points for driving devices from Node.js:
     example while the app is still loading. Polling callers may keep polling. False for every other
     platform, backend, and mechanism failure.
   - `centerOfRect(rect)`
+  - `formatPinnedRef(ref, generation)`: pair a plain capture ref with its `refsGeneration` before an interaction.
   - types: `AgentDeviceClient`, `AgentDeviceClientConfig`, `AgentDeviceDevice`
   - types: `DaemonBinding`, `DaemonLifecycle`, `EnsureDaemonOptions`, `DaemonConnection`, `DaemonIdentity`
   - types: every option and result type of the client's methods, among them `AppOpenOptions`,
@@ -64,6 +65,27 @@ This example opens an app, takes a snapshot, interacts, handles typed errors, an
 
 `client.devices.capabilities()` returns `{ device, availableCommands }`, using the same capability matrix as the CLI. Use it to check which command names the selected target supports.
 
+`formatPinnedRef` requires a build containing the public formatter export; releases through **0.21.43 do not export it**. Check your installed package before adding the named import:
+
+```sh
+node --input-type=module -e "import * as sdk from 'agent-device'; console.log(typeof sdk.formatPinnedRef)"
+```
+
+The command must print `function`. Use `formatPinnedRef` from the same installed `agent-device` package as your client. It formats a capture's plain ref and generation for that version, so your integration does not construct the pin separator itself:
+
+```ts
+import { createAgentDeviceClient, formatPinnedRef } from 'agent-device';
+
+const client = createAgentDeviceClient();
+const snapshot = await client.capture.snapshot({ interactiveOnly: true });
+const node = snapshot.nodes?.find((node) => node.label === 'Continue');
+if (node?.ref && snapshot.refsGeneration !== undefined) {
+  await client.interactions.press({ ref: formatPinnedRef(node.ref, snapshot.refsGeneration) });
+}
+```
+
+A pin does not refresh a stale ref. A device action expires its frame, and a newer ref-issuing response replaces its generation. Use the latest response's refs and `refsGeneration`, or take a new snapshot. Without new refs, a second press from the original snapshot is refused with `ref_frame_expired`.
+
 When the daemon can name the attached host device, `client.apps.open()` answers with it under `device`. Its `kind` (`simulator`, `emulator`, or `device`), `model` and `osVersion` are each optional and present only when the host or provider reported them, the same fields `client.sessions.list()` reports per session. A target that reports no OS leaves `osVersion` unset; nothing infers one.
 
 For direct app launches on local or Limrun iOS simulators, `client.apps.open({ app, platform: 'ios', launchConsole: './artifacts/app.console.log' })` captures launch-time
@@ -87,6 +109,37 @@ if ('cloudArtifacts' in result) {
   }
 }
 ```
+
+## Coordinate units
+
+Android reports geometry in physical pixels by default. Set `coordinateUnit: 'dp'` on the client config, or on one call, to work in density-independent pixels instead. Check `coordinates.unit` before you use a result's geometry:
+
+```ts
+import { createAgentDeviceClient } from 'agent-device';
+
+// Assumes a session is already open on the device, for example with client.apps.open().
+const client = createAgentDeviceClient({ coordinateUnit: 'dp' });
+const snapshot = await client.capture.snapshot();
+if (snapshot.coordinates?.unit === 'dp') {
+  await client.interactions.press({ x: 120, y: 340 }); // dp
+}
+await client.capture.snapshot({ coordinateUnit: 'native' }); // the native unit for this call
+```
+
+With `coordinateUnit: 'dp'`:
+
+- Node rects, `viewport`, the keyboard `frame`, the points that press, find, swipe, gesture, and scroll report, audit finding rects, screenshot overlay `rect`s, and the geometry in error `details` are in dp. Values keep their fraction. An overlay's `overlayRect` and `center` stay in image pixels. An Android screenshot also reports `pixelDensity`, `logicalWidth`, and `logicalHeight`, except a `--scale`d capture, whose image is not at the display's pixels.
+- On Android, the points, gesture deltas, fling `distance`, scroll `pixels`, and press `jitterPx` you send are dp, rounded to whole pixels, in a batch step too. They may carry a fraction, and a positive amount becomes at least one pixel. On every other platform, dp is the native unit, so the request goes as sent. Without `coordinateUnit: 'dp'`, nothing changes: fling `distance` and `jitterPx` must be whole numbers, and a native batch refuses a fractional amount before it sends any step. The `jitterPx` limit of 100 pixels applies after the conversion, so the dp limit is 100 divided by the density. A `.ad` script recorded in dp mode keeps physical pixels, and a replay or Maestro flow never inherits the unit.
+- A command that carries screen geometry names its unit in `coordinates` once the request reached a device, and an error in `details.coordinates`: `{ unit: 'dp', pixelDensity }`; `{ unit: 'px' }`, physical pixels on an Android device with no density source, and the native pixels of the web, Linux, HarmonyOS, and Vega, where nothing is converted; or `{ unit: 'pt' }` on Apple targets. Other commands, and requests refused before a device was chosen, carry no label. Text in `message` and `warning` fields stays in the native unit.
+- When no density is known for a request before dispatch, a dp request that sends points, deltas, distances, or pixel amounts is refused with `coordinate_unit_density_unknown` before anything reaches the device. Pass `coordinateDensity`, or send native pixels. A dp batch on a hosted device without `coordinateDensity` is refused this way before its first step runs. A read or a request with no geometry of its own still answers, in pixels labeled `px`.
+
+Each request finds its own density, and nothing carries over to the next request:
+
+- A request that captures, such as `snapshot`, `find`, a cropped screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
+- Otherwise, the device answers one density read made for the request: `adb shell wm density` on a local device or a Limrun emulator, and UiAutomator2's `mobile: deviceInfo` on a WebDriver device such as BrowserStack or TestMu AI. A request that sends coordinates makes this read before it dispatches.
+- When neither answers, it uses the `coordinateDensity` you pass, the `pixelDensity` of an earlier `coordinates` label. A Revyl device has no density read, so its geometry is labeled `px` and a dp request that sends geometry needs `coordinateDensity`.
+
+So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request. A `coordinateDensity` you pass is used only when the device answers no read, and it stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
 
 ## Daemon lifecycle
 
@@ -288,6 +341,8 @@ await client.command.shake();
 await client.command.hardwareButton({ button: 'volume-up' });
 await client.command.hardwareButton({ button: 'volume-down' });
 await client.command.hardwareButton({ button: 'power', platform: 'android' });
+await client.command.lockScreen({ action: 'lock' });
+await client.command.lockScreen({ action: 'unlock' });
 await client.command.fold({ pose: 'open' });
 await client.command.telephony({ action: 'call', number: '5551234' });
 await client.command.telephony({ action: 'sms', number: '5551234', text: 'Your code is 1234' });
@@ -305,6 +360,8 @@ await client.command.fold({
 
 `hardwareButton` presses one phone hardware key once: `button` is `'volume-up'`, `'volume-down'`, `'power'`, `'mute'`, `'sleep'`, `'wake'`, `'media-play-pause'`, `'media-next'`, `'media-previous'`, `'media-rewind'`, or `'media-fast-forward'`. It takes no hold duration and activates no app; the result reports the dispatched press, not the OS reaction. Android presses all eleven on phones and tablets; a physical iPhone or iPad presses volume only; iOS Simulators, Android TV, and tvOS refuse (use `tvRemote` on TV targets). `sleep` and `wake` are the explicit Android events that turn the screen off or on; `power` toggles it.
 
+`lockScreen` shows the lock screen (`action: 'lock'`) or dismisses it back to the app that was in front (`action: 'unlock'`), and resolves with `{ action: 'lock-screen', state: 'locked' | 'unlocked', message }` once the device reports that state. `lock` leaves a locked screen alone, and no app is activated. Android phones and tablets and iPhone and iPad simulators support it. `unlock` never enters a credential: a PIN, pattern, password, or passcode lock fails with `UNSUPPORTED_OPERATION` and `details.reason: 'lock-screen-secure'`.
+
 `press`, `click`, and `longpress` do not wait for a missing target to appear. When a screen is still loading, wait for its landmark before interacting:
 
 ```ts
@@ -314,7 +371,7 @@ await client.interactions.press({ selector: 'label="Continue"' });
 
 If the wait times out, check the selector and app state with a fresh snapshot. A covered, off-screen, or ambiguous target still fails the interaction.
 
-On mobile, a scroll or swipe makes two checks: a directional `scroll` captures the screen again to report `movement`, and the first capture after `scroll`, `swipe`, or `swipeGesture` waits for two reads to agree. Code that verifies the screen by polling it can skip both with `postGestureStabilization: false`. The next read can then return a tree the gesture is still moving, so poll until the state you expect appears. See [Scroll](/docs/commands#scroll) for what the option changes and where else it can be set.
+On mobile, a scroll or swipe makes two checks: a directional `scroll` captures the screen again to report `movement`, and the first capture after `scroll`, `swipe`, or `swipeGesture` waits for two reads to agree. A `scroll` with `until`, or with direction `top` or `bottom`, that reports `passes: 0` sent no gesture and adds no wait of its own; a wait owed by an earlier gesture still applies. Code that verifies the screen by polling it can skip both with `postGestureStabilization: false`. The next read can then return a tree the gesture is still moving, so poll until the state you expect appears. See [Scroll](/docs/commands#scroll) for what the option changes and where else it can be set.
 
 ```ts
 await client.interactions.scroll({ direction: 'down', postGestureStabilization: false });
@@ -337,6 +394,7 @@ Supported command methods:
 - `actionButton`
 - `shake`
 - `hardwareButton`
+- `lockScreen`
 - `fold`
 - `telephony`
 - `keyboard`
@@ -471,20 +529,6 @@ If the daemon cannot determine the installed app's identity, the request fails i
 - URL sources from any public host may point directly to an installable, including a bare iOS `.ipa`, or to a `.zip`, `.tar`, `.tar.gz`, or `.tgz` archive containing exactly one.
 - For existing reachable artifact URLs, use `source: { kind: 'url', url: ... }`.
 - For local artifacts, use `source: { kind: 'path', path: ... }` or the CLI `install`/`reinstall` commands.
-- When a remote daemon resolves CI artifacts server-side, pass a GitHub Actions artifact source:
-
-```ts
-await client.apps.installFromSource({
-  platform: 'android',
-  source: {
-    kind: 'github-actions-artifact',
-    owner: 'acme',
-    repo: 'mobile',
-    artifactId: 1234567890,
-  },
-});
-```
-
-Remote daemons may also support `{ kind: 'github-actions-artifact', owner, repo, artifactName }` or `{ kind: 'github-actions-artifact', owner, repo, runId, artifactName }`. The local client passes these payloads through unchanged; it does not authenticate with GitHub or download the artifact.
+- For a GitHub Actions artifact, pass its signed download URL as a `url` source. See [Install a GitHub Actions artifact](/docs/commands#install-a-github-actions-artifact).
 
 Android `.apk` and `.aab` URL sources resolve package identity from the downloaded install artifact. Archive URLs may contain one installable `.apk`, `.aab`, `.ipa`, or iOS `.app`, including inside nested archives.

@@ -5,7 +5,7 @@ import type http from 'node:http';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { loadNodeHttpRequester } from '@agent-device/host-kit/transport';
 import type { DaemonRequestMeta } from '@agent-device/kernel/contracts';
@@ -14,6 +14,12 @@ import {
   buildDaemonHttpLeaseHeaders,
   buildDaemonHttpTenantHeaders,
 } from '@agent-device/contracts/daemon-http';
+
+/** Why a downloaded artifact is refused before it is written. */
+const ARTIFACT_DOWNLOAD_REASONS = {
+  // The remote artifact is larger than the bytes this download may hold.
+  tooLarge: { reason: 'artifact_too_large' },
+} as const satisfies ReasonTable<'remote transfer'>;
 
 const REMOTE_ARTIFACT_DOWNLOAD_TIMEOUT_MS = 90_000;
 
@@ -32,6 +38,7 @@ export type RemoteArtifactDownload = RemoteArtifactRequest & {
   destinationPath: string;
   /** Whether `destinationPath` is a caller-owned root rather than one file to create. */
   isDirectory?: boolean;
+  stagedFile?: boolean;
 };
 
 /** An artifact held in memory, stopped once it crosses `maxBytes`, whatever `Content-Length` announced. */
@@ -39,6 +46,16 @@ export type RemoteArtifactFetch = RemoteArtifactRequest & { maxBytes: number };
 
 function buildDownloadDestination(params: RemoteArtifactDownload) {
   const { destinationPath } = params;
+  if (params.stagedFile) {
+    return {
+      prepare: async () => {
+        await fs.promises.mkdir(path.dirname(destinationPath), { recursive: true });
+      },
+      cleanupOnError: async () => {},
+      materialize: (res: http.IncomingMessage, signal: AbortSignal) =>
+        materializeStagedFile(res, destinationPath, signal),
+    };
+  }
   if (params.isDirectory) {
     return {
       prepare: async () => {
@@ -61,6 +78,24 @@ function buildDownloadDestination(params: RemoteArtifactDownload) {
       return destinationPath;
     },
   };
+}
+
+async function materializeStagedFile(
+  res: http.IncomingMessage,
+  destinationPath: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const parent = await fs.promises.realpath(path.dirname(destinationPath));
+  const staging = await fs.promises.mkdtemp(path.join(parent, '.agent-device-download-'));
+  const staged = path.join(staging, 'artifact');
+  try {
+    await pipeline(res, fs.createWriteStream(staged, { flags: 'wx', mode: 0o600 }), { signal });
+    signal.throwIfAborted();
+    await fs.promises.rename(staged, path.join(parent, path.basename(destinationPath)));
+    return destinationPath;
+  } finally {
+    await fs.promises.rm(staging, { recursive: true, force: true });
+  }
 }
 
 /** Fetches one artifact into memory. Nothing reaches the disk, so a failure leaves nothing behind. */
@@ -89,7 +124,7 @@ function boundedMemory(maxBytes: number, artifactId: string) {
       if (needed > maxBytes) {
         callback(
           new AppError('COMMAND_FAILED', `The remote artifact is larger than ${maxBytes} bytes.`, {
-            reason: 'artifact_too_large',
+            reason: ARTIFACT_DOWNLOAD_REASONS.tooLarge.reason,
             artifactId,
             maxBytes,
           }),

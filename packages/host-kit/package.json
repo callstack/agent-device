@@ -28,21 +28,29 @@
       "types": "./src/audio-probe.fixtures.ts",
       "default": "./src/audio-probe.fixtures.ts"
     },
+    "./code-identity": {
+      "types": "./src/code-identity.ts",
+      "default": "./src/code-identity.ts"
+    },
     "./code-signature": {
       "types": "./src/code-signature.ts",
       "default": "./src/code-signature.ts"
-    },
-    "./code-signature-cache": {
-      "types": "./src/code-signature-cache.ts",
-      "default": "./src/code-signature-cache.ts"
     },
     "./command": {
       "types": "./src/command.ts",
       "default": "./src/command.ts"
     },
+    "./credential-admission": {
+      "types": "./src/credential-admission.ts",
+      "default": "./src/credential-admission.ts"
+    },
     "./diagnostics": {
       "types": "./src/diagnostics.ts",
       "default": "./src/diagnostics.ts"
+    },
+    "./display-density-scope": {
+      "types": "./src/display-density-scope.ts",
+      "default": "./src/display-density-scope.ts"
     },
     "./doctor-lines": {
       "types": "./src/doctor-lines.ts",

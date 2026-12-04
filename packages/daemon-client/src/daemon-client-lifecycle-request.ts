@@ -1,6 +1,5 @@
 import {
   DAEMON_LIFECYCLE_REASONS,
-  DAEMON_SHUTTING_DOWN_REASON,
   buildDaemonLifecycleRequest,
   readDaemonLifecycleCensus,
   type DaemonPaths,
@@ -8,6 +7,7 @@ import {
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { createRequestId } from '@agent-device/host-kit/diagnostics';
 import { AppError, throwDaemonError } from '@agent-device/kernel/errors';
+import { DAEMON_TRANSPORT_REASONS } from './daemon-client-transport-reasons.ts';
 import type { DaemonInfo } from './daemon-client-metadata.ts';
 import { isDaemonTransportUnavailableError, sendRequest } from './daemon-client-transport.ts';
 import { daemonBusyError, daemonNotRetirableError } from './daemon-lifecycle-errors.ts';
@@ -26,7 +26,9 @@ export type DaemonLifecycleTarget = Readonly<{
 // A refused or reset connection: the daemon left, is leaving, or was never there. Nothing was
 // accepted, so judging again is safe.
 function isConnectionFailure(error: unknown): boolean {
-  return error instanceof AppError && error.details?.reason === 'daemon_transport_failure';
+  return (
+    error instanceof AppError && error.details?.reason === DAEMON_TRANSPORT_REASONS.failure.reason
+  );
 }
 
 type DaemonLifecycleOutcome = Readonly<{ outcome: 'draining' | 'gone' }>;
@@ -76,7 +78,7 @@ type RefusedDaemonAnswer = Readonly<{ reason: unknown; details: unknown }>;
 function readOwnerRefusal(error: unknown): RefusedDaemonAnswer | undefined {
   if (!(error instanceof AppError)) return undefined;
   const reason = error.details?.reason;
-  return reason === DAEMON_LIFECYCLE_REASONS.ownerEmbedded
+  return reason === DAEMON_LIFECYCLE_REASONS.ownerEmbedded.reason
     ? { reason, details: error.details }
     : undefined;
 }
@@ -87,15 +89,15 @@ function judgeRefusedAnswer(
   target: DaemonLifecycleTarget,
 ): DaemonLifecycleOutcome | undefined {
   const stateDir = target.paths.baseDir;
-  if (refusal.reason === DAEMON_LIFECYCLE_REASONS.busy) {
+  if (refusal.reason === DAEMON_LIFECYCLE_REASONS.busy.reason) {
     throw daemonBusyError(info, stateDir, readDaemonLifecycleCensus(refusal.details));
   }
-  if (refusal.reason === DAEMON_LIFECYCLE_REASONS.ownerEmbedded) {
+  if (refusal.reason === DAEMON_LIFECYCLE_REASONS.ownerEmbedded.reason) {
     throw daemonNotRetirableError({ info, stateDir });
   }
   if (
-    refusal.reason === DAEMON_LIFECYCLE_REASONS.instanceMismatch ||
-    refusal.reason === DAEMON_SHUTTING_DOWN_REASON
+    refusal.reason === DAEMON_LIFECYCLE_REASONS.instanceMismatch.reason ||
+    refusal.reason === DAEMON_LIFECYCLE_REASONS.shuttingDown.reason
   ) {
     return { outcome: 'gone' };
   }

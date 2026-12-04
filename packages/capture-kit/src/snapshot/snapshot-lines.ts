@@ -1,4 +1,5 @@
 import { isSystemScrollIndicatorLabel } from '@agent-device/kernel/scroll-indicator';
+import { isScrollIndicatorNode } from '@agent-device/contracts/snapshot';
 import { formatRole } from '@agent-device/kernel/snapshot';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { ElementMatchCandidateDetails } from '@agent-device/kernel/errors';
@@ -101,6 +102,11 @@ export function elementMatchCandidateDetails(
       .map((candidate) => formatSnapshotLine(candidate, 0, false)),
   };
 }
+
+// Candidate lines leave this renderer bare; the surfaces that print them pin
+// them at render time from the issuing response's `refsGeneration`. That pin
+// grammar lives with its only consumer (the CLI error renderer), not beside
+// the renderer, so the command-output entry closure stays free of this module.
 
 /**
  * Accessibility custom actions render as a named list rather than bracketed
@@ -253,6 +259,9 @@ function semanticSurfaceLabel(node: SnapshotNode, type: string, text: string): s
 function looksScrollable(node: SnapshotNode, type: string): boolean {
   if (type === 'scroll-area') {
     return true;
+  }
+  if (isScrollIndicatorNode(node)) {
+    return false;
   }
   const rawType = (node.type ?? '').toLowerCase();
   const rawRole = `${node.role ?? ''} ${node.subrole ?? ''}`.toLowerCase();

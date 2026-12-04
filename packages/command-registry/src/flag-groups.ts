@@ -150,3 +150,9 @@ export const GLOBAL_FLAG_KEYS: ReadonlySet<FlagKey> = new Set([
   'cost',
   'responseLevel',
 ]);
+
+/** Device selection flags that any help request accepts and ignores. */
+export const HELP_REQUEST_FLAG_KEYS: ReadonlySet<FlagKey> = new Set<FlagKey>([
+  ...DEVICE_SELECTION_FLAG_KEYS,
+  'target',
+]);

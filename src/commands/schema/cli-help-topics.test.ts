@@ -5,7 +5,7 @@ import { usage, usageForCommand } from '../../cli/parser/args.ts';
 test('commands topic includes concise command catalog entries', async () => {
   const usageText = await usageForCommand('commands');
   if (usageText === null) throw new Error('Expected commands help text');
-  assert.match(usageText, /install-from-source\s{2,}Install app builds from URLs or CI artifacts/);
+  assert.match(usageText, /install-from-source\s{2,}Install app builds from URLs$/m);
   assert.match(usageText, /prepare\s{2,}Pre-warm platform helpers before automation/);
   assert.match(usageText, /metro\s{2,}Prepare the dev server or reload apps/);
   assert.match(usageText, /batch --steps <json> \| --steps-file <path>/);
@@ -16,10 +16,6 @@ test('commands topic includes concise command catalog entries', async () => {
   assert.match(
     usageText,
     /gesture <pan\|fling\|swipe\|pinch\|rotate\|transform\|tap\|drag> \.\.\./,
-  );
-  assert.doesNotMatch(
-    usageText,
-    /install-from-source <url> \| install-from-source --github-actions-artifact/,
   );
   assert.doesNotMatch(usageText, /prepare ios-runner --platform ios\|macos/);
   assert.doesNotMatch(usageText, /metro prepare --public-base-url <url>/);
@@ -336,6 +332,10 @@ test('usageForCommand resolves gestures help topic', async () => {
   assert.match(help, /Rare iOS accessibility gap/);
   assert.match(help, /agent-device click @e66 --button secondary --platform macos/);
   assert.match(help, /fixed pixel wheel steps/);
+  assert.match(
+    help,
+    /reports passes: 0 sent no gesture and adds no wait of its own; a wait owed by an earlier gesture still applies/,
+  );
 });
 
 test('usageForCommand resolves tv help topic', async () => {
@@ -477,7 +477,7 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(help, /local\/proxy iOS reports that the runner is already owned/);
   assert.match(help, /same --remote-config to every operational command/);
   assert.match(help, /Do not use --config as a remote profile flag/);
-  assert.match(help, /install-from-source --github-actions-artifact org\/repo:artifact/);
+  assert.match(help, /GitHub Actions artifact, pass its signed download URL/);
 });
 
 test('usageForCommand resolves physical-device help topic', async () => {
@@ -511,6 +511,9 @@ test('usageForCommand resolves physical-device help topic', async () => {
     /A live owner's runner is also reclaimed when the requesting daemon holds the host-global device claim/,
   );
   assert.match(help, /owners outside claim arbitration/);
+  assert.match(help, /Device busy and ownership:/);
+  assert.match(help, /DEVICE_IN_USE has two flavors/);
+  assert.match(help, /agent-device daemon stop --state-dir <owner state dir>/);
 });
 
 test('usageForCommand resolves ios-system-ui help topic', async () => {
@@ -564,6 +567,7 @@ test('usageForCommand resolves react-devtools help topic', async () => {
   assert.match(help, /agent-device logs mark "before catalog search"/);
   assert.match(help, /Every command is an agent-device subcommand/);
   assert.match(help, /agent-device network dump --include headers/);
+  assert.doesNotMatch(help, /DEVICE_IN_USE/);
   assert.doesNotMatch(
     help,
     /agent-react-devtools|wait --connected|get tree|profile export|profile diff|profile report @c/,

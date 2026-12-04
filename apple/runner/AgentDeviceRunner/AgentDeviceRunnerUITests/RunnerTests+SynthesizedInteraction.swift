@@ -47,7 +47,7 @@ extension RunnerTests {
     var dispatched: ObjCBool = false
     let failure = RunnerSynthesizedGesture.synthesizeDrag(
       withApplication: app,
-      resolvedWindow: context.resolvedWindow,
+      resolvedWindow: context.dispatchWindow,
       interfaceOrientation: geometry.orientation,
       drag: RunnerSynthesizedDrag(start: start, end: end, durationMs: durationMs,
                                   controlledScroll: ObjCBool(profile == .controlledScroll)),
@@ -104,6 +104,9 @@ extension RunnerTests {
       referenceFrame: referenceFrame,
       orientation: orientation
     )
+#if targetEnvironment(simulator)
+    return try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline)
+#else
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
       withApplication: app,
@@ -113,22 +116,13 @@ extension RunnerTests {
       deadline: deadline,
       errorMessage: &message
     )
-    switch status {
-    case .succeeded:
-      return .performed
-    case .deadlineExceeded:
-      return nil
-    case .failed:
-      return .unsupported(
-        message: message as String? ?? "private XCTest event synthesis failed",
-        hint: "Falling back to XCTest coordinate tap may be slower and can still need a healthy accessibility tree."
-      )
-    @unknown default:
-      return .unsupported(
-        message: "private XCTest event synthesis returned an unknown status",
-        hint: "Inspect the current app before deciding whether to act again."
-      )
-    }
+    if status == .deadlineExceeded { return nil }
+    return try Self.synthesizedGestureOutcome(
+      failure: status == .succeeded ? nil : (message as String? ?? "private XCTest event synthesis failed"),
+      dispatched: status == .failedAfterHandOff,
+      refusalHint: "This tap uses private XCTest event-synthesis APIs; rebuild the runner with a supported Xcode if this persists."
+    )
+#endif
 #elseif os(tvOS)
     return .unsupported(
       message: "coordinate tap is not supported on tvOS; move focus with swipe or scroll, then select the focused element",
@@ -325,8 +319,11 @@ extension RunnerTests {
   /// context its record is routed through, so a tree with no window whose app provably fills its
   /// sole screen plans on that screen, the same route a synthesized tap or scroll takes.
   @MainActor
-  func gestureViewportFrame(app: XCUIApplication, includesKeyboard: Bool = false) throws -> CGRect {
+  func gestureViewportFrame(app: XCUIApplication, includesKeyboard: Bool = false, displayViewport: Bool = false) throws -> CGRect {
 #if os(iOS)
+    if displayViewport {
+      return try requireRequestLitPanelSurface(app: app).geometry.digitizerBasis.rect
+    }
     if let context = try synthesizedCoordinateContext(app: app) {
       let frame = context.geometry.windowOnScreen.rect
       return includesKeyboard || context.resolvedWindow == nil ? frame : frameAvoidingKeyboard(app: app, frame: frame)
@@ -429,61 +426,90 @@ extension RunnerTests {
   func synthesizedCoordinateContext(app: XCUIApplication) throws -> SynthesizedCoordinateContext? {
 #if os(iOS)
     var health = mainOwned.accessibilityHealth
-    let window: XCUIElement?
-    let referenceFrame: CGRect
-    var treeUnreadable = false
+    let windowSource: SynthesizedWindowSource
+    let geometry: SurfaceGeometry
     if requestLitPanel != nil {
       let booked = try requireRequestLitPanelSurface(app: app)
       guard let context = SynthesizedCoordinateContext(
-        validating: booked.geometry, resolvedWindow: booked.window, accessibilityHealth: health
+        validating: booked.geometry,
+        windowSource: .resolved(booked.window, fillsSoleScreen: false),
+        accessibilityHealth: health
       ) else { throw RunnerAppScreenCaptureFailure.unresolvedScreen }
       return context
     }
     if let resolved = resolveRunnerWindowElement(app: app) {
-      window = resolved.window
-      referenceFrame = resolved.frame
-    } else if let soleScreenFrame = soleScreenReferenceFrame(app: app) {
-      window = nil
-      referenceFrame = soleScreenFrame
-      // The windows query just failed on this tree, so this gesture's keyboard probes and XCTest
-      // fallbacks would fail on it too, after XCTest's own retries.
-      health = .unavailable
-      treeUnreadable = true
+      geometry = surfaceGeometry(windowFrame: resolved.frame, app: app)
+      let soleScreen = soleScreenGeometry(app: app, phoneOnly: true, orientation: geometry.orientation)
+      windowSource = .resolved(
+        resolved.window,
+        fillsSoleScreen: soleScreen?.windowOnScreen.rect == resolved.frame
+      )
     } else {
-      return nil
+      let soleScreen = soleScreenGeometry(app: app)
+      NSLog(
+        "AGENT_DEVICE_RUNNER_SYNTHESIZED_SOLE_SCREEN_ROUTE resolved=%@",
+        soleScreen.map { NSCoder.string(for: $0.windowOnScreen.rect) } ?? "none"
+      )
+      guard let soleScreen else { return nil }
+      geometry = soleScreen
+      // The windows query just failed on this tree, so this gesture's keyboard probes would fail on
+      // it too, after XCTest's own retries.
+      health = .unavailable
+      windowSource = .soleScreen
     }
     return SynthesizedCoordinateContext(
-      validating: surfaceGeometry(windowFrame: referenceFrame, app: app),
-      resolvedWindow: window,
-      accessibilityHealth: health,
-      treeUnreadable: treeUnreadable
+      validating: geometry,
+      windowSource: windowSource,
+      accessibilityHealth: health
     )
 #else
     return nil
 #endif
   }
 
+  /// A coordinate tap's context that needs no windows query, or nil when the tap must resolve its
+  /// window. On an iPhone with one screen the app fills that screen, so the screen in the app's
+  /// orientation is the window frame and the record routes to the screen, so the windows query (three
+  /// XCTest round trips on every tap) would only repeat it.
+  @MainActor
+  func deferredWindowTapContext(app: XCUIApplication) -> SynthesizedCoordinateContext? {
+#if os(iOS)
+    guard requestLitPanel == nil, let geometry = soleScreenGeometry(app: app, phoneOnly: true) else { return nil }
+    return SynthesizedCoordinateContext(
+      validating: geometry,
+      windowSource: .deferred,
+      accessibilityHealth: mainOwned.accessibilityHealth
+    )
+#else
+    return nil
+#endif
+  }
 
 #if os(iOS)
-  /// The reference frame of the sole-screen route, read without the app's accessibility tree: when
+  /// Sole-screen geometry with a single app orientation sample: when
   /// the app provably fills the device's only screen, its window is that screen. A deep app tree
   /// makes the windows query fail with `kAXErrorIllegalArgument`, and without this route every
   /// synthesized tap and scroll on such a screen failed even though synthesis itself needs no tree.
   /// `RunnerResolveSoleScreen` owns which devices prove that — an iPhone always, an iPad only while
   /// the app fills the screen — so this reads the same answer the record's routing takes, and
   /// anything else (a windowed iPad, a multi-screen foldable) keeps requiring a window.
+  /// `phoneOnly` admits by the phone idiom alone, the rule `RunnerResolveSoleScreen` applies to an
+  /// iPhone, and names no frame elsewhere: the screen size read already requires exactly one screen,
+  /// so a caller asking on every gesture skips the admission's screens query, which dispatch repeats
+  /// anyway, and never pays an iPad's fills-screen probe.
   @MainActor
-  func soleScreenReferenceFrame(app: XCUIApplication) -> CGRect? {
-    guard soleScreenRouteAdmits(app) else { return nil }
-    let orientation = Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
-    let frame = soleDisplayPortraitSize().flatMap {
-      Self.soleScreenReferenceFrame(portraitSize: $0, interfaceOrientation: orientation)
-    }
-    NSLog(
-      "AGENT_DEVICE_RUNNER_SYNTHESIZED_SOLE_SCREEN_ROUTE resolved=%@",
-      frame.map { NSCoder.string(for: $0) } ?? "none"
-    )
-    return frame
+  func soleScreenGeometry(
+    app: XCUIApplication,
+    phoneOnly: Bool = false,
+    orientation: Int? = nil
+  ) -> SurfaceGeometry? {
+    let admitted = phoneOnly ? UIDevice.current.userInterfaceIdiom == .phone : soleScreenRouteAdmits(app)
+    guard admitted else { return nil }
+    let orientation = orientation ?? Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
+    guard let size = soleDisplayPortraitSize(),
+          let frame = Self.soleScreenReferenceFrame(portraitSize: size, interfaceOrientation: orientation)
+    else { return nil }
+    return SurfaceGeometry(windowOnScreen: SurfaceRect(frame), panelNativeSize: nil, orientation: orientation)
   }
 
   /// The sole-screen admission rule `RunnerResolveSoleScreen` owns: an iPhone by its idiom, an iPad
@@ -544,6 +570,62 @@ extension RunnerTests {
     }
   }
 
+#if targetEnvironment(simulator)
+  /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
+  /// simulator, its only tap route. XCTest event synthesis spends about 280 ms per tap waiting on its
+  /// own round trip; this contact returns once the finger lifts. A contact that cannot be prepared,
+  /// or that never went down, sent nothing: it throws `RunnerGestureNotSent`, because
+  /// that is a broken simulator runtime, which no XCTest gesture may hide. A contact that went down
+  /// and then failed may have reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing
+  /// repeats it. Nil: the deadline passed before the contact.
+  @MainActor
+  private func simulatorHIDTap(
+    app: XCUIApplication,
+    point: CGPoint,
+    resolvedWindow: XCUIElement?,
+    deadline: Date?
+  ) throws -> RunnerInteractionOutcome? {
+    let startedAt = Date()
+    var failure: NSString?
+    guard let screenSize = simulatorTouchDisplayPortraitSize(),
+          let touch = RunnerSimulatorTouch.prepare(application: app, resolvedWindow: resolvedWindow, failure: &failure)
+    else {
+      let reason = (failure as String?) ?? "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
+      throw Self.simulatorHIDTapRefusal(reason: reason)
+    }
+    if let deadline, deadline.timeIntervalSinceNow <= 0 { return nil }
+    let preparedAt = Date()
+    var touchDown: ObjCBool = false
+    let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
+    NSLog(
+      "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=%@ prepareMs=%.1f dispatchMs=%.1f",
+      message == nil ? "performed" : (touchDown.boolValue ? "interrupted" : "not-sent"),
+      preparedAt.timeIntervalSince(startedAt) * 1000,
+      Date().timeIntervalSince(preparedAt) * 1000
+    )
+    guard let message else { return .performed }
+    guard touchDown.boolValue else { throw Self.simulatorHIDTapRefusal(reason: message) }
+    throw RunnerGestureOutcomeUnknown(
+      message: message,
+      hint: "Check the screen with snapshot before you retry; the tap may already have run."
+    )
+  }
+
+  /// The hint of every simulator runtime refusal. A touchscreen contact that cannot be prepared or
+  /// never went down, or an accessibility runtime a fill cannot use, means a broken simulator
+  /// runtime or host, so foregrounding the app does not help.
+  static let simulatorRuntimeRefusalHint =
+    "Restart the simulator. If the failure persists, rebuild the runner."
+
+  static func simulatorHIDTapRefusal(reason: String) -> RunnerGestureNotSent {
+    RunnerGestureNotSent(
+      message: "simulator tap could not send a touchscreen HID contact: \(reason)",
+      hint: simulatorRuntimeRefusalHint
+    )
+  }
+#endif
+
   /// Where a synthesized point gesture lands: its native point and the window that routes it, or the
   /// refusal that stops it before dispatch.
   @MainActor
@@ -559,7 +641,7 @@ extension RunnerTests {
         return .refused(Self.unmeasuredSoleDisplayOutcome(gesture: gesture.rawValue))
       }
       let point = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x, y: y))).point
-      return .target(point: point, resolvedWindow: context.resolvedWindow, referenceFrame: context.geometry.windowOnScreen.rect, orientation: geometry.orientation)
+      return .target(point: point, resolvedWindow: context.dispatchWindow, referenceFrame: context.geometry.windowOnScreen.rect, orientation: geometry.orientation)
     }
     let orientation = Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
     if let unrotated = unrotatedSoleScreenPoint(app: app, x: x, y: y, interfaceOrientation: orientation) {
@@ -859,8 +941,8 @@ extension RunnerTests {
 #endif
 
   /// A synthesized gesture's result. A failure before its events reached XCTest sent nothing, so it
-  /// is a `.notDispatched` refusal, which a policy may still answer with an XCTest fallback. A failure
-  /// after may have run, so it throws `RunnerGestureOutcomeUnknown`, which no fallback repeats.
+  /// is a `.notDispatched` refusal. A failure after may have run, so it throws
+  /// `RunnerGestureOutcomeUnknown`, and nothing repeats it.
   static func synthesizedGestureOutcome(
     failure: String?,
     dispatched: Bool,
@@ -887,7 +969,7 @@ extension RunnerTests {
     }
     return try dispatchSynthesizedPointerSamples(
       app: app,
-      window: planned.context.resolvedWindow,
+      window: planned.context.dispatchWindow,
       orientation: planned.orientation,
       pointerSamples: planned.pointerSamples
     )

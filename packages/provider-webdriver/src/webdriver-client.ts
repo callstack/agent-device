@@ -330,12 +330,16 @@ export class WebDriverClient {
   }
 
   /** A script that only reads, so it may be resent after an ambiguous failure. */
-  async executeReadScript(script: string, args: unknown[] = []): Promise<unknown> {
+  async executeReadScript(
+    script: string,
+    args: unknown[] = [],
+    options: Readonly<{ signal?: AbortSignal; timeoutMs?: number }> = {},
+  ): Promise<unknown> {
     return await this.sessionRequest(
       'POST',
       '/execute/sync',
       { script, args },
-      { idempotent: true },
+      { idempotent: true, ...options },
     );
   }
 

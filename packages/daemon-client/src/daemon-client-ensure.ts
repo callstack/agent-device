@@ -12,9 +12,11 @@ import {
 import { recoverAbandonedDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { sleep } from '@agent-device/host-kit/retry';
 import { AppError } from '@agent-device/kernel/errors';
+import { DAEMON_TRANSPORT_REASONS } from './daemon-client-transport-reasons.ts';
 import { resolveLocalDaemonSettings } from './daemon-client-lifecycle.ts';
 import {
   assertDaemonPolicyMatches,
+  assertServerModeAnswersClientTransport,
   observeLocalDaemon,
   retireDaemonForTakeover,
   startLocalDaemon,
@@ -25,7 +27,8 @@ import { DAEMON_LEAVE_WAIT_MS, requestDaemonLifecycle } from './daemon-client-li
 import { answersLivenessProbe } from './daemon-client-liveness-probe.ts';
 import { observedDaemonIdentityOf, type DaemonInfo } from './daemon-client-metadata.ts';
 import {
-  DAEMON_CONTENDED_REASON,
+  DAEMON_UNAVAILABLE_REASONS,
+  daemonConnectDeniedError,
   daemonIdentityOf,
   daemonDrainTimeoutError,
   daemonIncompatibleError,
@@ -36,10 +39,6 @@ import {
 // a daemon this call quiesced can still be leaving. A judgement that went stale is made again after
 // a short wait, for as long as a drain can take.
 const JUDGE_AGAIN_DELAY_MS = 250;
-// The budget is counted in waits, not on a clock: each attempt that judges again waits once, so the
-// waits alone add up to the teardown grace. The work inside an attempt is not counted, so a state
-// directory that another process keeps replacing can hold this call for longer.
-const ENSURE_ATTEMPTS = Math.ceil(DAEMON_TEARDOWN_GRACE_MS / JUDGE_AGAIN_DELAY_MS);
 const DRAIN_POLL_MS = 250;
 
 type EnsureStep =
@@ -61,21 +60,30 @@ export async function ensureDaemon(
   host: HostEnvironment = captureHostEnvironment(process),
 ): Promise<DaemonConnection> {
   const settings = resolveLocalDaemonSettings(options, host);
-  for (let attempt = 1; attempt <= ENSURE_ATTEMPTS; attempt += 1) {
+  // The budget is one teardown grace of elapsed time: a state directory another process keeps
+  // replacing holds this call for the grace, not for a grace of judgements plus what each judgement
+  // cost. `maxWaits` backstops the deadline, which cannot end the loop on a clock that stops. The
+  // deadline is monotonic, like the transport and lifecycle budgets: a wall-clock step would shorten
+  // the grace, and `sleep` itself counts waiting monotonically.
+  const deadlineAtMs = performance.now() + DAEMON_TEARDOWN_GRACE_MS;
+  const maxWaits = Math.ceil(DAEMON_TEARDOWN_GRACE_MS / JUDGE_AGAIN_DELAY_MS);
+  for (let waits = 0; ; waits += 1) {
     const step = await ensureOnce(settings, options.onStart);
-    if (step.kind === 'judge-again') {
-      await sleep(JUDGE_AGAIN_DELAY_MS);
-      continue;
+    if (step.kind === 'connected') {
+      await assertDaemonPolicyMatches(step.daemon.info, settings.paths.baseDir, host);
+      return {
+        stateDir: settings.paths.baseDir,
+        daemon: daemonIdentityOf(step.daemon.info),
+        started: step.started,
+      };
     }
-    await assertDaemonPolicyMatches(step.daemon.info, settings.paths.baseDir, host);
-    return {
-      stateDir: settings.paths.baseDir,
-      daemon: daemonIdentityOf(step.daemon.info),
-      started: step.started,
-    };
+    if (waits >= maxWaits) break;
+    const remainingMs = deadlineAtMs - performance.now();
+    if (remainingMs <= 0) break;
+    await sleep(Math.min(JUDGE_AGAIN_DELAY_MS, remainingMs));
   }
   throw new AppError('COMMAND_FAILED', 'The daemon kept changing while it was being ensured.', {
-    reason: 'daemon-lifecycle-contended',
+    reason: DAEMON_UNAVAILABLE_REASONS.lifecycleContended.reason,
     stateDir: settings.paths.baseDir,
     hint: 'Another process is starting or replacing the daemon on this state directory. Retry.',
   });
@@ -91,6 +99,15 @@ async function ensureOnce(
   switch (decision.kind) {
     case 'reuse':
       return { kind: 'connected', daemon: { info, startedByClient: false }, started: false };
+    // The host refused this client's connect, so the daemon's state is unknown and it is left alone:
+    // the refusal travels to the caller, which names the sandbox and the way out.
+    case 'connectDenied':
+      throw daemonConnectDeniedError({
+        info,
+        denial: decision.denial,
+        env: settings.host.env,
+        stateDir: settings.paths.baseDir,
+      });
     case 'refuseNewer':
       throw await daemonIncompatibleError({
         info,
@@ -98,6 +115,10 @@ async function ensureOnce(
         stateDir: settings.paths.baseDir,
       });
     case 'replace':
+      // Asked before the first mutation of this branch: a replacement retires or quiesces the
+      // registered daemon, and a settings pair that cannot produce a usable daemon is not a reason to
+      // end one. The `reuse` and `connectDenied` answers above left it alone already.
+      assertServerModeAnswersClientTransport(settings);
       return decision.cause === 'unreachable'
         ? await replaceUnreachable(settings, info, onStart)
         : await replaceIncompatible(settings, info, onStart);
@@ -167,7 +188,18 @@ async function awaitDrainedDaemon(
     });
     return 'left';
   }
-  if (await answersLivenessProbe(info)) throw await daemonDrainTimeoutError(info, settings);
+  const liveness = await answersLivenessProbe(info);
+  // A connect the host refused says nothing about whether this daemon is hung, so it is not a drain
+  // to name: the refusal travels to the caller, which names the sandbox and the way out.
+  if (liveness.denial) {
+    throw daemonConnectDeniedError({
+      info,
+      denial: liveness.denial,
+      env: settings.host.env,
+      stateDir: settings.paths.baseDir,
+    });
+  }
+  if (liveness.reachable) throw await daemonDrainTimeoutError(info, settings);
   const retirement = await stopDaemonForTakeover(info, settings.paths, 'force');
   if (retirement.status !== 'retained') return 'retired';
   // Nothing was signaled because the process could not be proved to be a daemon of its own: either its
@@ -194,9 +226,23 @@ async function quiesceOrRetireUnresponsive(
   try {
     return (await requestDaemonLifecycle(info, settings)).outcome;
   } catch (error) {
-    if (!(error instanceof AppError) || error.details?.reason !== 'daemon_transport_timeout')
+    if (
+      !(error instanceof AppError) ||
+      error.details?.reason !== DAEMON_TRANSPORT_REASONS.timeout.reason
+    )
       throw error;
-    if (await answersLivenessProbe(info)) throw error;
+    const liveness = await answersLivenessProbe(info);
+    if (liveness.denial) {
+      // The refusal is the finding, not the timeout: a daemon this client cannot reach because the
+      // host refused the connect is never force-retired.
+      throw daemonConnectDeniedError({
+        info,
+        denial: liveness.denial,
+        env: settings.host.env,
+        stateDir: settings.paths.baseDir,
+      });
+    }
+    if (liveness.reachable) throw error;
     await retireDaemonForTakeover(info, settings.paths, 'force');
     return 'retired';
   }
@@ -214,7 +260,10 @@ async function start(
   } catch (error) {
     // The winner of a startup race is judged again from the top, so an incompatible one is quiesced
     // rather than retired.
-    if (error instanceof AppError && error.details?.reason === DAEMON_CONTENDED_REASON) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === DAEMON_UNAVAILABLE_REASONS.contended.reason
+    ) {
       return { kind: 'judge-again' };
     }
     throw error;

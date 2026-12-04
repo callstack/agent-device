@@ -23,6 +23,7 @@ import type {
   PublicPlatform,
 } from '@agent-device/kernel/device';
 import type { Point, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { ElementTextTarget } from './element-text-target.ts';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 
 // The backend's public leaf platform (approach b): backends distinguish iOS from
@@ -151,6 +152,8 @@ export type BackendFillOptions = {
   delayMs?: number;
   /** Maestro replay compatibility: permit the runner's non-hittable coordinate path. */
   allowNonHittableCoordinateFallback?: boolean;
+  /** The resolved node's identity. A backend that reads the point first refuses a different node. */
+  target?: ElementTextTarget;
 };
 
 export type BackendLongPressOptions = {

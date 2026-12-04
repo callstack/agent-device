@@ -122,6 +122,7 @@ export async function runReplayCommand(command: ReplayCommand): Promise<DaemonRe
       actionLines,
       planDigest,
       actionTracePath,
+      appendTraceEvent: command.appendTraceEvent,
       responseLevel: req.meta?.responseLevel,
       invoke,
       signal: getRequestSignal(req.meta?.requestId),

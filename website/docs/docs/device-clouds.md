@@ -36,7 +36,7 @@ Every provider follows the same steps:
 4. Follow the printed next command to install or open the app.
 5. Run normal device commands, then `agent-device close` and `agent-device disconnect`.
 
-Every command on a provider connection must name its session, with `AGENT_DEVICE_SESSION`, `--session <name>`, or a `session` in your config. A command that names none fails with `INVALID_ARGS` and `details.reason: "REMOTE_SESSION_REQUIRED"`, before it leases anything, instead of using the connection that another agent or job on the same machine saved last. This includes `connect` itself.
+Every command on a provider connection that takes a session must name it, with `AGENT_DEVICE_SESSION`, `--session <name>`, or a `session` in your config. A command that names none fails with `INVALID_ARGS` and `details.reason: "REMOTE_SESSION_REQUIRED"`, before it leases anything, instead of using the connection that another agent or job on the same machine saved last. This includes `connect` itself.
 
 Each provider accepts only its own provider flags (`--provider-*` and `--aws-*`). A flag the provider does not use fails with `INVALID_ARGS` naming the flag, whether you pass it to `connect`, `client.leases.allocate()`, or a remote-config profile, so no setting is silently dropped.
 
@@ -80,6 +80,19 @@ agent-device connect nomac
 ```
 
 For the devices, app installation, and supported commands, see the plugin's [README](https://github.com/NoMac-app/agent-device-plugin#readme). Report plugin problems in [its repository](https://github.com/NoMac-app/agent-device-plugin/issues).
+
+## run.cloud
+
+[run.cloud](https://run.cloud) runs hosted iOS simulators and Android emulators. Its provider is the [`@run-cloud/agent-device`](https://github.com/newly-app/run-cloud-agent-device) plugin, which run.cloud maintains. Install the plugin, then connect with a run.cloud API key:
+
+```bash
+agent-device plugins add @run-cloud/agent-device
+export RUN_CLOUD_API_KEY=...
+export AGENT_DEVICE_SESSION=checkout-ios
+agent-device connect runcloud --platform ios
+```
+
+Use `--platform android` for an Android emulator. For the devices, app installation, and supported commands, see the plugin's [README](https://github.com/newly-app/run-cloud-agent-device#readme). Report plugin problems in [its repository](https://github.com/newly-app/run-cloud-agent-device/issues).
 
 ## Expo Simulators
 

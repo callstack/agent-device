@@ -5,10 +5,13 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 export function appendReplayTraceEvent(
   tracePath: string | undefined,
   event: Record<string, unknown>,
+  appendEvent?: (event: Record<string, unknown>) => void,
 ): void {
   if (!tracePath) return;
   try {
-    fs.appendFileSync(tracePath, `${JSON.stringify(redactDiagnosticData(event))}\n`);
+    const record = redactDiagnosticData(event);
+    if (appendEvent) return appendEvent(record);
+    fs.appendFileSync(tracePath, `${JSON.stringify(record)}\n`);
   } catch (error) {
     emitDiagnostic({
       level: 'warn',

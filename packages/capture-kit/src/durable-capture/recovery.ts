@@ -1,3 +1,4 @@
+import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import {
@@ -18,8 +19,10 @@ import type { DurableCaptureRecordDefinition } from './definition.ts';
 import { durableCaptureDiagnosticPrefix } from './labels.ts';
 import {
   cleanupDurableCaptureDescriptor,
+  finishDurableCaptureHandle,
   markCompletingDurableCapture,
   transitionCleanupOutcome,
+  withoutPendingCleanupMetadata,
 } from './transitions.ts';
 
 const DEFAULT_ACQUISITION_DEADLINE_MS = 5_000;
@@ -173,6 +176,15 @@ async function settleRecoveryAuthority<K extends string, H extends LiveResourceH
     switch (authority.reattached.status) {
       case 'active': {
         const handle = authority.reattached.handle;
+        if (params.definition.resumeFinish?.(envelope)) {
+          await finishDurableCaptureHandle(params.definition, {
+            handle,
+            resourcePath,
+            fence: envelope.fence,
+            intent: 'disposal',
+          });
+          return true;
+        }
         const cleanup = await withDurableCaptureResourceFence({
           store: params.definition.store,
           resourcePath,
@@ -236,7 +248,11 @@ async function transitionTerminal<K extends string, H extends LiveResourceHandle
     onCompleted: () => undefined,
     run: async (lease) => {
       lease.transition('completed', {
-        metadata: { ...(lease.envelope.metadata ?? {}), phase: 'completed', ...metadata },
+        metadata: {
+          ...withoutPendingCleanupMetadata(lease.envelope.metadata),
+          phase: 'completed',
+          ...metadata,
+        },
       });
     },
   });
@@ -246,12 +262,12 @@ export function allowsDurableCaptureDescriptorCleanup(
   reason: ResourceUnreattachableReason,
 ): boolean {
   switch (reason) {
-    case 'descriptor-invalid':
-    case 'descriptor-version-unsupported':
-    case 'ownership-fence-lost':
+    case DURABLE_RESOURCE_REASONS.descriptorInvalid.reason:
+    case DURABLE_RESOURCE_REASONS.descriptorVersionUnsupported.reason:
+    case DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason:
       return false;
-    case 'owner-unavailable':
-    case 'transport-not-reattachable':
+    case DURABLE_RESOURCE_REASONS.ownerUnavailable.reason:
+    case DURABLE_RESOURCE_REASONS.transportNotReattachable.reason:
       return true;
   }
 }

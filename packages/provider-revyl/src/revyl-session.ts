@@ -1,20 +1,34 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, REQUEST_CANCELED_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { buildRevylDevice, type RevylPlatform } from './device.ts';
+import { buildRevylDevice, revylSessionIdForLease, type RevylPlatform } from './device.ts';
 import {
   REVYL_START_DEVICE_TIMEOUT_MS,
+  isRevylSessionGone,
   revylFailureRefusedTheRequest,
   type RevylClient,
 } from './revyl-client.ts';
-import { revylSessionIdForLease } from './session-identity.ts';
 import type {
   RevylStartDeviceRequest,
   RevylStartDeviceResponse,
   RevylWorkerConnection,
   RevylWorkerHealth,
 } from './revyl-types.ts';
+
+/** Why a Revyl session could not start, be confirmed, or be cleaned up. */
+const REVYL_SESSION_REASONS = {
+  // Revyl started a session under an identity agent-device did not issue for the lease.
+  sessionIdentityMismatch: { reason: 'provider-session-identity-mismatch' },
+  // Revyl refused to start the device and named why in its start answer.
+  startRefused: { reason: 'provider-start-refused' },
+  // Revyl's worker connection ended in a state that never serves the device.
+  startFailed: { reason: 'provider-start-failed' },
+  // Revyl never reported a ready device within the wait the caller could spend.
+  notReady: { reason: 'provider-not-ready' },
+  // Revyl did not confirm it released the session, which stays rented and billed until it does.
+  cleanupPending: { reason: 'provider-cleanup-pending' },
+} as const satisfies ReasonTable<'revyl provider'>;
 
 /** How long Revyl may take to assign a worker and connect the device before the start is given up on. */
 const READY_TIMEOUT_MS = 240_000;
@@ -148,7 +162,7 @@ export async function startRevylSession(
         'COMMAND_FAILED',
         `Revyl started the device as session ${echoed} instead of ${sessionId}.`,
         {
-          reason: 'provider-session-identity-mismatch',
+          reason: REVYL_SESSION_REASONS.sessionIdentityMismatch.reason,
           runId,
           providerSessionId: echoed,
           hint: 'Retry the command; agent-device ends a Revyl session by the identity it issued.',
@@ -166,7 +180,7 @@ export async function startRevylSession(
         'COMMAND_FAILED',
         `Revyl did not start a ${input.platform} device: ${started.error ?? started.message ?? 'no workflow run was returned'}`,
         {
-          reason: 'provider-start-refused',
+          reason: REVYL_SESSION_REASONS.startRefused.reason,
           platform: input.platform,
           ...(started.trace_id === undefined ? {} : { traceId: started.trace_id }),
         },
@@ -235,7 +249,7 @@ function startCanceled(input: RevylStartRequestInput): AppError {
   return new AppError(
     'COMMAND_FAILED',
     'The Revyl device start was canceled before it was ready.',
-    { reason: 'request_canceled', platform: input.platform },
+    { reason: REQUEST_CANCELED_REASONS.canceled.reason, platform: input.platform },
     input.signal?.reason,
   );
 }
@@ -259,7 +273,12 @@ export function revylCallerGaveUp(
     return new AppError(
       'COMMAND_FAILED',
       'The Revyl device start was canceled before it was ready.',
-      { reason: 'request_canceled', platform, providerSessionId, hint: pending },
+      {
+        reason: REQUEST_CANCELED_REASONS.canceled.reason,
+        platform,
+        providerSessionId,
+        hint: pending,
+      },
       budget.signal.reason,
     );
   }
@@ -267,7 +286,7 @@ export function revylCallerGaveUp(
     'COMMAND_FAILED',
     `Revyl did not report a ready device within ${budgetMs} ms.`,
     {
-      reason: 'provider-not-ready',
+      reason: REVYL_SESSION_REASONS.notReady.reason,
       timeoutMs: budgetMs,
       providerSessionId,
       ...(budget.deadline === undefined ? {} : { deadline: budget.deadline }),
@@ -305,7 +324,7 @@ export function revylCleanupPending(
     'COMMAND_FAILED',
     `Revyl did not release session${one ? '' : 's'} ${ids}.`,
     {
-      reason: 'provider-cleanup-pending',
+      reason: REVYL_SESSION_REASONS.cleanupPending.reason,
       ...details,
       providerSessionIds: unconfirmed.map((stop) => stop.sessionId),
       causes: unconfirmed.map((stop) => stop.failure),
@@ -431,7 +450,11 @@ async function untilRevylWorkerReady(
             ? ''
             : ` (${connection.message})`
         }`,
-        { reason: 'provider-start-failed', runId, status: connection.status },
+        {
+          reason: REVYL_SESSION_REASONS.startFailed.reason,
+          runId,
+          status: connection.status,
+        },
       );
     }
     await sleepBefore(deadline, input.signal);
@@ -487,7 +510,8 @@ async function sleepBefore(deadline: RevylDeadline, signal?: AbortSignal): Promi
  * Refreshes a held session's idle clock on a timer, with a read that changes nothing on the device:
  * the worker counts a state read as device use and `health` as not. A failed refresh is not reported,
  * since the next one or any command refreshes the clock again; only a holder gone for the whole idle
- * timeout loses the device. The timer never keeps the process alive.
+ * timeout loses the device. A session Revyl reports gone stops the timer, since no later read can
+ * refresh it. The timer never keeps the process alive.
  */
 export function keepRevylSessionAlive(client: RevylClient, runId: string): () => void {
   let refreshing = false;
@@ -496,7 +520,9 @@ export function keepRevylSessionAlive(client: RevylClient, runId: string): () =>
     refreshing = true;
     void client
       .workerAction(runId, 'appearance')
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (isRevylSessionGone(error)) clearInterval(timer);
+      })
       .finally(() => {
         refreshing = false;
       });

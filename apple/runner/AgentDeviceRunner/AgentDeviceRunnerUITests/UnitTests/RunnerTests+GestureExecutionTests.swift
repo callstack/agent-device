@@ -3,26 +3,6 @@ import AgentDeviceSnapshotPresentation
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
-  func testGestureResponseIncludesSynthesizedTapFallbackDiagnostics() {
-    let response = gestureResponse(
-      message: "tapped",
-      timing: (gestureStartUptimeMs: 1, gestureEndUptimeMs: 2),
-      fallback: GestureFallback(
-        strategy: "xctest-coordinate-tap",
-        message: "Runner synthesized coordinate tap is unavailable",
-        hint: "Using XCTest coordinate tap fallback."
-      )
-    )
-
-    XCTAssertEqual(response.ok, true)
-    XCTAssertEqual(response.data?.gestureFallback, "xctest-coordinate-tap")
-    XCTAssertEqual(
-      response.data?.gestureFallbackMessage,
-      "Runner synthesized coordinate tap is unavailable"
-    )
-    XCTAssertEqual(response.data?.gestureFallbackHint, "Using XCTest coordinate tap fallback.")
-  }
-
   func testGestureResponseIncludesMaestroNonHittableFallbackUsage() {
     let response = gestureResponse(
       message: "tapped via non-hittable coordinate fallback",
@@ -34,7 +14,7 @@ extension RunnerTests {
     XCTAssertEqual(response.data?.maestroNonHittableCoordinateFallbackUsed, true)
   }
 
-  func testCanonicalPlannedGestureResponseOmitsDragFrameAndPreservesDiagnostics() {
+  func testCanonicalPlannedGestureResponseOmitsDragFrameAndPreservesTiming() {
     let response = gestureResponse(
       message: "fling",
       timing: (gestureStartUptimeMs: 1, gestureEndUptimeMs: 2),
@@ -47,11 +27,6 @@ extension RunnerTests {
           referenceWidth: 200,
           referenceHeight: 300
         )
-      ),
-      fallback: GestureFallback(
-        strategy: "xctest-coordinate-drag",
-        message: "Private synthesis unavailable",
-        hint: "Using XCTest coordinate fallback."
       )
     )
 
@@ -59,9 +34,6 @@ extension RunnerTests {
 
     XCTAssertEqual(canonical.data?.gestureStartUptimeMs, 1)
     XCTAssertEqual(canonical.data?.gestureEndUptimeMs, 2)
-    XCTAssertEqual(canonical.data?.gestureFallback, "xctest-coordinate-drag")
-    XCTAssertEqual(canonical.data?.gestureFallbackMessage, "Private synthesis unavailable")
-    XCTAssertEqual(canonical.data?.gestureFallbackHint, "Using XCTest coordinate fallback.")
     XCTAssertNil(canonical.data?.x)
     XCTAssertNil(canonical.data?.y)
     XCTAssertNil(canonical.data?.x2)

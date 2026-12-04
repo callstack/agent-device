@@ -56,7 +56,9 @@ export function refuseRetiredInput(
   key: string,
   message: string,
 ): undefined {
-  if (Object.hasOwn(record, key)) throw new AppError('INVALID_ARGS', message);
+  if (Object.hasOwn(record, key) && record[key] !== undefined) {
+    throw new AppError('INVALID_ARGS', message);
+  }
   return undefined;
 }
 

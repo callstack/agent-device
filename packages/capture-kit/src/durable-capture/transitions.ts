@@ -8,7 +8,7 @@ import {
 import type { JsonObject } from '@agent-device/contracts/client';
 import type { ResourceOwnershipFence } from '@agent-device/contracts/platform-runtime';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
-import { AppError, errorMessage } from '@agent-device/kernel/errors';
+import { AppError, errorMessage, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
   completedDurableCaptureError,
@@ -91,7 +91,7 @@ export async function finishDurableCaptureHandle<
       } catch (error) {
         cleanup = {
           status: 'cleanup-pending',
-          reason: 'cleanup-unconfirmed',
+          reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
           message: errorMessage(error),
         };
       }
@@ -138,7 +138,10 @@ async function respondToFailedFinish<K extends string, H extends LiveResourceHan
   finishError: unknown,
   intent: DurableCaptureFinishIntent,
 ): Promise<void> {
-  if (intent === 'capture' && definition.failedFinishPolicy === 'preserve-retry-material') {
+  if (
+    definition.resumeFinish?.(lease.envelope) ||
+    (intent === 'capture' && definition.failedFinishPolicy === 'preserve-retry-material')
+  ) {
     emitFailedFinishPreservedDiagnostic(definition, params, finishError);
     return;
   }
@@ -181,7 +184,7 @@ function persistCleanupPendingBestEffort<K extends string>(
   try {
     transitionCleanupOutcome(lease, {
       status: 'cleanup-pending',
-      reason: 'cleanup-unconfirmed',
+      reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
       message: errorMessage(cleanupError),
     });
     return undefined;
@@ -296,7 +299,7 @@ export function transitionCleanupOutcome<K extends string>(
 ): void {
   lease.transition(isConfirmedCleanup(outcome) ? 'completed' : 'open', {
     metadata: {
-      ...(lease.envelope.metadata ?? {}),
+      ...withoutPendingCleanupMetadata(lease.envelope.metadata),
       phase: isConfirmedCleanup(outcome) ? 'completed' : 'cleanup-pending',
       cleanupStatus: outcome.status,
       ...(outcome.status === 'cleanup-pending'
@@ -327,7 +330,7 @@ function cleanupPendingError(
     {
       reason: outcome.reason,
       cleanupStatus: outcome.status,
-      retriable: outcome.reason !== 'ownership-fence-lost',
+      retriable: outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
       hint: definition.messages.cleanupPendingHint,
     },
   );
@@ -341,7 +344,7 @@ export function transitionFinishOutcome<K extends string, C>(
   if (outcome.status === 'completed') {
     lease.transition('completed', {
       metadata: {
-        ...(lease.envelope.metadata ?? {}),
+        ...withoutPendingCleanupMetadata(lease.envelope.metadata),
         ...definition.completionMetadata(outcome.result),
         phase: 'completed',
       },
@@ -349,6 +352,14 @@ export function transitionFinishOutcome<K extends string, C>(
     return;
   }
   transitionCleanupOutcome(lease, outcome);
+}
+
+export function withoutPendingCleanupMetadata(metadata: JsonObject | undefined): JsonObject {
+  const current = { ...metadata };
+  if (current.cleanupStatus === 'cleanup-pending') delete current.cleanupStatus;
+  delete current.cleanupPendingReason;
+  delete current.cleanupPendingMessage;
+  return current;
 }
 
 /**

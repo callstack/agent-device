@@ -5,14 +5,18 @@ import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 import * as hostProcess from '@agent-device/host-kit/process';
 import {
+  abandonDeviceClaim,
   acquireDeviceClaim as acquireProductionDeviceClaim,
   acquireTransientDeviceClaim,
   canonicalLocalDeviceKey,
   clearDeviceClaim,
+  deviceClaimRefusalReason,
   inspectDeviceClaims,
   inspectDeviceClaimAcquisition,
   renewDeviceClaim,
 } from './device-claims.ts';
+import { inspectDeviceClaimAdmission } from './device-claim-admission.ts';
+import { readDeviceClaimEntry } from './device-claim-inspection.ts';
 import { inspectExistingClaimSettlement } from './device-claim-settlement.ts';
 import type { DeviceBootObservationService } from '@agent-device/contracts/device-boot';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -246,7 +250,7 @@ test('a renewal through a migrated record’s own token writes back the shape th
       workspace: '/worktrees/legacy',
       stateDir: root,
       ownerPid: process.pid,
-      ownerStartTime: 'test-process-start-time',
+      ownerStartTime: 'Tue Nov 17 19:42:27 2026',
       ownerToken: 'legacy-token',
       createdAtMs: 1,
       updatedAtMs: 1,
@@ -258,7 +262,7 @@ test('a renewal through a migrated record’s own token writes back the shape th
       deviceKey: canonicalLocalDeviceKey(device),
       ownerToken: 'legacy-token',
       ownerPid: process.pid,
-      ownerStartTime: 'test-process-start-time',
+      ownerStartTime: 'Tue Nov 17 19:42:27 2026',
     },
     process.env,
   );
@@ -380,7 +384,10 @@ test('PID reuse is uncertain ownership and never authorizes reconciliation', asy
     stateDir: root,
   });
   const stored = JSON.parse(fs.readFileSync(claimPath(root), 'utf8')) as Record<string, unknown>;
-  fs.writeFileSync(claimPath(root), JSON.stringify({ ...stored, ownerStartTime: 'other-start' }));
+  fs.writeFileSync(
+    claimPath(root),
+    JSON.stringify({ ...stored, ownerStartTime: 'posix:1763493001000' }),
+  );
   const reconcile = vi.fn(async () => ({ status: 'reconciled' as const }));
 
   const result = await acquireDeviceClaim({
@@ -818,3 +825,129 @@ test('acquiring and clearing a free device never blocks on the process table', a
   assert.equal(syncReads.mock.calls.length, 0);
   assert.equal(asyncReads.mock.calls.length, 0);
 });
+
+/** Each owner classification asks the host about its pid exactly once. */
+function countOwnerClassifications(): () => number {
+  const reads = [
+    vi.spyOn(hostProcess, 'readHostProcessIdentityObservations'),
+    vi.spyOn(hostProcess, 'readHostProcessIdentityObservationsAsync'),
+  ];
+  for (const read of reads) read.mockClear();
+  return () => reads.reduce((total, read) => total + read.mock.calls.length, 0);
+}
+
+function acquisitionBy(stateDir: string, command: string) {
+  return {
+    device,
+    command,
+    session: 'owner',
+    coveredBySession: 'owner',
+    coveredClaimIsOwnedByRequest: () => true,
+    workspace: '/worktrees/owner',
+    stateDir,
+    env: process.env,
+    reconcileOrphanedDeviceClaim: async () => ({ status: 'retained' as const, reason: 'retained' }),
+  };
+}
+
+test('a covered, held, or abandoned claim of this daemon is decided from its record', async () => {
+  const root = useClaimsRoot();
+  const opened = await acquireDeviceClaim(acquisitionBy(root, 'open'));
+  assert.equal(opened.status, 'acquired');
+  if (opened.status !== 'acquired') return;
+  const classifications = countOwnerClassifications();
+  const storedToken = () => readDeviceClaimEntry(claimPath(root))?.claim?.ownerToken;
+
+  const covered = await acquireTransientDeviceClaim(acquisitionBy(root, 'install'));
+  assert.equal(covered.status, 'covered-by-owned-claim');
+  for (const command of ['install', 'open']) {
+    const preview = await inspectDeviceClaimAcquisition(acquisitionBy(root, command));
+    assert.deepEqual(
+      preview.map((settlement) => settlement.status),
+      ['held'],
+    );
+    assert.deepEqual(await inspectDeviceClaimAdmission(acquisitionBy(root, command)), {
+      status: 'admitted',
+      reclaimed: [],
+    });
+  }
+  const reopened = await acquireDeviceClaim(acquisitionBy(root, 'open'));
+  assert.equal(reopened.status, 'acquired');
+  assert.equal(storedToken(), opened.ownership.ownerToken);
+
+  assert.equal(await abandonDeviceClaim(opened.ownership, process.env), 'abandoned');
+  const preview = await inspectDeviceClaimAcquisition(acquisitionBy(root, 'install'));
+  assert.deepEqual(
+    preview.map((settlement) => settlement.status),
+    ['available'],
+  );
+  const superseding = await acquireTransientDeviceClaim(acquisitionBy(root, 'install'));
+  assert.equal(superseding.status, 'acquired');
+  assert.notEqual(storedToken(), opened.ownership.ownerToken);
+
+  assert.equal(classifications(), 0);
+});
+
+const seedClaimHeldBy = {
+  'a live foreign daemon': async (root: string) =>
+    await seedForeignLiveClaim(root, path.join(root, 'foreign')),
+  'a replaced daemon': async (root: string) => {
+    await seedForeignLiveClaim(root, path.join(root, 'foreign'));
+    publishDaemonRegistration(path.join(root, 'foreign'), {
+      pid: process.pid,
+      startTime: 'successor',
+    });
+  },
+  'a dead process': async (root: string) => {
+    await seedForeignLiveClaim(root, path.join(root, 'foreign'));
+    rewriteClaimOwner(root, 999_999_999);
+  },
+  'a reused pid': async (root: string) => {
+    await acquireDeviceClaim(acquisitionBy(root, 'open'));
+    const stored = { ...storedClaim(), ownerStartTime: 'posix:1763493001000' };
+    fs.writeFileSync(claimPath(root), JSON.stringify(stored));
+  },
+  'another session of this daemon': async (root: string) => {
+    await acquireDeviceClaim({ ...acquisitionBy(root, 'open'), session: 'other' });
+  },
+  'a command of this daemon in flight': async (root: string) => {
+    await acquireTransientDeviceClaim(acquisitionBy(root, 'reinstall'));
+  },
+  'an undecodable record': async (root: string) => fs.writeFileSync(claimPath(root), '{bad'),
+};
+
+test.each([
+  ['a live foreign daemon', 'live', 'live-owner', 'conflict', 1],
+  ['a replaced daemon', 'owner-daemon-superseded', 'claim-record-unreadable', 'reconcile', 1],
+  ['a dead process', 'owner-process-dead', 'claim-record-unreadable', 'reconcile', 1],
+  ['a reused pid', 'owner-process-reused', 'owner-pid-reused', 'conflict', 1],
+  ['another session of this daemon', 'live', 'live-owner', 'conflict', 1],
+  ['a command of this daemon in flight', 'live', 'live-owner', 'conflict', 1],
+  ['an undecodable record', 'inconsistent', 'claim-record-inconsistent', 'conflict', 0],
+] as const)(
+  'a refusal over %s reports the owner as %s',
+  async (holder, classification, reason, previewed, probes) => {
+    for (const command of ['install', 'open']) {
+      const root = useClaimsRoot();
+      await seedClaimHeldBy[holder](root);
+      const classifications = countOwnerClassifications();
+
+      const [preview, ...rest] = await inspectDeviceClaimAcquisition(acquisitionBy(root, command));
+      assert.equal(rest.length, 0);
+      assert.equal(preview?.status, previewed);
+      assert.ok(preview && 'conflict' in preview);
+      assert.equal(preview.conflict.classification, classification);
+      assert.equal(classifications(), probes);
+
+      const refused =
+        command === 'open'
+          ? await acquireDeviceClaim(acquisitionBy(root, command))
+          : await acquireTransientDeviceClaim(acquisitionBy(root, command));
+      assert.equal(refused.status, 'conflict');
+      if (refused.status !== 'conflict') return;
+      assert.equal(refused.conflict.classification, classification);
+      assert.equal(deviceClaimRefusalReason(refused.conflict.classification), reason);
+      assert.equal(classifications(), probes * 2);
+    }
+  },
+);

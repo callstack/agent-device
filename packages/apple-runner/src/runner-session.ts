@@ -37,6 +37,7 @@ import {
   type RunnerCommand,
   mintRunnerToken,
   runnerListenerEnv,
+  RUNNER_ERROR_REASONS,
   type RunnerEndpoint,
 } from './runner-contract.ts';
 import { enrichRunnerStartupFailureWithDeviceStates } from './runner-error-classification.ts';
@@ -435,7 +436,7 @@ function runnerSessionOwnershipChanged(): AppError {
   return new AppError(
     'COMMAND_FAILED',
     'Apple runner session ownership changed before command dispatch',
-    { reason: 'runner_session_ownership_changed' },
+    { reason: RUNNER_ERROR_REASONS.sessionOwnershipChanged.reason },
   );
 }
 
@@ -913,6 +914,7 @@ export async function executeRunnerCommandWithSession(
   logPath: string | undefined,
   timeoutMs: number,
   signal?: AbortSignal,
+  foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
   emitRunnerStartupTimings(session, command.command);
   const { executeRunnerExchange } = await import('./runner-exchange.ts');
@@ -924,6 +926,7 @@ export async function executeRunnerCommandWithSession(
     timeoutMs,
     (reason) => invalidateRunnerSession(session, reason),
     signal,
+    foregroundProbe,
   );
   if (runnerSessions().get(device.id) === session && session.state === 'ready') {
     const { observeRunnerListener } = await import('./runner-retention.ts');

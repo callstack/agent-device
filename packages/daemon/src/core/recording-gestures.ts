@@ -19,6 +19,7 @@ import {
   type TouchReferenceFrame as ReferenceFrame,
 } from '@agent-device/capture-kit/touch-reference-frame';
 import { buildCanonicalGestureEvents, buildSwipeTravelEvent } from './recording-gesture-events.ts';
+import { dispatchedGesture } from './dispatched-gesture.ts';
 import { readRecordingNumber, resolveRecordingDurationMs } from './recording-values.ts';
 
 const DEFAULT_TAP_GAP_MS = 90;
@@ -38,7 +39,7 @@ export function recordTouchVisualizationEvent(
   finishedAtMs = Date.now(),
 ): void {
   const handle = session.screenRecording?.handle;
-  if (!handle) return;
+  if (!handle || !dispatchedGesture(command, result)) return;
   const recording = handle.inspect();
 
   const merged = { ...fallback, ...(result ?? {}) };
@@ -416,7 +417,7 @@ function readDirection(value: unknown): ScrollDirection | undefined {
     case 'down':
     case 'left':
     case 'right':
-      return normalized as ScrollDirection;
+      return normalized;
     default:
       return undefined;
   }

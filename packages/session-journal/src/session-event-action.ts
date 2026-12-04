@@ -94,7 +94,7 @@ function buildIdentityActionDetails(action: SessionAction): Record<string, unkno
 function buildObservationActionDetails(action: SessionAction): Record<string, unknown> {
   const result = action.result ?? {};
   if (action.command === PUBLIC_COMMANDS.snapshot) {
-    return Array.isArray(result.nodes) ? { nodeCount: result.nodes.length } : {};
+    return compactDetails({ nodeCount: readNumber(result.nodeCount) });
   }
   if (
     action.command !== PUBLIC_COMMANDS.wait &&
@@ -362,7 +362,7 @@ const SAFE_ACTION_FLAG_SPECS: Record<string, SafeFlagSpec> = {
 };
 
 function buildSafeActionFlags(action: SessionAction): Record<string, unknown> | undefined {
-  const flags = (action.flags ?? {}) as Record<string, unknown>;
+  const flags = action.flags as Record<string, unknown>;
   const safeFlags: Record<string, unknown> = {};
   const commandFlagSpec = Object.hasOwn(SAFE_ACTION_FLAG_SPECS, action.command)
     ? SAFE_ACTION_FLAG_SPECS[action.command]

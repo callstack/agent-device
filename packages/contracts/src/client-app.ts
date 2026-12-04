@@ -10,6 +10,7 @@ import type { SessionSurface } from './session-surface.ts';
 import type { TargetShutdownResult } from './target-shutdown-contract.ts';
 import type {
   DaemonInstallSource,
+  ResponseCoordinates,
   ScriptDeliveryFailure,
   SessionRuntimeHints,
 } from '@agent-device/kernel/contracts';
@@ -98,7 +99,10 @@ export type AppOpenOptions = AgentDeviceRequestOverrides &
     /**
      * Include an initial interactive snapshot in a fresh open response. With no
      * app argument, discover the sole running app on the sole booted iOS
-     * simulator; ambiguous environments fail closed.
+     * simulator; ambiguous environments fail closed. On HarmonyOS with an app
+     * target, the open fails with details.reason open-not-foreground when the
+     * app never holds the foreground within 5s, or
+     * open-foreground-probe-unreadable when no read succeeds in that budget.
      */
     foreground?: boolean;
     saveScript?: boolean | string;
@@ -143,6 +147,8 @@ type AppOpenResultBase = {
    * client-only fields like `identifiers`.
    */
   snapshot?: Record<string, unknown>;
+  /** The unit of `snapshot`'s geometry, present when the open asked for `coordinateUnit: 'dp'`. */
+  coordinates?: ResponseCoordinates;
   /**
    * open --foreground: present when the session opened successfully but the
    * composed initial snapshot capture failed. Carries the FULL daemon error

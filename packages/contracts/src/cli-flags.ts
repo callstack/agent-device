@@ -6,7 +6,6 @@ import type { SwipePattern } from './scroll-gesture.ts';
 import type { BootPickPolicy, DeviceTarget, PlatformSelector } from '@agent-device/kernel/device';
 import type { SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
 import type {
-  DaemonInstallSource,
   DaemonServerMode,
   DaemonTransportPreference,
   LeaseBackend,
@@ -17,6 +16,7 @@ import type {
 } from '@agent-device/kernel/contracts';
 import type {
   CloudProviderProfileFields,
+  DaemonRpcMode,
   RemoteConfigMetroOptions,
 } from './remote-config-fields.ts';
 import type { ScreenshotRequestFlags } from './screenshot.ts';
@@ -41,6 +41,10 @@ export type CliFlags = CloudProviderProfileFields &
     daemonAuthToken?: string;
     daemonTransport?: DaemonTransportPreference;
     daemonServerMode?: DaemonServerMode;
+    /** No CLI token: the connection `connect` recorded sets it. */
+    daemonRpc?: DaemonRpcMode;
+    /** No CLI token: the fingerprint of the checked target `connect` approved. */
+    daemonRpcTarget?: string;
     proxyHost?: string;
     proxyPort?: number;
     publicOrigin?: string;
@@ -50,6 +54,8 @@ export type CliFlags = CloudProviderProfileFields &
     runId?: string;
     leaseId?: string;
     leaseBackend?: LeaseBackend;
+    reason?: string;
+    ttlMs?: number;
     provider?: string;
     providerSessionId?: string;
     force?: boolean;
@@ -137,8 +143,6 @@ export type CliFlags = CloudProviderProfileFields &
     launchConsole?: string;
     launchArgs?: string[];
     header?: string[];
-    githubActionsArtifact?: string;
-    installSource?: DaemonInstallSource;
     saveScript?: boolean | string;
     shutdown?: boolean;
     relaunch?: boolean;

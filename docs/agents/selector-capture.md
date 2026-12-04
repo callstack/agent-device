@@ -54,7 +54,6 @@ After resolution, they record a selector chain.
 Replay failures may re-resolve that chain only to produce a ranked divergence suggestion.
 ADR 0012 retired silent script rewriting.
 
-Keep selector keys centralized in `@agent-device/selectors`.
 The `is` predicates use `evaluateIsPredicate`.
 On macOS, snapshot rectangles are absolute in window space.
 On macOS, point actions translate through the interaction root frame.

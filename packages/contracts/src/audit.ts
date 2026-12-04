@@ -1,7 +1,8 @@
 import type { DeviceTarget, PublicPlatform } from '@agent-device/kernel/device';
 import type { RunnerContext } from './interactor-types.ts';
 import type { Rect } from '@agent-device/kernel/snapshot';
-import type { SnapshotProducer } from './snapshot-producers.ts';
+import type { ResponseCoordinates } from '@agent-device/kernel/contracts';
+import type { SnapshotProducerIdentity } from './snapshot-producers.ts';
 
 export type AuditFindingKind =
   | 'small-target'
@@ -33,7 +34,7 @@ export type AuditNameDetail = {
 type AuditFindingBase = {
   /** Plain ref (`@e7`) of the node. It is valid only with the response's `refsGeneration`. */
   ref: string;
-  /** The node's rect in snapshot coordinates (points on iOS, physical pixels on Android). */
+  /** The node's rect in snapshot coordinates: points on iOS; on Android, physical pixels, or dp when the request asked for `coordinateUnit: 'dp'`. */
   rect?: Rect;
   /** Control role as the snapshot presents it, such as `button`. */
   role: string;
@@ -76,7 +77,7 @@ export type NativeAuditFinding = {
 
 export type AuditContext = {
   platform: PublicPlatform;
-  producer?: SnapshotProducer;
+  producer?: SnapshotProducerIdentity;
   /** Absent means a mobile target. */
   target?: DeviceTarget;
   /** Physical pixels per dp, from the Android capture. */
@@ -93,8 +94,28 @@ export type AuditChecks = {
   snapshot: 'complete' | 'partial' | 'unknown';
 };
 
+/**
+ * TalkBack's swipe order estimated from the capture, one entry per Android application window in
+ * capture order. It is computed with a port of TalkBack 16.2's traversal and focus rules, not
+ * observed from TalkBack. It leaves out auto-scroll, scrolling past the screen, the order across
+ * windows, and web content.
+ */
+export type AuditScreenReaderOrder = {
+  estimatedFrom: 'talkback-16.2';
+  windows: AuditScreenReaderWindowOrder[];
+};
+
+export type AuditScreenReaderWindowOrder = {
+  /** Plain refs in swipe order. They are valid only with the response's `refsGeneration`. */
+  refs: string[];
+  /** Stops with no node in the snapshot, left out of `refs`. Absent when none. */
+  omittedStops?: number;
+};
+
 export type AuditResult = {
   findings: AuditFinding[];
+  /** Android only, from a snapshot helper that reports the facts the estimate reads. */
+  screenReaderOrder?: AuditScreenReaderOrder;
   guidance: Partial<Record<AuditFindingKind, string>>;
   checks: AuditChecks;
   /** Checks the audit could not run or could only partly run, with the reason. */
@@ -104,11 +125,13 @@ export type AuditResult = {
 export type AuditSnapshotCommandResult = Omit<AuditResult, 'findings'> & {
   findings: (AuditFinding | NativeAuditFinding)[];
   /**
-   * Ref-frame epoch the finding refs were minted from (ADR 0014). Present only when the audit
-   * returned a finding with a ref; pair each ref with it (`@e7~s<refsGeneration>`) before a mutation.
+   * Ref-frame epoch the finding and screen-reader order refs were minted from (ADR 0014). Present
+   * only when the audit returned a ref; pair each ref with it (`@e7-s<refsGeneration>`) before a mutation.
    */
   refsGeneration?: number;
   warnings?: string[];
+  /** The unit of the finding rects, present when the request asked for `coordinateUnit: 'dp'`. */
+  coordinates?: ResponseCoordinates;
 };
 
 export type AccessibilityAuditInput = Readonly<RunnerContext>;

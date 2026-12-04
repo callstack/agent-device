@@ -27,8 +27,28 @@ private struct RecordedSurfaceDispatch {
   let displayID: UInt
   let start: CGPoint
   let end: CGPoint?
-  let orientation: Int
+  /// Nil for a simulator HID tap, whose point is already in native portrait points.
+  let orientation: Int?
 }
+
+#if targetEnvironment(simulator)
+/// Stands in for a prepared `RunnerSimulatorTouch`: records its tap as the probe's dispatch.
+@MainActor
+private final class LitPanelSimulatorTouch: NSObject {
+  let window: AnyObject?
+
+  init(window: AnyObject?) {
+    self.window = window
+  }
+
+  @objc(dispatchTapAtPoint:screenSize:touchDown:)
+  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    touchDown.pointee = true
+    LitPanelBookingProbe.record(window: window, orientation: nil, start: point)
+    return nil
+  }
+}
+#endif
 
 @MainActor
 private final class LitPanelBookingProbe: NSObject {
@@ -36,6 +56,9 @@ private final class LitPanelBookingProbe: NSObject {
   static let query = NSObject()
   static var windowListReads = 0
   static var maxWindowListReads: Int?
+  /// Set, every window list read records this issue on the test, as XCTest does when it rejects
+  /// the application's tree.
+  static var windowListIssue: (test: XCTestCase, description: String)?
   static var window: XCUIElement?
   static var darkWindow: XCUIElement?
   static var target: XCUIElement?
@@ -77,6 +100,9 @@ private final class LitPanelBookingProbe: NSObject {
       case "windows": return Self.query
       case "allElementsBoundByIndex":
         Self.windowListReads += 1
+        if let issue = Self.windowListIssue {
+          issue.test.record(XCTIssue(type: .assertionFailure, compactDescription: issue.description))
+        }
         if let max = Self.maxWindowListReads, Self.windowListReads > max { return [] }
         if let dark = Self.composedDarkWindow { return [dark, Self.window!] as [NSObject] }
         return [Self.window!, Self.darkWindow].compactMap { $0 }
@@ -129,12 +155,13 @@ private final class LitPanelBookingProbe: NSObject {
     return unsafeBitCast(SurfaceSelectorQuery(elements), to: XCUIElementQuery.self)
   }
 
-  @objc(synthesizeTapWithApplication:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:)
-  class func synthesizeTap(_ app: AnyObject, resolvedWindow: AnyObject?, interfaceOrientation: Int, point: CGPoint,
-                          deadline: NSDate?, errorMessage: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Int {
-    record(window: resolvedWindow, orientation: interfaceOrientation, start: point)
-    return 0
+#if targetEnvironment(simulator)
+  @objc(prepareWithApplication:resolvedWindow:failure:)
+  class func prepareSimulatorTouch(_ app: AnyObject, resolvedWindow: AnyObject?,
+                                   failure: AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject? {
+    LitPanelSimulatorTouch(window: resolvedWindow)
   }
+#endif
 
   @objc(synthesizeDragWithApplication:resolvedWindow:interfaceOrientation:drag:dispatched:)
   class func synthesizeDrag(_ app: AnyObject, resolvedWindow: AnyObject?, interfaceOrientation: Int,
@@ -160,7 +187,7 @@ private final class LitPanelBookingProbe: NSObject {
     return nil
   }
 
-  private static func record(window: AnyObject?, orientation: Int, start: CGPoint, end: CGPoint? = nil) {
+  static func record(window: AnyObject?, orientation: Int?, start: CGPoint, end: CGPoint? = nil) {
     var display: UInt = 0
     if let window { _ = RunnerResolveWindowDisplayID(window, &display) }
     dispatches.append(RecordedSurfaceDispatch(window: window, displayID: display, start: start, end: end, orientation: orientation))
@@ -281,7 +308,6 @@ extension RunnerTests {
               let dispatch = try XCTUnwrap(LitPanelBookingProbe.dispatches.first)
               XCTAssertEqual(dispatch.displayID, 3)
               XCTAssertEqual(dispatch.start, CGPoint(x: 200, y: 150))
-              XCTAssertEqual(dispatch.orientation, RunnerInterfaceOrientation.portrait)
             }
           }
         }
@@ -387,7 +413,6 @@ extension RunnerTests {
         XCTAssertEqual(LitPanelBookingProbe.dispatches.count, 1)
         let dispatch = try XCTUnwrap(LitPanelBookingProbe.dispatches.first)
         XCTAssertEqual(dispatch.displayID, 1)
-        XCTAssertEqual(dispatch.orientation, RunnerInterfaceOrientation.landscapeRight)
         XCTAssertEqual(dispatch.start, CGPoint(x: 624, y: 300))
         XCTAssertTrue(dispatch.window === LitPanelBookingProbe.window)
         XCTAssertEqual((dispatch.window as? XCUIElement)?.frame, CGRect(x: 224, y: 207, width: 386, height: 682))
@@ -589,6 +614,56 @@ extension RunnerTests {
     }
   }
 
+  /// #5023: a lit-panel walk that records an issue and finds no window refuses with its own message
+  /// and dispatches nothing, whether XCTest rejected the app's tree or a window went away during the
+  /// read. The issue is still recorded. A walk with no issue and no window stays an app without
+  /// windows, and a walk that books a window despite an issue keeps the booking.
+  @MainActor
+  func testLitPanelBookingRefusesAWindowWalkThatRecordedAnIssue() throws {
+    try withLitPanelBookingProbe(composed: true) { _ in
+      LitPanelBookingProbe.windowFrame = CGRect(x: 0, y: 0, width: 669, height: 951)
+      let command = try runnerCommandFixture(
+        #"{"command":"tap","x":20,"y":30,"synthesized":true,"litPanel":{"displayId":3,"widthPt":669,"heightPt":951}}"#
+      )
+      let requestID = setRequestLitPanel(from: command)
+      defer { endRequestLitPanel(requestID) }
+      // `record(_:)` mutes a failure message that quotes the rejection, so no assertion below prints it.
+      let rejection = "Failed to resolve query: Error kAXErrorIllegalArgument getting snapshot for element"
+      let vanished = "Failed to get matching snapshot: No matches found for Window from input"
+      LitPanelBookingProbe.maxWindowListReads = 0
+      var refusal: RunnerAppScreenCaptureFailure?
+      for issue in [rejection, vanished] {
+        LitPanelBookingProbe.windowListIssue = (self, issue)
+        let held = holdingRecordedIssues { refusal = bookRequestLitPanelSurface(app: app) }
+        XCTAssertEqual(refusal, .unreadableWindows)
+        XCTAssertEqual(held.issues.count, 1)
+        XCTAssertTrue(held.issues.first?.compactDescription == issue)
+      }
+
+      LitPanelBookingProbe.windowListIssue = (self, rejection)
+      LitPanelBookingProbe.tappedPoint = nil
+      let response = try executeOnMainPrepared(command: command, activeApp: app)
+      XCTAssertEqual(response.error?.code, "APP_SCREEN_UNRESOLVED")
+      XCTAssertEqual(response.error?.message, RunnerAppScreenCaptureFailure.unreadableWindows.message)
+      XCTAssertEqual(response.error?.hint, RunnerAppScreenCaptureFailure.unreadableWindows.hint)
+      XCTAssertNotEqual(response.error?.message, RunnerAppScreenCaptureFailure.unresolvedScreen.message)
+      XCTAssertNotEqual(response.error?.hint, RunnerAppScreenCaptureFailure.unresolvedScreen.hint)
+      XCTAssertTrue(LitPanelBookingProbe.dispatches.isEmpty)
+      XCTAssertNil(LitPanelBookingProbe.tappedPoint)
+
+      LitPanelBookingProbe.windowListIssue = nil
+      XCTAssertEqual(bookRequestLitPanelSurface(app: app), .unresolvedWindow)
+
+      LitPanelBookingProbe.windowListIssue = (self, rejection)
+      LitPanelBookingProbe.maxWindowListReads = nil
+      let booked = holdingRecordedIssues { refusal = bookRequestLitPanelSurface(app: app) }
+      XCTAssertNil(refusal)
+      XCTAssertNotNil(litPanelState.surface)
+      XCTAssertEqual(booked.issues.count, 1)
+      XCTAssertTrue(booked.issues.first?.compactDescription == rejection)
+    }
+  }
+
   @MainActor
   private func withPreparedSurfaceCommand(_ command: Command, _ assertions: (Response) throws -> Void) throws {
     let requestID = setRequestLitPanel(from: command)
@@ -709,10 +784,14 @@ extension RunnerTests {
       (#selector(getter: XCUIElement.frame), #selector(getter: LitPanelBookingProbe.frame)),
       (#selector(XCUIElement.descendants(matching:)), #selector(LitPanelBookingProbe.descendants(matching:))),
     ].map { (class_getInstanceMethod(windowClass, $0.0), class_getInstanceMethod(LitPanelBookingProbe.self, $0.1)) }
-    let synthesisSwap = (
-      class_getClassMethod(RunnerSynthesizedGesture.self, NSSelectorFromString("synthesizeTapWithApplication:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:")),
-      class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.synthesizeTap(_:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:)))
-    )
+#if targetEnvironment(simulator)
+    let tapSwaps: [(Method?, Method?)] = [(
+      class_getClassMethod(RunnerSimulatorTouch.self, NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")),
+      class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.prepareSimulatorTouch(_:resolvedWindow:failure:)))
+    )]
+#else
+    let tapSwaps: [(Method?, Method?)] = []
+#endif
     let dragStub = class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.synthesizeDrag(_:resolvedWindow:interfaceOrientation:drag:dispatched:)))
     let composedSwaps: [(Method?, Method?)] = [
       (class_getInstanceMethod(try XCTUnwrap(object_getClass(app)), NSSelectorFromString("keyboards")),
@@ -746,10 +825,11 @@ extension RunnerTests {
       LitPanelBookingProbe.anchor = nil
       LitPanelBookingProbe.originalValueForKey = nil
       LitPanelBookingProbe.maxWindowListReads = nil
+      LitPanelBookingProbe.windowListIssue = nil
       litPanelState.panel = nil
       litPanelState.surface = nil
     }
-    for (method, stub) in swaps + (composed ? attributeSwaps + [synthesisSwap] + composedSwaps : []) {
+    for (method, stub) in swaps + (composed ? attributeSwaps + tapSwaps + composedSwaps : []) {
       let method = try XCTUnwrap(method)
       let stub = try XCTUnwrap(stub)
       originals.append((method, method_setImplementation(method, method_getImplementation(stub))))

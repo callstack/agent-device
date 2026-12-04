@@ -17,8 +17,8 @@ import { observeUntil, type ObservationClock, type ObservationSchedule } from '.
 
 /**
  * Cadence and budget for the quiet-window loop: poll every 200ms, allow 1.5s
- * before an unsettled surface times out, and always complete two observations
- * (an `initial` counts) so a quiet pair can form even under a tight budget.
+ * before an unsettled surface times out, and always complete two captures so a
+ * quiet pair can form even under a tight budget.
  */
 const POST_GESTURE_STABILITY_SCHEDULE: ObservationSchedule = {
   intervalMs: 200,
@@ -58,12 +58,15 @@ export type BaselineSurfaceEvidence = 'changed' | 'unchanged' | 'ambiguous';
 /**
  * One surface reading that can stand as a comparison baseline. Signature and key travel together:
  * captures from different surfaces are not views of one screen (#1569, #2438). `comparisonKey` is
- * undefined for legacy observations that carry no key. A quiet pair with two absent keys does not
- * rebase: absent keys never prove a surface change, and never prove sameness either.
+ * undefined for legacy observations. Two legacy readings with absent keys can compare signatures.
  */
 export type PostGestureSurfaceReading<S> = Readonly<{
   signature: S;
   comparisonKey: string | undefined;
+  /** When supplied, compare quiet pairs with this key and use the strict key for freshness. */
+  quietComparisonKey?: string | undefined;
+  /** The source acquires each requested tree in order and does not replay earlier captures. */
+  orderedAcquisition?: true | undefined;
   /** The keyboard fact the producer published with this reading; absent when it published none. */
   keyboard?: SnapshotKeyboardBandFact | undefined;
 }>;
@@ -119,6 +122,8 @@ export type PostGestureStabilityHooks<T, S extends readonly unknown[]> = {
     baseline: PostGestureSurfaceReading<S>,
     quiet: PostGestureSurfaceReading<S>,
   ) => BaselineSurfaceEvidence;
+  /** A capture contains identified content absent from the comparable baseline. */
+  hasNewIdentifiedContent: (baseline: S, current: S) => boolean;
   /** Full-surface both-direction agreement — the no-effect corroboration bar. */
   surfacesIdentical: (baseline: S, current: S) => boolean;
   /** Why `surfacesIdentical` said no, for the veto diagnostic. */
@@ -198,16 +203,64 @@ export function decidePostGestureStabilityVerdict<S extends readonly unknown[]>(
     : { verdict: 'accept-stale', preActionBaseline: baseline };
 }
 
+function observedPostActionChangeKey<S extends readonly unknown[]>(
+  baseline: PostGestureBaseline<S> | undefined,
+  current: PostGestureSurfaceReading<S>,
+  orderedKey: string | undefined,
+  hasNewIdentifiedContent: PostGestureStabilityHooks<unknown, S>['hasNewIdentifiedContent'],
+): string | undefined {
+  if (
+    orderedKey === undefined ||
+    baseline?.provenance !== 'pre-action' ||
+    baseline.signature.length === 0 ||
+    baseline.comparisonKey !== orderedKey
+  ) {
+    return undefined;
+  }
+  return hasNewIdentifiedContent(baseline.signature, current.signature) ? orderedKey : undefined;
+}
+
+function quietPairAgrees<S extends readonly unknown[]>(
+  previous: PostGestureSurfaceReading<S> | undefined,
+  current: PostGestureSurfaceReading<S>,
+  signaturesStable: PostGestureStabilityHooks<unknown, S>['signaturesStable'],
+): boolean {
+  return (
+    previous !== undefined &&
+    sameQuietCaptureStream(previous, current) &&
+    signaturesStable(previous.signature, current.signature)
+  );
+}
+
+function sameQuietCaptureStream<S>(
+  left: PostGestureSurfaceReading<S>,
+  right: PostGestureSurfaceReading<S>,
+): boolean {
+  return (
+    (left.quietComparisonKey ?? left.comparisonKey) ===
+      (right.quietComparisonKey ?? right.comparisonKey) &&
+    left.orderedAcquisition === right.orderedAcquisition
+  );
+}
+
+function needsPostActionBaseline<S>(
+  baseline: PostGestureBaseline<S>,
+  current: PostGestureSurfaceReading<S>,
+): boolean {
+  return baseline.provenance === 'pre-action'
+    ? baseline.comparisonKey !== current.comparisonKey
+    : !sameQuietCaptureStream(baseline, current);
+}
+
 /**
  * The quiet-window stability verdict over the shared observation engine: keep
  * polling until two consecutive captures agree and the decision accepts the
- * agreement, or the (possibly distrust-extended) budget expires. Session
- * state never enters here — the caller owns the pending record's lifecycle
- * and clears it when this returns.
+ * agreement, or the (possibly distrust-extended) budget expires. An observed
+ * arrival of identified content survives a return to the baseline on the same ordered
+ * surface. The caller owns the pending record's lifecycle and clears it when this returns.
  */
 export async function runPostGestureStabilityLoop<T, S extends readonly unknown[]>(params: {
   pending: PostGestureStabilityPending<S>;
-  initial?: T;
   hooks: PostGestureStabilityHooks<T, S>;
   clock?: ObservationClock;
 }): Promise<PostGestureStabilityOutcome<T>> {
@@ -216,6 +269,7 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
   const startedAt = now();
   let attempts = 0;
   let baseline: PostGestureBaseline<S> | undefined = pending.baseline;
+  let observedChangeKey: string | undefined;
   // A rebase or a distrust verdict keeps polling on a pair that DID agree, so
   // the budget can expire on a surface that is already at rest.
   let lastPairAgreed = false;
@@ -229,18 +283,27 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
   };
 
   const observed = await observeUntil<T, PostGestureStabilityOutcome<T>>({
-    ...(params.initial !== undefined ? { initial: params.initial } : {}),
     capture: () => hooks.capture(),
     schedule: firstScreen ? FIRST_SCREEN_SCHEDULE : POST_GESTURE_STABILITY_SCHEDULE,
     ...(clock ? { clock } : {}),
     verdict: (latest, previousValue) => {
       attempts += 1;
       const current = surfaceOf(latest);
-      if (previousValue === undefined) return { kind: 'continue' };
-
-      const previous = surfaceOf(previousValue);
-      lastPairAgreed = hooks.signaturesStable(previous.signature, current.signature);
-      if (!lastPairAgreed) return { kind: 'continue' };
+      const previous = previousValue === undefined ? undefined : surfaceOf(previousValue);
+      const orderedKey = current.orderedAcquisition ? current.comparisonKey : undefined;
+      if (observedChangeKey !== orderedKey) observedChangeKey = undefined;
+      lastPairAgreed = quietPairAgrees(previous, current, hooks.signaturesStable);
+      if (!lastPairAgreed) {
+        if (previous === undefined || sameQuietCaptureStream(previous, current)) {
+          observedChangeKey ??= observedPostActionChangeKey(
+            baseline,
+            current,
+            orderedKey,
+            hooks.hasNewIdentifiedContent,
+          );
+        }
+        return { kind: 'continue' };
+      }
 
       const elapsedMs = now() - startedAt;
       if (firstScreen && !hooks.showsFirstScreen(latest)) return { kind: 'continue' };
@@ -248,7 +311,7 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
       // so the serving surface can change mid-poll. This quiet pair says nothing about the
       // gesture: adopt it as a post-action baseline and keep going (#1569). The pair that rebases
       // cannot also settle the loop.
-      if (baseline && baseline.comparisonKey !== current.comparisonKey) {
+      if (baseline && needsPostActionBaseline(baseline, current)) {
         emitDiagnostic({
           level: 'debug',
           phase: 'post_gesture_snapshot_baseline_rebased',
@@ -264,21 +327,32 @@ export async function runPostGestureStabilityLoop<T, S extends readonly unknown[
           provenance: 'post-action',
           signature: current.signature,
           comparisonKey: current.comparisonKey,
+          quietComparisonKey: current.quietComparisonKey,
+          orderedAcquisition: current.orderedAcquisition,
           keyboard: current.keyboard,
         };
         return { kind: 'continue' };
       }
-      const decision = decidePostGestureStabilityVerdict({
-        baseline,
-        quiet: current,
-        elapsedMs,
-        distrustCapMs: STABILIZATION_DISTRUST_DEADLINE_MS,
-        classifyBaselineEvidence: hooks.classifyBaselineEvidence,
-      });
+      const decision: PostGestureStabilityDecision<S> =
+        observedChangeKey !== undefined
+          ? { verdict: 'trust' }
+          : decidePostGestureStabilityVerdict({
+              baseline,
+              quiet: current,
+              elapsedMs,
+              distrustCapMs: STABILIZATION_DISTRUST_DEADLINE_MS,
+              classifyBaselineEvidence: hooks.classifyBaselineEvidence,
+            });
       if (decision.verdict === 'distrust') {
         return { kind: 'continue', budgetMs: STABILIZATION_DISTRUST_DEADLINE_MS };
       }
-      emitSettleDiagnostic(decision.verdict, pending.action, attempts, elapsedMs);
+      emitSettleDiagnostic(
+        decision.verdict,
+        pending.action,
+        attempts,
+        elapsedMs,
+        observedChangeKey !== undefined,
+      );
       return {
         kind: 'done',
         result: buildAcceptedOutcome(decision, pending, current, hooks),
@@ -318,6 +392,7 @@ function emitSettleDiagnostic(
   action: string,
   attempts: number,
   durationMs: number,
+  observedPostActionChange: boolean,
 ): void {
   if (verdict === 'accept-stale') {
     emitDiagnostic({
@@ -330,7 +405,12 @@ function emitSettleDiagnostic(
   emitDiagnostic({
     level: attempts > 2 ? 'info' : 'debug',
     phase: 'post_gesture_snapshot_stabilized',
-    data: { action, attempts, durationMs },
+    data: {
+      action,
+      attempts,
+      durationMs,
+      ...(observedPostActionChange ? { observedPostActionChange } : {}),
+    },
   });
 }
 

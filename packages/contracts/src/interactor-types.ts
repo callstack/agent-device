@@ -5,11 +5,11 @@ import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
 import type { DeviceRotation } from './device-rotation.ts';
-import type { FillUnconfirmedVerification } from './fill-evidence.ts';
+import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 import type { ScrollDirection } from './scroll-gesture.ts';
 import type { ScrollExecutionOptions } from './scroll-command.ts';
 import type { TvRemoteButton } from './tv-remote.ts';
-import type { GesturePlan } from './gesture-plan-types.ts';
+import type { GesturePlan, GestureViewportScope } from './gesture-plan-types.ts';
 import type { ReadSettingResult, SettingOptions } from './settings.ts';
 import type { ReadableSetting } from './settings-catalog.ts';
 import type { SessionSurface } from './session-surface.ts';
@@ -111,16 +111,10 @@ export type PressPointOptions = Readonly<{
 }>;
 
 /**
- * Legacy success text retained for compatibility when the XCTest runner used
- * the Maestro non-hittable coordinate fallback. Usage itself is carried by
- * the structured `maestroNonHittableCoordinateFallbackUsed` runner field.
- */
-export const MAESTRO_NON_HITTABLE_FALLBACK_MESSAGE = 'tapped via non-hittable coordinate fallback';
-
-/**
  * The channel the XCTest runner actually entered text through — the Swift
  * `TextEntryResult.textEntryRoute` (RunnerTests+TextTyping.swift,
- * RunnerTests+SynthesizedTextEntry.swift). Closed set, because the runner is
+ * RunnerTests+SynthesizedTextEntry.swift,
+ * RunnerTests+AccessibilityValueFill.swift). Closed set, because the runner is
  * its only producer and the boundary that narrows it
  * (readTypeTextBackendResult, packages/platform-apple/src/interactions.ts) drops a
  * route it cannot name — so a Swift-side addition would silently vanish. The
@@ -133,6 +127,7 @@ export const TEXT_ENTRY_ROUTES = [
   'synthesized-first-responder-replacement',
   'xctest-application-fallback',
   'watch-input-sheet',
+  'accessibility-value',
 ] as const;
 
 export type TextEntryRoute = (typeof TEXT_ENTRY_ROUTES)[number];
@@ -181,12 +176,14 @@ export type CloudTextEntryReadiness = (typeof CLOUD_TEXT_ENTRY_READINESS)[number
  * an accessibility value that does not echo the entry). The Apple runner
  * carries its own readiness equivalent in Swift.
  */
-export type FillBackendResult =
-  | {
-      textEntryReadiness?: CloudTextEntryReadiness;
-      verification?: never;
-    }
-  | ({ textEntryReadiness?: CloudTextEntryReadiness } & FillUnconfirmedVerification);
+export type FillBackendResult = FillTargetIdentityEvidence &
+  (
+    | {
+        textEntryReadiness?: CloudTextEntryReadiness;
+        verification?: never;
+      }
+    | ({ textEntryReadiness?: CloudTextEntryReadiness } & FillUnconfirmedVerification)
+  );
 
 export type SnapshotOptions = BaseSnapshotOptions & {
   appBundleId?: string;
@@ -387,7 +384,7 @@ export type Interactor = {
     y: number,
     text: string,
     delayMs?: number,
-    options?: { allowNonHittableCoordinateFallback?: boolean },
+    options?: { allowNonHittableCoordinateFallback?: boolean; target?: ElementTextTarget },
   ): Promise<Record<string, unknown> | void>;
   fillRef?(ref: string, text: string, delayMs?: number): Promise<Record<string, unknown> | void>;
   scroll(
@@ -423,7 +420,13 @@ export type Interactor = {
   ): Promise<{
     found: boolean;
   }>;
-  gestureViewport?(includesKeyboard?: true): Promise<Rect>;
+  gestureViewport?(scope?: GestureViewportScope): Promise<Rect>;
+  /**
+   * Physical pixels per density-independent pixel of the display the gesture frame is measured
+   * on, read from the device now; `undefined` when the owner could not read one. The owner bounds
+   * the read and stops it when `signal` aborts.
+   */
+  readDisplayDensity?(options?: { signal?: AbortSignal }): Promise<number | undefined>;
   back(mode?: BackMode): Promise<void>;
   /**
    * Optional (parity with `actionButton`): opens the springboard, a control not every owner
@@ -464,6 +467,18 @@ export type Interactor = {
    * resolving an absent member as a successful no-op.
    */
   shake?(): Promise<void>;
+  /**
+   * Optional (parity with `shake`): shows the lock screen and returns once the device reports it
+   * locked; a device already locked returns without a dispatch. An owner without a lock control
+   * leaves it undefined, and its fact refuses `lock-screen lock` before binding.
+   */
+  lockScreen?(): Promise<void>;
+  /**
+   * Optional (parity with `lockScreen`): dismisses the lock screen back to whatever was in front
+   * and returns once the device reports it unlocked. It never enters a credential: a lock that
+   * asks for a PIN, pattern, password, or passcode is refused with `lock-screen-secure`.
+   */
+  unlockScreen?(): Promise<void>;
   /**
    * Optional (parity with `home`): presses the physical volume-up key once, a control phone
    * owners with a volume button carry. An owner without it leaves it undefined; its fact refuses

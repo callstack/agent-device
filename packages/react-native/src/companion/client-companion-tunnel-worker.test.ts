@@ -8,8 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, test } from 'vitest';
 import {
   buildCompanionPayload,
-  runCompanionTunnelProcessFromEnv,
   runCompanionTunnelWorker,
+  runCompanionTunnelProcessFromEnv,
 } from './client-companion-tunnel-worker.ts';
 import {
   METRO_COMPANION_RUN_ARG,
@@ -237,8 +237,7 @@ const cleanupTasks: Array<() => Promise<void>> = [];
 afterEach(async () => {
   while (cleanupTasks.length > 0) {
     const task = cleanupTasks.pop();
-    if (!task) continue;
-    await task();
+    if (task) await task();
   }
 });
 

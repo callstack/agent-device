@@ -7,6 +7,7 @@ import {
   providerRuntimeOwner,
   runtimeOwnerKey,
   sameRuntimeOwner,
+  PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import type {
   PlatformRuntimeHost,
@@ -29,12 +30,26 @@ import {
   type DeviceInfo,
   type Platform,
 } from '@agent-device/kernel/device';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  normalizeError,
+  DURABLE_RESOURCE_REASONS,
+  RUNTIME_CONTRACT_REASONS,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 
 export type PlatformRuntimeProviderRegistration = Readonly<{
   runtime: ProviderDeviceRuntime;
   module: PlatformRuntimeProviderModule;
 }>;
+
+// Why the gateway refuses a request it will not route at all. A refusal the routing decision reaches
+// (an unsupported mode, an owner that is gone) is the runtime contract's own vocabulary: the runtime
+// facts in `@agent-device/contracts/platform-runtime` and the durable outcomes in kernel errors.
+const PLATFORM_RUNTIME_GATEWAY_REASONS = {
+  // The gateway is closed, so the command reached no runtime owner.
+  shutDown: { reason: 'runtime-gateway-shut-down' },
+} as const satisfies ReasonTable<'platform runtime'>;
 
 export function createComposedPlatformRuntimeGateway(options: {
   modules: ReadonlyMap<Platform, PlatformRuntimeModule>;
@@ -66,7 +81,7 @@ export function createComposedPlatformRuntimeGateway(options: {
   const ensureOpen = () => {
     if (closing) {
       throw new AppError('COMMAND_FAILED', 'Platform runtime gateway is shut down', {
-        reason: 'runtime-gateway-shut-down',
+        reason: PLATFORM_RUNTIME_GATEWAY_REASONS.shutDown.reason,
       });
     }
   };
@@ -351,7 +366,7 @@ async function selectExactOwner(
 /** Missing provider modules must fail closed per operation, never via a shared lifecycle bucket. */
 const UNSUPPORTED_PROVIDER_MODE = Object.freeze({
   available: false,
-  reason: 'unsupported-provider-mode',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
 } as const);
 
 function unavailableProviderBinding(
@@ -376,14 +391,14 @@ function unavailableProviderFacts(runtime: ProviderDeviceRuntime, device: Device
 
 function ownerUnavailable(owner: RuntimeOwnerRef): AppError {
   return new AppError('UNSUPPORTED_OPERATION', 'The exact platform runtime owner is unavailable.', {
-    reason: 'owner-unavailable',
+    reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason,
     owner: runtimeOwnerKey(owner),
   });
 }
 
 function runtimeContractError(message: string, cleanupError?: string): AppError {
   return new AppError('COMMAND_FAILED', message, {
-    reason: 'runtime-contract-invalid',
+    reason: RUNTIME_CONTRACT_REASONS.invalid.reason,
     ...(cleanupError ? { cleanupError } : {}),
   });
 }

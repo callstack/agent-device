@@ -7,7 +7,12 @@ import type {
   RemoteHealthRecovery,
 } from './daemon-client-lifecycle.ts';
 import { daemonBindingMismatchError } from './daemon-client-binding.ts';
-import { daemonIncompatibleError, daemonNotRunningError } from './daemon-lifecycle-errors.ts';
+import {
+  DAEMON_UNAVAILABLE_REASONS,
+  daemonConnectDeniedError,
+  daemonIncompatibleError,
+  daemonNotRunningError,
+} from './daemon-lifecycle-errors.ts';
 
 /** Resolves a managed daemon, or observes and verifies the one an attach client may use. */
 export async function connectToDaemon(
@@ -23,7 +28,7 @@ export async function connectToDaemon(
       if (
         settings.daemonBinding &&
         error instanceof AppError &&
-        error.details?.reason === 'daemon-record-unreadable'
+        error.details?.reason === DAEMON_UNAVAILABLE_REASONS.recordUnreadable.reason
       ) {
         throw daemonBindingMismatchError(settings.daemonBinding, null, stateDir);
       }
@@ -40,6 +45,15 @@ export async function connectToDaemon(
   switch (decision.kind) {
     case 'reuse':
       break;
+    // An attach client replaced nothing anyway; the refusal still has to name the sandbox rather than
+    // read as "no daemon is running".
+    case 'connectDenied':
+      throw daemonConnectDeniedError({
+        info,
+        denial: decision.denial,
+        stateDir,
+        env: settings.host.env,
+      });
     case 'refuseNewer':
       throw await daemonIncompatibleError({ info, mismatch: 'newer', stateDir });
     case 'replace':

@@ -20,13 +20,10 @@ import {
   type ReplayTestShardContext,
   type ReplayTestSuiteRequest,
 } from '@agent-device/replay-test';
+import { appendReplayTraceEvent } from './session-replay-trace.ts';
 import { runReplayCommand } from './native-command.ts';
 import { collectReplayActionArtifactPaths } from '@agent-device/replay-port/session-replay-runtime-artifacts';
-import {
-  AppError,
-  asAppError,
-  BOUNDED_COMPOSITE_RESOURCE_UNSUPPORTED_REASON,
-} from '@agent-device/kernel/errors';
+import { AppError, asAppError, BOUNDED_COMPOSITE_REASONS } from '@agent-device/kernel/errors';
 import {
   emitRequestProgress,
   clearRequestCanceled,
@@ -262,6 +259,9 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
         }),
         session: attemptSession,
         tracePath,
+        appendTraceEvent: tracePath
+          ? (path, event) => appendReplayTraceEvent(path, event, appendTimingEvent)
+          : undefined,
         onStep,
         publicNetworkOnly: command.publicNetworkOnly,
         invoke: async (nestedReq) => {
@@ -308,7 +308,7 @@ function withOriginalTestRefusalGuidance(
 ): ReplayTestAttemptOutcome {
   if (
     attempt.status !== 'failed' ||
-    attempt.error.details?.reason !== BOUNDED_COMPOSITE_RESOURCE_UNSUPPORTED_REASON
+    attempt.error.details?.reason !== BOUNDED_COMPOSITE_REASONS.resourceUnsupported.reason
   )
     return attempt;
   const details = attempt.error.details;

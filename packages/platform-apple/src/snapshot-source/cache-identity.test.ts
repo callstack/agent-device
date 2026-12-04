@@ -7,6 +7,7 @@ import { createSnapshotSourceDeadline } from './deadline.ts';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { SnapshotSourceHost } from './types.ts';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
+import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 
 // The retry, deadline, and cancellation behavior this composes lives with the shared identity read
 // it delegates to: see `native-build/toolchain-identity.test.ts`. These cases cover only what this
@@ -24,12 +25,12 @@ function fakeToolchainHost(
   };
 }
 
-function toolchainAnswer(command: string, args: string[]): ExecResult {
+function toolchainAnswer(command: string): ExecResult {
   if (command === 'xcodebuild') {
     return { stdout: 'Xcode 26.2\nBuild version 17C52', stderr: '', exitCode: 0 };
   }
   if (command === 'sw_vers') {
-    return { stdout: args.includes('-buildVersion') ? '24G90' : '15.6', stderr: '', exitCode: 0 };
+    return { stdout: SW_VERS_OUTPUT, stderr: '', exitCode: 0 };
   }
   throw new Error(`unexpected probe ${command}`);
 }
@@ -48,9 +49,9 @@ test('the bridge toolchain identity carries the simulator runtime alongside the 
 
 test('a blank simulator runtime is rejected only after the shared identity read succeeds', async () => {
   let probed = false;
-  const host = fakeToolchainHost((command, args) => {
+  const host = fakeToolchainHost((command) => {
     probed = true;
-    return toolchainAnswer(command, args);
+    return toolchainAnswer(command);
   });
   await assert.rejects(
     readSnapshotSourceToolchain(host, '   ', createSnapshotSourceDeadline(30_000, undefined)),

@@ -5,8 +5,8 @@ import {
 } from '@agent-device/daemon-contracts/daemon-process';
 
 const DAEMON_COMMAND = '/opt/checkout/dist/src/internal/daemon.js';
-const OURS = 'Mon Aug 24 10:00:00 2026';
-const RECYCLED = 'Mon Aug 24 10:00:07 2026';
+const OURS = 'posix:1000';
+const RECYCLED = 'posix:2000';
 const PID = 4242;
 const TIMEOUT_MS = 1_000;
 const POLL_MS = 5;
@@ -67,6 +67,29 @@ test.each([0, -1, 1.5, 2_147_483_648, Number.MAX_SAFE_INTEGER])(
       exited: false,
       elapsedMs: 0,
     });
+  },
+);
+
+test.each([
+  'posix:corrupt',
+  'posix:1500',
+  'posix:02000',
+  'posix:9007199254740993000',
+  'posix:8640000000001000',
+  'posix:253402300800000',
+])(
+  'a malformed stored token %s proves no exit: stop retains the daemon and sends no signal',
+  async (startTime) => {
+    expect(await waitForDaemonExit({ pid: PID, startTime }, { timeoutMs: 0 })).toMatchObject({
+      exited: false,
+    });
+    expect(
+      await stopDaemonProcess(
+        { pid: PID, startTime },
+        { mode: 'graceful', termTimeoutMs: 20, killTimeoutMs: 20 },
+      ),
+    ).toEqual({ status: 'retained', signal: 'SIGTERM', reason: 'identity-unverified' });
+    expect(signals).toEqual([]);
   },
 );
 
@@ -254,7 +277,8 @@ test('force termination delivers KILL first and returns its confirmed exit', asy
   });
 });
 
-test('a daemon that becomes a zombie on TERM retains graceful mode without SIGKILL', async () => {
+test('a daemon that becomes a zombie on TERM retains graceful mode without SIGKILL on POSIX', async () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
   onSignal = (signal) => {
     if (signal !== 'SIGTERM') return;
     state.states.set(PID, 'Z');
@@ -267,3 +291,49 @@ test('a daemon that becomes a zombie on TERM retains graceful mode without SIGKI
   expect(signals).toEqual(['SIGTERM']);
   expect(result).toMatchObject({ status: 'exited', mode: 'graceful' });
 });
+
+test.each(['linux', 'win32'] as const)(
+  'graceful SIGTERM exit on %s reports platform-accurate mode',
+  async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    onSignal = (signal) => {
+      if (signal === 'SIGTERM') state.alive.set(PID, false);
+    };
+    const result = await stopDaemonProcess(
+      { pid: PID, startTime: OURS },
+      { mode: 'graceful', termTimeoutMs: TIMEOUT_MS, killTimeoutMs: 40 },
+    );
+    expect(signals).toEqual(['SIGTERM']);
+    expect(result).toEqual({
+      status: 'exited',
+      identity: { pid: PID, startTime: OURS },
+      mode: platform === 'win32' ? 'forced' : 'graceful',
+    });
+  },
+);
+
+test.each(['linux', 'win32'] as const)(
+  'graceful stop on %s retains previous exit mode when daemon exits after TERM timeout before SIGKILL',
+  async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    vi.mocked(process.kill).mockImplementation(((pid: number, signal: NodeJS.Signals | 0) => {
+      if (pid !== PID || signal === 0) return true;
+      signals.push(signal);
+      if (signal === 'SIGKILL') {
+        state.alive.set(PID, false);
+        throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+      }
+      return true;
+    }) as typeof process.kill);
+    const result = await stopDaemonProcess(
+      { pid: PID, startTime: OURS },
+      { mode: 'graceful', termTimeoutMs: 0, killTimeoutMs: 0 },
+    );
+    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(result).toEqual({
+      status: 'exited',
+      identity: { pid: PID, startTime: OURS },
+      mode: platform === 'win32' ? 'forced' : 'graceful',
+    });
+  },
+);

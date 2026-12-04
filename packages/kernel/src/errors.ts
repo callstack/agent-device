@@ -176,7 +176,10 @@ export type ElementMatchCandidateDetails = {
 
 export type ErrorCandidateView =
   | (ElementMatchCandidateDetails & { kind: 'element-match' })
-  | { kind: 'device'; devices: Array<{ id: string; name: string }> };
+  | {
+      kind: 'device';
+      devices: Array<{ id: string; name: string; booted?: boolean }>;
+    };
 
 export function readErrorCandidateViews(
   details: Record<string, unknown> | undefined,
@@ -203,7 +206,7 @@ export function readElementMatchCandidateRefs(
   details: Record<string, unknown> | undefined,
 ): string[] {
   return readStringArray(details?.candidates).flatMap((candidate) => {
-    const match = /^@(e\d+)(?:~s\d+)?(?:\s|$)/.exec(candidate);
+    const match = /^@(e\d+)(?:-s\d+)?(?:\s|$)/.exec(candidate);
     return match?.[1] ? [match[1]] : [];
   });
 }
@@ -213,15 +216,13 @@ function readStringArray(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === 'string');
 }
 
-function readDeviceList(value: unknown): Array<{ id: string; name: string }> {
+function readDeviceList(value: unknown): Array<{ id: string; name: string; booted?: boolean }> {
   if (!Array.isArray(value)) return [];
-  return value.filter(
-    (entry): entry is { id: string; name: string } =>
-      typeof entry === 'object' &&
-      entry !== null &&
-      typeof (entry as { id?: unknown }).id === 'string' &&
-      typeof (entry as { name?: unknown }).name === 'string',
-  );
+  return value.filter((entry): entry is { id: string; name: string; booted?: boolean } => {
+    if (typeof entry !== 'object' || entry === null) return false;
+    const record = entry as { id?: unknown; name?: unknown; booted?: unknown };
+    return typeof record.id === 'string' && typeof record.name === 'string';
+  });
 }
 
 /**
@@ -251,6 +252,27 @@ export function throwDaemonError(error: DaemonError): never {
 }
 
 /**
+ * One published `error.details.reason` value. `reason` is the wire spelling and never changes once
+ * published. `commands` names other CLI commands that also raise it, beyond the table owner. The
+ * `//` line comment above the row is its one-sentence summary on the error reasons page; as a
+ * comment it costs the shipped package nothing. A JSDoc block above it stays maintainer docs.
+ */
+export type ReasonRow = Readonly<{
+  reason: string;
+  commands?: readonly [string, ...string[]];
+}>;
+
+/**
+ * A module's published reasons, owned by one CLI command or subsystem: `ReasonTable<'fold'>`,
+ * `ReasonTable<'leases'>`. Declare a table `as const satisfies ReasonTable<Owner>` beside the code
+ * that classifies those failures, and read `TABLE.member.reason` at each construction site, so an
+ * undeclared reason does not compile. `pnpm generate:reasons` collects every table into the error
+ * reasons page, under its owner. It refuses a reason value that two rows declare and a row command
+ * the CLI does not have.
+ */
+export type ReasonTable<_Owner extends string> = Readonly<Record<string, ReasonRow>>;
+
+/**
  * The `details.reason` values a pre-dispatch refusal answers with when the caller must know *why* a
  * request was stopped rather than read the prose: what a caller does to recover is the reason's
  * meaning, and the reason strings are wire vocabulary (documented in
@@ -266,14 +288,16 @@ export const PRE_DISPATCH_REFUSAL_REASONS = {
    * the Apple, Android, and HarmonyOS owners all answer with this one reason for every per-app
    * setting, because the recovery is the same whichever setting asked.
    */
-  sessionAppRequired: 'session_app_required',
+  // A per-app setting was requested, but the session binds no app and the request names none.
+  sessionAppRequired: { reason: 'session_app_required' },
   /**
    * A device-bound command was asked for with neither an active session nor an explicit device
    * selector, so there was no target to route to. Recovery: `open` a session or pass `--platform`
    * or another device selector, then retry. One reason covers every command that asks the daemon to
    * find a device for it; the command it asks for stays in the message.
    */
-  sessionOrDeviceSelectorRequired: 'session_or_device_selector_required',
+  // The request has neither an active session nor a device selector.
+  sessionOrDeviceSelectorRequired: { reason: 'session_or_device_selector_required' },
   /**
    * The caller named a session by hand and this daemon holds no session under that address, so the
    * command stopped before its device was chosen. Recovery: `open` that session again, or drop
@@ -282,27 +306,38 @@ export const PRE_DISPATCH_REFUSAL_REASONS = {
    * is that address which is gone, which is what a caller retries on after its daemon was replaced
    * or restarted mid-run (#3674).
    */
-  namedSessionNotFound: 'named_session_not_found',
+  // The request names a session that this daemon does not hold.
+  namedSessionNotFound: { reason: 'named_session_not_found' },
   /**
    * An app-scoped setting named an app that resolves to no installed app on the target, so nothing
    * was granted, revoked, or cleared under that name. Recovery: run `apps` for the exact bundle id
    * or package, or install the app, then retry.
    */
-  appNotInstalled: 'app_not_installed',
+  // The named app resolves to no installed app on the target.
+  appNotInstalled: { reason: 'app_not_installed' },
   /**
    * The request envelope itself was malformed (for example a positional that is not a string), so
    * the transport refused it before any handler read it. Recovery: fix the client that built the
    * request; resending it unchanged fails the same way.
    */
-  malformedRequest: 'malformed_request',
-} as const;
+  // The transport refused the request envelope before any handler read it.
+  malformedRequest: { reason: 'malformed_request' },
+} as const satisfies ReasonTable<'request admission'>;
 
-/** The refused composite step did not dispatch; earlier steps may already have dispatched. */
-export const BOUNDED_COMPOSITE_RESOURCE_UNSUPPORTED_REASON =
-  'bounded_composite_resource_unsupported' as const;
+/** Why a bounded composite (`batch`, a replay, or a `test` script) refuses one of its steps. */
+export const BOUNDED_COMPOSITE_REASONS = {
+  // The composite refused this step before dispatch because it must run as its own command, such as
+  // a recording, trace, log, audio or perf capture. `details.shape` names the refused operation or
+  // option, and `details.standaloneCommandName` the public command to run instead. Earlier steps
+  // may have run.
+  resourceUnsupported: {
+    reason: 'bounded_composite_resource_unsupported',
+    commands: ['replay', 'test'],
+  },
+} as const satisfies ReasonTable<'batch'>;
 
 export type PreDispatchRefusalReason =
-  (typeof PRE_DISPATCH_REFUSAL_REASONS)[keyof typeof PRE_DISPATCH_REFUSAL_REASONS];
+  (typeof PRE_DISPATCH_REFUSAL_REASONS)[keyof typeof PRE_DISPATCH_REFUSAL_REASONS]['reason'];
 
 /** The details of a refusal that stopped a request before anything could reach a device. */
 export type RefusalDetails<TReason extends PreDispatchRefusalReason> = AppErrorDetails & {
@@ -312,10 +347,10 @@ export type RefusalDetails<TReason extends PreDispatchRefusalReason> = AppErrorD
 
 /** The details of a per-app setting refused for want of an app. */
 export function sessionAppRequiredDetails(): RefusalDetails<
-  (typeof PRE_DISPATCH_REFUSAL_REASONS)['sessionAppRequired']
+  (typeof PRE_DISPATCH_REFUSAL_REASONS)['sessionAppRequired']['reason']
 > {
   return {
-    reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired,
+    reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired.reason,
     dispatched: 'no',
   };
 }
@@ -328,9 +363,9 @@ export function sessionAppRequiredDetails(): RefusalDetails<
  */
 export function namedSessionNotFoundDetails(
   session: string,
-): RefusalDetails<(typeof PRE_DISPATCH_REFUSAL_REASONS)['namedSessionNotFound']> {
+): RefusalDetails<(typeof PRE_DISPATCH_REFUSAL_REASONS)['namedSessionNotFound']['reason']> {
   return {
-    reason: PRE_DISPATCH_REFUSAL_REASONS.namedSessionNotFound,
+    reason: PRE_DISPATCH_REFUSAL_REASONS.namedSessionNotFound.reason,
     dispatched: 'no',
     session,
   };
@@ -338,54 +373,128 @@ export function namedSessionNotFoundDetails(
 
 /** The details of an app-scoped setting refused because its named app resolves to no installed app. */
 export function appNotInstalledDetails(): RefusalDetails<
-  (typeof PRE_DISPATCH_REFUSAL_REASONS)['appNotInstalled']
+  (typeof PRE_DISPATCH_REFUSAL_REASONS)['appNotInstalled']['reason']
 > {
   return {
-    reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled,
+    reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled.reason,
     dispatched: 'no',
   };
 }
 
 /** The details of a request envelope the transport refused before any handler read it. */
 export function malformedRequestDetails(): RefusalDetails<
-  (typeof PRE_DISPATCH_REFUSAL_REASONS)['malformedRequest']
+  (typeof PRE_DISPATCH_REFUSAL_REASONS)['malformedRequest']['reason']
 > {
   return {
-    reason: PRE_DISPATCH_REFUSAL_REASONS.malformedRequest,
+    reason: PRE_DISPATCH_REFUSAL_REASONS.malformedRequest.reason,
     dispatched: 'no',
   };
 }
 
 /** The details of a command refused for want of a target to route to. */
 export function sessionOrDeviceSelectorRequiredDetails(): RefusalDetails<
-  (typeof PRE_DISPATCH_REFUSAL_REASONS)['sessionOrDeviceSelectorRequired']
+  (typeof PRE_DISPATCH_REFUSAL_REASONS)['sessionOrDeviceSelectorRequired']['reason']
 > {
   return {
-    reason: PRE_DISPATCH_REFUSAL_REASONS.sessionOrDeviceSelectorRequired,
+    reason: PRE_DISPATCH_REFUSAL_REASONS.sessionOrDeviceSelectorRequired.reason,
     dispatched: 'no',
   };
 }
 
 /**
- * `details.reason` of a request its requester abandoned — an explicit cancel or
- * a client disconnect. One definition, so every layer that must let a
- * cancellation through untouched (retry loops, provider adapters, runner
- * transports) dispatches on the same typed reason.
+ * `details.reason` of a request its requester abandoned. One row, so every layer that must let a
+ * cancellation through untouched (retry loops, provider adapters, runner transports) dispatches on
+ * the same typed reason through {@link isRequestCanceledDetails}.
  */
-const REQUEST_CANCELED_REASON = 'request_canceled';
+export const REQUEST_CANCELED_REASONS = {
+  // The caller canceled the request or disconnected before the work finished, so the command
+  // stopped waiting, including on a snapshot, native build, provider request, device start or
+  // install. A provider device start already submitted may keep running. No retry is needed unless
+  // the cancellation was unintended.
+  canceled: { reason: 'request_canceled' },
+} as const satisfies ReasonTable<'request cancellation'>;
 const REQUEST_CANCELED_MESSAGE = 'request canceled';
 /**
- * A runtime owner whose facts advertised an operation it cannot actually perform: a contract bug,
- * never a legitimate refusal. Built here, beside the other typed error factories, so every binder
- * that reaches it already has it in its closure; `contracts/runtime-contract-error` is its public
- * subpath for platform packages.
+ * A platform runtime that broke its own contract: a contract bug, never a legitimate refusal.
+ * Declared here, beside the typed error factories, so the gateway, the binders and the durable
+ * capture readers that raise it already have it in their closure.
+ */
+export const RUNTIME_CONTRACT_REASONS = {
+  // A platform runtime broke its own contract: an owner advertised an operation it cannot perform,
+  // runtime registrations conflict, are missing or do not match the selected device, or a capture
+  // runtime returned a durable record for another session or device. Report the device and command.
+  invalid: { reason: 'runtime-contract-invalid' },
+} as const satisfies ReasonTable<'platform runtime'>;
+
+/**
+ * A runtime owner whose facts advertised an operation it cannot actually perform. Built here so
+ * every binder that reaches it already has it in its closure; `contracts/runtime-contract-error` is
+ * its public subpath for platform packages.
  */
 export function createRuntimeContractInvalidError(message: string): AppError {
   return new AppError('COMMAND_FAILED', message, {
-    reason: 'runtime-contract-invalid',
+    reason: RUNTIME_CONTRACT_REASONS.invalid.reason,
     hint: 'This is an agent-device runtime contract bug; report the selected device and command.',
   });
 }
+
+/**
+ * The provider fail-closed refusal every interactor binder answers with when the selected provider
+ * no longer exposes its interactor. Facts advertised the operation, so this names an ownership
+ * bug, and each binder pairs it with its own message. Declared beside the error factories because
+ * the binders in contracts raise it from modules that must not grow their eager closure.
+ */
+export const INTERACTOR_BINDING_REFUSAL_REASONS = {
+  // The selected provider owns this operation but exposes no bound interactor for it.
+  providerInteractorMissing: { reason: 'provider-runtime-interactor-missing' },
+} as const satisfies ReasonTable<'interactor binding'>;
+
+/**
+ * Why `keyboard dismiss` leaves a visible keyboard up. The Apple runner's `RUNNER_ERROR_CODES` row
+ * writes the same spelling as a literal, which the runner refusal docs guard reads. Declared here
+ * because `contracts/keyboard` would grow the Android input-state reader's eager closure.
+ */
+export const KEYBOARD_DISMISS_REASONS = {
+  // The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or
+  // the Android IME stayed visible after Escape key events, which may have reached the app.
+  // `details.dispatched` says which.
+  unavailable: { reason: 'keyboard_dismiss_unavailable' },
+} as const satisfies ReasonTable<'keyboard'>;
+
+/**
+ * Why a durable capture (a screen recording, app log, audio probe or perf capture) could not be
+ * cleaned up or reattached. Runtimes return these as the `reason` of a `cleanup-pending` or
+ * `unreattachable` outcome (`contracts/durable-resource`), and the capture mechanics publish that
+ * outcome's reason unchanged. Declared here because the runtime gateway and the capture admission
+ * ledgers also raise them, and kernel errors is the one module all of them already load.
+ */
+export const DURABLE_RESOURCE_REASONS = {
+  // The capture's durable record now belongs to another owner, or its descriptor or evidence no
+  // longer matches the owning session or device, so nothing was signaled or removed. It is not
+  // retried.
+  ownershipFenceLost: { reason: 'ownership-fence-lost' },
+  // The runtime owner the request needs is not available: the platform runtime gateway has no
+  // runtime for the selected owner, or the transport that owns a capture could not be reached to
+  // clean it up.
+  ownerUnavailable: { reason: 'owner-unavailable' },
+  // The device transport failed while a capture was being stopped, collected or cleaned up.
+  transportFailed: { reason: 'transport-failed' },
+  // A capture's cleanup failed or could not be confirmed, so its record is kept for a later retry,
+  // and a new capture on that device is refused until the earlier one is confirmed gone.
+  cleanupUnconfirmed: { reason: 'cleanup-unconfirmed' },
+  // The capture's descriptor or recorded state cannot be read well enough to clean it up
+  // automatically; its record is kept for manual recovery.
+  manualRecoveryRequired: { reason: 'manual-recovery-required' },
+  // The capture's stored descriptor is malformed, or names a device, backend or session paths
+  // other than its owner's, so the capture cannot be reattached.
+  descriptorInvalid: { reason: 'descriptor-invalid' },
+  // The capture's stored descriptor was written in a different descriptor version than this build
+  // reads, so it cannot be reattached; its record is kept.
+  descriptorVersionUnsupported: { reason: 'descriptor-version-unsupported' },
+  // The capture's process or transport cannot be reattached after the daemon restarted, so only
+  // its cleanup can run.
+  transportNotReattachable: { reason: 'transport-not-reattachable' },
+} as const satisfies ReasonTable<'durable captures'>;
 
 const REQUEST_CANCELED_HINT =
   'The request was canceled intentionally (explicit cancel or client disconnect) — no retry is needed unless the cancellation was unintended.';
@@ -399,17 +508,22 @@ export function createRequestCanceledError(details?: AppErrorDetails, cause?: un
   return new AppError(
     'COMMAND_FAILED',
     REQUEST_CANCELED_MESSAGE,
-    { hint: REQUEST_CANCELED_HINT, ...details, reason: REQUEST_CANCELED_REASON },
+    { hint: REQUEST_CANCELED_HINT, ...details, reason: REQUEST_CANCELED_REASONS.canceled.reason },
     cause,
   );
 }
 
-/** `details.reason` of a request whose deadline passed before its work could finish. */
-export const REQUEST_DEADLINE_REASON = 'daemon_request_timeout';
+/** The two deadlines that end work with a reason naming which budget ran out. */
+export const TIMEOUT_REASONS = {
+  // The daemon request's deadline left no time to finish its work.
+  daemonDeadline: { reason: 'daemon_request_timeout' },
+  // An `AbortSignal.timeout` ended the wait before the operation it guarded finished.
+  operationDeadline: { reason: 'operation_deadline_expired' },
+} as const satisfies ReasonTable<'timeouts'>;
 
-/** Whether `details` carry the {@link REQUEST_DEADLINE_REASON}, for a caller holding details. */
+/** Whether `details` carry {@link TIMEOUT_REASONS.daemonDeadline}, for a caller holding details. */
 export function isRequestDeadlineDetails(details: AppErrorDetails | undefined): boolean {
-  return details?.reason === REQUEST_DEADLINE_REASON;
+  return details?.reason === TIMEOUT_REASONS.daemonDeadline.reason;
 }
 
 /**
@@ -423,7 +537,7 @@ export function createRequestDeadlineError(details?: AppErrorDetails, cause?: un
     {
       hint: 'Check completed steps and the current device state before retrying the timed-out operation.',
       ...details,
-      reason: REQUEST_DEADLINE_REASON,
+      reason: TIMEOUT_REASONS.daemonDeadline.reason,
     },
     cause,
   );
@@ -435,7 +549,7 @@ export function createRequestDeadlineError(details?: AppErrorDetails, cause?: un
  * must not restate the literal.
  */
 export function isRequestCanceledDetails(details: AppErrorDetails | undefined): boolean {
-  return details?.reason === REQUEST_CANCELED_REASON;
+  return details?.reason === REQUEST_CANCELED_REASONS.canceled.reason;
 }
 
 export function isRequestCanceledError(error: unknown): boolean {

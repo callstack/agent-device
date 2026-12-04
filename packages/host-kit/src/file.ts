@@ -32,10 +32,13 @@ export {
   acquireProcessLockAcquisition,
   tryAcquireProcessLock,
   inspectProcessLock,
+  readProcessLock,
   withProcessLock,
   type ProcessLockAcquisition,
   type ProcessLockAttempt,
   type ProcessLockInspection,
+  type ProcessLockReading,
   type ProcessLockOwner,
   type ProcessLockRelease,
+  PROCESS_LOCK_REASONS,
 } from './internal/process-lock.ts';

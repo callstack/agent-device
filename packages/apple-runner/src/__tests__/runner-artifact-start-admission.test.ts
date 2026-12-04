@@ -14,7 +14,7 @@ import {
   runnerStartAdmitsPreparation,
 } from '../runner-xctestrun.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 // The preparation-spawn seam of #3220: admission is read immediately before `xcodebuild
@@ -98,8 +98,8 @@ test('a start nobody retired still builds after a killed build', async () => {
   const admission = openRunnerStartAdmission(device.id);
   runCmdStreaming
     .mockResolvedValueOnce({ exitCode: 143, stdout: '', stderr: '' } satisfies ExecResult)
-    .mockImplementationOnce(async () => {
-      await seedBuiltRunner();
+    .mockImplementationOnce(async (_command: string, args: string[]) => {
+      await seedBuiltRunner(args);
       return { exitCode: 0, stdout: '', stderr: '' } satisfies ExecResult;
     });
 
@@ -165,8 +165,8 @@ test('a spawn still admitted by a remaining waiter builds', async () => {
   addRunnerStartWaiter(admission, new AbortController().signal);
   const leaving = new AbortController();
   addRunnerStartWaiter(admission, leaving.signal);
-  runCmdStreaming.mockImplementation(async () => {
-    await seedBuiltRunner();
+  runCmdStreaming.mockImplementation(async (_command: string, args: string[]) => {
+    await seedBuiltRunner(args);
     return { exitCode: 0, stdout: '', stderr: '' } satisfies ExecResult;
   });
 
@@ -178,27 +178,19 @@ test('a spawn still admitted by a remaining waiter builds', async () => {
 });
 
 /** Stands in for a successful `xcodebuild build-for-testing`: the products land under SYMROOT. */
-async function seedBuiltRunner(): Promise<void> {
-  const symroot = path.join(derived, 'Build', 'Products');
+async function seedBuiltRunner(args: readonly string[]): Promise<void> {
+  const symroot = args.find((arg) => arg.startsWith('SYMROOT='))!.slice('SYMROOT='.length);
   await seedRunnerProductBundle(
     path.join(symroot, 'Debug-iphonesimulator', 'AgentDeviceRunner.app'),
   );
-  fs.writeFileSync(
+  writeXctestrunFixture(
     path.join(
       symroot,
       'AgentDeviceRunner_AgentDeviceRunnerUITests_iphonesimulator27.0-arm64.xctestrun',
     ),
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>ProjectRootHint</key>
-  <string>${projectRoot}</string>
-  <key>ProductPaths</key>
-  <array>
-    <string>__TESTROOT__/Debug-iphonesimulator/AgentDeviceRunner.app</string>
-  </array>
-</dict>
-</plist>`,
+    {
+      projectRoot,
+      productRelativePaths: ['Debug-iphonesimulator/AgentDeviceRunner.app'],
+    },
   );
 }

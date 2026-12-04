@@ -11,7 +11,7 @@ test('parseArgs rejects test retries above the supported ceiling', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      /Invalid retries: expected a number <= 3/.test(error.message),
+      /Invalid retries: 4\. Expected number from 1 to 3/.test(error.message),
   );
 });
 
@@ -28,8 +28,60 @@ test('parseArgs rejects invalid record --fps range', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Invalid fps: expected a number >= 1.',
+
+      error.message ===
+        'Invalid fps: 0. Expected number from 1 to 120 (rounded down to an integer).',
+
   );
+});
+
+test('parseArgs names the accepted values of a refused flag value', () => {
+  const cases: Array<[string[], Record<string, unknown>, string]> = [
+    [
+      ['open', 'com.example.app', '--wait', '240000'],
+      { flag: '--wait', min: 100, max: 120000 },
+      'Expected number from 100 to 120000 (rounded down to an integer).',
+    ],
+    [
+      ['open', 'com.example.app', '--wait=soon'],
+      { flag: '--wait', min: 100, max: 120000 },
+      'Expected number from 100 to 120000 (rounded down to an integer).',
+    ],
+    [
+      ['open', 'com.example.app', '--timeout', '0.5'],
+      { flag: '--timeout', min: 1, max: undefined },
+      'Expected number >= 1 (rounded down to an integer).',
+    ],
+    [
+      ['screenshot', './shot.png', '--scale', '2'],
+      { flag: '--scale', min: 0.01, max: 1 },
+      'Expected number from 0.01 to 1.',
+    ],
+    [
+      ['snapshot', '--target', 'watch'],
+      { flag: '--target', allowed: ['mobile', 'tv', 'desktop'] },
+      'Expected one of: mobile, tv, desktop.',
+    ],
+  ];
+
+  for (const [argv, bounds, expected] of cases) {
+    assert.throws(
+      () => parseArgs(argv, { strictFlags: true }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.code, 'INVALID_ARGS');
+        assert.deepEqual(error.details, { reason: 'flag_value_invalid', ...bounds });
+        assert.ok(error.message.endsWith(expected), error.message);
+        return true;
+      },
+      `expected ${argv.join(' ')} to be refused with its accepted values`,
+    );
+  }
+});
+
+test('parseArgs floors an in-range fractional value of an integer flag', () => {
+  const parsed = parseArgs(['open', 'com.example.app', '--timeout', '1.5'], { strictFlags: true });
+  assert.equal(parsed.flags.timeoutMs, 1);
 });
 
 test('parseArgs refuses a record option the chosen action never reads', () => {
@@ -70,6 +122,51 @@ test('parseArgs accepts the options each record action reads', () => {
   }
 });
 
+test('parseArgs refuses an option the selected action of a command never reads', () => {
+  const cases: Array<[string[], string]> = [
+    [['diff', 'snapshot', '--baseline', './base.png'], 'diff snapshot does not read --baseline'],
+    [
+      ['diff', 'screenshot', '--baseline', './base.png', '--depth', '3'],
+      'diff screenshot does not read --depth',
+    ],
+    [
+      ['perf', 'cpu', 'profile', 'stop', '--kind', 'xctrace', '--template', 'Time Profiler'],
+      'perf cpu profile stop does not read --template',
+    ],
+    [['perf', 'frames', '--template', 'Time Profiler'], 'perf frames does not read --template'],
+    [['metro', 'reload', '--project-root', './app'], 'metro reload does not read --project-root'],
+    [['logs', 'path', '--restart'], 'logs path does not read --restart'],
+    [['session', 'list', '--force'], 'session list does not read --force'],
+  ];
+
+  for (const [argv, message] of cases) {
+    assert.throws(
+      () => parseArgs(argv, { strictFlags: true }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'INVALID_ARGS' &&
+        error.message.startsWith(message),
+      `expected ${argv.join(' ')} to be refused`,
+    );
+  }
+});
+
+test('parseArgs accepts the options the selected action of a command reads', () => {
+  const cases: string[][] = [
+    ['diff', 'snapshot', '-i', '--depth', '3', '--raw'],
+    ['diff', 'screenshot', '--baseline', './base.png', '--out', './diff.png', '--threshold', '0.2'],
+    'perf cpu profile start --kind xctrace --template Profiler --out ./app.trace'.split(' '),
+    ['perf', 'cpu', 'profile', 'stop', '--kind', 'xctrace', '--out', './app.trace'],
+    ['metro', 'reload', '--metro-port', '8082', '--probe-timeout-ms', '5000'],
+    ['logs', 'clear', '--restart'],
+    ['session', 'save-script', './flow.ad', '--force'],
+  ];
+
+  for (const argv of cases) {
+    assert.doesNotThrow(() => parseArgs(argv, { strictFlags: true }), `expected ${argv.join(' ')}`);
+  }
+});
+
 test('parseArgs leaves an option every action reads to the command itself', () => {
   // --json and --no-record are read whatever action follows the command name, so an action table that
   // does not list them must not turn them into unread options.
@@ -82,10 +179,12 @@ test('parseArgs leaves an option every action reads to the command itself', () =
 });
 
 test('parseArgs leaves a command without an action table to its own validation', () => {
-  // `perf` declares no action option table at all, and `record nonsense` names an action the record
+  // `network` declares no action option table at all, and `record nonsense` names an action the record
   // table never lists. Neither may be refused as an unread option here: the first is validated by its
   // own command, and an action the table does not list belongs to the reader that owns the action list.
-  assert.doesNotThrow(() => parseArgs(['perf', 'start', './perf.json'], { strictFlags: true }));
+  assert.doesNotThrow(() =>
+    parseArgs(['network', 'dump', '--include', 'all'], { strictFlags: true }),
+  );
   assert.doesNotThrow(() =>
     parseArgs(['record', 'nonsense', '--fps', '30'], { strictFlags: true }),
   );
@@ -192,10 +291,10 @@ test('negative numeric positionals are accepted without -- separator', () => {
 });
 
 test('get accepts a snapshot ref with a multiword label', () => {
-  const parsed = parseArgs(['get', 'text', '@e5~s3', 'World', 'Clock'], { strictFlags: true });
+  const parsed = parseArgs(['get', 'text', '@e5-s3', 'World', 'Clock'], { strictFlags: true });
 
   assert.equal(parsed.command, 'get');
-  assert.deepEqual(parsed.positionals, ['text', '@e5~s3', 'World', 'Clock']);
+  assert.deepEqual(parsed.positionals, ['text', '@e5-s3', 'World', 'Clock']);
 });
 
 test('bounded commands reject excess positionals from their CLI schema', () => {
@@ -258,7 +357,9 @@ test('invalid range errors are deterministic', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Invalid depth: expected a number >= 0.',
+
+      error.message === 'Invalid depth: -1. Expected number >= 0 (rounded down to an integer).',
+
   );
 });
 

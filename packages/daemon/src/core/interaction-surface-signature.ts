@@ -183,6 +183,18 @@ function identifiedContent(
   return content;
 }
 
+/** An edge bounce can shift or clip existing content. Require an identity absent before the action. */
+export function hasNewIdentifiedContent(
+  baseline: InteractionSurfaceSignature,
+  current: InteractionSurfaceSignature,
+): boolean {
+  const before = identifiedContent(baseline);
+  return (
+    before.size > 0 &&
+    current.some((entry) => entry.discriminating && entry.identity && !before.has(entry.identity))
+  );
+}
+
 /**
  * Full-surface agreement over DISCRIMINATING entries, in BOTH directions —
  * the stronger bar an agent-facing no-effect claim needs (#1601 review P1).

@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AppError, normalizeError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  normalizeError,
+  createRequestCanceledError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { publishFileSync } from './atomic-publish.ts';
 import { emitDiagnostic } from './diagnostics.ts';
 import {
@@ -21,6 +26,14 @@ import {
   type OwnerLiveness,
 } from './owner-identity.ts';
 import { sleep } from './retry.ts';
+
+/** The refusals the process-lock rule answers with, beside the rule. */
+export const PROCESS_LOCK_REASONS = {
+  // The guard that serialises lock-directory mutations could not confirm its own release.
+  guardReleaseFailed: { reason: 'process_lock_guard_release_failed' },
+  // The caller gave up waiting for a lock another owner held.
+  timeout: { reason: 'process_lock_timeout' },
+} as const satisfies ReasonTable<'process lock'>;
 
 const OWNER_FILE_NAME = 'owner.json';
 const DEFAULT_LOCK_TIMEOUT_MS = 30_000;
@@ -104,12 +117,20 @@ const liveClaimTokens = new Set<string>();
 /** Which loading of this module issues this process's claims. See `ProcessLockOwnerRecord`. */
 const CLAIM_ISSUER_ID = crypto.randomUUID();
 
-export type ProcessLockInspection =
+type ProcessLockUnheldState =
   | Readonly<{ state: 'absent' | 'publishing' }>
   | Readonly<{
       state: 'unproven';
       reason: 'non-directory' | 'owner-unwritten' | 'owner-unreadable';
-    }>
+    }>;
+
+/** What the lock directory records, without a judgment of whether its owner still runs. */
+export type ProcessLockReading =
+  | ProcessLockUnheldState
+  | Readonly<{ state: 'held'; owner: ProcessLockOwner }>;
+
+export type ProcessLockInspection =
+  | ProcessLockUnheldState
   | Readonly<{ state: 'held'; owner: ProcessLockOwner; liveness: OwnerLiveness }>;
 
 export type ProcessLockAcquisition = Readonly<{
@@ -131,10 +152,34 @@ export function inspectProcessLock(lockDirPath: string): ProcessLockInspection {
   return inspectProcessLockWith(lockDirPath, (owner) => classifyOwnerLiveness({ owner }));
 }
 
+/**
+ * The lock's state and recorded owner. It reads no process table, so a caller that only compares
+ * the recorded owner with another record pays two file reads instead of a `ps` run.
+ */
+export function readProcessLock(lockDirPath: string): ProcessLockReading {
+  const reading = readProcessLockRecord(lockDirPath);
+  if (reading.state !== 'held') return reading;
+  const { pid, startTime, acquiredAtMs } = reading.owner;
+  return { state: 'held', owner: { pid, startTime, acquiredAtMs } };
+}
+
 function inspectProcessLockWith(
   lockDirPath: string,
   judgeOwner: (owner: ProcessLockOwnerRecord) => OwnerLiveness,
 ): ProcessLockInspection {
+  const reading = readProcessLockRecord(lockDirPath);
+  if (reading.state !== 'held') return reading;
+  const { pid, startTime, acquiredAtMs } = reading.owner;
+  return {
+    state: 'held',
+    owner: { pid, startTime, acquiredAtMs },
+    liveness: judgeOwner(reading.owner),
+  };
+}
+
+function readProcessLockRecord(
+  lockDirPath: string,
+): ProcessLockUnheldState | Readonly<{ state: 'held'; owner: ProcessLockOwnerRecord }> {
   let stats: fs.Stats;
   try {
     stats = fs.lstatSync(lockDirPath);
@@ -150,12 +195,7 @@ function inspectProcessLockWith(
       ? { state: 'publishing' }
       : { state: 'unproven', reason: 'owner-unwritten' };
   }
-  const { pid, startTime, acquiredAtMs } = reading.owner;
-  return {
-    state: 'held',
-    owner: { pid, startTime, acquiredAtMs },
-    liveness: judgeOwner(reading.owner),
-  };
+  return { state: 'held', owner: reading.owner };
 }
 
 /**
@@ -275,7 +315,7 @@ function publishClaim(
 ): GuardedAcquisitionOutcome {
   const { lockDirPath, owner } = params;
   try {
-    fs.mkdirSync(lockDirPath);
+    fs.mkdirSync(lockDirPath, { mode: 0o700 });
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error;
     return { status: 'unproven' };
@@ -283,6 +323,8 @@ function publishClaim(
   const claimToken = crypto.randomUUID();
   const claim: ProcessLockOwnerRecord = { ...owner, claimToken, claimIssuerId: CLAIM_ISSUER_ID };
   try {
+    // The umask narrows a created mode, so the owner-only mode is set exactly.
+    fs.chmodSync(lockDirPath, 0o700);
     writeProcessLockOwner(ownerFilePath, claim);
   } catch (error) {
     try {
@@ -438,7 +480,7 @@ async function processLockTimeoutError(params: ProcessLockOptions): Promise<AppE
     `Timed out waiting for ${params.description ?? 'process lock'}`,
     {
       lockDirPath: params.lockDirPath,
-      reason: 'process_lock_timeout',
+      reason: PROCESS_LOCK_REASONS.timeout.reason,
       ...readProcessLockDiagnostics(params.lockDirPath, reading, ownerLiveness),
       inspection: inspectProcessLockWith(
         params.lockDirPath,
@@ -543,6 +585,8 @@ function writeProcessLockOwner(ownerFilePath: string, owner: ProcessLockOwnerRec
   publishFileSync({
     destination: ownerFilePath,
     contents: JSON.stringify(owner),
+    mode: 0o600,
+    exactMode: true,
   });
 }
 
@@ -605,6 +649,8 @@ function clearLockDirectory(
       publishFileSync({
         destination: ownerFilePath,
         contents: JSON.stringify(owner),
+        mode: 0o600,
+        exactMode: true,
         publish: 'link-exclusive',
       });
     } catch {}
@@ -825,7 +871,7 @@ function releaseReclaimMutex(lockDirPath: string): void {
       'COMMAND_FAILED',
       'Process lock mutation guard release could not be confirmed.',
       {
-        reason: 'process_lock_guard_release_failed',
+        reason: PROCESS_LOCK_REASONS.guardReleaseFailed.reason,
         lockDirPath,
         hint: staleLockHint(lockDirPath),
       },

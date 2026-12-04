@@ -4,8 +4,10 @@ import {
   deviceShellArgv,
   type ShellWord,
 } from '@agent-device/kernel/device-shell';
+import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import {
+  execFailureDetails,
   isExecutablePath,
   runCmd,
   type ExecOptions,
@@ -15,7 +17,7 @@ import {
 export type HarmonyHdcOptions = Pick<
   ExecOptions,
   'allowFailure' | 'timeoutMs' | 'binaryStdout' | 'signal'
->;
+> & { rejectFailureReport?: boolean };
 
 export const DEFAULT_HARMONY_HDC_TIMEOUT_MS = 15_000;
 
@@ -26,13 +28,32 @@ export const DEFAULT_HARMONY_HDC_TIMEOUT_MS = 15_000;
 export async function runHarmonyHdc(
   device: Pick<DeviceInfo, 'id'>,
   args: readonly string[],
-  options?: HarmonyHdcOptions,
+  options: HarmonyHdcOptions = {},
 ): Promise<ExecResult> {
   assertDeviceShellArgv(args, 'hdc');
-  return await runCmd('hdc', ['-t', device.id, ...args], {
-    timeoutMs: DEFAULT_HARMONY_HDC_TIMEOUT_MS,
-    ...options,
-  });
+  const { rejectFailureReport, ...execOptions } = options;
+  const runTarget = (argv: readonly string[]) =>
+    runCmd('hdc', ['-t', device.id, ...argv], {
+      timeoutMs: DEFAULT_HARMONY_HDC_TIMEOUT_MS,
+      ...execOptions,
+    });
+  const result = await runTarget(args);
+  if (
+    rejectFailureReport &&
+    (/^\[Fail\]/m.test(result.stdout) || /^\[Fail\]/m.test(result.stderr))
+  ) {
+    const probe = await runTarget(deviceShellArgv('hdc', 'shell', ['echo', 'hdc-connected']));
+    const connected = probe.exitCode === 0 && probe.stdout.trim() === 'hdc-connected';
+    throw new AppError(
+      'COMMAND_FAILED',
+      'HDC reported a failure',
+      execFailureDetails(
+        result,
+        connected ? undefined : { reason: DURABLE_RESOURCE_REASONS.transportFailed.reason },
+      ),
+    );
+  }
+  return result;
 }
 
 /** Runs `hdc shell <words>` for the target; every word is escaped for HDC's double-quoted transport. */

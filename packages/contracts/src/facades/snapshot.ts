@@ -1,4 +1,8 @@
-export { isScrollableNodeLike, isScrollableType } from '../snapshot-scroll.ts';
+export {
+  isScrollIndicatorNode,
+  isScrollableNodeLike,
+  isScrollableType,
+} from '../snapshot-scroll.ts';
 export {
   findSnapshotScopeRange,
   matchesSnapshotScope,
@@ -8,6 +12,8 @@ export {
 } from '../snapshot-scope.ts';
 export {
   snapshotStateProvenance,
+  systemSurfaceBundleId,
+  androidSnapshotSystemSurface,
   isSnapshotBackend,
   usesMobileSnapshotPresentation,
   inheritPostGestureOutcome,
@@ -23,6 +29,7 @@ export {
   type SnapshotProducerRegistry,
   type SnapshotStateProvenance,
   type SnapshotCaptureProvenance,
+  type SnapshotSystemSurface,
   type SnapshotState,
   type PostGestureAction,
   type PostGestureOutcome,

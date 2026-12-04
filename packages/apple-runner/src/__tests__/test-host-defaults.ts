@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { resolveIosSimulatorDeviceSetPath } from '@agent-device/kernel/device-isolation';
 import { shellQuote } from '@agent-device/kernel/device-shell';
@@ -6,11 +7,7 @@ import { isRecord } from '@agent-device/kernel/record';
 import { parseBooleanLiteral } from '@agent-device/kernel/source-value';
 import type { ScopedSimctlCommand } from '@agent-device/contracts/platform-runtime-host';
 import { bootFailureHint, classifyBootFailure } from '@agent-device/provision-kit/boot-diagnostics';
-import {
-  createLiveTestHostEnvironment,
-  loadRealHostKitCapabilities,
-  runRealHostCommand,
-} from '@agent-device/test-kit';
+import { createLiveTestHostEnvironment, loadRealHostKitCapabilities } from '@agent-device/test-kit';
 import type { AppleRunnerHost } from '../host.ts';
 import type { IosPhysicalDeviceRunnerControl } from '../runner-physical-device.ts';
 
@@ -46,19 +43,11 @@ function appleToolingTestAdapters(): Pick<
     // Teardown treats this repair as best effort and catches its failure, so a throwing default
     // would fail silently. It is a no-op; a suite that checks the repair overrides it.
     enableIosSimulatorAppAccessibility: async () => {},
-    // The one genuine tool: xctestrun product resolution reads real plists through `plutil`.
-    readApplePlistJson: async (plistPath, signal) => {
+    // Fixture xctestrun files are JSON, which is what the production reader decodes the plist to.
+    readApplePlistJson: async (plistPath) => {
       try {
-        const result = await runRealHostCommand(
-          'plutil',
-          ['-convert', 'json', '-o', '-', plistPath],
-          { allowFailure: true, signal },
-        );
-        return result.exitCode !== 0 || !result.stdout.trim()
-          ? null
-          : (JSON.parse(result.stdout) as Record<string, unknown>);
+        return JSON.parse(fs.readFileSync(plistPath, 'utf8')) as Record<string, unknown>;
       } catch {
-        signal?.throwIfAborted();
         return null;
       }
     },
@@ -97,6 +86,7 @@ export async function createAppleRunnerTestHostDefaults(): Promise<AppleRunnerHo
   return {
     ...(await loadRealHostKitCapabilities()),
     ...appleToolingTestAdapters(),
+    extractRunnerReleaseArchive: async () => unavailable('extractRunnerReleaseArchive'),
     hostEnvironment: createLiveTestHostEnvironment,
     shellQuote,
     withKeyedLock,

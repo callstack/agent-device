@@ -86,6 +86,44 @@ static NSUInteger responseLimitForRequest(id request)
   return result >= 1024 && result <= kMaximumFrameBytes ? result : kMaximumFrameBytes;
 }
 
+static NSDictionary *staleTarget(NSDictionary *request, NSString *code, NSString *message)
+{
+  NSString *requestId = [request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"";
+  NSMutableDictionary *failure = [failureResponse(requestId, @"stale_target", code, message) mutableCopy];
+  failure[@"pid"] = request[@"pid"];
+  if ([request[@"generation"] isKindOfClass:NSString.class]) failure[@"generation"] = request[@"generation"];
+  return failure;
+}
+
+/*
+ * Answers one request and proves which process it read, so the host needs no process-table read
+ * after it. The target's start time is read before and after the tree. A change between the two
+ * reads, or a start time other than the `expectedProcessStartTime` the request names, refuses the
+ * read as a stale target. A tree carries the start time as `processStartTime`. With no live target
+ * process the reader answers the request itself, and the host explains a failed read with its own
+ * identity read.
+ */
+static NSDictionary *handleRequest(NSDictionary *request)
+{
+  NSNumber *pid = request[@"pid"];
+  BOOL validPid = [pid isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)pid) != CFBooleanGetTypeID() &&
+      pid.doubleValue == floor(pid.doubleValue) && pid.doubleValue >= 1 && pid.doubleValue <= INT_MAX;
+  NSString *startTime = validPid ? SnapshotBridgeProcessStartTime(pid.intValue) : nil;
+  if (!startTime) return SnapshotBridgeHandleRequest(request);
+  id expected = request[@"expectedProcessStartTime"];
+  if ([expected isKindOfClass:NSString.class] && ![expected isEqualToString:startTime]) {
+    return staleTarget(request, @"target-process-changed", @"the target pid names a new process");
+  }
+  NSDictionary *response = SnapshotBridgeHandleRequest(request);
+  if (![SnapshotBridgeProcessStartTime(pid.intValue) isEqualToString:startTime]) {
+    return staleTarget(request, @"target-process-changed", @"the target process changed while its tree was read");
+  }
+  if (![response[@"ok"] isEqual:@YES]) return response;
+  NSMutableDictionary *answered = [response mutableCopy];
+  answered[@"processStartTime"] = startTime;
+  return answered;
+}
+
 static int serve(NSString *socketPath, int idleTimeoutSeconds, BOOL exitOnDisconnect)
 {
   if (socketPath.length == 0 || socketPath.length >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
@@ -142,7 +180,7 @@ static int serve(NSString *socketPath, int idleTimeoutSeconds, BOOL exitOnDiscon
         if (!readFully(connection, body.mutableBytes, length)) break;
         id parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
         NSDictionary *response = [parsed isKindOfClass:NSDictionary.class]
-            ? SnapshotBridgeHandleRequest(parsed)
+            ? handleRequest(parsed)
             : failureResponse(@"", @"bad_request", @"json-object-required", @"request frame must be a JSON object");
         NSData *encoded = serializedResponse(response, responseLimitForRequest(parsed));
         if (encoded.length > kMaximumFrameBytes) break;

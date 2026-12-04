@@ -44,10 +44,16 @@ import {
   selectWaitObservationOperations,
   type BoundElementRead,
   type BoundNativeTextRead,
+  type BoundSelectorQuery,
 } from './selector-operation-binding.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isHandheldAppleDevice } from '@agent-device/kernel/device';
+
+const SNAPSHOT_SESSION_REASONS = {
+  // The iOS command needs an active app session on the target device; run `open` first.
+  iosAppSessionRequired: { reason: 'ios_app_session_required' },
+} as const satisfies ReasonTable<'snapshot capture'>;
 
 export type SnapshotRuntimeRouteParams = {
   /** Builds the command surface this request's snapshot runtime executes through. */
@@ -70,8 +76,10 @@ type ResolvedSnapshotCaptureRuntime =
       session: SessionState | undefined;
       device: SessionState['device'];
       snapshotScope: string | undefined;
-      captureSnapshot: () => Promise<SnapshotResult>;
+      captureSnapshot: (options?: { includeRects?: boolean }) => Promise<SnapshotResult>;
       accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+      keyboardEnterServed?: true;
+      keyboardDismissServed?: true;
     }>
   | Readonly<{ ok: false; response: DaemonResponse }>;
 
@@ -85,6 +93,10 @@ export type AdmittedSnapshotCapture =
       ok: true;
       capture: BoundSnapshotCapture;
       accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+      /** The admitted owner serves `keyboardEnter`; present only for `snapshot`/`diff` plans. */
+      keyboardEnterServed?: true;
+      /** The admitted owner serves `keyboardDismiss`; present only for `snapshot`/`diff` plans. */
+      keyboardDismissServed?: true;
       /**
        * The owner's live element read, present only when the caller's plan declared it preferred
        * and the admitted owner advertised it. `snapshot`/`diff` plans declare no read, so this is
@@ -101,6 +113,8 @@ export type AdmittedSnapshotCapture =
       typeText?: (
         input: import('@agent-device/contracts/type-text-runtime').TypeTextInput,
       ) => Promise<import('@agent-device/contracts/interactor-types').TypeTextBackendResult | void>;
+      /** The find-focus / find-type plans' conditional live selector read (#1542 rescue). */
+      querySelector?: BoundSelectorQuery;
     }>
   | Readonly<{ ok: false; response: DaemonResponse }>;
 
@@ -147,10 +161,13 @@ export async function admitAndBindSnapshotCapture(
     ok: true,
     capture: async (input: CaptureSnapshotInput) => await bound.captureSnapshot(input),
     ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
+    ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
+    ...(bound.keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
     ...(bound.readTextAtPoint ? { readTextAtPoint: bound.readTextAtPoint } : {}),
     ...(bound.findText ? { findText: bound.findText } : {}),
     ...(bound.focusPoint ? { focusPoint: bound.focusPoint } : {}),
     ...(bound.typeText ? { typeText: bound.typeText } : {}),
+    ...(bound.querySelector ? { querySelector: bound.querySelector } : {}),
   });
 }
 
@@ -221,15 +238,19 @@ export async function resolveBoundSnapshotCaptureRuntime(
     device,
     snapshotScope: resolvedScope.scope,
     ...(bound.accessibilityAudit ? { accessibilityAudit: bound.accessibilityAudit } : {}),
-    captureSnapshot: async () =>
-      await bound.capture(
+    ...(bound.keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
+    ...(bound.keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
+    captureSnapshot: async (options) => {
+      const input =
+        options === undefined
+          ? captureInput
+          : { ...captureInput, options: { ...captureInput.options, ...options } };
+      return await bound.capture(
         canUseShortAndroidSnapshotIdleWait(session)
-          ? {
-              ...captureInput,
-              options: { ...captureInput.options, captureBasis: 'unchanged-since-observation' },
-            }
-          : captureInput,
-      ),
+          ? { ...input, options: { ...input.options, captureBasis: 'unchanged-since-observation' } }
+          : input,
+      );
+    },
   });
 }
 
@@ -270,6 +291,8 @@ async function bindSnapshotCaptureRuntime(
   Readonly<{
     captureSnapshot(input: CaptureSnapshotInput): Promise<SnapshotResult>;
     accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+    keyboardEnterServed?: true;
+    keyboardDismissServed?: true;
     readTextAtPoint?: BoundElementRead;
     findText?: BoundNativeTextRead;
     focusPoint?: (
@@ -278,6 +301,7 @@ async function bindSnapshotCaptureRuntime(
     typeText?: (
       input: import('@agent-device/contracts/type-text-runtime').TypeTextInput,
     ) => Promise<import('@agent-device/contracts/interactor-types').TypeTextBackendResult | void>;
+    querySelector?: BoundSelectorQuery;
   }>
 > {
   const bind = requireRuntimeBinding(bindDevice);
@@ -310,25 +334,25 @@ async function bindSnapshotCaptureRuntime(
     }
     case 'active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectActiveAppSnapshot(runtime);
+      return { ...selectActiveAppSnapshot(runtime), ...selectKeyboardRoutesServed(runtime) };
     }
     case 'selector-active-app': {
       return await bindActiveAppSelectorRuntime(bindReady, device, plan);
     }
     case 'custom-actions-active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectCustomActionsSnapshot(runtime);
+      return { ...selectCustomActionsSnapshot(runtime), ...selectKeyboardRoutesServed(runtime) };
     }
     case 'without-active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectSnapshotWithoutActiveApp(runtime);
+      return { ...selectSnapshotWithoutActiveApp(runtime), ...selectKeyboardRoutesServed(runtime) };
     }
     case 'selector-without-active-app': {
       return await bindSelectorRuntimeWithoutActiveApp(bindReady, device, plan);
     }
     case 'custom-actions-without-active-app': {
       const runtime = await bindReady(device, plan.use);
-      return selectCustomActionsSnapshot(runtime);
+      return { ...selectCustomActionsSnapshot(runtime), ...selectKeyboardRoutesServed(runtime) };
     }
   }
 }
@@ -454,6 +478,21 @@ function selectSnapshotWithoutActiveApp(
   });
 }
 
+/**
+ * The fact-conditional `keyboardEnter` and `keyboardDismiss` of a snapshot use: each is bound only
+ * when the owner serves it.
+ */
+function selectKeyboardRoutesServed(
+  runtime: Readonly<{
+    operations: Readonly<{ keyboardEnter?: unknown; keyboardDismiss?: unknown }>;
+  }>,
+): { keyboardEnterServed?: true; keyboardDismissServed?: true } {
+  return {
+    ...(runtime.operations.keyboardEnter ? { keyboardEnterServed: true as const } : {}),
+    ...(runtime.operations.keyboardDismiss ? { keyboardDismissServed: true as const } : {}),
+  };
+}
+
 type SnapshotPlanUnavailableParams = {
   operation: (SnapshotRuntimePlan | SelectorCaptureRuntimePlan)['use']['required'][number];
   fact: RuntimeOperationFact;
@@ -483,7 +522,7 @@ async function snapshotPlanUnavailableResponse(
     'SESSION_NOT_FOUND',
     `iOS ${params.command} requires an active app session on the target device. Run open first (for example: open --session ${params.session?.name ?? 'sim'} --platform ios --device "<name>" <app>).`,
     {
-      reason: 'ios_app_session_required',
+      reason: SNAPSHOT_SESSION_REASONS.iosAppSessionRequired.reason,
       ...(openCommandHint ? { hint: openCommandHint } : {}),
     },
   );
@@ -492,13 +531,9 @@ async function snapshotPlanUnavailableResponse(
 function snapshotCustomActionsUnavailableResponse(
   params: SnapshotPlanUnavailableParams,
 ): DaemonResponse {
-  const unavailableMessage =
-    params.command === 'diff'
-      ? `--actions requires an iOS simulator: custom actions are read through the private accessibility snapshot backend, which ${params.device.platform}/${params.device.kind} targets do not have.`
-      : `--actions requires an iOS simulator: custom actions are unavailable on this ${params.device.platform}/${params.device.kind} target.`;
   return errorResponse(
     'UNSUPPORTED_OPERATION',
-    unavailableMessage,
+    `--actions requires an iOS simulator: custom actions are unavailable on this ${params.device.platform}/${params.device.kind} target.`,
     { reason: params.fact.available ? undefined : params.fact.reason },
     {
       hint:

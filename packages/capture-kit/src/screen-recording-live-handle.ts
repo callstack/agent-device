@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import {
   type CleanupOutcome,
   type DurableCaptureProgress,
@@ -42,10 +42,16 @@ export function createScreenRecordingLiveHandle(
     // Only a finished recording stays memoized. A finish the host refused has to be re-driven
     // by the next `record stop`, which is how a recording recovers without a daemon restart.
     terminalRequested = true;
-    finish ??= implementation.finish(snapshot, progress).catch((error: unknown) => {
-      finish = undefined;
-      throw error;
-    });
+    finish ??= implementation.finish(snapshot, progress).then(
+      (outcome) => {
+        if (outcome.status === 'cleanup-pending') finish = undefined;
+        return outcome;
+      },
+      (error: unknown) => {
+        finish = undefined;
+        throw error;
+      },
+    );
     return finish;
   };
   const clean = () =>
@@ -101,9 +107,9 @@ function assertConfirmedCleanup(outcome: CleanupOutcome, cause?: unknown): void 
     outcome.message ?? 'Screen recording cleanup could not be confirmed',
     {
       reason: outcome.reason,
-      retriable: outcome.reason !== 'ownership-fence-lost',
+      retriable: outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
       hint:
-        outcome.reason === 'ownership-fence-lost'
+        outcome.reason === DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason
           ? 'Use the current recording owner or recovery record before retrying cleanup.'
           : 'Keep the recovery record and retry cleanup through the exact runtime owner.',
     },

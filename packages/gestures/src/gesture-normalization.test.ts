@@ -97,7 +97,7 @@ test('gesture recording codec round-trips selector-authored drag timings', () =>
   const payload = {
     kind: 'drag' as const,
     source: 'id="drag-source"',
-    destination: '@e2~s42',
+    destination: '@e2-s42',
     sourceHoldMs: 800,
     moveMs: 700,
     destinationHoldMs: 250,
@@ -248,6 +248,13 @@ test('the .ad preflight defers to dispatch for values it cannot know yet', () =>
   );
 });
 
+test('pinch refuses an element followed by more arguments', () => {
+  assert.throws(() => gesturePayloadFromPositionals(['pinch', '2', '@e17', '100']), {
+    code: 'INVALID_ARGS',
+    message: 'gesture pinch takes x y or one element after the scale, not both',
+  });
+});
+
 test('pinch and rotate syntax rejects a partial origin', () => {
   assert.throws(() => gesturePayloadFromPositionals(['pinch', '1.5', '100']), {
     code: 'INVALID_ARGS',
@@ -255,6 +262,19 @@ test('pinch and rotate syntax rejects a partial origin', () => {
   assert.throws(() => gesturePayloadFromPositionals(['rotate', '35', '100']), {
     code: 'INVALID_ARGS',
   });
+});
+
+test('pinch takes an element in place of an origin and keeps it through replay', () => {
+  for (const element of ['@e17', 'label=Photo']) {
+    const payload = gesturePayloadFromPositionals(['pinch', '2', element]);
+    assert.deepEqual(payload, { kind: 'pinch', scale: 2, element });
+    assert.deepEqual(gesturePayloadToPositionals(payload), ['pinch', '2', element]);
+    assert.deepEqual(normalizeGestureCommandInput(payload), {
+      intent: 'pinch',
+      element,
+      scale: 2,
+    });
+  }
 });
 
 test('swipe is fling sugar', () => {
@@ -363,5 +383,17 @@ test('an .ad tap line with an odd coordinate count reports its source', () => {
   assert.equal(
     describeReplayGestureArityError('gesture', ['tap', '10', '20', '30'], 'line 4'),
     'gesture tap accepts 4 to 10 arguments: x1 y1 x2 y2 [x3 y3 [x4 y4 [x5 y5]]] (line 4).',
+  );
+});
+
+test('a positional fling distance is whole pixels, as replay and the CLI send native input', () => {
+  assert.throws(() => gesturePayloadFromPositionals(['fling', 'up', '100', '600', '12.5']), {
+    code: 'INVALID_ARGS',
+    message: 'Expected distance to be an integer.',
+  });
+  assert.equal(
+    (gesturePayloadFromPositionals(['fling', 'up', '100', '600', '12']) as { distance?: number })
+      .distance,
+    12,
   );
 });

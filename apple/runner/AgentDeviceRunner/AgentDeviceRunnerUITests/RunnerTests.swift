@@ -89,12 +89,10 @@ final class RunnerTests: XCTestCase {
   // screenshot round trip, not the frame interval: a capture slower than the interval lowers the
   // frame rate, and only a capture this slow counts as main-thread occupancy.
   let recordingFrameCaptureTimeout: TimeInterval = 1
-  // Per-command markers that restate a fact of the bound target (the fast app guard, the
-  // synthesized gesture policy per gesture kind) write only when that fact changes; otherwise a
-  // long session fills runner.log with one identical line per command. Cleared with the rest of the
-  // target-bound state so a rebind states the fact once more.
+  // A per-command marker that restates a fact of the bound target (the fast app guard) writes only
+  // when that fact changes; otherwise a long session fills runner.log with one identical line per
+  // command. Cleared with the rest of the target-bound state so a rebind states the fact once more.
   var lastLoggedFastAppGuardLine: String?
-  var lastLoggedGesturePolicyLines: [SynthesizedGesturePolicyKind: String] = [:]
   var runnerMarkerWriter: @MainActor (String) -> Void = { NSLog("%@", $0) }
   /// When the first interaction after an activation may run. The guarantee is a minimum gap
   /// *since the activation*, not a pause at the interaction: a caller that already spent that gap
@@ -187,6 +185,10 @@ final class RunnerTests: XCTestCase {
   /// the description it returns, as a bar that vanishes mid-transition, or a hung query, does. It
   /// can also sleep, as a read on a slow host does.
   var navigationBarBackReadForTesting: ((NavigationBarBackReadPhase) -> String?)?
+
+  /// Runs before each navigation bar query of iOS `back`, and records an XCTest issue with the
+  /// description it returns, so a test can fail or hang the bar query alone.
+  var navigationBarQueryForTesting: ((NavigationBarBackReadPhase) -> String?)?
 
   /// What the last iOS `back` saw of the navigation bar back button, so a test can tell the button
   /// path from the swipe when both navigate.

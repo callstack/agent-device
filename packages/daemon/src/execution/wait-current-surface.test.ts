@@ -173,6 +173,188 @@ test('the surface summary prefers content labels over chrome and identifier nois
   });
 });
 
+test('the summary leads with the static error line on a header-heavy screen (#5332)', async () => {
+  const capture = boundCapture([
+    {
+      index: 0,
+      depth: 0,
+      type: 'XCUIElementTypeToolbar',
+      label: 'Toolbar',
+      rect: { x: 0, y: 0, width: 393, height: 44 },
+    },
+    {
+      index: 1,
+      depth: 1,
+      type: 'Button',
+      label: 'Notifications',
+      rect: { x: 8, y: 6, width: 90, height: 32 },
+    },
+    {
+      index: 2,
+      depth: 1,
+      type: 'TextField',
+      label: 'Search for Chats',
+      rect: { x: 100, y: 6, width: 200, height: 32 },
+    },
+    {
+      index: 3,
+      depth: 1,
+      type: 'Other',
+      label: 'All',
+      rect: { x: 8, y: 56, width: 60, height: 32 },
+    },
+    {
+      index: 4,
+      depth: 1,
+      type: 'Other',
+      label: 'Unread',
+      rect: { x: 76, y: 56, width: 70, height: 32 },
+    },
+    {
+      index: 5,
+      depth: 1,
+      type: 'Other',
+      label: 'Groups',
+      rect: { x: 154, y: 56, width: 70, height: 32 },
+    },
+    {
+      index: 6,
+      depth: 1,
+      type: 'XCUIElementTypeStaticText',
+      label: 'Could not load chats',
+      rect: { x: 48, y: 300, width: 297, height: 20 },
+    },
+    {
+      index: 7,
+      depth: 1,
+      type: 'Button',
+      label: 'Try Again',
+      rect: { x: 48, y: 340, width: 297, height: 48 },
+    },
+  ]);
+
+  const result = await maybeWaitTimeoutSurfaceResponse(
+    { req, session: undefined, device: ANDROID_EMULATOR, capture },
+    {
+      ok: false as const,
+      error: {
+        code: 'COMMAND_FAILED' as const,
+        message: 'wait timed out for text: Impossible success text',
+        details: { reason: 'wait_target_absent' },
+      },
+    },
+  );
+
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.message).toBe(
+    'wait timed out for text: Impossible success text. Current surface: Could not load chats, Notifications, Search for Chats, All.',
+  );
+  expect(result.error.details?.currentSurface).toEqual({
+    labels: [
+      'Could not load chats',
+      'Notifications',
+      'Search for Chats',
+      'All',
+      'Unread',
+      'Groups',
+    ],
+    buttons: ['Notifications', 'Try Again'],
+  });
+});
+
+test('an editable AutoCompleteTextView keeps its content tier instead of ranking as static text', async () => {
+  const capture = boundCapture([
+    {
+      index: 0,
+      depth: 1,
+      type: 'android.widget.AutoCompleteTextView',
+      label: 'Pick a city',
+      rect: { x: 24, y: 200, width: 300, height: 48 },
+    },
+    {
+      index: 1,
+      depth: 1,
+      type: 'Button',
+      label: 'Search',
+      rect: { x: 24, y: 100, width: 300, height: 48 },
+    },
+  ]);
+
+  const result = await maybeWaitTimeoutSurfaceResponse(
+    { req, session: undefined, device: ANDROID_EMULATOR, capture },
+    {
+      ok: false as const,
+      error: {
+        code: 'COMMAND_FAILED' as const,
+        message: 'wait timed out for text: Impossible success text',
+        details: { reason: 'wait_target_absent' },
+      },
+    },
+  );
+
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.message).toBe(
+    'wait timed out for text: Impossible success text. Current surface: Search, Pick a city.',
+  );
+});
+
+test('a labeled navigation bar and a bottom navigation view stay out of the summary', async () => {
+  const capture = boundCapture([
+    {
+      index: 0,
+      depth: 0,
+      type: 'XCUIElementTypeNavigationBar',
+      label: 'Top Bar',
+      rect: { x: 0, y: 0, width: 393, height: 44 },
+    },
+    {
+      index: 1,
+      depth: 0,
+      type: 'android.support.design.widget.BottomNavigationView',
+      label: 'Main navigation',
+      rect: { x: 0, y: 800, width: 393, height: 52 },
+    },
+    {
+      index: 2,
+      depth: 0,
+      type: 'XCUIElementTypeStaticText',
+      label: 'Sync failed',
+      rect: { x: 24, y: 300, width: 300, height: 20 },
+    },
+    {
+      index: 3,
+      depth: 0,
+      type: 'Button',
+      label: 'Retry',
+      rect: { x: 24, y: 340, width: 300, height: 48 },
+    },
+  ]);
+
+  const result = await maybeWaitTimeoutSurfaceResponse(
+    { req, session: undefined, device: ANDROID_EMULATOR, capture },
+    {
+      ok: false as const,
+      error: {
+        code: 'COMMAND_FAILED' as const,
+        message: 'wait timed out for text: Impossible success text',
+        details: { reason: 'wait_target_absent' },
+      },
+    },
+  );
+
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.message).toBe(
+    'wait timed out for text: Impossible success text. Current surface: Sync failed, Retry.',
+  );
+  expect(result.error.details?.currentSurface).toEqual({
+    labels: ['Sync failed', 'Retry', 'Top Bar', 'Main navigation'],
+    buttons: ['Retry'],
+  });
+});
+
 test('a capture-stalled wait failure is returned untouched without inspecting the surface', async () => {
   const capture = boundCapture([]);
   const response = {

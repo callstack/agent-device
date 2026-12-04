@@ -126,17 +126,10 @@ function findPrecedingScrollContainer(
           candidate.parentIndex === node.parentIndex &&
           candidate.index < node.index &&
           hasUsableRect(candidate) &&
-          isScrollableNodeLike(candidate) &&
-          !isScrollIndicator(candidate),
+          isScrollableNodeLike(candidate),
       )
       .at(-1) ?? null
   );
-}
-
-/** A scroll bar's kind also says "scroll", and it is not what the target scrolled out of. */
-function isScrollIndicator(node: SnapshotNode): boolean {
-  const kind = `${node.type ?? ''} ${node.role ?? ''} ${node.subrole ?? ''}`.toLowerCase();
-  return /scroll\s?(bar|indicator)/.test(kind);
 }
 
 /**
@@ -183,7 +176,7 @@ export function resolveNodeTouchPoint(
   if (resolution.kind === 'invalid') {
     throw discloseDispatch(
       new AppError('COMMAND_FAILED', failure.invalidMessage, {
-        reason: INTERACTION_ERROR_REASONS.targetBoundsInvalid,
+        reason: INTERACTION_ERROR_REASONS.targetBoundsInvalid.reason,
         ...bareTargetDetails(failure.blockedTargetDetails),
         ...scrollContainerRecovery(node, nodes, failure.shellQuotedSelector),
       }),
@@ -195,7 +188,7 @@ export function resolveNodeTouchPoint(
       'COMMAND_FAILED',
       `${failure.blockedTargetLabel} has no parent-owned touch point outside its interactive descendants`,
       {
-        reason: 'covered_by_interactive_descendants',
+        reason: INTERACTION_ERROR_REASONS.coveredByInteractiveDescendants.reason,
         ...failure.blockedTargetDetails,
         competitorRefs: resolution.competitorRefs.slice(0, 5).map((ref) => `@${ref}`),
         competitorCount: resolution.competitorCount,

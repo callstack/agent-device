@@ -2,6 +2,10 @@ import { expect, test } from 'vitest';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotCaptureProvenance } from '@agent-device/contracts/snapshot-model';
 import { buildSnapshotState } from './snapshot-state.ts';
+import {
+  buildIosSnapshotPresentationKey,
+  createIosSnapshotRequest,
+} from './ios-snapshot-planning.ts';
 
 /**
  * A Flutter screen on iOS at the top of its content (#4451): the scroll view and its content are
@@ -69,4 +73,28 @@ test('a raw snapshot keeps the reported nodes without the unmeasured mark', () =
   );
 
   expect(state.nodes.flatMap((node) => node.presentationHints ?? [])).toEqual([]);
+});
+
+test.each([
+  { producer: 'simulator-ax-bridge', orderedAcquisition: true },
+  { producer: 'apple-runner', orderedAcquisition: undefined },
+] as const)('derives acquisition ordering from the $producer producer', (row) => {
+  const state = buildSnapshotState(
+    {
+      backend: 'xctest',
+      producer: row.producer,
+      comparisonIdentity: {
+        producer: row.producer,
+        intent: 'full',
+        lineage: { targetId: 'target' },
+        presentationKey: buildIosSnapshotPresentationKey(createIosSnapshotRequest()),
+        residue: [{ kind: 'unknown-generation', captureId: 'capture-id' }],
+      },
+    },
+    undefined,
+  );
+
+  expect(state.comparisonKey).toContain('capture-id');
+  expect(state.quietComparisonKey).not.toContain('capture-id');
+  expect(state.orderedAcquisition).toBe(row.orderedAcquisition);
 });

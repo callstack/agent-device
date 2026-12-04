@@ -1,5 +1,6 @@
 import {
   copySnapshotClickabilityEvidence,
+  copySnapshotScreenReaderOrderEvidence,
   publicSnapshotCaptureAnnotations,
   snapshotCaptureAnnotationsFrom,
   type AuditSnapshotCommandResult,
@@ -10,7 +11,7 @@ import {
 } from '@agent-device/contracts/capture';
 import { AppError } from '@agent-device/kernel/errors';
 import { isSameSnapshotPresentation } from '@agent-device/kernel/snapshot';
-import { normalizeType } from '@agent-device/contracts/snapshot';
+import { androidSnapshotSystemSurface, normalizeType } from '@agent-device/contracts/snapshot';
 import { snapshotProducerFacts } from '@agent-device/contracts/snapshot-producers';
 import type {
   PresentedSurface,
@@ -21,7 +22,10 @@ import type {
   SnapshotVisibility,
 } from '@agent-device/kernel/snapshot';
 import type { PostGestureOutcome, SnapshotState } from '@agent-device/contracts/snapshot-model';
-import type { BackendSnapshotResult } from '@agent-device/contracts/backend';
+import type {
+  BackendSnapshotOptions,
+  BackendSnapshotResult,
+} from '@agent-device/contracts/backend';
 import type {
   AgentDeviceRuntime,
   CommandSessionRecord,
@@ -37,8 +41,9 @@ import {
 import { isLikelyStaleSnapshotDrop } from '@agent-device/capture-kit/snapshot-freshness';
 import { formatPostGestureOutcomeWarning } from '@agent-device/capture-kit/post-gesture-stability';
 import { buildSnapshotVisibility } from '@agent-device/capture-kit/snapshot-visibility';
-import { ANDROID_SYSTEM_SURFACE_DISCLOSURE } from '@agent-device/contracts/android-system-surface-disclosure';
+import { systemSurfaceDisclosure } from '@agent-device/contracts/system-surface-disclosure';
 import { formatReactNativeOverlayWarning } from '@agent-device/capture-kit/react-native-overlay';
+import { reactNativeOverlaySurfaceFromCapture } from '@agent-device/contracts/react-native-overlay';
 import { now } from '../../runtime-common.ts';
 import type {
   AuditSnapshotCommandOptions,
@@ -195,8 +200,12 @@ export const auditSnapshotCommand: RuntimeCommand<
 > = async (runtime, options): Promise<AuditSnapshotCommandResult> => {
   const { auditSnapshotState, matchNativeAuditFindings } =
     await import('@agent-device/capture-kit/snapshot-audit');
-  const capture = await captureRuntimeSnapshot(runtime, options);
-  const audit = auditSnapshotState(capture.snapshot, {
+  const capture = await captureRuntimeSnapshot(
+    runtime,
+    options,
+    runtime.backend.platform === 'web' ? { includeRects: true } : undefined,
+  );
+  const audit = await auditSnapshotState(capture.snapshot, {
     platform: runtime.backend.platform,
     producer: capture.snapshot.producer,
     target: options.target,
@@ -224,6 +233,7 @@ export const auditSnapshotCommand: RuntimeCommand<
 async function captureRuntimeSnapshot(
   runtime: AgentDeviceRuntime,
   options: SnapshotCommandOptions,
+  captureOptions?: Pick<BackendSnapshotOptions, 'includeRects'>,
 ): Promise<SnapshotCapture> {
   if (!runtime.backend.captureSnapshot) {
     throw new AppError('UNSUPPORTED_OPERATION', 'snapshot is not supported by this backend');
@@ -246,12 +256,16 @@ async function captureRuntimeSnapshot(
       scope: options.scope,
       raw: options.raw,
       customActions: options.customActions,
+      ...captureOptions,
       ...(options.observeOnly === undefined ? {} : { observeOnly: options.observeOnly }),
     },
   );
-  const snapshot = copySnapshotClickabilityEvidence(
+  const snapshot = copySnapshotScreenReaderOrderEvidence(
     result.snapshot,
-    ensureSnapshotPresentationKey(result.snapshot, options),
+    copySnapshotClickabilityEvidence(
+      result.snapshot,
+      ensureSnapshotPresentationKey(result.snapshot, options),
+    ),
   );
   const annotations = snapshotCaptureAnnotationsFrom(result);
   const warningTime = now(runtime);
@@ -343,10 +357,16 @@ function buildSnapshotWarnings(params: {
     warnings.push(...buildMergedAccessibilityLeafWarnings(params.snapshot.nodes));
   }
 
-  const reactNativeOverlayWarning = formatReactNativeOverlayWarning(params.snapshot.nodes);
+  const reactNativeOverlayWarning = formatReactNativeOverlayWarning(
+    params.snapshot.nodes,
+    reactNativeOverlaySurfaceFromCapture(params.snapshot),
+  );
   if (reactNativeOverlayWarning) warnings.push(reactNativeOverlayWarning);
 
-  const systemSurfaceWarning = formatAndroidSystemSurfaceWarning(params.annotations);
+  const systemSurfaceWarning = systemSurfaceDisclosure(
+    params.snapshot.systemSurface ??
+      androidSnapshotSystemSurface(params.annotations.androidSnapshot),
+  );
   if (systemSurfaceWarning) warnings.push(systemSurfaceWarning);
 
   const recentDropWarning = formatRecentSnapshotDropWarning(params);
@@ -354,13 +374,6 @@ function buildSnapshotWarnings(params: {
 
   warnings.push(...formatFreshnessWarnings(params.annotations.freshness, params.snapshot.backend));
   return Array.from(new Set(warnings));
-}
-
-function formatAndroidSystemSurfaceWarning(
-  annotations: SnapshotCaptureAnnotations,
-): string | undefined {
-  if (annotations.androidSnapshot?.systemSurfaceOnly !== true) return undefined;
-  return ANDROID_SYSTEM_SURFACE_DISCLOSURE;
 }
 
 function buildSparseIosInteractiveWarnings(params: {

@@ -44,7 +44,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     usageOverride: 'auth status|login|logout',
     listUsageOverride: 'auth',
     positionalArgs: ['status|login|logout'],
-    supportedFlags: ['remoteConfig', 'stateDir'],
+    supportedFlags: ['stateDir'],
   },
   daemon: {
     text: {
@@ -65,7 +65,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Inspect and recover enforced local device ownership without a daemon',
       description:
-        'Inspect enforced host-local device ownership claims without starting or contacting a daemon; status --stale only inspects proven-stale claims. release --stale settles a provably dead owner through exact-owner resource reconciliation and clears its claim last — live and uncertain owners always fail closed. Automatic reclamation still occurs during open and daemon startup.',
+        'Inspect enforced host-local device ownership claims without starting or contacting a daemon; status --stale only inspects proven-stale claims. release --stale settles a reclaimable owner (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs) through exact-owner resource reconciliation and clears its claim last — every other owner is refused. Automatic reclamation still occurs during open and daemon startup.',
     },
     usageOverride:
       'device status|release [--platform <platform>] [--udid <udid>] [--serial <serial>]',
@@ -160,7 +160,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Expose a local daemon through an HTTP tunnel',
       description:
-        'Expose the local daemon HTTP contract through a tunnel-friendly reverse proxy.\n\nRun this on the host that has access to simulators/devices, expose the printed local proxy URL through a tunnel, then point another machine at the tunnel URL with connect proxy.\n\nThe proxy starts or reuses a local HTTP daemon, accepts /health, /rpc, /upload and resumable /upload/* routes, and /artifacts plus /artifacts/*, and also accepts the same routes under /agent-device/*. Health is unauthenticated for reachability probes. Other routes require the generated bearer token printed at startup, or the explicit --daemon-auth-token value when provided. The proxy rewrites authorized client requests to the upstream daemon token instead of exposing the local daemon token.\n\nFor a TLS-terminated tunnel, set --public-origin to the public HTTP(S) origin, for example --public-origin https://public.example:8443. Forwarded and X-Forwarded-* headers do not select upload ticket origins. For an ephemeral tunnel, obtain its public name first, then configure and restart the proxy. Without a fixed origin, Node uses the actual socket scheme and validated Host.\n\nUse the /agent-device base path when connecting through cloudflared, ngrok, or another shared origin. Treat the bearer token as a secret; anyone with it can control the proxied daemon. This direct proxy flow does not use agent-device auth.\n\nRemote captures write generated artifacts on the daemon. Screenshot, recording, performance, and trace paths select downloads on the client; they never select host files. Direct RPC callers download returned artifact IDs through /artifacts/<id>. Remote requests ignore client cwd and refuse host tooling paths and --launch-console. A fresh open --save-script=<path> arms recording; after each recorded action the client refreshes that caller file, and close writes the final script there. Remote session save-script, close/replay --save-script, and --save-script in batch steps remain refused.\n\nExamples:\n  cloudflared tunnel --url http://127.0.0.1:4310\n  agent-device proxy --port 4310 --public-origin https://example.trycloudflare.com\n  agent-device connect proxy --daemon-base-url https://example.trycloudflare.com/agent-device --daemon-auth-token <token>',
+        'Expose the local daemon HTTP contract through a tunnel-friendly reverse proxy.\n\nRun this on the host that has access to simulators/devices, expose the printed local proxy URL through a tunnel, then point another machine at the tunnel URL with connect proxy.\n\nThe proxy starts or reuses a local HTTP daemon, accepts /health, /rpc, /upload and resumable /upload/* routes, and /artifacts plus /artifacts/*, and also accepts the same routes under /agent-device/*. Health is unauthenticated for reachability probes. Other routes require the generated bearer token printed at startup, or the explicit --daemon-auth-token value when provided. The proxy rewrites authorized client requests to the upstream daemon token instead of exposing the local daemon token.\n\nFor a TLS-terminated tunnel, set --public-origin to the public HTTP(S) origin, for example --public-origin https://public.example:8443. Forwarded and X-Forwarded-* headers do not select upload ticket origins. For an ephemeral tunnel, obtain its public name first, then configure and restart the proxy. Without a fixed origin, Node uses the actual socket scheme and validated Host.\n\nUse the /agent-device base path when connecting through cloudflared, ngrok, or another shared origin. Treat the bearer token as a secret; anyone with it can control the proxied daemon. This direct proxy flow does not use agent-device auth.\n\nRemote captures write generated artifacts on the daemon. Screenshot, performance, and trace paths select downloads on the client; they never select host files. A remote recording downloads to the path named by the record stop request, or otherwise to the working directory with a warning. Direct RPC callers download returned artifact IDs through /artifacts/<id>. Remote requests ignore client cwd and refuse host tooling paths and --launch-console. A fresh open --save-script=<path> arms recording; after each recorded action the client refreshes that caller file, and close writes the final script there. Remote session save-script, close/replay --save-script, and --save-script in batch steps remain refused.\n\nExamples:\n  cloudflared tunnel --url http://127.0.0.1:4310\n  agent-device proxy --port 4310 --public-origin https://example.trycloudflare.com\n  agent-device connect proxy --daemon-base-url https://example.trycloudflare.com/agent-device --daemon-auth-token <token>',
     },
     listUsageOverride: 'proxy',
     allowedFlags: ['proxyHost', 'proxyPort', 'publicOrigin', 'daemonAuthToken', 'stateDir'],
@@ -169,11 +169,16 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Pause agent interactions while a person controls a device',
       description:
-        'Temporarily hand control of the active remote lease device to a person. The foreground command pauses state-changing agent commands, renews the hold until Ctrl+C, and then releases it. Read-only diagnostics remain available. Uses the active connection and --session, with normal tenant and lease admission. status lists holds on that device; release removes a hold owned by the admitted lease. The host-only /admin/human-control/holds API uses the separate local daemon token. Holds do not survive daemon restart. Local takeover without a remote device lease is not supported.',
+        'Temporarily hand control of a device to a person. The foreground command pauses state-changing agent commands on the active remote lease device, renews the hold until Ctrl+C, and then releases it. Read-only diagnostics remain available. It uses the active connection and --session, with normal tenant and lease admission. status lists the holds the admitted lease can see. release removes a hold owned by the admitted lease. hold pins the device of the admitted lease for a script: device mutations served by that lease refuse with DEVICE_IN_USE until the TTL passes or release removes the hold, and reads keep working. The hold takes backend, provider and device identity only from the admitted lease. While it is active, device mutations and allocation from any device-scoped lease this daemon serves for that device refuse with DEVICE_IN_USE (human_control_active), and reads keep working. Holds do not survive daemon restart; re-establish them after reconnecting. Local takeover without a remote device lease is not supported.',
     },
-    usageOverride: 'takeover [status | release <hold-id>] [--session <name>]',
-    listUsageOverride: 'takeover [status|release]',
-    positionalArgs: ['status|release?', 'hold-id?'],
+    usageOverride: 'takeover [status | hold | release <hold-id>] [--session <name>]',
+    listUsageOverride: 'takeover [status|hold|release]',
+    positionalArgs: ['status|hold|release?', 'hold-id?'],
+    flagsByAction: {
+      hold: ['reason', 'ttlMs', 'session', 'tenant', 'runId', 'leaseId'],
+      status: ['session', 'tenant', 'runId', 'leaseId', 'sessionIsolation', 'daemonTransport'],
+      release: ['session', 'tenant', 'runId', 'leaseId', 'sessionIsolation', 'daemonTransport'],
+    },
     supportedFlags: [
       'stateDir',
       'session',
@@ -186,6 +191,8 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
       'leaseId',
       'leaseBackend',
       'sessionIsolation',
+      'reason',
+      'ttlMs',
     ],
   },
   'react-devtools': {

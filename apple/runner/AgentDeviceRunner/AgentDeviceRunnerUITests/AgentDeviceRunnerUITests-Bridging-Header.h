@@ -1,6 +1,9 @@
+#import <notify.h>
+
 #import "RunnerObjCExceptionCatcher.h"
 #import "RunnerAXSnapshotBridge.h"
-#import "RunnerSimulatorEdgeTouch.h"
+#import "RunnerAXTextValue.h"
+#import "RunnerSimulatorTouch.h"
 #import "RunnerSnapshotBridge.h"
 #import "RunnerSynthesizedGesture.h"
 #import "RunnerSynthesizedTextEntry.h"

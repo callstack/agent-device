@@ -2,6 +2,7 @@ import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import {
   isInactiveLeaseError,
   LEASE_DEVICE_SPEC_KEYS,
+  LEASE_REASONS,
   readLeaseAllocateProviderFlags,
   requireLeaseDeviceSpec,
 } from '@agent-device/contracts/lease-scope';
@@ -11,7 +12,7 @@ import {
   narrowConnectionPlatform,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import { AppError, asAppError, errorMessage } from '@agent-device/kernel/errors';
+import { AppError, asAppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { leaseBackendForPlatform, type LeaseBackend } from '@agent-device/kernel/contracts';
 import type { Lease } from '@agent-device/contracts/client';
 import type { CliFlags } from '@agent-device/contracts/command';
@@ -22,11 +23,23 @@ import {
   connectionLeasePolicyForState,
   type ConnectionLeasePolicy,
 } from './connection-lease-policy.ts';
-import { bindLeaseNamedDevice } from './proxy-lease-device.ts';
+import { bindLeaseNamedDevice, CONNECTION_SCOPE_REASONS } from './proxy-lease-device.ts';
+import {
+  leaseCheckedByAdmission,
+  leaseOfConnection,
+  type AdmissionCheckedLease,
+  type ReusedLeaseCheck,
+} from './connection-lease-admission.ts';
 
 type LeaseRelease = () => Promise<{ released: boolean }>;
 
 const LEASE_ROLLBACK_RELEASE_FAILED_REASON = 'LEASE_RELEASE_FAILED';
+
+const CONNECTION_LEASE_REASONS = {
+  // The CLI already tracks an allocated lease and must release or transfer it before it allocates
+  // another.
+  ledgerOverwrite: { reason: 'LEASE_LEDGER_OVERWRITE' },
+} as const satisfies ReasonTable<'leases'>;
 
 type TrackedLease = {
   leaseId: string;
@@ -82,7 +95,7 @@ export function createLeaseLedger(): LeaseLedger {
           'COMMAND_FAILED',
           'Release or transfer the tracked lease before another allocation.',
           {
-            reason: 'LEASE_LEDGER_OVERWRITE',
+            reason: CONNECTION_LEASE_REASONS.ledgerOverwrite.reason,
             leaseId: owned.leaseId,
             trackedLeaseId: lease.leaseId,
           },
@@ -114,7 +127,16 @@ export async function acquireConnectionLease(options: {
   nextFlags: CliFlags;
   positionals?: string[];
   leaseLedger: LeaseLedger;
-}): Promise<{ state: RemoteConnectionState; changed: boolean }> {
+  reusedLeaseCheck?: ReusedLeaseCheck;
+  savedState?: RemoteConnectionState;
+  /** Whether the command prepares a runtime under the lease; unknown counts as yes. */
+  preparesRuntime?: (flags: CliFlags) => boolean;
+}): Promise<{
+  state: RemoteConnectionState;
+  changed: boolean;
+  /** Set when the command's admission, not a heartbeat, checks this reused lease. */
+  admissionCheckedLease?: AdmissionCheckedLease;
+}> {
   const { command, client, state, nextFlags, leaseLedger } = options;
   const deferredAppSelection = connectionProviderCapabilities(
     state.leaseProvider,
@@ -125,9 +147,11 @@ export async function acquireConnectionLease(options: {
   const leasePolicy = connectionLeasePolicyForState(state);
   let nextState = state;
   let changed = false;
+  let admissionCheckedLease: AdmissionCheckedLease | undefined;
   if (leasePolicy.shouldAllocate(command)) {
     const materialized = await materializeLeaseForCommand({
       command,
+      positionals: options.positionals,
       client,
       state,
       nextState,
@@ -135,16 +159,20 @@ export async function acquireConnectionLease(options: {
       initialApp,
       policy: leasePolicy,
       leaseLedger,
+      reusedLeaseCheck: options.reusedLeaseCheck,
+      savedState: options.savedState,
+      preparesRuntime: options.preparesRuntime,
     });
     nextState = materialized.state;
     changed = materialized.changed;
+    admissionCheckedLease = materialized.admissionCheckedLease;
   }
   nextState = {
     ...nextState,
     platform: carriedConnectionPlatform(state.session, nextState, nextFlags),
   };
   nextFlags.platform = nextState.platform;
-  return { state: nextState, changed };
+  return { state: nextState, changed, admissionCheckedLease };
 }
 
 /**
@@ -177,6 +205,7 @@ function carriedConnectionPlatform(
 
 async function materializeLeaseForCommand(options: {
   command: string;
+  positionals?: string[];
   client: AgentDeviceClient;
   state: RemoteConnectionState;
   nextState: RemoteConnectionState;
@@ -184,7 +213,14 @@ async function materializeLeaseForCommand(options: {
   initialApp?: string;
   policy: ConnectionLeasePolicy;
   leaseLedger: LeaseLedger;
-}): Promise<{ state: RemoteConnectionState; changed: boolean }> {
+  reusedLeaseCheck?: ReusedLeaseCheck;
+  savedState?: RemoteConnectionState;
+  preparesRuntime?: (flags: CliFlags) => boolean;
+}): Promise<{
+  state: RemoteConnectionState;
+  changed: boolean;
+  admissionCheckedLease?: AdmissionCheckedLease;
+}> {
   const { command, client, state, nextFlags, policy, leaseLedger } = options;
   const preliminaryLeaseBackend = state.leaseBackend ?? resolveRequestedLeaseBackend(nextFlags);
   let nextState = options.nextState;
@@ -209,16 +245,34 @@ async function materializeLeaseForCommand(options: {
   assertRequestedConnectionTarget(state, nextFlags);
   nextState = { ...nextState, platform };
   nextFlags.platform = platform;
-  let materializedLease = await allocateOrReuseLease(
-    client,
-    nextState,
+  const admissionCheckedLease = leaseCheckedByAdmission({
+    command,
+    positionals: options.positionals,
+    state: nextState,
+    flags: nextFlags,
     leaseBackend,
     policy,
-    nextFlags,
-    options.initialApp,
-    resolvedLeaseState.allocateBySpec,
-    leaseLedger,
-  );
+    allocateBySpec: resolvedLeaseState.allocateBySpec,
+    savedState: options.savedState,
+    preparesRuntime: options.preparesRuntime?.(nextFlags) ?? true,
+    check: options.reusedLeaseCheck,
+  });
+  let materializedLease = admissionCheckedLease
+    ? {
+        lease: leaseOfConnection(nextState, admissionCheckedLease.leaseId, leaseBackend),
+        acquired: false,
+      }
+    : await allocateOrReuseLease(
+        client,
+        nextState,
+        leaseBackend,
+        policy,
+        nextFlags,
+        options.initialApp,
+        resolvedLeaseState.allocateBySpec,
+        leaseLedger,
+        options.reusedLeaseCheck?.inactiveLeaseId,
+      );
   if (resolvedLeaseState.allocateBySpec) {
     const bound = await bindLeaseNamedDevice({
       client,
@@ -247,7 +301,7 @@ async function materializeLeaseForCommand(options: {
   nextFlags.leaseBackend = leaseBackend;
   nextFlags.target = nextState.target ?? nextFlags.target;
   if (leaseStateMatches(nextState, lease, leaseBackend)) {
-    return { state: nextState, changed: false };
+    return { state: nextState, changed: false, admissionCheckedLease };
   }
   return {
     state: buildMaterializedLeaseState(nextState, lease, leaseBackend, nextFlags),
@@ -357,9 +411,10 @@ async function allocateOrReuseLease(
   initialApp: string | undefined,
   allocateBySpec: boolean | undefined,
   leaseLedger: LeaseLedger,
+  inactiveLeaseId?: string,
 ): Promise<{ lease: Lease; acquired: boolean }> {
   const connection = buildRemoteConnectionRequestMetadata(state);
-  if (state.leaseId && state.leaseBackend === leaseBackend) {
+  if (state.leaseId && state.leaseBackend === leaseBackend && state.leaseId !== inactiveLeaseId) {
     const existing = await heartbeatOrAllocateLease(client, state.leaseId, {
       tenant: state.tenant,
       runId: state.runId,
@@ -371,7 +426,7 @@ async function allocateOrReuseLease(
   }
   if (leaseBackend === 'macos-app') {
     throw new AppError('UNAUTHORIZED', 'The host-allocated macos-app lease is no longer active.', {
-      reason: 'LEASE_NOT_FOUND',
+      reason: LEASE_REASONS.notFound.reason,
       leaseId: state.leaseId,
       hint: 'Ask the host for a new macos-app lease and update the remote config.',
     });
@@ -428,7 +483,7 @@ export function connectionPlatformConflict(
       leaseBackend: options.leaseBackend,
       platform: options.boundPlatform,
       requestedPlatform: options.requestedPlatform,
-      reason: 'CONNECTION_PLATFORM_CONFLICT',
+      reason: CONNECTION_SCOPE_REASONS.platform.reason,
     },
   );
 }

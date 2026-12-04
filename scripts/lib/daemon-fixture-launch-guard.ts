@@ -14,22 +14,79 @@ type FixtureSource = Readonly<{ file: string; source: string }>;
 /** Follows local fixture imports so a renamed helper or a new consumer cannot leave the guard. */
 export function scanDaemonFixtureLaunches(files: readonly FixtureSource[]): string[] {
   const paths = new Set(files.map(({ file }) => file));
-  const parsed = new Map(files.map(({ file, source }) => [file, parseFixtureSource(file, source)]));
-  const importers = new Map<string, string[]>();
-  for (const [file, { dependencies }] of parsed) {
-    for (const specifier of dependencies) {
-      const dependency = resolveLocalImport(file, specifier, paths);
-      if (dependency) importers.set(dependency, [...(importers.get(dependency) ?? []), file]);
+  const parsed = new Map<string, ParsedFixtureSource>();
+  const parse = ({ file, source }: FixtureSource): ParsedFixtureSource => {
+    let entry = parsed.get(file);
+    if (!entry) parsed.set(file, (entry = parseFixtureSource(file, source)));
+    return entry;
+  };
+  const resolvedImports = new Map<string, ReadonlySet<string>>();
+  const importsOf = (entry: FixtureSource): ReadonlySet<string> => {
+    let imports = resolvedImports.get(entry.file);
+    if (!imports) {
+      imports = new Set(
+        parse(entry).dependencies.flatMap(
+          (specifier) => resolveLocalImport(entry.file, specifier, paths) ?? [],
+        ),
+      );
+      resolvedImports.set(entry.file, imports);
+    }
+    return imports;
+  };
+  // Only a file that could name the seed needs its tree walked; everything else joins through imports.
+  const family = new Set(
+    files
+      .filter((entry) => mayNameSeed(entry.source) && namesSeed(parse(entry).program()))
+      .map(({ file }) => file),
+  );
+  // Parsing every file to build the whole import graph costs seconds, so only a possible importer
+  // of a family member is parsed.
+  const { escaped, possibleImporters } = indexPossibleImporters(files, paths);
+  const pending = [...family];
+  while (pending.length > 0) {
+    const member = pending.pop()!;
+    for (const candidate of [...escaped, ...(possibleImporters.get(member) ?? [])]) {
+      if (family.has(candidate.file) || !importsOf(candidate).has(member)) continue;
+      family.add(candidate.file);
+      pending.push(candidate.file);
     }
   }
-  // Only a file that could name the seed needs its tree walked; everything else joins through imports.
-  const seeds = files
-    .filter(({ file, source }) => mayNameSeed(source) && namesSeed(parsed.get(file)!.program()))
-    .map(({ file }) => file);
-  const family = reachedFrom(seeds, importers);
   return files
     .filter(({ file }) => family.has(file))
     .flatMap(({ file, source }) => daemonFixtureLaunchViolations(source, file));
+}
+
+/**
+ * Indexes each unescaped file under every path its relative requests could resolve to. An escape
+ * can spell any request, so a file with one is a possible importer of every member.
+ */
+function indexPossibleImporters(files: readonly FixtureSource[], paths: ReadonlySet<string>) {
+  const escaped: FixtureSource[] = [];
+  const possibleImporters = new Map<string, FixtureSource[]>();
+  for (const entry of files) {
+    if (entry.source.includes('\\')) {
+      escaped.push(entry);
+      continue;
+    }
+    const targets = quotedRelativeText(entry.source).flatMap(
+      (text) => resolveLocalImport(entry.file, text, paths) ?? [],
+    );
+    for (const target of new Set(targets)) {
+      const importers = possibleImporters.get(target);
+      if (importers) importers.push(entry);
+      else possibleImporters.set(target, [entry]);
+    }
+  }
+  return { escaped, possibleImporters };
+}
+
+/**
+ * The text of every quote pair that opens with `.` on one line, overlaps included. In a source
+ * without escapes, a module request's text is its value, so this is a superset of its relative
+ * requests.
+ */
+function quotedRelativeText(source: string): string[] {
+  return [...source.matchAll(/(?=(['"])(\.(?:(?!\1)[^\n\r])*)\1)/g)].map((match) => match[2]!);
 }
 
 type ParsedFixtureSource = Readonly<{ program: () => AstNode; dependencies: readonly string[] }>;
@@ -74,22 +131,6 @@ function namesSeed(program: AstNode): boolean {
       found = true;
   });
   return found;
-}
-
-function reachedFrom(
-  seeds: readonly string[],
-  importers: ReadonlyMap<string, string[]>,
-): Set<string> {
-  const reached = new Set(seeds);
-  const pending = [...seeds];
-  while (pending.length > 0) {
-    for (const importer of importers.get(pending.pop()!) ?? []) {
-      if (reached.has(importer)) continue;
-      reached.add(importer);
-      pending.push(importer);
-    }
-  }
-  return reached;
 }
 
 function resolveLocalImport(

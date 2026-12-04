@@ -184,6 +184,7 @@ type FakeTvOptions = Readonly<{
   onLaunch?: () => Promise<unknown>;
   removal?: () => Promise<void>;
   appClose?: () => Promise<void>;
+  appList?: () => Promise<void>;
 }>;
 
 // One physical TV that answers to any requested name, as an IP and IP:port reach the same Tizen TV.
@@ -193,6 +194,7 @@ async function tvRuntime(options: FakeTvOptions = {}) {
     onLaunch = async () => undefined,
     removal = async () => undefined,
     appClose = async () => undefined,
+    appList = async () => undefined,
   } = options;
   const page = await fakePage();
   const tunnel = { closed: 0, onClose: [] as (() => void)[] };
@@ -220,6 +222,7 @@ async function tvRuntime(options: FakeTvOptions = {}) {
     },
     listApps: async (listOptions) => {
       signals.listApps.push(listOptions?.signal);
+      await appList();
       return [{ id: APP_ID, name: 'Example' }];
     },
   });
@@ -241,8 +244,8 @@ async function tvRuntime(options: FakeTvOptions = {}) {
   return { runtime, platformModule, device: allocated.device, page, tunnel, signals };
 }
 
-async function openedTv() {
-  const opened = await tvRuntime();
+async function openedTv(options?: FakeTvOptions) {
+  const opened = await tvRuntime(options);
   await opened.runtime.getInteractor(opened.device)!.open(APP_ID);
   return opened;
 }
@@ -318,21 +321,50 @@ test('a close that fails with its tunnel removal keeps its own error and names t
   });
 });
 
-test('a cancelled open stops waiting for the previous tunnel removal', async () => {
-  const pending: (() => void)[] = [];
-  const { runtime, device } = await tvRuntime({
-    removal: () => new Promise((resolve) => pending.push(() => resolve())),
-  });
-  await runtime.getInteractor(device)!.open(APP_ID);
-  const cancel = new AbortController();
-  cancel.abort();
+test.each(['open', 'close'] as const)(
+  'a later %s retries a failed removal after a cancelled open',
+  async (operation) => {
+    const removalStarted = Promise.withResolvers<void>();
+    const removal = Promise.withResolvers<void>();
+    const removalError = new AppError('COMMAND_FAILED', 'forward --remove failed');
+    let attempts = 0;
+    let removalWorks = false;
+    const { runtime, device } = await tvRuntime({
+      removal: async () => {
+        if (++attempts !== 1) {
+          if (!removalWorks) throw removalError;
+          return;
+        }
+        removalStarted.resolve();
+        await removal.promise;
+      },
+    });
+    const interactor = runtime.getInteractor(device)!;
+    await interactor.open(APP_ID);
+    const cancel = new AbortController();
+    const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
+    const cancelled = assert.rejects(reopening, isRequestCanceledError);
 
-  const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
+    try {
+      await removalStarted.promise;
+      cancel.abort();
+      await cancelled;
+    } finally {
+      removal.reject(removalError);
+    }
 
-  await assert.rejects(reopening, isRequestCanceledError);
-  assert.ok(pending.length > 0);
-  for (const finish of pending) finish();
-});
+    const retry = () => interactor[operation]!(APP_ID);
+    await assert.rejects(retry(), removalError);
+
+    const failedAttempts = attempts;
+    await assert.rejects(retry(), removalError);
+    assert.equal(attempts, failedAttempts + 1);
+
+    removalWorks = true;
+    await retry();
+    assert.equal(attempts, failedAttempts + 2);
+  },
+);
 
 test('a runtime that is shutting down refuses new leases', async () => {
   const { runtime } = await tvRuntime();
@@ -367,18 +399,46 @@ test('a lease whose TV connects after shutdown starts is refused and never liste
   );
 });
 
-test('a tunnel lost in the background that cannot be removed fails the lease release', async () => {
-  const { runtime, device, tunnel } = await tvRuntime({
+test('a failed removal reserves the TV until concurrent release retries finish', async () => {
+  let attempts = 0;
+  const retryStarted = Promise.withResolvers<void>();
+  const retry = Promise.withResolvers<void>();
+  const { runtime, device, tunnel } = await openedTv({
     removal: async () => {
-      throw new AppError('COMMAND_FAILED', 'forward --remove failed');
+      if (++attempts <= 2) throw new AppError('COMMAND_FAILED', 'forward --remove failed');
+      retryStarted.resolve();
+      await retry.promise;
     },
   });
-  await runtime.getInteractor(device)!.open(APP_ID);
-  for (const listener of tunnel.onClose) listener();
+  const interactor = runtime.getInteractor(device)!;
+  await assert.rejects(interactor.close!(APP_ID), { message: 'forward --remove failed' });
 
   await assert.rejects(runtime.leaseLifecycle.release(lease('lease-a')), {
     message: 'forward --remove failed',
   });
+  assert.equal(tunnel.closed, 2);
+  assert.equal(runtime.getInteractor(device), undefined);
+  await assert.rejects(interactor.open(APP_ID), /lease ended/);
+  await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+    code: 'DEVICE_IN_USE',
+  });
+
+  const first = runtime.leaseLifecycle.release(lease('lease-a'));
+  const second = runtime.leaseLifecycle.release(lease('lease-a'));
+  const releases = Promise.all([first, second]);
+  try {
+    await Promise.race([retryStarted.promise, releases]);
+    assert.equal(tunnel.closed, 3);
+    await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+      code: 'DEVICE_IN_USE',
+    });
+  } finally {
+    retry.resolve();
+  }
+  assert.deepEqual(await releases, [{}, {}]);
+  assert.equal(tunnel.closed, 3);
+  assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
+  await assert.rejects(interactor.open(APP_ID), /lease ended/);
 });
 
 test('a cancelled open closes the tunnel it opened', async () => {
@@ -430,14 +490,135 @@ test('a tunnel that goes down detaches the page', async () => {
   await assert.rejects(runtime.getInteractor(device)!.snapshot(), noAttachedApp);
 });
 
-test('a lease released while open is in flight leaves no tunnel behind', async () => {
-  let releaseLease = async (): Promise<unknown> => undefined;
-  const { runtime, device, tunnel } = await tvRuntime({ onLaunch: () => releaseLease() });
-  releaseLease = () => runtime.leaseLifecycle.release(lease('lease-a'));
+test('release reserves the TV until an in-flight launch and its tunnel removal finish', async () => {
+  const launchStarted = Promise.withResolvers<void>();
+  const launch = Promise.withResolvers<void>();
+  const removalStarted = Promise.withResolvers<void>();
+  const removal = Promise.withResolvers<void>();
+  const { runtime, device, tunnel, signals } = await tvRuntime({
+    onLaunch: () => {
+      launchStarted.resolve();
+      return launch.promise;
+    },
+    removal: () => {
+      removalStarted.resolve();
+      return removal.promise;
+    },
+  });
+  const interactor = runtime.getInteractor(device)!;
+  const opening = assert.rejects(interactor.open(APP_ID), /lease ended/);
+  await launchStarted.promise;
+  const closing = assert.rejects(interactor.close!(APP_ID), /lease ended/);
+  const releasing = runtime.leaseLifecycle.release(lease('lease-a'));
 
-  await assert.rejects(runtime.getInteractor(device)!.open(APP_ID), /lease ended/);
+  try {
+    await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+      code: 'DEVICE_IN_USE',
+    });
+    launch.resolve();
+    await removalStarted.promise;
+    await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+      code: 'DEVICE_IN_USE',
+    });
+  } finally {
+    launch.resolve();
+    removal.resolve();
+  }
 
+  await Promise.all([opening, closing, releasing]);
   assert.equal(tunnel.closed, 1);
+  assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
+  await assert.rejects(interactor.open(APP_ID), /lease ended/);
+  await assert.rejects(interactor.close!(APP_ID), /lease ended/);
+  assert.deepEqual(signals.close, []);
+});
+
+test('release during tunnel removal prevents a waiting open from launching', async () => {
+  let launches = 0;
+  const removalStarted = Promise.withResolvers<void>();
+  const removal = Promise.withResolvers<void>();
+  const { runtime, device } = await tvRuntime({
+    onLaunch: async () => {
+      launches++;
+    },
+    removal: () => {
+      removalStarted.resolve();
+      return removal.promise;
+    },
+  });
+  const interactor = runtime.getInteractor(device)!;
+  await interactor.open(APP_ID);
+
+  const reopening = assert.rejects(interactor.open(APP_ID), /lease ended/);
+  await removalStarted.promise;
+  const releasing = runtime.leaseLifecycle.release(lease('lease-a'));
+  removal.resolve();
+
+  await Promise.all([reopening, releasing]);
+  assert.equal(launches, 1);
+});
+
+test('release keeps the TV reserved until an already-running close settles', async () => {
+  const closeStarted = Promise.withResolvers<void>();
+  const close = Promise.withResolvers<void>();
+  const { runtime, device } = await tvRuntime({
+    appClose: () => {
+      closeStarted.resolve();
+      return close.promise;
+    },
+  });
+  const interactor = runtime.getInteractor(device)!;
+  await interactor.open(APP_ID);
+  const closing = interactor.close!(APP_ID);
+  await closeStarted.promise;
+  const releasing = runtime.leaseLifecycle.release(lease('lease-a'));
+
+  try {
+    await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+      code: 'DEVICE_IN_USE',
+    });
+  } finally {
+    close.resolve();
+  }
+
+  await Promise.all([closing, releasing]);
+  assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
+});
+
+test('release during TV discovery invalidates only the pending allocation', async () => {
+  let connects = 0;
+  const connecting = Promise.withResolvers<void>();
+  const connect = Promise.withResolvers<void>();
+  const { runtime } = await tvRuntime({
+    onConnect: async () => {
+      if (++connects !== 2) return;
+      connecting.resolve();
+      await connect.promise;
+    },
+  });
+  await runtime.leaseLifecycle.release(lease('lease-a'));
+  const allocating = assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-a')), {
+    message: 'The webOS TV lease ended during allocation',
+  });
+
+  await connecting.promise;
+  try {
+    await runtime.leaseLifecycle.release(lease('lease-a'));
+    assert.ok(
+      await runtime.leaseLifecycle.allocate(lease('lease-a'), {
+        flags: { device: 'replacement' },
+      }),
+    );
+  } finally {
+    connect.resolve();
+  }
+
+  await allocating;
+  const devices = await runtime.deviceInventoryProvider({
+    leaseProvider: 'webos',
+    leaseId: 'lease-a',
+  });
+  assert.equal(devices?.[0]?.name, 'replacement');
 });
 
 test('a lease released while the page loads ends open with the lease error and no tunnel', async () => {
@@ -658,8 +839,8 @@ function unusedRuntimeHost(): PlatformRuntimeHost {
   return new Proxy({}, { get: () => facet }) as PlatformRuntimeHost;
 }
 
-async function boundTv() {
-  const opened = await openedTv();
+async function boundTv(options?: FakeTvOptions) {
+  const opened = await openedTv(options);
   const owner = await opened.platformModule.loadRuntime(unusedRuntimeHost());
   const binding = await owner.bind({ device: opened.device, intent: { kind: 'ordinary' }, scope });
   return { ...opened, binding };
@@ -701,18 +882,40 @@ test('close and apps hand the request signal to the TV', async () => {
   assert.deepEqual(signals.close, [scope.signal]);
 });
 
-test('the platform binding asks for connect once the lease that held the TV is gone', async () => {
-  const { binding, device, runtime } = await boundTv();
+test('release drains an in-flight app list and revokes its binding before TV handoff', async () => {
+  const listStarted = Promise.withResolvers<void>();
+  const list = Promise.withResolvers<void>();
+  const { binding, device, runtime, signals } = await boundTv({
+    appList: () => {
+      listStarted.resolve();
+      return list.promise;
+    },
+  });
+  const listApps = () => binding.operations.listApps!({ device, filter: 'user-installed' });
+  const listing = listApps();
+  await listStarted.promise;
+  const releasing = runtime.leaseLifecycle.release(lease('lease-a'));
 
-  await runtime.leaseLifecycle.release(lease('lease-a'));
+  try {
+    await assert.rejects(listApps(), { code: 'COMMAND_FAILED' });
+    await assert.rejects(runtime.leaseLifecycle.allocate(lease('lease-b')), {
+      code: 'DEVICE_IN_USE',
+    });
+  } finally {
+    list.resolve();
+  }
 
+  assert.deepEqual(await listing, [{ id: APP_ID, name: 'Example' }]);
+  await releasing;
+  assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
   await assert.rejects(
-    binding.operations.listApps!({ device, filter: 'user-installed' }),
+    listApps(),
     (error: unknown) =>
       error instanceof AppError &&
-      /has no active session/.test(error.message) &&
+      error.code === 'COMMAND_FAILED' &&
       error.details?.hint === 'Run connect webos, then open <appId>.',
   );
+  assert.deepEqual(signals.listApps, [scope.signal]);
 });
 
 test('a control a tap would miss is marked covered by what the page hit, and stays interactive', async () => {

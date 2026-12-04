@@ -2,7 +2,8 @@ import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeTempWorkspace } from '@agent-device/test-kit';
+import { installFakeManagedAgentBrowser, makeTempWorkspace } from '@agent-device/test-kit';
+import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { createAgentDeviceClient } from '@agent-device/client';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import {
@@ -344,6 +345,85 @@ test('a macos-app remote config with a host-allocated lease needs a session and 
   assert.equal(scopeOf(lease, 'runId'), 'host-run');
   assert.equal(scopeOf(lease, 'leaseId'), 'abc123abc123abc1');
   assert.equal(scopeOf(open.calls.at(-1)!, 'runId'), 'host-run');
+
+  fs.rmSync(solo.root, { recursive: true, force: true });
+});
+
+test('a command that takes no session runs while a leased connection is active', async () => {
+  const solo = workspace();
+  writeStoredConnection(solo, {
+    session: 'limrun-a',
+    tenant: 'limrun',
+    runId: 'run-limrun-a',
+    leaseBackend: 'ios-instance',
+    leaseProvider: 'limrun',
+    platform: 'ios',
+  });
+
+  // The active leased connection still makes a connection command name its session...
+  assertSessionRequired(await runAgentCommand(solo, ['snapshot']));
+  // ...but `auth` and `web` run on no connection, and `--session` is not one of their flags.
+  const install = await installFakeManagedAgentBrowser(solo.stateDir);
+  const environments: Record<string, string>[] = [{}, { AGENT_DEVICE_SESSION: 'demo' }];
+  for (const env of environments) {
+    const auth = await runAgentCommand(solo, ['auth', 'status'], env);
+    assert.equal(auth.code, null, auth.stdout);
+    assert.equal(JSON.parse(auth.stdout).data.authenticated, false);
+    assert.deepEqual(auth.calls, []);
+
+    const doctor = await withCommandExecutorOverride(
+      async () => ({ stdout: 'ok', stderr: '', exitCode: 0 }),
+      async () => await runAgentCommand(solo, ['web', 'doctor'], env),
+    );
+    // `web` ends through process.exit, which the capture throws, so the report is the first document.
+    assert.match(doctor.stdout, /^\{\n {2}"success": true,/, doctor.stdout);
+    assert.ok(doctor.stdout.includes(JSON.stringify(install.binaryPath)), doctor.stdout);
+    assert.deepEqual(doctor.calls, []);
+  }
+
+  fs.rmSync(solo.root, { recursive: true, force: true });
+});
+
+test('a command that takes no session rejects --remote-config without reading or leasing', async () => {
+  const solo = workspace();
+  const remoteConfig = path.join(solo.project, 'generic.remote.json');
+  fs.writeFileSync(
+    remoteConfig,
+    JSON.stringify({
+      daemonBaseUrl: PROXY_URL,
+      tenant: 'acme',
+      runId: 'run-generic',
+      leaseBackend: 'android-instance',
+      platform: 'android',
+    }),
+  );
+
+  // `auth` takes no session and drops `--remote-config`: neither generic nor leased profiles are read or leased.
+  const resolutionsBefore = profileResolutions.count;
+  for (const profile of [remoteConfig, writeLeasedProfile(solo)]) {
+    const auth = await runAgentCommand(solo, ['auth', 'status', '--remote-config', profile]);
+    assert.equal(auth.code, 1, auth.stdout);
+    const error = JSON.parse(auth.stdout).error;
+    assert.equal(error.code, 'INVALID_ARGS');
+    assert.match(error.message, /Flag --remote-config is not supported for command auth\./);
+    assert.deepEqual(auth.calls, []);
+    assert.equal(readRemoteConnectionState({ stateDir: solo.stateDir, session: 'default' }), null);
+  }
+  assert.equal(profileResolutions.count, resolutionsBefore);
+
+  // The same profile does lease for a command that takes a session.
+  const open = await runAgentCommand(solo, [
+    'open',
+    'com.example',
+    '--remote-config',
+    remoteConfig,
+  ]);
+  assert.equal(open.code, null, open.stdout);
+  assert.ok(
+    open.calls.some((call) => call.command === 'lease_allocate'),
+    open.stdout,
+  );
+  assert.notEqual(readRemoteConnectionState({ stateDir: solo.stateDir, session: 'default' }), null);
 
   fs.rmSync(solo.root, { recursive: true, force: true });
 });

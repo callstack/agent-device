@@ -5,6 +5,8 @@ import type { Platform } from './types.ts';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '..', '..');
 const CLI_BIN = path.join(REPO_ROOT, 'bin', 'agent-device.mjs');
+/** The SDK that the pinned-backend capture imports. No variable replaces it. */
+export const SDK_ENTRY = path.join(REPO_ROOT, 'dist', 'src', 'index.js');
 const DEFAULT_OUT_DIR = path.join(HERE, '.results');
 
 export type PerfConfig = {

@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import { Deadline, sleep } from '@agent-device/host-kit/retry';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
@@ -26,6 +26,40 @@ import {
 } from './app-parsers.ts';
 import { androidLaunchCategory, androidLauncherCategories } from './launcher-categories.ts';
 import { getAndroidAppState, getAndroidResumedActivity } from './window-state.ts';
+
+/** The `open` refusals this module states in `error.details.reason`. */
+const ANDROID_APP_OPEN_REASONS = {
+  // The `--activity` value is not an Android component name.
+  invalidActivityComponent: { reason: 'invalid-android-activity-component' },
+  // The app the helper launched never reached the foreground before the launch budget ran out.
+  launchNotForeground: { reason: 'android-launch-not-foreground' },
+} as const satisfies ReasonTable<'open'>;
+
+/**
+ * The `close` refusals this module states in `error.details.reason`. `open --relaunch` stops the app
+ * through the same fences, so the timeout and the probe refusal name `open` too. A Maestro flow's
+ * `killApp` step guards its kill with the probe refusal too, so `replay` and `test` name it.
+ */
+const ANDROID_APP_CLOSE_REASONS = {
+  // A stop fence ended before the app left the foreground or its killed processes exited.
+  appCloseTimeout: { reason: 'android-app-close-timeout', commands: ['open'] },
+  // `adb pidof` or the resumed-activity read did not answer, so process state is unknown.
+  processProbeUnavailable: {
+    reason: 'android-process-probe-unavailable',
+    commands: ['open', 'replay', 'test'],
+  },
+} as const satisfies ReasonTable<'close'>;
+
+/** The refusals only a Maestro flow's `killApp` step raises, through `killAndroidPackage`. */
+const ANDROID_APP_KILL_REASONS = {
+  // `am kill` returned and the process is still running; force-stop it instead.
+  killProcessSurvived: { reason: 'android-kill-process-survived', commands: ['test'] },
+  // `am kill` only reaps background processes, so it refuses the foreground app.
+  killRequiresBackgroundApp: {
+    reason: 'android-kill-requires-background-app',
+    commands: ['test'],
+  },
+} as const satisfies ReasonTable<'replay'>;
 
 const ANDROID_DEFAULT_CATEGORY = 'android.intent.category.DEFAULT';
 const ANDROID_LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -169,7 +203,7 @@ const ANDROID_ACTIVITY_COMPONENT = new RegExp(
 function requireAndroidActivityComponent(activity: string): void {
   if (ANDROID_ACTIVITY_COMPONENT.test(activity)) return;
   throw new AppError('INVALID_ARGS', `Invalid Android activity component: ${activity}`, {
-    reason: 'invalid-android-activity-component',
+    reason: ANDROID_APP_OPEN_REASONS.invalidActivityComponent.reason,
     activity,
     hint: 'Pass --activity as <package>/<Class>, .<Class>, or <Class>, using letters, digits, `_`, `.`, and `$`.',
   });
@@ -220,7 +254,7 @@ async function startAndroidApp(
   if (resolved.type === 'intent') {
     return await openAndroidIntent(device, resolved.value, options);
   }
-  if (options.terminateRunningApp) await stopAndroidPackageForRelaunch(device, resolved.value);
+  if (options.terminateRunningApp) await stopAndroidPackage(device, resolved.value);
   if (activity) {
     return await openAndroidPackageActivity(
       device,
@@ -273,7 +307,7 @@ async function tryAndroidHelperLaunch(
       'COMMAND_FAILED',
       'Android helper launch timed out before the application reached the foreground',
       {
-        reason: 'android-launch-not-foreground',
+        reason: ANDROID_APP_OPEN_REASONS.launchNotForeground.reason,
         packageName,
         stdout,
         timeoutMs: ANDROID_HELPER_OPEN_TIMEOUT_MS,
@@ -357,7 +391,7 @@ async function openAndroidAppBoundDeepLink(
   }
   await ensureAndroidLocalhostReverse(device, deepLinkUrl);
   const resolved = await requireAndroidPackageForOpen(device, app, 'app-bound open');
-  if (options.terminateRunningApp) await stopAndroidPackageForRelaunch(device, resolved);
+  if (options.terminateRunningApp) await stopAndroidPackage(device, resolved);
   return await runAndroidShell(device, [
     'am',
     'start',
@@ -619,28 +653,6 @@ export async function closeAndroidApp(device: DeviceInfo, app: string): Promise<
   await stopAndroidPackage(device, await resolveAndroidPackageToEnd(device, app, 'Close'));
 }
 
-async function stopAndroidPackageForRelaunch(
-  device: DeviceInfo,
-  packageName: string,
-): Promise<void> {
-  await stopAndroidPackage(device, packageName).catch((error: unknown) => {
-    if (!passedAndroidRelaunchStopFences(error)) throw error;
-  });
-}
-
-/**
- * A close refused only by its process fence, which runs after the foreground and exit fences passed.
- * That is all a relaunch needs: the processes that ran before the stop are gone, and Android can
- * restart a package at once for a provider or broadcast client (Settings on Android 17).
- */
-export function passedAndroidRelaunchStopFences(error: unknown): boolean {
-  return (
-    error instanceof AppError &&
-    error.details?.reason === 'android-app-close-timeout' &&
-    error.details.phase === 'process'
-  );
-}
-
 async function resolveAndroidPackageToEnd(
   device: DeviceInfo,
   app: string,
@@ -681,7 +693,7 @@ async function killAndroidPackage(device: DeviceInfo, packageName: string): Prom
   const resumed = await getAndroidResumedActivity(device);
   if (resumed.status === 'resumed' && resumed.package === packageName) {
     throw new AppError('COMMAND_FAILED', `Cannot kill foreground app ${packageName}`, {
-      reason: 'android-kill-requires-background-app',
+      reason: ANDROID_APP_KILL_REASONS.killRequiresBackgroundApp.reason,
       hint: 'Background the app before killApp (for example pressKey: Home): am kill only reaps background processes.',
     });
   }
@@ -690,7 +702,7 @@ async function killAndroidPackage(device: DeviceInfo, packageName: string): Prom
       'COMMAND_FAILED',
       `Could not read resumed activity state before killing ${packageName}`,
       {
-        reason: 'android-process-probe-unavailable',
+        reason: ANDROID_APP_CLOSE_REASONS.processProbeUnavailable.reason,
         hint: 'adb dumpsys did not answer; retry once the device is reachable.',
       },
     );
@@ -703,7 +715,7 @@ async function killAndroidPackage(device: DeviceInfo, packageName: string): Prom
   const process = await readAndroidPackageProcessState(device, packageName);
   if (process === 'running') {
     throw new AppError('COMMAND_FAILED', `am kill did not stop ${packageName}`, {
-      reason: 'android-kill-process-survived',
+      reason: ANDROID_APP_KILL_REASONS.killProcessSurvived.reason,
       hint: 'The process survived am kill (for example a foreground service keeps it alive): use stopApp (am force-stop) to terminate it.',
     });
   }
@@ -714,16 +726,18 @@ async function killAndroidPackage(device: DeviceInfo, packageName: string): Prom
 
 function androidPidofUnavailableError(packageName: string): AppError {
   return new AppError('COMMAND_FAILED', `Could not read process state for ${packageName}`, {
-    reason: 'android-process-probe-unavailable',
+    reason: ANDROID_APP_CLOSE_REASONS.processProbeUnavailable.reason,
     hint: 'adb pidof did not answer; retry once the device is reachable.',
   });
 }
 
-type AndroidStopFencePhase = 'foreground' | 'exit' | 'process';
+type AndroidStopFencePhase = 'foreground' | 'exit';
 
 /**
  * The fence that expired before the package stopped, or undefined once it stopped. `killed` holds
- * the pids that ran before `am force-stop`; any other pid afterwards is a new process.
+ * the pids that ran before `am force-stop`. The package has stopped once none of them runs and the
+ * package is not foreground. A new pid that is not foreground is a process Android started on its
+ * own, for a provider or broadcast client (Settings on Android 17), not the app the close ended.
  */
 async function waitForAndroidPackageStopped(
   device: DeviceInfo,
@@ -732,7 +746,8 @@ async function waitForAndroidPackageStopped(
 ): Promise<AndroidStopFencePhase | undefined> {
   if (!(await waitForAndroidPackageNotForeground(device, packageName))) return 'foreground';
   if (!(await waitForAndroidKilledProcessesExit(device, packageName, killed))) return 'exit';
-  if (!(await waitForAndroidPackageProcessGone(device, packageName))) return 'process';
+  // Read again last: a relaunch that is on screen once the killed processes exit still fails.
+  if (!(await waitForAndroidPackageNotForeground(device, packageName))) return 'foreground';
   return undefined;
 }
 
@@ -748,16 +763,12 @@ const ANDROID_CLOSE_TIMEOUTS: Record<
     message: 'process that ran before close did not exit',
     timeoutMs: ANDROID_CLOSE_KILLED_EXIT_TIMEOUT_MS,
   },
-  process: {
-    message: 'process remained running after close',
-    timeoutMs: ANDROID_CLOSE_PROCESS_TIMEOUT_MS,
-  },
 };
 
 function androidCloseTimeoutError(packageName: string, phase: AndroidStopFencePhase): AppError {
   const { message, timeoutMs } = ANDROID_CLOSE_TIMEOUTS[phase];
   return new AppError('COMMAND_FAILED', `Android app ${packageName} ${message}`, {
-    reason: 'android-app-close-timeout',
+    reason: ANDROID_APP_CLOSE_REASONS.appCloseTimeout.reason,
     phase,
     packageName,
     timeoutMs,

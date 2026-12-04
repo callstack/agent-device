@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { ScreenRecordingStartInput } from '@agent-device/contracts/screen-recording-runtime';
@@ -36,6 +38,7 @@ type HarmonyHost = Parameters<typeof createHarmonyScreenRecordingOperations>[0][
 export function harmonyRecordingHost(
   overrides: Partial<ScreenRecordingRuntimeHost['harmony']> & {
     complete?: ScreenRecordingRuntimeHost['finalize']['complete'];
+    sniff?: ScreenRecordingRuntimeHost['finalize']['sniff'];
     prepare?: ScreenRecordingRuntimeHost['outputs']['prepare'];
   } = {},
 ): HarmonyHost {
@@ -46,6 +49,10 @@ export function harmonyRecordingHost(
     stageMedia: overrides.stageMedia ?? (async () => true),
     stagedFileSize: overrides.stagedFileSize ?? (async () => 12),
     pull: overrides.pull ?? (async () => ({ stdout: '', stderr: '', exitCode: 0 })),
+    exportSha256:
+      overrides.exportSha256 ??
+      (async (outputPath) =>
+        createHash('sha256').update(fs.readFileSync(outputPath)).digest('hex')),
     remove: overrides.remove ?? (async () => true),
     removeMedia: overrides.removeMedia ?? (async () => true),
   };
@@ -56,7 +63,10 @@ export function harmonyRecordingHost(
         ...recordingFileStore().outputs,
         prepare: overrides.prepare ?? (async () => {}),
       },
-      finalize: { sniff: async () => {}, complete: overrides.complete ?? (async () => ({})) },
+      finalize: {
+        sniff: overrides.sniff ?? (async () => {}),
+        complete: overrides.complete ?? (async () => ({})),
+      },
     },
     clock: { now: () => 0, sleep: async () => {} },
   };

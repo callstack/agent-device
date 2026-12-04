@@ -13,11 +13,13 @@ import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
 import {
   type ScrollDirection,
   buildScrollGesturePlan,
+  isSplitViewContactOrigin,
+  splitViewUnavailableError,
 } from '@agent-device/contracts/scroll-gesture';
 import type { TvRemoteButton } from '@agent-device/contracts/tv-remote';
 import type { SettingOptions } from '@agent-device/contracts/settings';
 import { snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   capabilitySupported,
   unsupportedCapabilityMessage,
@@ -32,6 +34,12 @@ import {
   scrollFrameFromIosWebDriverSource,
 } from './webdriver-scroll-frame.ts';
 import { setWebDriverOrientation } from './webdriver-orientation.ts';
+
+/** Why WebDriver text entry refused. */
+const WEBDRIVER_TEXT_ENTRY_REASONS = {
+  // `fill` has no focused element reference to clear before it types the replacement text.
+  textEntryClearTargetUnavailable: { reason: 'text_entry_clear_target_unavailable' },
+} as const satisfies ReasonTable<'webdriver provider'>;
 
 /**
  * How long a tapped field gets to take text entry focus before `fill` gives up.
@@ -80,7 +88,7 @@ function textEntryClearTargetUnavailableError(): AppError {
   return new AppError(
     'UNSUPPORTED_OPERATION',
     'fill requires a focused element reference to clear and replace the field',
-    { reason: 'text_entry_clear_target_unavailable' },
+    { reason: WEBDRIVER_TEXT_ENTRY_REASONS.textEntryClearTargetUnavailable.reason },
   );
 }
 
@@ -97,6 +105,9 @@ export type WebDriverInteractorOptions = {
 
 /** The Android keyevents for the system buttons, as the local Android owner sends them. */
 const ANDROID_SYSTEM_BUTTON_KEYCODES = { home: 3, appSwitcher: 187 } as const;
+
+/** `mobile: deviceInfo` answers in well under a second; this bounds a hub that stalls. */
+const DISPLAY_DENSITY_READ_BUDGET_MS = 5_000;
 
 export function createWebDriverInteractor(options: WebDriverInteractorOptions): Interactor {
   return new WebDriverInteractor(
@@ -272,7 +283,30 @@ class WebDriverInteractor implements Interactor {
     return await this.scrollGestureFrame();
   }
 
+  /**
+   * UiAutomator2's `mobile: deviceInfo` reports the display density in dpi (`displayDensity`), and
+   * Android defines one dp as one pixel at 160 dpi. A hub that answers without it has none.
+   */
+  async readDisplayDensity(options?: { signal?: AbortSignal }): Promise<number | undefined> {
+    if (this.capabilities.platform !== 'android') return undefined;
+    // One budget for the whole read, resends included, so a stalled hub cannot hold the request.
+    const budget = AbortSignal.timeout(DISPLAY_DENSITY_READ_BUDGET_MS);
+    const signal = options?.signal ? AbortSignal.any([options.signal, budget]) : budget;
+    const info = await this.client.executeReadScript('mobile: deviceInfo', [{}], {
+      signal,
+      timeoutMs: DISPLAY_DENSITY_READ_BUDGET_MS,
+    });
+    const dpi =
+      typeof info === 'object' && info !== null && 'displayDensity' in info
+        ? Number(info.displayDensity)
+        : Number.NaN;
+    return Number.isFinite(dpi) && dpi > 0 ? dpi / 160 : undefined;
+  }
+
   async performGesture(plan: GesturePlan): Promise<Record<string, unknown>> {
+    if (plan.topology === 'single' && isSplitViewContactOrigin(plan.contactOrigin)) {
+      throw splitViewUnavailableError('WebDriver providers do not support Split View');
+    }
     this.requireSupport(webDriverOperationForGesture(plan));
     await this.client.performActions(
       plan.pointers.map((pointer) =>

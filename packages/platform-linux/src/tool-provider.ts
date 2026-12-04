@@ -234,12 +234,12 @@ function createLocalLinuxDesktopProvider(
       await runCommand('xdg-open', [target], { allowFailure: true });
     },
     async closeApp(app) {
-      if (await whichCommand('wmctrl')) {
-        await runCommand('wmctrl', ['-c', app], { allowFailure: true });
-        return;
+      if (!(await whichCommand('wmctrl'))) {
+        throw new AppError('TOOL_MISSING', 'wmctrl is required to close apps on Linux.', {
+          hint: 'Install wmctrl.',
+        });
       }
-
-      await runCommand('pkill', ['-x', app], { allowFailure: true });
+      await runCommand('wmctrl', ['-c', app], { allowFailure: true });
     },
   };
 }

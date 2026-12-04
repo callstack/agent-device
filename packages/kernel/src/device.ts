@@ -1,5 +1,18 @@
 import crypto from 'node:crypto';
-import { AppError } from './errors.ts';
+import { AppError, type ReasonTable } from './errors.ts';
+import type {
+  DeviceIdentityFlag,
+  DeviceInfo,
+  DeviceSelector,
+  WebSessionIdentity,
+} from './device-types.ts';
+
+export type {
+  DeviceIdentityFlag,
+  DeviceInfo,
+  DeviceSelector,
+  WebSessionIdentity,
+} from './device-types.ts';
 import type { DeviceIdentity } from './device-identity.ts';
 import type { EnvMap } from './source-value.ts';
 
@@ -44,32 +57,6 @@ export const DEVICE_KINDS = ['simulator', 'emulator', 'device'] as const;
 export type DeviceKind = (typeof DEVICE_KINDS)[number];
 export const DEVICE_TARGETS = ['mobile', 'tv', 'desktop'] as const;
 export type DeviceTarget = (typeof DEVICE_TARGETS)[number];
-
-export type DeviceInfo = {
-  platform: Platform;
-  id: string;
-  name: string;
-  kind: DeviceKind;
-  target?: DeviceTarget;
-  // Explicit Apple OS discriminant populated at discovery for Apple devices.
-  // Optional so legacy records (and non-Apple platforms) remain valid.
-  appleOs?: AppleOS;
-  // Presentation-only hardware model and OS version reported by discovery when the
-  // platform tooling exposes them; never part of device identity or selection.
-  model?: string;
-  osVersion?: string;
-  booted?: boolean;
-  simulatorSetPath?: string;
-  // Internal physical-iOS execution backend selected during discovery.
-  // Public device projections strip this field.
-  iosPhysicalDeviceBackend?: 'coredevice' | 'xctest';
-  /**
-   * Set when this device is one app of a host device rather than the host itself (ADR 0035). Its
-   * id is {@link hostAppDeviceId} of the two, so every per-device lock, claim, and session check
-   * treats the app as a device of its own; only {@link devicesOverlap} relates it to its host.
-   */
-  hostApp?: { hostDeviceId: string; bundleId: string };
-};
 
 const HOST_APP_DEVICE_ID_INFIX = ':app:';
 const WEB_SESSION_DEVICE_ID_INFIX = ':session:';
@@ -133,16 +120,23 @@ const SOCKET_FILE_OVERHEAD_BYTES = '/'.length + '.sock'.length;
 const WEB_BACKEND_KEY_MAX_LENGTH =
   SOCKET_PATH_MAX_BYTES - SOCKET_DIR_BYTES - SOCKET_FILE_OVERHEAD_BYTES;
 
-/** A named session with an optional tenant, or an implicit workspace session without a name. */
-export type WebSessionIdentity =
-  | Readonly<{ name: string; namespace?: { kind: 'tenant'; id: string } }>
-  | Readonly<{ kind: 'workspace'; id: string }>;
-
 function webBackendKeyPrefix(tenantId: string | undefined): string {
   if (tenantId === undefined) return WEB_BACKEND_KEY_PREFIX;
   const hash = crypto.createHash('sha256').update(tenantId).digest('hex');
   return `t_${hash.slice(0, WEB_TENANT_KEY_HASH_LENGTH)}_`;
 }
+
+/** The refusal of a daemon whose operator fixed the iOS simulator device set. */
+const SIMULATOR_SET_REASONS = {
+  // The request names an iOS simulator device set other than the one this daemon reaches.
+  outsideDaemonSet: { reason: 'ios_simulator_device_set_outside_daemon_set' },
+} as const satisfies ReasonTable<'device selection'>;
+
+/** The refusal for a web session name the agent-browser backend cannot key on. */
+const WEB_SESSION_NAME_REASONS = {
+  // The session name is longer than the backend key allows or holds a character it rejects.
+  invalid: { reason: 'web_session_name_invalid' },
+} as const satisfies ReasonTable<'web session naming'>;
 
 /** Validate the backend's name and socket limits. Its charset excludes `:` from device-id infixes. */
 function requireWebSessionName(sessionName: string, keyPrefixLength: number): string {
@@ -153,7 +147,7 @@ function requireWebSessionName(sessionName: string, keyPrefixLength: number): st
       'INVALID_ARGS',
       `A web session name must be 1 to ${maxLength} characters of letters, digits, "_" and "-".`,
       {
-        reason: 'web_session_name_invalid',
+        reason: WEB_SESSION_NAME_REASONS.invalid.reason,
         sessionName,
         maxLength,
         hint: 'Pass --session with a name such as "checkout-1".',
@@ -219,14 +213,6 @@ export function devicesOverlap(leftId: string, rightId: string): boolean {
     isHostScopedDeviceOf(leftId, rightId)
   );
 }
-
-export type DeviceSelector = {
-  platform?: PlatformSelector;
-  target?: DeviceTarget;
-  deviceName?: string;
-  udid?: string;
-  serial?: string;
-};
 
 /** Device identity is narrower than platform/target filtering for precedence decisions. */
 export function hasExplicitDeviceIdentitySelector(
@@ -576,7 +562,7 @@ export function resolveRequestAppleSimulatorSetPath(params: {
       'INVALID_ARGS',
       `This daemon only reaches iOS simulators in the set "${operatorSet}" (${DAEMON_IOS_SIMULATOR_DEVICE_SET_ENV}), but the request named --ios-simulator-device-set "${requested}".`,
       {
-        reason: 'ios_simulator_device_set_outside_daemon_set',
+        reason: SIMULATOR_SET_REASONS.outsideDaemonSet.reason,
         hint: `Omit --ios-simulator-device-set, or pass exactly "${operatorSet}".`,
       },
     );
@@ -655,7 +641,9 @@ function assertSelectorFlagMatchesPlatform(selector: DeviceSelector): void {
 function resolveAppleDeviceByUdid(candidates: DeviceInfo[], udid: string): DeviceInfo {
   const match = candidates.find((device) => device.id === udid && isApplePlatform(device.platform));
   if (!match) {
+    const hint = deviceNotFoundHint(candidates, udid, 'udid');
     throw new AppError('DEVICE_NOT_FOUND', `No Apple device with UDID ${udid}`, {
+      ...(hint === undefined ? {} : { hint }),
       dispatched: 'no',
     });
   }
@@ -667,7 +655,9 @@ function resolveDeviceBySerial(candidates: DeviceInfo[], selector: DeviceSelecto
     (device) => device.id === selector.serial && isSerialAddressablePlatform(device.platform),
   );
   if (!match) {
+    const hint = deviceNotFoundHint(candidates, selector.serial ?? '', 'serial');
     throw new AppError('DEVICE_NOT_FOUND', serialDeviceNotFoundMessage(selector), {
+      ...(hint === undefined ? {} : { hint }),
       dispatched: 'no',
     });
   }
@@ -681,7 +671,7 @@ function resolveDeviceByName(
   if (!deviceName) return undefined;
   const match = candidates.find((device) => matchesDeviceNameSelector(device, deviceName));
   if (!match) {
-    const hint = deviceIdentityMistakenForNameHint(candidates, deviceName);
+    const hint = deviceNotFoundHint(candidates, deviceName);
     throw new AppError(
       'DEVICE_NOT_FOUND',
       `No device named ${deviceName}`,
@@ -691,33 +681,25 @@ function resolveDeviceByName(
   return match;
 }
 
-/**
- * `--device` takes a device NAME, and `--udid`/`--serial` take a device IDENTITY. Passing an
- * identity to `--device` reached name resolution and answered "No device named
- * 204BFFD9-9644-4830-B2C1-1B946597A07C" (#2064) — literally true, and unactionable: it names
- * neither the flag that does take that value nor the fact that one exists. It is the same class of
- * mistake `assertSelectorFlagMatchesPlatform` already answers for a mismatched identity flag, so
- * answer it the same way: name the flag the value belongs to. Only an observed identity earns the
- * hint — the candidates' own ids, with the flag derived from that device's platform; guessing from
- * the value's shape would have to reimplement every platform's identity syntax here. A platform
- * with no identity flag at all (web, linux) earns no hint either: `--udid` resolves only Apple
- * devices, so naming it would send the user to a flag that provably cannot work.
- */
-function deviceIdentityMistakenForNameHint(
-  candidates: DeviceInfo[],
-  deviceName: string,
-): string | undefined {
-  const identityMatch = candidates.find((device) => device.id === deviceName);
-  if (!identityMatch) return undefined;
-  const flag = deviceIdentityFlag(identityMatch.platform);
-  if (!flag) return undefined;
-  return (
-    `${deviceName} is the id of ${JSON.stringify(identityMatch.name)}, not its name. ` +
-    `Did you mean --${flag} ${deviceName}?`
-  );
+/** The one not-found answer for all three selector sites: the flag an observed device carries the value under, or for `--device` the one candidate name a quote fold away (#2064). */
+function deviceNotFoundHint(candidates: DeviceInfo[], value: string, flag?: DeviceIdentityFlag) {
+  const identity = candidates.find((device) => device.id === value);
+  const identityFlag = identity && deviceIdentityFlag(identity.platform);
+  if (identity && identityFlag && identityFlag !== flag) {
+    return flag === undefined
+      ? `${value} is the id of ${JSON.stringify(identity.name)}, not its name. Did you mean --${identityFlag} ${value}?`
+      : `${value} identifies ${JSON.stringify(identity.name)} here. Did you mean --${identityFlag} ${value}?`;
+  }
+  const requested = quoteFoldDeviceName(value);
+  const close = candidates.filter((device) => quoteFoldDeviceName(device.name) === requested);
+  const only = flag === undefined && close.length === 1 ? close[0] : undefined;
+  if (!only) return undefined;
+  return `A device is named ${JSON.stringify(only.name)}, which differs only in punctuation. Did you mean --device ${JSON.stringify(only.name)}?`;
 }
 
-export type DeviceIdentityFlag = 'udid' | 'serial';
+function quoteFoldDeviceName(value: string): string {
+  return normalizeDeviceName(value.replaceAll(/[‘’‚‛]/g, "'").replaceAll(/[“”„‟]/g, '"'));
+}
 
 /**
  * Which flag carries a device identity on a platform: `udid` addresses Apple devices, `serial`
@@ -773,15 +755,25 @@ function throwAmbiguousDeviceSelection(candidates: DeviceInfo[]): never {
     'AMBIGUOUS_MATCH',
     `${candidates.length} devices match this request equally; select one explicitly.`,
     {
-      // The declared device-candidate details domain (@agent-device/kernel/errors), so the CLI
-      // and MCP renderers print these candidates without a new shape to learn.
-      devices: listed.map((device) => ({ id: device.id, name: device.name })),
+      // The declared device-candidate details domain (@agent-device/kernel/errors). The boot
+      // state rides beside the id: an id picked without it can aim at a device that cannot answer.
+      devices: listed.map(deviceCandidateSummary),
       matches: candidates.length,
       // Selection precedes every device operation, so a refused tie never reached a device.
       dispatched: 'no',
       hint: buildAmbiguousDeviceHint(listed),
     },
   );
+}
+
+/** The candidate facts a device ambiguity prints (`booted` omitted when discovery reported none). */
+export function deviceCandidateSummary(device: DeviceInfo): {
+  id: string;
+  name: string;
+  booted?: boolean;
+} {
+  const summary = { id: device.id, name: device.name };
+  return device.booted === undefined ? summary : { ...summary, booted: device.booted };
 }
 
 function buildAmbiguousDeviceHint(candidates: DeviceInfo[]): string {
@@ -810,9 +802,18 @@ function preferVirtualCandidates(candidates: DeviceInfo[]): DeviceInfo[] {
   return virtual.length > 0 ? virtual : candidates;
 }
 
+/**
+ * Each kind's iPhones and iPads share a tier. Its only booted member wins, because booting one says
+ * which handheld is meant; with none or several booted, an iPhone still ranks above an iPad.
+ */
 function candidatesWithBestAppleRank(candidates: DeviceInfo[]): DeviceInfo[] {
-  const bestRank = Math.min(...candidates.map((device) => appleDeviceSelectionRank(device)));
-  return candidates.filter((device) => appleDeviceSelectionRank(device) === bestRank);
+  const tierRank = (device: DeviceInfo) => appleDeviceSelectionRank(device, true);
+  const bestTierRank = Math.min(...candidates.map(tierRank));
+  const tier = candidates.filter((device) => tierRank(device) === bestTierRank);
+  const booted = tier.filter((device) => device.booted);
+  if (booted.length === 1) return booted;
+  const bestRank = Math.min(...tier.map((device) => appleDeviceSelectionRank(device)));
+  return tier.filter((device) => appleDeviceSelectionRank(device) === bestRank);
 }
 
 /** Tie-break policies `boot --pick` accepts. */
@@ -951,12 +952,14 @@ function compareAppleDevicesForSelection<TDevice extends DeviceInfo>(
   );
 }
 
-function appleDeviceSelectionRank(device: DeviceInfo): number {
+/** With `ipadAsIphone`, each kind's iPads share its iPhones' rank (the handheld tier). */
+function appleDeviceSelectionRank(device: DeviceInfo, ipadAsIphone = false): number {
   // A watch answers `--platform ios` only when no other Apple device can.
   if (device.appleOs === 'watchos') return 15;
-  if (device.kind === 'simulator') return appleTargetSelectionRank(device, 0, 1, 2, 3);
+  const ipadStep = ipadAsIphone ? 0 : 1;
+  if (device.kind === 'simulator') return appleTargetSelectionRank(device, 0, ipadStep, 2, 3);
   if (device.kind === 'device' && isApplePlatform(device.platform) && !isMacOs(device))
-    return appleTargetSelectionRank(device, 10, 11, 12, 13);
+    return appleTargetSelectionRank(device, 10, 10 + ipadStep, 12, 13);
   return 14;
 }
 

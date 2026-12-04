@@ -26,9 +26,15 @@ private final class TapRecordSpy: NSObject {
   static var syntheses = 0
   static var recordOrientations: [Int] = []
   static var recordReadError: String?
+  /// Set, the record fails after XCTest was handed it, as a rejected synthesis does.
+  static var failure: NSError?
   @objc(synthesizeWithError:)
   func synthesize(error: AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool {
     Self.syntheses += 1
+    if let failure = Self.failure {
+      error?.pointee = failure
+      return false
+    }
     Self.recordReadError = RunnerObjCExceptionCatcher.catchException {
       if let orientation = self.value(forKey: "interfaceOrientation") as? NSNumber {
         Self.recordOrientations.append(orientation.intValue)
@@ -50,14 +56,7 @@ extension RunnerTests {
         prepared = true
       }
       var message: NSString?
-      let expired = RunnerSynthesizedGesture.synthesizeTap(
-        withApplication: TapApplicationFixture(),
-        resolvedWindow: window,
-        interfaceOrientation: 1,
-        point: CGPoint(x: 50, y: 50),
-        deadline: deadline,
-        errorMessage: &message
-      )
+      let expired = synthesizeTap(window: window, deadline: deadline, message: &message)
 
       XCTAssertTrue(preparationBeganBeforeDeadline)
       XCTAssertTrue(prepared)
@@ -65,14 +64,7 @@ extension RunnerTests {
       XCTAssertNil(message)
       XCTAssertEqual(TapRecordSpy.syntheses, 0)
 
-      let control = RunnerSynthesizedGesture.synthesizeTap(
-        withApplication: TapApplicationFixture(),
-        resolvedWindow: TapWindowFixture {},
-        interfaceOrientation: 1,
-        point: CGPoint(x: 50, y: 50),
-        deadline: .distantFuture,
-        errorMessage: &message
-      )
+      let control = synthesizeTap(message: &message)
       XCTAssertEqual(control, .succeeded, message as String? ?? "")
       XCTAssertEqual(TapRecordSpy.syntheses, 1)
     }
@@ -81,18 +73,40 @@ extension RunnerTests {
   func testSynthesizedRecordKeepsTheConvertedPointsOrientation() throws {
     try withTapRecordSpy {
       var message: NSString?
-      let result = RunnerSynthesizedGesture.synthesizeTap(
-        withApplication: TapApplicationFixture(),
-        resolvedWindow: TapWindowFixture {},
-        interfaceOrientation: 4,
-        point: CGPoint(x: 50, y: 50),
-        deadline: .distantFuture,
-        errorMessage: &message
-      )
+      let result = synthesizeTap(interfaceOrientation: 4, message: &message)
       XCTAssertEqual(result, .succeeded, message as String? ?? "")
       XCTAssertNil(TapRecordSpy.recordReadError)
       XCTAssertEqual(TapRecordSpy.recordOrientations, [4])
     }
+  }
+
+  /// A record that fails after XCTest was handed it may have run, so the tap reports that stage:
+  /// the caller answers an unknown outcome and sends no second gesture, such as `back`'s edge swipe.
+  func testTapRecordThatFailsAfterHandOffReportsTheHandOffStage() throws {
+    try withTapRecordSpy {
+      TapRecordSpy.failure = NSError(domain: "RunnerTests", code: 1)
+      var message: NSString?
+      let failed = synthesizeTap(message: &message)
+      XCTAssertEqual(failed, .failedAfterHandOff)
+      XCTAssertNotNil(message)
+      XCTAssertEqual(TapRecordSpy.syntheses, 1)
+    }
+  }
+
+  private func synthesizeTap(
+    window: AnyObject = TapWindowFixture {},
+    interfaceOrientation: Int = 1,
+    deadline: Date = .distantFuture,
+    message: inout NSString?
+  ) -> RunnerTapSynthesisStatus {
+    RunnerSynthesizedGesture.synthesizeTap(
+      withApplication: TapApplicationFixture(),
+      resolvedWindow: window,
+      interfaceOrientation: interfaceOrientation,
+      point: CGPoint(x: 50, y: 50),
+      deadline: deadline,
+      errorMessage: &message
+    )
   }
 
   private func withTapRecordSpy(_ body: () throws -> Void) throws {
@@ -102,9 +116,12 @@ extension RunnerTests {
     let spy = try XCTUnwrap(class_getInstanceMethod(TapRecordSpy.self, selector))
     let original = method_getImplementation(method)
     method_setImplementation(method, method_getImplementation(spy))
-    defer { method_setImplementation(method, original) }
+    defer {
+      method_setImplementation(method, original)
+      TapRecordSpy.failure = nil
+    }
     TapRecordSpy.syntheses = 0
-
+    TapRecordSpy.failure = nil
     TapRecordSpy.recordOrientations = []
     TapRecordSpy.recordReadError = nil
     try body()

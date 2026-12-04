@@ -1,5 +1,5 @@
-import { parseRawArgs, usage, usageForCommand } from './cli/parser/args.ts';
-import { suggestCommandFor } from './cli/parser/command-suggestions.ts';
+import { parseRawArgs, usage, usageForCommand, usageForUnknownCommand } from './cli/parser/args.ts';
+import { formatUnknownCommandMessage } from './cli/parser/command-suggestions.ts';
 import {
   asAppError,
   AppError,
@@ -24,14 +24,10 @@ import {
 import fs from 'node:fs';
 import type { ReplayTestReporterRuntime } from './cli/replay-test/reporting.ts';
 import type { CommandProgressState } from '@agent-device/command-output';
-import {
-  createCommandProgressState,
-  createStderrCommandProgressSink,
-} from './commands/command-progress.ts';
+import { createCommandProgressState } from './commands/command-progress.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
 import type {
   AgentDeviceClientConfig,
-  AgentDeviceDaemonTransport,
   BatchStep,
   LeaseDevice,
 } from '@agent-device/contracts/client';
@@ -41,6 +37,7 @@ import {
   applyDefaultPlatformBinding,
   type DevicePin,
   getCommandSchema,
+  isFlagSupportedForCommand,
   readCliBatchStepsJson,
   resolveBindingSettings,
 } from '@agent-device/command-surface';
@@ -56,6 +53,7 @@ import {
 import { resolveCliOptions } from './cli/resolve-cli-options.ts';
 import { maybeRunUpgradeNotifier } from './cli/update-check.ts';
 import {
+  claimRemoteConnectionDefaults,
   remoteSessionRequiredError,
   resolveRemoteConnectionDefaults,
   type RemoteConnectionRequestMetadata,
@@ -65,6 +63,7 @@ import type { FlagKey } from '@agent-device/command-registry/flag-types';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
+import type * as LeaseAdmission from './cli/commands/connection-lease-admission.ts';
 
 type CliDeps = {
   sendToDaemon: typeof sendToDaemon;
@@ -73,9 +72,6 @@ type CliDeps = {
 };
 
 type CliDaemonTransport = typeof sendToDaemon;
-type CliDaemonRequest = Parameters<CliDaemonTransport>[0];
-type CliDaemonTransportOptions = Parameters<CliDaemonTransport>[1];
-type ClientDaemonRequest = Parameters<AgentDeviceDaemonTransport>[0];
 
 const printHumanError = async (
   ...args: Parameters<typeof import('./cli/failure-output.ts').printHumanError>
@@ -130,12 +126,8 @@ const REMOTE_MATERIALIZATION_DEFERRED_COMMANDS = new Set([
   'connect',
   'connection',
   'close',
-  'daemon',
-  'plugins',
-  'device',
   'disconnect',
   'metro',
-  'proxy',
   'session',
   'takeover',
 ]);
@@ -226,19 +218,27 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         logTailStopper = maybeStartDaemonLogTail(ctx);
         const replayTestReporterRuntime = await createReplayReporterForTest(ctx);
         const commandProgress = createCommandProgressState();
-        const client = createAgentDeviceClient(buildClientConfig(ctx), {
-          host: ctx.host,
-          devicePin: ctx.devicePin,
-          transport: createCliDaemonTransport({
-            host,
-            command,
-            flags: ctx.effectiveFlags,
-            replayTestReporterRuntime,
-            commandProgress,
-            transport,
-          }),
+        const { dispatchWithLeaseAdmission } =
+          await import('./cli/commands/connection-lease-admission.ts');
+        const { createCliDaemonTransport } = await import('./cli/cli-daemon-transport.ts');
+        await dispatchWithLeaseAdmission(ctx.leaseAdmission?.checked, transport, {
+          rematerialize: async (check) => await resolveRemoteContext(ctx, transport, check),
+          dispatch: async (send) => {
+            const client = createAgentDeviceClient(buildClientConfig(ctx), {
+              host: ctx.host,
+              devicePin: ctx.devicePin,
+              transport: createCliDaemonTransport({
+                host,
+                command,
+                flags: ctx.effectiveFlags,
+                replayTestReporterRuntime,
+                commandProgress,
+                transport: send,
+              }),
+            });
+            await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress);
+          },
         });
-        await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress);
       } catch (error) {
         await handleRunCliFailure(error, ctx, logTailStopper);
       } finally {
@@ -299,8 +299,8 @@ async function parseCliInputOrExit(
       writeStdout(commandHelp);
       return exitAfterFlush(0);
     }
-    await printHumanError(new AppError('INVALID_ARGS', formatUnknownHelpTargetMessage(helpTarget)));
-    writeStdout(`${await usage()}\n`);
+    await printHumanError(new AppError('INVALID_ARGS', formatUnknownCommandMessage(helpTarget)));
+    writeStdout(await usageForUnknownCommand(helpTarget));
     return exitAfterFlush(1);
   }
 
@@ -373,6 +373,8 @@ type CliRunContext = {
   connectionMetadata: RemoteConnectionRequestMetadata | undefined;
   /** The device a proxy backend granted for the lease's device spec; `open` reports it. */
   leaseDevice?: LeaseDevice;
+  /** The flags before materialization, and the reused lease that the command's admission checks. */
+  leaseAdmission?: { flagsBefore: CliFlags; checked?: LeaseAdmission.AdmissionCheckedLease };
   parsedBatchSteps: BatchStep[] | undefined;
   devicePin: DevicePin | undefined;
 };
@@ -408,8 +410,10 @@ async function resolveRunContextOrExit(
           });
     // A leased remote config, or a connect without one (it always leases through a provider), needs
     // an explicit session before anything is resolved or leased (#3931).
+    const leasedRemoteConfig =
+      parsed.remoteConfigLeaseProvider && runsOnRemoteConnection(base.command);
     const leasedConnect = base.command === 'connect' && !flags.remoteConfig;
-    if (flags.session === undefined && (parsed.remoteConfigLeaseProvider || leasedConnect)) {
+    if (flags.session === undefined && (leasedRemoteConfig || leasedConnect)) {
       throw remoteSessionRequiredError(parsed.remoteConfigLeaseProvider);
     }
     const daemonPaths = resolveDaemonPaths(flags.stateDir, {
@@ -473,6 +477,7 @@ async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
 async function resolveRemoteContext(
   ctx: CliRunContext,
   transport: CliDaemonTransport,
+  check?: LeaseAdmission.ReusedLeaseCheck,
 ): Promise<void> {
   if (ctx.command === 'batch') {
     if (ctx.positionals.length > 0) {
@@ -481,7 +486,7 @@ async function resolveRemoteContext(
     ctx.parsedBatchSteps = readBatchSteps(ctx.flags);
   }
 
-  if (shouldResolveRemoteAuth(ctx.command)) {
+  if (!check && shouldResolveRemoteAuth(ctx.command)) {
     const authResolution = await resolveRemoteAuthForCli({
       command: ctx.command,
       flags: ctx.effectiveFlags,
@@ -492,11 +497,18 @@ async function resolveRemoteContext(
   }
 
   if (ctx.effectiveFlags.remoteConfig && shouldMaterializeRemoteConnection(ctx.command)) {
-    const materializationClient = createAgentDeviceClient(buildClientConfig(ctx), {
-      host: ctx.host,
-      devicePin: ctx.devicePin,
-      transport: createClientDaemonTransport(transport),
-    });
+    ctx.effectiveFlags = (ctx.leaseAdmission ??= { flagsBefore: ctx.effectiveFlags }).flagsBefore;
+    const { createClientDaemonTransport } = await import('./cli/cli-daemon-transport.ts');
+    // Lease allocate and heartbeat calls act on the remote before the command, so they go
+    // health-first with the instance fences, never on the checked route.
+    const materializationClient = createAgentDeviceClient(
+      { ...buildClientConfig(ctx), daemonRpc: undefined },
+      {
+        host: ctx.host,
+        devicePin: ctx.devicePin,
+        transport: createClientDaemonTransport(transport),
+      },
+    );
     const { materializeRemoteConnectionForCommand } =
       await import('./cli/commands/connection-runtime.ts');
     const materialized = await materializeRemoteConnectionForCommand({
@@ -508,7 +520,9 @@ async function resolveRemoteContext(
       positionals: ctx.positionals,
       batchSteps: ctx.parsedBatchSteps,
       forceRuntimePrepare: hasExplicitMetroRuntimeOverrides(ctx.explicitFlagKeys),
+      reusedLeaseCheck: check ?? { byAdmission: true },
     });
+    ctx.leaseAdmission.checked = materialized.admissionCheckedLease;
     ctx.effectiveFlags = materialized.flags;
     ctx.resolvedRuntime = materialized.runtime;
     ctx.connectionMetadata = materialized.connection;
@@ -540,11 +554,14 @@ function buildClientConfig(ctx: CliRunContext): AgentDeviceClientConfig {
     daemonAuthToken: currentFlags.daemonAuthToken,
     daemonTransport: currentFlags.daemonTransport,
     daemonServerMode: currentFlags.daemonServerMode,
+    daemonRpc: currentFlags.daemonRpc,
+    daemonRpcTarget: currentFlags.daemonRpcTarget,
     tenant: currentFlags.tenant,
     sessionIsolation: currentFlags.sessionIsolation,
     runId: currentFlags.runId,
     leaseId: currentFlags.leaseId,
     leaseBackend: currentFlags.leaseBackend,
+    leaseTtlMs: ctx.leaseAdmission?.checked?.leaseTtlMs,
     leaseProvider: connection?.leaseProvider,
     clientId: connection?.clientId,
     deviceKey: connection?.deviceKey,
@@ -657,6 +674,7 @@ async function dispatchCliCommand(
       replayTestReporterRuntime,
       commandProgress,
       leaseDevice: ctx.leaseDevice,
+      claimedConnection: ctx.connectionDefaults?.claimed,
     })
   ) {
     return;
@@ -718,10 +736,6 @@ function isDebugRequested(argv: string[]): boolean {
   }
 }
 
-function formatUnknownHelpTargetMessage(helpTarget: string): string {
-  const hint = suggestCommandFor(helpTarget);
-  return hint ? `Unknown command. Did you mean ${hint}?` : 'Unknown command.';
-}
 
 function formatUnhandledCommandMessage(command: string): string {
   if (isKnownCliCommandName(command)) {
@@ -779,45 +793,39 @@ function resolveActiveConnectionDefaults(options: {
   stateDir: string;
   session: string | undefined;
   remoteConfig?: string;
-}): {
-  flags: Partial<CliFlags>;
-  runtime?: SessionRuntimeHints;
-  connection?: RemoteConnectionRequestMetadata;
-} | null {
+}) {
   if (
     options.command === 'connect' ||
     options.command === 'connection' ||
-    options.command === 'daemon' ||
-    options.command === 'plugins' ||
-    options.command === 'device' ||
-    options.command === 'proxy'
+    !runsOnRemoteConnection(options.command)
   ) {
     return null;
   }
-  const defaults = resolveRemoteConnectionDefaults({
+  const request = {
     stateDir: options.stateDir,
     session: options.session,
     remoteConfig: options.remoteConfig,
     cwd: options.host.cwd,
     env: options.host.env,
-    validateRemoteConfigHash: options.command !== 'disconnect',
-  });
-  return defaults;
+  };
+  return options.command === 'disconnect'
+    ? claimRemoteConnectionDefaults(request)
+    : resolveRemoteConnectionDefaults(request);
+}
+
+// A command that cannot take a session runs on no remote connection. Reading, authenticating or
+// leasing one would act for a session the command cannot name.
+function runsOnRemoteConnection(command: string): boolean {
+  return isFlagSupportedForCommand('session', command);
 }
 
 function shouldMaterializeRemoteConnection(command: string): boolean {
-  return !REMOTE_MATERIALIZATION_DEFERRED_COMMANDS.has(command);
+  return runsOnRemoteConnection(command) && !REMOTE_MATERIALIZATION_DEFERRED_COMMANDS.has(command);
 }
 
 function shouldResolveRemoteAuth(command: string): boolean {
-  return (
-    command !== 'auth' &&
-    command !== 'connection' &&
-    command !== 'daemon' &&
-    command !== 'plugins' &&
-    command !== 'device' &&
-    command !== 'proxy'
-  );
+  // `connection status` reports the stored record and sends no daemon request.
+  return runsOnRemoteConnection(command) && command !== 'connection';
 }
 
 function shouldWarnOpenMayMissRemoteRuntime(options: {
@@ -868,72 +876,6 @@ function hasExplicitMetroRuntimeOverrides(explicitFlagKeys: Set<FlagKey>): boole
     }
   }
   return false;
-}
-
-type CliDaemonTransportSetup = {
-  host: HostEnvironment;
-  command: string;
-  flags: CliFlags;
-  replayTestReporterRuntime?: ReplayTestReporterRuntime;
-  commandProgress: CommandProgressState;
-  transport: CliDaemonTransport;
-};
-
-/**
- * A remote connection reads each daemon reply for the leases its request ended, and forgets the
- * stored lease when the reply names it.
- */
-function createCliDaemonTransport(options: CliDaemonTransportSetup): AgentDeviceDaemonTransport {
-  const send = createCliProgressTransport(options);
-  if (!options.flags.remoteConfig) return send;
-  return async (req, context) => {
-    const response = await send(req, context);
-    const { forgetEndedConnectionLease } = await import('./cli/connection/ended-lease.ts');
-    forgetEndedConnectionLease(options.flags, response, options.host);
-    return response;
-  };
-}
-
-/**
- * The human CLI renders streamed progress itself: `test` hands its events to the
- * replay-test reporter, every other command streams `command` lines to stderr
- * through `commandProgress`, whose state the output formatters then read (a
- * doctor summary does not repeat checks progress already printed). `--json` opts
- * out of progress entirely, so it installs no sink.
- */
-function createCliProgressTransport(options: CliDaemonTransportSetup): AgentDeviceDaemonTransport {
-  const { command, flags, replayTestReporterRuntime, transport } = options;
-  if (flags.json) return createClientDaemonTransport(transport);
-  const onProgress =
-    command === 'test' && replayTestReporterRuntime
-      ? replayTestReporterRuntime.onProgress
-      : createStderrCommandProgressSink(options.commandProgress, options.host.env);
-  return async (req, context) => {
-    const transportOptions = { ...context, onProgress };
-    return await sendClientRequestToCliTransport(
-      transport,
-      {
-        ...req,
-        meta: {
-          ...req.meta,
-          requestProgress: command === 'test' ? 'replay-test' : 'command',
-        },
-      },
-      transportOptions,
-    );
-  };
-}
-
-function createClientDaemonTransport(transport: CliDaemonTransport): AgentDeviceDaemonTransport {
-  return async (req, context) => await sendClientRequestToCliTransport(transport, req, context);
-}
-
-async function sendClientRequestToCliTransport(
-  transport: CliDaemonTransport,
-  req: ClientDaemonRequest,
-  options?: CliDaemonTransportOptions,
-): ReturnType<CliDaemonTransport> {
-  return await transport(req as CliDaemonRequest, options);
 }
 
 function guessSessionFromArgv(argv: string[]): string | null {

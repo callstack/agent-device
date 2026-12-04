@@ -1,7 +1,7 @@
 import type { SessionAction } from '@agent-device/contracts/session';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import { appendScreenshotScriptFlags } from '@agent-device/contracts/capture';
-import { splitRefGenerationSuffix } from '@agent-device/kernel/snapshot';
+import { splitRecordedRefGenerationSuffix } from '@agent-device/kernel/snapshot';
 
 const SCRIPT_RUNTIME_PLATFORMS = {
   ios: true,
@@ -16,8 +16,9 @@ function isScriptRuntimePlatform(
 }
 
 /**
- * #1076 versioned refs: a recorded ref positional may carry a `~s<generation>`
- * pin from the client that issued it (`@e12~s3`). Generations are meaningless
+ * #1076 versioned refs: a recorded ref positional may carry a generation pin
+ * (`@e12-s3`, or the retired whole-token `@e12~s3` spelling from a script saved
+ * before the pin separator changed). Generations are meaningless
  * outside the session that minted them — a replayed script runs against a NEW
  * session with its own generation counter — so replay parsing and script
  * writing strip well-formed suffixes and IGNORE the generation instead of
@@ -27,7 +28,7 @@ function isScriptRuntimePlatform(
  */
 export function stripRecordedRefGeneration(token: string): string {
   if (!token.startsWith('@')) return token;
-  const split = splitRefGenerationSuffix(token);
+  const split = splitRecordedRefGenerationSuffix(token);
   return split?.base ?? token;
 }
 
@@ -60,18 +61,19 @@ const GESTURE_NUMERIC_FLAG_MAP = new Map<string, 'pointerCount' | 'holdMs' | 'co
 const TYPING_NUMERIC_FLAG_MAP = new Map<string, 'delayMs'>([['--delay-ms', 'delayMs']]);
 
 /**
- * `scroll`'s stop condition, in the script grammar beside its `recorded: true`
- * declaration (#3197): the hunt for an off-screen element IS the step, so a
- * recorded `scroll down --until <selector>` carries it and a hand-written script
- * can say the same. Without this the tokens fall through as positionals and the
- * daemon reads `--until` as the scroll amount. Distance stays a positional
- * (`scroll down 0.8`): `--pixels` and `--duration-ms` are `recorded: false`, and a
- * script grammar that accepted a flag the recorder cannot carry would write a line
- * the recording path could never reproduce.
+ * `scroll`'s stop condition and explicit distance, in the script grammar beside their
+ * `recorded: true` declarations (#3197, #5298): the hunt for an off-screen element IS
+ * the step, so a recorded `scroll down --until <selector>` carries it and a hand-written
+ * script can say the same. Without this the tokens fall through as positionals and the
+ * daemon reads `--until` as the scroll amount. Relative distance stays a positional
+ * (`scroll down 0.8`), while explicit pixel distance uses `--pixels <n>`. `--duration-ms`
+ * remains `recorded: false`, and a script grammar that accepted a flag the recorder cannot
+ * carry would write a line the recording path could never reproduce.
  */
 const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--until', { key: 'until', kind: 'string' }],
   ['--max-passes', { key: 'maxPasses', kind: 'int' }],
+  ['--pixels', { key: 'pixels', kind: 'int', min: 1, max: 100_000 }],
 ]);
 
 /**
@@ -93,8 +95,10 @@ const WAIT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
 
 /** How one script flag token carries its value. */
 type ScriptFlagEntry = {
-  key: 'until' | 'maxPasses' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
+  key: 'until' | 'maxPasses' | 'pixels' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
   kind: 'boolean' | 'int' | 'string';
+  min?: number;
+  max?: number;
 };
 
 /** The commands whose script line carries flags (`scroll`, `wait`). */
@@ -142,6 +146,20 @@ function isScriptFlagCommand(command: string): command is ScriptFlagCommand {
  * declared script flags and, for a value kind, a value token follows; anything
  * else stays positional, so a hand-written target or text value is untouched.
  */
+function parseScriptIntFlag(entry: ScriptFlagEntry, token: string): number | null {
+  return entry.min !== undefined || entry.max !== undefined
+    ? parseIntTokenInRange(token, entry.min ?? 0, entry.max)
+    : parseNonNegativeIntToken(token);
+}
+
+function parseScriptFlagValue(
+  entry: ScriptFlagEntry,
+  nextArg: string | undefined,
+): string | number | null {
+  if (nextArg === undefined) return null;
+  return entry.kind === 'int' ? parseScriptIntFlag(entry, nextArg) : nextArg;
+}
+
 export function parseReplayCommandFlags(
   command: ScriptFlagCommand,
   args: string[],
@@ -153,8 +171,7 @@ export function parseReplayCommandFlags(
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     const entry = flagMap.get(token);
-    const nextArg = args[index + 1];
-    if (entry === undefined || (entry.kind !== 'boolean' && nextArg === undefined)) {
+    if (entry === undefined) {
       positionals.push(token);
       continue;
     }
@@ -162,16 +179,12 @@ export function parseReplayCommandFlags(
       Object.assign(flags, { [entry.key]: true });
       continue;
     }
-    if (entry.kind === 'int') {
-      const parsed = parseNonNegativeIntToken(nextArg);
-      if (parsed === null) {
-        positionals.push(token);
-        continue;
-      }
-      Object.assign(flags, { [entry.key]: parsed });
-    } else {
-      Object.assign(flags, { [entry.key]: nextArg });
+    const value = parseScriptFlagValue(entry, args[index + 1]);
+    if (value === null) {
+      positionals.push(token);
+      continue;
     }
+    Object.assign(flags, { [entry.key]: value });
     index += 1;
   }
 
@@ -234,7 +247,7 @@ type DivergenceActionLabelInput = {
  */
 export function formatDivergenceActionLabel(action: DivergenceActionLabelInput): string {
   if (!TYPED_TEXT_COMMANDS.has(action.command)) {
-    const values = (action.positionals ?? []).map((value) => formatScriptArg(value));
+    const values = action.positionals.map((value) => formatScriptArg(value));
     return [action.command, ...values].join(' ');
   }
   const targetTokens = divergenceTypingTargetTokens(action);
@@ -249,7 +262,7 @@ export function formatDivergenceActionLabel(action: DivergenceActionLabelInput):
  */
 function divergenceTypingTargetTokens(action: DivergenceActionLabelInput): string[] {
   if (action.command === 'type') return [];
-  const positionals = action.positionals ?? [];
+  const positionals = action.positionals;
   const first = positionals[0];
   if (first === undefined) return [];
   if (first.startsWith('@')) return [first];
@@ -268,7 +281,7 @@ export function appendScriptSeriesFlags(
   parts: string[],
   action: Pick<SessionAction, 'command' | 'flags'>,
 ): void {
-  const flags = action.flags ?? {};
+  const flags = action.flags;
   if (isClickLikeCommand(action.command)) {
     if (typeof flags.count === 'number') parts.push('--count', String(flags.count));
     if (typeof flags.intervalMs === 'number') parts.push('--interval-ms', String(flags.intervalMs));
@@ -326,40 +339,40 @@ export function appendRuntimeHintFlags(
 }
 
 export function appendRecordActionScriptArgs(parts: string[], action: SessionAction): void {
-  const [subcommand, ...rest] = action.positionals ?? [];
+  const [subcommand, ...rest] = action.positionals;
   if (subcommand) {
     parts.push(formatScriptArgQuoteIfNeeded(subcommand));
   }
   for (const positional of rest) {
     parts.push(formatScriptArg(positional));
   }
-  if (typeof action.flags?.fps === 'number') {
+  if (typeof action.flags.fps === 'number') {
     parts.push('--fps', String(action.flags.fps));
   }
-  if (typeof action.flags?.quality === 'number' || typeof action.flags?.quality === 'string') {
+  if (typeof action.flags.quality === 'number' || typeof action.flags.quality === 'string') {
     parts.push('--quality', String(action.flags.quality));
   }
-  if (action.flags?.hideTouches) {
+  if (action.flags.hideTouches) {
     parts.push('--hide-touches');
   }
 }
 
 export function appendSnapshotActionScriptArgs(parts: string[], action: SessionAction): void {
-  if (action.flags?.snapshotInteractiveOnly) parts.push('-i');
-  if (typeof action.flags?.snapshotDepth === 'number') {
+  if (action.flags.snapshotInteractiveOnly) parts.push('-i');
+  if (typeof action.flags.snapshotDepth === 'number') {
     parts.push('-d', String(action.flags.snapshotDepth));
   }
-  if (action.flags?.snapshotScope) {
+  if (action.flags.snapshotScope) {
     parts.push('-s', formatScriptArg(action.flags.snapshotScope));
   }
-  if (action.flags?.snapshotRaw) parts.push('--raw');
+  if (action.flags.snapshotRaw) parts.push('--raw');
 }
 
 export function appendScreenshotActionScriptArgs(parts: string[], action: SessionAction): void {
-  for (const positional of action.positionals ?? []) {
+  for (const positional of action.positionals) {
     parts.push(formatScriptArg(positional));
   }
-  const cropOn = action.flags?.screenshotCropOn;
+  const cropOn = action.flags.screenshotCropOn;
   if (typeof cropOn === 'string' && cropOn.length > 0) {
     parts.push('--crop-on', formatScriptArgQuoteIfNeeded(cropOn));
   }
@@ -371,7 +384,7 @@ export function appendRuntimeActionScriptArgs(
   action: SessionAction,
   options: { includeAllPositionals?: boolean } = {},
 ): void {
-  const positionals = action.positionals ?? [];
+  const positionals = action.positionals;
   const selectedPositionals = options.includeAllPositionals ? positionals : positionals.slice(0, 1);
   for (const positional of selectedPositionals) {
     parts.push(formatScriptArgQuoteIfNeeded(positional));
@@ -380,8 +393,8 @@ export function appendRuntimeActionScriptArgs(
 }
 
 export function appendGenericActionScriptArgs(parts: string[], action: SessionAction): void {
-  for (const positional of action.positionals ?? []) {
-    // wait @ref: recorded refs may carry a `~s<generation>` pin (#1076);
+  for (const positional of action.positionals) {
+    // wait @ref: recorded refs may carry a `-s<generation>` pin (#1076);
     // scripts store the plain ref (see stripRecordedRefGeneration).
     parts.push(
       formatScriptArg(
@@ -389,14 +402,17 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
       ),
     );
   }
-  if (action.command === 'fold' && action.flags?.keyframes !== undefined) {
+  if (action.command === 'fold' && action.flags.keyframes !== undefined) {
     parts.push('--keyframes', formatScriptArg(action.flags.keyframes));
   }
-  if (action.command === 'scroll' && typeof action.flags?.until === 'string') {
+  if (action.command === 'scroll' && typeof action.flags.until === 'string') {
     parts.push('--until', formatScriptArg(action.flags.until));
   }
-  if (action.command === 'scroll' && typeof action.flags?.maxPasses === 'number') {
+  if (action.command === 'scroll' && typeof action.flags.maxPasses === 'number') {
     parts.push('--max-passes', String(action.flags.maxPasses));
+  }
+  if (action.command === 'scroll' && typeof action.flags.pixels === 'number') {
+    parts.push('--pixels', String(action.flags.pixels));
   }
   if (action.command === 'wait') {
     appendWaitSnapshotScriptFlags(parts, action.flags);
@@ -538,4 +554,15 @@ function parseNonNegativeIntToken(token: string | undefined): number | null {
   const value = Number(token);
   if (!Number.isFinite(value) || value < 0) return null;
   return Math.floor(value);
+}
+
+function parseIntTokenInRange(
+  token: string | undefined,
+  min: number,
+  max: number | undefined,
+): number | null {
+  if (!token) return null;
+  const value = Number(token);
+  if (!Number.isInteger(value) || value < min || (max !== undefined && value > max)) return null;
+  return value;
 }

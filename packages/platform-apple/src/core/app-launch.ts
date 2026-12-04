@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isCommandTimeoutError, execFailureDetails } from '@agent-device/host-kit/command';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { ensureHostDirectory, writeHostTextFile } from '@agent-device/host-kit/host-file';
@@ -41,8 +41,12 @@ const IOS_SIMULATOR_CONSOLE_CAPTURE_MS = 25_000;
 const IOS_SIMULATOR_LAUNCH_ARGS_WITH_URL_MESSAGE =
   '--launch-args is not supported with iOS simulator URL opens (simctl openurl ignores launch args). Launch the app first with --launch-args, then issue the URL open in a separate call.';
 
-/** Why an open failed because CoreSimulator never answered its `simctl openurl` within the bound. */
-export const IOS_SIMULATOR_OPENURL_TIMEOUT_REASON = 'ios-simulator-openurl-timeout';
+export const APP_LAUNCH_REASONS = {
+  // CoreSimulator did not answer `simctl openurl` in time, so the URL open failed.
+  simulatorOpenUrlTimeout: { reason: 'ios-simulator-openurl-timeout' },
+  // The bundle hosts an iOS system surface, which `open` refuses to launch as an app.
+  systemSurfaceHostNotOpenable: { reason: 'system-surface-host-not-openable' },
+} as const satisfies ReasonTable<'open'>;
 
 /**
  * A killed child answers nothing, so the bound cannot report whether the hand-off landed; the hint is
@@ -100,7 +104,10 @@ export async function openIosApp(
           await terminateIosSimulatorApp(device, bundleId);
         }
       }
-      await openIosSimulatorUrl(device, explicitUrl, undefined, options?.runnerOptions);
+      // An app launched first has already marked the keyboard intros for this open.
+      await openIosSimulatorUrl(device, explicitUrl, undefined, options?.runnerOptions, {
+        keyboardPrepared: shouldLaunchAppBeforeUrl,
+      });
       return;
     }
     const appBundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
@@ -164,13 +171,13 @@ async function openIosSimulatorUrl(
   url: string,
   launchArgs: string[] | undefined,
   runnerOptions?: AppleRunnerCommandOptions,
+  { keyboardPrepared = false } = {},
 ): Promise<void> {
   if (launchArgs && launchArgs.length > 0) {
     throw new AppError('INVALID_ARGS', IOS_SIMULATOR_LAUNCH_ARGS_WITH_URL_MESSAGE);
   }
   await ensureBootedSimulator(device);
-  const { prepareIosSimulatorAccessibility } = await import('./ios-simulator-accessibility.ts');
-  await prepareIosSimulatorAccessibility(device);
+  await prepareIosSimulatorForLaunch(device, { keyboard: !keyboardPrepared });
   const args = buildSimctlArgsForDevice(device, ['openurl', device.id, url]);
   try {
     await runXcrun(args, {
@@ -185,13 +192,26 @@ async function openIosSimulatorUrl(
       `xcrun simctl openurl did not answer within ${IOS_SIMULATOR_OPENURL_TIMEOUT_MS}ms.`,
       {
         ...error.details,
-        reason: IOS_SIMULATOR_OPENURL_TIMEOUT_REASON,
+        reason: APP_LAUNCH_REASONS.simulatorOpenUrlTimeout.reason,
         timeoutMs: IOS_SIMULATOR_OPENURL_TIMEOUT_MS,
         deviceId: device.id,
         hint: IOS_SIMULATOR_OPENURL_TIMEOUT_HINT,
       },
     );
   }
+}
+
+async function prepareIosSimulatorForLaunch(
+  device: DeviceInfo,
+  options: { keyboard: boolean },
+): Promise<void> {
+  const keyboard = options.keyboard
+    ? import('./ios-simulator-keyboard.ts').then((module) =>
+        module.prepareIosSimulatorKeyboardIntros(device),
+      )
+    : undefined;
+  const { prepareIosSimulatorAccessibility } = await import('./ios-simulator-accessibility.ts');
+  await Promise.all([keyboard, prepareIosSimulatorAccessibility(device)]);
 }
 
 export async function openIosDevice(device: DeviceInfo): Promise<void> {
@@ -239,7 +259,7 @@ async function assertNotSystemSurfaceHost(bundleId: string): Promise<void> {
     await import('@agent-device/contracts/ios-system-surface');
   if (!iosSystemSurfaceHost(bundleId)) return;
   throw new AppError('UNSUPPORTED_OPERATION', iosSystemSurfaceOpenRefusal(bundleId), {
-    reason: 'system-surface-host-not-openable',
+    reason: APP_LAUNCH_REASONS.systemSurfaceHostNotOpenable.reason,
     appBundleId: bundleId,
   });
 }
@@ -269,8 +289,7 @@ async function launchIosSimulatorApp(
 ): Promise<void> {
   await assertNotSystemSurfaceHost(bundleId);
   await ensureBootedSimulator(device);
-  const { prepareIosSimulatorAccessibility } = await import('./ios-simulator-accessibility.ts');
-  await prepareIosSimulatorAccessibility(device);
+  await prepareIosSimulatorForLaunch(device, { keyboard: true });
 
   let consecutiveFBSFailures = 0;
   const MAX_CONSECUTIVE_FBS_FAILURES = 3;
@@ -332,15 +351,19 @@ function buildIosSimulatorLaunchArgs(
   options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
 ): string[] {
   const args = ['launch'];
+  const launchArgs = options?.launchArgs;
+  const hasLaunchArgs = Boolean(launchArgs && launchArgs.length > 0);
   // `--console-pty` is the console mode this path needs: simctl writes the app's bytes to its own
   // stdout through a PTY, which is what the caller redirects. `--stdout=<path>`/`--stderr=<path>`
   // cannot substitute, because they resolve the given path inside the device's data container
   // rather than on the host. Verified on Xcode 27.1.
   if (options?.launchConsole) args.push('--console-pty');
-  if (options?.terminateRunningApp) args.push('--terminate-running-process');
+  // `simctl launch` on an already-running app brings the existing process forward and ignores
+  // launch arguments unless `--terminate-running-process` restarts it with the new argv.
+  if (options?.terminateRunningApp || hasLaunchArgs) args.push('--terminate-running-process');
   args.push(deviceId, bundleId);
-  if (options?.launchArgs && options.launchArgs.length > 0) {
-    args.push(...options.launchArgs);
+  if (launchArgs && launchArgs.length > 0) {
+    args.push(...launchArgs);
   }
   return args;
 }

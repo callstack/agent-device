@@ -13,7 +13,7 @@ import {
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import { observeAndroidLaunch } from './launch-observation.ts';
-import { ensureAndroidReady } from './readiness/runtime.ts';
+import { confirmAndroidDeviceOnline, ensureAndroidReady } from './readiness/runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -53,6 +53,10 @@ export function bindAndroidApplicationLifecycle(
     resolveOpenTarget: async (input) =>
       await host.androidApplications.resolveOpenTarget(device, input),
     prepareApplicationOpen: async (input) => {
+      if (!input.hasExistingSession && device.booted === true) {
+        await confirmAndroidDeviceOnline(host, device, input.execution.startupDeadlineAtMs, signal);
+        return;
+      }
       await ensureAndroidReady(
         host,
         device,
@@ -115,9 +119,6 @@ async function openAndroidApplication(
       device: binding.device,
       interactor: await binding.resolveInteractor(input.execution, relaunchOwner),
       positionals: [relaunchOwner],
-    }).catch(async (error: unknown) => {
-      const { passedAndroidRelaunchStopFences } = await import('./app-lifecycle.ts');
-      if (!passedAndroidRelaunchStopFences(error)) throw error;
     });
     timing.relaunchCloseDurationMs = elapsed(closeStartedAtMs);
   }
