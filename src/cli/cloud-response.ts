@@ -122,25 +122,40 @@ export function recordCloudServerProse<T extends object>(
   return error;
 }
 
+/** Whether the failure carries recorded server prose. A withheld failure carries none. */
+export function showsCloudServerProse(error: object): boolean {
+  return SERVER_PROSE.has(error);
+}
+
 /**
  * The failure to show: its server prose only when no credential appears in it.
  *
  * Threat model: this stops a cloud from accidentally echoing a credential into terminals and agent
  * transcripts, for example in an error message that quotes the request. A malicious cloud is out of
  * scope, because it already holds the credential and needs no echo to misuse it. So the matcher is
- * deliberately simple: every string the failure shows or was built from is joined, and both that text
- * and each credential are reduced to ASCII letters and digits after NFKC. A credential split across
- * fields, cut at the display limit, or spaced with punctuation or invisible characters still matches.
- * Any run of eight or more normalized characters of the credential's secret part withholds the
- * prose, so a partial echo whose punctuation leaves fewer than eight is shown; that is accepted. The
- * known public type prefix, such as `adc_refresh_`, is not secret, so mentioning it alone never does.
+ * deliberately simple: every string the failure shows or was built from is viewed on its own, and the
+ * same views of all of them are joined, so a credential split across fields still matches while
+ * terminal formatting in one field cannot swallow text in the next. A view that holds a credential
+ * literally withholds the prose. Otherwise each view and each credential are reduced to ASCII letters
+ * and digits after NFKC, so a credential cut at the display limit or spaced with punctuation or
+ * invisible characters still matches. Any run of eight or more normalized characters of the
+ * credential's secret part withholds the prose, so a partial echo whose punctuation leaves fewer than
+ * eight is shown; that is accepted. The known public type prefix, such as `adc_refresh_`, is not
+ * secret, so mentioning it alone never does.
  */
 export function withholdRevealingProse(error: AppError, credentials: readonly string[]): AppError {
   const recorded = SERVER_PROSE.get(error);
   if (!recorded) return error;
-  const shown = collectStrings([recorded.fields, error.message, error.details]);
-  const texts = proseViews(shown.join('')).map(comparable);
+  const fieldViews = collectStrings([recorded.fields, error.message, error.details]).map(
+    proseViews,
+  );
+  const joinedViews = PROSE_VIEW_KINDS.map((kind) =>
+    fieldViews.map((views) => views[kind]).join(''),
+  );
+  const views = [...new Set([...fieldViews.flat(), ...joinedViews])];
+  const texts = views.map(comparable);
   return credentials.some((credential) => {
+    if (credential && views.some((view) => view.includes(credential))) return true;
     const secret = comparable(secretPart(credential));
     return texts.some((text) => revealsSecret(text, secret));
   })
@@ -155,20 +170,23 @@ const TERMINAL_FORMATTING =
   // eslint-disable-next-line no-control-regex
   /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)?|\u001b[@-Z\\-_]/g;
 
+// Each decode round, as sent and with terminal formatting removed.
+const PROSE_VIEW_KINDS = Array.from({ length: 2 * (MAX_PERCENT_DECODE_ROUNDS + 1) }, (_, k) => k);
+
 /**
  * The text as the server sent it, and as a reader would see it: percent-decoded up to a few rounds,
  * and with terminal formatting removed. Escape digits and color parameters are letters and digits
  * after normalization, so without these views they would split an echoed credential into runs too
- * short to match. Each view is no longer than the text, and there are at most ten.
+ * short to match. Views are indexed by kind, so the same kind of every field can be joined. A text
+ * with fewer decode rounds repeats its last one. Each view is no longer than the text.
  */
 function proseViews(text: string): string[] {
   const decoded = [text];
   for (let round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round += 1) {
     const last = decoded.at(-1)!;
-    if (!/%[0-9a-f]{2}/i.test(last)) break;
-    decoded.push(decodePercentEscapes(last));
+    decoded.push(/%[0-9a-f]{2}/i.test(last) ? decodePercentEscapes(last) : last);
   }
-  return [...new Set(decoded.flatMap((view) => [view, view.replaceAll(TERMINAL_FORMATTING, '')]))];
+  return decoded.flatMap((view) => [view, view.replaceAll(TERMINAL_FORMATTING, '')]);
 }
 
 /** Decodes each run of percent escapes, as UTF-8 when it is valid and byte by byte otherwise. */

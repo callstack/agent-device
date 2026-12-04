@@ -54,6 +54,23 @@ test.each<[string, Record<string, unknown>]>([
   expect(error.details).toEqual({ status: 422 });
 });
 
+test('an unterminated escape in one field cannot hide a colored echo in the next', async () => {
+  const error = await refused(404, {
+    message: 'Sessions are paused.',
+    detail: 'see \u001b]8;;',
+    hint: 'Zq7/Lm\u001b[0m+Px4\u001b[1m=Rt',
+  });
+  expect(error.message).toBe(GENERIC);
+  expect(error.details).toEqual({ status: 404 });
+});
+
+test('withholds a URL-encoded key that has no letters or digits', async () => {
+  const opaque = '/+=?&/+=?&';
+  const error = await refused(422, { message: `bad key ${encodeURIComponent(opaque)}` }, opaque);
+  expect(error.message).toBe(GENERIC);
+  expect(error.details).toEqual({ status: 422 });
+});
+
 test('keeps server text whose percent escapes and colors reveal no credential', async () => {
   const error = await refused(422, { message: 'Use 50%25 less \u001b[1mmemory\u001b[0m.' });
   expect(error.message).toBe(`${GENERIC.slice(0, -1)}: Use 50%25 less  [1mmemory [0m.`);
