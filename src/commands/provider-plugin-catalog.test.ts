@@ -3,7 +3,11 @@ import {
   providerPluginAdmission,
   providerPluginDeclarations,
 } from '@agent-device/contracts/provider-plugin-catalog';
+import { firstPartyPluginPackages } from '@agent-device/contracts/plugin-installation';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
 import { providerPluginHelp, providerPluginInstallCommand } from './provider-plugin-catalog.ts';
 
@@ -70,7 +74,15 @@ test('the catalog names which plugin providers a route must admit itself', () =>
   // Limrun is the one provider the core ships no runtime for, so a route driving its connection
   // refuses it without the plugin. Every other row keeps the route's own admission.
   assert.equal(providerPluginAdmission('limrun'), 'provider');
-  for (const provider of ['aws-device-farm', 'browserstack', 'revyl', 'testmu', 'webos', 'tizen']) {
+  for (const provider of [
+    'adc',
+    'aws-device-farm',
+    'browserstack',
+    'revyl',
+    'testmu',
+    'webos',
+    'tizen',
+  ]) {
     assert.equal(providerPluginAdmission(provider), 'route', provider);
   }
   assert.equal(providerPluginAdmission(undefined), 'route');
@@ -85,4 +97,23 @@ test('help gives nightly and stable users the same plugin selectors as recovery'
     assert.ok(stable.includes(`connect ${provider}; @agent-device/${provider})`));
   }
   assert.ok(nightly.includes(`TestMu AI (connect testmu; @agent-device/testmu)`));
+});
+
+test('every publishable workspace plugin is a first-party package that a bare install pins', () => {
+  const packagesDir = fileURLToPath(new URL('../../packages/', import.meta.url));
+  const publishedPlugins = fs
+    .readdirSync(packagesDir)
+    .map((entry) => path.join(packagesDir, entry, 'package.json'))
+    .filter((manifest) => fs.existsSync(manifest))
+    .map((manifest) => JSON.parse(fs.readFileSync(manifest, 'utf8')))
+    .filter((manifest) => manifest.private !== true && manifest.exports?.['./agent-device'])
+    .map((manifest) => manifest.name as string)
+    .sort();
+  assert.ok(publishedPlugins.includes('@agent-device/adc'));
+  const firstParty = new Set(firstPartyPluginPackages());
+  assert.deepEqual(
+    publishedPlugins.filter((name) => !firstParty.has(name)),
+    [],
+    'Add each published plugin to its catalog in @agent-device/contracts, or a bare plugins add resolves npm latest',
+  );
 });

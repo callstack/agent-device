@@ -292,3 +292,24 @@ test('composition shutdown is the only route the daemon uses: it shuts every run
 
   assert.equal(fs.readFileSync(log, 'utf8'), 'runtime;dispose;');
 });
+
+test('a hosted session naming an absent third-party plugin prints a bare install command', async () => {
+  // Source builds tag first-party installs with their channel; a third-party name has no such tag.
+  const { env } = pluginHome();
+  const host = { env, cwd: process.cwd() };
+  await assert.rejects(
+    composeDaemonProviders(host, createPlatformPluginHost(host, host.cwd), {
+      plugin: '@acme/hosted-devices',
+      input: {} as never,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.reason, 'cloud_plugin_required');
+      assert.match(
+        String(error.details?.hint),
+        /with agent-device plugins add @acme\/hosted-devices, or from/,
+      );
+      return true;
+    },
+  );
+});
