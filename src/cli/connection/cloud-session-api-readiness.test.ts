@@ -193,3 +193,26 @@ test('a receipt device refused with 422 falls back to the time alone, and keeps 
     { elapsedMs: 10 },
   ]);
 });
+
+test.each([429, 408])(
+  'a %i on the receipt retry without the device keeps the receipt for later',
+  async (status) => {
+    const statuses = [422, status];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: statuses.shift() })),
+    );
+    const refused = vi.fn(async () => undefined);
+    await expect(
+      postCloudReadinessReceipt(
+        access,
+        response.id,
+        'cloud-key',
+        10,
+        { model: 'Pixel 9' },
+        refused,
+      ),
+    ).resolves.toBe('unconfirmed');
+    expect(refused).toHaveBeenCalledOnce();
+  },
+);

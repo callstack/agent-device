@@ -17,6 +17,8 @@ export type ReadinessReceiptOutcome = 'accepted' | 'rejected' | 'unconfirmed';
  * 404, 409 and 422 reject it for good. Any other answer leaves the receipt for a later attempt.
  * A cloud API that predates the receipt device refuses it with 422, so a receipt with a device
  * that gets 422 is sent once more without it: the readiness time is never lost to the device.
+ * `onDeviceRefused` runs before that retry, so the caller can save the receipt without the device
+ * and a later attempt sends the time alone. The retry drops the receipt only on a final 4xx.
  */
 export async function postCloudReadinessReceipt(
   access: CloudAccess,
@@ -24,13 +26,15 @@ export async function postCloudReadinessReceipt(
   key: string,
   elapsedMs: number | null,
   device?: CloudReceiptDevice,
+  onDeviceRefused?: () => Promise<void>,
 ): Promise<ReadinessReceiptOutcome> {
   if (!isSessionId(id)) throw invalidSession();
   assertSafeAllocationId(id, access);
   const status = await sendReadinessReceipt(access, id, key, { elapsedMs, device });
   if (status === 422 && device) {
+    await onDeviceRefused?.();
     const fallback = await sendReadinessReceipt(access, id, key, { elapsedMs });
-    if (fallback !== undefined && fallback >= 400 && fallback < 500) return 'rejected';
+    if (isFinalClientError(fallback)) return 'rejected';
     return readinessReceiptOutcome(fallback);
   }
   return readinessReceiptOutcome(status);
@@ -40,6 +44,11 @@ function readinessReceiptOutcome(status: number | undefined): ReadinessReceiptOu
   if (status === 204 || status === 200) return 'accepted';
   if (status === 404 || status === 409 || status === 422) return 'rejected';
   return 'unconfirmed';
+}
+
+/** A 4xx that a later attempt cannot change: not a timeout (408) or a rate limit (429). */
+function isFinalClientError(status: number | undefined): boolean {
+  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 /** The status of one receipt post, or nothing when no answer arrived. */

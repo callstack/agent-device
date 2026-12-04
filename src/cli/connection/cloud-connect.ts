@@ -324,6 +324,8 @@ async function sendHostedReceipt(
     record.generation,
     record.receipt.elapsedMs,
     record.receipt.device,
+    // Saved before the retry, so a later attempt sends the time alone even if this one stops.
+    async () => await tryWithConnectionLock(location, () => forgetReceiptDevice(location, record)),
   );
   if (outcome === 'unconfirmed') return;
   const forget = () => {
@@ -333,6 +335,14 @@ async function sendHostedReceipt(
     writeCloudConnection(location, rest);
   };
   await tryWithConnectionLock(location, forget);
+}
+
+/** Keeps the generation's saved receipt without the device that the cloud API refused. */
+function forgetReceiptDevice(location: ConnectionLocation, record: CloudConnectionRecord): void {
+  const current = readCloudConnectionQuietly(location);
+  if (current?.generation !== record.generation || !current.receipt?.device) return;
+  const { device: _device, ...receipt } = current.receipt;
+  writeCloudConnection(location, { ...current, receipt });
 }
 
 /** The longest a command waits at exit for the receipt; a later delivery retries it. */
