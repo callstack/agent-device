@@ -162,11 +162,7 @@ export function renderConnectSuccess(options: {
   }
   if (readiness.device) lines.push(renderDevice(readiness.device));
   if (readiness.app) lines.push(renderApp(state, readiness.app, env));
-  lines.push(
-    options.hostedReadiness
-      ? renderHostedReadiness(options.hostedReadiness)
-      : readiness.preparationMessage,
-  );
+  lines.push(...renderReadinessLines(options.hostedReadiness, readiness.preparationMessage));
   lines.push('Next:');
   lines.push(...readiness.nextSteps.map((step) => `  ${step}`));
   lines.push(...(readiness.notes ?? []));
@@ -180,8 +176,26 @@ function renderVendorFallback(vendor: string, unavailable: string[]): string {
   return `Using ${vendor}. ${unavailable.join(', ')} ${verb} unavailable.`;
 }
 
-/** A hosted connection answered a fresh OS read on its device; elapsed is null after a restart. */
-export type HostedReadinessResult = { elapsedMs: number | null };
+/**
+ * A hosted connection answered a fresh OS read on its device; elapsed is null after a restart.
+ * `device` is the granted device, when its model or OS is known.
+ */
+export type HostedReadinessResult = {
+  elapsedMs: number | null;
+  device?: { model?: string; osVersion?: string };
+};
+
+/** The granted device and readiness lines of a hosted connection, or the preparation message. */
+function renderReadinessLines(
+  hosted: HostedReadinessResult | undefined,
+  preparationMessage: string,
+): string[] {
+  if (!hosted) return [preparationMessage];
+  const device = hosted.device
+    ? [`Device: ${[hosted.device.model, hosted.device.osVersion].filter(Boolean).join(', ')}`]
+    : [];
+  return [...device, renderHostedReadiness(hosted)];
+}
 
 function renderHostedReadiness({ elapsedMs }: HostedReadinessResult): string {
   const elapsed = elapsedMs === null ? '' : ` in ${(elapsedMs / 1_000).toFixed(1)}s`;
@@ -222,7 +236,13 @@ export function serializeConnectionState(options: {
           viewerAvailable: state.cloudSession.viewerAvailable === true,
           ...(options.fallbackFrom?.length ? { fallbackFrom: options.fallbackFrom } : {}),
           ...(options.hostedReadiness
-            ? { ready: true, readyElapsedMs: options.hostedReadiness.elapsedMs }
+            ? {
+                ready: true,
+                readyElapsedMs: options.hostedReadiness.elapsedMs,
+                ...(options.hostedReadiness.device
+                  ? { grantedDevice: options.hostedReadiness.device }
+                  : {}),
+              }
             : {}),
         }
       : {}),
