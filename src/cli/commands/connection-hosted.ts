@@ -159,15 +159,37 @@ export async function connectHostedCloud(
   // Refuse invalid options before sign-in.
   readCloudSessionRequest(flags);
   const timings = startConnectTimings();
-  // Sign-in time is outside the budget: the clock starts once a credential is in hand.
-  const access = await timings.measure('auth', () =>
-    resolveHostedCloudAccess({
-      env: host.env,
-      noLogin: flags.noLogin,
-      stateDir: location.stateDir,
-      interactive: true,
-    }),
-  );
+  try {
+    // Sign-in time is outside the budget: the clock starts once a credential is in hand.
+    const access = await timings.measure('auth', () =>
+      resolveHostedCloudAccess({
+        env: host.env,
+        noLogin: flags.noLogin,
+        stateDir: location.stateDir,
+        interactive: true,
+      }),
+    );
+    return await connectSignedIn(params, location, { ...options, access, timings });
+  } finally {
+    // A failed connect reports the stages it ran too.
+    reportConnectTimings(timings, location.session);
+  }
+}
+
+/** Spends one budget on the lock, allocation, lease, readiness check and publication. */
+async function connectSignedIn(
+  params: ConnectionCommandParams,
+  location: ConnectionLocation,
+  options: {
+    save: SaveConnectProfile;
+    writeRevalidated: WriteRevalidated;
+    activeConnectionConflict: (previous: RemoteConnectionState) => AppError;
+    access: HostedCloudAccess;
+    timings: ConnectTimings;
+  },
+): Promise<boolean> {
+  const { flags, host } = params;
+  const { access, timings } = options;
   const interrupt = new AbortController();
   const onInterrupt = () => interrupt.abort();
   process.once('SIGINT', onInterrupt);
@@ -205,11 +227,7 @@ export async function connectHostedCloud(
               ? options.activeConnectionConflict(previous)
               : cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
           }
-          return await revalidateHostedConnection(params, connection, budget, {
-            ...options,
-            access,
-            timings,
-          });
+          return await revalidateHostedConnection(params, connection, budget, options);
         }
         // A forced hosted replacement ends the previous allocation before it creates the next one.
         if (record || previous?.cloudSession) {
@@ -220,13 +238,7 @@ export async function connectHostedCloud(
             location.session,
           );
         }
-        return await connectCloudProfile(params, location, {
-          request,
-          access,
-          budget,
-          timings,
-          ...options,
-        });
+        return await connectCloudProfile(params, location, { request, budget, ...options });
       },
       () => refuseContendedConnection(location, 'connect'),
       {
@@ -234,7 +246,7 @@ export async function connectHostedCloud(
         signal: budget.signal,
         mapError: (error) => budget.stopError('lock', error) ?? error,
       },
-    );
+    ).finally(endLockWait);
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
     if (committed) {
@@ -242,7 +254,6 @@ export async function connectHostedCloud(
     }
     return connected;
   } finally {
-    reportConnectTimings(timings, location.session);
     process.off('SIGINT', onInterrupt);
     budget.dispose();
   }
@@ -370,7 +381,7 @@ async function connectCloudProfile(
     }
   } catch (error) {
     const record = readCloudConnectionQuietly(location);
-    const cleanup = await closeWithin(params, location, access);
+    const cleanup = await timings.measure('cleanup', () => closeWithin(params, location, access));
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
     if (error instanceof AppError) {
       error.details = {

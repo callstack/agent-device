@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, selectPlugin } from '@agent-device/test-kit';
 import type { DaemonResponse } from '@agent-device/daemon-client';
-import { writeCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import {
+  withConnectionLock,
+  writeCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
 import { hostedReadinessReply, runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 import {
   cloudEnv,
@@ -59,9 +62,13 @@ const LEASE_MS = 300;
 const DEVICES_MS = 40;
 const SETTINGS_MS = 120;
 const RECEIPT_MS = 90;
+const REATTACH_MS = 250;
 
-/** A cloud API that answers the create with `session` after `CREATE_MS` on the fake clock. */
-function stubTimedCloudApi(session: Record<string, unknown>) {
+/**
+ * A cloud API that answers the create with `session` after `CREATE_MS` on the fake clock, and a
+ * reattach with `reattach` after `REATTACH_MS`.
+ */
+function stubTimedCloudApi(session: Record<string, unknown>, reattach?: Record<string, unknown>) {
   const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
     if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
       clock += RECEIPT_MS;
@@ -70,6 +77,10 @@ function stubTimedCloudApi(session: Record<string, unknown>) {
     if (init.method === 'POST') {
       clock += CREATE_MS;
       return Response.json(session, { status: 201 });
+    }
+    if (init.method === 'GET' && reattach && url.searchParams.get('attach') === '1') {
+      clock += REATTACH_MS;
+      return Response.json(reattach);
     }
     if (init.method === 'GET') return Response.json({ id: session.id, state: 'running' });
     return new Response(null, { status: 204 });
@@ -143,11 +154,8 @@ test('a proxy front connect reports the lease apart from the readiness probe', a
   expect(timings).toContainEqual({ stage: 'probe', ms: SETTINGS_MS });
 });
 
-test('a plugin connect reports the lease its attachment daemon takes', async () => {
-  const home = mkdtempForTestSync('hosted-timings-home-');
-  installFixturePlugin(home);
-  const env = { ...cloudEnv(), AGENT_DEVICE_HOME: home };
-  stubTimedCloudApi({
+function pluginSession(token: string) {
+  return {
     ...hostedDevice,
     vendor: 'provider-b',
     transport: 'plugin',
@@ -155,18 +163,27 @@ test('a plugin connect reports the lease its attachment daemon takes', async () 
     attach: {
       kind: 'plugin',
       plugin: PLUGIN,
-      token: 'fixture-scoped-credential',
+      token,
       expiresAt: hostedDevice.deadlineAt,
       proxyPath: `/v1/sessions/${hostedDevice.id}/fixture`,
       data: { form: 'mobile' },
     },
-  });
+  };
+}
 
-  const result = await runCliCapture(
-    ['connect', 'cloud', '--platform', 'android', '--vendor', 'provider-b', '--json'],
-    timed(readiness),
-    { env },
-  );
+function pluginEnv() {
+  const home = mkdtempForTestSync('hosted-timings-home-');
+  installFixturePlugin(home);
+  return { ...cloudEnv(), AGENT_DEVICE_HOME: home };
+}
+
+const connectPlugin = ['connect', 'cloud', '--platform', 'android', '--vendor', 'provider-b'];
+
+test('a plugin connect reports the lease its attachment daemon takes', async () => {
+  const env = pluginEnv();
+  stubTimedCloudApi(pluginSession('fixture-scoped-credential'));
+
+  const result = await runCliCapture([...connectPlugin, '--json'], timed(readiness), { env });
 
   const timings = timingsOf(result.stdout);
   expect(timings.map(({ stage }) => stage)).toEqual([
@@ -248,10 +265,117 @@ test('the debug log adds the receipt that follows the result', async () => {
     env: cloudEnv(),
   });
 
-  const line = result.stderr.split('\n').find((entry) => entry.includes('hosted_connect_timings'));
-  expect(line, result.stderr).toBeDefined();
-  expect(JSON.parse(line!.slice(line!.indexOf('{'))).data.timings).toContainEqual({
+  expect(loggedTimings(result.stderr)).toContainEqual({
     stage: 'receipt',
     ms: RECEIPT_MS,
   });
+});
+
+test('a renewal during the probe follows the first probe, and the repeated probe adds to its entry', async () => {
+  const env = pluginEnv();
+  stubTimedCloudApi(
+    pluginSession('fixture-scoped-credential-1'),
+    pluginSession('fixture-scoped-credential-2'),
+  );
+  expect(
+    (await runCliCapture([...connectPlugin, '--json'], timed(readiness), { env })).code,
+  ).toBeNull();
+  clock = 0;
+  let rejected = false;
+
+  const retried = await runCliCapture(
+    [...connectPlugin, '--json'],
+    timed((req) => {
+      if (req.command !== 'settings' || rejected) return readiness(req);
+      rejected = true;
+      return {
+        ok: false,
+        error: {
+          code: 'COMMAND_FAILED',
+          message: 'The scoped credential was rejected.',
+          details: { reason: 'cloud_attachment_token_rejected' },
+        },
+      };
+    }),
+    { env },
+  );
+
+  const timings = timingsOf(retried.stdout);
+  expect(timings.map(({ stage }) => stage)).toEqual([
+    'auth',
+    'lock',
+    'plugins',
+    'attach',
+    'lease',
+    'probe',
+    'renewal',
+  ]);
+  expect(timings).toContainEqual({ stage: 'probe', ms: 2 * SETTINGS_MS });
+  expect(timings).toContainEqual({ stage: 'renewal', ms: REATTACH_MS });
+});
+
+/** The stages that `--debug` logs once the connect settles. */
+function loggedTimings(stderr: string) {
+  const line = stderr.split('\n').find((entry) => entry.includes('hosted_connect_timings'));
+  expect(line, stderr).toBeDefined();
+  return JSON.parse(line!.slice(line!.indexOf('{'))).data.timings as Array<{
+    stage: string;
+    ms: number;
+  }>;
+}
+
+test('a connect without a credential still logs its sign-in stage', async () => {
+  const { AGENT_DEVICE_CLOUD_API_KEY: _key, ...env } = cloudEnv();
+
+  const result = await runCliCapture([...connectArgs, '--no-login', '--debug'], timed(readiness), {
+    env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined },
+  });
+
+  expect(result.code).toBe(1);
+  expect(loggedTimings(result.stderr)).toEqual([{ stage: 'auth', ms: 0 }]);
+});
+
+test('a connect refused at a held lock still logs the lock wait', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  stubTimedCloudApi(hostedDevice);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let acquired!: () => void;
+  const holding = new Promise<void>((resolve) => (acquired = resolve));
+  const holder = withConnectionLock(location.stateDir, location.session, async () => {
+    acquired();
+    await held;
+  });
+  await holding;
+
+  const result = await runCliCapture([...connectArgs, '--debug'], timed(readiness), { env });
+  release();
+  await holder;
+
+  expect(result.code).toBe(1);
+  expect(loggedTimings(result.stderr).map(({ stage }) => stage)).toEqual(['auth', 'lock']);
+});
+
+test('a failed connect logs the rollback as cleanup', async () => {
+  stubTimedCloudApi(hostedDevice);
+
+  const result = await runCliCapture(
+    [...connectArgs, '--debug'],
+    timed((req) =>
+      req.command === 'settings' ? { ok: true, data: { setting: 'text-size' } } : readiness(req),
+    ),
+    { env: cloudEnv() },
+  );
+
+  expect(result.code).toBe(1);
+  expect(loggedTimings(result.stderr).map(({ stage }) => stage)).toEqual([
+    'auth',
+    'lock',
+    'plugins',
+    'create',
+    'attach',
+    'probe',
+    'cleanup',
+  ]);
 });

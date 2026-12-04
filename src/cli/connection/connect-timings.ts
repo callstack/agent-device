@@ -1,7 +1,7 @@
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 
 /**
- * The client stages of a hosted connect, in the order they run. `create` covers the create request
+ * The client stages of a hosted connect. `create` covers the create request
  * and the grant: the cloud API answers it once a device is allocated. `lease` includes the first
  * connection to the attached daemon. `receipt` runs after the result is written, so only the
  * diagnostic reports it.
@@ -21,7 +21,11 @@ export type ConnectStage =
 
 export type ConnectTiming = { stage: ConnectStage; ms: number };
 
-/** Monotonic per-stage durations of one connect. A stage that did not run has no entry. */
+/**
+ * Monotonic per-stage durations of one connect, in the order each stage first ran. A stage that runs
+ * again, such as the probe after a renewal, adds to its first entry. A stage that did not run has
+ * no entry.
+ */
 export type ConnectTimings = {
   measure<T>(stage: ConnectStage, run: () => Promise<T>): Promise<T>;
   /** Starts a stage that ends where another call begins, such as a lock wait. */
