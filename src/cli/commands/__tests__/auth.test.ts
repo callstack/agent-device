@@ -319,6 +319,98 @@ test('auth login succeeds when the exchange of its expired approval token gets 5
   }
 });
 
+const NON_INTERACTIVE_ENV = {
+  AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example.test',
+  CI: 'true',
+};
+
+function stubRefresh(answer: () => Response | Promise<Response>) {
+  const paths: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: URL | RequestInfo) => {
+      paths.push(new URL(String(input)).pathname);
+      return await answer();
+    }),
+  );
+  return paths;
+}
+
+test('auth login in a non-interactive shell reports a session the cloud accepts and exits 0', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-existing-');
+  writeStoredCliSession(stateDir, { accountId: 'acct-9', expiresAt: '2099-01-01T00:00:00.000Z' });
+  const paths = stubRefresh(() =>
+    jsonResponse({ accessToken: 'access-token-live', expiresAt: '2099-01-01T00:00:00.000Z' }),
+  );
+
+  const text = await runCliCapture(['auth', 'login', '--state-dir', stateDir], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(text.code, null);
+  assert.equal(
+    text.stdout,
+    'Already authenticated with cloud CLI session for account acct-9.\nRun agent-device auth login --force to sign in again.\n',
+  );
+  const json = await runCliCapture(['auth', 'login', '--state-dir', stateDir, '--json'], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(json.code, null);
+  const { data } = JSON.parse(json.stdout);
+  assert.deepEqual(
+    { alreadyAuthenticated: data.alreadyAuthenticated, accountId: data.accountId },
+    { alreadyAuthenticated: true, accountId: 'acct-9' },
+  );
+  assert.deepEqual(paths, [
+    '/api/control-plane/cli-session/refresh',
+    '/api/control-plane/cli-session/refresh',
+  ]);
+});
+
+test.each([
+  ['a 401', () => new Response('{}', { status: 401 })],
+  ['a 403', () => new Response('{}', { status: 403 })],
+  ['a revocation', () => jsonResponse({ status: 'revoked' })],
+])('auth login treats %s from the cloud as no session', async (_, answer) => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-revoked-');
+  writeStoredCliSession(stateDir, { expiresAt: '2099-01-01T00:00:00.000Z' });
+  stubRefresh(answer);
+  const result = await runCliCapture(['auth', 'login', '--state-dir', stateDir], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /cannot perform interactive login in CI/);
+  assert.doesNotMatch(result.stdout, /Already authenticated/);
+});
+
+test('auth login says a session it cannot verify was not verified', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-offline-');
+  writeStoredCliSession(stateDir, { expiresAt: '2099-01-01T00:00:00.000Z' });
+  stubRefresh(() => {
+    throw new TypeError('fetch failed');
+  });
+  const result = await runCliCapture(['auth', 'login', '--state-dir', stateDir, '--json'], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(result.code, 1);
+  const { error } = JSON.parse(result.stdout);
+  assert.equal(error.message, 'The stored cloud CLI session could not be verified.');
+  assert.equal(error.details.reason, 'cli_session_unverified');
+});
+
+test.each([
+  ['--force', { expiresAt: '2099-01-01T00:00:00.000Z' }, ['--force']],
+  ['an expired session', { expiresAt: '2001-01-01T00:00:00.000Z' }, []],
+  ['another cloud origin', { cloudBaseUrl: 'https://other.example.test' }, []],
+] as const)('auth login with %s still needs an interactive login', async (_, session, extra) => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-relogin-');
+  writeStoredCliSession(stateDir, session);
+  const result = await runCliCapture(['auth', 'login', '--state-dir', stateDir, ...extra], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /cannot perform interactive login in CI/);
+});
+
 test('auth logout removes a stored session and reports it', async () => {
   const stateDir = mkdtempForTestSync('agent-device-auth-logout-removed-');
   writeStoredCliSession(stateDir);

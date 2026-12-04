@@ -179,7 +179,7 @@ Aliases: `launch`, `relaunch`.
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
 | `--os <version\|range>` | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
@@ -220,7 +220,7 @@ agent-device close [app] [--save-script [path]] [--force, --overwrite] [--shutdo
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
 | `--save-script [path]` | Arm evidence capture on open, publish the armed recording on close; close --save-script alone (without an armed open) is rejected — start with open --save-script, or use session save-script mid-session. Optional custom output path. On Windows, absolute paths need a drive letter or ordinary UNC share. |
 | `--shutdown` | close, disconnect: also shut down the session device where supported; a Limrun instance agent-device created is deleted with its data, an attached one keeps running. close also releases a lease or attachment kept on close |
 
@@ -1477,7 +1477,7 @@ agent-device replay <path> | replay export <file.ad> [--out <path>]
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
 | `--metro-port <port>` | Session-scoped Metro/debug port hint; on an emulator/simulator the host defaults to the loopback alias, physical devices still need --metro-host |
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
@@ -2607,7 +2607,7 @@ agent-device snapshot -i
 agent-device disconnect
 ```
 
-Use `--vendor <id>` to select a vendor. Use `--max-minutes <minutes>` to request a duration. The JSON output includes the rental deadline. Pass `--show-viewer` to open the live viewer in your browser.
+Use `--vendor <id>` to select a vendor. Without `--platform`, `connect cloud` reads the catalog after sign-in, within the connect budget, and uses the vendor's platform when exactly one of its platforms is one `connect cloud` can book (`ios` or `android`). Otherwise it fails and lists the bookable platforms the vendor offers, or says it offers none and points to `connect cloud list`. Use `--max-minutes <minutes>` to request a duration. The JSON output includes the rental deadline. Pass `--show-viewer` to open the live viewer in your browser.
 
 Use `--max-usd <decimal>` to cap what the session can charge, for example `--max-usd 0.50`. Pass a positive amount in USD with at most six decimal places. The flag is CLI-only: a project config file cannot set it. The capped request uses a separate endpoint, and a server without that endpoint fails with `budget_cap_unsupported` before it starts a device. The CLI never retries without the cap. A cap can shorten the session below `--max-minutes`.
 
@@ -2617,7 +2617,7 @@ One budget covers the whole connect. It starts after sign-in succeeds, so the ti
 
 While `connect` waits, it prints progress on stderr: `allocating`, `waiting on rate limit`, `waiting for lease`, and `checking device`. The session deadline appears when the cloud service reports it. With `--json`, stdout contains one result when the command finishes. A ready result has `ready: true` and `readyElapsedMs`, the milliseconds from sign-in to the device reply. The result also has `timings`, one `{stage, ms}` entry per client stage that ran: `auth`, `lock`, `cleanup`, `plugins`, `create` (the create request and the device grant), `renewal`, `attach`, `lease` (with the first connection to the hosted daemon), `probe`, and `commit`. Entries follow the order in which each stage first ran. A stage that runs again, such as the probe after a credential renewal, adds its time to its first entry. A stage that did not run has no entry. A failed connect logs its stages with `--debug`. `--verbose` prints the same timings in human output, and `--debug` also logs the readiness `receipt`, which is sent after the result. When the granted device's model or OS version is known, the human output prints it on a `Device:` line, and the JSON result has `grantedDevice` with whichever of `model` and `osVersion` is known. Without a lease, `model` is the model or name that the hosted daemon lists for the attached device. A lease that names no device reports none.
 
-If the device does not become ready, `connect` tries to end the lease and the hosted session, and fails with exit status 1, or 130 after Ctrl-C. `error.details.cleanup` is `released` when both the lease and the hosted session ended, or `unconfirmed` when either could not be confirmed. For `unconfirmed`, run `disconnect` to try again; while the hosted broker is still allocating, it cannot end the session yet, so retry after the allocation finishes. Whatever remains ends by itself: a proxy-front lease after its heartbeat TTL (about 5 minutes), and the hosted session at its deadline. `error.details.stage` names the step: `lock`, `allocation`, `lease`, `probe`, or `publish`. `error.details.reason` names the cause:
+If the device does not become ready, `connect` tries to end the lease and the hosted session, and fails with exit status 1, or 130 after Ctrl-C. `error.details.cleanup` is `released` when both the lease and the hosted session ended, or `unconfirmed` when either could not be confirmed. For `unconfirmed`, run `disconnect` to try again; while the hosted broker is still allocating, it cannot end the session yet, so retry after the allocation finishes. Whatever remains ends by itself: a proxy-front lease after its heartbeat TTL (about 5 minutes), and the hosted session at its deadline. `error.details.stage` names the step: `catalog` (the vendor's platform lookup), `lock`, `allocation`, `lease`, `probe`, or `publish`. `error.details.reason` names the cause:
 
 | Reason | Meaning |
 | --- | --- |
@@ -2766,7 +2766,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--aws-app-arn <arn>` | AWS Device Farm app ARN attached to hosted remote access sessions |
 | `--aws-region <region>` | AWS region for Device Farm API calls |
 | `--aws-interaction-mode INTERACTIVE\|NO_VIDEO\|VIDEO_ONLY` | AWS Device Farm remote access interaction mode |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
 | `--no-login` | Connect: fail instead of starting implicit cloud login |
 | `--vendor <id>` | Connect cloud: choose a device vendor |
 | `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes |
@@ -2813,8 +2813,22 @@ If agent-device cannot read or parse a session's own saved connection file or th
 Manage cloud login state.
 
 ```bash
-agent-device auth status|login|logout
+agent-device auth status|login [--force]|logout
 ```
+
+**`auth status`**
+
+Reads no options.
+
+**`auth login`**
+
+| Option | What it does |
+| --- | --- |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
+
+**`auth logout`**
+
+Reads no options.
 
 Exact behavior: `agent-device help auth`.
 
@@ -2854,7 +2868,7 @@ Reads no options.
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
 
 Exact behavior: `agent-device help session`.
 
@@ -2923,26 +2937,8 @@ Run `agent-device mcp` from an MCP client that supports direct tools. Configure 
 Manage installed provider plugins.
 
 ```bash
-agent-device plugins list [--state-dir <path>]|add <package[@version]|path.tgz>|update <package>|remove <package>
+agent-device plugins list|add <package[@version]|path.tgz>|update <package>|remove <package> [--state-dir <path>]
 ```
-
-**`plugins list`**
-
-| Option | What it does |
-| --- | --- |
-| `--state-dir <path>` | Daemon state directory (defaults to ~/.agent-device for packages, or a worktree-scoped dev dir from source) |
-
-**`plugins add`**
-
-Reads no options.
-
-**`plugins update`**
-
-Reads no options.
-
-**`plugins remove`**
-
-Reads no options.
 
 Exact behavior: `agent-device help plugins`.
 

@@ -56,6 +56,7 @@ export const LIMRUN: ProviderPluginDeclaration = {
 };
 
 const PROVIDER_PLUGIN_CATALOG: readonly ProviderPluginDeclaration[] = [
+  { provider: 'adc', package: '@agent-device/adc', label: 'ADC' },
   AWS_DEVICE_FARM,
   BROWSERSTACK,
   LIMRUN,

@@ -161,6 +161,85 @@ test.each(['stdout', 'stderr'])(
   },
 );
 
+test('a matching release missing from npm tells the user to update agent-device on its channel', async () => {
+  const { env } = pluginHome();
+  vi.mocked(runCmd).mockRejectedValue(
+    new AppError('COMMAND_FAILED', 'npm install failed', {
+      stdout: JSON.stringify({
+        error: {
+          code: 'ETARGET',
+          summary:
+            'No matching version found for @agent-device/adc@0.22.0-nightly-0-22.20261203.370.',
+        },
+      }),
+    }),
+  );
+  const coreVersion = '0.22.0-nightly-0-22.20261203.370';
+  await assert.rejects(
+    changePlugin('add', '@agent-device/adc', env, coreVersion),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(
+        error.message,
+        `@agent-device/adc@${coreVersion}, the release that matches this agent-device, is not published.`,
+      );
+      assert.equal(error.details?.reason, 'plugin_version_resolution_failed');
+      assert.match(String(error.details?.hint), /npm install -g agent-device@nightly-0\.22/);
+      assert.match(
+        String(error.details?.hint),
+        /agent-device plugins add @agent-device\/adc again/,
+      );
+      return true;
+    },
+  );
+  assert.deepEqual(readPluginConfig(env), {});
+});
+
+test('a missing dependency release keeps the registry guidance, not the agent-device update', async () => {
+  const { env } = pluginHome();
+  const coreVersion = '0.22.0-nightly-0-22.20261203.384';
+  vi.mocked(runCmd).mockRejectedValue(
+    new AppError('COMMAND_FAILED', 'npm install failed', {
+      stdout: JSON.stringify({
+        error: { code: 'ETARGET', summary: 'No matching version found for ws@^99.0.0.' },
+      }),
+    }),
+  );
+  await assert.rejects(
+    changePlugin('add', '@agent-device/adc', env, coreVersion),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.match(error.message, /^Could not install @agent-device\/adc@/);
+      assert.equal(error.details?.reason, 'plugin_version_resolution_failed');
+      assert.match(String(error.details?.hint), /its dependencies are available/);
+      assert.doesNotMatch(String(error.details?.hint), /npm install -g agent-device/);
+      return true;
+    },
+  );
+});
+
+test('a resolved package without a plugin entry names the version npm resolved', async () => {
+  const { env } = pluginHome();
+  vi.mocked(runCmd).mockImplementation(async (_command, _argv, options) => {
+    const directory = path.join(options!.cwd!, 'node_modules', packageName);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: packageName, version: '0.0.0' }),
+    );
+    return { stdout: '', stderr: '', exitCode: 0 };
+  });
+  await assert.rejects(changePlugin('add', `${packageName}@latest`, env), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(
+      error.message,
+      `${packageName}@0.0.0 was resolved: Package does not export a provider plugin`,
+    );
+    assert.equal(error.details?.version, '0.0.0');
+    return true;
+  });
+});
+
 test('failed npm install and incompatible replacement preserve the active selection', async () => {
   const { home, env } = pluginHome();
   installFixture();

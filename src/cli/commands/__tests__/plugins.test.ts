@@ -64,7 +64,7 @@ test('plugin schema exposes operator help and preserves scoped npm package specs
   assert.deepEqual(args.positionals, ['add', '@example/provider@^1.0.0']);
   const help = await usageForCommand('plugins');
   assert.ok(help);
-  assert.match(help, /plugins list \[--state-dir <path>\]\|add/);
+  assert.match(help, /plugins list\|add .*remove <package> \[--state-dir <path>\]/);
   assert.match(help, /add <package\[@version\]\|path\.tgz>/);
   assert.deepEqual(parseRawArgs(['plugins', 'add', './plugin.tgz', '--json']).positionals, [
     'add',
@@ -128,14 +128,14 @@ test('plugins list reports failed and dormant daemon claims next to the store se
   }
 });
 
-test('--state-dir belongs to plugins list and daemon status, not to the commands that change the store', async () => {
-  assert.equal(
-    parseArgs(['plugins', 'list', '--state-dir', '/tmp/state']).flags.stateDir,
-    '/tmp/state',
-  );
-  assert.throws(() => parseArgs(['plugins', 'add', 'example', '--state-dir', '/tmp/state']), {
-    code: 'INVALID_ARGS',
-  });
+test('every plugins action and daemon status read --state-dir, which names the daemon they report', async () => {
+  for (const argv of [['list'], ['add', 'example'], ['update', 'example'], ['remove', 'example']]) {
+    assert.equal(
+      parseArgs(['plugins', ...argv, '--state-dir', '/tmp/state']).flags.stateDir,
+      '/tmp/state',
+      argv[0],
+    );
+  }
   assert.equal(
     parseArgs(['daemon', 'status', '--state-dir', '/tmp/state']).flags.stateDir,
     '/tmp/state',

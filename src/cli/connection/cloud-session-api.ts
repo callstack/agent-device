@@ -1,9 +1,4 @@
-import {
-  AppError,
-  CLOUD_ATTACHMENT_REASONS,
-  cloudPluginRequiredError,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import type { ConnectBudget } from './hosted-readiness.ts';
@@ -15,8 +10,6 @@ import {
   type CloudAllocationProgress,
   type CloudConnectProgress,
 } from './cloud-connect-progress.ts';
-import { parseCloudEndpoint } from '../cloud-origin.ts';
-import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import {
   exposesAttachmentCredential,
   isCredentialEndpoint,
@@ -38,35 +31,21 @@ import {
   readCloudJsonResponse,
   requireCloudApiAnswer,
   unexpectedCloudApiAnswer,
+  withholdRevealingProse,
 } from '../cloud-response.ts';
 import { CLOUD_SETUP_REASONS, setupRequired } from './cloud-setup-required.ts';
 import { cloudSessionLabel, type CloudReceiptDevice } from './cloud-session-labels.ts';
-export const CLOUD_SESSION_API_REASONS = {
-  // The app URL is not a valid HTTPS archive reference.
-  appUrlFormat: { reason: 'cloud_invalid_app_url', commands: ['connect'] },
-  // The cloud API or offering cannot preload an app from a URL.
-  appSourceUnsupported: { reason: 'app_source_unsupported', commands: ['connect'] },
-  // The cloud refused the app URL for the selected offering.
-  invalidAppSource: { reason: 'invalid_app_source', commands: ['connect'] },
-  // The cloud provider could not preload the app before the session started.
-  appPreloadFailed: { reason: 'app_preload_failed', commands: ['connect'] },
-  // The spend cap is not a positive decimal in micro-USD precision.
-  budgetFormat: { reason: 'cloud_invalid_max_usd', commands: ['connect'] },
-  // The cloud API has no route that can enforce a spend cap.
-  budgetUnsupported: { reason: 'budget_cap_unsupported', commands: ['connect'] },
-  // The requested spend cap cannot cover the cost to start the session.
-  budgetExceeded: { reason: 'budget_exceeded', commands: ['connect'] },
-  // The account balance cannot cover the cost to start the session.
-  insufficientBalance: { reason: 'insufficient_balance', commands: ['connect'] },
-  // The cloud service rate limited session starts for longer than the connect budget allows.
-  rateLimited: { reason: 'rate_limited', commands: ['connect'] },
-  // The cloud session uses an attachment transport this CLI cannot drive.
-  transportUnsupported: { reason: 'cloud_transport_unsupported', commands: ['connect'] },
-  // The cloud API returned an invalid session response.
-  invalidSession: { reason: 'cloud_session_invalid', commands: ['connect'] },
-  // The hosted broker could not find the session for the current credential.
-  sessionNotFound: { reason: 'cloud_session_not_found', commands: ['disconnect', 'connect'] },
-} as const satisfies ReasonTable<'cloud sessions'>;
+import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
+import {
+  appSourceUnsupported,
+  budgetCapUnsupported,
+  CREATE_REJECTED_MESSAGE,
+  genericCreateRejection,
+  MAX_USD_WHOLE_DIGITS,
+  MICROS_PER_USD,
+  parseCreateRejection,
+  USD_FRACTION_DIGITS,
+} from './cloud-create-rejection.ts';
 
 type CloudAccess = {
   cloudBaseUrl: string;
@@ -86,20 +65,9 @@ const READINESS_RECEIPT_TIMEOUT_MS = 2_000;
 const SESSIONS_PATH = '/v1/sessions';
 const PRELOADED_SESSIONS_PATH = '/v1/sessions/preloaded';
 const BOUNDED_SESSIONS_PATH = '/v1/sessions/bounded';
-const MAX_USD_WHOLE_DIGITS = 13;
-const USD_FRACTION_DIGITS = 6;
-const MICROS_PER_USD = 10n ** BigInt(USD_FRACTION_DIGITS);
 const MAX_USD_PATTERN = new RegExp(
   `^(0|[1-9]\\d{0,${MAX_USD_WHOLE_DIGITS - 1}})(?:\\.(\\d{1,${USD_FRACTION_DIGITS}}))?$`,
 );
-// Cloud responses may carry any amount as wide as the widest --max-usd cap.
-const MICRO_USD_PATTERN = new RegExp(`^\\d{1,${MAX_USD_WHOLE_DIGITS + USD_FRACTION_DIGITS}}$`);
-const TOP_UP_URL_PATTERN = /^[!-~]{1,2048}$/;
-const LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
-const LIMIT_REFUSAL_MESSAGES = {
-  key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
-  account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
-} as const;
 // Long enough for the broker's longest provider allocation; a response lost past it is replayed.
 const CREATE_REQUEST_TIMEOUT_MS = 125_000;
 const CREATE_RETRY_INTERVAL_MS = 2_000;
@@ -107,7 +75,6 @@ const PROGRESS_REQUEST_TIMEOUT_MS = 1_500;
 const RETRY_CREATION = Symbol('retry cloud session creation');
 // The largest create or attach answer the client reads; a larger one is refused while it streams.
 export const MAX_SESSION_RESPONSE_BYTES = 256 * 1024;
-const CREATE_REJECTED_MESSAGE = 'Cloud session API could not create a session.';
 
 export function readCloudSessionRequest(
   flags: CliFlags,
@@ -455,11 +422,11 @@ async function requestCreateResponse(
     return await readCreateResponse(response, needs, url);
   } catch (error) {
     if (!(error instanceof AppError)) return RETRY_CREATION;
-    if (containsCloudCredential([error.message, error.details], credentials)) {
+    const shown = withholdRevealingProse(error, credentials);
+    if (containsCloudCredential([shown.message, shown.details], credentials))
       throw invalidSession();
-    }
-    if (observeInitialRejection && isInitialCreateRejection(error)) observeInitialRejection();
-    throw error;
+    if (observeInitialRejection && isInitialCreateRejection(shown)) observeInitialRejection();
+    throw shown;
   }
 }
 
@@ -488,8 +455,13 @@ async function readCreateResponse(
     return RETRY_CREATION;
   }
   if (status === 404 || status === 405) {
+    // A plain create route has no typed meaning for these, so its explanation is shown as for any
+    // other unclassified refusal.
+    if (url.pathname === SESSIONS_PATH) {
+      const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+      throw genericCreateRejection(status, undefined, body);
+    }
     await response.body?.cancel().catch(() => undefined);
-    if (url.pathname === SESSIONS_PATH) throw genericCreateRejection(status);
     throw url.pathname === PRELOADED_SESSIONS_PATH
       ? appSourceUnsupported(status)
       : budgetCapUnsupported(status);
@@ -501,8 +473,10 @@ async function readCreateResponse(
       origin: url.origin,
       rejectedMessage: CREATE_REJECTED_MESSAGE,
       maxBytes: MAX_SESSION_RESPONSE_BYTES,
+      // Any other 4xx, such as a 401 or 403 without a setup marker, keeps the server's explanation.
       classifyRejectedBody: (parsed) =>
-        status === 403 ? setupRequired(parsed, url.origin) : undefined,
+        (status === 403 ? setupRequired(parsed, url.origin) : undefined) ??
+        genericCreateRejection(status, undefined, asCloudRecord(parsed)),
     }),
   );
   if (!body || !isSessionId(body.id)) throw invalidSession();
@@ -548,226 +522,6 @@ export function isDefinitiveCloudCreateRejection(error: unknown): boolean {
 
 export function isSessionId(id: unknown): id is string {
   return typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
-}
-
-/** A refused explicit offering that needs a plugin this client did not offer. */
-function pluginRequiredRejection(requiredPackage: unknown, status: number): AppError {
-  const plugin = isCanonicalPackageName(requiredPackage) ? requiredPackage : undefined;
-  if (!plugin) return genericCreateRejection(status);
-  // A refused create booked nothing, so no disconnect is needed.
-  const error = cloudPluginRequiredError(plugin, false);
-  error.details = { ...error.details, status };
-  return error;
-}
-
-function parseCreateRejection(
-  status: 400 | 402 | 409 | 422 | 429,
-  body: Record<string, unknown> | undefined,
-  needs: string[] | undefined,
-  origin: string,
-): AppError {
-  const reason = body?.error;
-  if (status === 400) return requestRejection(body);
-  if (status === 422 && reason === CLOUD_ATTACHMENT_REASONS.pluginRequired.reason) {
-    return pluginRequiredRejection(body?.requiredPackage, status);
-  }
-  if (status === 422) return eligibilityRejection(body, needs);
-  if (status === 402)
-    return accountLimitRejection(reason, status) ?? insufficientBalance(body, origin);
-  if (status === 409 && reason === 'session_not_running') {
-    return new AppError('COMMAND_FAILED', 'The cloud session is no longer running.', {
-      status,
-      reason,
-    });
-  }
-  if (status === 429 && reason === 'concurrency_limit') {
-    return new AppError(
-      'COMMAND_FAILED',
-      'The account already runs its maximum number of cloud sessions. Disconnect one, then try again.',
-      { status, reason },
-    );
-  }
-  return genericCreateRejection(status);
-}
-
-function genericCreateRejection(status: number, reason?: 'invalid_request'): AppError {
-  return new AppError('COMMAND_FAILED', CREATE_REJECTED_MESSAGE, {
-    status,
-    ...(reason ? { reason } : {}),
-  });
-}
-
-function appSourceUnsupported(status: 400 | 404 | 405): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    'The cloud API or offering cannot start a session with --app-url.',
-    { status, reason: CLOUD_SESSION_API_REASONS.appSourceUnsupported.reason },
-  );
-}
-
-function requestRejection(body: Record<string, unknown> | undefined): AppError {
-  const status = 400;
-  const reason = body?.error;
-  if (reason === CLOUD_SESSION_API_REASONS.appSourceUnsupported.reason)
-    return appSourceUnsupported(status);
-  if (reason === CLOUD_SESSION_API_REASONS.invalidAppSource.reason) {
-    return new AppError(
-      'INVALID_ARGS',
-      'The cloud service rejected --app-url. Check the archive requirements for the offering.',
-      {
-        status,
-        reason: CLOUD_SESSION_API_REASONS.invalidAppSource.reason,
-      },
-    );
-  }
-  if (reason !== 'invalid_request') return genericCreateRejection(status);
-  const field = body?.field;
-  if (field !== 'device' && field !== 'os') return genericCreateRejection(status, reason);
-  return new AppError('INVALID_ARGS', `The cloud session API rejected --${field}.`, {
-    status,
-    reason,
-    field,
-  });
-}
-
-function eligibilityRejection(
-  body: Record<string, unknown> | undefined,
-  needs: string[] | undefined,
-): AppError {
-  const status = 422;
-  const reason = body?.error;
-  switch (reason) {
-    case 'device_unavailable':
-      return new AppError('COMMAND_FAILED', 'No cloud provider offers that device right now.', {
-        status,
-        reason,
-      });
-    case 'idempotency_key_reused':
-      return new AppError(
-        'COMMAND_FAILED',
-        'This cloud request key was used with different options.',
-        { status, reason },
-      );
-    case 'budget_exceeded':
-      return budgetExceeded(body);
-    case 'cloud_transport_unsupported':
-      return new AppError(
-        'COMMAND_FAILED',
-        'No matching offering uses an attachment transport this CLI can drive.',
-        {
-          status,
-          reason,
-          hint: 'Check the offering setup instructions or select another vendor.',
-        },
-      );
-    case 'no_vendor_matches': {
-      const capabilities = needs?.length ? ` (${needs.join(', ')})` : '';
-      return new AppError('COMMAND_FAILED', `No cloud vendor matches the request${capabilities}.`, {
-        status,
-        reason,
-        needs,
-      });
-    }
-    default:
-      return accountLimitRejection(reason, status) ?? genericCreateRejection(status);
-  }
-}
-
-function accountLimitRejection(reason: unknown, status: 402 | 422): AppError | undefined {
-  if (reason !== 'key_budget_exceeded' && reason !== 'account_cap_exceeded') return;
-  return new AppError('INVALID_ARGS', LIMIT_REFUSAL_MESSAGES[reason], {
-    status,
-    reason,
-    hint: LIMIT_HINT,
-  });
-}
-
-function budgetCapUnsupported(status: 404 | 405): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    'This cloud session API does not support --max-usd. Nothing was started. Run without --max-usd or use a server that supports it.',
-    { status, reason: CLOUD_SESSION_API_REASONS.budgetUnsupported.reason },
-  );
-}
-
-function budgetExceeded(body: Record<string, unknown> | undefined): AppError {
-  const maxUsdMicros = readMicroUsd(body?.maxUsdMicros);
-  const minimumUsdMicros = readMicroUsd(body?.minimumUsdMicros);
-  const needs = minimumUsdMicros
-    ? `needs at least ${formatUsdMicros(minimumUsdMicros)}`
-    : 'cannot run within the cap';
-  const cap = maxUsdMicros ? ` of ${formatUsdMicros(maxUsdMicros)}` : '';
-  return new AppError(
-    'INVALID_ARGS',
-    `The cheapest eligible cloud device ${needs}, above the --max-usd cap${cap}.`,
-    {
-      status: 422,
-      reason: CLOUD_SESSION_API_REASONS.budgetExceeded.reason,
-      hint: minimumUsdMicros
-        ? `Raise --max-usd to at least ${formatUsdMicros(minimumUsdMicros)} or choose a cheaper device.`
-        : 'Raise --max-usd or choose a cheaper device.',
-      ...(maxUsdMicros ? { maxUsdMicros } : {}),
-      ...(minimumUsdMicros ? { minimumUsdMicros } : {}),
-    },
-  );
-}
-
-function insufficientBalance(body: Record<string, unknown> | undefined, origin: string): AppError {
-  const requiredUsdMicros = readMicroUsd(body?.requiredUsdMicros);
-  const availableUsdMicros = readMicroUsd(body?.availableUsdMicros, { signed: true });
-  const shortfallUsdMicros = readMicroUsd(body?.shortfallUsdMicros);
-  const topUpUrl = readTopUpUrl(body?.topUpUrl, origin);
-  const amounts =
-    requiredUsdMicros && availableUsdMicros
-      ? ` It needs at least ${formatUsdMicros(requiredUsdMicros)} and the balance is ${formatUsdMicros(availableUsdMicros)}${shortfallUsdMicros ? ` (short by ${formatUsdMicros(shortfallUsdMicros)})` : ''}.`
-      : '';
-  const topUp = shortfallUsdMicros
-    ? `Top up the balance (needs ${formatUsdMicros(shortfallUsdMicros)} more).`
-    : 'Top up the balance.';
-  return new AppError(
-    'INVALID_ARGS',
-    `The cloud balance is too low to start a session.${amounts}`,
-    {
-      status: 402,
-      reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,
-      hint: topUpUrl ? `${topUp}\nTop up at ${topUpUrl}` : topUp,
-      ...(requiredUsdMicros ? { requiredUsdMicros } : {}),
-      ...(availableUsdMicros ? { availableUsdMicros } : {}),
-      ...(shortfallUsdMicros ? { shortfallUsdMicros } : {}),
-      ...(topUpUrl ? { topUpUrl } : {}),
-    },
-  );
-}
-
-function readMicroUsd(value: unknown, { signed = false } = {}): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const magnitude = signed ? value.replace(/^-/, '') : value;
-  return MICRO_USD_PATTERN.test(magnitude) ? value : undefined;
-}
-
-// A billing link is shown to a person, so keep only a plain https (or loopback http) URL.
-function readTopUpUrl(value: unknown, origin: string): string | undefined {
-  if (typeof value !== 'string' || !TOP_UP_URL_PATTERN.test(value)) return undefined;
-  const url = parseCloudEndpoint(value, 'https:', 'http:');
-  if (
-    url?.origin === origin &&
-    url.pathname === '/app/billing' &&
-    !url.search &&
-    (!url.hash || url.hash === '#top-up')
-  )
-    return url.href;
-  return undefined;
-}
-
-function formatUsdMicros(micros: string): string {
-  const negative = micros.startsWith('-');
-  const digits = BigInt(negative ? micros.slice(1) : micros);
-  const whole = digits / MICROS_PER_USD;
-  const fraction = (digits % MICROS_PER_USD)
-    .toString()
-    .padStart(USD_FRACTION_DIGITS, '0')
-    .replace(/0+$/, '');
-  return `${negative ? '-' : ''}$${whole}.${fraction.padEnd(2, '0')}`;
 }
 
 export type ReadinessReceiptOutcome = 'accepted' | 'rejected' | 'unconfirmed';

@@ -104,6 +104,128 @@ export function isCloudText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+const MAX_SERVER_TEXT_LENGTH = 500;
+const SERVER_PROSE = new WeakMap<object, { fields: readonly unknown[]; withheld: AppError }>();
+// The shortest run of a credential that counts as revealing it.
+const CREDENTIAL_RUN_LENGTH = 8;
+
+/**
+ * Records the untruncated server fields a failure shows, and the failure to show instead when they
+ * reveal a credential. See `withholdRevealingProse`.
+ */
+export function recordCloudServerProse<T extends object>(
+  error: T,
+  fields: readonly unknown[],
+  withheld: AppError,
+): T {
+  SERVER_PROSE.set(error, { fields, withheld });
+  return error;
+}
+
+/** Whether the failure carries recorded server prose. A withheld failure carries none. */
+export function showsCloudServerProse(error: object): boolean {
+  return SERVER_PROSE.has(error);
+}
+
+/**
+ * The failure to show: its server prose only when every server field is plain text and no credential
+ * appears in it.
+ *
+ * Threat model: this stops a cloud from accidentally echoing a credential into terminals and agent
+ * transcripts, for example in an error message that quotes the request. A malicious cloud is out of
+ * scope, because it already holds the credential and needs no echo to misuse it. Encoded or formatted
+ * text can hide an echo from the matcher, so the decision fails closed: a field with a percent
+ * escape, a control character or a format character withholds all server prose. Plain text is then
+ * viewed field by field and joined, so a credential split across fields still matches. A view that
+ * holds a credential literally withholds the prose. Otherwise each view and each credential are
+ * reduced to ASCII letters and digits after NFKC, so a credential cut at the display limit or spaced
+ * with punctuation still matches. Any run of eight or more normalized characters of the credential's
+ * secret part withholds the prose, so a partial echo whose punctuation leaves fewer than eight is
+ * shown; that is accepted. The known public type prefix, such as `adc_refresh_`, is not secret, so
+ * mentioning it alone never does.
+ */
+export function withholdRevealingProse(error: AppError, credentials: readonly string[]): AppError {
+  const recorded = SERVER_PROSE.get(error);
+  if (!recorded) return error;
+  if (!recorded.fields.every(isPlainServerText)) return recorded.withheld;
+  const strings = collectStrings([recorded.fields, error.message, error.details]);
+  const views = [...strings, strings.join('')];
+  const texts = views.map(comparable);
+  return credentials.some((credential) => {
+    if (credential && views.some((view) => view.includes(credential))) return true;
+    const secret = comparable(secretPart(credential));
+    return texts.some((text) => revealsSecret(text, secret));
+  })
+    ? recorded.withheld
+    : error;
+}
+
+// A percent escape, or the start of one at the end of a field, so an escape split across fields
+// counts too; a C0 or C1 control character, which starts terminal formatting; or a format character,
+// such as a bidirectional override.
+// eslint-disable-next-line no-control-regex
+const NOT_PLAIN_TEXT = /%(?:[0-9a-f]{2}|[0-9a-f]?$)|[\u0000-\u001f\u007f-\u009f]|\p{Cf}/iu;
+
+function isPlainServerText(field: unknown): boolean {
+  return typeof field !== 'string' || !NOT_PLAIN_TEXT.test(field);
+}
+
+function comparable(text: string): string {
+  return text.normalize('NFKC').replaceAll(/[^A-Za-z0-9]/g, '');
+}
+
+// The public type prefixes of the credentials the cloud issues: CLI access tokens, refresh
+// credentials and API keys. Only these literals are stripped, so no part of a secret is ever taken
+// for one.
+const CREDENTIAL_TYPE_PREFIXES = ['adc_cli_', 'adc_refresh_', 'adc_live_'] as const;
+
+/** The credential without its public type prefix, when it starts with a known one. */
+function secretPart(credential: string): string {
+  const prefix = CREDENTIAL_TYPE_PREFIXES.find((candidate) => credential.startsWith(candidate));
+  return prefix ? credential.slice(prefix.length) : credential;
+}
+
+function revealsSecret(text: string, secret: string): boolean {
+  if (!secret) return false;
+  // A secret shorter than one run is matched whole.
+  if (secret.length <= CREDENTIAL_RUN_LENGTH) return text.includes(secret);
+  for (let start = 0; start + CREDENTIAL_RUN_LENGTH <= secret.length; start += 1) {
+    if (text.includes(secret.slice(start, start + CREDENTIAL_RUN_LENGTH))) return true;
+  }
+  return false;
+}
+
+function collectStrings(value: unknown, depth = 0): string[] {
+  if (typeof value === 'string') return [value];
+  if (depth > 8 || !value || typeof value !== 'object') return [];
+  return Object.values(value).flatMap((item) => collectStrings(item, depth + 1));
+}
+
+// Invisible format characters: bidirectional controls, which can reorder what a terminal shows, and
+// zero-width characters.
+const FORMAT_CHARACTER = /^\p{Cf}$/u;
+const LINE_SEPARATOR = /^[\p{Zl}\p{Zp}]$/u;
+
+/**
+ * Server prose for a terminal: control characters and line separators become spaces, format
+ * characters such as bidirectional overrides are removed, and long text is cut at a code point.
+ */
+export function readCloudServerText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const printable = [...value]
+    .map((char) => {
+      if (isControlCharacter(char.codePointAt(0)!) || LINE_SEPARATOR.test(char)) return ' ';
+      return FORMAT_CHARACTER.test(char) ? '' : char;
+    })
+    .join('')
+    .trim();
+  if (!printable) return undefined;
+  const chars = [...printable];
+  return chars.length > MAX_SERVER_TEXT_LENGTH
+    ? `${chars.slice(0, MAX_SERVER_TEXT_LENGTH).join('')}…`
+    : printable;
+}
+
 /** A C0 or C1 control character, including DEL: server text never reaches the terminal with one. */
 export function isControlCharacter(code: number): boolean {
   return code < 0x20 || (code >= 0x7f && code <= 0x9f);

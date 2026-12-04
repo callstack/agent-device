@@ -68,6 +68,8 @@ export async function fetchCloudCatalogView(
     live?: boolean;
     filters?: CloudCatalogFilters;
     catalogCredentials?: ReadonlySet<string>;
+    /** A caller's own cancellation and deadline. The request keeps its shorter cap either way. */
+    signal?: AbortSignal;
   } = {},
 ): Promise<CloudCatalogView> {
   const url = new URL('/v1/catalog/view', baseUrl);
@@ -78,7 +80,9 @@ export async function fetchCloudCatalogView(
   const response = await fetchCloudApi(url, {
     method: 'GET',
     headers: { authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(30_000),
+    signal: options.signal
+      ? AbortSignal.any([AbortSignal.timeout(30_000), options.signal])
+      : AbortSignal.timeout(30_000),
   });
   const body = await readCloudJsonResponse<unknown>(response, {
     origin: url.origin,
@@ -97,6 +101,30 @@ export async function fetchCloudCatalogView(
     throw invalidCatalogView();
   }
   return { version: view.version, nodes: view.nodes, data: view.data };
+}
+
+const CATALOG_PLATFORM_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** The platforms the catalog offers for one vendor, sorted and without repeats. */
+export async function catalogVendorPlatforms(
+  access: { cloudBaseUrl: string; accessToken: string; credentials?: ReadonlySet<string> },
+  vendor: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<string[]> {
+  const view = await fetchCloudCatalogView(access.cloudBaseUrl, access.accessToken, {
+    filters: { vendor },
+    catalogCredentials: access.credentials,
+    signal: options.signal,
+  });
+  const platforms = view.data.flatMap((row) => {
+    const offer = asCloudRecord(row);
+    return offer?.vendor === vendor &&
+      typeof offer.platform === 'string' &&
+      CATALOG_PLATFORM_PATTERN.test(offer.platform)
+      ? [offer.platform]
+      : [];
+  });
+  return [...new Set(platforms)].sort();
 }
 
 function invalidCatalogView(): AppError {

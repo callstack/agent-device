@@ -1,3 +1,4 @@
+import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -685,4 +686,17 @@ function cloudConnectionRecoveryHint(
     default:
       return 'Run agent-device disconnect in this session to recover it, then reconnect.';
   }
+}
+
+/**
+ * A `connect cloud` session never used --daemon-base-url, so an unreachable remote daemon there means
+ * the hosted device stopped responding, and reconnecting is the way back.
+ */
+export function withHostedDeviceHint(error: AppError, session: string): void {
+  if (error.details?.reason !== 'remote_daemon_unavailable') return;
+  const name = shellQuoteIfNeeded(session);
+  error.details = {
+    ...error.details,
+    hint: `The hosted device for session ${name} stopped responding. Run agent-device disconnect --session ${name}, then agent-device connect cloud --session ${name} with your original options.`,
+  };
 }

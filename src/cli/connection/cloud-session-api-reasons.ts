@@ -1,0 +1,28 @@
+import type { ReasonTable } from '@agent-device/kernel/errors';
+
+export const CLOUD_SESSION_API_REASONS = {
+  // The app URL is not a valid HTTPS archive reference.
+  appUrlFormat: { reason: 'cloud_invalid_app_url', commands: ['connect'] },
+  // The cloud API or offering cannot preload an app from a URL.
+  appSourceUnsupported: { reason: 'app_source_unsupported', commands: ['connect'] },
+  // The cloud refused the app URL for the selected offering.
+  invalidAppSource: { reason: 'invalid_app_source', commands: ['connect'] },
+  // The cloud provider could not preload the app before the session started.
+  appPreloadFailed: { reason: 'app_preload_failed', commands: ['connect'] },
+  // The spend cap is not a positive decimal in micro-USD precision.
+  budgetFormat: { reason: 'cloud_invalid_max_usd', commands: ['connect'] },
+  // The cloud API has no route that can enforce a spend cap.
+  budgetUnsupported: { reason: 'budget_cap_unsupported', commands: ['connect'] },
+  // The requested spend cap cannot cover the cost to start the session.
+  budgetExceeded: { reason: 'budget_exceeded', commands: ['connect'] },
+  // The account balance cannot cover the cost to start the session.
+  insufficientBalance: { reason: 'insufficient_balance', commands: ['connect'] },
+  // The cloud service rate limited session starts for longer than the connect budget allows.
+  rateLimited: { reason: 'rate_limited', commands: ['connect'] },
+  // The cloud session uses an attachment transport this CLI cannot drive.
+  transportUnsupported: { reason: 'cloud_transport_unsupported', commands: ['connect'] },
+  // The cloud API returned an invalid session response.
+  invalidSession: { reason: 'cloud_session_invalid', commands: ['connect'] },
+  // The hosted broker could not find the session for the current credential.
+  sessionNotFound: { reason: 'cloud_session_not_found', commands: ['disconnect', 'connect'] },
+} as const satisfies ReasonTable<'cloud sessions'>;

@@ -13,6 +13,7 @@ import {
 import {
   getOptionalPlatformPluginDeclaration,
   missingOptionalPlatformError,
+  pluginInstallationHint,
   pluginPackageSelector,
   pluginInstallCommand,
 } from './plugin-installation.ts';
@@ -115,6 +116,26 @@ test('an optional family install command names the same release as the provider 
     'agent-device plugins add @agent-device/vega@nightly-0.22',
   );
   assert.equal(pluginPackageSelector(declaration, '0.22.0'), '@agent-device/vega');
+});
+
+test('a third-party plugin keeps its bare name with no channel tag or version pin', () => {
+  // Only first-party packages share the core's release channel; any other name has no such tag.
+  for (const name of ['acme-hosted-plugin', '@acme/agent-device-plugin', '@agent-device-x/vega']) {
+    for (const version of ['0.22.0-dev', '0.22.0', '0.22.0-nightly-0-22.20261118.187']) {
+      assert.equal(pluginPackageSelector({ package: name }, version), name);
+      assert.equal(
+        pluginInstallCommand({ package: name }, version),
+        `agent-device plugins add ${name}`,
+      );
+      const guidance = pluginInstallationHint({ package: name }, version);
+      assert.equal(guidance.installCommand, `agent-device plugins add ${name}`);
+      assert.equal(guidance.requiredVersion, undefined);
+    }
+  }
+  assert.equal(
+    pluginInstallationHint({ package: '@agent-device/vega' }, '0.22.0').requiredVersion,
+    '0.22.0',
+  );
 });
 
 test('missingOptionalPlatformError returns plugin-not-installed with the family and install hint', () => {
