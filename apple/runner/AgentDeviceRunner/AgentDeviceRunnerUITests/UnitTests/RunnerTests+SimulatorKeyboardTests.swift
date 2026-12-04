@@ -2,6 +2,24 @@ import XCTest
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
+  func testKeyboardThatCannotBePreparedRefusesWithTheHIDHint() {
+    XCTAssertThrowsError(
+      try preparedSimulatorKeyboard { failure in
+        failure.pointee = "simulator HID dispatch is unavailable: IOHIDEventCreateKeyboardEvent is missing"
+        return nil
+      }
+    ) { error in
+      guard let refusal = error as? RunnerSimulatorKeyboardUnavailable else {
+        return XCTFail("unexpected error: \(error)")
+      }
+      XCTAssertEqual(
+        refusal.message,
+        "simulator text clear could not send keyboard HID events: simulator HID dispatch is unavailable: IOHIDEventCreateKeyboardEvent is missing"
+      )
+      XCTAssertEqual(refusal.hint, Self.simulatorHIDRefusalHint)
+    }
+  }
+
   func testDeleteKeyGoesDownAndUpFromTheKeyboardSender() {
     var failure: NSString?
     let events = RunnerDeleteKeyDispatches(-1, &failure)

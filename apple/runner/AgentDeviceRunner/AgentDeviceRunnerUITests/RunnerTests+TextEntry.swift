@@ -420,10 +420,8 @@ extension RunnerTests {
   /// readable value is selected whole and deleted, wherever the caret is, and a masked value gets
   /// deletes before any caret tap. Otherwise, or when text is left, delete bursts run from the caret,
   /// and a value longer than one burst is read again after each burst until it reads empty, stops
-  /// shortening, or has had at least one burst more than it needs.
-  /// Clears the bound input before a replacement types into it. Returns `.clearNotObserved` when a
+  /// shortening, or has had at least one burst more than it needs. Returns `.clearNotObserved` when a
   /// simulator HID clear stopped with text possibly left, so the caller types nothing.
-  @discardableResult
   func clearTextInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
     guard let input = try reader.input() else {
       return nil
@@ -613,9 +611,12 @@ extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
   /// The simulator keyboard a readable field's clear presses Delete on. One that cannot be
   /// prepared is a broken simulator runtime, so the clear refuses instead of hiding it behind XCTest.
-  func preparedSimulatorKeyboard() throws -> RunnerSimulatorKeyboard {
+  /// `prepare` is `RunnerSimulatorKeyboard.prepare(failure:)` outside unit tests.
+  func preparedSimulatorKeyboard(
+    prepare: (AutoreleasingUnsafeMutablePointer<NSString?>) -> RunnerSimulatorKeyboard? = RunnerSimulatorKeyboard.prepare(failure:)
+  ) throws -> RunnerSimulatorKeyboard {
     var failure: NSString?
-    guard let keyboard = RunnerSimulatorKeyboard.prepare(failure: &failure) else {
+    guard let keyboard = prepare(&failure) else {
       let reason = (failure as String?) ?? "the keyboard could not be prepared"
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable reason=%@", reason)
       throw RunnerSimulatorKeyboardUnavailable(
