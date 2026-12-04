@@ -12,6 +12,7 @@ import {
   clearAndroidImeHelperText,
 } from '../ime-helper.ts';
 import type { AndroidAdbExecutor, AndroidAdbProvider } from '../adb-executor.ts';
+import { installAndroidHelperReplacingInstalled } from '../helper-package-install.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
 const PACKAGE = 'com.callstack.agentdevice.imehelper';
@@ -163,6 +164,34 @@ test('ensureAndroidImeHelper uninstalls then reinstalls a helper signed with ano
 
   assert.equal(result.installed, true);
   assert.deepEqual(calls, ['install', `uninstall ${manifest.packageName}`, 'install']);
+});
+
+test('a failed helper install retry retains the failed uninstall output from both streams', async () => {
+  const adb: AndroidAdbExecutor = async () => ({
+    exitCode: 1,
+    stdout: 'Failure [DELETE_FAILED_INTERNAL_ERROR]',
+    stderr: 'adb uninstall detail',
+  });
+  let attempts = 0;
+  const result = await installAndroidHelperReplacingInstalled(adb, '/fixture/helper.apk', PACKAGE, {
+    provider: {
+      exec: adb,
+      install: async () => {
+        attempts += 1;
+        return {
+          exitCode: 1,
+          stdout: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]',
+          stderr: 'adb install detail',
+        };
+      },
+    },
+  });
+
+  assert.equal(attempts, 2);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /adb install detail/);
+  assert.match(result.stderr, /DELETE_FAILED_INTERNAL_ERROR/);
+  assert.match(result.stderr, /adb uninstall detail/);
 });
 
 test('ensureAndroidImeHelper skips install when a newer version is already present', async () => {

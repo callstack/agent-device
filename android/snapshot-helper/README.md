@@ -9,7 +9,8 @@ unavailable, it falls back to the active-window root.
 The helper is intentionally provider-neutral. Local `adb`, cloud ADB tunnels, and remote device
 providers can all install and run the same APK as long as they can execute ADB-style operations.
 Release helper APKs are signed from the `ANDROID_HELPER_KEYSTORE_BASE64` and
-`ANDROID_HELPER_KEYSTORE_PASSWORD` secrets. Other builds use a throwaway key under `.tmp`.
+`ANDROID_HELPER_KEYSTORE_PASSWORD` secrets. Other builds use a throwaway key under `.tmp` by default.
+To use your own key, set `AGENT_DEVICE_ANDROID_KEYSTORE` and `AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD`.
 
 ## Accessibility services
 

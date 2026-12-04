@@ -12,6 +12,7 @@ import {
 import {
   clearPersistedRebindDisplacement,
   readAndroidDefaultInputMethod,
+  readAndroidDefaultInputMethodSetting,
   readAndroidTestImeDeviceRecord,
   restorePriorPersistedIme,
   writePersistedPreviousIme,
@@ -84,15 +85,16 @@ async function activateAndroidTestImeAfterStartupRecovery(
 
   // Reinstalling the active helper lets Android pick a fallback keyboard, which must not
   // replace the recorded user keyboard as the restore target.
-  const imeBeforeInstall = await readAndroidDefaultInputMethod(adb);
+  const imeBeforeInstall = await readAndroidDefaultInputMethodSetting(adb);
   // The acquisition seam, and the only step whose failure is an outcome rather than a rejection.
   let artifact: Awaited<ReturnType<typeof selectAndroidImeHelperArtifact>>;
-  let helperDisplacedByInstall: boolean;
+  let preserveRestoreTargetAfterInstall: boolean;
   try {
     artifact = await selectAndroidImeHelperArtifact(adbProvider);
-    const helperWasActive = imeBeforeInstall === artifact.manifest.serviceComponent;
     const decision = await ensureAndroidImeHelper({ adb, adbProvider, artifact, deviceKey });
-    helperDisplacedByInstall = helperWasActive && decision.installed;
+    preserveRestoreTargetAfterInstall =
+      decision.installed &&
+      (imeBeforeInstall === undefined || imeBeforeInstall === artifact.manifest.serviceComponent);
   } catch (error) {
     return androidTestImeUnavailableOutcome(error);
   }
@@ -122,7 +124,7 @@ async function activateAndroidTestImeAfterStartupRecovery(
   const { previousIme, priorPersistedIme } = activationRestoreTarget(
     record,
     currentIme,
-    helperDisplacedByInstall,
+    preserveRestoreTargetAfterInstall,
   );
   if (!(await writePersistedPreviousIme(adb, previousIme))) {
     await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
@@ -253,12 +255,12 @@ async function claimAlreadyActiveTestIme(
 function activationRestoreTarget(
   record: Exclude<AndroidTestImeDeviceRecord, { kind: 'unreadable' }>,
   currentIme: string,
-  helperDisplacedByInstall: boolean,
+  preserveRestoreTargetAfterInstall: boolean,
 ): { previousIme: string; priorPersistedIme: string | undefined } {
   if (record.kind === 'absent') return { previousIme: currentIme, priorPersistedIme: undefined };
   return {
     previousIme:
-      record.rebindDisplaced || helperDisplacedByInstall ? record.previousIme : currentIme,
+      record.rebindDisplaced || preserveRestoreTargetAfterInstall ? record.previousIme : currentIme,
     priorPersistedIme: record.previousIme,
   };
 }

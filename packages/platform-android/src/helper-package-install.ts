@@ -72,12 +72,14 @@ export async function installAndroidHelperReplacingInstalled(
   }
   const uninstalled = await uninstall();
   const retry = await install();
-  if (retry.exitCode === 0 || !uninstalled.stderr) return retry;
+  if (retry.exitCode === 0 || uninstalled.exitCode === 0) return retry;
+  const uninstallOutput = [uninstalled.stdout, uninstalled.stderr].filter(Boolean).join('\n');
+  if (!uninstallOutput) return retry;
   return {
     ...retry,
     stderr: [
       retry.stderr,
-      `Previous uninstall stderr after INSTALL_FAILED_UPDATE_INCOMPATIBLE: ${uninstalled.stderr}`,
+      `Previous uninstall output after INSTALL_FAILED_UPDATE_INCOMPATIBLE: ${uninstallOutput}`,
     ]
       .filter(Boolean)
       .join('\n'),
