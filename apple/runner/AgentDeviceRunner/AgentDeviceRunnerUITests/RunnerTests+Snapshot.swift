@@ -423,7 +423,7 @@ extension RunnerTests {
     penaltyTarget: SnapshotProbePenaltyTarget,
     options: PresentationOptions
   ) -> DataPayload? {
-    boundedBlockingSystemAlertSnapshotBody(
+    boundedSystemModalProbe(
       deadline: deadline,
       penaltyTarget: penaltyTarget
     ) { probeDeadline in
@@ -436,16 +436,12 @@ extension RunnerTests {
     }
   }
 
-  /// The real bounding/hook machinery used by `boundedBlockingSystemAlertSnapshot` above: the
-  /// probe closure it's given always calls `self.blockingSystemAlertSnapshot` in production, and
-  /// in unit-test builds may first consult `systemModalProbeOverrideForTesting`. Keeping this in
-  /// one place means the main-thread dispatch and its penalty hook can never drift between what
-  /// production runs and what the unit tests exercise.
-  private func boundedBlockingSystemAlertSnapshotBody(
+  /// Bounds both the capture and tap-routing probes and accounts for abandoned XCTest work.
+  func boundedSystemModalProbe<Result>(
     deadline: Date,
     penaltyTarget: SnapshotProbePenaltyTarget,
-    probe: @escaping @MainActor (Date) throws -> DataPayload?
-  ) -> DataPayload? {
+    probe: @escaping @MainActor (Date) throws -> Result?
+  ) -> Result? {
     #if os(macOS)
       return nil
     #else

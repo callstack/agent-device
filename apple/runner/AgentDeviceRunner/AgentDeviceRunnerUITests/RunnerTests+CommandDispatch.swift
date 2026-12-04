@@ -1,5 +1,4 @@
 import XCTest
-import AgentDeviceSnapshotPresentation
 
 extension RunnerTests {
   // MARK: - Main Thread Dispatch
@@ -189,9 +188,12 @@ extension RunnerTests {
     // Resolve this before the command's outer main-thread block. If the bounded probe abandons
     // slow XCTest enumeration, return the established recoverable response instead of queueing
     // command preparation behind work that may outlive the 30-second command watchdog.
-    let routeToSpringboard = shouldRouteToSpringboardBlockingSystemModal(command)
+    let springboardRoute = springboardBlockingSystemModalRoute(command)
     if let unavailable = runnerUnavailableResponse(command: command) {
       return unavailable
+    }
+    guard let routeToSpringboard = springboardRoute else {
+      return alertUnresolvedResponse()
     }
     // Past the last fast refusal, this command's work is going to the device, so its `commandId` is
     // spent for a non-read command. Finished reads can run again after a lost reply. Only the
@@ -756,9 +758,10 @@ extension RunnerTests {
 #endif
   }
 
-  func shouldRouteToSpringboardBlockingSystemModal(
+  /// Nil means the probe could not establish a safe route for the tap.
+  func springboardBlockingSystemModalRoute(
     _ command: Command
-  ) -> Bool {
+  ) -> Bool? {
 #if os(iOS)
     guard isCoordinateOnlyTap(command) else {
       return false
@@ -773,11 +776,21 @@ extension RunnerTests {
     // read across the main boundary: the penalty an abandoned probe arms carries the identity main
     // holds once the probe starts, not one whose write was still queued behind the block that
     // occupied main (#2781).
-    return boundedBlockingSystemAlertSnapshot(
+    return boundedSystemModalProbe(
       deadline: probeDeadline,
-      penaltyTarget: .mainOwnedTarget,
-      options: PresentationOptions(interactiveOnly: false, depth: nil, scope: nil, raw: false)
-    ) != nil
+      penaltyTarget: .mainOwnedTarget
+    ) { deadline in
+      #if AGENT_DEVICE_RUNNER_UNIT_TESTS
+      if let override = self.systemModalProbeOverrideForTesting {
+        return override(deadline) != nil
+      }
+      #endif
+      switch self.resolveBlockingSystemModal(deadline: deadline) {
+      case .resolved: return true
+      case .absent: return false
+      case .unresolved, .notActionable: return nil
+      }
+    }
 #else
     return false
 #endif

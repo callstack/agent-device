@@ -477,7 +477,7 @@ extension RunnerTests {
 
     let preparation = prepareActiveCommandContext(
       command: tap,
-      routeToSpringboard: shouldRouteToSpringboardBlockingSystemModal(tap)
+      routeToSpringboard: try XCTUnwrap(springboardBlockingSystemModalRoute(tap))
     )
 
     guard case .context(let context) = preparation else {
@@ -485,6 +485,25 @@ extension RunnerTests {
       return
     }
     XCTAssertTrue(context.app === springboard)
+  }
+
+  @MainActor
+  func testCoordinateTapRefusesDispatchWhenModalQueryFails() throws {
+    modalElementsQueryOverrideForTesting = {
+      NSException(name: .internalInconsistencyException, reason: "injected modal query failure", userInfo: nil).raise()
+      return []
+    }
+    defer { modalElementsQueryOverrideForTesting = nil }
+    let tap = try runnerCommandFixture(
+      #"{"command":"tap","commandId":"unreadable-modal-tap","x":10,"y":20}"#
+    )
+
+    let response = try execute(command: tap)
+
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertUnresolved)
+    guard case .execute = commandJournal.accept(command: tap) else {
+      return XCTFail("a tap refused before dispatch must leave its command ID executable")
+    }
   }
 
   func testExecuteDispatchedReturnsBusyBeforeBlockingSystemModalProbeDrains() throws {
