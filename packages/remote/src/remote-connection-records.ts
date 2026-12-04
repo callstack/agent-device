@@ -15,8 +15,10 @@ const REMOTE_CONNECTION_STATE_REASONS = {
   // The session's own saved connection file, or the active-session pointer, could not be read or
   // parsed, so no session is known to own it. It was neither replaced nor removed.
   ownerUnknown: { reason: 'connection_record_owner_unknown' },
-  // The saved connection changed after the command selected it. Retry with the session's current
-  // connection: drop a --remote-config that names another profile, or pass the current profile.
+  // The saved connection changed after the command selected it. Retry with --state-dir set to the
+  // state directory that holds the session's current connection, so a state directory the old profile
+  // supplied is kept. Then drop a --remote-config that names another profile, or pass the current
+  // profile.
   changed: { reason: 'connection_record_changed' },
   // A record from an older build cannot move to its session file, because the volume or the file's
   // permissions refuse the hard link that moves it. The older file is kept.
@@ -103,11 +105,15 @@ export function sessionMismatchError(
   });
 }
 
-export function recordChangedError(session: string): AppError {
+export function recordChangedError(
+  location: Readonly<{ stateDir: string; session: string }>,
+): AppError {
+  const { stateDir, session } = location;
   return new AppError('COMMAND_FAILED', 'The saved connection changed during this command.', {
     reason: REMOTE_CONNECTION_STATE_REASONS.changed.reason,
     session,
-    hint: "Retry with the session's current connection: drop a --remote-config that names another profile, or pass the current profile.",
+    stateDir,
+    hint: `Retry with --state-dir ${quoteShellWord(stateDir)}, which holds the session's current connection. Drop a --remote-config that names another profile, or pass the current profile.`,
   });
 }
 

@@ -360,7 +360,8 @@ test('disconnect refuses a stale direct claim before contacting the daemon', asy
         claimedConnection,
         client: createTestClient({ closeSession, release }),
       }),
-    (error: AppError) => error.details?.reason === 'connection_record_changed',
+    (error: AppError) =>
+      error.details?.reason === 'connection_record_changed' && error.details?.stateDir === stateDir,
   );
   assert.equal(closeSession.mock.calls.length, 0);
   assert.equal(release.mock.calls.length, 0);

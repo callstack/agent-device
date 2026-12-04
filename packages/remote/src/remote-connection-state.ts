@@ -393,7 +393,7 @@ function warnInvalidRecord(session: string, recordPath: string): void {
 
 /** Refuse an operation whose selected record changed before it could acquire ownership. */
 export function assertRemoteConnectionRecord(
-  session: string,
+  location: Readonly<{ stateDir: string; session: string }>,
   current: RemoteConnectionState | null,
   expected: RemoteConnectionState | null,
 ): void {
@@ -401,7 +401,7 @@ export function assertRemoteConnectionRecord(
     expected?.revision === undefined
       ? isDeepStrictEqual(current, expected)
       : current?.revision === expected.revision;
-  if (!same) throw recordChangedError(session);
+  if (!same) throw recordChangedError(location);
 }
 
 export function writeRemoteConnectionState(options: {
@@ -421,7 +421,7 @@ export function writeRemoteConnectionState(options: {
   withRemoteConnectionRecords(stateDir, needs, () => {
     if (options.expected !== undefined) {
       const current = readRemoteConnectionState({ stateDir, session: state.session });
-      assertRemoteConnectionRecord(state.session, current, options.expected);
+      assertRemoteConnectionRecord({ stateDir, session: state.session }, current, options.expected);
     }
     retireRecordAtActivePointer(stateDir, state.session);
     const { statePath } = claimSessionRecord({ stateDir, session: state.session });

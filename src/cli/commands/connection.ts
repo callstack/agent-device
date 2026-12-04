@@ -538,7 +538,7 @@ async function disconnectClaimed(
   const record = readCloudConnection(location);
   const current = readRemoteConnectionState(location);
   if (claimed && !claimed.cloudSession) {
-    assertRemoteConnectionRecord(location.session, current, claimed);
+    assertRemoteConnectionRecord(location, current, claimed);
   }
   const state = record || current?.cloudSession || claimed?.cloudSession ? current : claimed;
   if (record || state?.cloudSession) {

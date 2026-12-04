@@ -400,10 +400,16 @@ test('a stale open rolls back its allocated lease and keeps the successor connec
           release: release.stub,
         }),
       }),
-    (error: AppError) =>
-      error.details?.reason === 'connection_record_changed' &&
+    (error: AppError) => {
+      assert.equal(error.details?.reason, 'connection_record_changed');
+      // The profile can be what named this state directory, so the retry must name it again.
+      assert.equal(error.details?.stateDir, stateDir);
+      const hint = String(error.details?.hint);
+      assert.ok(hint.includes(`--state-dir '${stateDir}'`), hint);
       // Repeating the same explicit profile meets the conflicting-profile refusal instead.
-      String(error.details?.hint).includes('drop a --remote-config that names another profile'),
+      assert.ok(hint.includes('Drop a --remote-config that names another profile'), hint);
+      return true;
+    },
   );
 
   assert.equal(readRemoteConnectionState(location)?.runId, 'replacement');
