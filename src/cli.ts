@@ -406,7 +406,13 @@ async function resolveRunContextOrExit(
       configuredSession: parsed.flags.session,
     });
     const { bindRunPlatform } = await import('./cli/run-platform-binding.ts');
-    const flags = bindRunPlatform(parsed.flags, base.command, base.host, binding);
+    const { resolveCommandConnection, resolveDefaultCloudSession } =
+      await import('./cli/connection/command-connection.ts');
+    const flags = resolveDefaultCloudSession({
+      ...base,
+      flags: bindRunPlatform(parsed.flags, base.command, base.host, binding),
+      takesSession: runsOnRemoteConnection(base.command),
+    });
     if (base.command === 'connect' && flags.remoteConfig) {
       const { admitConnectProfileWithDiagnostics } = await import('./cli/connect-preflight.ts');
       await admitConnectProfileWithDiagnostics(
@@ -423,7 +429,6 @@ async function resolveRunContextOrExit(
     if (flags.session === undefined && (leasedRemoteConfig || leasedConnect)) {
       throw remoteSessionRequiredError(parsed.remoteConfigLeaseProvider);
     }
-    const { resolveCommandConnection } = await import('./cli/connection/command-connection.ts');
     const { daemonPaths, effectiveFlags, defaults, connection } = resolveCommandConnection({
       host: base.host,
       flags,

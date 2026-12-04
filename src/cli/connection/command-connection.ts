@@ -20,6 +20,39 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
+import { readCloudConnection } from './cloud-connection-record.ts';
+import { selectCloudSessionPath } from './connect-provider-adapters.ts';
+
+/** The session a hosted cloud connect books, and bare commands then use, when no session is named. */
+const DEFAULT_CLOUD_SESSION = 'default';
+
+/**
+ * Names the reserved default session for a command that names none, so it takes the named path.
+ *
+ * `connect cloud` books under it. Any other command that takes a session resolves to it while it
+ * holds a hosted booking. Otherwise the command keeps the unnamed lookup: the default session, then
+ * the active-session pointer, with leased connections refused.
+ */
+export function resolveDefaultCloudSession(options: {
+  flags: CliFlags;
+  command: string;
+  positionals: string[];
+  host: HostEnvironment;
+  takesSession: boolean;
+}): CliFlags {
+  const { flags, command, host } = options;
+  if (flags.session !== undefined || flags.remoteConfig || !options.takesSession) return flags;
+  const named = { ...flags, session: DEFAULT_CLOUD_SESSION };
+  if (command === 'connect') {
+    return selectCloudSessionPath(options.positionals[0], flags) ? named : flags;
+  }
+  const location = {
+    stateDir: resolveDaemonPaths(flags.stateDir, host).baseDir,
+    session: DEFAULT_CLOUD_SESSION,
+  };
+  const hosted = readCloudConnection(location) || readRemoteConnectionState(location)?.cloudSession;
+  return hosted ? named : flags;
+}
 
 export type CommandConnection = {
   stateDir: string;
