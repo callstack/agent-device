@@ -854,13 +854,18 @@ extension RunnerTests {
   private static let passwordMaskCharacters: Set<Character> = ["\u{2022}", "\u{25CF}"]
 
   private func isPlaceholderValue(_ value: String, for element: any XCUIElementAttributes) -> Bool {
-    Self.isPlaceholderText(value, placeholder: element.placeholderValue)
-  }
-
-  /// Whether a value is what an empty input shows: its placeholder or the generic input label.
-  static func isPlaceholderText(_ text: String, placeholder: String?) -> Bool {
-    textMatchesPlaceholder(text, placeholder: placeholder)
-      || text.trimmingCharacters(in: .whitespacesAndNewlines) == "Text input field"
+    if Self.textMatchesPlaceholder(value, placeholder: element.placeholderValue) {
+      return true
+    }
+    let normalizedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !normalizedValue.isEmpty else {
+      return false
+    }
+    if isGenericTextInputLabel(normalizedValue) {
+      return true
+    }
+    let normalizedLabel = element.label.trimmingCharacters(in: .whitespacesAndNewlines)
+    return normalizedLabel == normalizedValue && isGenericTextInputLabel(normalizedLabel)
   }
 
   static func textMatchesPlaceholder(_ text: String, placeholder: String?) -> Bool {
@@ -868,5 +873,14 @@ extension RunnerTests {
     guard !normalizedText.isEmpty else { return false }
     let normalizedPlaceholder = placeholder?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return !normalizedPlaceholder.isEmpty && normalizedText == normalizedPlaceholder
+  }
+
+  private func isGenericTextInputLabel(_ value: String) -> Bool {
+    switch value {
+    case "Text input field":
+      return true
+    default:
+      return false
+    }
   }
 }

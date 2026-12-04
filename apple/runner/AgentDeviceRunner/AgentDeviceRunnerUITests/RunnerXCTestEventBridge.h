@@ -107,9 +107,6 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveSoleScreen(
 // this measurement. Any failed read or a screen count other than one answers `CGSizeZero`.
 #if TARGET_OS_IOS
 FOUNDATION_EXPORT CGSize RunnerSoleScreenSize(void);
-
-// The private AXRuntime `AXElement` class, loaded with its XCTAutomationSupport companion, or Nil.
-FOUNDATION_EXPORT Class _Nullable RunnerAXElementClass(void);
 #endif
 
 // What the full-screen proof concluded. The decision is a function of these values, so a test
