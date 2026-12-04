@@ -12,6 +12,7 @@ import type { RemoteConfigProfile } from '@agent-device/remote/remote-config-sch
 import {
   buildRemoteConnectionDefaults,
   claimRemoteConnectionDefaults,
+  claimRemoteConnectionState,
   readRemoteConnectionDefault,
   readRemoteConnectionState,
   requireLeasedConnectionSession,
@@ -20,6 +21,82 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
+import { readCloudConnection } from './cloud-connection-record.ts';
+import { selectCloudSessionPath } from './connect-provider-adapters.ts';
+
+/** The session a hosted cloud connect books, and bare commands then use, when no session is named. */
+const DEFAULT_CLOUD_SESSION = 'default';
+
+/** The admitted state root and the session a command acts on, which binding settings then read. */
+export type CommandSession = {
+  paths: ReturnType<typeof resolveDaemonPaths>;
+  flags: CliFlags;
+  /** The record `disconnect` claimed while selecting, which its lookup then tears down. */
+  claimed?: RemoteConnectionState | null;
+  /** The `default` record that selected the session, which the lookup then reads from. */
+  selected?: RemoteConnectionState;
+};
+
+/**
+ * Admits the state root and names the session for a command that names none.
+ *
+ * `connect cloud` books `default`. Any other command that takes a session acts on `default` while it
+ * holds a current hosted booking, exactly as `--session default` does. Otherwise the command keeps the
+ * unnamed lookup: the default session, then the active-session pointer, with leased connections
+ * refused.
+ */
+export function selectCommandSession(options: {
+  host: HostEnvironment;
+  flags: CliFlags;
+  command: string;
+  positionals: string[];
+  takesSession: boolean;
+}): CommandSession {
+  const { host, flags, command } = options;
+  const paths = resolveDaemonPaths(flags.stateDir, host);
+  const establishes = command === 'connect' || command === 'disconnect';
+  admitDaemonStateRoot({ paths, mode: establishes ? 'establish' : 'repair' });
+  if (flags.session !== undefined || flags.remoteConfig || !options.takesSession) {
+    return { paths, flags };
+  }
+  const named = { ...flags, session: DEFAULT_CLOUD_SESSION };
+  if (command === 'connect') {
+    return { paths, flags: selectCloudSessionPath(options.positionals[0], flags) ? named : flags };
+  }
+  const stateDir = paths.baseDir;
+  // The unnamed claim tries the default session first, so a booking it finds is the one it ends.
+  const claimed =
+    command === 'disconnect' && !flags.forget
+      ? claimRemoteConnectionState({ stateDir, session: undefined })
+      : undefined;
+  const record =
+    claimed === undefined
+      ? readRemoteConnectionState({ stateDir, session: DEFAULT_CLOUD_SESSION })
+      : claimed;
+  if (!record || !holdsCurrentBooking(stateDir, record)) return { paths, flags, claimed };
+  return { paths, flags: named, claimed, selected: record };
+}
+
+/**
+ * A current hosted booking: a saved binding before its deadline, whose broker record committed that
+ * generation and was not released. An unreadable broker record leaves the binding as the evidence,
+ * and the named path then reports the record.
+ */
+function holdsCurrentBooking(stateDir: string, state: RemoteConnectionState): boolean {
+  const binding = state.session === DEFAULT_CLOUD_SESSION ? state.cloudSession : undefined;
+  if (!binding || !(Date.parse(binding.deadlineAt) > Date.now())) return false;
+  let record: ReturnType<typeof readCloudConnection>;
+  try {
+    record = readCloudConnection({ stateDir, session: DEFAULT_CLOUD_SESSION });
+  } catch {
+    return true;
+  }
+  return (
+    record?.phase === 'committed' &&
+    record.generation === binding.generation &&
+    record.brokerReleased !== true
+  );
+}
 
 export type CommandConnection = {
   stateDir: string;
@@ -30,6 +107,7 @@ export type CommandConnection = {
 
 type CommandConnectionOptions = {
   host: HostEnvironment;
+  session: CommandSession;
   flags: CliFlags;
   explicitFlagKeys: Set<FlagKey>;
   readDefaults: boolean;
@@ -48,16 +126,18 @@ export function resolveCommandConnection(
   options: CommandConnectionOptions,
 ): CommandConnectionContext {
   const { host, flags, explicitFlagKeys } = options;
-  const paths = resolveDaemonPaths(flags.stateDir, host);
+  const { paths, claimed, selected } = options.session;
   const disconnects = options.command === 'disconnect';
-  const establishes = disconnects || options.command === 'connect';
-  admitDaemonStateRoot({ paths, mode: establishes ? 'establish' : 'repair' });
   const request = { ...host, session: flags.session, remoteConfig: flags.remoteConfig };
   if (disconnects && flags.forget) {
     return { daemonPaths: paths, effectiveFlags: flags, defaults: null, connection: null };
   }
   if (disconnects) {
-    const defaults = claimRemoteConnectionDefaults({ ...request, stateDir: paths.baseDir });
+    const defaults = claimRemoteConnectionDefaults({
+      ...request,
+      stateDir: paths.baseDir,
+      claimed,
+    });
     const merged = mergeConnectionFlags(flags, defaults.flags, explicitFlagKeys);
     const effectiveFlags = legacyDisconnectFlags(defaults.claimed, paths.baseDir, merged, options);
     // The saved profile can name another root, which the disconnect handler locks.
@@ -73,7 +153,7 @@ export function resolveCommandConnection(
     };
   }
   const storedState = options.readDefaults
-    ? readRemoteConnectionDefault({ stateDir: paths.baseDir, session: flags.session })
+    ? (selected ?? readRemoteConnectionDefault({ stateDir: paths.baseDir, session: flags.session }))
     : null;
   const defaults = resolveRemoteConnectionDefaults({
     ...request,

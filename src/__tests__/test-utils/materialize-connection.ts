@@ -3,7 +3,10 @@ import {
   materializeRemoteConnectionForCommand as materializeSelectedConnection,
   selectRemoteConnectionForCommand,
 } from '../../cli/commands/connection-runtime.ts';
-import { resolveCommandConnection } from '../../cli/connection/command-connection.ts';
+import {
+  resolveCommandConnection,
+  selectCommandSession,
+} from '../../cli/connection/command-connection.ts';
 
 export async function materializeRemoteConnectionForCommand(
   options: Omit<Parameters<typeof materializeSelectedConnection>[0], 'selection'>,
@@ -14,6 +17,13 @@ export async function materializeRemoteConnectionForCommand(
   );
   const context = resolveCommandConnection({
     host,
+    session: selectCommandSession({
+      host,
+      flags,
+      command: '',
+      positionals: [],
+      takesSession: false,
+    }),
     flags,
     explicitFlagKeys,
     readDefaults: true,
