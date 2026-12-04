@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
 import { createCloudSession, postCloudReadinessReceipt } from './cloud-session-api.ts';
+import { cloudReceiptDevice } from './cloud-session-labels.ts';
 
 const testBudget = () => startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
 const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
@@ -122,4 +123,51 @@ test('a create response lost in transit is replayed under the same key', async (
   expect(keys).toEqual(['cloud-key', 'cloud-key']);
   budget.dispose();
   vi.useRealTimers();
+});
+
+test('a receipt device keeps only known values, each cut to 100 characters', () => {
+  expect(cloudReceiptDevice({ model: ' iPhone 16 ', osVersion: '' })).toEqual({
+    model: 'iPhone 16',
+  });
+  expect(cloudReceiptDevice({ model: undefined, osVersion: 3 })).toBeUndefined();
+  const long = cloudReceiptDevice({ model: 'm'.repeat(150), osVersion: `${'v'.repeat(99)}😀` });
+  expect(long?.model).toHaveLength(100);
+  expect(long?.osVersion).toBe('v'.repeat(99));
+});
+
+test('a receipt device value cut at whitespace is trimmed and stays stable', () => {
+  const device = cloudReceiptDevice({ model: `${'A'.repeat(99)} B` });
+  expect(device).toEqual({ model: 'A'.repeat(99) });
+  expect(cloudReceiptDevice(device!)).toEqual(device);
+});
+
+test('a receipt device leaves out a value that is only a lone surrogate', () => {
+  expect(cloudReceiptDevice({ model: '\uD800' })).toBeUndefined();
+  expect(cloudReceiptDevice({ model: 'Pixel\uDC00 9', osVersion: '\uD83D' })).toEqual({
+    model: 'Pixel 9',
+  });
+});
+
+test('a receipt device carries no control characters or escape sequences', () => {
+  expect(
+    cloudReceiptDevice({
+      model: 'Pixel\nReady: verified',
+      osVersion: '\u001b[31m16\u001b[0m\u001b]8;;https://example.test\u0007\u009b2J',
+    }),
+  ).toEqual({ model: 'Pixel Ready: verified', osVersion: '16' });
+});
+
+test('a create carries the session name only as a safe label, and keeps the same key', async () => {
+  const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) =>
+    Response.json(response, { status: 201 }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  await createCloudSession(access, request, { ...attempt, sessionName: 'qa.run-1' }, testBudget());
+  await createCloudSession(access, request, { ...attempt, sessionName: 'qa run/1' }, testBudget());
+  const sent = fetchMock.mock.calls.map(([, init]) => ({
+    key: new Headers(init.headers).get('Idempotency-Key'),
+    body: JSON.parse(String(init.body)),
+  }));
+  expect(sent[0]).toEqual({ key: 'cloud-key', body: { ...request, sessionName: 'qa.run-1' } });
+  expect(sent[1]).toEqual({ key: 'cloud-key', body: request });
 });

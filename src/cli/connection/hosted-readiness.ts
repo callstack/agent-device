@@ -124,8 +124,16 @@ export function startConnectBudget(options: {
   };
 }
 
-/** The device a readiness read answered from. */
-export type ProbedTarget = Readonly<{ platform: 'ios' | 'android'; id?: string }>;
+/**
+ * The device a readiness read answered from. `name` and `osVersion` are what the device list
+ * reported for it, when the probe selected it from that list.
+ */
+export type ProbedTarget = Readonly<{
+  platform: 'ios' | 'android';
+  id?: string;
+  name?: string;
+  osVersion?: string;
+}>;
 
 const MINT = Symbol('ready target');
 

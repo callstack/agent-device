@@ -76,9 +76,11 @@ test('connect succeeds only after the device answers, commits its device, and re
       method: 'POST',
       path: `${sessionPath}/readiness`,
       key: record?.generation,
-      body: { elapsedMs: data.readyElapsedMs },
+      // Without a lease, the receipt names the device the hosted daemon listed.
+      body: { elapsedMs: data.readyElapsedMs, device: { model: 'Hosted device' } },
     },
   ]);
+  expect(data.grantedDevice).toEqual({ model: 'Hosted device' });
   expect(record).toMatchObject({
     phase: 'committed',
     target: { platform: 'ios', id: 'HOSTED-SIM-1' },
@@ -105,7 +107,7 @@ test('an unreachable receipt endpoint never fails connect, and the committed rec
   const connected = await runCliCapture(connectArgs, { env });
   expect(connected.code, connected.stdout).toBeNull();
   const saved = readCloudConnection(locationOf(env))?.receipt;
-  expect(saved).toEqual({ elapsedMs: expect.any(Number) });
+  expect(saved).toEqual({ elapsedMs: expect.any(Number), device: { model: 'Hosted device' } });
 
   receiptStatus = 204;
   const command = await runCliCapture(['devices', '--json'], { env });
@@ -387,6 +389,60 @@ test('a forced hosted replacement whose device fails ends both allocations and k
   expect(deletes).toEqual([sessionPath, `/v1/sessions/${second.id}`]);
   expect(readCloudConnection(locationOf(env))).toBeNull();
   expect(readRemoteConnectionState(locationOf(env))).toBeNull();
+});
+
+test('a receipt saved without a device, as an older client writes it, is still delivered', async () => {
+  const env = cloudEnv();
+  let receiptStatus = 503;
+  const broker = stubBroker({ receipt: () => new Response(null, { status: receiptStatus }) });
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const location = locationOf(env);
+  const record = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...record, receipt: { elapsedMs: 1200 } });
+
+  receiptStatus = 204;
+  expect((await runCliCapture(['devices', '--json'], { env })).code).toBeNull();
+  await vi.waitFor(() => expect(readCloudConnection(location)?.receipt).toBeUndefined());
+  expect(broker.receipts().at(-1)?.body).toEqual({ elapsedMs: 1200 });
+});
+
+test('a cloud API that rejects the receipt never fails connect and drops the receipt', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker({ receipt: () => new Response(null, { status: 422 }) });
+  const connected = await runCliCapture(connectArgs, { env });
+  expect(connected.code, connected.stdout).toBeNull();
+  expect(broker.receipts()).toHaveLength(1);
+  expect(readCloudConnection(locationOf(env))?.receipt).toBeUndefined();
+});
+
+test('a proxy front lease reports the device it granted in the receipt and the connect output', async () => {
+  const env = cloudEnv();
+  const fetchMock = proxyFrontBroker();
+  const front = withLeaseAllocation();
+  const connected = await runCliCapture([...connectArgs, '--vendor', 'provider-a'], {
+    env,
+    sendToDaemon: front,
+  });
+  expect(connected.code, connected.stdout).toBeNull();
+  const granted = { model: 'iPhone 16', osVersion: '26.2' };
+  expect(JSON.parse(connected.stdout).data.grantedDevice).toEqual(granted);
+  const receipts = fetchMock.mock.calls
+    .filter(([url]) => url.pathname.endsWith('/readiness'))
+    .map(([, init]) => JSON.parse(String(init.body)));
+  expect(receipts).toEqual([{ elapsedMs: expect.any(Number), device: granted }]);
+
+  const human = await runCliCapture(
+    ['connect', 'cloud', '--platform', 'ios', '--vendor', 'provider-a'],
+    {
+      env,
+      sendToDaemon: front,
+    },
+  );
+  expect(human.code, human.stdout).toBeNull();
+  expect(human.stdout).toContain('Device: iPhone 16, 26.2');
+  expect(
+    (await runCliCapture(['disconnect', '--json'], { env, sendToDaemon: front })).code,
+  ).toBeNull();
 });
 
 function proxyFrontBroker() {

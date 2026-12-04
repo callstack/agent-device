@@ -40,6 +40,7 @@ import {
   unexpectedCloudApiAnswer,
 } from '../cloud-response.ts';
 import { CLOUD_SETUP_REASONS, setupRequired } from './cloud-setup-required.ts';
+import { cloudSessionLabel, type CloudReceiptDevice } from './cloud-session-labels.ts';
 export const CLOUD_SESSION_API_REASONS = {
   // The app URL is not a valid HTTPS archive reference.
   appUrlFormat: { reason: 'cloud_invalid_app_url', commands: ['connect'] },
@@ -67,7 +68,11 @@ export const CLOUD_SESSION_API_REASONS = {
   sessionNotFound: { reason: 'cloud_session_not_found', commands: ['disconnect', 'connect'] },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
-type CloudAccess = { cloudBaseUrl: string; accessToken: string; credentials?: ReadonlySet<string> };
+type CloudAccess = {
+  cloudBaseUrl: string;
+  accessToken: string;
+  credentials?: ReadonlySet<string>;
+};
 
 export type CreatedCloudSession = {
   binding: Omit<CloudSessionBinding, 'generation'>;
@@ -177,6 +182,8 @@ export type CloudSessionRequest = ReturnType<typeof readCloudSessionRequest>;
 
 type CloudCreateAttempt = {
   key: string;
+  /** The connection's session name. The cloud API receives it only as a safe label. */
+  sessionName?: string;
   observeId: (id: string) => void;
   observeInitialRejection?: () => void;
 };
@@ -315,7 +322,7 @@ async function postCloudSession(
     'content-type': 'application/json',
     'Idempotency-Key': attempt.key,
   };
-  const body = JSON.stringify(request);
+  const body = JSON.stringify({ ...request, ...cloudSessionLabel(attempt.sessionName) });
   const credentials = [
     access.accessToken,
     ...(access.credentials ?? []),
@@ -774,6 +781,7 @@ export async function postCloudReadinessReceipt(
   id: string,
   key: string,
   elapsedMs: number | null,
+  device?: CloudReceiptDevice,
 ): Promise<ReadinessReceiptOutcome> {
   if (!isSessionId(id)) throw invalidSession();
   assertSafeAllocationId(id, access);
@@ -787,7 +795,7 @@ export async function postCloudReadinessReceipt(
           'content-type': 'application/json',
           'Idempotency-Key': key,
         },
-        body: JSON.stringify({ elapsedMs }),
+        body: JSON.stringify({ elapsedMs, ...(device ? { device } : {}) }),
         signal: AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
       },
     );
