@@ -104,6 +104,11 @@ export function isCloudText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/** A C0 or C1 control character, including DEL: server text never reaches the terminal with one. */
+export function isControlCharacter(code: number): boolean {
+  return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+}
+
 export function isCloudTextArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isCloudText);
 }

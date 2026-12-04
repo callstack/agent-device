@@ -21,6 +21,7 @@ import {
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from '../connection/cloud-session-api.ts';
+import { cloudReceiptDevice, type CloudReceiptDevice } from '../connection/cloud-session-labels.ts';
 import { reattachCloudSession } from '../connection/cloud-session-reattach.ts';
 import {
   bindOwnedCloudAttachment,
@@ -69,6 +70,7 @@ import {
   mintReadyTarget,
   startConnectBudget,
   type ConnectBudget,
+  type ProbedTarget,
 } from '../connection/hosted-readiness.ts';
 import { observeHostedGuest, type ProbeScope } from '../connection/hosted-readiness-probe.ts';
 import { writeConnectProgress } from '../connection/cloud-connect-progress.ts';
@@ -87,13 +89,14 @@ import {
 import type { ClientCommandHandler } from './router-types.ts';
 import { reconcileHostedLease } from './connection-runtime.ts';
 import type { ResolvedConnectProfile } from '../connection/connect-provider-adapters.ts';
+import { grantedLeaseDevice } from './proxy-lease-device.ts';
 
 type ConnectionCommandParams = Parameters<ClientCommandHandler>[0];
 
 export type CloudConnection = Omit<Parameters<typeof releaseCloudConnection>[0], 'client'>;
 
 /** The result of the readiness check that a hosted connection publishes with. */
-export type HostedReadiness = { elapsedMs: number };
+export type HostedReadiness = { elapsedMs: number; device?: CloudReceiptDevice };
 
 /** What `connect` publishes for a hosted session: one stage, prove and commit operation. */
 export type HostedPublication = {
@@ -393,8 +396,14 @@ async function publishHostedGeneration(options: {
     leaseId: observed.state.leaseId,
     budget,
   });
-  commitHostedGeneration(location, ready, observed.state);
-  return { state: observed.state, readiness: { elapsedMs: ready.elapsedMs } };
+  commitHostedGeneration(location, ready, observed.state, observed.device);
+  return {
+    state: observed.state,
+    readiness: {
+      elapsedMs: ready.elapsedMs,
+      ...(observed.device ? { device: observed.device } : {}),
+    },
+  };
 }
 
 const LEASE_RELEASE_TIMEOUT_MS = 5_000;
@@ -459,7 +468,21 @@ async function observeBoundGuest(
     // A lease names its device; the issuer binds the lease to it.
     ...(leased ? { leasedId } : { expectedId: options.expectedId }),
   });
-  return { state: nextState, target };
+  return { state: nextState, target, device: grantedDevice(nextState, target) };
+}
+
+/**
+ * The device the session was granted: the one a proxy or backend lease names in `lease.device`,
+ * otherwise the name and OS that the device list reported for the attached device.
+ */
+function grantedDevice(
+  state: RemoteConnectionState,
+  target: ProbedTarget,
+): CloudReceiptDevice | undefined {
+  const leased = grantedLeaseDevice(state);
+  return leased
+    ? cloudReceiptDevice(leased)
+    : cloudReceiptDevice({ model: target.name, osVersion: target.osVersion });
 }
 
 /** Takes or renews the lease within the budget: allocation and heartbeat stop with it. */
@@ -615,6 +638,7 @@ async function revalidateHostedConnection(
   }
   return await options.writeRevalidated(params, observed.state, {
     elapsedMs: budget.elapsedMs(),
+    ...(observed.device ? { device: observed.device } : {}),
   });
 }
 
