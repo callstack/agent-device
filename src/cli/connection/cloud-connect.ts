@@ -15,6 +15,7 @@ import {
   deleteCloudSession,
   lookupCloudSession,
   postCloudReadinessReceipt,
+  CLOUD_SESSION_API_REASONS,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from './cloud-session-api.ts';
@@ -40,7 +41,10 @@ import {
 import { hostedPluginDaemonDir, stopHostedPluginDaemon } from './cloud-plugin-attachment.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
-import { HOSTED_LEASE_RELEASE_TIMEOUT_MS } from '../commands/hosted-lease-target.ts';
+import {
+  HOSTED_LEASE_RELEASE_TIMEOUT_MS,
+  recognizedReleaseFailure,
+} from '../commands/hosted-lease-target.ts';
 import {
   hostedCloudAccountBinding,
   matchesHostedCloudAccount,
@@ -186,26 +190,19 @@ export async function closeHostedGeneration(
 /** How the cleanup of an uncommitted generation ended, with the first failure when unconfirmed. */
 export type HostedGenerationClose = { kind: 'released' } | { kind: 'unconfirmed'; cause?: unknown };
 
-/** A reason a cleanup failure may report: a reason code, never free text. */
-const REASON_CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const CLEANUP_REASONS: ReadonlySet<string> = new Set(
+  [CLOUD_CONNECTION_REASONS, CLOUD_SESSION_API_REASONS].flatMap((table) =>
+    Object.values(table).map(({ reason }) => reason),
+  ),
+);
 
 /**
- * The parts of a cleanup failure that are safe to report: its error code, a reason that is a
- * reason code, and an HTTP status. A front or broker can echo a credential in its message or other
- * details, so nothing else is kept.
+ * The parts of a cleanup failure that are safe to report: a known error code, a cleanup or lease
+ * reason, and an HTTP status. A front or broker can echo a credential in any text it sends, so
+ * nothing else is kept.
  */
-export function cleanupFailureCodes(error: unknown): {
-  code?: AppError['code'];
-  reason?: string;
-  status?: number;
-} {
-  if (!(error instanceof AppError)) return {};
-  const { reason, status } = error.details ?? {};
-  return {
-    ...(REASON_CODE.test(error.code) ? { code: error.code } : {}),
-    ...(typeof reason === 'string' && REASON_CODE.test(reason) ? { reason } : {}),
-    ...(typeof status === 'number' ? { status } : {}),
-  };
+export function cleanupFailureCodes(error: unknown): ReturnType<typeof recognizedReleaseFailure> {
+  return recognizedReleaseFailure(error, CLEANUP_REASONS);
 }
 
 /** A cleanup that settled after its caller gave up: its outcome, success or failure, is only logged. */
@@ -320,6 +317,8 @@ function markCloudConnectionClosing(
   record: CloudConnectionRecord | null,
 ): void {
   if (!record) return;
+  // The marker keeps an unfinished connect apart from a committed disconnect that a stop interrupted.
+  if (record.phase === 'pending') record.rollback = true;
   record.phase = 'closing';
   writeCloudConnection(location, record);
 }
@@ -332,8 +331,8 @@ export type CloudConnectionRelease = {
 
 /**
  * Releases the lease of an uncommitted generation by its granted or proposed id, as connect
- * rollback does, and throws unless the front confirms it. An unauthorized refusal counts as
- * released: the broker end, confirmed before this, takes the lease's authority with it.
+ * rollback does, and throws unless the front confirms the release or the lease's absence. A scope
+ * or authorization refusal confirms neither: a release without the granted device key is refused.
  */
 async function confirmUncommittedLeaseRelease(
   client: AgentDeviceClient,
@@ -354,7 +353,6 @@ async function confirmUncommittedLeaseRelease(
     );
     if (release.released || release.absent) return;
   } catch (error) {
-    if (isAuthRefusal(error)) return;
     failure = error;
   }
   const codes = cleanupFailureCodes(failure);
@@ -484,7 +482,7 @@ export async function releaseCloudConnection(options: {
   }
   // A failed or unfinished connect keeps its fence and credential until its lease release is
   // confirmed, as connect rollback requires. The broker end is confirmed once this point is reached.
-  const uncommitted = record !== null && record.phase !== 'committed';
+  const uncommitted = record !== null && (record.phase === 'pending' || record.rollback === true);
   markCloudConnectionClosing(location, record);
   if (uncommitted) await confirmUncommittedLeaseRelease(client, location, state, record);
   // The lease release needs the attachment token. If it fails, the front ends the lease by TTL.

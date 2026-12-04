@@ -6,7 +6,10 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { runCliCapture } from './cli-capture.ts';
-import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import {
+  readCloudConnection,
+  writeCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
 import { resolveHostedCloudAccess } from '../cli/connection/cloud-access.ts';
 import { closeHostedGeneration } from '../cli/connection/cloud-connect.ts';
 import {
@@ -440,6 +443,86 @@ test('disconnect releases the proposed lease of a connect whose allocate reply w
   expect(readCloudConnection(location)).toBeNull();
 });
 
+/** A connect that fails after its grant, with every lease release unanswered: it stays fenced. */
+async function fencedConnect(env: ReturnType<typeof cloudEnv>) {
+  stubCloudApi(proxyFrontDevice);
+  const front = withLeaseAllocation();
+  const failed = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) => {
+      if (req.command === 'settings') return failure('COMMAND_FAILED', 'Probe failed.');
+      if (req.command === 'lease_release') return failure('COMMAND_FAILED', 'Front unreachable.');
+      return await front(req);
+    },
+  });
+  expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('unconfirmed');
+  return front;
+}
+
+test.each(['LEASE_SCOPE_REQUIRED', 'LEASE_SCOPE_MISMATCH'])(
+  'disconnect keeps a failed connect fenced when the front refuses the release with %s',
+  async (reason) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    const front = await fencedConnect(env);
+    const refused = await runCliCapture(['disconnect', '--json'], {
+      env,
+      sendToDaemon: async (req) =>
+        req.command === 'lease_release'
+          ? { ok: false, error: { code: 'UNAUTHORIZED', message: 'Refused.', details: { reason } } }
+          : await front(req),
+    });
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stdout).error.details).toMatchObject({
+      reason: 'cloud_connect_rollback_failed',
+      releaseReason: reason,
+      cleanup: 'unconfirmed',
+    });
+    expect(readCloudConnection(location)?.rollback).toBe(true);
+    expect(readRemoteConnectionState(location)).not.toBeNull();
+  },
+);
+
+test('disconnect marks a pending connect it closes, so a retry keeps the connect fence', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const front = await fencedConnect(env);
+  // A connect that stopped before its own cleanup leaves a pending record without the marker.
+  const { rollback: _marker, ...leftover } = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...leftover, phase: 'pending' });
+  const unconfirmed = async (req: Parameters<typeof front>[0]): Promise<DaemonResponse> =>
+    req.command === 'lease_release' ? { ok: true, data: { released: false } } : await front(req);
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const refused = await runCliCapture(['disconnect', '--json'], {
+      env,
+      sendToDaemon: unconfirmed,
+    });
+    expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
+    expect(readCloudConnection(location)).toMatchObject({ phase: 'closing', rollback: true });
+  }
+});
+
+test('disconnect retried after a stop keeps the committed best-effort lease release', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  stubCloudApi(proxyFrontDevice);
+  const front = withLeaseAllocation();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon: front })).code).toBeNull();
+  // A disconnect ended the booking and marked the record closing, then stopped before the release.
+  const committed = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...committed, phase: 'closing', brokerReleased: true });
+
+  const ended = await runCliCapture(['disconnect', '--json'], {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'lease_release' ? { ok: true, data: { released: false } } : await front(req),
+  });
+  expect(ended.code, ended.stdout).toBeNull();
+  expect(readCloudConnection(location)).toBeNull();
+  expect(readRemoteConnectionState(location)).toBeNull();
+});
+
 test('connect cleanup releases a refused grant by its own id when the front answered another', async () => {
   const env = cloudEnv();
   const location = locationOf(env);
@@ -474,17 +557,18 @@ test('connect cleanup releases a refused grant by its own id when the front answ
   expect(readCloudConnection(location)).toBeNull();
 });
 
-const ECHO = 'echoed-attachment-credential';
+// Code-shaped, as an attachment credential may be: only recognized values may be reported.
+const ECHO = 'echoed_attachment_credential';
 const echoingRelease: DaemonResponse = {
   ok: false,
   error: {
-    code: 'COMMAND_FAILED',
+    code: ECHO,
     message: `Release refused for ${ECHO}.`,
-    details: { reason: 'LEASE_RELEASE_REFUSED', token: ECHO, hint: `Retry with ${ECHO}.` },
+    details: { reason: ECHO, status: 409, token: ECHO, hint: `Retry with ${ECHO}.` },
   },
 };
 
-test('a leftover cleanup failure reports only its code, reason and status', async () => {
+test('a leftover cleanup failure reports only recognized codes and the status', async () => {
   const env = cloudEnv();
   const location = locationOf(env);
   const first = await failedConnect(env, async () => new Response(null, { status: 503 }));
@@ -500,8 +584,11 @@ test('a leftover cleanup failure reports only its code, reason and status', asyn
   });
   expect(forced.stdout).not.toContain(ECHO);
   expect(forced.stderr).not.toContain(ECHO);
-  expect(JSON.parse(forced.stdout).error.details).toMatchObject({
-    reason: 'LEASE_RELEASE_REFUSED',
+  const { error } = JSON.parse(forced.stdout);
+  expect(error.code).toBe('COMMAND_FAILED');
+  expect(error.details).toMatchObject({
+    reason: 'cloud_connect_rollback_failed',
+    status: 409,
     cleanup: 'unconfirmed',
   });
   expect(readCloudConnection(location)?.phase).toBe('closing');
@@ -525,10 +612,7 @@ test('a late cleanup failure is logged without the text the front sent', async (
       access,
       async () => {
         abandoned.abort();
-        throw new AppError('COMMAND_FAILED', `Release refused for ${ECHO}.`, {
-          reason: 'LEASE_RELEASE_REFUSED',
-          token: ECHO,
-        });
+        throw new AppError(ECHO, `Release refused for ${ECHO}.`, { reason: ECHO, token: ECHO });
       },
       abandoned.signal,
     );
@@ -536,6 +620,26 @@ test('a late cleanup failure is logged without the text the front sent', async (
   });
   const logged = fs.readFileSync(logPath, 'utf8');
   expect(logged).toContain('hosted_close_late_result');
-  expect(logged).toContain('"reason":"LEASE_RELEASE_REFUSED"');
+  expect(logged).toContain('"lease":{"outcome":"failed","code":"COMMAND_FAILED"}');
   expect(logged).not.toContain(ECHO);
+});
+
+test('a hosted rollback release keeps none of the text the front sent', async () => {
+  const env = cloudEnv();
+  stubCloudApi(proxyFrontDevice);
+  // The grant names a TV device, so the client refuses it and releases it at once.
+  const front = withLeaseAllocation(undefined, { target: 'tv' });
+  const failed = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'lease_release'
+        ? failure('COMMAND_FAILED', `Release refused for ${ECHO}.`)
+        : await front(req),
+  });
+  expect(failed.stdout).not.toContain(ECHO);
+  expect(failed.stderr).not.toContain(ECHO);
+  expect(JSON.parse(failed.stdout).error.details).toMatchObject({
+    reason: 'hosted_lease_grant_refused',
+    leaseRollback: { released: false, releaseCode: 'COMMAND_FAILED' },
+  });
 });

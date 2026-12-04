@@ -3,7 +3,13 @@ import {
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isInactiveLeaseError, LEASE_REASONS } from '@agent-device/contracts/lease-scope';
+import {
+  AppError,
+  KNOWN_APP_ERROR_CODES,
+  type KnownAppErrorCode,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import type { LeaseLedger } from './connection-lease-transaction.ts';
 
 /** The cap of one hosted lease release, so a rollback never waits on an unreachable front. */
@@ -13,6 +19,36 @@ const HOSTED_LEASE_REASONS = {
   // The hosted lease reply named no recognized device, or a device on another target than the connection.
   grantRefused: { reason: 'hosted_lease_grant_refused' },
 } as const satisfies ReasonTable<'leases'>;
+
+const RELEASE_FAILURE_REASONS: ReadonlySet<string> = new Set(
+  [LEASE_REASONS, HOSTED_LEASE_REASONS].flatMap((table) =>
+    Object.values(table).map(({ reason }) => reason),
+  ),
+);
+
+/**
+ * The parts of a hosted release failure that are safe to report: a known error code, or
+ * `COMMAND_FAILED` for any other, a lease reason or one of `reasons`, and the HTTP status. A front
+ * can echo a credential in any text it sends, a code-shaped code or reason too, so nothing else is
+ * kept.
+ */
+export function recognizedReleaseFailure(
+  error: unknown,
+  reasons: ReadonlySet<string> = new Set(),
+): { code?: KnownAppErrorCode; reason?: string; status?: number } {
+  if (!(error instanceof AppError)) return {};
+  const { reason, status } = error.details ?? {};
+  const recognized =
+    typeof reason === 'string' &&
+    (RELEASE_FAILURE_REASONS.has(reason) || reasons.has(reason) || isInactiveLeaseError(error));
+  return {
+    code: (KNOWN_APP_ERROR_CODES as readonly string[]).includes(error.code)
+      ? (error.code as KnownAppErrorCode)
+      : 'COMMAND_FAILED',
+    ...(recognized ? { reason } : {}),
+    ...(typeof status === 'number' ? { status } : {}),
+  };
+}
 
 /** The refused grant a failed rollback leaves to the caller's cleanup, by the failure it raised. */
 const refusedGrants = new WeakMap<object, RemoteConnectionState>();

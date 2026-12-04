@@ -30,7 +30,11 @@ import {
   type AdmissionCheckedLease,
   type ReusedLeaseCheck,
 } from './connection-lease-admission.ts';
-import { refuseOffTargetGrant, withHostedLeaseReleaseCap } from './hosted-lease-target.ts';
+import {
+  recognizedReleaseFailure,
+  refuseOffTargetGrant,
+  withHostedLeaseReleaseCap,
+} from './hosted-lease-target.ts';
 
 type LeaseRelease = () => Promise<{ released: boolean }>;
 
@@ -46,6 +50,8 @@ type TrackedLease = {
   leaseId: string;
   release: LeaseRelease;
   rollbackOnFailure: boolean;
+  /** A hosted front can echo the attachment credential in its text: a failure keeps its codes only. */
+  hosted: boolean;
 };
 
 /** One allocated lease awaits discard or transfer to a durable session record. */
@@ -65,9 +71,10 @@ export function createLeaseLedger(): LeaseLedger {
     leaseId: string,
     failure?: AppError,
   ): Promise<{ released: boolean } | undefined> {
-    if (owned?.leaseId !== leaseId) return undefined;
+    const tracked = owned;
+    if (tracked?.leaseId !== leaseId) return undefined;
     try {
-      const outcome = await owned.release();
+      const outcome = await tracked.release();
       owned = undefined;
       if (failure && failure.details?.leaseRollback !== undefined) {
         delete failure.details.leaseRollback;
@@ -75,14 +82,21 @@ export function createLeaseLedger(): LeaseLedger {
       }
       return outcome;
     } catch (error) {
-      const primary = failure ?? asAppError(error, 'COMMAND_FAILED');
+      const primary =
+        failure ??
+        (tracked.hosted
+          ? new AppError(
+              recognizedReleaseFailure(error).code ?? 'COMMAND_FAILED',
+              'Could not confirm the release of the hosted lease.',
+            )
+          : asAppError(error, 'COMMAND_FAILED'));
       primary.details = {
         ...primary.details,
         leaseRollback: {
           leaseId,
           released: false,
           reason: LEASE_ROLLBACK_RELEASE_FAILED_REASON,
-          error: errorMessage(error),
+          ...(tracked.hosted ? hostedReleaseCodes(error) : { error: errorMessage(error) }),
         },
       };
       throw primary;
@@ -118,6 +132,11 @@ export function createLeaseLedger(): LeaseLedger {
       }
     },
   };
+}
+
+function hostedReleaseCodes(error: unknown): { releaseCode?: string; releaseReason?: string } {
+  const { code, reason } = recognizedReleaseFailure(error);
+  return { ...(code ? { releaseCode: code } : {}), ...(reason ? { releaseReason: reason } : {}) };
 }
 
 /** Allocation enters the ledger before validation; only confirmed creation permits later rollback. */
@@ -507,6 +526,7 @@ async function allocateOrReuseLease(
       leaseId: lease.leaseId,
       release: leaseAllocationRelease(client, state, leaseBackend, lease),
       rollbackOnFailure: lease.created === true,
+      hosted: state.cloudSession !== undefined,
     });
   }
   return { lease, acquired: true };
