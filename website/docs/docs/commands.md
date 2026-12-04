@@ -179,7 +179,7 @@ Aliases: `launch`, `relaunch`.
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
 | `--os <version\|range>` | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
@@ -220,7 +220,7 @@ agent-device close [app] [--save-script [path]] [--force, --overwrite] [--shutdo
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
 | `--save-script [path]` | Arm evidence capture on open, publish the armed recording on close; close --save-script alone (without an armed open) is rejected — start with open --save-script, or use session save-script mid-session. Optional custom output path. On Windows, absolute paths need a drive letter or ordinary UNC share. |
 | `--shutdown` | close, disconnect: also shut down the session device where supported; a Limrun instance agent-device created is deleted with its data, an attached one keeps running. close also releases a lease or attachment kept on close |
 
@@ -1477,7 +1477,7 @@ agent-device replay <path> | replay export <file.ad> [--out <path>]
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
 | `--metro-port <port>` | Session-scoped Metro/debug port hint; on an emulator/simulator the host defaults to the loopback alias, physical devices still need --metro-host |
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
@@ -2736,7 +2736,7 @@ The following option table describes `connect [provider]`.
 Configure remote or provider state.
 
 ```bash
-agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--device <model>] [--os <version>] [--vendor <id>] [--live] [--json] | connect cloud --platform ios|android [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]
+agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--device <model>] [--os <version>] [--vendor <id>] [--live] [--json] | connect cloud [--platform ios|android] [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]
 ```
 
 | Option | What it does |
@@ -2769,7 +2769,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--aws-app-arn <arn>` | AWS Device Farm app ARN attached to hosted remote access sessions |
 | `--aws-region <region>` | AWS region for Device Farm API calls |
 | `--aws-interaction-mode INTERACTIVE\|NO_VIDEO\|VIDEO_ONLY` | AWS Device Farm remote access interaction mode |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
 | `--no-login` | Connect: fail instead of starting implicit cloud login |
 | `--vendor <id>` | Connect cloud: choose a device vendor |
 | `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes |
@@ -2827,7 +2827,7 @@ Reads no options.
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Sign in again over a valid CLI session |
 
 **`auth logout`**
 
@@ -2871,7 +2871,7 @@ Reads no options.
 
 | Option | What it does |
 | --- | --- |
-| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; auth login: sign in again over a valid CLI session; --save-script: overwrite an existing target instead of refusing) |
+| `--force, --overwrite` | Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing) |
 
 Exact behavior: `agent-device help session`.
 
