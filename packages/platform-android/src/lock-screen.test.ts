@@ -108,7 +108,7 @@ test('status refuses a dump without a keyguard state instead of reporting unlock
     details: {
       reason: 'lock-screen-state-unreadable',
       dispatched: 'no',
-      hint: expect.stringContaining('isKeyguardShowing'),
+      hint: expect.stringContaining('dumpsys window'),
     },
   });
   expect(mockPress).not.toHaveBeenCalled();
