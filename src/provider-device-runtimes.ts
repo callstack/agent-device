@@ -1,5 +1,7 @@
 import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
 import { AppError, cloudPluginRequiredError } from '@agent-device/kernel/errors';
+import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
+import { readVersion } from '@agent-device/host-kit/version';
 import type { PlatformHost } from '@agent-device/plugins/contract';
 import type {
   PluginCandidate,
@@ -73,7 +75,12 @@ async function composeProviderRuntime(
   const resolved = await resolveProviderPlugins([...builtinPlatformCandidates(), ...candidates]);
   const hosted = policy.hostedAttachment;
   const hostedClaim = hosted && hostedAttachmentClaimOf(resolved.hostedAttachments, hosted.plugin);
-  if (hosted && !hostedClaim) throw cloudPluginRequiredError(hosted.plugin, true);
+  if (hosted && !hostedClaim)
+    throw cloudPluginRequiredError(
+      hosted.plugin,
+      true,
+      pluginInstallCommand({ package: hosted.plugin }, readVersion()),
+    );
   const registry = await startProviderRegistry(resolved, host, {
     ...policy,
     hostCapabilities: async (environment) =>

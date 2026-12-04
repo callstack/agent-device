@@ -99,6 +99,28 @@ export async function fetchCloudCatalogView(
   return { version: view.version, nodes: view.nodes, data: view.data };
 }
 
+const CATALOG_PLATFORM_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** The platforms the catalog offers for one vendor, sorted and without repeats. */
+export async function catalogVendorPlatforms(
+  access: { cloudBaseUrl: string; accessToken: string; credentials?: ReadonlySet<string> },
+  vendor: string,
+): Promise<string[]> {
+  const view = await fetchCloudCatalogView(access.cloudBaseUrl, access.accessToken, {
+    filters: { vendor },
+    catalogCredentials: access.credentials,
+  });
+  const platforms = view.data.flatMap((row) => {
+    const offer = asCloudRecord(row);
+    return offer?.vendor === vendor &&
+      typeof offer.platform === 'string' &&
+      CATALOG_PLATFORM_PATTERN.test(offer.platform)
+      ? [offer.platform]
+      : [];
+  });
+  return [...new Set(platforms)].sort();
+}
+
 function invalidCatalogView(): AppError {
   return new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid catalog view.');
 }

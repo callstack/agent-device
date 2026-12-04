@@ -104,6 +104,21 @@ export function isCloudText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+const MAX_SERVER_TEXT_LENGTH = 500;
+
+/** Server prose for a terminal: control characters become spaces, and long text is cut. */
+export function readCloudServerText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const printable = [...value]
+    .map((char) => (isControlCharacter(char.codePointAt(0)!) ? ' ' : char))
+    .join('')
+    .trim();
+  if (!printable) return undefined;
+  return printable.length > MAX_SERVER_TEXT_LENGTH
+    ? `${printable.slice(0, MAX_SERVER_TEXT_LENGTH)}…`
+    : printable;
+}
+
 /** A C0 or C1 control character, including DEL: server text never reaches the terminal with one. */
 export function isControlCharacter(code: number): boolean {
   return code < 0x20 || (code >= 0x7f && code <= 0x9f);

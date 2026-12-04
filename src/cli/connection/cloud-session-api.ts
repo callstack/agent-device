@@ -1,9 +1,4 @@
-import {
-  AppError,
-  CLOUD_ATTACHMENT_REASONS,
-  cloudPluginRequiredError,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import type { ConnectBudget } from './hosted-readiness.ts';
@@ -17,6 +12,7 @@ import {
 } from './cloud-connect-progress.ts';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
+import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
 import {
   exposesAttachmentCredential,
   isCredentialEndpoint,
@@ -36,6 +32,7 @@ import {
   isCloudTextArray,
   isUnexpectedCloudApiAnswer,
   readCloudJsonResponse,
+  readCloudServerText,
   requireCloudApiAnswer,
   unexpectedCloudApiAnswer,
 } from '../cloud-response.ts';
@@ -555,7 +552,7 @@ function pluginRequiredRejection(requiredPackage: unknown, status: number): AppE
   const plugin = isCanonicalPackageName(requiredPackage) ? requiredPackage : undefined;
   if (!plugin) return genericCreateRejection(status);
   // A refused create booked nothing, so no disconnect is needed.
-  const error = cloudPluginRequiredError(plugin, false);
+  const error = hostedPluginRequiredError(plugin, false);
   error.details = { ...error.details, status };
   return error;
 }
@@ -587,14 +584,24 @@ function parseCreateRejection(
       { status, reason },
     );
   }
-  return genericCreateRejection(status);
+  return genericCreateRejection(status, undefined, body);
 }
 
-function genericCreateRejection(status: number, reason?: 'invalid_request'): AppError {
-  return new AppError('COMMAND_FAILED', CREATE_REJECTED_MESSAGE, {
-    status,
-    ...(reason ? { reason } : {}),
-  });
+/** A refusal with no reason this client knows still carries the server's own explanation. */
+function genericCreateRejection(
+  status: number,
+  reason?: 'invalid_request',
+  body?: Record<string, unknown>,
+): AppError {
+  const explanation = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
+  const hint = readCloudServerText(body?.hint);
+  return new AppError(
+    'COMMAND_FAILED',
+    explanation
+      ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}`
+      : CREATE_REJECTED_MESSAGE,
+    { status, ...(reason ? { reason } : {}), ...(hint ? { hint } : {}) },
+  );
 }
 
 function appSourceUnsupported(status: 400 | 404 | 405): AppError {
@@ -620,9 +627,9 @@ function requestRejection(body: Record<string, unknown> | undefined): AppError {
       },
     );
   }
-  if (reason !== 'invalid_request') return genericCreateRejection(status);
+  if (reason !== 'invalid_request') return genericCreateRejection(status, undefined, body);
   const field = body?.field;
-  if (field !== 'device' && field !== 'os') return genericCreateRejection(status, reason);
+  if (field !== 'device' && field !== 'os') return genericCreateRejection(status, reason, body);
   return new AppError('INVALID_ARGS', `The cloud session API rejected --${field}.`, {
     status,
     reason,
@@ -669,7 +676,9 @@ function eligibilityRejection(
       });
     }
     default:
-      return accountLimitRejection(reason, status) ?? genericCreateRejection(status);
+      return (
+        accountLimitRejection(reason, status) ?? genericCreateRejection(status, undefined, body)
+      );
   }
 }
 

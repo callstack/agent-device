@@ -81,6 +81,7 @@ import {
   type ConnectTimings,
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
+import { catalogVendorPlatforms } from '../connection/cloud-catalog.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
   requireConnectionTarget,
@@ -156,8 +157,10 @@ export async function connectHostedCloud(
   const { flags, host } = params;
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
   requireConnectionTarget(flags, 'mobile');
-  // Refuse invalid options before sign-in.
-  readCloudSessionRequest(flags);
+  // A --vendor without --platform takes its platform from the catalog after sign-in.
+  const vendor = flags.platform === undefined ? flags.vendor?.trim() : undefined;
+  // Refuse invalid options before sign-in. Any platform stands in for one the catalog supplies.
+  readCloudSessionRequest(vendor ? { ...flags, platform: 'android' } : flags);
   const timings = startConnectTimings();
   try {
     // Sign-in time is outside the budget: the clock starts once a credential is in hand.
@@ -169,6 +172,7 @@ export async function connectHostedCloud(
         interactive: true,
       }),
     );
+    if (vendor) flags.platform = await inferVendorPlatform(access, vendor);
     return await connectSignedIn(params, location, { ...options, access, timings });
   } finally {
     // A failed connect reports the stages it ran too.
@@ -257,6 +261,24 @@ async function connectSignedIn(
     process.off('SIGINT', onInterrupt);
     budget.dispose();
   }
+}
+
+/** The one platform a vendor offers, or a refusal that lists what it offers. */
+async function inferVendorPlatform(
+  access: HostedCloudAccess,
+  vendor: string,
+): Promise<'ios' | 'android'> {
+  const platforms = await catalogVendorPlatforms(access, vendor);
+  const [only] = platforms;
+  if (platforms.length === 1 && (only === 'ios' || only === 'android')) return only;
+  throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.', {
+    vendor,
+    platforms,
+    hint:
+      platforms.length > 0
+        ? `Vendor ${vendor} offers ${platforms.join(', ')}. Pass --platform with one of them.`
+        : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
+  });
 }
 
 function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {

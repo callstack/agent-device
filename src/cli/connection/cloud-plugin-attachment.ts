@@ -4,6 +4,8 @@ import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment'
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { AppError, cloudPluginRequiredError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
+import { readVersion } from '@agent-device/host-kit/version';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import { cloudConnectionDir, type ConnectionLocation } from './cloud-connection-record.ts';
@@ -30,7 +32,16 @@ export async function installedHostedPlugins(env: EnvMap): Promise<string[]> {
 export async function requireHostedPlugin(plugin: string, env: EnvMap) {
   const claim = (await primedPluginConnections(env)).hostedAttachmentClaim(plugin, env);
   if (claim) return claim;
-  throw cloudPluginRequiredError(plugin, true);
+  throw hostedPluginRequiredError(plugin, true);
+}
+
+/** The plugin-required refusal, naming the install command that matches this CLI. */
+export function hostedPluginRequiredError(plugin: string, booked: boolean): AppError {
+  return cloudPluginRequiredError(
+    plugin,
+    booked,
+    pluginInstallCommand({ package: plugin }, readVersion()),
+  );
 }
 
 /**

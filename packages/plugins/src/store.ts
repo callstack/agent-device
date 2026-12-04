@@ -435,6 +435,7 @@ async function stagePlugin(
   requested: string | undefined,
   env: NodeJS.ProcessEnv,
   expectedVersion?: string,
+  coreVersion = '0.0.0',
 ) {
   fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
   fs.writeFileSync(
@@ -454,13 +455,18 @@ async function stagePlugin(
     const unavailable = npmCode === 'ETARGET' || npmCode === 'E404';
     throw new AppError(
       failure.code,
-      `Could not install ${name}@${expectedVersion}: ${failure.message}`,
+      npmCode === 'ETARGET'
+        ? `${name}@${expectedVersion}, the release that matches this agent-device, is not published.`
+        : `Could not install ${name}@${expectedVersion}: ${failure.message}`,
       {
         ...failure.details,
         ...(unavailable
           ? {
               reason: PLUGIN_STORE_REASONS.versionResolutionFailed.reason,
-              hint: 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
+              hint:
+                npmCode === 'ETARGET'
+                  ? await unpublishedReleaseHint(name, coreVersion)
+                  : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
             }
           : {}),
         package: name,
@@ -469,17 +475,51 @@ async function stagePlugin(
       error,
     );
   }
-  const installation = await describeInstallation(
-    name,
-    installationDirectory(stage.home, name, stage.installation),
-    { installation: stage.installation },
-  );
+  const directory = installationDirectory(stage.home, name, stage.installation);
+  const installation = await describeInstallation(name, directory, {
+    installation: stage.installation,
+  }).catch(async (error: unknown) => {
+    throw await nameResolvedRelease(error, name, directory);
+  });
   if (expectedVersion && installation.version !== expectedVersion)
     throw new AppError(
       'INVALID_ARGS',
       `Expected ${name}@${expectedVersion}, installed ${installation.version}.`,
     );
   installation.assertCompatibleHost();
+}
+
+/** A first-party plugin that npm lacks at the core's version ships in a later core release. */
+async function unpublishedReleaseHint(name: string, coreVersion: string): Promise<string> {
+  const { coreUpdateCommand } = await import('@agent-device/contracts/plugin-installation');
+  return `Update agent-device with ${coreUpdateCommand(coreVersion)}, then run agent-device plugins add ${name} again. To keep this agent-device, pass an explicit plugin version or tag.`;
+}
+
+/** An installed package that is not a usable plugin names the release npm resolved. */
+async function nameResolvedRelease(
+  error: unknown,
+  name: string,
+  directory: string,
+): Promise<unknown> {
+  if (
+    !(error instanceof AppError) ||
+    error.details?.reason !== PLUGIN_REASONS.incompatiblePlugin.reason
+  )
+    return error;
+  const { readPackageJson } = await import('./discovery.ts');
+  let version: unknown;
+  try {
+    version = readPackageJson(directory).version;
+  } catch {
+    return error;
+  }
+  if (typeof version !== 'string') return error;
+  return new AppError(
+    error.code,
+    `${name}@${version} was resolved: ${error.message}`,
+    { ...error.details, package: name, version },
+    error,
+  );
 }
 
 function readNpmErrorCode(output: unknown): string | undefined {
@@ -557,7 +597,7 @@ export async function changePlugin(
         action === 'update' && isVersionSelector(previous?.version) ? previous.version : version;
       const defaultVersion =
         requested === undefined ? await managedPluginVersion(name, coreVersion) : undefined;
-      await stagePlugin(stage, name, requested, env, defaultVersion);
+      await stagePlugin(stage, name, requested, env, defaultVersion, coreVersion);
       selections[name] = {
         installation: stage.installation,
         version: requested,

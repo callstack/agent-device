@@ -1,6 +1,11 @@
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { AppError } from '@agent-device/kernel/errors';
-import { loginWithDeviceAuth, removeCliSession, summarizeCliSession } from '../auth-session.ts';
+import {
+  loginWithDeviceAuth,
+  readReusableCliSession,
+  removeCliSession,
+  summarizeCliSession,
+} from '../auth-session.ts';
 import { writeCommandOutput } from './shared.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 
@@ -16,6 +21,19 @@ export const authCommand: ClientCommandHandler = async ({ positionals, flags, ho
     return true;
   }
   if (subcommand === 'login') {
+    const existing = flags.force
+      ? undefined
+      : await readReusableCliSession({ stateDir, env: host.env });
+    if (existing) {
+      const data = { ...existing, alreadyAuthenticated: true };
+      await writeCommandOutput(flags, data, () =>
+        [
+          `Already authenticated with cloud CLI session${existing.accountId ? ` for account ${existing.accountId}` : ''}.`,
+          'Run agent-device auth login --force to sign in again.',
+        ].join('\n'),
+      );
+      return true;
+    }
     const login = await loginWithDeviceAuth({
       stateDir,
       flags,

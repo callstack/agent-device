@@ -474,6 +474,20 @@ export function summarizeCliSession(options: { stateDir: string; now?: () => num
   };
 }
 
+/**
+ * The stored CLI session that `auth login` keeps instead of signing in again: unexpired and issued
+ * by the configured cloud origin.
+ */
+export async function readReusableCliSession(options: {
+  stateDir: string;
+  env: EnvMap;
+  now?: () => number;
+}): Promise<ReturnType<typeof summarizeCliSession> | undefined> {
+  const status = summarizeCliSession(options);
+  if (!status.authenticated || status.expired) return undefined;
+  return status.cloudBaseUrl === (await resolveCloudBaseUrl(options.env)) ? status : undefined;
+}
+
 export async function resolveCliSessionAccess(options: {
   stateDir: string;
   flags: CliFlags;

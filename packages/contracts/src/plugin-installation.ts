@@ -25,6 +25,16 @@ export function pluginPackageSelector(
     : declaration.package;
 }
 
+/** The global install that moves agent-device to the newest release on its own channel. */
+export function coreUpdateCommand(coreVersion: string): string {
+  const channel = coreVersion.includes('-nightly-0-22.')
+    ? 'nightly-0.22'
+    : coreVersion.includes('-nightly.')
+      ? 'nightly'
+      : 'latest';
+  return `npm install -g agent-device@${channel}`;
+}
+
 export function pluginInstallCommand(
   declaration: PluginReleaseDeclaration,
   coreVersion: string,

@@ -290,3 +290,28 @@ test('429 concurrency_limit says to disconnect a session and is not a retry', as
   expect(error.message).toContain('maximum number of cloud sessions');
   expect(error.details).toEqual({ status: 429, reason: 'concurrency_limit' });
 });
+
+test('a 422 without a known reason surfaces the server message and hint', async () => {
+  const error = await createRefused(422, {
+    message: 'The offering\u001b[31m is paused for maintenance.',
+    hint: 'Pick another vendor.',
+  });
+  expect(error.message).toBe(
+    'Cloud session API could not create a session: The offering [31m is paused for maintenance.',
+  );
+  expect(error.details).toEqual({ status: 422, hint: 'Pick another vendor.' });
+});
+
+test('a 422 without a message falls back to its detail, and without either keeps the generic text', async () => {
+  const detailed = await createRefused(422, { error: 'offer_paused', detail: 'Paused.' });
+  expect(detailed.message).toBe('Cloud session API could not create a session: Paused.');
+  const bare = await createRefused(422, {});
+  expect(bare.message).toBe('Cloud session API could not create a session.');
+  expect(bare.details).toEqual({ status: 422 });
+});
+
+test('a server message that echoes the access token is an invalid session answer', async () => {
+  const error = await createRefused(422, { message: 'bad test-cloud-key' });
+  expect(error.details.reason).toBe('cloud_session_invalid');
+  expect(JSON.stringify(error)).not.toContain('test-cloud-key');
+});

@@ -319,6 +319,53 @@ test('auth login succeeds when the exchange of its expired approval token gets 5
   }
 });
 
+const NON_INTERACTIVE_ENV = {
+  AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example.test',
+  CI: 'true',
+};
+
+test('auth login in a non-interactive shell reports a valid stored session and exits 0', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-existing-');
+  writeStoredCliSession(stateDir, { accountId: 'acct-9', expiresAt: '2099-01-01T00:00:00.000Z' });
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+
+  const text = await runCliCapture(['auth', 'login', '--state-dir', stateDir], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(text.code, null);
+  assert.equal(
+    text.stdout,
+    'Already authenticated with cloud CLI session for account acct-9.\nRun agent-device auth login --force to sign in again.\n',
+  );
+  const json = await runCliCapture(['auth', 'login', '--state-dir', stateDir, '--json'], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(json.code, null);
+  assert.deepEqual(
+    {
+      alreadyAuthenticated: JSON.parse(json.stdout).data.alreadyAuthenticated,
+      accountId: JSON.parse(json.stdout).data.accountId,
+    },
+    { alreadyAuthenticated: true, accountId: 'acct-9' },
+  );
+  assert.equal(fetchMock.mock.calls.length, 0);
+});
+
+test.each([
+  ['--force', { expiresAt: '2099-01-01T00:00:00.000Z' }, ['--force']],
+  ['an expired session', { expiresAt: '2001-01-01T00:00:00.000Z' }, []],
+  ['another cloud origin', { cloudBaseUrl: 'https://other.example.test' }, []],
+] as const)('auth login with %s still needs an interactive login', async (_, session, extra) => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-relogin-');
+  writeStoredCliSession(stateDir, session);
+  const result = await runCliCapture(['auth', 'login', '--state-dir', stateDir, ...extra], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /cannot perform interactive login in CI/);
+});
+
 test('auth logout removes a stored session and reports it', async () => {
   const stateDir = mkdtempForTestSync('agent-device-auth-logout-removed-');
   writeStoredCliSession(stateDir);
