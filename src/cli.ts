@@ -758,6 +758,7 @@ async function dispatchCliCommand(
       commandProgress,
       leaseDevice: ctx.leaseDevice,
       claimedConnection: ctx.claimedConnection,
+      claimedConnectionStateDir: ctx.daemonPaths.baseDir,
       clientFor: clients.clientFor,
     })
   ) {

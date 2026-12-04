@@ -1,5 +1,6 @@
 import { afterEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { connectCommand } from '../cli/commands/connection.ts';
@@ -7,6 +8,7 @@ import { buildConnectClientId } from '../cli/connection/client-id.ts';
 import { runCliCapture } from './cli-capture.ts';
 import {
   readActiveConnectionState,
+  readRemoteConnectionState,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
@@ -276,7 +278,7 @@ test('connect limrun reconnects to the saved named session and profile', async (
   vi.stubEnv('LIMRUN_API_KEY', 'lim_test_key');
   vi.useFakeTimers({ toFake: ['Date'] });
   const session = 'limrun-repeat';
-  const savedRunId = `limrun-${buildConnectClientId('limrun', stateDir, session)}`;
+  const savedRunId = `limrun-${buildConnectClientId(['limrun', stateDir, session])}`;
   const connect = async (runId?: string) =>
     await captureConnectStdout(async () => {
       await connectCommand({
@@ -508,3 +510,32 @@ function readRequiredActiveState(stateDir: string): RemoteConnectionState {
   assert.ok(state);
   return state;
 }
+
+test('direct connections derive distinct runs for lone surrogates and preserve an earlier saved run', async () => {
+  const cwd = mkdtempForTestSync('agent-device-limrun-identity-');
+  const stateDir = path.join(cwd, '.state');
+  const env = { LIMRUN_API_KEY: 'lim_test_key', AGENT_DEVICE_STATE_DIR: stateDir };
+  const connect = async (session: string, ...args: string[]) => {
+    const result = await runCliCapture(
+      ['connect', 'limrun', '--platform', 'android', '--session', session, '--json', ...args],
+      { cwd, env },
+    );
+    assert.equal(result.code, null, result.stdout);
+    const state = readRemoteConnectionState({ stateDir, session });
+    assert.ok(state);
+    return state;
+  };
+
+  const first = await connect('\uD800');
+  const second = await connect('\uD801');
+  assert.notEqual(first.runId, second.runId);
+  const digest = crypto
+    .createHash('sha256')
+    .update(['limrun', stateDir, first.session].join('\0'))
+    .digest('hex')
+    .slice(0, 16);
+  const legacyRun = `limrun-${digest}`;
+  await connect(first.session, '--force', '--run-id', legacyRun);
+  assert.equal((await connect(first.session)).runId, legacyRun);
+  assert.equal((await connect(first.session, '--force')).runId, first.runId);
+});

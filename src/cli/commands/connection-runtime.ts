@@ -44,7 +44,7 @@ import type { CommandConnection } from '../connection/command-connection.ts';
 type ConnectionSelection = {
   stateDir: string;
   state: RemoteConnectionState;
-  existing: boolean;
+  storedState: RemoteConnectionState | null;
 };
 
 export async function selectRemoteConnectionForCommand(
@@ -79,7 +79,7 @@ export async function selectRemoteConnectionForCommand(
         { ...profile, leaseProvider: provider },
         host.env,
       );
-  return { stateDir, state, existing: storedState !== null };
+  return { stateDir, state, storedState };
 }
 
 export async function materializeRemoteConnectionForCommand(options: {
@@ -104,12 +104,12 @@ export async function materializeRemoteConnectionForCommand(options: {
   admissionCheckedLease?: AdmissionCheckedLease;
 }> {
   const { command, flags, client, host } = options;
-  const { stateDir, state: savedState, existing } = options.selection;
+  const { stateDir, state: savedState, storedState } = options.selection;
   const nextFlags = { ...flags, session: savedState.session };
   const state = reconcileHostedLease(savedState, nextFlags, options.hostedLease?.id);
   let nextRuntime = selectCompatibleRuntime(state.runtime, nextFlags.platform) ?? options.runtime;
   let nextState = state;
-  let changed = !existing;
+  let changed = storedState === null;
 
   // Unknown creation evidence permits discard before binding, but only confirmed creation permits
   // rollback after a later failure. A committed session record takes over either lease.
@@ -124,7 +124,7 @@ export async function materializeRemoteConnectionForCommand(options: {
       positionals: options.positionals,
       leaseLedger,
       reusedLeaseCheck: options.reusedLeaseCheck,
-      savedState: existing ? savedState : undefined,
+      savedState: storedState ? savedState : undefined,
       // Decided before the lease is reused, from what preparation below will read.
       preparesRuntime: (leaseFlags) =>
         willPrepareRuntime({ ...options, flags: leaseFlags, runtime: nextRuntime }),
@@ -151,6 +151,7 @@ export async function materializeRemoteConnectionForCommand(options: {
     changed = changed || runtimePreparation.changed;
     await persistMaterializedConnection({
       changed,
+      expected: options.cloudGeneration === undefined ? storedState : undefined,
       stateDir,
       state: nextState,
       leaseLedger,
@@ -196,6 +197,7 @@ export function reconcileHostedLease(
 
 async function persistMaterializedConnection(options: {
   changed: boolean;
+  expected?: RemoteConnectionState | null;
   stateDir: string;
   state: RemoteConnectionState;
   leaseLedger: LeaseLedger;
@@ -221,6 +223,7 @@ async function persistMaterializedConnection(options: {
         writeRemoteConnectionState({
           stateDir: options.stateDir,
           state: options.state,
+          expected: options.expected,
           onSessionRecordCommitted: () => options.leaseLedger.transfer(options.state.leaseId),
         });
       });
