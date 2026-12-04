@@ -738,7 +738,7 @@ async function dispatchGenericForLockedScope(params: {
   if (!ref) {
     if (namesSessionExplicitly(lockedScope.req)) {
       const { namedSessionNotFoundError } = await import('../core/explicit-session-resolution.ts');
-      throw namedSessionNotFoundError(lockedScope.sessionName);
+      throw namedSessionNotFoundError(lockedScope.req, lockedScope.sessionName);
     }
     return noActiveSessionError();
   }

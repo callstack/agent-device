@@ -13,6 +13,8 @@ import { errorResponse } from '@agent-device/kernel/contracts';
 import { namedSessionNotFoundDetails } from '@agent-device/kernel/errors';
 import { appStateUse } from '@agent-device/contracts/platform-runtime-operations';
 import { admitRuntimeUse, ownerHoldsNoLiveSession } from '../../core/runtime-admission.ts';
+import { callerSessionName } from '../../core/session-tenant-scope.ts';
+import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { RuntimeCommandHandlerParams } from '../../core/session-runtime-admission.ts';
 
 /**
@@ -38,9 +40,11 @@ const MACOS_APPSTATE_SESSION_REQUIRED_MESSAGE =
  * refusal. Send them straight to opening the session.
  */
 export function appStateSessionNotFoundResponse(
-  sessionName: string,
+  req: Pick<DaemonRequest, 'meta'>,
+  sessionAddress: string,
   platform: PlatformSelector | undefined,
 ): DaemonResponse {
+  const sessionName = callerSessionName(req, sessionAddress);
   if (isApplePlatform(platform)) {
     return errorResponse(
       'SESSION_NOT_FOUND',

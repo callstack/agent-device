@@ -365,5 +365,9 @@ test('a connect replacement whose proxy-front lease release fails prints the war
   });
   expect(replaced.stderr).toContain('did not confirm its lease release');
   expect(replaced.stderr).toContain('unreachable');
-  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
+  // The failed replacement's lease must be confirmed released before disconnect clears it.
+  expect(
+    (await runCliCapture(['disconnect', '--json'], { env, sendToDaemon: withLeaseAllocation() }))
+      .code,
+  ).toBeNull();
 });
