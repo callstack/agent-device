@@ -444,6 +444,18 @@ Settle keeps its quiet-window rule; a delayed result needs `wait` on the expecte
 Rejected: host-side HID through the simulator host. It works only on a local Mac and not on provider simulators.
 Rejected: accessibility activation (`AXElement press`). It reports success on a React Native `Pressable` without running its press handler.
 
+#### Simulator text clear Delete dispatch (amendment, 2026-12)
+
+On an iOS Simulator, the `fill` clear of a readable field that reports keyboard focus selects its text with the XCTest Command-A record, then presses Delete on the simulator keyboard HID service from inside the simulator.
+UIKit handles that Delete as a hardware key press, so the field's edit callbacks can refuse or rewrite it as they do for the XCTest Delete record.
+The clear reads the field until its value moves off the value before the Delete, for a bounded window, because the app handles the key after its dispatch returns.
+The route is chosen on the first clear pass, and a later pass never switches routes.
+A keyboard HID service that cannot be prepared refuses the clear with `UNSUPPORTED_OPERATION` and the simulator HID hint before any key of the clear goes out.
+Physical devices and unreadable or masked fields keep the XCTest records.
+The reason: each XCTest key record waits for its own round trip, and the HID Delete returns once it is dispatched.
+Rejected: a HID Command-A. After any XCTest key record with a modifier runs on a simulator boot, a HID Command-A no longer reaches `selectAll:` in apps launched later, while plain keys and Shift still do.
+Rejected: setting the value through accessibility (#5351). It skips UIKit's edit pipeline, so formatters, refusals, and the delivery budget did not run.
+
 #### No XCUICoordinate fallback (amendment, 2026-12)
 
 This amendment withdraws a permission: a synthesized tap, long press, drag, `sequence` step, or one-contact `gesture` plan may no longer fall back to an `XCUICoordinate` gesture when its XCTest event record is refused.

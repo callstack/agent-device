@@ -122,7 +122,7 @@ extension RunnerTests {
     XCTAssertEqual(selection.sender, 0)
     XCTAssertEqual(
       selection.failure,
-      "display 1 has 2 touchscreen HID services without a Transport, so an edge touch cannot choose one"
+      "display 1 has 2 touchscreen HID services without a Transport, so none can be chosen"
     )
   }
 
@@ -162,8 +162,8 @@ extension RunnerTests {
     let otherDisplay = touchscreenSelection([touchscreen(registryID: 5, transport: "CoreDevice", displayUUID: "D2")])
     let unreadableID = touchscreenSelection([touchscreen(registryID: "5" as NSString, transport: "CoreDevice")])
 
-    XCTAssertTrue(otherDisplay.failure?.contains("1 touchscreen service, 0 on this display") == true, otherDisplay.failure ?? "nil")
-    XCTAssertTrue(unreadableID.failure?.contains("1 on this display, 0 with a readable registry ID") == true, unreadableID.failure ?? "nil")
+    XCTAssertTrue(otherDisplay.failure?.contains("1 touchscreen service, 0 with a matching display") == true, otherDisplay.failure ?? "nil")
+    XCTAssertTrue(unreadableID.failure?.contains("1 with a matching display, 0 with a readable registry ID") == true, unreadableID.failure ?? "nil")
   }
 
   private func touchscreen(registryID: Any, transport: Any?, displayUUID: String = "D1") -> [String: Any] {

@@ -2,10 +2,12 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <TargetConditionals.h>
 #import <mach/mach_time.h>
+#import <dlfcn.h>
 
-// One simulator HID contact (a tap or an edge swipe), from its reserved terminal event to touch-up. Every declaration here
-// has internal linkage, so the runner exports none of it; RunnerSimulatorTouch.m and its unit
-// tests each compile their own copy.
+// Simulator HID dispatch from inside the simulator: one touchscreen contact (a tap or an edge swipe),
+// from its reserved terminal event to touch-up, and keyboard key presses. Every declaration here has
+// internal linkage, so the runner exports none of it; RunnerSimulatorTouch.m,
+// RunnerSimulatorKeyboard.m, and their unit tests each compile their own copy.
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
@@ -28,8 +30,10 @@ typedef CFArrayRef _Nullable (*RunnerCopyServices)(CFTypeRef);
 typedef CFTypeRef _Nullable (*RunnerCopyServiceProperty)(CFTypeRef, CFStringRef);
 typedef CFTypeRef _Nullable (*RunnerGetServiceRegistryID)(CFTypeRef);
 typedef void (*RunnerDispatchEvent)(CFTypeRef, RunnerHIDEventRef);
+typedef RunnerHIDEventRef _Nullable (*RunnerCreateKeyboardEvent)(
+  CFAllocatorRef, uint64_t, uint32_t, uint32_t, Boolean, uint32_t);
 
-// The IOKit HID entry points the edge touch uses, resolved at run time.
+// The IOKit HID entry points simulator touches and key presses use, resolved at run time.
 typedef struct {
   RunnerCreateDigitizerEvent createDigitizerEvent;
   RunnerCreateDigitizerFingerEvent createFingerEvent;
@@ -43,7 +47,38 @@ typedef struct {
   RunnerCopyServiceProperty copyServiceProperty;
   RunnerGetServiceRegistryID getServiceRegistryID;
   RunnerDispatchEvent dispatchEvent;
+  RunnerCreateKeyboardEvent createKeyboardEvent;
 } RunnerHIDFunctions;
+
+static inline NSString * _Nullable RunnerResolveHIDFunctions(RunnerHIDFunctions *functions) {
+  void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+  if (iokit == NULL) {
+    return @"simulator HID dispatch is unavailable: IOKit could not be loaded";
+  }
+  struct { void **slot; const char *name; } symbols[] = {
+    { (void **)&functions->createDigitizerEvent, "IOHIDEventCreateDigitizerEvent" },
+    { (void **)&functions->createFingerEvent, "IOHIDEventCreateDigitizerFingerEvent" },
+    { (void **)&functions->appendEvent, "IOHIDEventAppendEvent" },
+    { (void **)&functions->setIntegerValue, "IOHIDEventSetIntegerValue" },
+    { (void **)&functions->setFloatValue, "IOHIDEventSetFloatValue" },
+    { (void **)&functions->setSenderID, "IOHIDEventSetSenderID" },
+    { (void **)&functions->setTimeStamp, "IOHIDEventSetTimeStamp" },
+    { (void **)&functions->createClient, "IOHIDEventSystemClientCreate" },
+    { (void **)&functions->copyServices, "IOHIDEventSystemClientCopyServices" },
+    { (void **)&functions->copyServiceProperty, "IOHIDServiceClientCopyProperty" },
+    { (void **)&functions->getServiceRegistryID, "IOHIDServiceClientGetRegistryID" },
+    { (void **)&functions->dispatchEvent, "IOHIDEventSystemClientDispatchEvent" },
+    { (void **)&functions->createKeyboardEvent, "IOHIDEventCreateKeyboardEvent" },
+  };
+  for (size_t index = 0; index < sizeof(symbols) / sizeof(symbols[0]); index++) {
+    *symbols[index].slot = dlsym(iokit, symbols[index].name);
+    if (*symbols[index].slot == NULL) {
+      return [NSString stringWithFormat:@"simulator HID dispatch is unavailable: %s is missing",
+                                        symbols[index].name];
+    }
+  }
+  return nil;
+}
 
 // IOHIDDigitizerEventMask bits (IOHIDFamily IOHIDEventTypes.h). A real edge swipe on a simulator
 // carries Range/Touch/Position plus SwipeLocked and the swipe direction on every frame.
@@ -259,6 +294,9 @@ static inline NSString * _Nullable RunnerDispatchTapContact(
 // The simulator touchscreen HID service: digitizer usage page, touch screen usage.
 static const long RunnerDigitizerUsagePage = 13;
 static const long RunnerTouchScreenUsage = 4;
+// The simulator keyboard HID service: generic desktop usage page, keyboard usage.
+static const long RunnerGenericDesktopUsagePage = 1;
+static const long RunnerKeyboardUsage = 6;
 
 static inline long RunnerServiceIntegerProperty(
   const RunnerHIDFunctions *functions,
@@ -329,7 +367,7 @@ static inline NSString *RunnerDescribeServiceProperty(
   return description;
 }
 
-static inline NSString *RunnerDescribeTouchscreen(
+static inline NSString *RunnerDescribeHIDService(
   const RunnerHIDFunctions *functions,
   CFTypeRef service,
   uint64_t registryID
@@ -342,24 +380,28 @@ static inline NSString *RunnerDescribeTouchscreen(
     RunnerDescribeServiceProperty(functions, service, CFSTR("displayUUID"))];
 }
 
-// Touches reach the app only with its display's touchscreen service as their sender. A candidate is
-// a touchscreen (digitizer usage page, touch screen usage) on the app's display with a readable
-// registry ID. A simulator client names its service's Transport `CoreDevice`, one service per
-// attached client; the oldest, created at boot, is always present and wins. Some simulator hosts
-// name no Transport at all; without a CoreDevice candidate, the display's sole touchscreen without a
-// Transport is used. Several such touchscreens are ambiguous, and a Transport of another value or
-// type is not a known simulator touchscreen, so both refuse rather than pick a sender.
-// `selection` describes the chosen service for the runner log.
-static inline NSString * _Nullable RunnerSelectTouchscreenSender(
+// Selects the HID service a simulator event names as its sender. A candidate is a `kind` service
+// (`usagePage`, `usage`) whose displayUUID equals `displayUUID`, nil for a service on no display,
+// with a readable registry ID. A simulator client names its service's Transport `CoreDevice`, one
+// service per attached client; the oldest, created at boot, is always present and wins. Some
+// simulator hosts name no Transport at all; without a CoreDevice candidate, the sole candidate
+// without a Transport is used. Several such candidates are ambiguous, and a Transport of another
+// value or type is not a known simulator service, so both refuse rather than pick a sender. `scope`
+// names where the services were looked for in a refusal, and `selection` describes the chosen
+// service for the runner log.
+static inline NSString * _Nullable RunnerSelectHIDServiceSender(
   const RunnerHIDFunctions *functions,
   CFTypeRef client,
+  long usagePage,
+  long usage,
+  NSString *kind,
+  NSString *scope,
   NSString * _Nullable displayUUID,
-  NSUInteger displayID,
   uint64_t *sender,
   NSString * _Nullable __autoreleasing * _Nonnull selection
 ) {
   *selection = nil;
-  NSUInteger touchscreens = 0;
+  NSUInteger services = 0;
   NSUInteger onDisplay = 0;
   NSUInteger coreDevice = 0;
   NSUInteger transportMissing = 0;
@@ -369,14 +411,14 @@ static inline NSString * _Nullable RunnerSelectTouchscreenSender(
   uint64_t missingCandidate = 0;
   NSString *oldestCoreDeviceDescription = nil;
   NSString *missingDescription = nil;
-  CFArrayRef services = functions->copyServices(client);
-  for (CFIndex index = 0; services != NULL && index < CFArrayGetCount(services); index++) {
-    CFTypeRef service = CFArrayGetValueAtIndex(services, index);
-    if (RunnerServiceIntegerProperty(functions, service, CFSTR("PrimaryUsagePage")) != RunnerDigitizerUsagePage ||
-        RunnerServiceIntegerProperty(functions, service, CFSTR("PrimaryUsage")) != RunnerTouchScreenUsage) {
+  CFArrayRef serviceList = functions->copyServices(client);
+  for (CFIndex index = 0; serviceList != NULL && index < CFArrayGetCount(serviceList); index++) {
+    CFTypeRef service = CFArrayGetValueAtIndex(serviceList, index);
+    if (RunnerServiceIntegerProperty(functions, service, CFSTR("PrimaryUsagePage")) != usagePage ||
+        RunnerServiceIntegerProperty(functions, service, CFSTR("PrimaryUsage")) != usage) {
       continue;
     }
-    touchscreens += 1;
+    services += 1;
     NSString *serviceDisplayUUID = RunnerServiceStringProperty(functions, service, CFSTR("displayUUID"));
     if (serviceDisplayUUID != displayUUID && ![serviceDisplayUUID isEqualToString:displayUUID]) continue;
     onDisplay += 1;
@@ -393,20 +435,20 @@ static inline NSString * _Nullable RunnerSelectTouchscreenSender(
           transportOtherValue += 1;
         } else if (coreDevice++ == 0 || candidate < oldestCoreDevice) {
           oldestCoreDevice = candidate;
-          oldestCoreDeviceDescription = RunnerDescribeTouchscreen(functions, service, candidate);
+          oldestCoreDeviceDescription = RunnerDescribeHIDService(functions, service, candidate);
         }
         break;
       case RunnerServicePropertyMissing:
         transportMissing += 1;
         missingCandidate = candidate;
-        missingDescription = RunnerDescribeTouchscreen(functions, service, candidate);
+        missingDescription = RunnerDescribeHIDService(functions, service, candidate);
         break;
       case RunnerServicePropertyUnexpectedType:
         transportOtherType += 1;
         break;
     }
   }
-  if (services != NULL) CFRelease(services);
+  if (serviceList != NULL) CFRelease(serviceList);
   if (coreDevice > 0) {
     *sender = oldestCoreDevice;
     *selection = oldestCoreDeviceDescription;
@@ -414,9 +456,9 @@ static inline NSString * _Nullable RunnerSelectTouchscreenSender(
   }
   if (transportOtherType + transportOtherValue > 0) {
     return [NSString stringWithFormat:
-      @"display %lu has touchscreen HID services with an unrecognized Transport (other type: %lu, "
-      @"other value: %lu) and none with a CoreDevice transport, so an edge touch cannot trust a sender",
-      (unsigned long)displayID, (unsigned long)transportOtherType, (unsigned long)transportOtherValue];
+      @"%@ has %@ HID services with an unrecognized Transport (other type: %lu, other value: %lu) "
+      @"and none with a CoreDevice transport, so no sender can be trusted",
+      scope, kind, (unsigned long)transportOtherType, (unsigned long)transportOtherValue];
   }
   if (transportMissing == 1) {
     *sender = missingCandidate;
@@ -425,14 +467,83 @@ static inline NSString * _Nullable RunnerSelectTouchscreenSender(
   }
   if (transportMissing > 1) {
     return [NSString stringWithFormat:
-      @"display %lu has %lu touchscreen HID services without a Transport, so an edge touch cannot choose one",
-      (unsigned long)displayID, (unsigned long)transportMissing];
+      @"%@ has %lu %@ HID services without a Transport, so none can be chosen",
+      scope, (unsigned long)transportMissing, kind];
   }
   return [NSString stringWithFormat:
-    @"display %lu has no simulator touchscreen HID service: %lu touchscreen service%@, %lu on this "
-    @"display, 0 with a readable registry ID",
-    (unsigned long)displayID, (unsigned long)touchscreens, touchscreens == 1 ? @"" : @"s",
-    (unsigned long)onDisplay];
+    @"%@ has no usable %@ HID service: %lu %@ service%@, %lu with a matching display, 0 with a "
+    @"readable registry ID",
+    scope, kind, (unsigned long)services, kind, services == 1 ? @"" : @"s", (unsigned long)onDisplay];
+}
+
+// Touches reach the app only with its display's touchscreen service as their sender.
+static inline NSString * _Nullable RunnerSelectTouchscreenSender(
+  const RunnerHIDFunctions *functions,
+  CFTypeRef client,
+  NSString * _Nullable displayUUID,
+  NSUInteger displayID,
+  uint64_t *sender,
+  NSString * _Nullable __autoreleasing * _Nonnull selection
+) {
+  return RunnerSelectHIDServiceSender(
+    functions, client, RunnerDigitizerUsagePage, RunnerTouchScreenUsage, @"touchscreen",
+    [NSString stringWithFormat:@"display %lu", (unsigned long)displayID], displayUUID, sender, selection);
+}
+
+// Key presses name the simulator's keyboard service, which is on no display, as their sender.
+static inline NSString * _Nullable RunnerSelectKeyboardSender(
+  const RunnerHIDFunctions *functions,
+  CFTypeRef client,
+  uint64_t *sender,
+  NSString * _Nullable __autoreleasing * _Nonnull selection
+) {
+  return RunnerSelectHIDServiceSender(
+    functions, client, RunnerGenericDesktopUsagePage, RunnerKeyboardUsage, @"keyboard", @"the simulator",
+    nil, sender, selection);
+}
+
+// HID keyboard usages (usage page 7, IOHIDUsageTables.h).
+static const uint32_t RunnerKeyboardUsagePage = 7;
+static const uint32_t RunnerKeyboardUsageDeleteBackspace = 0x2A;
+
+// One key event of a key press sequence: `usage` goes down or up.
+typedef struct {
+  uint32_t usage;
+  Boolean down;
+} RunnerKeyEvent;
+
+// One press of Delete (backspace): deletes the selection, or the character before the caret.
+static const RunnerKeyEvent RunnerDeleteKeyEvents[] = {
+  { RunnerKeyboardUsageDeleteBackspace, true },
+  { RunnerKeyboardUsageDeleteBackspace, false },
+};
+
+// Dispatches `events` in order from `sender`. Every event is built before the first is dispatched,
+// so a creation failure returns its reason with nothing sent, and a sequence that starts ends with
+// every key it pressed released. Returns nil once all of them are dispatched.
+static inline NSString * _Nullable RunnerDispatchKeyEvents(
+  const RunnerHIDFunctions *functions,
+  CFTypeRef client,
+  uint64_t sender,
+  const RunnerKeyEvent *events,
+  NSUInteger count
+) {
+  if (count == 0) return nil;
+  RunnerHIDEventRef built[count];
+  for (NSUInteger index = 0; index < count; index++) {
+    built[index] = functions->createKeyboardEvent(
+      kCFAllocatorDefault, mach_absolute_time(), RunnerKeyboardUsagePage, events[index].usage, events[index].down, 0);
+    if (built[index] == NULL) {
+      for (NSUInteger created = 0; created < index; created++) CFRelease(built[created]);
+      return @"simulator HID dispatch could not create a keyboard event; no key was sent";
+    }
+    functions->setSenderID(built[index], sender);
+  }
+  for (NSUInteger index = 0; index < count; index++) {
+    functions->setTimeStamp(built[index], mach_absolute_time());
+    RunnerDispatchAndRelease(functions, client, built[index]);
+  }
+  return nil;
 }
 
 NS_ASSUME_NONNULL_END

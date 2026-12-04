@@ -4,37 +4,7 @@
 
 #import "RunnerSimulatorContact.h"
 #import "RunnerXCTestEventBridge.h"
-#import <dlfcn.h>
 #import <objc/message.h>
-
-static NSString * _Nullable RunnerResolveHIDFunctions(RunnerHIDFunctions *functions) {
-  void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
-  if (iokit == NULL) {
-    return @"simulator HID dispatch is unavailable: IOKit could not be loaded";
-  }
-  struct { void **slot; const char *name; } symbols[] = {
-    { (void **)&functions->createDigitizerEvent, "IOHIDEventCreateDigitizerEvent" },
-    { (void **)&functions->createFingerEvent, "IOHIDEventCreateDigitizerFingerEvent" },
-    { (void **)&functions->appendEvent, "IOHIDEventAppendEvent" },
-    { (void **)&functions->setIntegerValue, "IOHIDEventSetIntegerValue" },
-    { (void **)&functions->setFloatValue, "IOHIDEventSetFloatValue" },
-    { (void **)&functions->setSenderID, "IOHIDEventSetSenderID" },
-    { (void **)&functions->setTimeStamp, "IOHIDEventSetTimeStamp" },
-    { (void **)&functions->createClient, "IOHIDEventSystemClientCreate" },
-    { (void **)&functions->copyServices, "IOHIDEventSystemClientCopyServices" },
-    { (void **)&functions->copyServiceProperty, "IOHIDServiceClientCopyProperty" },
-    { (void **)&functions->getServiceRegistryID, "IOHIDServiceClientGetRegistryID" },
-    { (void **)&functions->dispatchEvent, "IOHIDEventSystemClientDispatchEvent" },
-  };
-  for (size_t index = 0; index < sizeof(symbols) / sizeof(symbols[0]); index++) {
-    *symbols[index].slot = dlsym(iokit, symbols[index].name);
-    if (*symbols[index].slot == NULL) {
-      return [NSString stringWithFormat:@"simulator HID dispatch is unavailable: %s is missing",
-                                        symbols[index].name];
-    }
-  }
-  return nil;
-}
 
 // The display UUID that a touchscreen HID service names for `displayID`, the XCTest display ID.
 // A simulator runtime that gives its displays no UUID answers nil, and so do its touchscreens.

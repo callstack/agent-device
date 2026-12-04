@@ -79,6 +79,10 @@ extension RunnerTests {
     static let readinessTimeout: TimeInterval = 2.0
     static let hardwareKeyboardFallbackTimeout: TimeInterval = 0.35
     static let pollInterval: TimeInterval = 0.02
+    /// How long a read after a HID Delete waits for the field to change. The app handled HID keys
+    /// 40–70 ms after dispatch on an iPhone 17 simulator (iOS 27.0); a field that refuses the edit
+    /// spends the whole window.
+    static let hidClearObservationWindow: TimeInterval = 0.25
     static let warmupValueTimeout: TimeInterval = 0.4
     static let verificationStabilityWindow: TimeInterval = 0.2
     /// Initial replacement observation budget; a late first read gets one stability window.
@@ -483,12 +487,49 @@ extension RunnerTests {
     // bursts alone.
     if existing != nil {
       var passes = 0
+#if targetEnvironment(simulator)
+      var keys = ClearKeys.xCTest
+      var hidKeyboard: RunnerSimulatorKeyboard?
+      // The value before the latest HID Delete. The app handles a HID key press after it is
+      // dispatched, so the read that follows waits for the value to move off it.
+      var hidPassBaseline: TextValueRead?
+#else
+      let keys = ClearKeys.xCTest
+#endif
       let outcome = try Self.clearUntilEmpty(
         clearOnce: {
           guard let input = try reader.input() else {
             return .stop
           }
           passes += 1
+#if targetEnvironment(simulator)
+          // The route is chosen once, on the first pass: a key press reaches whichever responder has
+          // keyboard focus, so it goes out only while the bound input reports it, and a later pass
+          // never switches routes. The keyboard is prepared before any key of the clear goes out.
+          let focused = input.snapshot.map { snapshotHasKeyboardFocus($0) } == true
+          if passes == 1, focused {
+            hidKeyboard = try preparedSimulatorKeyboard()
+            keys = .simulatorHIDDelete
+          }
+          if let hidKeyboard {
+            guard focused else {
+              NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=focus-lost passes=%d", passes)
+              return .stop
+            }
+            hidPassBaseline = textValueRead(for: input.attributes, treatingPlaceholderAsEmpty: true)
+            let failure = reader.dispatch { () -> String? in
+              // XCTest returns once the app is idle, so the selection is in place for the Delete.
+              input.element.typeKey("a", modifierFlags: .command)
+              return hidKeyboard.pressDelete()
+            }
+            if let failure {
+              // The text is selected and nothing deleted it; the typing that follows replaces it.
+              NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=%@", failure)
+              return .stop
+            }
+            return .posted
+          }
+#endif
           reader.dispatch {
             input.element.typeKey("a", modifierFlags: .command)
             input.element.typeText(XCUIKeyboardKey.delete.rawValue)
@@ -496,10 +537,19 @@ extension RunnerTests {
           return .posted
         },
         read: {
-          textValueRead(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
+          let read = textValueRead(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
+#if targetEnvironment(simulator)
+          if keys == .simulatorHIDDelete, let baseline = hidPassBaseline {
+            return try awaitHIDClearRead(reader: &reader, first: read, baseline: baseline)
+          }
+#endif
+          return read
         }
       )
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element passes=%d outcome=%@", passes, String(describing: outcome))
+      NSLog(
+        "AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d outcome=%@",
+        keys.rawValue, passes, String(describing: outcome)
+      )
       // Text left after every pass goes to the bursts; an input that no longer resolves is not typed into.
       guard outcome == .notCleared,
             let remaining = try reader.input().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) })
@@ -538,6 +588,50 @@ extension RunnerTests {
       valueLength = remaining.count
     }
   }
+
+  /// How the element clear deletes the text its XCTest Command-A selected.
+  enum ClearKeys: String {
+    /// An XCTest Delete key record, a round trip of about 390 ms.
+    case xCTest = "xctest"
+    /// A Delete press on the simulator's keyboard HID service, which returns once it is dispatched.
+    /// Command-A stays an XCTest record: see `RunnerSimulatorKeyboard`.
+    case simulatorHIDDelete = "simulator-hid-delete"
+  }
+
+#if os(iOS) && targetEnvironment(simulator)
+  /// The simulator keyboard a readable field's clear presses Delete on. One that cannot be
+  /// prepared is a broken simulator runtime, so the clear refuses instead of hiding it behind XCTest.
+  func preparedSimulatorKeyboard() throws -> RunnerSimulatorKeyboard {
+    var failure: NSString?
+    guard let keyboard = RunnerSimulatorKeyboard.prepare(failure: &failure) else {
+      let reason = (failure as String?) ?? "the keyboard could not be prepared"
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable reason=%@", reason)
+      throw RunnerSimulatorKeyboardUnavailable(
+        message: "simulator text clear could not send keyboard HID events: \(reason)",
+        hint: Self.simulatorHIDRefusalHint
+      )
+    }
+    return keyboard
+  }
+
+  /// The read after a HID Delete, which the app may not have handled yet: reads again until the
+  /// value differs from `baseline`, the value before the pass, or `hidClearObservationWindow` ends.
+  /// A field that refused the edit keeps its value, so the last read stands. A Delete the app
+  /// handles after the window has landed by the time the next pass's XCTest Command-A returns.
+  private func awaitHIDClearRead(
+    reader: inout TextEntryReader,
+    first: TextValueRead,
+    baseline: TextValueRead
+  ) throws -> TextValueRead {
+    let deadline = Date().addingTimeInterval(TextEntryTiming.hidClearObservationWindow)
+    var read = first
+    while read == baseline && Date() < deadline {
+      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
+      read = textValueRead(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
+    }
+    return read
+  }
+#endif
 
   /// Extra deletes past a value's length, for whitespace its normalized read trimmed.
   private static let textClearSlack = 8

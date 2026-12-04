@@ -19,6 +19,13 @@ struct RunnerGestureOutcomeUnknown: Error {
   let hint: String?
 }
 
+/// A simulator text clear whose keyboard HID service cannot be prepared, refused before any key of
+/// the clear goes out. `executeOnMainPrepared` answers it as `UNSUPPORTED_OPERATION` with its hint.
+struct RunnerSimulatorKeyboardUnavailable: Error {
+  let message: String
+  let hint: String
+}
+
 /// A synthesized gesture that sent nothing: on a simulator a tap whose touchscreen HID contact cannot
 /// be sent. `performSynthesizedGesture` turns it into an `UNSUPPORTED_OPERATION` refusal.
 struct RunnerGestureNotSent: Error {
