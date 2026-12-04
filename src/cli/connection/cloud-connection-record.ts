@@ -246,6 +246,7 @@ function readRecordFile(file: string): CloudConnectionRecord | undefined {
   if (!isCloudConnectionRecord(record)) {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.recordMalformed.reason);
   }
+  normalizeReceiptDevice(record);
   return record;
 }
 
@@ -312,25 +313,20 @@ function hasValidReadinessFields(record: Record<string, unknown>): boolean {
 }
 
 function isReceipt(value: unknown): boolean {
-  const receipt = asCloudRecord(value);
-  const elapsedMs = receipt?.elapsedMs;
-  return (
-    Number.isSafeInteger(elapsedMs) &&
-    (elapsedMs as number) >= 0 &&
-    (receipt?.device === undefined || isReceiptDevice(receipt.device))
-  );
+  const elapsedMs = asCloudRecord(value)?.elapsedMs;
+  return Number.isSafeInteger(elapsedMs) && (elapsedMs as number) >= 0;
 }
 
-function isReceiptDevice(value: unknown): boolean {
-  const device = asCloudRecord(value);
-  if (!device) return false;
-  const normalized = cloudReceiptDevice(device);
-  return (
-    normalized !== undefined &&
-    Object.keys(device).length === Object.keys(normalized).length &&
-    device.model === normalized.model &&
-    device.osVersion === normalized.osVersion
-  );
+/**
+ * The saved receipt device, normalized as on write. A device that is not usable is dropped; it
+ * never makes the record unreadable.
+ */
+function normalizeReceiptDevice(record: CloudConnectionRecord): void {
+  if (!record.receipt || !('device' in record.receipt)) return;
+  const stored = asCloudRecord(record.receipt.device);
+  const device = stored && cloudReceiptDevice(stored);
+  const { device: _device, ...receipt } = record.receipt;
+  record.receipt = device ? { ...receipt, device } : receipt;
 }
 
 function isProbedTarget(value: unknown): boolean {

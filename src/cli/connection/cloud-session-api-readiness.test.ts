@@ -135,6 +135,28 @@ test('a receipt device keeps only known values, each cut to 100 characters', () 
   expect(long?.osVersion).toBe('v'.repeat(99));
 });
 
+test('a receipt device value cut at whitespace is trimmed and stays stable', () => {
+  const device = cloudReceiptDevice({ model: `${'A'.repeat(99)} B` });
+  expect(device).toEqual({ model: 'A'.repeat(99) });
+  expect(cloudReceiptDevice(device!)).toEqual(device);
+});
+
+test('a receipt device leaves out a value that is only a lone surrogate', () => {
+  expect(cloudReceiptDevice({ model: '\uD800' })).toBeUndefined();
+  expect(cloudReceiptDevice({ model: 'Pixel\uDC00 9', osVersion: '\uD83D' })).toEqual({
+    model: 'Pixel 9',
+  });
+});
+
+test('a receipt device carries no control characters or escape sequences', () => {
+  expect(
+    cloudReceiptDevice({
+      model: 'Pixel\nReady: verified',
+      osVersion: '\u001b[31m16\u001b[0m\u001b]8;;https://example.test\u0007\u009b2J',
+    }),
+  ).toEqual({ model: 'Pixel Ready: verified', osVersion: '16' });
+});
+
 test('a create carries the session name only as a safe label, and keeps the same key', async () => {
   const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) =>
     Response.json(response, { status: 201 }),

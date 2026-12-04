@@ -161,15 +161,8 @@ export function renderConnectSuccess(options: {
     lines.push(`Project: ${readiness.project.name ?? readiness.project.reference} — verified`);
   }
   if (readiness.device) lines.push(renderDevice(readiness.device));
-  const granted = options.hostedReadiness?.device;
-  if (granted)
-    lines.push(`Device: ${[granted.model, granted.osVersion].filter(Boolean).join(', ')}`);
   if (readiness.app) lines.push(renderApp(state, readiness.app, env));
-  lines.push(
-    options.hostedReadiness
-      ? renderHostedReadiness(options.hostedReadiness)
-      : readiness.preparationMessage,
-  );
+  lines.push(...renderReadinessLines(options.hostedReadiness, readiness.preparationMessage));
   lines.push('Next:');
   lines.push(...readiness.nextSteps.map((step) => `  ${step}`));
   lines.push(...(readiness.notes ?? []));
@@ -191,6 +184,18 @@ export type HostedReadinessResult = {
   elapsedMs: number | null;
   device?: { model?: string; osVersion?: string };
 };
+
+/** The granted device and readiness lines of a hosted connection, or the preparation message. */
+function renderReadinessLines(
+  hosted: HostedReadinessResult | undefined,
+  preparationMessage: string,
+): string[] {
+  if (!hosted) return [preparationMessage];
+  const device = hosted.device
+    ? [`Device: ${[hosted.device.model, hosted.device.osVersion].filter(Boolean).join(', ')}`]
+    : [];
+  return [...device, renderHostedReadiness(hosted)];
+}
 
 function renderHostedReadiness({ elapsedMs }: HostedReadinessResult): string {
   const elapsed = elapsedMs === null ? '' : ` in ${(elapsedMs / 1_000).toFixed(1)}s`;

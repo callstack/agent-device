@@ -153,3 +153,29 @@ test('reading a proxy-front attachment from an unsafe credential store refuses i
     }),
   );
 });
+
+test.each([
+  ['an unusable value', { model: '\uD800' }, undefined],
+  ['an untrimmed value', { model: `${'A'.repeat(99)} ` }, { model: 'A'.repeat(99) }],
+  [
+    'a control character',
+    { model: 'Pixel\nReady: verified', extra: true },
+    { model: 'Pixel Ready: verified' },
+  ],
+  ['a non-object', 'Pixel', undefined],
+])('a saved receipt device with %s still loads, normalized or dropped', (_case, device, kept) => {
+  const location = { stateDir: mkdtempForTestSync('cloud-record-device-'), session: 'fixture' };
+  const record = {
+    session: 'fixture',
+    generation: 'g',
+    origin: 'https://cloud.example',
+    fingerprint: 'f',
+    phase: 'committed',
+    id: 'id',
+    receipt: { elapsedMs: 10, device },
+  };
+  writeCloudConnection(location, record as never);
+  expect(readCloudConnection(location)?.receipt).toEqual(
+    kept ? { elapsedMs: 10, device: kept } : { elapsedMs: 10 },
+  );
+});
