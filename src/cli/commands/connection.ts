@@ -6,6 +6,7 @@ import {
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
+import { requireCloudConnectionUse } from '../connection/cloud-access.ts';
 import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
@@ -37,6 +38,7 @@ import {
   connectionPlatformMatchesSelection,
   narrowConnectionPlatform,
   writeRemoteConnectionState,
+  type CloudSessionBinding,
   type RemoteConnectionState,
   type RemoteConnectionRequestMetadata,
 } from '@agent-device/remote/remote-connection-state';
@@ -715,10 +717,13 @@ export const connectionCommand: ClientCommandHandler = async ({ positionals, fla
   if (positionals[0] !== 'status') {
     throw new AppError('INVALID_ARGS', 'connection accepts only: status');
   }
-  const { session, state } = readRequestedConnectionState(flags, host);
+  const { session, state, stateDir } = readRequestedConnectionState(flags, host);
   if (!state) {
     await writeNoRemoteConnectionOutput(flags, session);
     return true;
+  }
+  if (state.cloudSession) {
+    admitHostedStatusCaller({ stateDir, session: state.session }, state.cloudSession, host);
   }
   // Reading a stored record dispatches nothing, so a plugin this host lacks is not this command's
   // answer; the provider's declared capabilities come from the plugin when it is loaded, and from the
@@ -781,12 +786,34 @@ function formatProviderReleaseWarning(warning: unknown): string | undefined {
   return `Provider release warning${code}: ${entry.message}`;
 }
 
+/**
+ * A hosted connection shows its lease, device and vendor only to a caller admitted to use it. The
+ * caller is admitted against the record of the same generation and session ID as the state
+ * that status reports, so a replacement between the two reads is refused, not mixed.
+ */
+function admitHostedStatusCaller(
+  location: { stateDir: string; session: string },
+  binding: CloudSessionBinding,
+  host: HostEnvironment,
+): void {
+  const record = readCloudConnection(location);
+  if (record?.generation !== binding.generation || record.id !== binding.id) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
+  requireCloudConnectionUse({
+    stateDir: location.stateDir,
+    env: host.env,
+    booking: record,
+  });
+}
+
 function readRequestedConnectionState(
   flags: CliFlags,
   host: HostEnvironment,
 ): {
   session: string;
   state: RemoteConnectionState | null;
+  stateDir: string;
 } {
   const session = flags.session ?? 'default';
   const stateDir = resolveConnectionStateDir(flags, host);
@@ -796,7 +823,7 @@ function readRequestedConnectionState(
     readRemoteConnectionState({ stateDir, session }) ??
     (flags.session === undefined ? readActiveConnectionState({ stateDir }) : null);
   if (state) requireLeasedConnectionSession(state, flags.session);
-  return { session, state };
+  return { session, state, stateDir };
 }
 
 function resolveConnectionStateDir(flags: CliFlags, host: HostEnvironment): string {

@@ -544,6 +544,22 @@ test('disconnect ends the booking after the plugin is uninstalled', async () => 
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
 });
 
+test('another identity is refused before the saved plugin is resolved', async () => {
+  const { env } = fixtureEnv();
+  stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const foreign = { ...withoutPlugin(env), AGENT_DEVICE_CLOUD_API_KEY: 'another-account-key' };
+  const command = await runCliCapture(['snapshot', '--json'], { env: foreign });
+
+  expect(command.code).toBe(1);
+  expect(JSON.parse(command.stdout).error.details.reason).toBe(
+    'cloud_connection_credential_mismatch',
+  );
+  expect(command.stdout + command.stderr).not.toContain(PACKAGE);
+  expect(command.calls).toEqual([]);
+});
+
 test('a command refuses an uninstalled plugin with cloud_plugin_required and sends nothing', async () => {
   const { env } = fixtureEnv();
   stubCloud();

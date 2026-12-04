@@ -5,11 +5,17 @@ import {
   DEFAULT_CLOUD_BASE_URL,
   detectAuthMode,
   loginWithDeviceAuth,
+  readStoredCliSession,
   resolveCliSessionAccess,
 } from '../auth-session.ts';
 import { containsCloudCredential } from '../cloud-response.ts';
 import { parseCloudOrigin } from '../cloud-origin.ts';
 import { cloudApiKeyRequired, resolveBoundCloudApiKey } from './cloud-catalog-access.ts';
+import {
+  cloudConnectionUnavailable,
+  CLOUD_CONNECTION_REASONS,
+  type CloudConnectionRecord,
+} from './cloud-connection-record.ts';
 
 const CLOUD_ACCESS_REASONS = {
   // A hosted connection already records the API origin that owns its lease.
@@ -23,7 +29,10 @@ export type HostedCloudAccess = {
   credentials?: ReadonlySet<string>;
 };
 
-export function hostedCloudAccountBinding(access: HostedCloudAccess): string {
+/** The identity a caller presents to a hosted connection: the cloud origin and its account. */
+export type CloudCallerIdentity = Pick<HostedCloudAccess, 'cloudBaseUrl' | 'accountBinding'>;
+
+export function hostedCloudAccountBinding(access: CloudCallerIdentity): string {
   return access.accountBinding;
 }
 
@@ -31,7 +40,7 @@ function identityDigest(kind: string, value: string): string {
   return `${kind}:${createHash('sha256').update(value).digest('hex')}`;
 }
 
-export function matchesHostedCloudAccount(access: HostedCloudAccess, binding: string): boolean {
+export function matchesHostedCloudAccount(access: CloudCallerIdentity, binding: string): boolean {
   const current = hostedCloudAccountBinding(access);
   return (
     current === binding ||
@@ -52,9 +61,124 @@ function bindHostedLogin(
   ) {
     throw new AppError('UNAUTHORIZED', 'The hosted login did not return a valid identity.');
   }
+  return hostedLoginBinding(accountId, sessionId);
+}
+
+function hostedLoginBinding(accountId: unknown, sessionId: string): string {
   return typeof accountId === 'string' && accountId.trim()
     ? identityDigest('account-sha256', accountId)
     : identityDigest('login-sha256', sessionId);
+}
+
+/**
+ * The one identity rule for a saved hosted connection: the caller's cloud origin and account must
+ * be the ones that booked it. A booking saved without an account binding matches any account.
+ */
+export function assertCloudConnectionCaller(
+  booking: Pick<CloudConnectionRecord, 'origin' | 'accountBinding'>,
+  caller: CloudCallerIdentity,
+): void {
+  if (
+    caller.cloudBaseUrl !== booking.origin ||
+    (booking.accountBinding !== undefined &&
+      !matchesHostedCloudAccount(caller, booking.accountBinding))
+  ) {
+    throw credentialMismatch();
+  }
+}
+
+/**
+ * The identity a caller presents to a saved hosted booking, read without contacting the cloud: its
+ * API key, otherwise its stored CLI login, even an expired one, so a login replaced by another
+ * account is another identity. A caller with neither presents none.
+ */
+export function readCloudCaller(
+  stateDir: string,
+  env: EnvMap,
+  savedOrigin: string,
+): CloudCallerIdentity | undefined {
+  const login = readStoredCliSession(stateDir);
+  if (!env.AGENT_DEVICE_CLOUD_API_KEY?.trim() && !login) return undefined;
+  return readCallerIdentity(env, savedOrigin, login);
+}
+
+/**
+ * How a caller stands toward a saved hosted booking. `verified` matched the account that booked
+ * it. `credentialless` presented no credential, which keeps `disconnect --forget` available after
+ * a lost or rotated credential.
+ */
+export type CloudCallerAdmission = 'verified' | 'credentialless';
+
+/**
+ * Applies the identity rule without contacting the cloud. A caller whose credential names another
+ * identity is refused, and so is any credential when the booking's account binding is missing,
+ * because nothing can verify it.
+ */
+export function admitCloudConnectionCaller(options: {
+  stateDir: string;
+  env: EnvMap;
+  booking: Pick<CloudConnectionRecord, 'origin' | 'accountBinding'>;
+}): CloudCallerAdmission {
+  const { stateDir, env, booking } = options;
+  const caller = readCloudCaller(stateDir, env, booking.origin);
+  if (!caller) return 'credentialless';
+  assertCloudConnectionCaller(booking, caller);
+  if (booking.accountBinding === undefined) throw credentialMismatch();
+  return 'verified';
+}
+
+/**
+ * Whether an admitted caller may see the booking's details or use its saved credentials: a
+ * verified caller may, and so may a caller without a credential when the booking records its
+ * account. Without that binding, a caller without a credential may only clear local state.
+ */
+export function mayUseCloudConnection(
+  admission: CloudCallerAdmission,
+  booking: Pick<CloudConnectionRecord, 'accountBinding'>,
+): boolean {
+  return admission === 'verified' || booking.accountBinding !== undefined;
+}
+
+/** Admits a caller to the booking's details and saved credentials, or refuses it. */
+export function requireCloudConnectionUse(
+  options: Parameters<typeof admitCloudConnectionCaller>[0],
+): void {
+  if (!mayUseCloudConnection(admitCloudConnectionCaller(options), options.booking)) {
+    throw credentialMismatch();
+  }
+}
+
+function credentialMismatch() {
+  return cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
+}
+
+function readCallerIdentity(
+  env: EnvMap,
+  savedOrigin: string,
+  login: ReturnType<typeof readStoredCliSession>,
+): CloudCallerIdentity {
+  // Another configured origin or key origin is another identity, not a malformed request.
+  let cloudBaseUrl: string;
+  let key: string | undefined;
+  try {
+    cloudBaseUrl = resolveHostedOrigin(env, savedOrigin).cloudBaseUrl;
+    key = resolveBoundCloudApiKey(env, cloudBaseUrl, hostedOriginMismatch);
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === CLOUD_ACCESS_REASONS.savedOriginMismatch.reason
+    ) {
+      throw credentialMismatch();
+    }
+    throw error;
+  }
+  if (key) return { cloudBaseUrl, accountBinding: identityDigest('api-key', key) };
+  // A login file that does not establish its issuer establishes no account either.
+  if (!login || login === 'unverified') throw credentialMismatch();
+  return {
+    cloudBaseUrl: URL.parse(login.cloudBaseUrl)?.origin ?? login.cloudBaseUrl,
+    accountBinding: hostedLoginBinding(login.accountId, login.id),
+  };
 }
 
 export async function resolveHostedCloudAccess(options: {

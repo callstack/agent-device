@@ -543,8 +543,13 @@ function isExpired(record: CloudConnectionRecord): boolean {
   return record.deadlineAt !== undefined && Date.parse(record.deadlineAt) <= Date.now();
 }
 
+/**
+ * Clears what expired bookings left in the state directory. Only a booking that `admits` accepts
+ * is touched, so a caller never tears down a booking that another identity made.
+ */
 export async function cleanExpiredCloudAttachments(
   stateDir: string,
+  admits: (record: CloudConnectionRecord) => boolean,
   retireExpiredDaemon: (location: ConnectionLocation, generation: string) => Promise<void>,
   releaseExpiredProxyFront: (
     location: ConnectionLocation,
@@ -570,7 +575,7 @@ export async function cleanExpiredCloudAttachments(
       let proxyFront: ProxyFrontAttachment | undefined;
       try {
         current = readCloudConnection(location);
-        if (!current || !isExpired(current)) return;
+        if (!current || !isExpired(current) || !admits(current)) return;
         kind = readExpiredAttachmentKind(location);
         proxyFront =
           kind === 'agent-device-daemon' ? readProxyFrontAttachment(location) : undefined;
@@ -688,7 +693,7 @@ function cloudConnectionRecoveryHint(
     case CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason:
       return 'Verify the allocation with the hosted broker under the original account. End any active session there before repairing the local record or credential store.';
     case CLOUD_CONNECTION_REASONS.credentialMismatch.reason:
-      return `Sign back in to the owning hosted account or use the original API key. ${CLOUD_CONNECTION_FORGET_HINT}`;
+      return 'Sign back in to the owning hosted account or use the original API key. Without that credential, unset AGENT_DEVICE_CLOUD_API_KEY, then run agent-device auth logout and agent-device disconnect --forget --session <name>, both with the same --state-dir as this command, to clear local state only. The rental may continue until its deadline.';
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.rollbackFailed.reason:
