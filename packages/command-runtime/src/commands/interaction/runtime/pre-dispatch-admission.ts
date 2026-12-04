@@ -17,7 +17,7 @@ import type {
   ResolvedInteractionTarget,
 } from '@agent-device/contracts/interaction';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
-import type { TouchReceiverElement } from '@agent-device/contracts/backend';
+import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
 import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
   type SnapshotCoveringNode,
@@ -96,9 +96,8 @@ type AdmissionBudget = Readonly<{
 
 function requestBudget(runtime: AgentDeviceRuntime, options: CommandContext): AdmissionBudget {
   const signal = options.signal ?? runtime.signal;
-  // The first read that runs until the deadline arms its timer, so only a press with such a read,
-  // such as the touch receiver read, builds one. The timer arms only within its 32-bit range; a
-  // later, infinite or absent deadline is still held by the clock checks.
+  // The first read that runs until the deadline arms its timer. The timer arms only within its
+  // 32-bit range; a later, infinite or absent deadline is still held by the clock checks.
   let deadlineSignals:
     | Readonly<{ read: AbortSignal | undefined; deadline: AbortSignal | undefined }>
     | undefined;
@@ -228,13 +227,9 @@ async function awaitRest(
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
- * Asks the backend what receives a touch at the admitted point, and refuses before any dispatch
- * unless the target does. Another receiver refuses as covered. A control nested in a larger touch
- * control, the shape of a swipe action beside its row, refuses as not hittable instead, since
- * revealing it is the recovery. A read that cannot tell refuses as unconfirmed: a press reports
- * success only for a target it could confirm. An inapplicable read, and a backend without the
- * probe, admit the target unchanged. `read` carries the admission budget, so cancellation and the
- * request deadline end the look the way they end every other admission wait.
+ * Refuses before any dispatch unless the touch at the admitted point reaches the target. A nested
+ * control, the shape of a swipe action beside its row, refuses as not hittable, since revealing
+ * it is the recovery. `read` carries the admission budget.
  */
 async function refuseUnreachedTarget(
   runtime: AgentDeviceRuntime,
@@ -250,13 +245,14 @@ async function refuseUnreachedTarget(
   if (options.allowNonHittableCoordinateFallback === true || !probe) return;
   if (resolved.kind === 'point') return;
   const { node, point } = resolved;
-  if (!node?.rect || !point) return;
+  const rect = node?.rect;
+  if (!node || !rect || !point) return;
   const nodes = resolved.preAction?.nodes;
   const nestedTouchControl = Boolean(nodes && isNestedTouchControl(nodes, node));
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
-        node,
+        node: { ...node, rect },
         point,
         nestedTouchControl,
       }),
@@ -267,11 +263,22 @@ async function refuseUnreachedTarget(
     case 'inapplicable':
       return;
     case 'other':
-      throw nestedTouchControl
-        ? notHittableRefusal(resolved, node)
-        : coveredRefusal(resolved, node, action, verdict.receiver);
+      if (!nestedTouchControl) throw coveredRefusal(resolved, node, action, verdict.receiver);
+      throw targetRefusal(
+        resolved,
+        node,
+        INTERACTION_ERROR_REASONS.targetNotHittable.reason,
+        'is not hittable: a tap would land on another element.',
+        'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
+      );
     case 'unknown':
-      throw unconfirmedRefusal(resolved, node);
+      throw targetRefusal(
+        resolved,
+        node,
+        INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
+        'could not be confirmed as the element a tap would reach.',
+        'Take a fresh snapshot -i and retry. If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.',
+      );
   }
 }
 
@@ -307,44 +314,22 @@ function coveredRefusal(
   });
 }
 
-function notHittableRefusal(
+function targetRefusal(
   resolved: ResolvedElementTarget,
   node: NonNullable<ResolvedElementTarget['node']>,
+  reason: string,
+  message: string,
+  hint: string,
 ): AppError {
   const { selector, ref } = targetSubject(resolved);
   const name = node.label?.trim() || node.identifier?.trim() || selector || ref;
   return discloseDispatch(
-    new AppError(
-      'COMMAND_FAILED',
-      `"${name}" is not hittable: a tap would land on another element.`,
-      {
-        reason: INTERACTION_ERROR_REASONS.targetNotHittable.reason,
-        ...(selector !== undefined ? { selector } : { ref }),
-        ...(node.rect ? { rect: node.rect } : {}),
-        hint: 'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
-      },
-    ),
-    'no',
-  );
-}
-
-function unconfirmedRefusal(
-  resolved: ResolvedElementTarget,
-  node: NonNullable<ResolvedElementTarget['node']>,
-): AppError {
-  const { selector, ref } = targetSubject(resolved);
-  const name = node.label?.trim() || node.identifier?.trim() || selector || ref;
-  return discloseDispatch(
-    new AppError(
-      'COMMAND_FAILED',
-      `"${name}" could not be confirmed as the element a tap would reach.`,
-      {
-        reason: INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
-        ...(selector !== undefined ? { selector } : { ref }),
-        ...(node.rect ? { rect: node.rect } : {}),
-        hint: 'Take a fresh snapshot -i and retry. If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.',
-      },
-    ),
+    new AppError('COMMAND_FAILED', `"${name}" ${message}`, {
+      reason,
+      ...(selector !== undefined ? { selector } : { ref }),
+      ...(node.rect ? { rect: node.rect } : {}),
+      hint,
+    }),
     'no',
   );
 }

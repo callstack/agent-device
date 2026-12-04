@@ -1,6 +1,6 @@
 import type {
   HittabilityProbeReading,
-  TouchReceiverChainElement,
+  TouchReceiverElement,
   TouchReceiverReading,
   QuerySelectorInput,
   QuerySelectorNodeReading,
@@ -95,10 +95,10 @@ function readTouchReceiver(data: Record<string, unknown>): TouchReceiverReading 
   if (chain.length === 0 || chain.some((element) => !element)) {
     return Object.freeze({ kind: 'failed' });
   }
-  return Object.freeze({ kind: 'measured', chain: chain as TouchReceiverChainElement[] });
+  return Object.freeze({ kind: 'measured', chain: chain as TouchReceiverElement[] });
 }
 
-function readTouchReceiverElement(entry: unknown): TouchReceiverChainElement | undefined {
+function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefined {
   if (!entry || typeof entry !== 'object') return undefined;
   const { identifier, label, rect } = entry as Record<string, unknown>;
   const frame = parseRect(rect);

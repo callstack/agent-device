@@ -7,7 +7,6 @@ import {
   createAppleRunnerProviderFromTranscript,
   createRecordingAppleToolProvider,
   simctlDeviceLifecycleHandler,
-  iosRunnerTouchReceiverReachesTarget,
 } from './providers.ts';
 import { createProviderTranscript, type ProviderScenarioProviderEntry } from './transcript.ts';
 
@@ -58,7 +57,6 @@ function snapshotEntry(nodes: unknown[]): ProviderScenarioProviderEntry {
 
 test('Provider-backed integration press --verify returns post-action evidence digest', async () => {
   const runnerTranscript = createProviderTranscript([
-    iosRunnerTouchReceiverReachesTarget(),
     // The first capture after open settles over a quiet pair of first-screen reads.
     snapshotEntry([...FIRST_SCREEN_NODES]),
     snapshotEntry([...FIRST_SCREEN_NODES]),

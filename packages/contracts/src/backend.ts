@@ -16,6 +16,7 @@ import type { ResolvedScrollExecutionOptions } from './scroll-command.ts';
 import type { TvRemoteButton } from './tv-remote.ts';
 import type { RecordingExportQuality } from './recording-export-quality.ts';
 import type { SessionSurface } from './session-surface.ts';
+import type { TouchReceiverElement } from './selector-observation-runtime.ts';
 import type {
   DeviceTarget,
   Platform,
@@ -29,14 +30,12 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 // The backend's public leaf platform (approach b): backends distinguish iOS from
 // macOS (e.g. snapshot backend routing, the macOS surface guard), so this carries the
 // leaf string, not the internal collapsed `apple`.
-/** One element a touch receiver read found, in the space of snapshot rects. */
-export type TouchReceiverElement = Readonly<{ identifier?: string; label?: string; rect: Rect }>;
+export type AgentDeviceBackendPlatform = PublicPlatform;
 
 /**
- * What a live read found at the tap point before dispatch. `target`: the element hit at the point
- * is the target or inside it. `other`: another element receives the touch, and `receiver` is the
- * element hit at the point. `inapplicable`: the backend does not read this press, so admission
- * is unchanged. `unknown`: the read ran and could not tell.
+ * What a live read found at the tap point before dispatch. `other`: another element receives the
+ * touch, and `receiver` is the element hit at the point. `inapplicable`: the backend does not read
+ * this press. `unknown`: the read ran and could not tell.
  */
 export type TouchReceiverVerdict =
   | Readonly<{ kind: 'target' }>
@@ -44,15 +43,12 @@ export type TouchReceiverVerdict =
   | Readonly<{ kind: 'inapplicable' }>
   | Readonly<{ kind: 'unknown' }>;
 
-/** The resolved press a touch receiver read judges. */
 export type TouchReceiverTarget = Readonly<{
-  node: Pick<SnapshotNode, 'identifier' | 'label' | 'rect'>;
+  node: Pick<SnapshotNode, 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
   point: Point;
   /** The target is a touch control nested in a larger touch control of its tree. */
   nestedTouchControl: boolean;
 }>;
-
-export type AgentDeviceBackendPlatform = PublicPlatform;
 
 export type BackendCommandContext = {
   session?: string;

@@ -23,10 +23,7 @@ export type QuerySelectorInput = ObservationInput &
         probe?: 'hittability';
       }>
     | Readonly<{
-        /**
-         * The live hit test at `point` that admission reads before a press. It needs no selector.
-         * The answer is `QuerySelectorResult.touchReceiver`.
-         */
+        /** The live hit test at `point` before a press. The answer is `touchReceiver`. */
         probe: 'touchReceiver';
         point: Point;
         targetRect: Rect;
@@ -69,15 +66,12 @@ export type HittabilityProbeReading = Readonly<{
  * the hit test or a read failed.
  */
 export type TouchReceiverReading =
-  | Readonly<{ kind: 'measured'; chain: readonly TouchReceiverChainElement[] }>
+  | Readonly<{ kind: 'measured'; chain: readonly TouchReceiverElement[] }>
   | Readonly<{ kind: 'windowed' }>
   | Readonly<{ kind: 'failed' }>;
 
-export type TouchReceiverChainElement = Readonly<{
-  identifier?: string;
-  label?: string;
-  rect: Rect;
-}>;
+/** One element a touch receiver read found, in the space of snapshot rects. */
+export type TouchReceiverElement = Readonly<{ identifier?: string; label?: string; rect: Rect }>;
 
 export type QuerySelectorResult = SelectorObservationResult &
   Readonly<{

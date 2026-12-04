@@ -9,11 +9,7 @@ import type {
 } from '@agent-device/platform-apple/tool-provider';
 import { isDeepStrictEqual } from 'node:util';
 import { type ExecOptions, type ExecResult } from '@agent-device/host-kit/command';
-import type {
-  ProviderScenarioProviderCall,
-  ProviderScenarioProviderEntry,
-  ProviderScenarioTranscript,
-} from './transcript.ts';
+import type { ProviderScenarioTranscript } from './transcript.ts';
 
 export type FlatToolCall = [string, ...string[]];
 
@@ -30,52 +26,38 @@ export function createAppleRunnerProviderFromTranscript(
   commandPrefix: 'ios.runner' | 'macos.runner' | 'tvos.runner',
 ): AppleRunnerProvider {
   return {
-    runCommand: async (device, command) =>
-      transcript.next(`${commandPrefix}.${command.command}`, stripRunnerCommandId(command), {
+    runCommand: async (device, command) => {
+      if (command.command === 'touchReceiver')
+        return touchReceiverReachesTarget(transcript, command);
+      return transcript.next(`${commandPrefix}.${command.command}`, stripRunnerCommandId(command), {
         deviceId: device.id,
         platform: device.platform,
-      }) as Record<string, unknown>,
+      }) as Record<string, unknown>;
+    },
     // A scripted runner has no startup: the transcript answers every command directly.
     hasLiveSession: () => true,
   };
 }
 
-/**
- * Answers every pre-dispatch `touchReceiver` read of an iOS press: the element hit at the tap point
- * is the target itself, the node at the request's `targetRect` in the latest snapshot the runner
- * served, so the answer carries its names. A scenario that is not about the read scripts it with
- * this one entry.
- */
-export function iosRunnerTouchReceiverReachesTarget(): ProviderScenarioProviderEntry {
-  return {
-    command: 'ios.runner.touchReceiver',
-    platform: 'apple',
-    repeat: true,
-    result: (request: unknown, served: readonly ProviderScenarioProviderCall[]) => {
-      const { targetRect } = request as { targetRect?: unknown };
-      const target = latestSnapshotNodes(served).find((node) =>
-        isDeepStrictEqual(node.rect, targetRect),
-      );
-      return {
-        receiverRead: 'measured',
-        receiverChain: [
-          {
-            ...(target?.identifier ? { identifier: target.identifier } : {}),
-            ...(target?.label ? { label: target.label } : {}),
-            rect: targetRect,
-          },
-        ],
-      };
-    },
-  };
-}
-
-function latestSnapshotNodes(
-  served: readonly ProviderScenarioProviderCall[],
-): Array<{ rect?: unknown; identifier?: string; label?: string }> {
-  const snapshot = [...served].reverse().find((call) => call.command === 'ios.runner.snapshot');
+// Scenarios are not about the pre-press hit test, so it reaches the target: the node at
+// `targetRect` in the latest snapshot the transcript served.
+function touchReceiverReachesTarget(
+  transcript: ProviderScenarioTranscript,
+  command: { targetRect?: unknown },
+): Record<string, unknown> {
+  const snapshot = [...transcript.calls]
+    .reverse()
+    .find((call) => call.command.endsWith('.snapshot'));
   const nodes = (snapshot?.result as { nodes?: unknown } | undefined)?.nodes;
-  return Array.isArray(nodes) ? nodes : [];
+  const target = (Array.isArray(nodes) ? nodes : []).find((node: { rect?: unknown }) =>
+    isDeepStrictEqual(node.rect, command.targetRect),
+  ) as { identifier?: string; label?: string } | undefined;
+  return {
+    receiverRead: 'measured',
+    receiverChain: [
+      { identifier: target?.identifier, label: target?.label, rect: command.targetRect },
+    ],
+  };
 }
 
 export function createAppleRunnerScreenRecordingTransportFromTranscript(

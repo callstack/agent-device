@@ -26,13 +26,8 @@ export interface ProviderScenarioProviderEntry<
    */
   repeat?: boolean;
   request?: unknown;
-  /**
-   * A factory is invoked per call with the call's request and the calls served before it, so
-   * repeated calls can return fresh results.
-   */
-  result?:
-    | TResult
-    | ((request: unknown, served: readonly ProviderScenarioProviderCall[]) => TResult);
+  /** A factory is invoked per call, so repeated calls can return fresh results. */
+  result?: TResult | (() => TResult);
 }
 
 export interface ProviderScenarioProviderCall<
@@ -88,7 +83,7 @@ export function createProviderTranscript(
         assert.deepEqual(request, entry.request, 'Provider request mismatch');
       }
 
-      const result = resolveEntryResult(entry, request, calls) as TResult;
+      const result = resolveEntryResult(entry) as TResult;
       const call = {
         command,
         request,
@@ -138,19 +133,8 @@ function findEntryIndex(
   return oneShotIndex >= 0 ? oneShotIndex : pending.findIndex(matches);
 }
 
-function resolveEntryResult(
-  entry: ProviderScenarioProviderEntry,
-  request: unknown,
-  served: readonly ProviderScenarioProviderCall[],
-): unknown {
-  return typeof entry.result === 'function'
-    ? (
-        entry.result as (
-          request: unknown,
-          served: readonly ProviderScenarioProviderCall[],
-        ) => unknown
-      )(request, served)
-    : entry.result;
+function resolveEntryResult(entry: ProviderScenarioProviderEntry): unknown {
+  return typeof entry.result === 'function' ? (entry.result as () => unknown)() : entry.result;
 }
 
 function providerEntryMatches(

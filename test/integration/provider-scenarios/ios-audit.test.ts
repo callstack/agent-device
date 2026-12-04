@@ -8,7 +8,6 @@ import {
   createAppleRunnerProviderFromTranscript,
   createRecordingAppleToolProvider,
   simctlDeviceLifecycleHandler,
-  iosRunnerTouchReceiverReachesTarget,
 } from './providers.ts';
 import { createProviderTranscript, type ProviderScenarioProviderEntry } from './transcript.ts';
 
@@ -111,10 +110,7 @@ async function withAuditScenario(
     tapRequests: () => Array<{ x?: number; y?: number }>,
   ) => Promise<void>,
 ): Promise<void> {
-  const runnerTranscript = createProviderTranscript([
-    iosRunnerTouchReceiverReachesTarget(),
-    ...entries,
-  ]);
+  const runnerTranscript = createProviderTranscript(entries);
   const appleTool = createRecordingAppleToolProvider({
     simctl: simctlDeviceLifecycleHandler('com.apple.CoreSimulator.SimRuntime.iOS-18-0', [
       { name: PROVIDER_SCENARIO_IOS_SIMULATOR.name, udid: DEVICE_ID },

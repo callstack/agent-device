@@ -35,21 +35,10 @@ export const INTERACTION_ERROR_REASONS = {
   /** The target resolved, but another visible element covers it. */
   // Another visible element covers the target; `details.coveredBy` names it when known.
   targetCovered: { reason: 'target_covered' },
-  /**
-   * An interaction on a control nested in a larger touch control refused before dispatch, because
-   * the live hit test at its tap point reached another element. Distinct from `target_covered`:
-   * the recovery is to reveal the control, so this reason names no `coveredBy`. `details.selector`
-   * or `details.ref` names the target and `details.rect` is where the command resolved it. The
-   * owner is `packages/command-runtime/src/commands/interaction/runtime/pre-dispatch-admission.ts`.
-   */
+  /** A nested control's tap point reaches another element; reveal it. Names no `coveredBy`. */
   // A touch at the nested target's point reaches another element, so nothing was pressed.
   targetNotHittable: { reason: 'target_not_hittable' },
-  /**
-   * An interaction refused before dispatch because the live hit test at its tap point could not
-   * tell what receives the touch: the hit test or a read failed. `details.selector` or
-   * `details.ref` names the target and `details.rect` is where the command resolved it. The owner
-   * is `packages/command-runtime/src/commands/interaction/runtime/pre-dispatch-admission.ts`.
-   */
+  /** The live hit test at the tap point could not tell what receives the touch. */
   // The touch receiver at the tap point could not be confirmed, so nothing was pressed.
   targetReceiverUnconfirmed: { reason: 'target_receiver_unconfirmed' },
   /** `find focus` or `find type` resolved to a disabled text field, which `details.ref` names. */

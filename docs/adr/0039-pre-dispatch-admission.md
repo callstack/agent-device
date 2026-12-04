@@ -44,16 +44,12 @@ The touch receiver read is the one exception to this rule ([#5367](https://githu
 On an iOS simulator, each press or click on a daemon-resolved element target gets one live hit test at the tap point, idle or not.
 Long-press, fill and hover do not run the read, so their no-growth rule below holds.
 Document order is not z-order, so no capture shows what covers the target. Only a live hit test shows it.
-The read visits the hit element and its ancestors up to the first element that holds the target. It does not walk the tree, so the app's main thread does almost no work for it.
+The read walks from the hit element up to the first element that holds the target, not the whole tree.
 On a physical iOS device, the read runs only for a control nested in a larger touch control, until its cost on hardware is measured.
 
-**Receiver verdicts.** The read reaches the target when one element of its chain carries the target's identifier, or its label when either side has no identifier, and that element's frame holds the target's rect or lies inside it.
-A snapshot clips the rect of a partly visible target, and the live frame is whole. An element without the target's name never confirms a named target. An unnamed target needs an unnamed element at the same position.
-Each read waits at most until one deadline for the whole walk.
-Another receiver refuses with `target_covered`. A nested touch control refuses with `target_not_hittable` instead, because revealing it is the recovery.
+**Receiver verdicts.** Another receiver refuses with `target_covered`. A nested touch control refuses with `target_not_hittable` instead, because revealing it is the recovery.
 A read that cannot tell refuses with `target_receiver_unconfirmed`: a press reports success only for a target that it could confirm.
-When the runner proves that the app does not fill the screen, the tap point and the hit test are in different spaces, so the read is inapplicable and the target is admitted.
-When that proof fails, the read cannot tell, so the press refuses with `target_receiver_unconfirmed`.
+An app proven not to fill the screen is admitted without the read, since the hit test and the tap point are in different spaces. A failed proof refuses as unconfirmed.
 Maestro replay taps resolved bounds by policy, so it skips the read.
 
 **Unchanged rules.** Frame admission and its error precedence come first (ADR 0014). Ref expiry stays immediately before the leaf side effect.
@@ -76,7 +72,7 @@ Long-press, fill and hover gain the motion check, and their accept-path latency 
 Target-authored drag runs admission without the motion check. ADR 0011 marks its target stability as inapplicable, because re-pointing one endpoint would split the gesture plan.
 On an iOS simulator, an overlay that the app shows on its own timer is detected on an idle press. Other platforms keep this blind spot until they have a hit test at the same cost.
 The read and the tap are separate runner requests, so an overlay that appears between them is not detected.
-Coordinate presses have no resolved target. Native-ref and direct iOS selector presses resolve their target outside the daemon, so admission does not run for them. None of these presses gets a receiver read.
+Presses that skip admission, including coordinate presses, get no receiver read.
 Partial custom covers (#4347) are detected at the tap point on an iOS simulator only. Safe regions for coordinate-authored trajectories stay open. Admission gives them a place but does not solve them.
 
 Decision history: 2026-12-03, the cost rule gained the touch receiver exception ([#5367](https://github.com/callstack/agent-device/issues/5367)), because no capture shows z-order.
