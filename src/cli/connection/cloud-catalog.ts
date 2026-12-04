@@ -20,6 +20,7 @@ export type CloudCatalogFilters = {
   form?: string;
   os?: string;
   device?: string;
+  vendor?: string;
 };
 
 /**
