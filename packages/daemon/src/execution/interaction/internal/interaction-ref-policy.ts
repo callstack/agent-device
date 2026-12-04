@@ -34,17 +34,10 @@ export function assertRefMutationAdmitted(params: {
   frame: RefMutationFrame;
 }): void {
   const refBody = params.ref.startsWith('@') ? params.ref.slice(1) : params.ref;
-  const { admission, scope, currentGeneration, tree } = params.frame;
+  const { admission, scope, currentGeneration } = params.frame;
   if (admission.admitted) return;
 
-  const coveredRefs = new Map<string, SnapshotAddressableNode>();
-  if (admission.reason === 'plain_ref_requires_complete_frame' && scope !== 'all' && tree) {
-    for (const node of tree.nodes) {
-      if (hasSnapshotRef(node) && scope.has(node.ref) && isSnapshotNodeInteractionBlocked(node)) {
-        coveredRefs.set(node.ref, node);
-      }
-    }
-  }
+  const coveredRefs = collectCoveredRefs(params.frame);
   const coveredTarget = coveredRefs.get(refBody);
   const suggestedRef =
     admission.reason === 'plain_ref_requires_complete_frame' &&
@@ -55,10 +48,6 @@ export function assertRefMutationAdmitted(params: {
       ? formatPinnedRef(refBody, currentGeneration)
       : undefined;
   const replacement = settledDiffReplacement(params.frame, suggestedRef, coveredRefs);
-  const coveredHint = coveredTarget && coveredInteractionDetails(coveredTarget).hint;
-  const recoveryHint = coveredHint
-    ? [coveredHint, replacement?.replacementRefs && replacement.hint].filter(Boolean).join(' ')
-    : replacement?.hint;
   throw new AppError(
     'COMMAND_FAILED',
     rejectionMessage(admission.reason, params.ref, replacement),
@@ -73,11 +62,39 @@ export function assertRefMutationAdmitted(params: {
       ...(suggestedRef ? { suggestedRef } : {}),
       ...(replacement ? { replacedBy: 'settle-diff' } : {}),
       ...(replacement?.replacementRefs ? { replacementRefs: replacement.replacementRefs } : {}),
-      hint: suggestedRef
-        ? `Retry with the exact emitted ref ${suggestedRef}.`
-        : (recoveryHint ?? params.staleRefsWarning ?? REJECTION_HINT),
+      hint: refRecoveryHint(suggestedRef, coveredTarget, replacement, params.staleRefsWarning),
     },
   );
+}
+
+function refRecoveryHint(
+  suggestedRef: string | undefined,
+  coveredTarget: SnapshotAddressableNode | undefined,
+  replacement: SettledDiffReplacement | undefined,
+  staleRefsWarning: string | undefined,
+): string {
+  if (suggestedRef) return `Retry with the exact emitted ref ${suggestedRef}.`;
+  if (!coveredTarget) return replacement?.hint ?? staleRefsWarning ?? REJECTION_HINT;
+  const { hint } = coveredInteractionDetails(coveredTarget);
+  return replacement?.replacementRefs ? `${hint} ${replacement.hint}` : hint;
+}
+
+function collectCoveredRefs({ admission, scope, tree }: RefMutationFrame) {
+  const coveredRefs = new Map<string, SnapshotAddressableNode>();
+  if (
+    admission.admitted ||
+    admission.reason !== 'plain_ref_requires_complete_frame' ||
+    scope === 'all' ||
+    !tree
+  ) {
+    return coveredRefs;
+  }
+  for (const node of tree.nodes) {
+    if (hasSnapshotRef(node) && scope.has(node.ref) && isSnapshotNodeInteractionBlocked(node)) {
+      coveredRefs.set(node.ref, node);
+    }
+  }
+  return coveredRefs;
 }
 
 const REJECTION_HINT =
