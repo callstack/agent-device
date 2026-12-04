@@ -139,10 +139,49 @@ export function withholdRevealingProse(error: AppError, credentials: readonly st
   const recorded = SERVER_PROSE.get(error);
   if (!recorded) return error;
   const shown = collectStrings([recorded.fields, error.message, error.details]);
-  const text = comparable(shown.join(''));
-  return credentials.some((credential) => revealsSecret(text, comparable(secretPart(credential))))
+  const texts = proseViews(shown.join('')).map(comparable);
+  return credentials.some((credential) => {
+    const secret = comparable(secretPart(credential));
+    return texts.some((text) => revealsSecret(text, secret));
+  })
     ? recorded.withheld
     : error;
+}
+
+// Enough for a value encoded once by the server and again by a proxy or logger in between.
+const MAX_PERCENT_DECODE_ROUNDS = 4;
+// ANSI CSI and OSC sequences, in their 7-bit and 8-bit forms, and the two-byte escapes.
+const TERMINAL_FORMATTING =
+  // eslint-disable-next-line no-control-regex
+  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)?|\u001b[@-Z\\-_]/g;
+
+/**
+ * The text as the server sent it, and as a reader would see it: percent-decoded up to a few rounds,
+ * and with terminal formatting removed. Escape digits and color parameters are letters and digits
+ * after normalization, so without these views they would split an echoed credential into runs too
+ * short to match. Each view is no longer than the text, and there are at most ten.
+ */
+function proseViews(text: string): string[] {
+  const decoded = [text];
+  for (let round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round += 1) {
+    const last = decoded.at(-1)!;
+    if (!/%[0-9a-f]{2}/i.test(last)) break;
+    decoded.push(decodePercentEscapes(last));
+  }
+  return [...new Set(decoded.flatMap((view) => [view, view.replaceAll(TERMINAL_FORMATTING, '')]))];
+}
+
+/** Decodes each run of percent escapes, as UTF-8 when it is valid and byte by byte otherwise. */
+function decodePercentEscapes(text: string): string {
+  return text.replaceAll(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run.replaceAll(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      );
+    }
+  });
 }
 
 function comparable(text: string): string {
@@ -176,16 +215,28 @@ function collectStrings(value: unknown, depth = 0): string[] {
   return Object.values(value).flatMap((item) => collectStrings(item, depth + 1));
 }
 
-/** Server prose for a terminal: control characters become spaces, and long text is cut. */
+// Invisible format characters: bidirectional controls, which can reorder what a terminal shows, and
+// zero-width characters.
+const FORMAT_CHARACTER = /^\p{Cf}$/u;
+const LINE_SEPARATOR = /^[\p{Zl}\p{Zp}]$/u;
+
+/**
+ * Server prose for a terminal: control characters and line separators become spaces, format
+ * characters such as bidirectional overrides are removed, and long text is cut at a code point.
+ */
 export function readCloudServerText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const printable = [...value]
-    .map((char) => (isControlCharacter(char.codePointAt(0)!) ? ' ' : char))
+    .map((char) => {
+      if (isControlCharacter(char.codePointAt(0)!) || LINE_SEPARATOR.test(char)) return ' ';
+      return FORMAT_CHARACTER.test(char) ? '' : char;
+    })
     .join('')
     .trim();
   if (!printable) return undefined;
-  return printable.length > MAX_SERVER_TEXT_LENGTH
-    ? `${printable.slice(0, MAX_SERVER_TEXT_LENGTH)}…`
+  const chars = [...printable];
+  return chars.length > MAX_SERVER_TEXT_LENGTH
+    ? `${chars.slice(0, MAX_SERVER_TEXT_LENGTH).join('')}…`
     : printable;
 }
 

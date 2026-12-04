@@ -13,12 +13,12 @@ import {
 } from './cloud-attachment-schema.ts';
 import {
   assertSafeAllocationId,
-  CLOUD_SESSION_API_REASONS,
   fetchCloudRelease,
   invalidSession,
   isSessionId,
   MAX_SESSION_RESPONSE_BYTES,
 } from './cloud-session-api.ts';
+import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 
 type CloudAccess = Parameters<typeof fetchCloudRelease>[1];
 
