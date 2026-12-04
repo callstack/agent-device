@@ -122,11 +122,14 @@ test('a rejected response is offered to the classifier before its status is reje
 });
 
 test('the setup link survives normalizeError and drops the account query', () => {
-  const error = setupRequired({
-    error: 'setup_required',
-    message: 'Finish setup.',
-    setupUrl: 'https://cloud.example.test/app/settings?scope=acct_1#x',
-  });
+  const error = setupRequired(
+    {
+      error: 'setup_required',
+      message: 'Finish setup.',
+      setupUrl: 'https://cloud.example.test/app/settings?scope=acct_1#x',
+    },
+    'https://cloud.example.test',
+  );
   assert.ok(error);
   const normalized = normalizeError(error);
   assert.equal(normalized.details?.setupUrl, 'https://cloud.example.test/app/settings');

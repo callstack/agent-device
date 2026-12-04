@@ -494,7 +494,8 @@ async function readCreateResponse(
       origin: url.origin,
       rejectedMessage: CREATE_REJECTED_MESSAGE,
       maxBytes: MAX_SESSION_RESPONSE_BYTES,
-      classifyRejectedBody: (parsed) => (status === 403 ? setupRequired(parsed) : undefined),
+      classifyRejectedBody: (parsed) =>
+        status === 403 ? setupRequired(parsed, url.origin) : undefined,
     }),
   );
   if (!body || !isSessionId(body.id)) throw invalidSession();

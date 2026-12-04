@@ -205,7 +205,7 @@ async function createRefused(status: number, body: unknown, headers?: HeadersIni
 }
 
 test('403 setup_required shows the server message and a setup link, not an auth failure', async () => {
-  const setupUrl = 'https://cloud.example.test/app/settings';
+  const setupUrl = 'https://cloud.example/app/settings';
   const error = await createRefused(403, {
     error: 'setup_required',
     message: 'Finish billing account setup before you can start a session.',
@@ -246,12 +246,14 @@ test('403 setup_required for a team member has no link', async () => {
 
 test.each([
   'javascript:alert(1)',
-  'ftp://cloud.example.test/setup',
-  'https://cloud.example.test/app/settings\u001b[31m',
-  'https://cloud.example.test/app/set tings',
-  'https://user:pass@cloud.example.test/app/settings',
-  'https://cloud.example.test/elsewhere',
-  'http://cloud.example.test/app/settings',
+  'ftp://cloud.example/setup',
+  'https://cloud.example/app/settings\u001b[31m',
+  'https://cloud.example/app/set tings',
+  'https://user:pass@cloud.example/app/settings',
+  'https://cloud.example/elsewhere',
+  'http://cloud.example/app/settings',
+  'https://other.example/app/settings',
+  'https://cloud.example.test/app/settings',
 ])('drops the unsafe setupUrl %j', async (setupUrl) => {
   const error = await createRefused(403, {
     error: 'setup_required',
