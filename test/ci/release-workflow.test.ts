@@ -73,17 +73,18 @@ test('the publisher authenticates through OIDC alone', () => {
   expect(setupNode?.with).not.toHaveProperty('registry-url');
 });
 
-test('the Android signing rehearsal has no release trigger or credentialed job', () => {
+test('the Android signing rehearsal validates version changes without release credentials', () => {
   const declaration = fs.readFileSync(
     path.join(repoRoot, '.github/workflows/android-helper-signing-rehearsal.yml'),
     'utf8',
   );
   const rehearsal = parse(declaration) as {
-    on: Record<string, unknown>;
+    on: { pull_request: { paths: string[] } };
     permissions: unknown;
     jobs: Record<string, Job>;
   };
   expect(Object.keys(rehearsal.on)).toEqual(['pull_request']);
+  expect(rehearsal.on.pull_request.paths).toContain('package.json');
   expect(rehearsal.permissions).toEqual({});
   for (const job of Object.values(rehearsal.jobs)) {
     expect(job.environment).toBeUndefined();
@@ -98,6 +99,11 @@ test('the Android signing rehearsal has no release trigger or credentialed job',
     expect(download?.with?.['artifact-ids']).toBeDefined();
     expect(download?.with?.['merge-multiple']).toBe(true);
   }
+  expect(rehearsal.jobs['sign-helpers']?.needs).toBe('compile-helpers');
+  expect(rehearsal.jobs['package-helpers']?.needs).toEqual(['compile-helpers', 'sign-helpers']);
+});
+
+test('release publication follows the build directly', () => {
   expect(workflow.jobs.build?.needs).toBe('plan');
   expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
 });

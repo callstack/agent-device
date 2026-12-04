@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { test as vitestTest } from 'vitest';
 import { parse } from 'yaml';
 import { writeZipFixture } from '@agent-device/host-kit/archive-fixtures';
@@ -47,6 +48,45 @@ vitestTest(
     const corrupted = check();
     assert.equal(corrupted.status, 1, corrupted.stderr);
     assert.match(corrupted.stderr, /APK entry checksum or length mismatch/);
+  },
+);
+
+vitestTest(
+  'the unsigned Android helper checker rejects bytes after the deflate stream',
+  async () => {
+    const apk = path.join(mkdtempForTestSync('unsigned-android-helper-'), 'helper.apk');
+    const names = ['AndroidManifest.xml', 'classes.dex', 'resources.arsc'];
+    await writeZipFixture(
+      apk,
+      names.map((name) => ({ name, mode: 0o100644, data: 'fixture' })),
+    );
+    const archive = fs.readFileSync(apk);
+    const directoryStart = archive.readUInt32LE(archive.length - 6);
+    const directory = archive.subarray(directoryStart);
+    const lastEntry = 2 * 46 + Buffer.byteLength('AndroidManifest.xmlclasses.dex');
+    const lastLocal = directory.readUInt32LE(lastEntry + 42);
+    const payload = directoryStart - Buffer.byteLength('fixture');
+    const deflated = deflateRawSync(archive.subarray(payload, directoryStart));
+    const check = (packed: Buffer) => {
+      archive.writeUInt16LE(8, lastLocal + 8);
+      archive.writeUInt32LE(packed.length, lastLocal + 18);
+      directory.writeUInt16LE(8, lastEntry + 10);
+      directory.writeUInt32LE(packed.length, lastEntry + 20);
+      directory.writeUInt32LE(payload + packed.length, directory.length - 6);
+      fs.writeFileSync(apk, Buffer.concat([archive.subarray(0, payload), packed, directory]));
+      return spawnSync(
+        process.execPath,
+        [path.join(repo, 'scripts/check-unsigned-android-helper.mjs'), apk],
+        {
+          encoding: 'utf8',
+        },
+      );
+    };
+    const valid = check(deflated);
+    assert.equal(valid.status, 0, valid.stderr);
+    const trailing = check(Buffer.concat([deflated, Buffer.from('trailing')]));
+    assert.equal(trailing.status, 1, trailing.stderr);
+    assert.match(trailing.stderr, /unexpected bytes after APK deflate stream/);
   },
 );
 
@@ -443,6 +483,7 @@ test('unsigned compilation writes the aligned APK and packaging refuses it', () 
     output,
   ]);
   assert.notEqual(attemptedPackage.status, 0);
+  assert.match(attemptedPackage.stderr, /Cannot package an unsigned Android helper APK/);
   assert.deepEqual(fs.readdirSync(output), ['agent-device-android-snapshot-helper-1.2.3.apk']);
 });
 

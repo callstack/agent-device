@@ -48,11 +48,23 @@ for helper in snapshot ime; do
   name="agent-device-android-$helper-helper-$VERSION.apk"
   "$TOOLS/apksigner" sign --ks "$key" --ks-pass pass:rehearsal \
     --out "$SIGNED_DIR/$name" "$UNSIGNED_DIR/$name"
-  result="$("$TOOLS/apksigner" verify --min-sdk-version 23 --verbose --print-certs "$SIGNED_DIR/$name")"
+  if ! result="$("$TOOLS/apksigner" verify --min-sdk-version 23 --verbose --print-certs "$SIGNED_DIR/$name")"; then
+    echo "Signed Android helper verification failed: $helper" >&2
+    exit 1
+  fi
   cert="$(printf '%s\n' "$result" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')"
-  [ "$cert" = "$fingerprint" ]
-  printf '%s\n' "$result" | grep -Fx 'Verified using v1 scheme (JAR signing): true' >&2
-  printf '%s\n' "$result" | grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' >&2
+  if [ "$cert" != "$fingerprint" ]; then
+    echo "Signed Android helper certificate mismatch: $helper" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$result" | grep -Fx 'Verified using v1 scheme (JAR signing): true' >&2; then
+    echo "Signed Android helper is missing a verified v1 signature: $helper" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$result" | grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' >&2; then
+    echo "Signed Android helper is missing a verified v2 signature: $helper" >&2
+    exit 1
+  fi
   "$TOOLS/zipalign" -c 4 "$SIGNED_DIR/$name"
 done
 printf '%s\n' "$fingerprint"

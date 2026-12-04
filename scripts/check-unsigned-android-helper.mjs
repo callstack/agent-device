@@ -25,7 +25,7 @@ function checkExtra(extra, allowAlignmentPadding = false) {
   }
 }
 
-function readDirectory(data) {
+function readDirectoryBounds(data) {
   const end = data.length - END_SIZE;
   const count = data.readUInt16LE(end + 10);
   const start = data.readUInt32LE(end + 16);
@@ -40,55 +40,86 @@ function readDirectory(data) {
   ) {
     throw new Error('expected one classic ZIP directory ending at EOF');
   }
+  return { start, end, count };
+}
 
+function isHelperEntryName(name) {
+  if (name.includes('\\') || name.includes('\0')) return false;
+  return (
+    REQUIRED_ENTRIES.includes(name) ||
+    (name.startsWith('res/') && !name.split('/').some((part) => ['', '.', '..'].includes(part)))
+  );
+}
+
+function readCentralEntry(data, offset, end) {
+  if (offset + CENTRAL_SIZE > end || data.readUInt32LE(offset) !== 0x02014b50) {
+    throw new Error('invalid ZIP directory entry');
+  }
+  const nameStart = offset + CENTRAL_SIZE;
+  const extraStart = nameStart + data.readUInt16LE(offset + 28);
+  const commentStart = extraStart + data.readUInt16LE(offset + 30);
+  const next = commentStart + data.readUInt16LE(offset + 32);
+  if (next > end || data.readUInt16LE(offset + 34) !== 0) {
+    throw new Error('invalid ZIP directory entry');
+  }
+
+  const flags = data.readUInt16LE(offset + 8);
+  const method = data.readUInt16LE(offset + 10);
+  const nameBytes = data.subarray(nameStart, extraStart);
+  const name = utf8.decode(nameBytes);
+  if (
+    flags & ~UTF8_FLAG ||
+    (!(flags & UTF8_FLAG) && nameBytes.some((byte) => byte > 0x7f)) ||
+    (method !== 0 && method !== 8) ||
+    !isHelperEntryName(name)
+  ) {
+    throw new Error('unexpected APK entry');
+  }
+  checkExtra(data.subarray(extraStart, commentStart));
+  return {
+    name,
+    next,
+    nameBytes,
+    flags,
+    method,
+    checksum: data.readUInt32LE(offset + 16),
+    packed: data.readUInt32LE(offset + 20),
+    unpacked: data.readUInt32LE(offset + 24),
+    localOffset: data.readUInt32LE(offset + 42),
+  };
+}
+
+function readDirectory(data) {
+  const { start, end, count } = readDirectoryBounds(data);
   const entries = [];
   const names = new Set();
   let totalSize = 0;
   let offset = start;
   for (let index = 0; index < count; index++) {
-    if (offset + CENTRAL_SIZE > end || data.readUInt32LE(offset) !== 0x02014b50) {
-      throw new Error('invalid ZIP directory entry');
+    const entry = readCentralEntry(data, offset, end);
+    totalSize += entry.unpacked;
+    if (names.has(entry.name) || totalSize > MAX_CONTENT_BYTES) {
+      throw new Error('duplicate or oversized APK entries');
     }
-    const nameStart = offset + CENTRAL_SIZE;
-    const extraStart = nameStart + data.readUInt16LE(offset + 28);
-    const commentStart = extraStart + data.readUInt16LE(offset + 30);
-    const next = commentStart + data.readUInt16LE(offset + 32);
-    if (next > end || data.readUInt16LE(offset + 34) !== 0) {
-      throw new Error('invalid ZIP directory entry');
-    }
-
-    const flags = data.readUInt16LE(offset + 8);
-    const method = data.readUInt16LE(offset + 10);
-    const checksum = data.readUInt32LE(offset + 16);
-    const packed = data.readUInt32LE(offset + 20);
-    const unpacked = data.readUInt32LE(offset + 24);
-    const localOffset = data.readUInt32LE(offset + 42);
-    const nameBytes = data.subarray(nameStart, extraStart);
-    const name = utf8.decode(nameBytes);
-    totalSize += unpacked;
-    if (
-      flags & ~UTF8_FLAG ||
-      (!(flags & UTF8_FLAG) && nameBytes.some((byte) => byte > 0x7f)) ||
-      (method !== 0 && method !== 8) ||
-      names.has(name) ||
-      name.includes('\\') ||
-      name.includes('\0') ||
-      (!REQUIRED_ENTRIES.includes(name) &&
-        (!name.startsWith('res/') ||
-          name.split('/').some((part) => ['', '.', '..'].includes(part)))) ||
-      totalSize > MAX_CONTENT_BYTES
-    ) {
-      throw new Error('unexpected, duplicate or oversized APK entries');
-    }
-    checkExtra(data.subarray(extraStart, commentStart));
-    names.add(name);
-    entries.push({ nameBytes, flags, method, checksum, packed, unpacked, localOffset });
-    offset = next;
+    names.add(entry.name);
+    entries.push(entry);
+    offset = entry.next;
   }
   if (offset !== end || REQUIRED_ENTRIES.some((name) => !names.has(name))) {
     throw new Error('invalid APK directory contents');
   }
   return { entries, start };
+}
+
+function inflateEntry(payload, unpacked) {
+  const { buffer, engine } = inflateRawSync(payload, {
+    info: true,
+    maxOutputLength: unpacked || 1,
+  });
+  if (engine.bytesWritten !== payload.length) {
+    throw new Error('unexpected bytes after APK deflate stream');
+  }
+  return buffer;
 }
 
 function checkLocalEntry(data, entry, offset, directoryStart) {
@@ -113,10 +144,7 @@ function checkLocalEntry(data, entry, offset, directoryStart) {
   }
   checkExtra(data.subarray(extraStart, payloadStart), true);
   const payload = data.subarray(payloadStart, end);
-  const content =
-    entry.method === 0
-      ? payload
-      : inflateRawSync(payload, { maxOutputLength: entry.unpacked || 1 });
+  const content = entry.method === 0 ? payload : inflateEntry(payload, entry.unpacked);
   if (content.length !== entry.unpacked || crc32(content) !== entry.checksum) {
     throw new Error('APK entry checksum or length mismatch');
   }

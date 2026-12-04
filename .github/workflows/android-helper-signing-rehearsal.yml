@@ -7,6 +7,7 @@ on:
       - '.github/actions/setup-android-sdk/action.yml'
       - 'android/snapshot-helper/**'
       - 'android/ime-helper/**'
+      - 'package.json'
       - 'scripts/build-android-helper.sh'
       - 'scripts/package-android-helper.sh'
       - 'scripts/check-unsigned-android-helper.mjs'
