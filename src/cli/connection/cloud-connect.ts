@@ -225,6 +225,8 @@ function logLateClose(
   });
 }
 
+const UNBOUND_RELEASED_HINT = `The hosted session has ended, but its record names no account, so no credential can release what it left. Run agent-device disconnect --forget --session <name>, naming default if you connected without --session, then connect again. ${CLOUD_CONNECTION_DROP_CREDENTIAL_HINT}`;
+
 /**
  * Refuses to look up an uncommitted generation with another origin or account: its recovery key
  * means nothing there, so an absent session would prove nothing. After a confirmed cloud end no
@@ -236,7 +238,10 @@ export function assertUncommittedGenerationAccess(
   access: HostedCloudAccess,
 ): void {
   if (record.brokerReleased && record.accountBinding === undefined) {
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
+    throw new AppError('COMMAND_FAILED', 'The cloud connection cannot serve this command.', {
+      reason: CLOUD_CONNECTION_REASONS.credentialMismatch.reason,
+      hint: UNBOUND_RELEASED_HINT,
+    });
   }
   assertCloudConnectionCaller(record, access);
 }

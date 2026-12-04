@@ -585,12 +585,84 @@ test.each(sessions)(
     const result = await runCliCapture([...connectArgs, '--session', session], {
       env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: foreignKey },
     });
-    expect(JSON.parse(result.stdout).error.details.reason).toBe(
-      'cloud_connection_credential_mismatch',
-    );
+    const { error } = JSON.parse(result.stdout);
+    expect(error.details.reason).toBe('cloud_connection_credential_mismatch');
+    // No credential can help here, so the hint names forget for this session only.
+    expect(error.hint).toContain('disconnect --forget --session <name>, naming default');
+    expect(error.hint).not.toContain('that booked it');
     expect(result.calls).toEqual([]);
     expect(brokerCalls(fetchMock)).toEqual([]);
     expect(readCloudConnection(location)).toEqual(released);
     expect(readRemoteConnectionState(location)?.cloudSession?.id).toBe(hostedDevice.id);
   },
 );
+
+/** Writes an unleased direct profile next to the booking's state directory. */
+function directProfile(env: Env, extra: Record<string, string> = {}): string {
+  const profile = path.join(path.dirname(env.AGENT_DEVICE_STATE_DIR), `direct-${Date.now()}.json`);
+  fs.writeFileSync(
+    profile,
+    JSON.stringify({
+      daemonBaseUrl: 'https://proxy.example/agent-device',
+      platform: 'ios',
+      tenant: 'direct-tenant',
+      runId: 'direct-run',
+      ...extra,
+    }),
+  );
+  return profile;
+}
+
+test('an explicit unleased profile is served beside an unrelated named hosted booking', async () => {
+  const { env } = await book('cloud-qa', 'api-key');
+  const profile = directProfile(env);
+  const { AGENT_DEVICE_SESSION: _named, ...bare } = env;
+  const result = await runCliCapture(['snapshot', '--remote-config', profile, '--json'], {
+    env: {
+      ...bare,
+      AGENT_DEVICE_CLOUD_API_KEY: foreignKey,
+      AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'proxy-token',
+    },
+  });
+  expect(result.stdout, result.stdout).not.toContain('REMOTE_SESSION_REQUIRED');
+  expect(result.stdout).not.toContain('cloud_connection_credential_mismatch');
+  // The explicit profile's daemon is asked, as with no hosted booking at all.
+  expect(result.calls.length, result.stdout).toBeGreaterThan(0);
+});
+
+test("a direct profile that redirects to another state directory checks identity on that directory's booking", async () => {
+  const { env, location } = await book('cloud-qa', 'api-key');
+  const stateDirA = path.join(path.dirname(env.AGENT_DEVICE_STATE_DIR), `redirect-${Date.now()}`);
+  const profile = directProfile(env, { stateDir: env.AGENT_DEVICE_STATE_DIR });
+  const direct = await runCliCapture(
+    [
+      'connect',
+      '--remote-config',
+      profile,
+      '--session',
+      'cloud-qa',
+      '--state-dir',
+      stateDirA,
+      '--json',
+    ],
+    { env: { ...env, AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'proxy-token' } },
+  );
+  expect(direct.code, direct.stdout).toBeNull();
+  expect(readRemoteConnectionState({ stateDir: stateDirA, session: 'cloud-qa' })).toMatchObject({
+    remoteConfigPath: profile,
+  });
+  const result = await runCliCapture(['snapshot', '--session', 'cloud-qa', '--json'], {
+    env: {
+      ...env,
+      AGENT_DEVICE_STATE_DIR: stateDirA,
+      AGENT_DEVICE_CLOUD_API_KEY: foreignKey,
+      AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'proxy-token',
+    },
+    defaultResponse: { ok: true, data: { nodes: [] } },
+  });
+  expect(JSON.parse(result.stdout).error?.details?.reason, result.stdout).toBe(
+    'cloud_connection_credential_mismatch',
+  );
+  expect(result.calls).toEqual([]);
+  expect(readCloudConnection(location)?.id).toBe(hostedDevice.id);
+});

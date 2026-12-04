@@ -622,7 +622,8 @@ export function buildRemoteConnectionDefaults(
   };
 }
 
-function matchesRequestedRemoteConfig(
+/** Whether a stored connection is the one a requested `--remote-config`, if any, names. */
+export function matchesRequestedRemoteConfig(
   state: RemoteConnectionState,
   options: { remoteConfig?: string; cwd: string; env: Record<string, string | undefined> },
 ): boolean {
