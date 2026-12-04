@@ -22,7 +22,6 @@ import { normalizeError } from '@agent-device/kernel/errors';
 import { expireRefFrame } from '../core/ref-frame.ts';
 import {
   resolveRefFrameEffect,
-  leavesDeviceUntouched,
   shouldGuardAndroidBlockingDialog,
 } from '../core/daemon-command-registry.ts';
 import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
@@ -82,7 +81,7 @@ export async function dispatchGenericCommand(params: {
   if ('response' in settlePlan) return settlePlan.response;
   const preflightReadiness = await ensureNoAndroidBlockingDialogReady(
     session,
-    req,
+    platformCommand,
     params.androidObservation,
   );
   if ('response' in preflightReadiness) return preflightReadiness.response;
@@ -157,7 +156,7 @@ async function finalizeGenericCommand(params: {
   const { req, ref, sessionStore, command } = params;
   const postflightReadiness = await ensureNoAndroidBlockingDialogReady(
     sessionStore.requireCurrent(ref),
-    req,
+    command,
     params.androidObservation,
     'after-command',
   );
@@ -257,16 +256,11 @@ type AndroidDialogReadiness =
 
 async function ensureNoAndroidBlockingDialogReady(
   session: SessionState,
-  req: DaemonRequest,
+  platformCommand: string,
   observation: AndroidObservationAdapter | undefined,
   phase: 'before-command' | 'after-command' = 'before-command',
 ): Promise<AndroidDialogReadiness> {
-  const platformCommand = req.command;
-  if (
-    session.device.platform !== 'android' ||
-    !shouldGuardAndroidBlockingDialog(platformCommand) ||
-    leavesDeviceUntouched(req)
-  ) {
+  if (session.device.platform !== 'android' || !shouldGuardAndroidBlockingDialog(platformCommand)) {
     return { status: 'clear' };
   }
   if (isActiveProviderDevice(session.device)) {
