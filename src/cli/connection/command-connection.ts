@@ -21,7 +21,13 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
-import { readCloudConnection } from './cloud-connection-record.ts';
+import {
+  CLOUD_CONNECTION_REASONS,
+  cloudConnectionUnavailable,
+  readCloudConnection,
+  samePairedBooking,
+} from './cloud-connection-record.ts';
+import { admitHostedCaller } from './cloud-access.ts';
 import { selectCloudSessionPath } from './connect-provider-adapters.ts';
 
 /** The session a hosted cloud connect books, and bare commands then use, when no session is named. */
@@ -98,6 +104,24 @@ function holdsCurrentBooking(stateDir: string, state: RemoteConnectionState): bo
   );
 }
 
+/**
+ * Admits a command to the selected hosted booking before its profile is loaded or any of its
+ * state is used. The record must be the one of the saved generation; a generation's booking
+ * identity never changes, so the admission holds for the command that follows, and the
+ * generation fence then applies to it.
+ */
+function admitHostedCommand(
+  stateDir: string,
+  state: RemoteConnectionState,
+  host: HostEnvironment,
+): void {
+  const record = readCloudConnection({ stateDir, session: state.session });
+  if (!record || !samePairedBooking(state.cloudSession, record)) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
+  admitHostedCaller({ stateDir, env: host.env, booking: record }, 'use');
+}
+
 export type CommandConnection = {
   stateDir: string;
   storedState: RemoteConnectionState | null;
@@ -155,6 +179,7 @@ export function resolveCommandConnection(
   const storedState = options.readDefaults
     ? (selected ?? readRemoteConnectionDefault({ stateDir: paths.baseDir, session: flags.session }))
     : null;
+  if (storedState?.cloudSession) admitHostedCommand(paths.baseDir, storedState, host);
   const defaults = resolveRemoteConnectionDefaults({
     ...request,
     state: storedState,

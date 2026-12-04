@@ -23,7 +23,9 @@ import type { CloudReceiptDevice } from './cloud-session-labels.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {
   assertCloudRecordSession,
+  samePairedBooking,
   cloudConnectionUnavailable,
+  CLOUD_CONNECTION_DROP_CREDENTIAL_HINT,
   CLOUD_CONNECTION_FORGET_HINT,
   CLOUD_CONNECTION_REASONS,
   admitCloudConnectionFilesForForget,
@@ -46,13 +48,11 @@ import {
   recognizedReleaseFailure,
 } from '../commands/hosted-lease-target.ts';
 import {
-  admitCloudConnectionCaller,
+  admitHostedCaller,
   assertCloudConnectionCaller,
-  mayUseCloudConnection,
   hostedCloudAccountBinding,
   matchesHostedCloudAccount,
   readCloudCaller,
-  requireCloudConnectionUse,
   resolveHostedCloudAccess,
   type HostedCloudAccess,
 } from './cloud-access.ts';
@@ -567,7 +567,7 @@ async function verifyBrokerRelease(options: {
   if (record?.brokerReleased) {
     // The broker already ended the booking, but the local teardown left still uses its saved
     // attachment credentials, so only a caller admitted to use the booking continues.
-    requireCloudConnectionUse({ stateDir: location.stateDir, env: host.env, booking: record });
+    admitHostedCaller({ stateDir: location.stateDir, env: host.env, booking: record }, 'use');
     return undefined;
   }
   const origin = 'origin' in allocation ? allocation.origin : allocation.baseUrl;
@@ -645,19 +645,16 @@ function cloudBindingForTeardown(
   return binding;
 }
 
-function samePairedBooking(binding: CloudSessionBinding, record: CloudConnectionRecord): boolean {
-  return binding.generation === record.generation && binding.id === record.id;
-}
-
 /**
  * The saved connection and its record name different bookings, so no credential can be checked
- * against the booking that teardown would end. Only a local forget without a credential recovers.
+ * against the booking that teardown would end. A local forget, which uses no saved credential,
+ * recovers.
  */
 function unpairedBooking(): AppError {
   const error = cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   error.details = {
     ...error.details,
-    hint: 'The saved connection and its record name different bookings. To clear local state only, unset AGENT_DEVICE_CLOUD_API_KEY, then run agent-device auth logout and agent-device disconnect --forget --session <name>, both with the same --state-dir as this command, then connect again. The rental may continue until its deadline.',
+    hint: `The saved connection and its record name different bookings. Run agent-device disconnect --forget --session <name> with the same --state-dir as this command, then connect again. ${CLOUD_CONNECTION_DROP_CREDENTIAL_HINT} The rental may continue until its deadline.`,
   };
   return error;
 }
@@ -673,24 +670,17 @@ export async function forgetCloudConnection(options: {
   const { client, location, state, host } = options;
   const hasFiles = admitCloudConnectionFilesForForget(location);
   const binding = cloudBindingForTeardown(location, state, null);
-  // An unreadable record is what forget recovers from, so a caller with no credential may still
-  // clear it locally. The saved attachment credentials serve only a caller admitted to the record
-  // of the same generation.
+  // The record names the booking's identity, else the saved state names its origin. Forget refuses
+  // only a credential that verifiably names another identity, so an unreadable, unbound or unpaired
+  // booking can still be cleared locally. Its saved credentials serve only the paired record.
   const record = readCloudConnectionQuietly(location);
   const booking = record ?? (binding && { origin: binding.baseUrl });
-  const admission = booking
-    ? admitCloudConnectionCaller({ stateDir: location.stateDir, env: host.env, booking })
-    : 'credentialless';
-  // A caller with a credential is checked against the record, so it may not tear down a saved
-  // connection of another booking.
-  if (record && binding && !samePairedBooking(binding, record) && admission !== 'credentialless') {
-    throw unpairedBooking();
-  }
+  const { mayUseSavedCredentials } =
+    booking || hasFiles
+      ? admitHostedCaller({ stateDir: location.stateDir, env: host.env, booking }, 'clear')
+      : { mayUseSavedCredentials: false };
   const usesSavedCredentials =
-    record !== null &&
-    binding !== undefined &&
-    samePairedBooking(binding, record) &&
-    mayUseCloudConnection(admission, record);
+    mayUseSavedCredentials && record !== null && samePairedBooking(binding, record);
   const hostedState =
     state && (binding || isLegacyCloudProfile(location.stateDir, state.remoteConfigPath))
       ? state

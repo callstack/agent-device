@@ -437,16 +437,18 @@ async function bookWithMalformedRecord(): Promise<Env> {
   return env;
 }
 
+// Status needs a readable record to admit the caller, so it reports the malformed record; forget
+// clears it.
 test.each([
-  ['connection', 'status', '--json'],
-  ['disconnect', '--forget', '--json'],
-])(
-  'a malformed default broker record meets bare %s %s exactly as --session default',
-  async (...args) => {
+  [['connection', 'status', '--json'], 1],
+  [['disconnect', '--forget', '--json'], null],
+] as const)(
+  'a malformed default broker record meets bare %j exactly as --session default',
+  async (args, code) => {
     const runs = [];
     for (const named of [false, true]) {
       const env = await bookWithMalformedRecord();
-      const result = await runCliCapture(named ? [...args, '--session', 'default'] : args, {
+      const result = await runCliCapture(named ? [...args, '--session', 'default'] : [...args], {
         env,
       });
       runs.push({
@@ -457,7 +459,9 @@ test.each([
       });
     }
     expect(runs[0]).toEqual(runs[1]);
-    expect(runs[0]?.code).toBeNull();
+    expect(runs[0]?.code).toBe(code);
+    if (code)
+      expect(runs[0]?.output.error.details.reason).toBe('cloud_connection_record_malformed');
   },
 );
 

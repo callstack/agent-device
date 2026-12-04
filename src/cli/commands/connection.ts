@@ -4,9 +4,10 @@ import {
   readCloudConnection,
   refuseContendedConnection,
   removeCloudConnection,
+  samePairedBooking,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
-import { requireCloudConnectionUse } from '../connection/cloud-access.ts';
+import { admitHostedCaller } from '../connection/cloud-access.ts';
 import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
@@ -797,14 +798,10 @@ function admitHostedStatusCaller(
   host: HostEnvironment,
 ): void {
   const record = readCloudConnection(location);
-  if (record?.generation !== binding.generation || record.id !== binding.id) {
+  if (!record || !samePairedBooking(binding, record)) {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   }
-  requireCloudConnectionUse({
-    stateDir: location.stateDir,
-    env: host.env,
-    booking: record,
-  });
+  admitHostedCaller({ stateDir: location.stateDir, env: host.env, booking: record }, 'use');
 }
 
 function readRequestedConnectionState(

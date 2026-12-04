@@ -1,10 +1,15 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import {
+  readRemoteConnectionState,
+  removeRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 import { removeCliSession, writeCliSession } from '../cli/auth-session.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   cloudAttachmentPath,
+  cloudConnectionDir,
   readCloudConnection,
   removeCloudConnection,
   writeCloudConnection,
@@ -57,7 +62,7 @@ function brokerCalls(fetchMock: ReturnType<typeof stubBroker>): string[] {
     .map(([url, init]) => `${init.method} ${url.pathname}`);
 }
 
-function storeLogin(env: Env, id: string): void {
+function storeLogin(env: Env, id: string, expiresAt?: string): void {
   writeCliSession({
     stateDir: env.AGENT_DEVICE_STATE_DIR,
     session: {
@@ -67,6 +72,7 @@ function storeLogin(env: Env, id: string): void {
       cloudBaseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
       refreshCredential: `${id}-refresh-credential`,
       createdAt: new Date().toISOString(),
+      ...(expiresAt ? { expiresAt } : {}),
     },
   });
 }
@@ -107,8 +113,9 @@ function callerEnv(env: Env, caller: Caller): Env {
         AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: 'https://other-cloud.example',
       };
     case 'replaced-login':
-      // The user signed in as another account after booking.
-      storeLogin(env, 'replacement-login');
+      // The user signed in as another account after booking, and that login has since expired:
+      // an expired login still names its account.
+      storeLogin(env, 'replacement-login', new Date(Date.now() - 1000).toISOString());
       return { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined };
   }
 }
@@ -139,7 +146,7 @@ test.each(sessions.flatMap((session) => mismatches.map((row) => [session, ...row
       expect(JSON.parse(result.stdout).error, label).toMatchObject({
         details: { reason: 'cloud_connection_credential_mismatch' },
         hint: expect.stringMatching(
-          /unset AGENT_DEVICE_CLOUD_API_KEY, then run agent-device auth logout and agent-device disconnect --forget --session <name>, both with the same --state-dir/,
+          /API key or the CLI login that booked it\. Without it, unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir as this command, then continue\. To clear local state only, run agent-device disconnect --forget/,
         ),
       });
       expect(result.calls, label).toEqual([]);
@@ -256,7 +263,7 @@ test.each(sessions)(
 );
 
 test.each(sessions)(
-  'without its record, session %s shows nothing to a credential and forgets locally without one',
+  'without its record, session %s shows nothing and forgets only locally',
   async (session) => {
     const front = withLeaseAllocation();
     const { env, location } = await book(session, 'api-key', { device: proxyFrontDevice, front });
@@ -273,18 +280,13 @@ test.each(sessions)(
     });
     expect(status.code).toBe(1);
     expect(status.stdout).not.toContain(hostedDevice.id);
-    const forgetArgs = ['disconnect', '--forget', '--session', session, '--json'];
-    const refused = await runCliCapture(forgetArgs, { env: foreign, sendToDaemon: front });
-    expect(JSON.parse(refused.stdout).error.details.reason).toBe(
-      'cloud_connection_credential_mismatch',
+    // No record verifies a credential, so forget clears local state for any credential at the
+    // saved origin, without the saved attachment credential.
+    const forgotten = await runCliCapture(
+      ['disconnect', '--forget', '--session', session, '--json'],
+      { env: foreign, sendToDaemon: front },
     );
-    expect(refused.calls).toEqual([]);
-    expect(readRemoteConnectionState(location)?.cloudSession?.id).toBe(hostedDevice.id);
-
-    const bare = { AGENT_DEVICE_STATE_DIR: env.AGENT_DEVICE_STATE_DIR } as Env;
-    const forgotten = await runCliCapture(forgetArgs, { env: bare, sendToDaemon: front });
     expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true });
-    // Nothing verified this caller, so the saved attachment credential released no lease.
     expect(forgotten.calls).toEqual([]);
     expect(readRemoteConnectionState(location)).toBeNull();
   },
@@ -339,7 +341,7 @@ async function bookProxyFront(session: string) {
 }
 
 test.each(sessions)(
-  'a record of another generation stops a credentialed teardown of session %s',
+  'a record of another generation leaves session %s to a local forget',
   async (session) => {
     const { env, front, location } = await bookProxyFront(session);
     // The record names a later generation of the same identity than the saved connection.
@@ -347,30 +349,27 @@ test.each(sessions)(
       ...readCloudConnection(location)!,
       generation: 'other-generation',
     });
-    const recovery =
-      /unset AGENT_DEVICE_CLOUD_API_KEY, then run agent-device auth logout and agent-device disconnect --forget --session <name>, both with the same --state-dir as this command, then connect again/;
-    for (const args of [
-      ['disconnect', '--forget', '--session', session, '--json'],
-      ['disconnect', '--session', session, '--json'],
-    ]) {
-      const refused = await runCliCapture(args, { env, sendToDaemon: front });
-      expect(JSON.parse(refused.stdout).error, args.join(' ')).toMatchObject({
-        details: { reason: 'cloud_connection_changed' },
-        hint: expect.stringMatching(recovery),
-      });
-      expect(refused.calls).toEqual([]);
-      expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
-      expect(readRemoteConnectionState(location)?.cloudSession?.id).toBe(hostedDevice.id);
-      expect(readCloudConnection(location)?.generation).toBe('other-generation');
-    }
+    const refused = await runCliCapture(['disconnect', '--session', session, '--json'], {
+      env,
+      sendToDaemon: front,
+    });
+    expect(JSON.parse(refused.stdout).error).toMatchObject({
+      details: { reason: 'cloud_connection_changed' },
+      hint: expect.stringMatching(
+        /Run agent-device disconnect --forget --session <name> with the same --state-dir as this command, then connect again/,
+      ),
+    });
+    expect(refused.calls).toEqual([]);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+    expect(readRemoteConnectionState(location)?.cloudSession?.id).toBe(hostedDevice.id);
 
-    const bare = { AGENT_DEVICE_STATE_DIR: env.AGENT_DEVICE_STATE_DIR } as Env;
+    // The saved connection's booking cannot be verified, so forget clears it locally and never
+    // sends the saved attachment credential.
     const forgotten = await runCliCapture(
       ['disconnect', '--forget', '--session', session, '--json'],
-      { env: bare, sendToDaemon: front },
+      { env, sendToDaemon: front },
     );
     expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true });
-    // The local recovery never sends the saved attachment credential.
     expect(forgotten.calls).toEqual([]);
     expect(readRemoteConnectionState(location)).toBeNull();
     expect(readCloudConnection(location)).toBeNull();
@@ -402,5 +401,120 @@ test.each(sessions)(
     expect(disconnected.calls.map(({ command }) => command)).toEqual(['lease_release']);
     expect(readCloudConnection(location)).toBeNull();
     expect(brokerCalls(fetchMock)).toEqual([]);
+  },
+);
+
+test.each(sessions)(
+  "forget clears session %s's unbound booking for the owner's own key, without saved credentials",
+  async (session) => {
+    const { env, front, location } = await bookProxyFront(session);
+    const { accountBinding: _unbound, ...record } = readCloudConnection(location)!;
+    writeCloudConnection(location, record);
+    const forgotten = await runCliCapture(
+      ['disconnect', '--forget', '--session', session, '--json'],
+      { env, sendToDaemon: front },
+    );
+    expect(forgotten.code, forgotten.stdout).toBeNull();
+    expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true });
+    expect(forgotten.calls).toEqual([]);
+    expect(readCloudConnection(location)).toBeNull();
+  },
+);
+
+test.each(sessions)(
+  'with no identity source, forget of session %s refuses a credential before removing files',
+  async (session) => {
+    const { env, location } = await book(session, 'api-key');
+    removeRemoteConnectionState(location);
+    const recordFile = path.join(cloudConnectionDir(location), 'record.json');
+    fs.writeFileSync(recordFile, '{');
+    const forgetArgs = ['disconnect', '--forget', '--session', session, '--json'];
+    const refused = await runCliCapture(forgetArgs, {
+      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: foreignKey },
+    });
+    expect(JSON.parse(refused.stdout).error.details.reason).toBe(
+      'cloud_connection_credential_mismatch',
+    );
+    expect(fs.existsSync(recordFile)).toBe(true);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+
+    const bare = { AGENT_DEVICE_STATE_DIR: env.AGENT_DEVICE_STATE_DIR } as Env;
+    const forgotten = await runCliCapture(forgetArgs, { env: bare });
+    expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true });
+    expect(fs.existsSync(recordFile)).toBe(false);
+  },
+);
+
+test.each(sessions)(
+  'the sweep leaves an expired record of session %s whose saved state names another booking',
+  async (session) => {
+    const { owner, location } = await book(session, 'api-key');
+    writeCloudConnection(location, {
+      ...readCloudConnection(location)!,
+      generation: 'other-generation',
+      deadlineAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    // The owner is admitted to the expired record, but the attachment belongs to the saved state.
+    await runCliCapture(['connection', 'status', '--json'], { env: owner });
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+  },
+);
+
+test.each(sessions)(
+  "connect refuses another identity before cleaning up or comparing session %s's booking",
+  async (session) => {
+    const { env, fetchMock, location } = await book(session, 'api-key');
+    const released = { ...readCloudConnection(location)!, phase: 'closing', brokerReleased: true };
+    writeCloudConnection(location, released as Parameters<typeof writeCloudConnection>[1]);
+    const foreign = { ...env, AGENT_DEVICE_CLOUD_API_KEY: foreignKey };
+    for (const args of [
+      [...connectArgs, '--session', session],
+      [...connectArgs, '--session', session, '--force', '--target', 'tv'],
+    ]) {
+      const refused = await runCliCapture(args, { env: foreign });
+      expect(JSON.parse(refused.stdout).error.details.reason, args.join(' ')).toBe(
+        'cloud_connection_credential_mismatch',
+      );
+      expect(refused.stdout).not.toContain('"active"');
+      expect(brokerCalls(fetchMock)).toEqual([]);
+      expect(readCloudConnection(location)).toEqual(released);
+      expect(readRemoteConnectionState(location)?.cloudSession?.id).toBe(hostedDevice.id);
+    }
+  },
+);
+
+test.each(sessions)(
+  'a device command checks identity on session %s before the released-booking fence',
+  async (session) => {
+    const { env, location } = await book(session, 'api-key');
+    writeCloudConnection(location, {
+      ...readCloudConnection(location)!,
+      phase: 'closing',
+      brokerReleased: true,
+    });
+    const result = await runCliCapture(['snapshot', '--session', session, '--json'], {
+      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: foreignKey },
+    });
+    expect(JSON.parse(result.stdout).error.details.reason).toBe(
+      'cloud_connection_credential_mismatch',
+    );
+    expect(result.calls).toEqual([]);
+  },
+);
+
+test.each(sessions)(
+  'a device command checks identity on session %s before loading its damaged profile',
+  async (session) => {
+    const { env, location } = await book(session, 'api-key');
+    const profile = readRemoteConnectionState(location)!.remoteConfigPath;
+    fs.writeFileSync(profile, '{}');
+    const result = await runCliCapture(['open', 'Maps', '--session', session, '--json'], {
+      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: foreignKey },
+    });
+    expect(JSON.parse(result.stdout).error.details.reason).toBe(
+      'cloud_connection_credential_mismatch',
+    );
+    expect(result.stdout).not.toContain(profile);
+    expect(result.calls).toEqual([]);
   },
 );

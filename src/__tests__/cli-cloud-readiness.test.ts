@@ -273,7 +273,7 @@ test('a connect a crash left under another account is never looked up or replace
   expect(refused.code).toBe(1);
   expect(JSON.parse(refused.stdout).error).toMatchObject({
     details: { reason: 'cloud_connection_credential_mismatch' },
-    hint: expect.stringMatching(/original API key.*disconnect --forget/),
+    hint: expect.stringMatching(/API key or the CLI login that booked it.*disconnect --forget/),
   });
   expect(broker.methods()).toEqual([]);
   expect(readCloudConnection(locationOf(env))).toEqual(leftover);

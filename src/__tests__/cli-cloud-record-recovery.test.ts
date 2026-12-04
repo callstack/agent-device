@@ -61,32 +61,44 @@ function writeLegacyPending(env: ReturnType<typeof cloudEnv>, id?: string) {
 test.each([
   { kind: 'malformed', reason: 'cloud_connection_record_malformed' },
   { kind: 'unreadable', reason: 'cloud_connection_record_unreadable' },
-])('forget clears the $kind record it cannot read', async ({ kind, reason }) => {
-  const env = cloudEnv();
-  const location = locationOf(env);
-  writeLegacyPending(env);
-  const file = path.join(cloudConnectionDir(location), 'record.json');
-  if (kind === 'malformed') fs.writeFileSync(file, '{');
-  const openSync = fs.openSync;
-  vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
-    if (kind === 'unreadable' && args[0] === file) {
-      throw Object.assign(new Error('fixture cannot open the record'), { code: 'EACCES' });
-    }
-    return openSync(...args);
-  });
-  const fetchMock = stubCloudApi();
+])(
+  'forget clears the $kind record it cannot read only without a credential',
+  async ({ kind, reason }) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    writeLegacyPending(env);
+    const file = path.join(cloudConnectionDir(location), 'record.json');
+    if (kind === 'malformed') fs.writeFileSync(file, '{');
+    const openSync = fs.openSync;
+    vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
+      if (kind === 'unreadable' && args[0] === file) {
+        throw Object.assign(new Error('fixture cannot open the record'), { code: 'EACCES' });
+      }
+      return openSync(...args);
+    });
+    const fetchMock = stubCloudApi();
 
-  const refused = await runCliCapture(['disconnect', '--json'], { env });
-  expect(JSON.parse(refused.stdout).error.details.reason).toBe(reason);
-  const forgotten = await runCliCapture(
-    ['disconnect', '--forget', '--session', location.session, '--json'],
-    { env },
-  );
-  expect(forgotten.code, forgotten.stdout).toBeNull();
-  expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true, released: false });
-  expect(fs.existsSync(file)).toBe(false);
-  expect(fetchMock).not.toHaveBeenCalled();
-});
+    const refused = await runCliCapture(['disconnect', '--json'], { env });
+    expect(JSON.parse(refused.stdout).error).toMatchObject({
+      details: { reason },
+      hint: expect.stringMatching(/disconnect --forget.*unset AGENT_DEVICE_CLOUD_API_KEY/),
+    });
+    // Neither a record nor a saved connection names an identity, so a credential is refused.
+    const forgetArgs = ['disconnect', '--forget', '--session', location.session, '--json'];
+    const credentialed = await runCliCapture(forgetArgs, { env });
+    expect(JSON.parse(credentialed.stdout).error.details.reason).toBe(
+      'cloud_connection_credential_mismatch',
+    );
+    expect(fs.existsSync(file)).toBe(true);
+    const forgotten = await runCliCapture(forgetArgs, {
+      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined },
+    });
+    expect(forgotten.code, forgotten.stdout).toBeNull();
+    expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true, released: false });
+    expect(fs.existsSync(file)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
 
 test.skipIf(process.platform === 'win32')('forget refuses an unsafe record file', async () => {
   const env = cloudEnv();
@@ -121,17 +133,11 @@ test.each([undefined, hostedDevice.id])(
     expect(readCloudConnection(location)?.accountBinding).toBeUndefined();
     expect(readCloudConnection(location)?.id).toBe(id);
 
-    // Nothing can verify a credential against an unbound record, so only a caller without one
-    // may clear it locally.
-    const forgetArgs = ['disconnect', '--forget', '--session', location.session, '--json'];
-    const unverified = await runCliCapture(forgetArgs, { env });
-    expect(JSON.parse(unverified.stdout).error.details.reason).toBe(
-      'cloud_connection_credential_mismatch',
+    // An unbound record verifies no credential, so forget clears it for the owner's key too.
+    const forgotten = await runCliCapture(
+      ['disconnect', '--forget', '--session', location.session, '--json'],
+      { env },
     );
-    expect(readCloudConnection(location)).toMatchObject({ generation: record.generation });
-    const forgotten = await runCliCapture(forgetArgs, {
-      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined },
-    });
     expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true, released: false });
     expect(forgotten.stderr).toContain(
       'A rental may still exist on the hosted broker until its deadline.',

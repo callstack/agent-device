@@ -357,6 +357,14 @@ function hasValidStoredAccepts(accepts: unknown): boolean {
   );
 }
 
+/** Whether a saved binding and a record describe the same booking: one generation and session ID. */
+export function samePairedBooking(
+  binding: Pick<CloudSessionBinding, 'generation' | 'id'> | undefined,
+  record: Pick<CloudConnectionRecord, 'generation' | 'id'>,
+): boolean {
+  return binding?.generation === record.generation && binding.id === record.id;
+}
+
 export function assertCloudRecordSession(
   location: ConnectionLocation,
   record: CloudConnectionRecord,
@@ -576,6 +584,9 @@ export async function cleanExpiredCloudAttachments(
       try {
         current = readCloudConnection(location);
         if (!current || !isExpired(current) || !admits(current)) return;
+        // Saved state of another booking is left for the explicit local recovery.
+        const state = readRemoteConnectionState(location);
+        if (state && !samePairedBooking(state.cloudSession, current)) return;
         kind = readExpiredAttachmentKind(location);
         proxyFront =
           kind === 'agent-device-daemon' ? readProxyFrontAttachment(location) : undefined;
@@ -683,17 +694,21 @@ export function cloudConnectionUnavailable(
 export const CLOUD_CONNECTION_FORGET_HINT =
   'To clear local state only, run agent-device disconnect --forget --session <name>. The rental may continue until its deadline.';
 
+/** How a caller whose credential forget refuses still clears local state. */
+export const CLOUD_CONNECTION_DROP_CREDENTIAL_HINT =
+  'If forget refuses your credential, first unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir.';
+
 function cloudConnectionRecoveryHint(
   reason: Parameters<typeof cloudConnectionUnavailable>[0],
 ): string {
   switch (reason) {
     case CLOUD_CONNECTION_REASONS.recordMalformed.reason:
     case CLOUD_CONNECTION_REASONS.recordUnreadable.reason:
-      return `Verify the allocation with the hosted broker under the original account and end any active session there. ${CLOUD_CONNECTION_FORGET_HINT}`;
+      return `Verify the allocation with the hosted broker under the original account and end any active session there. ${CLOUD_CONNECTION_FORGET_HINT} ${CLOUD_CONNECTION_DROP_CREDENTIAL_HINT}`;
     case CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason:
       return 'Verify the allocation with the hosted broker under the original account. End any active session there before repairing the local record or credential store.';
     case CLOUD_CONNECTION_REASONS.credentialMismatch.reason:
-      return 'Sign back in to the owning hosted account or use the original API key. Without that credential, unset AGENT_DEVICE_CLOUD_API_KEY, then run agent-device auth logout and agent-device disconnect --forget --session <name>, both with the same --state-dir as this command, to clear local state only. The rental may continue until its deadline.';
+      return `Use the API key or the CLI login that booked it. Without it, unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir as this command, then continue. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.rollbackFailed.reason:

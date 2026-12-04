@@ -97,55 +97,48 @@ export function readCloudCaller(
   env: EnvMap,
   savedOrigin: string,
 ): CloudCallerIdentity | undefined {
-  const login = readStoredCliSession(stateDir);
-  if (!env.AGENT_DEVICE_CLOUD_API_KEY?.trim() && !login) return undefined;
-  return readCallerIdentity(env, savedOrigin, login);
+  if (!presentsCloudCredential(stateDir, env)) return undefined;
+  return readCallerIdentity(env, savedOrigin, readStoredCliSession(stateDir));
 }
 
 /**
- * How a caller stands toward a saved hosted booking. `verified` matched the account that booked
- * it. `credentialless` presented no credential, which keeps `disconnect --forget` available after
- * a lost or rotated credential.
+ * What a caller does with a saved hosted booking: `use` reads its details or sends its saved
+ * credentials; `clear` removes only local state.
  */
-export type CloudCallerAdmission = 'verified' | 'credentialless';
+export type HostedCallerPurpose = 'use' | 'clear';
+
+/** A booking's recorded identity: its origin, and the account that booked it when known. */
+export type HostedBooking = Pick<CloudConnectionRecord, 'origin' | 'accountBinding'>;
 
 /**
- * Applies the identity rule without contacting the cloud. A caller whose credential names another
- * identity is refused, and so is any credential when the booking's account binding is missing,
- * because nothing can verify it.
+ * The one local admission for a saved hosted booking, decided without contacting the cloud.
+ *
+ * A credential that verifiably names another identity is always refused. Only a booking that
+ * records its account can verify a caller: `use` then admits the matching credential, and a caller
+ * without any, but refuses everything on a booking without that binding. `clear` refuses only the
+ * verified mismatch, so a lost, rotated or unverifiable credential can still clear local state, and
+ * uses the saved credentials only when the booking records its account. `booking` is undefined when
+ * hosted files exist but neither a record nor saved state names an identity: a caller presenting a
+ * credential is then refused, and one without may clear local state.
  */
-export function admitCloudConnectionCaller(options: {
-  stateDir: string;
-  env: EnvMap;
-  booking: Pick<CloudConnectionRecord, 'origin' | 'accountBinding'>;
-}): CloudCallerAdmission {
+export function admitHostedCaller(
+  options: { stateDir: string; env: EnvMap; booking: HostedBooking | undefined },
+  purpose: HostedCallerPurpose,
+): { mayUseSavedCredentials: boolean } {
   const { stateDir, env, booking } = options;
-  const caller = readCloudCaller(stateDir, env, booking.origin);
-  if (!caller) return 'credentialless';
-  assertCloudConnectionCaller(booking, caller);
-  if (booking.accountBinding === undefined) throw credentialMismatch();
-  return 'verified';
-}
-
-/**
- * Whether an admitted caller may see the booking's details or use its saved credentials: a
- * verified caller may, and so may a caller without a credential when the booking records its
- * account. Without that binding, a caller without a credential may only clear local state.
- */
-export function mayUseCloudConnection(
-  admission: CloudCallerAdmission,
-  booking: Pick<CloudConnectionRecord, 'accountBinding'>,
-): boolean {
-  return admission === 'verified' || booking.accountBinding !== undefined;
-}
-
-/** Admits a caller to the booking's details and saved credentials, or refuses it. */
-export function requireCloudConnectionUse(
-  options: Parameters<typeof admitCloudConnectionCaller>[0],
-): void {
-  if (!mayUseCloudConnection(admitCloudConnectionCaller(options), options.booking)) {
-    throw credentialMismatch();
+  if (!booking) {
+    if (purpose === 'use' || presentsCloudCredential(stateDir, env)) throw credentialMismatch();
+    return { mayUseSavedCredentials: false };
   }
+  const caller = readCloudCaller(stateDir, env, booking.origin);
+  if (caller) assertCloudConnectionCaller(booking, caller);
+  const verifiable = booking.accountBinding !== undefined;
+  if (purpose === 'use' && !verifiable) throw credentialMismatch();
+  return { mayUseSavedCredentials: verifiable };
+}
+
+function presentsCloudCredential(stateDir: string, env: EnvMap): boolean {
+  return Boolean(env.AGENT_DEVICE_CLOUD_API_KEY?.trim() || readStoredCliSession(stateDir));
 }
 
 function credentialMismatch() {

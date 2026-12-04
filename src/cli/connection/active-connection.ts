@@ -14,9 +14,8 @@ import {
   cloudConnectionUnavailable,
   readCloudConnection,
   withCloudConnectionOwner,
-  withConnectionLock,
 } from './cloud-connection-record.ts';
-import { requireCloudConnectionUse } from './cloud-access.ts';
+import { admitHostedCaller } from './cloud-access.ts';
 import {
   type CloudSessionBinding,
   readRemoteConnectionState,
@@ -50,8 +49,7 @@ export async function resolveCloudAdmission(options: {
     return;
   }
   const location = { stateDir, session: session ?? 'default' };
-  // A device command on a hosted booking is admitted before anything reads or tears it down.
-  if (binding) await admitBookedCaller(location, binding, options.host);
+  // `resolveCommandConnection` already admitted the caller to the selected booking.
   await sweep();
   return await admitSessionCommand(location, binding, options);
 }
@@ -109,32 +107,6 @@ async function sweepAdmittedExpiredBookings(
   );
 }
 
-/**
- * Requires the identity that booked the selected generation, under its lock. A generation's
- * booking identity never changes, so the admission holds for the command that follows.
- */
-async function admitBookedCaller(
-  location: ConnectionLocation,
-  binding: CloudSessionBinding,
-  host: HostEnvironment,
-): Promise<void> {
-  await withConnectionLock(location.stateDir, location.session, async () => {
-    const record = readCloudConnection(location);
-    if (
-      record?.generation !== binding.generation ||
-      record.id !== binding.id ||
-      record.brokerReleased
-    ) {
-      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-    }
-    requireCloudConnectionUse({
-      stateDir: location.stateDir,
-      env: host.env,
-      booking: record,
-    });
-  });
-}
-
 /** The sweep clears an expired booking only for a caller admitted to it. */
 function admitsExpiredBooking(
   stateDir: string,
@@ -142,7 +114,7 @@ function admitsExpiredBooking(
   record: CloudConnectionRecord,
 ): boolean {
   try {
-    requireCloudConnectionUse({ stateDir, env, booking: record });
+    admitHostedCaller({ stateDir, env, booking: record }, 'use');
     return true;
   } catch {
     return false;
