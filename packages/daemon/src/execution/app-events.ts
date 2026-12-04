@@ -41,7 +41,7 @@ export function parseTriggerAppEventArgs(positionals: string[]): {
       'trigger-app-event accepts at most two arguments: <event> [payloadJson]',
     );
   }
-  const payload = parseTriggerEventPayload(payloadArg, eventName);
+  const payload = parseTriggerEventPayload(payloadArg);
   return { eventName, payload };
 }
 
@@ -79,24 +79,18 @@ export function resolveAppEventUrl(
   return eventUrl;
 }
 
-function parseTriggerEventPayload(
-  payloadArg: string | undefined,
-  eventName: string,
-): AppEventPayload {
+function parseTriggerEventPayload(payloadArg: string | undefined): AppEventPayload {
   if (!payloadArg) return undefined;
   try {
     const parsed = JSON.parse(payloadArg) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new AppError(
-        'INVALID_ARGS',
-        `trigger-app-event payload for "${eventName}" must be a JSON object`,
-      );
+      throw new AppError('INVALID_ARGS', 'trigger-app-event payload must be a JSON object');
     }
     const payloadText = JSON.stringify(parsed);
     if (Buffer.byteLength(payloadText, 'utf8') > MAX_APP_EVENT_PAYLOAD_BYTES) {
       throw new AppError(
         'INVALID_ARGS',
-        `trigger-app-event payload for "${eventName}" exceeds ${MAX_APP_EVENT_PAYLOAD_BYTES} bytes`,
+        `trigger-app-event payload exceeds ${MAX_APP_EVENT_PAYLOAD_BYTES} bytes`,
       );
     }
     return parsed as JsonObject;
