@@ -190,7 +190,8 @@ export const RECORDING_OVERLAY_REASONS = {
   unsupportedHost: { reason: 'recording_overlay_unsupported_host' },
   // No gesture telemetry lies beside the recording, so there is nothing to draw from.
   telemetryMissing: { reason: 'recording_overlay_telemetry_missing' },
-  // The gesture telemetry beside the recording is not the envelope `record stop` writes.
+  // The gesture telemetry beside the recording cannot be read, or is not the envelope `record stop`
+  // writes.
   telemetryInvalid: { reason: 'recording_overlay_telemetry_invalid' },
   // No file is at the recording path.
   recordingMissing: { reason: 'recording_overlay_recording_missing' },
@@ -239,9 +240,11 @@ export async function overlaySavedRecording(params: {
     });
   }
   // Loaded here so the stop path, which imports this module, does not evaluate it.
-  const { deriveRecordingTelemetryPath } = await import('./telemetry.ts');
+  const { deriveRecordingTelemetryPath, parseRecordingTelemetry } = await import('./telemetry.ts');
   const telemetryPath = deriveRecordingTelemetryPath(videoPath);
-  const gestureEventCount = readGestureEventCount(telemetryPath);
+  const events = parseRecordingTelemetry(readTelemetryFile(telemetryPath));
+  if (!events) throw invalidTelemetryError(telemetryPath);
+  const gestureEventCount = events.length;
   if (gestureEventCount === 0) {
     if (path.resolve(outputPath) !== path.resolve(videoPath))
       fs.copyFileSync(videoPath, outputPath);
@@ -259,38 +262,39 @@ export async function overlaySavedRecording(params: {
   return { path: outputPath, videoPath, telemetryPath, gestureEventCount };
 }
 
-function readGestureEventCount(telemetryPath: string): number {
-  let raw: string;
+function readTelemetryFile(telemetryPath: string): string {
   try {
-    raw = fs.readFileSync(telemetryPath, 'utf8');
+    return fs.readFileSync(telemetryPath, 'utf8');
   } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
     throw new AppError(
       'INVALID_ARGS',
-      `record overlay found no gesture telemetry at ${telemetryPath}`,
+      missing
+        ? `record overlay found no gesture telemetry at ${telemetryPath}`
+        : `record overlay cannot read the gesture telemetry at ${telemetryPath}`,
       {
-        reason: RECORDING_OVERLAY_REASONS.telemetryMissing.reason,
+        reason: (missing
+          ? RECORDING_OVERLAY_REASONS.telemetryMissing
+          : RECORDING_OVERLAY_REASONS.telemetryInvalid
+        ).reason,
         telemetryPath,
-        hint: 'record stop writes <name>.gesture-telemetry.json beside the recording. Keep the two files together.',
+        hint: missing
+          ? 'record stop writes <name>.gesture-telemetry.json beside the recording. Keep the two files together.'
+          : 'Make the telemetry file record stop wrote for this recording a file this user can read.',
       },
       error instanceof Error ? error : undefined,
     );
   }
-  let events: unknown;
-  try {
-    events = (JSON.parse(raw) as { events?: unknown } | null)?.events;
-  } catch {
-    events = undefined;
-  }
-  if (!Array.isArray(events)) {
-    throw new AppError(
-      'INVALID_ARGS',
-      `record overlay cannot read the gesture telemetry at ${telemetryPath}`,
-      {
-        reason: RECORDING_OVERLAY_REASONS.telemetryInvalid.reason,
-        telemetryPath,
-        hint: 'Use the telemetry file record stop wrote for this recording, unedited.',
-      },
-    );
-  }
-  return events.length;
+}
+
+function invalidTelemetryError(telemetryPath: string): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    `record overlay cannot read the gesture telemetry at ${telemetryPath}`,
+    {
+      reason: RECORDING_OVERLAY_REASONS.telemetryInvalid.reason,
+      telemetryPath,
+      hint: 'Use the telemetry file record stop wrote for this recording, unedited.',
+    },
+  );
 }

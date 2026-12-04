@@ -518,12 +518,33 @@ test('a saved recording is refused without usable telemetry or off macOS', async
     ),
   ).toBe(RECORDING_OVERLAY_REASONS.telemetryMissing.reason);
 
-  fs.writeFileSync(path.join(tmpDir, 'saved.gesture-telemetry.json'), '{"events":"none"}');
+  const telemetryPath = path.join(tmpDir, 'saved.gesture-telemetry.json');
+  const swipeWithoutTravel = { kind: 'swipe', tMs: 100, x: 1, y: 1 };
+  for (const telemetry of [
+    'not json',
+    '{"events":"none"}',
+    JSON.stringify({ events: [TAP] }),
+    JSON.stringify({ version: 1, events: [{ ...TAP, x: '1' }] }),
+    JSON.stringify({ version: 1, events: [{ ...TAP, kind: 'wave' }] }),
+    JSON.stringify({ version: 1, events: [TAP, swipeWithoutTravel] }),
+  ]) {
+    fs.writeFileSync(telemetryPath, telemetry);
+    expect(
+      await overlayReason(() =>
+        overlaySavedRecording({ host, videoPath: missing, outputPath, hostPlatform: 'darwin' }),
+      ),
+    ).toBe(RECORDING_OVERLAY_REASONS.telemetryInvalid.reason);
+  }
+  expect(mockRunCmd).not.toHaveBeenCalled();
+
+  fs.rmSync(telemetryPath);
+  fs.mkdirSync(telemetryPath);
   expect(
     await overlayReason(() =>
       overlaySavedRecording({ host, videoPath: missing, outputPath, hostPlatform: 'darwin' }),
     ),
   ).toBe(RECORDING_OVERLAY_REASONS.telemetryInvalid.reason);
+  fs.rmSync(telemetryPath, { recursive: true });
 
   expect(
     await overlayReason(() =>

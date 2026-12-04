@@ -2351,7 +2351,7 @@ agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--qu
 
 | Option | What it does |
 | --- | --- |
-| `--fps <n>` | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30 |
+| `--fps <n>` | Record start: target frames per second (iOS physical device runner). Record start and record overlay: lowers the touch-overlay rate, which never exceeds 30 |
 | `--quality <medium\|high>` | Record: output quality preset; Android maps this to screenrecord bitrate, Limrun sessions map medium to recorder quality 5 and high to 8; Apple export always preserves the captured resolution, so it has no effect there. Legacy numeric values 5-7 map to medium; 8-10 map to high |
 | `--hide-touches` | Record: skip touch-overlay post-processing for faster raw benchmark videos |
 | `--scope <app\|device\|system>` | Record: app requires an active app session; device/system records the whole screen |
@@ -2370,7 +2370,7 @@ Reads no options.
 
 | Option | What it does |
 | --- | --- |
-| `--fps <n>` | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30 |
+| `--fps <n>` | Record start: target frames per second (iOS physical device runner). Record start and record overlay: lowers the touch-overlay rate, which never exceeds 30 |
 | `--out <path>` | Output path |
 
 Supported targets: [Screen recording](/docs/capabilities#evidence-and-diagnostics).
