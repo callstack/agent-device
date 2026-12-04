@@ -612,19 +612,6 @@ async function exchangeCliSessionAccess(
 async function exchangeCliSessionAccess(
   options: CliSessionExchangeOptions,
 ): Promise<CliSessionExchange | null> {
-  const { asked, tokenExpired, ...exchanged } = await runCliSessionExchanges(options);
-  const now = options.io?.now;
-  if (options.strict && (tokenExpired || isExpired(asked.expiresAt, now))) return null;
-  return exchanged;
-}
-
-/**
- * The exchanges behind `exchangeCliSessionAccess`, with the record the last one asked with and
- * whether the token it answers with is already expired.
- */
-async function runCliSessionExchanges(
-  options: CliSessionExchangeOptions,
-): Promise<CliSessionExchange & { asked: CliSessionRecord; tokenExpired: boolean }> {
   const { flags, io, stateDir, catalogCredentials, strict } = options;
   // `asked` follows cloud rotation. `saved` follows the file, which may be behind after a write fails.
   const file = { holds: options.session as CliSessionRecord | null };
@@ -647,13 +634,7 @@ async function runCliSessionExchanges(
       if (!received || strict || refreshRejected(error, catalogCredentials !== undefined)) {
         throw error;
       }
-      return {
-        ...received,
-        session: saved,
-        credentialSaved: asked === saved,
-        asked,
-        tokenExpired: true,
-      };
+      return { ...received, session: saved, credentialSaved: asked === saved };
     }
     catalogCredentials?.add(refreshed.accessToken);
     const rotation = readCredentialRotation(refreshed, asked.refreshCredential);
@@ -674,8 +655,9 @@ async function runCliSessionExchanges(
     };
     const tokenExpired = isExpired(refreshed.expiresAt, io?.now);
     if (!tokenExpired || exchange >= MAX_CLI_SESSION_TOKEN_EXCHANGES) {
+      if (strict && (tokenExpired || isExpired(asked.expiresAt, io?.now))) return null;
       // A rotation this command could not save leaves the file behind what the cloud now accepts.
-      return { ...received, session: saved, credentialSaved: asked === saved, asked, tokenExpired };
+      return { ...received, session: saved, credentialSaved: asked === saved };
     }
   }
 }
