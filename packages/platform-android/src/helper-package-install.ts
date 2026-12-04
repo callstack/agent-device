@@ -11,7 +11,10 @@ import {
   type AndroidAdbProvider,
 } from './adb-executor.ts';
 import type { AndroidAdbPackageInstallOptions } from './adb-transfer.ts';
-import { attachAndroidHelperInstallTimeoutHint, classifyAndroidAdbFailure } from './adb-failure.ts';
+import {
+  attachAndroidHelperInstallTimeoutHint,
+  hasAndroidAdbInstallSignatureMismatch,
+} from './adb-failure.ts';
 import { requireAndroidAdbHost } from './adb-host.ts';
 import {
   ANDROID_HELPER_INSTALL_STATE_REASONS,
@@ -64,11 +67,7 @@ export async function installAndroidHelperReplacingInstalled(
       allowFailure: true,
     });
   const result = await install();
-  if (
-    result.exitCode === 0 ||
-    classifyAndroidAdbFailure(result.stderr, result.stdout)?.reason !==
-      'install_update_incompatible'
-  ) {
+  if (result.exitCode === 0 || !hasAndroidAdbInstallSignatureMismatch(result)) {
     return result;
   }
   const uninstalled = await uninstall();

@@ -147,8 +147,8 @@ test('ensureAndroidImeHelper uninstalls then reinstalls a helper signed with ano
       return attempts === 1
         ? {
             exitCode: 1,
-            stdout: '',
-            stderr: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]',
+            stdout: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]',
+            stderr: 'adb: device offline',
           }
         : { exitCode: 0, stdout: '', stderr: '' };
     },
