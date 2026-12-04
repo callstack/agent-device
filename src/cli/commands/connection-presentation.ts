@@ -161,6 +161,9 @@ export function renderConnectSuccess(options: {
     lines.push(`Project: ${readiness.project.name ?? readiness.project.reference} — verified`);
   }
   if (readiness.device) lines.push(renderDevice(readiness.device));
+  const granted = options.hostedReadiness?.device;
+  if (granted)
+    lines.push(`Device: ${[granted.model, granted.osVersion].filter(Boolean).join(', ')}`);
   if (readiness.app) lines.push(renderApp(state, readiness.app, env));
   lines.push(
     options.hostedReadiness
@@ -180,8 +183,14 @@ function renderVendorFallback(vendor: string, unavailable: string[]): string {
   return `Using ${vendor}. ${unavailable.join(', ')} ${verb} unavailable.`;
 }
 
-/** A hosted connection answered a fresh OS read on its device; elapsed is null after a restart. */
-export type HostedReadinessResult = { elapsedMs: number | null };
+/**
+ * A hosted connection answered a fresh OS read on its device; elapsed is null after a restart.
+ * `device` is the granted device, when its model or OS is known.
+ */
+export type HostedReadinessResult = {
+  elapsedMs: number | null;
+  device?: { model?: string; osVersion?: string };
+};
 
 function renderHostedReadiness({ elapsedMs }: HostedReadinessResult): string {
   const elapsed = elapsedMs === null ? '' : ` in ${(elapsedMs / 1_000).toFixed(1)}s`;
@@ -222,7 +231,13 @@ export function serializeConnectionState(options: {
           viewerAvailable: state.cloudSession.viewerAvailable === true,
           ...(options.fallbackFrom?.length ? { fallbackFrom: options.fallbackFrom } : {}),
           ...(options.hostedReadiness
-            ? { ready: true, readyElapsedMs: options.hostedReadiness.elapsedMs }
+            ? {
+                ready: true,
+                readyElapsedMs: options.hostedReadiness.elapsedMs,
+                ...(options.hostedReadiness.device
+                  ? { grantedDevice: options.hostedReadiness.device }
+                  : {}),
+              }
             : {}),
         }
       : {}),

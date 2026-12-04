@@ -19,6 +19,7 @@ import {
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { asCloudRecord } from '../cloud-response.ts';
 import type { CloudSessionRequest } from './cloud-session-api.ts';
+import { cloudReceiptDevice, type CloudReceiptDevice } from './cloud-session-labels.ts';
 import { parseCloudAttachment, type CloudAttachment } from './cloud-attachment-schema.ts';
 
 export const CLOUD_CONNECTION_REASONS = {
@@ -74,7 +75,7 @@ export type CloudConnectionRecord = {
   /** The device that answered the readiness check. */
   target?: { platform: 'ios' | 'android'; id: string };
   /** The committed readiness observation, kept until the hosted broker answers for good. */
-  receipt?: { elapsedMs: number };
+  receipt?: { elapsedMs: number; device?: CloudReceiptDevice };
 };
 
 // Larger than any record or attachment the client writes; a larger file is read as invalid.
@@ -311,8 +312,25 @@ function hasValidReadinessFields(record: Record<string, unknown>): boolean {
 }
 
 function isReceipt(value: unknown): boolean {
-  const elapsedMs = asCloudRecord(value)?.elapsedMs;
-  return Number.isSafeInteger(elapsedMs) && (elapsedMs as number) >= 0;
+  const receipt = asCloudRecord(value);
+  const elapsedMs = receipt?.elapsedMs;
+  return (
+    Number.isSafeInteger(elapsedMs) &&
+    (elapsedMs as number) >= 0 &&
+    (receipt?.device === undefined || isReceiptDevice(receipt.device))
+  );
+}
+
+function isReceiptDevice(value: unknown): boolean {
+  const device = asCloudRecord(value);
+  if (!device) return false;
+  const normalized = cloudReceiptDevice(device);
+  return (
+    normalized !== undefined &&
+    Object.keys(device).length === Object.keys(normalized).length &&
+    device.model === normalized.model &&
+    device.osVersion === normalized.osVersion
+  );
 }
 
 function isProbedTarget(value: unknown): boolean {

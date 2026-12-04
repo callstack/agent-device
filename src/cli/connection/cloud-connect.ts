@@ -18,6 +18,7 @@ import {
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from './cloud-session-api.ts';
+import type { CloudReceiptDevice } from './cloud-session-labels.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {
   assertCloudRecordSession,
@@ -116,6 +117,7 @@ export function commitHostedGeneration(
   location: ConnectionLocation,
   ready: ReadyTarget,
   state: RemoteConnectionState,
+  device?: CloudReceiptDevice,
 ): void {
   const record = readCloudConnection(location);
   const binding = state.cloudSession;
@@ -137,7 +139,7 @@ export function commitHostedGeneration(
     ...(ready.target.id
       ? { target: { platform: ready.target.platform, id: ready.target.id } }
       : {}),
-    receipt: { elapsedMs: ready.elapsedMs },
+    receipt: { elapsedMs: ready.elapsedMs, ...(device ? { device } : {}) },
   });
 }
 
@@ -246,6 +248,7 @@ async function lookupRecordedAllocation(
 function cloudAttempt(location: ConnectionLocation, record: CloudConnectionRecord) {
   return {
     key: record.generation,
+    sessionName: location.session,
     observeId: (id: string) => {
       if (record.id === id) return;
       if (record.id) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.idChanged.reason);
@@ -320,6 +323,7 @@ async function sendHostedReceipt(
     record.id,
     record.generation,
     record.receipt.elapsedMs,
+    record.receipt.device,
   );
   if (outcome === 'unconfirmed') return;
   const forget = () => {
