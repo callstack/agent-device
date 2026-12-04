@@ -43,6 +43,7 @@ function fixture(sdk: 'iphonesimulator' | 'watchsimulator' = 'iphonesimulator') 
     'sh',
     'touch',
     'cp',
+    'sed',
   ]) {
     const executable = (process.env.PATH ?? '')
       .split(path.delimiter)
@@ -381,4 +382,69 @@ test('a publishing helper build signs with the supplied keystore', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(f.env.FIXTURE_SIGNING_STORE, 'utf8'), keystore);
   assert.equal(fs.existsSync(f.env.FIXTURE_KEYTOOL_MARKER), false);
+});
+
+test('unsigned compilation writes the aligned APK and packaging refuses it', () => {
+  const f = androidBuildFixture('snapshot');
+  const output = path.join(f.root, 'output');
+  const env = { ...f.env, AGENT_DEVICE_ANDROID_HELPER_UNSIGNED: '1' };
+  const compiled = run(f.root, env, path.join(f.scripts, 'build-android-helper.sh'), [
+    '1.2.3',
+    output,
+  ]);
+  assert.equal(compiled.status, 0, compiled.stderr);
+  assert.equal(
+    fs.readFileSync(path.join(output, 'agent-device-android-snapshot-helper-1.2.3.apk'), 'utf8'),
+    'apk',
+  );
+  const attemptedPackage = run(f.root, env, path.join(f.scripts, 'package-android-helper.sh'), [
+    '1.2.3',
+    'v1.2.3',
+    output,
+  ]);
+  assert.notEqual(attemptedPackage.status, 0);
+  assert.deepEqual(fs.readdirSync(output), ['agent-device-android-snapshot-helper-1.2.3.apk']);
+});
+
+test('release packaging preserves the signed helper bytes after checking certificate and identity', () => {
+  const f = androidBuildFixture('ime');
+  const signed = path.join(f.root, 'signed');
+  const output = path.join(f.root, 'output');
+  const version = '1.2.3';
+  const file = 'agent-device-android-ime-helper-1.2.3.apk';
+  const fingerprint = 'a'.repeat(64);
+  fs.mkdirSync(signed);
+  fs.writeFileSync(path.join(signed, file), 'release-signed APK bytes');
+  f.tool(
+    'apksigner',
+    `[ "$1" = verify ]
+printf '%s\\n' 'Signer #1 certificate SHA-256 digest: ${fingerprint}'`,
+  );
+  f.tool(
+    'aapt2',
+    `[ "$1" = dump ] && [ "$2" = badging ]
+printf '%s\\n' "package: name='com.callstack.agentdevice.imehelper' versionCode='1002003' versionName='1.2.3' platformBuildVersionCode='36'"`,
+  );
+  const env = {
+    ...f.env,
+    AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1',
+    AGENT_DEVICE_ANDROID_SIGNED_HELPERS_DIR: signed,
+    AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: fingerprint,
+  };
+  const script = path.join(f.scripts, 'package-android-helper.sh');
+  const result = run(f.root, env, script, [version, output]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(output, file), 'utf8'), 'release-signed APK bytes');
+  assert.equal(fs.existsSync(f.env.FIXTURE_AAPT_ARGS), false);
+
+  const otherFingerprint = 'b'.repeat(64);
+  const rejected = run(
+    f.root,
+    { ...env, AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: otherFingerprint },
+    script,
+    [version, path.join(f.root, 'rejected')],
+  );
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /certificate does not match/);
+  assert.equal(fs.existsSync(path.join(f.root, 'rejected', file)), false);
 });
