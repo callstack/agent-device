@@ -954,14 +954,19 @@ export const CLOUD_ATTACHMENT_REASONS = {
 
 /**
  * The refusal for a cloud session whose plugin package is missing, inactive, or incompatible.
- * `booked` says whether a session exists that disconnect can end.
+ * `booked` says whether a session exists that disconnect can end. `installCommand` is the exact
+ * command that installs the release matching this CLI.
  */
-export function cloudPluginRequiredError(plugin: string, booked: boolean): AppError {
+export function cloudPluginRequiredError(
+  plugin: string,
+  booked: boolean,
+  installCommand = `agent-device plugins add ${plugin}`,
+): AppError {
   return new AppError('COMMAND_FAILED', `The plugin ${plugin} is required for this session.`, {
     reason: CLOUD_ATTACHMENT_REASONS.pluginRequired.reason,
     package: plugin,
     hint:
-      `Install or update it with agent-device plugins add ${plugin}, or from its packed tarball, then retry.` +
+      `Install or update it with ${installCommand}, or from its packed tarball, then retry.` +
       (booked ? ' Run agent-device disconnect to end the session instead.' : ''),
   });
 }

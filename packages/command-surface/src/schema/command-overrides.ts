@@ -68,13 +68,12 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Manage installed provider plugins',
       description:
-        'Install, list, update, or remove plugins in AGENT_DEVICE_HOME (default ~/.agent-device). A bare first-party package name selects the running CLI version. Use @version or @tag to choose a release explicitly. Changes take effect after restarting the local daemon. list works offline. If a daemon is running for --state-dir, list also reports its dormant and failed claims. Use --json for the full inventory. For a local tarball, use a path starting with ./ or ../, or an absolute path.',
+        'Install, list, update, or remove plugins in AGENT_DEVICE_HOME (default ~/.agent-device). A bare first-party package name selects the running CLI version. Use @version or @tag to choose a release explicitly. Changes take effect after restarting the local daemon. list works offline. If a daemon is running for --state-dir, every action also reports its plugins, including dormant and failed claims. Use --json for the full inventory. For a local tarball, use a path starting with ./ or ../, or an absolute path.',
     },
     usageOverride:
-      'plugins list [--state-dir <path>]|add <package[@version]|path.tgz>|update <package>|remove <package>',
+      'plugins list|add <package[@version]|path.tgz>|update <package>|remove <package> [--state-dir <path>]',
     listUsageOverride: 'plugins',
     positionalArgs: ['list|add|update|remove', 'package-or-path?'],
-    flagsByAction: { list: ['stateDir'], add: [], update: [], remove: [] },
     supportedFlags: ['stateDir'],
   },
   cdp: {
@@ -92,12 +91,18 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
   auth: {
     text: {
       summary: 'Manage cloud login state',
-      description: 'Manage cloud login state used by remote daemon and cloud device workflows.',
+      description:
+        'Manage cloud login state used by remote daemon and cloud device workflows. login keeps a stored, unexpired CLI session for the configured cloud and reports it; use --force to sign in again.',
     },
-    usageOverride: 'auth status|login|logout',
+    usageOverride: 'auth status|login [--force]|logout',
     listUsageOverride: 'auth',
     positionalArgs: ['status|login|logout'],
+    allowedFlags: ['force'],
+    usageFlags: [],
+    flagsByAction: { status: [], login: ['force'], logout: [] },
     supportedFlags: ['stateDir'],
+    // A config or env default must not skip a stored session: only a typed --force signs in again.
+    explicitOnlyFlags: ['force'],
   },
   daemon: {
     text: {
