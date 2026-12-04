@@ -12,6 +12,7 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import { remoteSessionRequiredError } from '@agent-device/contracts/lease-scope';
 import {
+  assertCloudConnectionCaller,
   matchesHostedCloudAccount,
   resolveHostedCloudAccess,
   type HostedCloudAccess,
@@ -219,6 +220,11 @@ async function connectSignedIn(
         if (direct && !direct.cloudSession) {
           throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.kindConflict.reason);
         }
+        // Another identity's booking is refused before it is cleaned up, compared or replaced,
+        // even after its broker release. An unbound record still proves its owner to the broker.
+        const existing = readCloudConnectionQuietly(location);
+        const savedOrigin = existing?.origin ?? direct?.cloudSession?.baseUrl;
+        if (savedOrigin) assertCloudConnectionCaller(existing ?? { origin: savedOrigin }, access);
         // A connect that a crash interrupted is cleaned up, never adopted.
         await cleanUncommittedGeneration(params, location, access, timings);
         const previous = readRemoteConnectionState(location);

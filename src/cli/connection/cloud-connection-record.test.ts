@@ -111,6 +111,7 @@ test('an expired proxy front is released with its attachment before the attachme
   const released: unknown[] = [];
   await cleanExpiredCloudAttachments(
     location.stateDir,
+    () => true,
     async () => {
       throw new Error('a limrun daemon is not retired for a proxy front');
     },
@@ -128,6 +129,7 @@ test('an expired proxy-front attachment is removed even when its release fails',
   const attempts: unknown[] = [];
   await cleanExpiredCloudAttachments(
     location.stateDir,
+    () => true,
     async () => undefined,
     async (_location, attachment) => {
       attempts.push(attachment);

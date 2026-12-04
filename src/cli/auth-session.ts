@@ -246,7 +246,7 @@ export function readCliSession(options: { stateDir: string }): CliSessionRecord 
 }
 
 /** Reads the session file. A missing or unreadable file answers `null`. */
-function readStoredCliSession(stateDir: string): CliSessionRecord | 'unverified' | null {
+export function readStoredCliSession(stateDir: string): CliSessionRecord | 'unverified' | null {
   const filePath = resolveCliSessionPath(stateDir);
   if (!fs.existsSync(filePath)) return null;
   try {
