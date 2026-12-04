@@ -2599,7 +2599,7 @@ Add `--live` to ask for fresh availability, for example `agent-device connect li
 
 Set `AGENT_DEVICE_CLOUD_API_KEY` for the API origin or run `agent-device auth login`. Use the same session name on every command.
 
-Without a session name, `connect cloud`, and a `connect` with no provider, books the session `default`, exactly as `--session default` does. While `default` holds a hosted booking, a command that names no session uses it as `--session default` would, with the same record, lock, identity checks, status, `disconnect` and `disconnect --forget`. A hosted session booked under another name still needs that name. Name the session when you run more than one hosted device or share the machine with other agents.
+Without a session name, `connect cloud` books the session `default`, exactly as `--session default` does. A `connect` with no provider, such as `agent-device connect --platform ios`, does the same only when no daemon URL or remote config is set by a flag, the environment, or your config file; with one of those set, it connects to that daemon or profile instead. While `default` holds a hosted booking, a command that names no session uses it as `--session default` would, with the same record, lock, identity checks, status, `disconnect` and `disconnect --forget`. A hosted session booked under another name still needs that name. Name the session when you run more than one hosted device or share the machine with other agents.
 
 ```bash
 export AGENT_DEVICE_SESSION=checkout-ios
@@ -2681,10 +2681,12 @@ For local profile files, create an `agent-device.remote.json`:
 
 ```bash
 agent-device connect --remote-config ./agent-device.remote.json
-agent-device open com.example.myapp --relaunch
-agent-device snapshot -i
-agent-device disconnect
+agent-device open com.example.myapp --relaunch --session adc-ios
+agent-device snapshot -i --session adc-ios
+agent-device disconnect --session adc-ios
 ```
+
+Name the profile's session on each command. Without it, a command reaches the hosted `default` session when one is booked, and `disconnect` would end that rental.
 
 For self-contained scripts, pass the same profile to each step:
 
