@@ -193,7 +193,11 @@ extension RunnerTests {
       return unavailable
     }
     guard let routeToSpringboard = springboardRoute else {
-      return alertUnresolvedResponse()
+      return Response(ok: false, error: ErrorPayload(
+        code: RunnerWireErrorCode.alertUnresolved,
+        message: "Tap was not sent because the runner could not read the system prompt state.",
+        hint: "Inspect the screen before retrying the tap."
+      ))
     }
     // Past the last fast refusal, this command's work is going to the device, so its `commandId` is
     // spent for a non-read command. Finished reads can run again after a lost reply. Only the
