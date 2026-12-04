@@ -143,13 +143,14 @@ type ActiveLease = {
  */
 export function withLeaseAllocation(
   inner?: (req: CapturedDaemonRequest) => Promise<DaemonResponse> | DaemonResponse,
+  { target = 'mobile' }: { target?: 'mobile' | 'tv' } = {},
 ) {
   const device = { udid: HOSTED_UDID, model: 'iPhone 16', osVersion: '26.2', physical: false };
   const deviceKey = buildConnectionDeviceKey(
     resolveConnectionDeviceScope({
       id: HOSTED_UDID,
       platform: 'ios',
-      target: 'mobile',
+      target,
       device,
     } as unknown as DeviceInfo),
   );
@@ -181,7 +182,7 @@ export function withLeaseAllocation(
           devices: [
             {
               platform: 'ios',
-              target: 'mobile',
+              target,
               kind: 'simulator',
               id: HOSTED_UDID,
               name: device.model,

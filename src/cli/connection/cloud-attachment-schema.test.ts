@@ -25,6 +25,18 @@ test('a daemon attachment with an unknown leasing value is refused', () => {
   expect(parseCloudAttachment({ ...daemon, leasing: '' })).toBeUndefined();
 });
 
+test('a daemon attachment keeps the device target it names', () => {
+  expect(parseCloudAttachment({ ...daemon, target: 'tv' })).toEqual({ ...daemon, target: 'tv' });
+  expect(parseCloudAttachment({ ...daemon, target: 'mobile' })).toEqual({
+    ...daemon,
+    target: 'mobile',
+  });
+});
+
+test.each(['phone', '', 'TV', 1])('a daemon attachment with target %o is refused', (target) => {
+  expect(parseCloudAttachment({ ...daemon, target })).toBeUndefined();
+});
+
 const plugin = {
   kind: 'plugin',
   plugin: '@fixture/provider',

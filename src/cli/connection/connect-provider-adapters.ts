@@ -133,9 +133,11 @@ export async function resolveCloudSessionProfile(
       ? {
           runId: flags.runId,
           platform: flags.platform,
-          target: 'mobile' as const,
+          target: attachment.target ?? 'mobile',
         }
       : await resolveHostedPluginProfile({ ...context, flags }, session, attachment);
+  // The attachment decides the target: `--target` only confirms it.
+  requireConnectionTarget(context.flags, profile.target);
   return {
     ...persistAndResolveGeneratedProfile({
       ...context,
