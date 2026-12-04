@@ -40,12 +40,12 @@ extension RunnerTests {
     case .resolved(let resolved): planned = resolved
     case .refused(let outcome): return PreparedTouch(notSent: outcome)
     }
-    guard let portraitSize = edgeTouchDisplayPortraitSize(), let samples = planned.pointerSamples.first else {
+    guard let portraitSize = simulatorTouchDisplayPortraitSize(), let samples = planned.pointerSamples.first else {
       return PreparedTouch(notSent: Self.unmeasuredSoleDisplayOutcome(gesture: "edge swipe"))
     }
-    let hint = "Retry after the app is foregrounded on a simulator display with a touchscreen."
+    let hint = Self.simulatorRuntimeRefusalHint
     var failure: NSString?
-    guard let touch = RunnerSimulatorEdgeTouch.prepare(
+    guard let touch = RunnerSimulatorTouch.prepare(
       application: app,
       resolvedWindow: planned.context.dispatchWindow,
       failure: &failure
@@ -80,7 +80,7 @@ extension RunnerTests {
   /// The portrait size of the display that hosts the app: the request's lit panel on a foldable,
   /// whose sides swap with the window's turn, else the sole screen.
   @MainActor
-  private func edgeTouchDisplayPortraitSize() -> CGSize? {
+  func simulatorTouchDisplayPortraitSize() -> CGSize? {
     guard let panel = requestLitPanel else { return soleDisplayPortraitSize() }
     return CGSize(width: min(panel.widthPt, panel.heightPt), height: max(panel.widthPt, panel.heightPt))
   }

@@ -244,16 +244,10 @@ extension RunnerTests {
     }
     trace.found = "yes"
     // The synthesized tap returns once the touch is delivered; an XCTest tap would also wait out the
-    // pop animation, which the bar check below reads sooner. On iOS a readable tree's XCTest tap
-    // either runs or throws, so its fallback needs no outcome check.
-    switch try performSynthesizedTapGesture(app: app, x: frame.midX, y: frame.midY, context: context) {
-    case .performed:
-      break
-    case .xctestFallback:
-      _ = try performGesture(app) { try tapAt(app: app, x: frame.midX, y: frame.midY, context: context) }
-    case .refused:
-      return nil
-    }
+    // pop animation, which the bar check below reads sooner. A refused tap sent nothing, so the swipe
+    // may still run; a tap that failed after it was handed off throws its unknown outcome instead.
+    guard case .performed = try performSynthesizedTapGesture(app: app, x: frame.midX, y: frame.midY, context: context)
+    else { return nil }
     trace.pressed = true
     let tapped = currentUptimeMs()
     let confirmation = navigationBarBackConfirmation(

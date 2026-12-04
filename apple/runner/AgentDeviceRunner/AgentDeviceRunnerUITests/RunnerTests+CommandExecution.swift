@@ -116,8 +116,7 @@ extension RunnerTests {
             y: touchPoint.y
           )
           func selectorTapResponse(
-            timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double),
-            fallback: GestureFallback? = nil
+            timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double)
           ) throws -> Response {
             if isTextEntry {
               try waitForTextEntryReadinessAfterTap(app: activeApp, element: element)
@@ -127,20 +126,16 @@ extension RunnerTests {
               message: match.usedNonHittableFallback ? "tapped via non-hittable coordinate fallback" : "tapped",
               timing: timing,
               frame: .touch(touchFrame),
-              fallback: fallback,
               maestroNonHittableCoordinateFallbackUsed:
                 command.allowNonHittableCoordinateFallback == true
                 ? match.usedNonHittableFallback
                 : nil
             )
           }
-          var fallback: GestureFallback?
           if command.synthesized == true {
             switch try performSynthesizedTapGesture(app: activeApp, x: touchPoint.x, y: touchPoint.y) {
             case .performed(let timing):
               return try selectorTapResponse(timing: timing)
-            case .xctestFallback(let message, let hint):
-              fallback = .coordinateTap(message, hint: hint)
             case .refused(_, let refusal):
               return refusedTapResponse(refusal)
             }
@@ -159,7 +154,7 @@ extension RunnerTests {
             clearRememberedTextEntryTap()
             return response
           }
-          return try selectorTapResponse(timing: timing, fallback: fallback)
+          return try selectorTapResponse(timing: timing)
         }
         clearRememberedTextEntryTap()
         return Response(ok: false, error: ErrorPayload(code: RunnerWireErrorCode.elementNotFound, message: "element not found"))
@@ -187,15 +182,12 @@ extension RunnerTests {
             xCTestChannelPenalized ? "penalized-xctest-channel" : "evidence"
           )
         }
-        var fallback: GestureFallback?
         if command.synthesized == true {
           let context = deferredWindowTapContext(app: activeApp)
           switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y, context: context) {
           case .performed(let timing):
             rememberTextEntryTap(textInput)
             return gestureResponse(message: "tapped", timing: timing)
-          case .xctestFallback(let message, let hint):
-            fallback = .coordinateTap(message, hint: hint)
           case .refused(_, let refusal):
             return refusedTapResponse(refusal)
           }
@@ -207,12 +199,7 @@ extension RunnerTests {
           return response
         }
         rememberTextEntryTap(textInput)
-        return gestureResponse(
-          message: "tapped",
-          timing: timing,
-          frame: .touch(touchFrame),
-          fallback: fallback
-        )
+        return gestureResponse(message: "tapped", timing: timing, frame: .touch(touchFrame))
       }
       clearRememberedTextEntryTap()
       return Response(ok: false, error: ErrorPayload(message: "tap requires a selector or x/y"))
@@ -244,24 +231,18 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: "longPress requires x and y"))
       }
       let durationMs = command.durationMs ?? 800
-      let fallback: GestureFallback?
 #if os(iOS)
-      let policyKind = SynthesizedGesturePolicyKind.coordinateLongPress
       let context = try synthesizedCoordinateContext(app: activeApp)
-      switch try performSynthesizedGesture(activeApp, kind: policyKind, context: context, synthesize: {
+      switch try performSynthesizedGesture({
         try synthesizedLongPressAt(app: activeApp, x: x, y: y, durationMs: durationMs, context: context)
       }) {
       case .performed(let timing):
         let touchFrame = context.map { touchVisualizationFrame(point: SurfacePoint(CGPoint(x: x, y: y)), context: $0) }
         return gestureResponse(message: "long pressed", timing: timing, frame: .touch(touchFrame))
-      case .xctestFallback(let message, let hint):
-        fallback = GestureFallback(strategy: "xctest-coordinate-long-press", message: message, hint: hint)
       case .refused(_, let refusal):
         return refusalResponse(refusal)
       }
 #else
-      fallback = nil
-#endif
       let touchFrame = try resolvedTouchVisualizationFrame(app: activeApp, x: x, y: y)
       let (timing, outcome) = try performGesture(activeApp) {
         try longPressAt(app: activeApp, x: x, y: y, duration: durationMs / 1000.0)
@@ -269,12 +250,8 @@ extension RunnerTests {
       if let response = unsupportedResponse(for: outcome) {
         return response
       }
-      return gestureResponse(
-        message: "long pressed",
-        timing: timing,
-        frame: .touch(touchFrame),
-        fallback: fallback
-      )
+      return gestureResponse(message: "long pressed", timing: timing, frame: .touch(touchFrame))
+#endif
     case .drag:
       guard let x = command.x, let y = command.y, let x2 = command.x2, let y2 = command.y2 else {
         return Response(ok: false, error: ErrorPayload(message: "drag requires x, y, x2, and y2"))
@@ -686,7 +663,7 @@ extension RunnerTests {
             y2: last.y,
             durationMs: plan.durationMs,
             message: plan.intent,
-            synthesized: (profile: .fastSwipe, policyKind: .synthesizedDrag)
+            synthesizedProfile: .fastSwipe
           )
         )
       case .sampled:

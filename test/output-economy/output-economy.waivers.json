@@ -1,1 +1,6 @@
-{}
+{
+  "settle.digest.json": {
+    "bytes": { "from": 274, "to": 341 },
+    "reason": "Fixes #5330: static [text] additions no longer count as meaningful new targets that suppress the unchanged-interactive tail. In the checkout fixture, the added \"Order confirmed\" text is a non-target [text] role and the replacement \"View receipt\" button occupies the tapped \"Place order\" rect (self-echo), so the tail now surfaces the unchanged Email field (+67 bytes)."
+  }
+}

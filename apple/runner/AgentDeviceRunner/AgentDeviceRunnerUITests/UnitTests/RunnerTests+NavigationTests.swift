@@ -4,6 +4,27 @@ import XCTest
 import ObjectiveC.runtime
 #endif
 
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
+/// Stands in for a prepared `RunnerSimulatorTouch` whose tap contact goes down and then fails. It
+/// counts the edge swipes sent through it.
+private final class InterruptedTapSimulatorTouch: NSObject {
+  var swipes = 0
+
+  @objc(dispatchTapAtPoint:screenSize:touchDown:)
+  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    touchDown.pointee = true
+    return "contact interrupted by the test"
+  }
+
+  @objc(dispatchSamples:screenSize:touchDown:)
+  func dispatch(samples: NSArray, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    swipes += 1
+    touchDown.pointee = true
+    return nil
+  }
+}
+#endif
+
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
 #if os(iOS)
@@ -545,6 +566,23 @@ extension RunnerTests {
     XCTAssertEqual(status.label, "Back performed", "the swipe itself still ran")
   }
 
+  /// A back button tap whose contact went down and then failed may have popped, so back answers its
+  /// unknown outcome and never follows it with the edge swipe.
+  @MainActor
+  func testInAppBackAfterAnInterruptedBackButtonTapSendsNoSwipe() throws {
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    let touch = InterruptedTapSimulatorTouch()
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _ in touch }
+    defer { restore() }
+
+    XCTAssertThrowsError(try performInAppBack(app: app)) { error in
+      XCTAssertTrue(error is RunnerGestureOutcomeUnknown, "got \(error)")
+    }
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.found, "yes", "the tap went to the bar's back button")
+    XCTAssertEqual(touch.swipes, 0)
+  }
+
   /// Delays every `XCUIScreen.screenshot` by `seconds`, calling `onCapture` for each.
   private func slowScreenshots(by seconds: TimeInterval, onCapture: @escaping () -> Void) throws -> () -> Void {
     let selector = #selector(XCUIScreen.screenshot)
@@ -565,29 +603,16 @@ extension RunnerTests {
 
   /// Delays resolving the edge touch (display, HID client, touchscreen sender) by `seconds`.
   private func slowEdgeTouchPreparation(by seconds: TimeInterval) throws -> () -> Void {
-    let selector = NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")
-    let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorEdgeTouch.self, selector))
-    let original = method_getImplementation(method)
-    typealias Prepare = @convention(c) (
-      AnyObject, Selector, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>
-    ) -> AnyObject?
-    let slowed = imp_implementationWithBlock({ (
-      target: AnyObject, application: AnyObject, window: AnyObject?, failure: AutoreleasingUnsafeMutablePointer<NSString?>
-    ) -> AnyObject? in
+    try replaceSimulatorTouchPreparation { _, _, _, original in
       Thread.sleep(forTimeInterval: seconds)
-      return unsafeBitCast(original, to: Prepare.self)(target, selector, application, window, failure)
-    } as @convention(block) (AnyObject, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject?)
-    method_setImplementation(method, slowed)
-    return {
-      method_setImplementation(method, original)
-      imp_removeBlock(slowed)
+      return original()
     }
   }
 
   /// Delays the edge touch's contact itself by `seconds`, before it goes down.
   private func slowEdgeTouchContact(by seconds: TimeInterval) throws -> () -> Void {
     let selector = NSSelectorFromString("dispatchSamples:screenSize:touchDown:")
-    let method = try XCTUnwrap(class_getInstanceMethod(RunnerSimulatorEdgeTouch.self, selector))
+    let method = try XCTUnwrap(class_getInstanceMethod(RunnerSimulatorTouch.self, selector))
     let original = method_getImplementation(method)
     typealias Dispatch = @convention(c) (AnyObject, Selector, NSArray, CGSize, UnsafeMutablePointer<ObjCBool>) -> NSString?
     let slowed = imp_implementationWithBlock({ (

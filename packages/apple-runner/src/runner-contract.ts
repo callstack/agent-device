@@ -114,7 +114,7 @@ export const SCROLL_KEYBOARD_OCCLUDES_SURFACE_RUNNER_CODE: RunnerTableErrorCode 
   'SCROLL_KEYBOARD_OCCLUDES_SURFACE';
 
 /**
- * The runner codes for a synthesized long press, scroll, or planned gesture on iOS; the CLI `swipe` is
+ * The runner codes for a synthesized tap, long press, scroll, or planned gesture on iOS; the CLI `swipe` is
  * a planned fling gesture. Both are rows of {@link RUNNER_ERROR_CODES}.
  * NOT_DISPATCHED: the event synthesis refused before any of its events reached XCTest, so the
  * command sent nothing. OUTCOME_UNKNOWN: failed after its events reached XCTest, so it may have run;

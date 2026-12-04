@@ -3,8 +3,8 @@
 #import <TargetConditionals.h>
 #import <mach/mach_time.h>
 
-// One simulator edge contact, from its reserved terminal event to touch-up. Every declaration here
-// has internal linkage, so the runner exports none of it; RunnerSimulatorEdgeTouch.m and its unit
+// One simulator HID contact (a tap or an edge swipe), from its reserved terminal event to touch-up. Every declaration here
+// has internal linkage, so the runner exports none of it; RunnerSimulatorTouch.m and its unit
 // tests each compile their own copy.
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
@@ -213,6 +213,47 @@ static inline NSString * _Nullable RunnerDispatchEdgeContact(
   functions->setTimeStamp(cancel, mach_absolute_time());
   RunnerDispatchAndRelease(functions, client, cancel);
   return failure;
+}
+
+// The tap hold, the same as the XCTest tap record's lift offset, so a tap stays a tap for
+// long-press recognizers.
+static const double RunnerTapHoldMs = 50;
+
+// Owns one stationary contact at `point` (native portrait points) from touch-down to its terminal
+// event, held for `RunnerTapHoldMs`. It carries no edge or swipe mask, so UIKit sees a plain finger. The
+// cancel event is built before touch-down, as for an edge contact.
+static inline NSString * _Nullable RunnerDispatchTapContact(
+  const RunnerHIDFunctions *functions,
+  CFTypeRef client,
+  uint64_t sender,
+  CGPoint point,
+  CGSize screenSize,
+  BOOL *touchDown
+) {
+  CGPoint normalized = CGPointMake(point.x / screenSize.width, point.y / screenSize.height);
+  RunnerHIDEventRef cancel = RunnerCreateFrame(
+    functions, sender, normalized, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
+  if (cancel == NULL) return @"simulator HID dispatch could not create the touch-cancel event";
+  RunnerHIDEventRef down = RunnerCreateFrame(
+    functions, sender, normalized, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerPosition, true);
+  if (down == NULL) {
+    CFRelease(cancel);
+    return @"simulator HID dispatch could not create the touch-down event";
+  }
+  uint64_t startTicks = mach_absolute_time();
+  RunnerDispatchAndRelease(functions, client, down);
+  *touchDown = YES;
+  RunnerWaitUntil(startTicks, RunnerTapHoldMs);
+  RunnerHIDEventRef lift = RunnerCreateFrame(
+    functions, sender, normalized, RunnerDigitizerRange | RunnerDigitizerTouch, false);
+  if (lift != NULL) {
+    RunnerDispatchAndRelease(functions, client, lift);
+    CFRelease(cancel);
+    return nil;
+  }
+  functions->setTimeStamp(cancel, mach_absolute_time());
+  RunnerDispatchAndRelease(functions, client, cancel);
+  return @"simulator HID dispatch could not create the touch-up event; the contact was cancelled";
 }
 
 // The simulator touchscreen HID service: digitizer usage page, touch screen usage.

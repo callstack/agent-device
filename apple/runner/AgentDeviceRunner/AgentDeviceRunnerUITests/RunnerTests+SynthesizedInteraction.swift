@@ -104,6 +104,9 @@ extension RunnerTests {
       referenceFrame: referenceFrame,
       orientation: orientation
     )
+#if targetEnvironment(simulator)
+    return try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline)
+#else
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
       withApplication: app,
@@ -113,22 +116,13 @@ extension RunnerTests {
       deadline: deadline,
       errorMessage: &message
     )
-    switch status {
-    case .succeeded:
-      return .performed
-    case .deadlineExceeded:
-      return nil
-    case .failed:
-      return .unsupported(
-        message: message as String? ?? "private XCTest event synthesis failed",
-        hint: "Falling back to XCTest coordinate tap may be slower and can still need a healthy accessibility tree."
-      )
-    @unknown default:
-      return .unsupported(
-        message: "private XCTest event synthesis returned an unknown status",
-        hint: "Inspect the current app before deciding whether to act again."
-      )
-    }
+    if status == .deadlineExceeded { return nil }
+    return try Self.synthesizedGestureOutcome(
+      failure: status == .succeeded ? nil : (message as String? ?? "private XCTest event synthesis failed"),
+      dispatched: status == .failedAfterHandOff,
+      refusalHint: "This tap uses private XCTest event-synthesis APIs; rebuild the runner with a supported Xcode if this persists."
+    )
+#endif
 #elseif os(tvOS)
     return .unsupported(
       message: "coordinate tap is not supported on tvOS; move focus with swipe or scroll, then select the focused element",
@@ -458,8 +452,8 @@ extension RunnerTests {
       )
       guard let soleScreen else { return nil }
       geometry = soleScreen
-      // The windows query just failed on this tree, so this gesture's keyboard probes and XCTest
-      // fallbacks would fail on it too, after XCTest's own retries.
+      // The windows query just failed on this tree, so this gesture's keyboard probes would fail on
+      // it too, after XCTest's own retries.
       health = .unavailable
       windowSource = .soleScreen
     }
@@ -476,8 +470,7 @@ extension RunnerTests {
   /// A coordinate tap's context that needs no windows query, or nil when the tap must resolve its
   /// window. On an iPhone with one screen the app fills that screen, so the screen in the app's
   /// orientation is the window frame and the record routes to the screen, so the windows query (three
-  /// XCTest round trips on every tap) would only repeat it. Only an XCTest fallback needs what the
-  /// query proves, so a failed synthesis runs it then (`provingDeferredWindowQuery`).
+  /// XCTest round trips on every tap) would only repeat it.
   @MainActor
   func deferredWindowTapContext(app: XCUIApplication) -> SynthesizedCoordinateContext? {
 #if os(iOS)
@@ -490,28 +483,6 @@ extension RunnerTests {
 #else
     return nil
 #endif
-  }
-
-  /// `context` with its deferred windows query run: a tree that answers no window is unreadable
-  /// for the fallback decision, as when the query ran up front.
-  @MainActor
-  func provingDeferredWindowQuery(
-    _ context: SynthesizedCoordinateContext,
-    app: XCUIApplication
-  ) -> SynthesizedCoordinateContext {
-    guard case .deferred = context.windowSource else { return context }
-    guard let resolved = resolveRunnerWindowElement(app: app) else {
-      return SynthesizedCoordinateContext(
-        geometry: context.geometry,
-        windowSource: .soleScreen,
-        accessibilityHealth: .unavailable
-      )
-    }
-    return SynthesizedCoordinateContext(
-      geometry: context.geometry,
-      windowSource: .resolved(resolved.window, fillsSoleScreen: resolved.frame == context.geometry.windowOnScreen.rect),
-      accessibilityHealth: context.accessibilityHealth
-    )
   }
 
 #if os(iOS)
@@ -598,6 +569,62 @@ extension RunnerTests {
       return .performed
     }
   }
+
+#if targetEnvironment(simulator)
+  /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
+  /// simulator, its only tap route. XCTest event synthesis spends about 280 ms per tap waiting on its
+  /// own round trip; this contact returns once the finger lifts. A contact that cannot be prepared,
+  /// or that never went down, sent nothing: it throws `RunnerGestureNotSent`, because
+  /// that is a broken simulator runtime, which no XCTest gesture may hide. A contact that went down
+  /// and then failed may have reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing
+  /// repeats it. Nil: the deadline passed before the contact.
+  @MainActor
+  private func simulatorHIDTap(
+    app: XCUIApplication,
+    point: CGPoint,
+    resolvedWindow: XCUIElement?,
+    deadline: Date?
+  ) throws -> RunnerInteractionOutcome? {
+    let startedAt = Date()
+    var failure: NSString?
+    guard let screenSize = simulatorTouchDisplayPortraitSize(),
+          let touch = RunnerSimulatorTouch.prepare(application: app, resolvedWindow: resolvedWindow, failure: &failure)
+    else {
+      let reason = (failure as String?) ?? "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
+      throw Self.simulatorHIDTapRefusal(reason: reason)
+    }
+    if let deadline, deadline.timeIntervalSinceNow <= 0 { return nil }
+    let preparedAt = Date()
+    var touchDown: ObjCBool = false
+    let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
+    NSLog(
+      "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=%@ prepareMs=%.1f dispatchMs=%.1f",
+      message == nil ? "performed" : (touchDown.boolValue ? "interrupted" : "not-sent"),
+      preparedAt.timeIntervalSince(startedAt) * 1000,
+      Date().timeIntervalSince(preparedAt) * 1000
+    )
+    guard let message else { return .performed }
+    guard touchDown.boolValue else { throw Self.simulatorHIDTapRefusal(reason: message) }
+    throw RunnerGestureOutcomeUnknown(
+      message: message,
+      hint: "Check the screen with snapshot before you retry; the tap may already have run."
+    )
+  }
+
+  /// The hint of every simulator runtime refusal. A touchscreen contact that cannot be prepared or
+  /// never went down, or an accessibility runtime a fill cannot use, means a broken simulator
+  /// runtime or host, so foregrounding the app does not help.
+  static let simulatorRuntimeRefusalHint =
+    "Restart the simulator. If the failure persists, rebuild the runner."
+
+  static func simulatorHIDTapRefusal(reason: String) -> RunnerGestureNotSent {
+    RunnerGestureNotSent(
+      message: "simulator tap could not send a touchscreen HID contact: \(reason)",
+      hint: simulatorRuntimeRefusalHint
+    )
+  }
+#endif
 
   /// Where a synthesized point gesture lands: its native point and the window that routes it, or the
   /// refusal that stops it before dispatch.
@@ -914,8 +941,8 @@ extension RunnerTests {
 #endif
 
   /// A synthesized gesture's result. A failure before its events reached XCTest sent nothing, so it
-  /// is a `.notDispatched` refusal, which a policy may still answer with an XCTest fallback. A failure
-  /// after may have run, so it throws `RunnerGestureOutcomeUnknown`, which no fallback repeats.
+  /// is a `.notDispatched` refusal. A failure after may have run, so it throws
+  /// `RunnerGestureOutcomeUnknown`, and nothing repeats it.
   static func synthesizedGestureOutcome(
     failure: String?,
     dispatched: Bool,

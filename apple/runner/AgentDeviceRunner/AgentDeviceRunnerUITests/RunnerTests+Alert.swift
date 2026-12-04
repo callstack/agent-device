@@ -232,6 +232,9 @@ extension RunnerTests {
             context: hostContext,
             deadline: deadline
           )
+        } catch let refusal as RunnerGestureNotSent {
+          outcome = .unsupported(message: refusal.message, hint: refusal.hint)
+          return
         } catch {
           activationError = error
           return

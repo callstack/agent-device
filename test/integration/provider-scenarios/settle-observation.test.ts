@@ -810,3 +810,147 @@ test('Provider-backed integration fill --settle summoning the keyboard still att
     },
   );
 });
+
+const CAROUSEL_SLIDE_1_NODES = [
+  {
+    index: 0,
+    depth: 0,
+    type: 'Application',
+    label: 'Onboarding',
+    rect: { x: 0, y: 0, width: 390, height: 844 },
+  },
+  {
+    index: 1,
+    depth: 1,
+    parentIndex: 0,
+    type: 'StaticText',
+    label: 'Slide 1 title',
+    rect: { x: 24, y: 120, width: 342, height: 32 },
+  },
+  {
+    index: 2,
+    depth: 1,
+    parentIndex: 0,
+    type: 'StaticText',
+    label: 'Slide 1 body',
+    rect: { x: 24, y: 168, width: 342, height: 48 },
+  },
+  {
+    index: 3,
+    depth: 1,
+    parentIndex: 0,
+    type: 'Button',
+    label: 'Next',
+    rect: { x: 24, y: 740, width: 342, height: 52 },
+    hittable: true,
+  },
+];
+
+const CAROUSEL_SLIDE_2_NODES = [
+  {
+    index: 0,
+    depth: 0,
+    type: 'Application',
+    label: 'Onboarding',
+    rect: { x: 0, y: 0, width: 390, height: 844 },
+  },
+  {
+    index: 1,
+    depth: 1,
+    parentIndex: 0,
+    type: 'StaticText',
+    label: 'Slide 2 title',
+    rect: { x: 24, y: 120, width: 342, height: 32 },
+  },
+  {
+    index: 2,
+    depth: 1,
+    parentIndex: 0,
+    type: 'StaticText',
+    label: 'Slide 2 heading',
+    rect: { x: 24, y: 160, width: 342, height: 24 },
+  },
+  {
+    index: 3,
+    depth: 1,
+    parentIndex: 0,
+    type: 'StaticText',
+    label: 'Slide 2 body',
+    rect: { x: 24, y: 196, width: 342, height: 48 },
+  },
+  {
+    index: 4,
+    depth: 1,
+    parentIndex: 0,
+    type: 'Button',
+    label: 'Next',
+    rect: { x: 24, y: 740, width: 342, height: 52 },
+    hittable: true,
+  },
+];
+
+test('Provider-backed integration press --settle with text-only additions emits tail and admits follow-up press (#5330)', async () => {
+  const runnerTranscript = createProviderTranscript([
+    snapshotEntry(CAROUSEL_SLIDE_1_NODES),
+    snapshotEntry(CAROUSEL_SLIDE_1_NODES),
+    tapEntry(195, 766),
+    quietSnapshotEntry(CAROUSEL_SLIDE_2_NODES),
+    tapEntry(195, 766),
+  ]);
+  const appleRunnerProvider = createAppleRunnerProviderFromTranscript(
+    runnerTranscript,
+    'ios.runner',
+  );
+  const appleTool = createRecordingAppleToolProvider({
+    simctl: simctlDeviceLifecycleHandler('com.apple.CoreSimulator.SimRuntime.iOS-18-0', [
+      { name: PROVIDER_SCENARIO_IOS_SIMULATOR.name, udid: DEVICE_ID },
+    ]),
+  });
+
+  await withProviderScenarioResource(
+    async () =>
+      await createProviderScenarioHarness({
+        appleRunnerProvider: () => appleRunnerProvider,
+        appleToolProvider: () => appleTool.provider,
+        deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
+      }),
+    async (daemon) => {
+      assertRpcOk(await daemon.callCommand('open', [APP], { platform: 'ios', udid: DEVICE_ID }));
+      assertRpcOk(await daemon.callCommand('snapshot', [], { snapshotInteractiveOnly: true }));
+
+      const press1 = assertRpcOk(
+        await daemon.callCommand('press', ['@e4'], {
+          settle: true,
+          settleQuietMs: 25,
+          timeoutMs: 10_000,
+        }),
+      );
+      const settle = press1.settle as {
+        settled: boolean;
+        refsGeneration?: number;
+        diff?: { summary: { additions: number; removals: number; unchanged: number } };
+        tail?: Array<{ ref: string; role: string; label?: string }>;
+        tailTruncated?: boolean;
+      };
+      assert.equal(settle.settled, true);
+      assert.deepEqual(settle.diff?.summary, { additions: 3, removals: 2, unchanged: 2 });
+      assert.deepEqual(settle.tail, [{ ref: 'e5', role: 'button', label: 'Next' }]);
+      assert.equal(settle.tailTruncated, undefined);
+      assert.equal(typeof settle.refsGeneration, 'number');
+
+      const callsBeforeFollowUp = runnerTranscript.calls.length;
+      const followUp = assertRpcOk(
+        await daemon.callCommand('press', [`@e5-s${settle.refsGeneration}`], {}),
+      );
+      assert.equal(followUp.warning, undefined);
+      assert.equal(followUp.x, 195);
+      assert.equal(followUp.y, 766);
+      assert.deepEqual(
+        runnerTranscript.calls.slice(callsBeforeFollowUp).map((call) => call.command),
+        ['ios.runner.tap'],
+      );
+
+      runnerTranscript.assertComplete();
+    },
+  );
+});

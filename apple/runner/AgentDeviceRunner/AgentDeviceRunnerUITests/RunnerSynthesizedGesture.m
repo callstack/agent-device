@@ -114,7 +114,9 @@ static id RunnerTapPointerPath(
                                         errorMessage:(NSString * _Nullable * _Nullable)errorMessage {
   if (errorMessage != NULL) *errorMessage = nil;
   @try {
-    return RunnerTrySynthesizeTap(application, resolvedWindow, interfaceOrientation, point, deadline, errorMessage);
+    return RunnerTrySynthesizeTap(
+      application, resolvedWindow, interfaceOrientation, point, deadline, errorMessage
+    );
   } @catch (NSException *exception) {
     if (errorMessage != NULL) {
       *errorMessage = RunnerFormatXCTestException(exception, @"private XCTest event synthesis failed");
@@ -247,9 +249,13 @@ static RunnerTapSynthesisStatus RunnerTrySynthesizeTap(
   if (deadline != nil && deadline.timeIntervalSinceNow <= 0) {
     return RunnerTapSynthesisStatusDeadlineExceeded;
   }
-  error = RunnerSynthesizeEventRecord(&bridge, record);
+  @try {
+    error = RunnerSynthesizeEventRecord(&bridge, record);
+  } @catch (NSException *exception) {
+    error = RunnerFormatXCTestException(exception, @"private XCTest event synthesis failed");
+  }
   if (errorMessage != NULL) *errorMessage = error;
-  return error == nil ? RunnerTapSynthesisStatusSucceeded : RunnerTapSynthesisStatusFailed;
+  return error == nil ? RunnerTapSynthesisStatusSucceeded : RunnerTapSynthesisStatusFailedAfterHandOff;
 }
 
 static NSString * _Nullable RunnerResolveGestureEventBridge(

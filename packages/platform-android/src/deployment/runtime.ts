@@ -22,6 +22,7 @@ import { classifyAndroidAppTarget } from '../open-target.ts';
 import {
   inferAndroidAppName,
   installAndroidArtifact,
+  isAndroidPackageInstalled,
   pushAndroidNotification,
   uninstallAndroidPackage,
 } from './native.ts';
@@ -118,7 +119,9 @@ async function deployAndroidApp(
           { resolveIdentity: false, signal },
         );
         signal.throwIfAborted();
-        await uninstallAndroidPackage(host, device, packageName, signal);
+        if (await isAndroidPackageInstalled(host, device, packageName, signal)) {
+          await uninstallAndroidPackage(host, device, packageName, signal);
+        }
         if (install) await install(artifact, signal);
         else
           await installAndroidArtifact(host, device, artifact.installablePath, undefined, signal);

@@ -5,17 +5,24 @@ import AgentDeviceSnapshotPresentation
 import CoreGraphics
 #endif
 
-/// A coordinate gesture refused before XCTest could build a coordinate from an app it cannot
-/// snapshot. `executeOnMainPrepared` answers it as `UNSUPPORTED_OPERATION` with its hint.
+/// A command refused before it dispatched anything: a coordinate gesture on an app XCTest cannot
+/// snapshot, or a simulator `fill` whose accessibility runtime is unusable. `executeOnMainPrepared`
+/// answers it as `UNSUPPORTED_OPERATION` with its hint.
 struct RunnerCoordinateRefusal: Error {
   let message: String
   let hint: String?
 }
 
-/// A synthesized gesture that failed after its events reached XCTest, so it may have run. Thrown
-/// rather than returned so that no XCTest fallback repeats it: a fallback would press a second time.
-/// `executeOnMainPrepared` answers it as `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
+/// A synthesized gesture that failed after its events reached XCTest, so it may have run and nothing
+/// may repeat it. `executeOnMainPrepared` answers it as `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
 struct RunnerGestureOutcomeUnknown: Error {
+  let message: String
+  let hint: String?
+}
+
+/// A synthesized gesture that sent nothing: on a simulator a tap whose touchscreen HID contact cannot
+/// be sent. `performSynthesizedGesture` turns it into an `UNSUPPORTED_OPERATION` refusal.
+struct RunnerGestureNotSent: Error {
   let message: String
   let hint: String?
 }
@@ -697,8 +704,6 @@ extension RunnerTests {
     switch try performSynthesizedTapGesture(app: app, x: x, y: y, context: context) {
     case .performed:
       return .performed
-    case .xctestFallback(let message, let hint):
-      throw RunnerCoordinateRefusal(message: message, hint: hint)
     case .refused(_, let refusal):
       let text = refusal.refusalText
       throw RunnerCoordinateRefusal(message: text?.message ?? "synthesized tap refused", hint: text?.hint)

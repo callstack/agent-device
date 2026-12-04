@@ -1215,12 +1215,12 @@ test('a real capture with a cross-window parentIndex artifact never loses app co
       result.tail?.map((entry) => entry.label),
       [
         'Tab View, back',
-        'arrow_back',
-        undefined, // ScrollView: no label
         'hello from the fixed settle',
         'Discard and go back',
-        'Discard and go back',
         'Push Article',
+        'arrow_back',
+        undefined, // ScrollView: no label
+        'Discard and go back',
         'Push Article',
       ],
     );

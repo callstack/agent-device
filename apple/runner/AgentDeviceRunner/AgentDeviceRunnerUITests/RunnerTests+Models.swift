@@ -571,9 +571,6 @@ struct DataPayload: Codable {
   /// SpringBoard's lock state on a `lockScreenStatus` answer: true while the lock screen is up.
   var locked: Bool?
   var orientation: String?
-  var gestureFallback: String?
-  var gestureFallbackMessage: String?
-  var gestureFallbackHint: String?
   // Scroll keyboard avoidance evidence (#2500): the swipe was clipped to the band above an
   // on-screen keyboard, and where that band ended. `referenceHeight` already names the clipped axis.
   var keyboardAvoided: Bool?

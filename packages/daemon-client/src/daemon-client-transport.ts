@@ -38,11 +38,7 @@ import { handleRequestTimeout } from './daemon-client-timeout.ts';
 import { isRemoteDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { RemoteResendPort } from './daemon-client-remote-resend-port.ts';
-import type {
-  DaemonProbeVerdict,
-  LoopbackConnectDenial,
-  LoopbackTransport,
-} from './daemon-client-loopback-probe.ts';
+import type { DaemonProbeVerdict, LoopbackTransport } from './daemon-client-loopback-probe.ts';
 
 type ResolvedDaemonTransport = LoopbackTransport;
 type SendRequestOptions = {
@@ -202,28 +198,8 @@ export async function probeDaemonReachability(
 ): Promise<DaemonProbeVerdict> {
   const deadline = Date.now() + (probeTimeoutMs ?? Number.POSITIVE_INFINITY);
   const transport = chooseTransport(info, preference);
-  const fallback = chooseAutoFallbackTransport(info, preference, transport);
-  const firstBudget = (deadline - Date.now()) / (fallback ? 2 : 1);
-  const first = await probeTransportEndpoint(info, transport, firstBudget);
-  if (first.reachable) return { reachable: Date.now() < deadline };
-  if (!fallback) return first;
-  const second = await probeTransportEndpoint(info, fallback, deadline - Date.now());
-  if (second.reachable) return answeredWithinDeadline(deadline, first.denial);
-  // One refused leg is enough to withhold a death verdict: the client cannot read the other leg's
-  // silence as proof while the host has shown it refuses this daemon's endpoints.
-  return { reachable: false, denial: first.denial ?? second.denial };
-}
-
-/**
- * A leg that answered after the deadline is not a reachable daemon, but a refusal the other leg
- * reported is still evidence this client holds. It travels with the verdict, so a late answer
- * cannot turn a refused endpoint back into a dead daemon.
- */
-function answeredWithinDeadline(
-  deadline: number,
-  denial?: LoopbackConnectDenial,
-): DaemonProbeVerdict {
-  return Date.now() < deadline ? { reachable: true } : { reachable: false, denial };
+  const verdict = await probeTransportEndpoint(info, transport, deadline - Date.now());
+  return verdict.reachable ? { reachable: Date.now() < deadline } : verdict;
 }
 
 async function probeTransportEndpoint(
@@ -418,7 +394,7 @@ export async function sendRequest(
   options: SendRequestOptions,
 ): Promise<DaemonResponse> {
   try {
-    return await sendRequestWithFallback(info, req, preference, statePaths, timeoutMs, options);
+    return await sendRequestWithResend(info, req, preference, statePaths, timeoutMs, options);
   } catch (error) {
     const failure = await recoverFromTimeout(error, info, req, statePaths, options);
     const transport = classifyTransportFailure(failure);
@@ -489,7 +465,7 @@ function classifyTransportFailure(
   }
 }
 
-async function sendRequestWithFallback(
+async function sendRequestWithResend(
   info: DaemonInfo,
   req: DaemonWireRequest,
   preference: DaemonTransportPreference,
@@ -499,7 +475,7 @@ async function sendRequestWithFallback(
 ): Promise<DaemonResponse> {
   const transport = chooseTransport(info, preference);
   const deadline = typeof timeoutMs === 'number' ? performance.now() + timeoutMs : undefined;
-  // A canceled caller must not open a connection just to lose it, and a fallback or instance retry
+  // A canceled caller must not open a connection just to lose it, and a remote resend
   // that begins after the abort must not send either — every attempt starts behind this check.
   refuseAbortedRequest(options.signal, req.meta?.requestId);
   try {
@@ -517,9 +493,7 @@ async function sendRequestWithFallback(
         : await resend.retryAfterRemoteInstanceMismatch(port, req.meta);
     }
     if (isRemoteTransportFailure(error)) await invalidateRemoteDaemonHealth(info);
-    const fallback = chooseAutoFallbackTransport(info, preference, transport);
-    if (!fallback || !isSafeAutoTransportFallbackError(error, transport)) throw error;
-    return await sendRequestWithTransport(info, req, statePaths, timeoutMs, fallback, options);
+    throw error;
   }
 }
 
@@ -608,28 +582,6 @@ function chooseTransport(
 
 function hasDaemonTransport(info: DaemonInfo, transport: ResolvedDaemonTransport): boolean {
   return transport === 'http' ? Boolean(info.httpPort) : Boolean(info.port);
-}
-
-function chooseAutoFallbackTransport(
-  info: DaemonInfo,
-  preference: DaemonTransportPreference,
-  attempted: ResolvedDaemonTransport,
-): ResolvedDaemonTransport | null {
-  if (preference !== 'auto' || info.baseUrl) return null;
-  const fallback = attempted === 'socket' ? 'http' : 'socket';
-  return hasDaemonTransport(info, fallback) ? fallback : null;
-}
-
-function isSafeAutoTransportFallbackError(
-  error: unknown,
-  attempted: ResolvedDaemonTransport,
-): boolean {
-  return (
-    attempted === 'socket' &&
-    error instanceof AppError &&
-    error.details?.reason === DAEMON_TRANSPORT_REASONS.failure.reason &&
-    error.details.daemonRequestSent === false
-  );
 }
 
 function requireDaemonTransport(

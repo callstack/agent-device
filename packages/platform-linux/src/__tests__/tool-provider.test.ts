@@ -306,7 +306,7 @@ function compileTimeInjectedExecutorNeedsLauncherProof(): void {
 }
 void compileTimeInjectedExecutorNeedsLauncherProof;
 
-test('local Linux desktop provider falls back to pkill when wmctrl is unavailable', async () => {
+test('local Linux desktop provider refuses to close an app when wmctrl is unavailable', async () => {
   const commands: Array<[string, string[], boolean | undefined]> = [];
   const provider = createLocalLinuxToolProvider({
     launchDetached: launchesNoApp,
@@ -318,9 +318,12 @@ test('local Linux desktop provider falls back to pkill when wmctrl is unavailabl
     },
   });
 
-  await provider.desktop.closeApp('Demo');
+  await assert.rejects(provider.desktop.closeApp('Demo'), {
+    code: 'TOOL_MISSING',
+    details: { hint: 'Install wmctrl.' },
+  });
 
-  assert.deepEqual(commands, [['pkill', ['-x', 'Demo'], true]]);
+  assert.deepEqual(commands, []);
 });
 
 test('local Linux screenshot provider translates capture to available host tool', async () => {

@@ -532,24 +532,7 @@ export async function parseRunnerResponse(
     });
   }
   advanceRunnerSessionState(session, 'ready');
-  const data = readRunnerResponseData(payload);
-  emitRunnerResponseDiagnostics(data);
-  return data;
-}
-
-function emitRunnerResponseDiagnostics(data: Record<string, unknown>): void {
-  const fallback = data.gestureFallback;
-  if (typeof fallback !== 'string' || fallback.length === 0) return;
-  emitDiagnostic({
-    level: 'debug',
-    phase: 'ios_runner_gesture_fallback',
-    data: {
-      fallback,
-      message:
-        typeof data.gestureFallbackMessage === 'string' ? data.gestureFallbackMessage : undefined,
-      hint: typeof data.gestureFallbackHint === 'string' ? data.gestureFallbackHint : undefined,
-    },
-  });
+  return readRunnerResponseData(payload);
 }
 
 function resolveRunnerFatalReason(data: Record<string, unknown>): string | undefined {

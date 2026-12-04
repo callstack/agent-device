@@ -8,7 +8,7 @@ import { resolveRunnerCacheMetadataPath } from '../runner-cache.ts';
 import { trimRunnerBuildScratch } from '../runner-cache-trim.ts';
 import { ensureXctestrunArtifact } from '../runner-xctestrun.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 const KEY = 'cache-0123456789abcdef';
@@ -190,13 +190,10 @@ function mockRunnerBuild() {
     const symroot = args.find((arg) => arg.startsWith('SYMROOT='))!.slice('SYMROOT='.length);
     const derived = path.dirname(path.dirname(symroot));
     await seedRunnerProductBundle(path.join(symroot, 'Debug-iphonesimulator', 'Runner.app'));
-    fs.writeFileSync(
-      path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'),
-      `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>ProductPaths</key><array>
-<string>__TESTROOT__/Debug-iphonesimulator/Runner.app</string>
-</array></dict></plist>`,
-    );
+    writeXctestrunFixture(path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'), {
+      projectRoot,
+      productRelativePaths: ['Debug-iphonesimulator/Runner.app'],
+    });
     for (const scratch of [
       'Build/Intermediates.noindex/obj.o',
       'Logs/build.log',
