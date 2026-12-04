@@ -130,3 +130,66 @@ test('a settled-diff frame that issued no refs keeps the recapture guidance', ()
     );
   }
 });
+
+test.each([
+  {
+    name: 'a partial frame omits a covered exact-ref suggestion',
+    origin: 'partial',
+    scope: ['e2', 'e3'],
+    ref: '@e2',
+    hint: /Covered by the dialog "Confirm"\. Dismiss/,
+  },
+  {
+    name: 'a mixed settled diff offers only the uncovered replacement',
+    origin: 'settle-diff',
+    scope: ['e2', 'e3'],
+    ref: '@e2',
+    replacementRefs: ['@e3-s531735'],
+    hint: /Covered by the dialog "Confirm"\. Dismiss/,
+  },
+  {
+    name: 'an all-covered settled diff gives a recovery hint for a ref outside its scope',
+    origin: 'settle-diff',
+    scope: ['e2'],
+    ref: '@e3',
+    message: 'issued only covered refs',
+    hint: /overlay.*snapshot -i/,
+  },
+] as const)('$name', ({ origin, scope, ref, ...expected }) => {
+  const session = makeStaleRefSession('covered-ref-recovery');
+  const snapshot = session.snapshot;
+  if (!snapshot) throw new Error('Expected a snapshot fixture');
+  session.snapshot = {
+    ...snapshot,
+    nodes: snapshot.nodes.map((node) =>
+      node.ref === 'e2'
+        ? {
+            ...node,
+            interactionBlocked: 'covered',
+            coveredBy: { kind: 'dialog', label: 'Confirm' },
+          }
+        : node,
+    ),
+  };
+  session.snapshotGeneration = 531_735;
+  activatePartialRefFrame(session, new Set(scope), origin);
+  session.snapshot = snapshot;
+
+  const frame = readRefMutationFrame({ session, ref, mintedGeneration: undefined });
+  const response = refMutationAdmissionResponse({
+    ref,
+    mintedGeneration: undefined,
+    staleRefsWarning: undefined,
+    frame,
+  });
+
+  if (!response || response.ok) throw new Error('Expected a plain-ref refusal');
+  const { details, message } = response.error;
+  expect(details?.reason).toBe('plain_ref_requires_complete_frame');
+  expect(details?.suggestedRef).toBeUndefined();
+  expect(details?.replacementRefs).toEqual(
+    'replacementRefs' in expected ? expected.replacementRefs : undefined,
+  );
+  expect(details?.hint).toMatch(expected.hint);
+  if ('message' in expected) expect(message).toContain(expected.message);
+});

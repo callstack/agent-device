@@ -1,6 +1,12 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { AppError } from '@agent-device/kernel/errors';
-import { formatPinnedRef } from '@agent-device/kernel/snapshot';
+import {
+  formatPinnedRef,
+  hasSnapshotRef,
+  type SnapshotAddressableNode,
+} from '@agent-device/kernel/snapshot';
+import { isSnapshotNodeInteractionBlocked } from '@agent-device/capture-kit/snapshot-occlusion';
+import { coveredInteractionDetails } from '@agent-device/selectors/interaction-error';
 import type { RefFrameRejectReason, RefMutationFrame } from '../../../core/ref-frame.ts';
 import { interactionErrorResponse } from './interaction-response.ts';
 
@@ -28,17 +34,28 @@ export function assertRefMutationAdmitted(params: {
   frame: RefMutationFrame;
 }): void {
   const refBody = params.ref.startsWith('@') ? params.ref.slice(1) : params.ref;
-  const { admission, scope, currentGeneration } = params.frame;
+  const { admission, scope, currentGeneration, tree } = params.frame;
   if (admission.admitted) return;
 
+  const coveredRefs = new Map<string, SnapshotAddressableNode>();
+  if (admission.reason === 'plain_ref_requires_complete_frame' && scope !== 'all' && tree) {
+    for (const node of tree.nodes) {
+      if (hasSnapshotRef(node) && scope.has(node.ref) && isSnapshotNodeInteractionBlocked(node)) {
+        coveredRefs.set(node.ref, node);
+      }
+    }
+  }
+  const coveredTarget = coveredRefs.get(refBody);
   const suggestedRef =
     admission.reason === 'plain_ref_requires_complete_frame' &&
     scope !== 'all' &&
     scope.has(refBody) &&
+    !coveredTarget &&
     currentGeneration !== undefined
       ? formatPinnedRef(refBody, currentGeneration)
       : undefined;
-  const replacement = settledDiffReplacement(params.frame, suggestedRef);
+  const replacement = settledDiffReplacement(params.frame, suggestedRef, coveredRefs);
+  const coveredHint = coveredTarget && coveredInteractionDetails(coveredTarget).hint;
   throw new AppError(
     'COMMAND_FAILED',
     rejectionMessage(admission.reason, params.ref, replacement),
@@ -55,7 +72,7 @@ export function assertRefMutationAdmitted(params: {
       ...(replacement?.replacementRefs ? { replacementRefs: replacement.replacementRefs } : {}),
       hint: suggestedRef
         ? `Retry with the exact emitted ref ${suggestedRef}.`
-        : (replacement?.hint ?? params.staleRefsWarning ?? REJECTION_HINT),
+        : (coveredHint ?? replacement?.hint ?? params.staleRefsWarning ?? REJECTION_HINT),
     },
   );
 }
@@ -65,13 +82,12 @@ const REJECTION_HINT =
 
 /**
  * The settled-diff replacement of a plain-ref refusal (#4571): the refusal names the diff
- * that replaced the frame and hands back the refs that diff issued, each pinned to the
- * epoch the caller faces (#4853 paste-ready standard). The frame already authorized
- * exactly these bodies at this epoch, so printing them issues nothing new — a pasted ref
- * is admitted without another capture. Undefined for every other refusal shape.
+ * that replaced the frame and hands back any uncovered refs that diff issued, each pinned
+ * to the same epoch (#4853 paste-ready standard). Undefined for every other refusal shape.
  */
 type SettledDiffReplacement = {
-  /** `details.replacementRefs`; absent when the diff issued none or the exact-emitted suggestion won. */
+  issued: 'none' | 'covered' | 'uncovered';
+  /** `details.replacementRefs`; absent when there is no replacement list to offer. */
   replacementRefs: string[] | undefined;
   /** The replacement hint; absent when the refusal keeps the recapture guidance. */
   hint: string | undefined;
@@ -80,6 +96,7 @@ type SettledDiffReplacement = {
 function settledDiffReplacement(
   frame: RefMutationFrame,
   suggestedRef: string | undefined,
+  coveredRefs: ReadonlyMap<string, SnapshotAddressableNode>,
 ): SettledDiffReplacement | undefined {
   if (
     frame.admission.admitted ||
@@ -89,16 +106,22 @@ function settledDiffReplacement(
     return undefined;
   }
   const epoch = frame.currentGeneration;
+  const issuedRefs = frame.scope === 'all' ? [] : Array.from(frame.scope);
+  const uncoveredRefs = issuedRefs.filter((body) => !coveredRefs.has(body));
+  const issued =
+    uncoveredRefs.length > 0 ? 'uncovered' : issuedRefs.length > 0 ? 'covered' : 'none';
   const replacementRefs =
-    suggestedRef === undefined &&
-    frame.scope !== 'all' &&
-    frame.scope.size > 0 &&
-    epoch !== undefined
-      ? Array.from(frame.scope, (body) => formatPinnedRef(body, epoch))
+    suggestedRef === undefined && uncoveredRefs.length > 0 && epoch !== undefined
+      ? uncoveredRefs.map((body) => formatPinnedRef(body, epoch))
       : undefined;
   return {
+    issued,
     replacementRefs,
-    hint: replacementRefs ? settleReplacementHint(replacementRefs) : undefined,
+    hint: replacementRefs
+      ? settleReplacementHint(replacementRefs)
+      : issued === 'covered'
+        ? 'Dismiss the overlay or scroll to uncover the target, then capture a fresh interactive snapshot (snapshot -i).'
+        : undefined,
   };
 }
 
@@ -120,13 +143,15 @@ function rejectionMessage(
       return `Ref ${ref} belongs to an expired ref frame — a device action since the snapshot invalidated it`;
     case 'ref_generation_mismatch':
       return `Ref ${ref} was minted from a superseded snapshot generation`;
-    case 'plain_ref_requires_complete_frame':
+    case 'plain_ref_requires_complete_frame': {
       if (!replacement) {
         return `Ref ${ref} needs a complete snapshot — the current frame only authorizes its emitted refs`;
       }
-      return replacement.replacementRefs
-        ? `Ref ${ref} needs a complete snapshot — a settled diff replaced the ref frame and only authorizes its issued refs`
-        : `Ref ${ref} needs a complete snapshot — a settled diff replaced the ref frame and issued no refs`;
+      const message = `Ref ${ref} needs a complete snapshot — a settled diff replaced the ref frame and`;
+      if (replacement.issued === 'covered') return `${message} issued only covered refs`;
+      if (replacement.issued === 'none') return `${message} issued no refs`;
+      return `${message} only authorizes its issued refs`;
+    }
     case 'ref_not_issued':
       return `Ref ${ref} was not issued by the current ref frame`;
   }

@@ -218,6 +218,7 @@ export type RefMutationFrame = {
   scope: RefFrameScope;
   currentGeneration: number | undefined;
   origin: RefFrameOrigin | undefined;
+  tree: SnapshotState | undefined;
 };
 
 export function readRefMutationFrame(params: {
@@ -235,6 +236,7 @@ export function readRefMutationFrame(params: {
     scope: refFrameScope(params.session),
     currentGeneration: refFrameEpoch(params.session),
     origin: refFrameOrigin(params.session),
+    tree: refFrameTree(params.session),
   };
 }
 
