@@ -6,7 +6,7 @@ import { type EnvMap } from '@agent-device/kernel/source-value';
 import { readMetroProfileFields } from './profile-fields.ts';
 import { persistAndResolveGeneratedProfile } from './generated-config.ts';
 import { resolveRequestedLeaseBackend } from '../commands/connection-lease-transaction.ts';
-import { buildConnectClientId } from './client-id.ts';
+import { buildSessionClientId } from './client-id.ts';
 
 export function resolveProxyConnectProfile(options: {
   flags: CliFlags;
@@ -21,7 +21,11 @@ export function resolveProxyConnectProfile(options: {
       'connect proxy requires --daemon-base-url <url> or AGENT_DEVICE_DAEMON_BASE_URL.',
     );
   }
-  const clientId = buildConnectClientId(options.stateDir, daemonBaseUrl, options.flags.session);
+  const clientId = buildSessionClientId(options, [
+    options.stateDir,
+    daemonBaseUrl,
+    options.flags.session,
+  ]);
   const profile: RemoteConfigProfile = {
     daemonBaseUrl,
     daemonTransport: options.flags.daemonTransport ?? 'http',

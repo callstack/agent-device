@@ -1,11 +1,14 @@
 import { describe, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
+  claimRemoteConnectionState,
   hashRemoteConfigFile,
   readActiveConnectionState,
   readRemoteConnectionState,
@@ -287,28 +290,62 @@ test('the empty session owns the default.json an older build wrote for it, and d
   assert.deepEqual(recordsIn(stateDir), [ACTIVE_SESSION_FILE, hashedFileName('')].sort());
 });
 
-test('an EPERM hard-link failure never deletes default.json', () => {
-  const stateDir = mkdtempForTestSync('agent-device-remote-identity-eperm-');
-  // The empty session's older record, which fails validation, at the literal `default` session path.
-  const legacyPath = writeRecordFile(stateDir, 'default.json', {
-    ...recordFor(''),
-    updatedAt: null,
-  });
-  const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
-    throw Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' });
-  });
-  try {
-    assert.throws(() => removeRemoteConnectionState({ stateDir, session: '' }), {
-      code: 'EPERM',
+test.each(['ENOTSUP', 'EXDEV', 'EPERM'])(
+  'a %s hard-link refusal is typed and keeps the older file',
+  (code) => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-no-link-');
+    // The empty session's older record, which fails validation, at the literal `default` session path.
+    const legacyPath = writeRecordFile(stateDir, 'default.json', {
+      ...recordFor(''),
+      updatedAt: null,
     });
-    assert.throws(() => writeRemoteConnectionState({ stateDir, state: recordFor('') }), {
-      code: 'EPERM',
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error(`${code}: link refused`), { code });
     });
-  } finally {
-    link.mockRestore();
-  }
-  assert.equal(fs.existsSync(legacyPath), true);
-});
+    try {
+      for (const run of [
+        () => removeRemoteConnectionState({ stateDir, session: '' }),
+        () => writeRemoteConnectionState({ stateDir, state: recordFor('') }),
+      ]) {
+        const refusal = captureRefusal(run);
+        assert.equal(refusal.details?.reason, 'connection_record_migration_unsupported');
+        assert.equal(refusal.details?.recordPath, legacyPath);
+        assert.equal(
+          refusal.details?.targetPath,
+          path.join(stateDir, RECORDS_DIR, hashedFileName('')),
+        );
+      }
+    } finally {
+      link.mockRestore();
+    }
+    assert.deepEqual(recordsIn(stateDir), ['default.json']);
+  },
+);
+
+test.skipIf(runsAsRoot)(
+  'an unreadable own record in a read-only directory is an unknown owner',
+  () => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-');
+    const statePath = writeRecordFile(stateDir, 'demo.json', recordFor('demo'));
+    const recordsDir = path.dirname(statePath);
+    fs.chmodSync(statePath, 0o000);
+    fs.chmodSync(recordsDir, 0o500);
+    try {
+      for (const run of [
+        () => claimRemoteConnectionState({ stateDir, session: 'demo' }),
+        () => writeRemoteConnectionState({ stateDir, state: recordFor('demo') }),
+        () => removeRemoteConnectionState({ stateDir, session: 'demo' }),
+      ]) {
+        const refusal = captureRefusal(run);
+        assert.equal(refusal.details?.reason, 'connection_record_owner_unknown');
+        assert.equal(refusal.details?.recordPath, statePath);
+      }
+    } finally {
+      fs.chmodSync(recordsDir, 0o700);
+      fs.chmodSync(statePath, 0o600);
+    }
+  },
+);
 
 test('an empty-session pointer resolves for an unnamed read', () => {
   const stateDir = mkdtempForTestSync('agent-device-remote-identity-empty-pointer-');
@@ -388,5 +425,245 @@ describe.each([
       assert.equal(JSON.parse(fs.readFileSync(pointerPath, 'utf8')).runId, 'run-at-pointer');
       assert.deepEqual(recordsIn(stateDir), [ACTIVE_SESSION_FILE]);
     });
+  },
+);
+
+test('a full record at the pointer path becomes a pointer to its owner when it moves', () => {
+  const stateDir = mkdtempForTestSync('agent-device-remote-identity-pointer-claim-');
+  const session = '.active-session';
+  const pointerPath = writeRecordFile(stateDir, ACTIVE_SESSION_FILE, recordFor(session));
+
+  // The claim runs before any remote teardown, which can fail and leave the connection in place.
+  assert.equal(
+    claimRemoteConnectionState({ stateDir, session: undefined })?.runId,
+    `run-${session}`,
+  );
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(pointerPath, 'utf8')), { session });
+  assert.equal(readActiveConnectionState({ stateDir })?.runId, `run-${session}`);
+  removeRemoteConnectionState({ stateDir, session });
+  assert.deepEqual(recordsIn(stateDir), []);
+});
+
+test('a save that fails after it retired the pointer path record keeps that connection active', () => {
+  const stateDir = mkdtempForTestSync('agent-device-remote-identity-pointer-failed-save-');
+  const owner = '.active-session';
+  const pointerPath = writeRecordFile(stateDir, ACTIVE_SESSION_FILE, recordFor(owner));
+  const occupied = writeRecordFile(stateDir, 'demo.json', recordFor('other'));
+
+  captureRefusal(() => writeRemoteConnectionState({ stateDir, state: recordFor('demo') }));
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(pointerPath, 'utf8')), { session: owner });
+  assert.equal(readActiveConnectionState({ stateDir })?.runId, `run-${owner}`);
+
+  fs.rmSync(occupied);
+  let pointedAtCommit: unknown;
+  writeRemoteConnectionState({
+    stateDir,
+    state: recordFor('demo'),
+    onSessionRecordCommitted: () => {
+      pointedAtCommit = JSON.parse(fs.readFileSync(pointerPath, 'utf8'));
+    },
+  });
+  assert.deepEqual(pointedAtCommit, { session: owner });
+  assert.equal(readActiveConnectionState({ stateDir })?.runId, 'run-demo');
+});
+
+test('a read finds a record that another process moves while it reads', () => {
+  const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-during-move-');
+  const legacyPath = writeRecordFile(stateDir, 'Demo.json', recordFor('Demo'));
+  const target = path.join(path.dirname(legacyPath), hashedFileName('Demo'));
+  const readFileSync = fs.readFileSync;
+  let moved = false;
+  // The move lands right after the first file the read opens.
+  const read = vi.spyOn(fs, 'readFileSync').mockImplementation(((file, ...rest) => {
+    try {
+      return readFileSync(file, ...rest);
+    } finally {
+      if (!moved) {
+        moved = true;
+        fs.linkSync(legacyPath, target);
+        fs.rmSync(legacyPath);
+      }
+    }
+  }) as typeof fs.readFileSync);
+  try {
+    assert.equal(readRemoteConnectionState({ stateDir, session: 'Demo' })?.runId, 'run-Demo');
+  } finally {
+    read.mockRestore();
+  }
+});
+
+// Another live process holds the records guard, and reports what it saw just before it lets go.
+const GUARD_HOLDER_SCRIPT = `
+const fs = require('node:fs');
+const [guard, legacy, report] = process.argv.slice(1);
+fs.writeFileSync(guard, JSON.stringify({ pid: process.pid, startTime: null, token: '00000000-0000-4000-8000-000000000001' }));
+process.stdout.write('held');
+setTimeout(() => {
+  fs.writeFileSync(report, JSON.stringify({ moved: !fs.existsSync(legacy) }));
+  fs.unlinkSync(guard);
+}, 300);
+`;
+
+test.each([
+  {
+    mutation: 'save',
+    run: (stateDir: string) => writeRemoteConnectionState({ stateDir, state: recordFor('Demo') }),
+  },
+  {
+    mutation: 'claim',
+    run: (stateDir: string) => claimRemoteConnectionState({ stateDir, session: 'Demo' }),
+  },
+  {
+    mutation: 'removal',
+    run: (stateDir: string) => removeRemoteConnectionState({ stateDir, session: 'Demo' }),
+  },
+])('a $mutation moves no older record while another process holds the records', async ({ run }) => {
+  const stateDir = mkdtempForTestSync('agent-device-remote-identity-guard-');
+  const legacyPath = writeRecordFile(stateDir, 'Demo.json', recordFor('Demo'));
+  const report = path.join(stateDir, 'report.json');
+  const holder = spawn(process.execPath, [
+    '-e',
+    GUARD_HOLDER_SCRIPT,
+    path.join(stateDir, '.records.reclaim.lock'),
+    legacyPath,
+    report,
+  ]);
+  const exited = once(holder, 'exit');
+  await once(holder.stdout, 'data');
+
+  run(stateDir);
+  await exited;
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(report, 'utf8')), { moved: false });
+  assert.equal(fs.existsSync(legacyPath), false);
+});
+
+test.skipIf(runsAsRoot).each(['unreadable', 'unparseable'])(
+  'a save with an %s pointer in a read-only directory is an unknown owner',
+  (damage) => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-pointer-');
+    const pointerPath = writeRecordFile(
+      stateDir,
+      ACTIVE_SESSION_FILE,
+      damage === 'unparseable' ? '{"session":' : { session: 'team' },
+    );
+    const recordsDir = path.dirname(pointerPath);
+    if (damage === 'unreadable') fs.chmodSync(pointerPath, 0o000);
+    fs.chmodSync(recordsDir, 0o500);
+    try {
+      const refusal = captureRefusal(() =>
+        writeRemoteConnectionState({ stateDir, state: recordFor('demo') }),
+      );
+      assert.equal(refusal.details?.reason, 'connection_record_owner_unknown');
+      assert.equal(refusal.details?.recordPath, pointerPath);
+    } finally {
+      fs.chmodSync(recordsDir, 0o700);
+      fs.chmodSync(pointerPath, 0o600);
+    }
+  },
+);
+
+test.each([
+  {
+    removal: 'a named claim',
+    run: (stateDir: string) => claimRemoteConnectionState({ stateDir, session: 'demo' }),
+  },
+  {
+    removal: 'an unnamed claim',
+    run: (stateDir: string) => claimRemoteConnectionState({ stateDir, session: undefined }),
+  },
+  {
+    removal: 'a removal',
+    run: (stateDir: string) => removeRemoteConnectionState({ stateDir, session: 'demo' }),
+  },
+])('$removal leaves a first record published after it found no directory', ({ run }) => {
+  const stateDir = mkdtempForTestSync('agent-device-remote-identity-first-record-');
+  const recordsDir = path.join(stateDir, RECORDS_DIR);
+  const { existsSync, statSync } = fs;
+  let published = false;
+  // Another process publishes right after the first look at the missing directory.
+  const publishAfterLook = (file: fs.PathLike) => {
+    if (published || file !== recordsDir) return;
+    published = true;
+    writeRemoteConnectionState({ stateDir, state: recordFor('demo') });
+  };
+  const spies = [
+    vi.spyOn(fs, 'existsSync').mockImplementation((file) => {
+      const found = existsSync(file);
+      publishAfterLook(file);
+      return found;
+    }),
+    vi.spyOn(fs, 'statSync').mockImplementation(((file, ...rest) => {
+      try {
+        return statSync(file, ...rest);
+      } finally {
+        publishAfterLook(file);
+      }
+    }) as typeof fs.statSync),
+  ];
+  let claimed: unknown;
+  try {
+    claimed = run(stateDir);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+
+  assert.equal(published, true);
+  assert.ok(!claimed, 'the new record was not claimed');
+  assert.equal(readRemoteConnectionState({ stateDir, session: 'demo' })?.runId, 'run-demo');
+});
+
+// A read-only filesystem refuses the guard and the hard link alike. Neither refusal says that the
+// older file cannot be linked, so neither is a migration refusal.
+test.each([
+  { refused: 'the guard', code: 'EROFS' },
+  { refused: 'the hard link', code: 'EROFS' },
+  { refused: 'the hard link', code: 'EACCES' },
+])(
+  '$code on $refused is an unknown owner when a needed file cannot be read',
+  ({ refused, code }) => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-code-');
+    writeRecordFile(stateDir, ACTIVE_SESSION_FILE, recordFor('.active-session'));
+    const unreadable = writeRecordFile(stateDir, 'demo.json', '{"session":');
+    const refusal = Object.assign(new Error(`${code}: refused`), { code });
+    const openSync = fs.openSync;
+    const spy =
+      refused === 'the guard'
+        ? vi.spyOn(fs, 'openSync').mockImplementation((file, ...rest) => {
+            if (String(file).endsWith('.records.reclaim.lock')) throw refusal;
+            return openSync(file, ...rest);
+          })
+        : vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+            throw refusal;
+          });
+    try {
+      const failure = captureRefusal(() =>
+        writeRemoteConnectionState({ stateDir, state: recordFor('demo') }),
+      );
+      assert.equal(failure.details?.reason, 'connection_record_owner_unknown');
+      assert.equal(failure.details?.recordPath, unreadable);
+    } finally {
+      spy.mockRestore();
+    }
+    assert.deepEqual(recordsIn(stateDir), [ACTIVE_SESSION_FILE, 'demo.json']);
+  },
+);
+
+test.each(['EROFS', 'EACCES'])(
+  'a %s hard link with every file readable keeps the older file and is no migration refusal',
+  (code) => {
+    const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-link-');
+    writeRecordFile(stateDir, 'Demo.json', recordFor('Demo'));
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error(`${code}: refused`), { code });
+    });
+    try {
+      assert.throws(() => removeRemoteConnectionState({ stateDir, session: 'Demo' }), { code });
+    } finally {
+      link.mockRestore();
+    }
+    assert.deepEqual(recordsIn(stateDir), ['Demo.json']);
   },
 );

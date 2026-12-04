@@ -36,6 +36,7 @@ export async function tryRunClientBackedCommand(params: {
   commandProgress?: ClientCommandParams['commandProgress'];
   leaseDevice?: ClientCommandParams['leaseDevice'];
   claimedConnection?: ClientCommandParams['claimedConnection'];
+  claimedConnectionStateDir?: string;
   clientFor?: ClientCommandParams['clientFor'];
 }): Promise<boolean> {
   const flags = { ...params.flags };
