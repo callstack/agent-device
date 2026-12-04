@@ -74,6 +74,12 @@ import {
 } from '../connection/hosted-readiness.ts';
 import { observeHostedGuest, type ProbeScope } from '../connection/hosted-readiness-probe.ts';
 import { writeConnectProgress } from '../connection/cloud-connect-progress.ts';
+import {
+  reportConnectTimings,
+  startConnectTimings,
+  type ConnectTiming,
+  type ConnectTimings,
+} from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
@@ -96,7 +102,11 @@ type ConnectionCommandParams = Parameters<ClientCommandHandler>[0];
 export type CloudConnection = Omit<Parameters<typeof releaseCloudConnection>[0], 'client'>;
 
 /** The result of the readiness check that a hosted connection publishes with. */
-export type HostedReadiness = { elapsedMs: number; device?: CloudReceiptDevice };
+export type HostedReadiness = {
+  elapsedMs: number;
+  device?: CloudReceiptDevice;
+  timings: readonly ConnectTiming[];
+};
 
 /** What `connect` publishes for a hosted session: one stage, prove and commit operation. */
 export type HostedPublication = {
@@ -148,13 +158,38 @@ export async function connectHostedCloud(
   requireConnectionTarget(flags, 'mobile');
   // Refuse invalid options before sign-in.
   readCloudSessionRequest(flags);
-  // Sign-in time is outside the budget: the clock starts once a credential is in hand.
-  const access = await resolveHostedCloudAccess({
-    env: host.env,
-    noLogin: flags.noLogin,
-    stateDir: location.stateDir,
-    interactive: true,
-  });
+  const timings = startConnectTimings();
+  try {
+    // Sign-in time is outside the budget: the clock starts once a credential is in hand.
+    const access = await timings.measure('auth', () =>
+      resolveHostedCloudAccess({
+        env: host.env,
+        noLogin: flags.noLogin,
+        stateDir: location.stateDir,
+        interactive: true,
+      }),
+    );
+    return await connectSignedIn(params, location, { ...options, access, timings });
+  } finally {
+    // A failed connect reports the stages it ran too.
+    reportConnectTimings(timings, location.session);
+  }
+}
+
+/** Spends one budget on the lock, allocation, lease, readiness check and publication. */
+async function connectSignedIn(
+  params: ConnectionCommandParams,
+  location: ConnectionLocation,
+  options: {
+    save: SaveConnectProfile;
+    writeRevalidated: WriteRevalidated;
+    activeConnectionConflict: (previous: RemoteConnectionState) => AppError;
+    access: HostedCloudAccess;
+    timings: ConnectTimings;
+  },
+): Promise<boolean> {
+  const { flags, host } = params;
+  const { access, timings } = options;
   const interrupt = new AbortController();
   const onInterrupt = () => interrupt.abort();
   process.once('SIGINT', onInterrupt);
@@ -162,28 +197,28 @@ export async function connectHostedCloud(
     totalMs: HOSTED_CONNECT_BUDGET_MS,
     cancel: interrupt.signal,
   });
+  const endLockWait = timings.begin('lock');
   try {
     const connected = await withConnectionLock(
       location.stateDir,
       location.session,
       async () => {
+        endLockWait();
         // A direct connection ends with disconnect before a hosted one takes its name.
         const direct = readRemoteConnectionState(location);
         if (direct && !direct.cloudSession) {
           throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.kindConflict.reason);
         }
         // A connect that a crash interrupted is cleaned up, never adopted.
-        await cleanUncommittedGeneration(params, location, access);
+        await cleanUncommittedGeneration(params, location, access, timings);
         const previous = readRemoteConnectionState(location);
         const record = readCloudConnection(location);
         // The service offers only what this client can drive: the remote daemon and the installed
         // plugins that support hosted attachments.
+        const plugins = await timings.measure('plugins', () => installedHostedPlugins(host.env));
         const request = readCloudSessionRequest(flags, [
           'agent-device-daemon',
-          ...(await installedHostedPlugins(host.env)).map((plugin) => ({
-            kind: 'plugin' as const,
-            plugin,
-          })),
+          ...plugins.map((plugin) => ({ kind: 'plugin' as const, plugin })),
         ]);
         const connection = { location, record, state: previous, host };
         if (record && !flags.force) {
@@ -192,19 +227,18 @@ export async function connectHostedCloud(
               ? options.activeConnectionConflict(previous)
               : cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
           }
-          return await revalidateHostedConnection(params, connection, budget, {
-            ...options,
-            access,
-          });
+          return await revalidateHostedConnection(params, connection, budget, options);
         }
         // A forced hosted replacement ends the previous allocation before it creates the next one.
         if (record || previous?.cloudSession) {
           warnLeaseReleaseFailure(
-            await releaseCloudConnection({ ...connection, client: params.client }),
+            await timings.measure('cleanup', () =>
+              releaseCloudConnection({ ...connection, client: params.client }),
+            ),
             location.session,
           );
         }
-        return await connectCloudProfile(params, location, { request, access, budget, ...options });
+        return await connectCloudProfile(params, location, { request, budget, ...options });
       },
       () => refuseContendedConnection(location, 'connect'),
       {
@@ -212,10 +246,12 @@ export async function connectHostedCloud(
         signal: budget.signal,
         mapError: (error) => budget.stopError('lock', error) ?? error,
       },
-    );
+    ).finally(endLockWait);
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
-    if (committed) await sendReceiptWithin(location, committed, access);
+    if (committed) {
+      await timings.measure('receipt', () => sendReceiptWithin(location, committed, access));
+    }
     return connected;
   } finally {
     process.off('SIGINT', onInterrupt);
@@ -273,11 +309,13 @@ async function cleanUncommittedGeneration(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
   access: HostedCloudAccess,
+  timings: ConnectTimings,
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return;
   assertUncommittedGenerationAccess(record, access);
-  if ((await closeWithin(params, location, access)) !== 'released') {
+  const closed = await timings.measure('cleanup', () => closeWithin(params, location, access));
+  if (closed !== 'released') {
     throw new AppError(
       'COMMAND_FAILED',
       'Could not confirm that the session an earlier connect left has ended.',
@@ -309,26 +347,31 @@ async function connectCloudProfile(
     request: CloudSessionRequest;
     access: HostedCloudAccess;
     budget: ConnectBudget;
+    timings: ConnectTimings;
     save: SaveConnectProfile;
   },
 ): Promise<boolean> {
-  const { access, budget } = options;
+  const { access, budget, timings } = options;
   try {
-    const opened = await openHostedGeneration({ location, ...options });
-    const resolved = await resolveCloudSessionProfile(
-      {
-        flags: params.flags,
-        stateDir: location.stateDir,
-        cwd: params.host.cwd,
-        env: params.host.env,
-      },
-      opened.session,
+    const opened = await timings.measure('create', () =>
+      openHostedGeneration({ location, ...options }),
+    );
+    const resolved = await timings.measure('attach', () =>
+      resolveCloudSessionProfile(
+        {
+          flags: params.flags,
+          stateDir: location.stateDir,
+          cwd: params.host.cwd,
+          env: params.host.env,
+        },
+        opened.session,
+      ),
     );
     try {
       return await options.save(params, location.stateDir, resolved, {
         cloud: opened.session,
         publish: async (candidate) =>
-          await publishHostedGeneration({ params, location, opened, candidate, budget }),
+          await publishHostedGeneration({ params, location, opened, candidate, budget, timings }),
       });
     } finally {
       removeGeneratedRemoteConfigIfUnused({
@@ -338,7 +381,7 @@ async function connectCloudProfile(
     }
   } catch (error) {
     const record = readCloudConnectionQuietly(location);
-    const cleanup = await closeWithin(params, location, access);
+    const cleanup = await timings.measure('cleanup', () => closeWithin(params, location, access));
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
     if (error instanceof AppError) {
       error.details = {
@@ -361,9 +404,45 @@ async function publishHostedGeneration(options: {
   opened: OpenedHostedGeneration;
   candidate: RemoteConnectionState;
   budget: ConnectBudget;
+  timings: ConnectTimings;
 }): Promise<{ state: RemoteConnectionState; readiness: HostedReadiness }> {
-  const { params, location, opened, candidate, budget } = options;
+  const { params, location, opened, candidate, budget, timings } = options;
   const { record, session } = opened;
+  const bound = await timings.measure('attach', () =>
+    stageHostedAttachment(params, location, opened, candidate),
+  );
+  const observed = await observeBoundGuest(params, bound, candidate, budget, timings, {
+    // The grant is saved at once, so a stop releases the exact lease.
+    onGranted: (state) => writeRemoteConnectionState({ stateDir: location.stateDir, state }),
+  });
+  const ready = await timings.measure('commit', async () => {
+    budget.assertOpen('publish');
+    const minted = mintReadyTarget(record, {
+      binding: session.binding,
+      target: observed.target,
+      leaseId: observed.state.leaseId,
+      budget,
+    });
+    commitHostedGeneration(location, minted, observed.state, observed.device);
+    return minted;
+  });
+  return {
+    state: observed.state,
+    readiness: {
+      elapsedMs: ready.elapsedMs,
+      ...(observed.device ? { device: observed.device } : {}),
+      timings: timings.entries(),
+    },
+  };
+}
+
+/** Saves the attachment and the candidate state, then binds the attachment as commands will. */
+async function stageHostedAttachment(
+  params: ConnectionCommandParams,
+  location: ConnectionLocation,
+  { record, session }: OpenedHostedGeneration,
+  candidate: RemoteConnectionState,
+): Promise<BoundCloudAttachment> {
   writeCloudAttachment(location, session.attachment, session.binding.generation);
   if (session.attachment.kind === 'plugin') {
     // The assignment that a later renewal must answer with: the same booked device.
@@ -379,31 +458,12 @@ async function publishHostedGeneration(options: {
     writeCloudConnection(location, { ...staged, assignment });
   }
   writeRemoteConnectionState({ stateDir: location.stateDir, state: candidate });
-  const bound = await bindOwnedCloudAttachment({
+  return await bindOwnedCloudAttachment({
     host: params.host,
     flags: params.flags,
     location,
     session: session.binding,
   });
-  const observed = await observeBoundGuest(params, bound, candidate, budget, {
-    // The grant is saved at once, so a stop releases the exact lease.
-    onGranted: (state) => writeRemoteConnectionState({ stateDir: location.stateDir, state }),
-  });
-  budget.assertOpen('publish');
-  const ready = mintReadyTarget(record, {
-    binding: session.binding,
-    target: observed.target,
-    leaseId: observed.state.leaseId,
-    budget,
-  });
-  commitHostedGeneration(location, ready, observed.state, observed.device);
-  return {
-    state: observed.state,
-    readiness: {
-      elapsedMs: ready.elapsedMs,
-      ...(observed.device ? { device: observed.device } : {}),
-    },
-  };
 }
 
 const LEASE_RELEASE_TIMEOUT_MS = 5_000;
@@ -442,6 +502,7 @@ async function observeBoundGuest(
   bound: BoundCloudAttachment,
   state: RemoteConnectionState,
   budget: ConnectBudget,
+  timings: ConnectTimings,
   options: { onGranted?: (state: RemoteConnectionState) => void; expectedId?: string } = {},
 ) {
   const platform = params.flags.platform;
@@ -455,19 +516,23 @@ async function observeBoundGuest(
   if (leased) {
     writeConnectProgress('waiting for lease', budget);
     budget.assertOpen('lease');
-    const acquired = await acquireReadinessLease(client, bound, state, platform, budget);
+    const acquired = await timings.measure('lease', () =>
+      acquireReadinessLease(client, bound, state, platform, budget),
+    );
     nextState = acquired.state;
     leasedId = acquired.flags.udid ?? acquired.flags.serial;
     options.onGranted?.(nextState);
   }
   writeConnectProgress('checking device', budget);
-  const target = await observeHostedGuest(client, {
-    platform,
-    budget,
-    scope: probeScope(bound, nextState, leased),
-    // A lease names its device; the issuer binds the lease to it.
-    ...(leased ? { leasedId } : { expectedId: options.expectedId }),
-  });
+  const target = await timings.measure('probe', () =>
+    observeHostedGuest(client, {
+      platform,
+      budget,
+      scope: probeScope(bound, nextState, leased),
+      // A lease names its device; the issuer binds the lease to it.
+      ...(leased ? { leasedId } : { expectedId: options.expectedId }),
+    }),
+  );
   return { state: nextState, target, device: grantedDevice(nextState, target) };
 }
 
@@ -591,26 +656,33 @@ async function revalidateHostedConnection(
   params: ConnectionCommandParams,
   connection: CloudConnection & { record: CloudConnectionRecord | null },
   budget: ConnectBudget,
-  options: { writeRevalidated: WriteRevalidated; access: HostedCloudAccess },
+  options: {
+    writeRevalidated: WriteRevalidated;
+    access: HostedCloudAccess;
+    timings: ConnectTimings;
+  },
 ): Promise<boolean> {
   const { location, state, record } = connection;
+  const { timings } = options;
   const binding = state?.cloudSession;
   if (!state || !binding || !record)
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   // An elapsed booking can no longer be renewed or verified.
   if (Date.parse(binding.deadlineAt) <= Date.now()) throw cloudSessionEnded();
   budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(binding.deadlineAt) - Date.now()));
-  const renewal = { location, state, binding, access: options.access, params, budget };
+  const renewal = { location, state, binding, access: options.access, params, budget, timings };
   const plugin = binding.transport === 'plugin';
   let renewed = plugin && (await settlePluginAttachment(renewal));
   const observe = async () => {
-    const bound = await bindOwnedCloudAttachment({
-      host: params.host,
-      flags: params.flags,
-      location,
-      session: binding,
-    });
-    return await observeBoundGuest(params, bound, state, budget, {
+    const bound = await timings.measure('attach', () =>
+      bindOwnedCloudAttachment({
+        host: params.host,
+        flags: params.flags,
+        location,
+        session: binding,
+      }),
+    );
+    return await observeBoundGuest(params, bound, state, budget, timings, {
       expectedId: record.target?.id,
     });
   };
@@ -620,7 +692,7 @@ async function revalidateHostedConnection(
   } catch (error) {
     // At most one renewal per connect, and only on the typed rejection of the scoped credential.
     if (renewed || !plugin || !isTokenRejection(error)) throw error;
-    await renewPluginAttachment(renewal);
+    await timings.measure('renewal', () => renewPluginAttachment(renewal));
     renewed = true;
     observed = await observe();
   }
@@ -639,6 +711,7 @@ async function revalidateHostedConnection(
   return await options.writeRevalidated(params, observed.state, {
     elapsedMs: budget.elapsedMs(),
     ...(observed.device ? { device: observed.device } : {}),
+    timings: timings.entries(),
   });
 }
 
@@ -649,6 +722,7 @@ type PluginRenewal = {
   access: HostedCloudAccess;
   params: ConnectionCommandParams;
   budget: ConnectBudget;
+  timings: ConnectTimings;
 };
 
 function isTokenRejection(error: unknown): boolean {
@@ -688,7 +762,7 @@ async function settlePluginAttachment(renewal: PluginRenewal): Promise<boolean> 
       });
     return false;
   }
-  await renewPluginAttachment(renewal);
+  await renewal.timings.measure('renewal', () => renewPluginAttachment(renewal));
   return true;
 }
 
