@@ -15,14 +15,32 @@ export function firstPartyPluginVersion(coreVersion: string): string | undefined
   return RELEASE_VERSION.test(coreVersion) && coreVersion !== '0.0.0' ? coreVersion : undefined;
 }
 
-/** Source builds suggest an explicit tag. Bare installs require a published core version. */
+function isFirstPartyPluginPackage(name: string): boolean {
+  return firstPartyPluginPackages().includes(name);
+}
+
+/**
+ * Source builds suggest an explicit tag for first-party plugins, which share the core's release
+ * channel. Any other package keeps its bare name: it has no such tag, and the core cannot know which
+ * of its releases fits.
+ */
 export function pluginPackageSelector(
   declaration: PluginReleaseDeclaration,
   coreVersion: string,
 ): string {
-  return DEVELOPMENT_VERSION.test(coreVersion)
+  return DEVELOPMENT_VERSION.test(coreVersion) && isFirstPartyPluginPackage(declaration.package)
     ? `${declaration.package}@nightly-0.22`
     : declaration.package;
+}
+
+/** The global install that moves agent-device to the newest release on its own channel. */
+export function coreUpdateCommand(coreVersion: string): string {
+  const channel = coreVersion.includes('-nightly-0-22.')
+    ? 'nightly-0.22'
+    : coreVersion.includes('-nightly.')
+      ? 'nightly'
+      : 'latest';
+  return `npm install -g agent-device@${channel}`;
 }
 
 export function pluginInstallCommand(
@@ -38,7 +56,9 @@ export function pluginInstallationHint(
   coreVersion: string,
 ): { installCommand: string; requiredVersion?: string; hint: string } {
   const installCommand = pluginInstallCommand(declaration, coreVersion);
-  const requiredVersion = firstPartyPluginVersion(coreVersion);
+  const requiredVersion = isFirstPartyPluginPackage(declaration.package)
+    ? firstPartyPluginVersion(coreVersion)
+    : undefined;
   return {
     installCommand,
     ...(requiredVersion ? { requiredVersion } : {}),

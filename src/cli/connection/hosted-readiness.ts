@@ -20,7 +20,14 @@ export const HOSTED_READINESS_REASONS = {
 } as const satisfies ReasonTable<'connect'>;
 
 /** The stage a hosted connect failure names in `details.stage`. */
-export type HostedConnectStage = 'lock' | 'allocation' | 'renewal' | 'lease' | 'probe' | 'publish';
+export type HostedConnectStage =
+  | 'catalog'
+  | 'lock'
+  | 'allocation'
+  | 'renewal'
+  | 'lease'
+  | 'probe'
+  | 'publish';
 
 /**
  * The one connect budget from authentication to publication. The hosted broker enforces each

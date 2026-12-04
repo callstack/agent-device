@@ -774,6 +774,10 @@ async function handleRunCliFailure(
   logTailStopper: (() => void) | null,
 ): Promise<void> {
   const appErr = asAppError(err);
+  if (ctx.cloudSession) {
+    const { withHostedDeviceHint } = await import('./cli/connection/cloud-connection-record.ts');
+    withHostedDeviceHint(appErr, ctx.sessionName);
+  }
   const normalized = normalizeError(appErr, {
     diagnosticId: getDiagnosticsMeta().diagnosticId,
     logPath: flushDiagnosticsToSessionFile({ force: true })?.path,
