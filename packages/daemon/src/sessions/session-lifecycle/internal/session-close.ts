@@ -2,6 +2,7 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { getRequestSignal } from '@agent-device/host-kit/request';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import type { LeaseLifecycleProvider, TargetShutdownResult } from '@agent-device/contracts/device';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
@@ -365,6 +366,7 @@ export async function handleSessionCloseCommands(
       clearRuntimeHints: admission.clearRuntimeHints,
       repairArmed: repair.repairArmed,
       platformResourceCleanup,
+      observeLocalAndroidAdbSerials: params.platformServices.observeLocalAndroidAdbSerials,
     }),
   );
   if (closed.kind === 'response') return closed.response;
@@ -423,6 +425,7 @@ async function runCloseTeardownAndRelease(params: {
   clearRuntimeHints?: RuntimeHintClearOperation;
   repairArmed: boolean;
   platformResourceCleanup: PlatformResourceCleanup;
+  observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
 }): Promise<SessionCloseFinalization> {
   const {
     req,
@@ -437,7 +440,7 @@ async function runCloseTeardownAndRelease(params: {
   const { address: sessionName } = ref;
   const cleanupFailures: SessionCleanupFailure[] = [];
   const {
-    platformCloseError,
+    platformCloseError: appStopError,
     retainExecutionHost,
     saveScriptOutcome,
     shutdownPrepared,
@@ -457,6 +460,30 @@ async function runCloseTeardownAndRelease(params: {
     platformResourceCleanup: params.platformResourceCleanup,
   });
   let session = sessionStore.requireCurrent(ref);
+  let platformCloseError = appStopError;
+  if (
+    cleanupFailures.length === 0 &&
+    lifecycle.owner.kind === 'local-family' &&
+    lifecycle.owner.family === 'android' &&
+    !req.positionals?.length &&
+    !req.flags?.shutdown &&
+    !req.flags?.saveScript &&
+    !req.internal?.killApp &&
+    appStopError instanceof AppError &&
+    appStopError.details?.reason === 'android-process-probe-unavailable'
+  ) {
+    const signal = getRequestSignal(req.meta?.requestId);
+    const serials = await params.observeLocalAndroidAdbSerials(signal).catch(() => undefined);
+    session = sessionStore.requireCurrent(ref);
+    if (!signal?.aborted && serials && !serials.includes(session.device.id)) {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'android_app_stop_skipped_device_absent',
+        data: { serial: session.device.id },
+      });
+      platformCloseError = undefined;
+    }
+  }
   // Each cleanup report is built where the session's fate is decided, so its diagnostic and hint
   // describe what actually happened to the session. It is built even when a platform-close error
   // takes precedence, so that error never hides the cleanup failures.
