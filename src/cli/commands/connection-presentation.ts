@@ -8,6 +8,7 @@ import type {
   ConnectVerification,
 } from '../connection/connect-provider-adapters.ts';
 import { connectionProviderCapabilities } from '../connection/provider-policy.ts';
+import { renderConnectTimings, type ConnectTiming } from '../connection/connect-timings.ts';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 
 export type ConnectReadiness = ConnectVerification & {
@@ -136,6 +137,8 @@ export function renderConnectSuccess(options: {
   env: NodeJS.ProcessEnv;
   fallbackFrom?: string[];
   hostedReadiness?: HostedReadinessResult;
+  /** Adds the stage timings of a hosted connect. */
+  verbose?: boolean;
 }): string {
   const { state, readiness, runtimePreparation, previousLeaseNotice, env } = options;
   if (!readiness) {
@@ -162,7 +165,9 @@ export function renderConnectSuccess(options: {
   }
   if (readiness.device) lines.push(renderDevice(readiness.device));
   if (readiness.app) lines.push(renderApp(state, readiness.app, env));
-  lines.push(...renderReadinessLines(options.hostedReadiness, readiness.preparationMessage));
+  lines.push(
+    ...renderReadinessLines(options.hostedReadiness, readiness.preparationMessage, options.verbose),
+  );
   lines.push('Next:');
   lines.push(...readiness.nextSteps.map((step) => `  ${step}`));
   lines.push(...(readiness.notes ?? []));
@@ -178,28 +183,35 @@ function renderVendorFallback(vendor: string, unavailable: string[]): string {
 
 /**
  * A hosted connection answered a fresh OS read on its device; elapsed is null after a restart.
- * `device` is the granted device, when its model or OS is known.
+ * `device` is the granted device, when its model or OS is known. The timings are the client stages
+ * of this connect, when it ran them.
  */
 export type HostedReadinessResult = {
   elapsedMs: number | null;
   device?: { model?: string; osVersion?: string };
+  timings?: readonly ConnectTiming[];
 };
 
 /** The granted device and readiness lines of a hosted connection, or the preparation message. */
 function renderReadinessLines(
   hosted: HostedReadinessResult | undefined,
   preparationMessage: string,
+  verbose: boolean | undefined,
 ): string[] {
   if (!hosted) return [preparationMessage];
   const device = hosted.device
     ? [`Device: ${[hosted.device.model, hosted.device.osVersion].filter(Boolean).join(', ')}`]
     : [];
-  return [...device, renderHostedReadiness(hosted)];
+  return [...device, renderHostedReadiness(hosted, verbose)];
 }
 
-function renderHostedReadiness({ elapsedMs }: HostedReadinessResult): string {
+function renderHostedReadiness(
+  { elapsedMs, timings }: HostedReadinessResult,
+  verbose: boolean | undefined,
+): string {
   const elapsed = elapsedMs === null ? '' : ` in ${(elapsedMs / 1_000).toFixed(1)}s`;
-  return `The hosted device is ready: it answered a fresh OS read${elapsed}. The next command uses it directly.`;
+  const ready = `The hosted device is ready: it answered a fresh OS read${elapsed}. The next command uses it directly.`;
+  return verbose && timings?.length ? `${ready}\n${renderConnectTimings(timings)}` : ready;
 }
 
 export function serializeConnectionState(options: {
@@ -241,6 +253,9 @@ export function serializeConnectionState(options: {
                 readyElapsedMs: options.hostedReadiness.elapsedMs,
                 ...(options.hostedReadiness.device
                   ? { grantedDevice: options.hostedReadiness.device }
+                  : {}),
+                ...(options.hostedReadiness.timings
+                  ? { timings: options.hostedReadiness.timings }
                   : {}),
               }
             : {}),
