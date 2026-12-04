@@ -197,3 +197,80 @@ function classifyOwnerStateDirectory(stateDir: string): OwnerLiveness {
     return 'unknown';
   }
 }
+
+export type GuardHolder = Readonly<{
+  pid: number;
+  startTime: string | null;
+  token: string;
+  pidNamespace?: string;
+}>;
+
+// The boot ID scopes a Linux namespace inode to its kernel. The proc mount must resolve our PID
+// in the same namespace as process.kill, or start-time observations cannot prove ownership.
+export function currentGuardPidNamespace(): string | undefined {
+  if (process.platform !== 'linux') return undefined;
+  try {
+    const status = fs.readFileSync('/proc/self/status', 'utf8');
+    if (!procStatusProvesOwnPidNamespace(status, process.pid)) return undefined;
+    const namespace = fs.readlinkSync('/proc/self/ns/pid');
+    const bootId = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    if (bootId && /^pid:\[\d+\]$/.test(namespace)) return `${bootId}:${namespace}`;
+  } catch {
+    // When proc is unavailable, the holder cannot be proven gone.
+  }
+  return undefined;
+}
+
+/**
+ * True only when `/proc/self/status` was read through a proc mount of the caller's own PID
+ * namespace. `NSpid` lists the caller's PID from the mount's namespace inward, so one entry equal to
+ * `pid` is that proof. An ancestor's mount lists more entries, even when the numbers coincide, and
+ * resolves other PIDs in the ancestor namespace. A kernel without `NSpid` gives no proof.
+ */
+export function procStatusProvesOwnPidNamespace(status: string, pid: number): boolean {
+  const line = status.split('\n').find((entry) => entry.startsWith('NSpid:'));
+  if (line === undefined) return false;
+  const pids = line.slice('NSpid:'.length).trim().split(/\s+/);
+  return pids.length === 1 && pids[0] === String(pid);
+}
+
+export function canObserveGuardHolder(holder: GuardHolder): boolean {
+  if (process.platform !== 'linux') return holder.pidNamespace === undefined;
+  return holder.pidNamespace !== undefined && holder.pidNamespace === currentGuardPidNamespace();
+}
+
+const GUARD_TOKEN = /^[0-9a-f-]{36}$/;
+
+export function readGuardHolder(
+  mutexPath: string,
+): { holder: GuardHolder; ageMs: number } | undefined {
+  let contents: string;
+  let ageMs: number;
+  try {
+    contents = fs.readFileSync(mutexPath, 'utf8');
+    ageMs = Date.now() - fs.statSync(mutexPath).mtimeMs;
+  } catch {
+    // Absent, a legacy directory guard, or unreadable: nothing here names a holder to judge.
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(contents);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const record = parsed as Record<string, unknown>;
+  if (!isProcessPid(record.pid) || typeof record.token !== 'string') return undefined;
+  if (!GUARD_TOKEN.test(record.token)) return undefined;
+  if (record.startTime !== null && typeof record.startTime !== 'string') return undefined;
+  return {
+    holder: {
+      pid: record.pid,
+      startTime: record.startTime,
+      token: record.token,
+      pidNamespace: typeof record.pidNamespace === 'string' ? record.pidNamespace : undefined,
+    },
+    ageMs,
+  };
+}
