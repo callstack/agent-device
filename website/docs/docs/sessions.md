@@ -31,8 +31,8 @@ Each session artifact directory contains:
 - `requests/<request-id>.ndjson` - daemon request diagnostics for this session.
 - `events.ndjson` - session event timeline for requests and recorded actions; rotates to `events.ndjson.1` before an entry would exceed 5 MiB (`AGENT_DEVICE_EVENT_LOG_MAX_BYTES`, whole bytes), with `events.ndjson.window.json` tracking the retained files so `events` cursors within the retained window stay valid across rotation. Older cursors expire. If the entire session directory is lost and recreated, the new log starts its indices at 0. Discard any stored cursor and resume without one; an old cursor can point to a different event.
 - `runner.log` - Apple runner and `xcodebuild` build/start output for this session.
+- `screenshots/screenshot.png` - the destination-less `screenshot` capture; each new capture replaces the previous file, and the response reports this stable path.
 - `app.log` - app/device logs when `logs start` or `logs clear --restart` is active.
-- `screenshots/<request id>-<suffix>.png` - the capture a `screenshot` request without a destination mints; each request owns its file, so captures never overwrite each other, and a sparse-snapshot fallback writes `screenshots/snapshot-fallback.png` beside them.
 
 `events.ndjson` leaves out user-entered content. It keeps command names, status,
 durations, bounded device/app inventory previews, lifecycle outcomes, artifact basenames, and

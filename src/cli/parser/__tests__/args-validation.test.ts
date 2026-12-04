@@ -11,7 +11,7 @@ test('parseArgs rejects test retries above the supported ceiling', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      /Invalid retries: 4/.test(error.message),
+      /Invalid retries: 4\. Expected number from 0 to 3/.test(error.message),
   );
 });
 
@@ -250,7 +250,7 @@ test('strict mode rejects removed secondary alias', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --secondary',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -270,7 +270,7 @@ test('unknown short flags are rejected', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: -x',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -308,7 +308,7 @@ test('bounded commands reject excess positionals from their CLI schema', () => {
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
         error.message ===
-          `${command} accepts at most ${maximum} positional argument(s), received ${positionals.length}: ${positionals.join(' ')}`,
+          `${command} accepts at most ${maximum} positional argument(s), received ${positionals.length}`,
       `Expected ${command} to reject excess positionals`,
     );
   }
@@ -348,7 +348,7 @@ test('invalid range errors are deterministic', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --backend',
+      error.message === 'Unknown flag.',
   );
   assert.throws(
     () => parseArgs(['snapshot', '--depth', '-1'], { strictFlags: true }),
@@ -373,5 +373,42 @@ test('parseArgs rejects an empty numeric flag value instead of reading it as 0',
         error.message === 'Flag --retries requires a value.',
       `expected ${JSON.stringify(argv)} to be refused`,
     );
+  }
+});
+
+// A rejected argv value can be a credential the caller typed into the wrong
+// slot. Producers print the count, the flag name, or the accepted values; they
+// never echo the rejected value, whatever shape it has.
+test('INVALID_ARGS messages never echo a rejected argv value', () => {
+  const rejectedValues = [
+    'Sup3rSecretPass!2026',
+    'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    'aB3dEfGh1jKlMn/oPqRsTuVw',
+    'adc_cli_samplecredential2026',
+  ];
+  const capture = (fn: () => unknown): string => {
+    try {
+      fn();
+    } catch (error) {
+      if (error instanceof AppError) return error.message;
+      throw error;
+    }
+    throw new Error('Expected the parse to refuse');
+  };
+
+  for (const value of rejectedValues) {
+    for (const message of [
+      capture(() => parseArgs([value], { strictFlags: true })),
+      capture(() => parseArgs(['fill', '--platform', value], { strictFlags: true })),
+      capture(() => parseArgs(['record', 'start', 'x', '--fps', value], { strictFlags: true })),
+      capture(() => parseArgs(['mcp', value], { strictFlags: true })),
+      // A dash-prefixed credential lands on the unknown-flag path instead, in
+      // both its short and long spellings; the formatter must not echo it there
+      // either, whatever the caller does with `--debug`/`--json` output.
+      capture(() => parseArgs(['fill', '@e1', `-${value}`], { strictFlags: true })),
+      capture(() => parseArgs(['fill', '--debug', `--${value}`], { strictFlags: true })),
+    ]) {
+      assert.equal(message.includes(value), false, `${value} leaked through: ${message}`);
+    }
   }
 });

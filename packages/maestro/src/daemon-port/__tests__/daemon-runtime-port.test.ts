@@ -983,7 +983,7 @@ test.each([false, true])(
     expect(dispatched?.command).toBe('screenshot');
     if (publicNetworkOnly) {
       // The flow script is untrusted on the public network surface, so it may not choose a
-      // destination on the daemon host: the capture asks the daemon to mint its own.
+      // destination on the daemon host: the capture asks the daemon for its own file.
       expect(dispatched?.positionals).toEqual([]);
     } else {
       expect(dispatched?.positionals).toEqual(['flow-shot.png']);

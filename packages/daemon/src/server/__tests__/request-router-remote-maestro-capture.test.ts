@@ -146,3 +146,23 @@ test('remote Maestro takeScreenshot reports its generated path and preserves an 
     h.cleanup();
   }
 });
+
+// Two steps of one flow share the flow's request id, so their captures must still own
+// distinct files: a shared destination would let the second overwrite the first.
+test('remote Maestro two takeScreenshot steps report two distinct, intact captures', async () => {
+  const h = harness();
+  try {
+    const response = await h.run('- takeScreenshot: one.png\n- takeScreenshot: two.png');
+    expect(response).toMatchObject({ ok: true, data: { replayed: 2 } });
+    const captured = h.runtime.captureScreenshot.mock.calls.map(([input]) => input.outPath);
+    expect(captured).toHaveLength(2);
+    expect(captured[0]).not.toBe(captured[1]);
+    for (const capturePath of captured) {
+      expect(fs.existsSync(capturePath)).toBe(true);
+      expect(fs.statSync(capturePath).size).toBeGreaterThan(0);
+    }
+    expect(response.ok && response.data?.artifactPaths).toEqual(expect.arrayContaining(captured));
+  } finally {
+    h.cleanup();
+  }
+});
