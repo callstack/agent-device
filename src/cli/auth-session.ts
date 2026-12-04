@@ -595,8 +595,8 @@ async function exchangeCliSessionAccess(
     };
     const tokenExpired = isExpired(refreshed.expiresAt, io?.now);
     if (!tokenExpired || exchange >= MAX_CLI_SESSION_TOKEN_EXCHANGES) {
-      const live = !tokenExpired && !isExpired(asked.expiresAt, io?.now);
-      return strict && !live ? null : exchangeResult(received, asked, saved);
+      const notLive = strict && (tokenExpired || isExpired(asked.expiresAt, io?.now));
+      return notLive ? null : exchangeResult(received, asked, saved);
     }
   }
 }
