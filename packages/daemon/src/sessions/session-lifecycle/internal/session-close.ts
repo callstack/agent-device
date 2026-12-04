@@ -462,7 +462,9 @@ async function runCloseTeardownAndRelease(params: {
   const mayRetireAfterAppStopError =
     cleanupFailures.length === 0 && (await isAndroidCloseSerialAbsent(appStopError, params));
   const platformCloseError = mayRetireAfterAppStopError ? undefined : appStopError;
-  let session = sessionStore.requireCurrent(ref);
+  let session = sessionStore.resolveCurrent(ref);
+  if (!session && appStopError) throw appStopError;
+  session ??= sessionStore.requireCurrent(ref);
   // Each cleanup report is built where the session's fate is decided, so its diagnostic and hint
   // describe what actually happened to the session. It is built even when a platform-close error
   // takes precedence, so that error never hides the cleanup failures.
@@ -538,17 +540,20 @@ async function isAndroidCloseSerialAbsent(
   ) {
     return false;
   }
-  sessionStore.requireCurrent(ref);
   const signal = getRequestSignal(req.meta?.requestId);
   const serials = await observeLocalAndroidAdbSerials(signal).catch(() => undefined);
-  const { id: serial } = sessionStore.requireCurrent(ref).device;
-  if (signal?.aborted || !serials || serials.includes(serial)) return false;
+  const serial = sessionStore.resolveCurrent(ref)?.device.id;
+  if (signal?.aborted || !serial || !adbInventoryOmitsSerial(serials, serial)) return false;
   emitDiagnostic({
     level: 'warn',
     phase: 'android_app_stop_skipped_device_absent',
     data: { serial },
   });
   return true;
+}
+
+function adbInventoryOmitsSerial(serials: readonly string[] | undefined, serial: string): boolean {
+  return Boolean(serials?.length && !serials.includes(serial));
 }
 
 function buildCloseSuccessResponse(params: {

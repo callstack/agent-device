@@ -205,6 +205,7 @@ test('plain close retires only the session and claim for a serial that left loca
 
 test.each([
   { condition: 'still listed', serials: [wifiDevice.id], error: pidofFailure },
+  { condition: 'unconfirmed by an empty inventory', serials: [], error: pidofFailure },
   { condition: 'of unknown presence', serials: undefined, error: pidofFailure },
   {
     condition: 'absent but the app-stop failure has no typed reason',
@@ -234,6 +235,26 @@ test.each([
     );
   },
 );
+
+test('close preserves its app-stop error if the session retires during the inventory read', async () => {
+  const name = 'retired-during-inventory';
+  const sessionStore = await openSession(name, { device: wifiDevice, claim: false });
+  const ref = sessionStore.lookup(name)!;
+  const { loader } = lifecycleOperationsSpy({
+    closeApplication: async () => {
+      throw pidofFailure;
+    },
+  });
+  const observeLocalAndroidAdbSerials = vi.fn(async () => {
+    sessionStore.retire(ref);
+    return [movedDevice.id];
+  });
+
+  await expect(close(sessionStore, name, loader, { observeLocalAndroidAdbSerials })).rejects.toBe(
+    pidofFailure,
+  );
+  expect(observeLocalAndroidAdbSerials).toHaveBeenCalledOnce();
+});
 
 test('a retried close reruns the failed cleanup and then releases the device claim', async () => {
   const sessionName = 'close-retry-releases-claim';
