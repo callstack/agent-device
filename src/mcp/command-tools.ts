@@ -1,4 +1,5 @@
 import type { AgentDeviceClientConfig } from '@agent-device/contracts/client';
+import { suggestClosestKey } from '@agent-device/contracts/command';
 import {
   aliasInputRefusal,
   COMMON_INPUT_AUDIENCE,
@@ -448,36 +449,90 @@ function advertisedInputSchema(
   };
 }
 
-/** The first raw input key the advertised schema does not list, with guidance, or undefined. */
+/**
+ * The first raw input key the advertised schema does not list, with guidance, or
+ * undefined. Flat admission is canonical-only. Nested admission (`nested`)
+ * checks only the operator boundary: every other key is left to the batch
+ * reader, which answers undeclared keys with the typed
+ * `batch_step_unknown_input_key` refusal.
+ */
 function findInadmissibleInput(
   name: CommandName,
   metadata: AdmissionMetadata,
   input: Record<string, unknown>,
+  options?: { nested?: boolean },
 ): AdmissionRejection | undefined {
   const advertised = advertisedInputSchema(name, metadata).properties;
   const audience = toolInputAudience(metadata);
   for (const key of Object.keys(input)) {
-    if (Object.hasOwn(advertised, key)) continue;
-    // `Object.hasOwn`, not a plain lookup: `key` is a raw tool argument name, so
-    // `__proto__`/`constructor`/`toString` would otherwise read a value off
-    // `Object.prototype` and classify against it.
-    const keyAudience = Object.hasOwn(audience, key) ? audience[key] : undefined;
-    // Retired keys are absent from the advertised schema but still recognized:
-    // admit them so the command's own reader answers with migration guidance
-    // (e.g. maxSize -> "use --scale") instead of a bare unknown-key rejection.
-    if (keyAudience?.kind === 'retired') continue;
-    if (keyAudience?.kind === 'operator') {
-      return { message: operatorInputRefusal(key, keyAudience.source) };
-    }
-    if (keyAudience?.kind === 'alias') {
-      return { message: aliasInputRefusal(key, keyAudience.of) };
-    }
-    return {
-      message: `${key} is not an accepted argument for the ${name} tool.`,
-      hint: `Example call: ${name} ${JSON.stringify(commandInputExample(metadata))}`,
-    };
+    const rejection = inadmissibleKey(
+      name,
+      metadata,
+      key,
+      advertised,
+      audience,
+      options?.nested === true,
+    );
+    if (rejection !== undefined) return rejection;
   }
   return undefined;
+}
+
+/**
+ * The admission verdict for one raw input key. Flat admission is canonical-only
+ * and retired keys are admitted; nested admission additionally admits the
+ * alias spellings the nested reader canonicalizes.
+ */
+function inadmissibleKey(
+  name: CommandName,
+  metadata: AdmissionMetadata,
+  key: string,
+  advertised: Record<string, JsonSchema>,
+  audience: InputAudienceMap,
+  nested: boolean,
+): AdmissionRejection | undefined {
+  if (Object.hasOwn(advertised, key)) return undefined;
+  // `Object.hasOwn`, not a plain lookup: `key` is a raw tool argument name, so
+  // `__proto__`/`constructor`/`toString` would otherwise read a value off
+  // `Object.prototype` and classify against it.
+  const keyAudience = Object.hasOwn(audience, key) ? audience[key] : undefined;
+  if (nested) {
+    // Nested admission protects the operator boundary only. Every other key is
+    // deferred to `readBatchDaemonStep`, so one typed refusal
+    // (`batch_step_unknown_input_key` + `unknownKeys`) answers on the CLI, Node,
+    // MCP and AI SDK surfaces instead of a second, untyped admission error here.
+    return keyAudience?.kind === 'operator'
+      ? { message: operatorInputRefusal(key, keyAudience.source) }
+      : undefined;
+  }
+  if (keyAudience === undefined) return unknownKeyRejection(name, metadata, key, advertised);
+  // Retired keys are absent from the advertised schema but still recognized:
+  // admit them so the command's own reader answers with migration guidance
+  // (e.g. maxSize -> "use --scale") instead of a bare unknown-key rejection.
+  if (keyAudience.kind === 'retired') return undefined;
+  if (keyAudience.kind === 'operator') {
+    return { message: operatorInputRefusal(key, keyAudience.source) };
+  }
+  if (keyAudience.kind === 'alias') {
+    return nested ? undefined : { message: aliasInputRefusal(key, keyAudience.of) };
+  }
+  return unknownKeyRejection(name, metadata, key, advertised);
+}
+
+/** The refusal an undeclared key answers with, recovering through the nearest-key rule. */
+function unknownKeyRejection(
+  name: CommandName,
+  metadata: AdmissionMetadata,
+  key: string,
+  advertised: Record<string, JsonSchema>,
+): AdmissionRejection {
+  const suggestion = suggestClosestKey(key, Object.keys(advertised));
+  return {
+    message:
+      `${key} is not an accepted argument for the ${name} tool.` +
+      (suggestion === undefined ? '' : ` Did you mean ${suggestion}?`),
+    hint: `Example call: ${name} ${JSON.stringify(commandInputExample(metadata))}`,
+  };
 }
 
 /**
@@ -500,9 +555,12 @@ function findInadmissibleInput(
  * So the schema declares where those objects are (`commandInputFor` names the
  * sibling holding the command name) and this walks the tool's own schema against
  * the raw arguments, checking each one with {@link findInadmissibleInput}
- * against that command's advertised schema. Nested admission is the same
- * function, and returns the same answer, as flat admission: a step's input
- * accepts exactly what the nested command's own tool accepts, no more.
+ * against that command's advertised schema. Nested admission refuses the
+ * operator keys flat admission refuses and nothing else. Every other key —
+ * declared, alias, retired or undeclared — is deferred to
+ * `readBatchDaemonStep`, whose `batch_step_unknown_input_key` refusal carries
+ * the unknown keys and the nearest accepted spelling as typed data on the CLI,
+ * Node, MCP and AI SDK surfaces.
  */
 function findInadmissibleNestedCommandInput(
   schema: JsonSchema | undefined,
@@ -551,7 +609,7 @@ function findInadmissibleNestedProperty(
   // bury the real error under a key complaint.
   if (command === undefined || !isRecord(nested)) return undefined;
   const metadata = findCommandMetadata(command);
-  const rejection = findInadmissibleInput(command, metadata, nested);
+  const rejection = findInadmissibleInput(command, metadata, nested, { nested: true });
   if (rejection === undefined) return undefined;
   const step = { [commandKey]: command, [key]: commandInputExample(metadata) };
   return {
