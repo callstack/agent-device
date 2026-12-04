@@ -304,10 +304,12 @@ async function inferVendorPlatform(
 /**
  * The cloud API decides a session's target only after it allocates, and a forced replacement ends
  * the active booking first. So a `--target` other than the active connection's is refused before
- * that teardown, and the working booking stays: switching targets takes `disconnect` first.
+ * that teardown, and the working booking stays: switching targets takes `disconnect` first. A booking
+ * without a readable connection state has an unknown target, and a `--target` is refused for it too.
  */
 function refuseForcedTargetSwitch(flags: CliFlags, previous: RemoteConnectionState | null): void {
-  const active = previous?.target ?? 'mobile';
+  // A missing connection state leaves the leftover booking's target unknown, so no target matches it.
+  const active = previous?.target ?? 'unknown';
   if (!flags.target || flags.target === active) return;
   throw new AppError(
     'INVALID_ARGS',

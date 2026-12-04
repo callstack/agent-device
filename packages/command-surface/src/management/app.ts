@@ -146,11 +146,17 @@ const openCliSchema = {
     'postGestureStabilization',
     ...LEASE_DEVICE_SPEC_FLAGS,
   ],
+  flagDescriptionOverrides: {
+    force: 'Overwrite an existing --save-script target instead of refusing',
+  },
 } as const satisfies CommandSchemaOverride;
 
 const closeCliSchema = {
   positionalArgs: ['app?'],
   allowedFlags: ['saveScript', 'force', 'shutdown'],
+  flagDescriptionOverrides: {
+    force: 'Overwrite an existing --save-script target instead of refusing',
+  },
 } as const satisfies CommandSchemaOverride;
 
 const appsCliReader: CliReader = (_positionals, flags) => ({
