@@ -201,8 +201,9 @@ test('renders the cloud catalog view in text, prints its data as JSON and sends 
     expect(init.method).toBe('GET');
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer cloud-api-test-key');
   }
-  const invalid = await runCliCapture(['connect', 'list', '--vendor', 'any'], options);
+  const invalid = await runCliCapture(['connect', 'list', '--max-minutes', '20'], options);
   expect(invalid.code).toBe(1);
+  expect(invalid.stderr).toContain('--max-minutes is unavailable for a catalog listing');
   for (const flag of [['--live'], ['--form', 'phone']]) {
     const refused = await runCliCapture(
       ['connect', 'cloud', '--platform', 'ios', ...flag],
@@ -212,6 +213,46 @@ test('renders the cloud catalog view in text, prints its data as JSON and sends 
     expect(refused.stderr).toContain(`${flag[0]} requires a catalog listing`);
   }
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('catalog sends --vendor to the service as a filter, with and without --json', async () => {
+  const view = {
+    version: 1,
+    nodes: [
+      {
+        kind: 'group',
+        title: 'Device one',
+        columns: ['offer'],
+        children: [{ kind: 'row', cells: ['offer-a'], book: '--device one --vendor vendor-a' }],
+      },
+    ],
+    data: [{ device: 'one', vendor: 'vendor-a' }],
+  };
+  const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(view));
+  vi.stubGlobal('fetch', fetchMock);
+  const options = {
+    env: { AGENT_DEVICE_CLOUD_API_KEY: 'catalog-fixture-key' },
+    stateDirPrefix: 'agent-device-cloud-catalog-vendor-',
+  };
+
+  const human = await runCliCapture(
+    ['connect', 'cloud', 'list', '--platform', 'ios', '--vendor', 'vendor-a'],
+    options,
+  );
+  const json = await runCliCapture(['connect', 'list', '--vendor', 'vendor-a', '--json'], options);
+
+  expect(human.code, human.stderr || human.stdout).toBeNull();
+  expect(human.stdout.trim().split('\n')).toEqual([
+    'Device one',
+    '  offer    book',
+    '  offer-a  --device one --vendor vendor-a',
+  ]);
+  expect(json.code, json.stderr || json.stdout).toBeNull();
+  expect(JSON.parse(json.stdout).data).toEqual(view.data);
+  expect(fetchMock.mock.calls.map(([url]) => url.search)).toEqual([
+    '?platform=ios&vendor=vendor-a',
+    '?vendor=vendor-a',
+  ]);
 });
 
 test('catalog applies configured filters and gives explicit CLI filters precedence', async () => {
