@@ -145,7 +145,7 @@ test.each([
     scope: ['e2', 'e3'],
     ref: '@e2',
     replacementRefs: ['@e3-s531735'],
-    hint: /Covered by the dialog "Confirm"\. Dismiss/,
+    hint: /Covered by the dialog "Confirm"\. Dismiss.*Retry with the ref the settled diff issued: @e3-s531735/,
   },
   {
     name: 'an all-covered settled diff gives a recovery hint for a ref outside its scope',

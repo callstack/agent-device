@@ -56,6 +56,9 @@ export function assertRefMutationAdmitted(params: {
       : undefined;
   const replacement = settledDiffReplacement(params.frame, suggestedRef, coveredRefs);
   const coveredHint = coveredTarget && coveredInteractionDetails(coveredTarget).hint;
+  const recoveryHint = coveredHint
+    ? [coveredHint, replacement?.replacementRefs && replacement.hint].filter(Boolean).join(' ')
+    : replacement?.hint;
   throw new AppError(
     'COMMAND_FAILED',
     rejectionMessage(admission.reason, params.ref, replacement),
@@ -72,7 +75,7 @@ export function assertRefMutationAdmitted(params: {
       ...(replacement?.replacementRefs ? { replacementRefs: replacement.replacementRefs } : {}),
       hint: suggestedRef
         ? `Retry with the exact emitted ref ${suggestedRef}.`
-        : (coveredHint ?? replacement?.hint ?? params.staleRefsWarning ?? REJECTION_HINT),
+        : (recoveryHint ?? params.staleRefsWarning ?? REJECTION_HINT),
     },
   );
 }
