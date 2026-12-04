@@ -51,6 +51,7 @@ import {
   getDiagnosticsMeta,
   registerDiagnosticSensitiveValue,
   withDiagnosticsScope,
+  updateDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
 import { resolveCliOptions } from './cli/resolve-cli-options.ts';
 import { maybeRunUpgradeNotifier } from './cli/update-check.ts';
@@ -79,10 +80,6 @@ type ClientDaemonRequest = Parameters<AgentDeviceDaemonTransport>[0];
 const printHumanError = async (
   ...args: Parameters<typeof import('./cli/failure-output.ts').printHumanError>
 ): Promise<void> => (await import('./cli/failure-output.ts')).printHumanError(...args);
-
-const exitOnParseFailure = async (
-  ...args: Parameters<typeof import('./cli/failure-output.ts').exitOnParseFailure>
-): Promise<never> => (await import('./cli/failure-output.ts')).exitOnParseFailure(...args);
 
 const printJson = (
   result: { success: true; data?: unknown } | { success: false; error: NormalizedError },
@@ -170,7 +167,6 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
     {
       session: sessionGuess,
       requestId,
-      command: argv[0],
       debug: debugEnabled,
     },
     async () => {
@@ -180,6 +176,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         jsonRequested,
         debugEnabled,
       });
+      // Only a parsed command enters the diagnostic scope; argv[0] may be a rejected value.
+      updateDiagnosticsScope({ command });
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {
         host,
@@ -328,6 +326,30 @@ async function parseCliInputOrExit(
   }
 
   return { parsed, command: parsed.command, positionals: parsed.positionals };
+}
+
+async function exitOnParseFailure(
+  error: unknown,
+  argv: string[],
+  options: { jsonRequested: boolean; debugEnabled: boolean },
+): Promise<never> {
+  emitDiagnostic({
+    level: 'error',
+    phase: 'cli_parse_failed',
+    data: {
+      error: error instanceof Error ? error.message : String(error),
+    },
+  });
+  const normalized = normalizeError(error, {
+    diagnosticId: getDiagnosticsMeta().diagnosticId,
+    logPath: flushDiagnosticsToSessionFile({ force: true })?.path,
+  });
+  if (options.jsonRequested) {
+    await printJson({ success: false, error: normalized });
+  } else {
+    await printHumanError(normalized, { debugTier: options.debugEnabled, argv });
+  }
+  return await exitAfterFlush(1);
 }
 
 type CliRunContext = {
@@ -698,9 +720,7 @@ function isDebugRequested(argv: string[]): boolean {
 
 function formatUnknownHelpTargetMessage(helpTarget: string): string {
   const hint = suggestCommandFor(helpTarget);
-  return hint
-    ? `Unknown command: ${helpTarget}. Did you mean ${hint}?`
-    : `Unknown command: ${helpTarget}`;
+  return hint ? `Unknown command. Did you mean ${hint}?` : 'Unknown command.';
 }
 
 function formatUnhandledCommandMessage(command: string): string {
@@ -714,7 +734,7 @@ function formatUnhandledCommandMessage(command: string): string {
     });
     return `Command is registered but no CLI handler accepted it: ${command}`;
   }
-  return `Unknown command: ${command}`;
+  return 'Unknown command.';
 }
 
 function isParsedDebugRequested(

@@ -31,7 +31,7 @@ export function parseTriggerAppEventArgs(positionals: string[]): {
     throw new AppError('INVALID_ARGS', 'trigger-app-event requires <event> [payloadJson]');
   }
   if (!APP_EVENT_NAME_PATTERN.test(eventName)) {
-    throw new AppError('INVALID_ARGS', `Invalid trigger-app-event event name: ${eventName}`, {
+    throw new AppError('INVALID_ARGS', 'Invalid trigger-app-event event name.', {
       hint: 'Use 1-64 chars: letters, numbers, underscore, dot, colon, or dash.',
     });
   }
@@ -102,7 +102,7 @@ function parseTriggerEventPayload(
     return parsed as JsonObject;
   } catch (error) {
     if (error instanceof AppError) throw error;
-    throw new AppError('INVALID_ARGS', `Invalid trigger-app-event payload JSON: ${payloadArg}`);
+    throw new AppError('INVALID_ARGS', 'Invalid trigger-app-event payload JSON.');
   }
 }
 

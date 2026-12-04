@@ -283,7 +283,7 @@ test.each([
   {
     argv: ['mcp', 'extra'],
     stream: 'stderr',
-    message: 'mcp accepts at most 0 positional argument(s), received 1: extra',
+    message: 'mcp accepts at most 0 positional argument(s), received 1',
   },
 ] as const)(
   '$argv fails with INVALID_ARGS instead of starting a server that ignores it',
@@ -319,9 +319,10 @@ test.each([
   },
 );
 
-// The cli_parse_failed diagnostic lands verbatim in the --debug transcript, and an
-// INVALID_ARGS message embeds the raw argv, so the message scrubs like the error views.
-test('a --debug parse failure scrubs the argv echo out of the cli_parse_failed diagnostic', async () => {
+// The cli_parse_failed diagnostic lands verbatim in the --debug transcript. A
+// rejected command slot may hold a credential, so the diagnostic omits the
+// command instead of republishing the raw argv[0].
+test('a --debug parse failure does not publish the rejected command value', async () => {
   const restoreEnv = installIsolatedCliTestEnv();
   const exitSpy = installTerminatingExitSpy();
   const stdout = beginStdoutCapture();
@@ -332,10 +333,7 @@ test('a --debug parse failure scrubs the argv echo out of the cli_parse_failed d
 
   let exitCode: number;
   try {
-    exitCode = await runCliExpectingExit(
-      ['fill', '--debug', '--platform', 'Sup3rSecretPass!2026'],
-      { sendToDaemon },
-    );
+    exitCode = await runCliExpectingExit(['Sup3rSecretPass!2026', '--debug'], { sendToDaemon });
   } finally {
     stdout.restore();
     stderr.restore();
@@ -349,6 +347,7 @@ test('a --debug parse failure scrubs the argv echo out of the cli_parse_failed d
     .split('\n')
     .find((line) => line.includes('cli_parse_failed'));
   assert.ok(diagnostic, `expected a cli_parse_failed diagnostic, got:\n${stderr.read()}`);
-  assert.match(diagnostic, /Invalid platform: <redacted len=20>/);
   assert.equal(diagnostic.includes('Sup3rSecretPass!2026'), false);
+  const event = JSON.parse(diagnostic.slice(diagnostic.indexOf('{'))) as Record<string, unknown>;
+  assert.equal('command' in event, false);
 });

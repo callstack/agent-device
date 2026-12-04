@@ -77,7 +77,7 @@ test('touch suggests press', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: touch. Did you mean press?',
+      error.message === 'Unknown command. Did you mean press?',
   );
 });
 
@@ -87,7 +87,7 @@ test('dismiss suggests keyboard dismiss', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: dismiss. Did you mean keyboard dismiss?',
+      error.message === 'Unknown command. Did you mean keyboard dismiss?',
   );
 });
 
@@ -98,7 +98,7 @@ test('input and settext suggest fill', () => {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown command: ${guess}. Did you mean fill?`,
+        error.message === `Unknown command. Did you mean fill?`,
     );
   }
 });
@@ -110,7 +110,7 @@ test('get-text, gettext, and get_text suggest get text', () => {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown command: ${guess}. Did you mean get text?`,
+        error.message === `Unknown command. Did you mean get text?`,
     );
   }
 });
@@ -121,7 +121,7 @@ test('open-url suggests open <url>', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: open-url. Did you mean open <url>?',
+      error.message === 'Unknown command. Did you mean open <url>?',
   );
 });
 
@@ -131,7 +131,7 @@ test('close-session suggests close', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: close-session. Did you mean close?',
+      error.message === 'Unknown command. Did you mean close?',
   );
 });
 
@@ -142,7 +142,7 @@ test('screencap and capture suggest screenshot', () => {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown command: ${guess}. Did you mean screenshot?`,
+        error.message === `Unknown command. Did you mean screenshot?`,
     );
   }
 });
@@ -165,7 +165,7 @@ test('nonsense command names fall back to nearest-name suggestion or a plain err
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: frobnicate',
+      error.message === 'Unknown command.',
   );
 });
 
@@ -175,7 +175,7 @@ test('near-miss typos of real commands are suggested via edit distance', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: presss. Did you mean press?',
+      error.message === 'Unknown command. Did you mean press?',
   );
 });
 
@@ -186,7 +186,7 @@ test('a prefix match wins outright instead of bundling weaker edit-distance ties
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: clos. Did you mean close?',
+      error.message === 'Unknown command. Did you mean close?',
   );
 });
 
@@ -197,7 +197,7 @@ test('1-2 character tokens never get a nearest-name suggestion', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: ls',
+      error.message === 'Unknown command.',
   );
 });
 

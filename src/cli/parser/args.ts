@@ -178,9 +178,7 @@ export function finalizeParsedArgs(
   // However, skip this check if --help is provided, since cli.ts will handle it gracefully
   if (parsed.command && !isKnownCliCommandName(parsed.command) && !flags.help) {
     const hint = suggestCommandFor(parsed.command);
-    const message = hint
-      ? `Unknown command: ${parsed.command}. Did you mean ${hint}?`
-      : `Unknown command: ${parsed.command}`;
+    const message = hint ? `Unknown command. Did you mean ${hint}?` : 'Unknown command.';
     throw new AppError('INVALID_ARGS', message);
   }
 
@@ -306,7 +304,11 @@ function parseFlagValue(
   }
   if (definition.type === 'enum') {
     if (!definition.enumValues?.includes(value)) {
-      throw new AppError('INVALID_ARGS', `Invalid ${labelForFlag(token)}: ${value}`);
+      const allowed = definition.enumValues?.join(', ');
+      throw new AppError(
+        'INVALID_ARGS',
+        `Invalid ${labelForFlag(token)}${allowed ? `: expected one of ${allowed}` : ''}.`,
+      );
     }
     return { value, consumeNext: inlineValue === undefined };
   }
@@ -315,13 +317,19 @@ function parseFlagValue(
   }
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
-    throw new AppError('INVALID_ARGS', `Invalid ${labelForFlag(token)}: ${value}`);
+    throw new AppError('INVALID_ARGS', `Invalid ${labelForFlag(token)}: expected a number.`);
   }
   if (typeof definition.min === 'number' && parsed < definition.min) {
-    throw new AppError('INVALID_ARGS', `Invalid ${labelForFlag(token)}: ${value}`);
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid ${labelForFlag(token)}: expected a number >= ${definition.min}.`,
+    );
   }
   if (typeof definition.max === 'number' && parsed > definition.max) {
-    throw new AppError('INVALID_ARGS', `Invalid ${labelForFlag(token)}: ${value}`);
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid ${labelForFlag(token)}: expected a number <= ${definition.max}.`,
+    );
   }
   return {
     value: definition.type === 'int' ? Math.floor(parsed) : parsed,
