@@ -20,10 +20,9 @@ import type { SnapshotRuntimeExecution } from './snapshot-runtime.ts';
  * returns nothing. `lockScreen` and `unlockScreen` are the two cells `lock-screen` selects; each
  * returns only once the device reports the requested lock state, and throws otherwise. The third
  * `lock-screen` cell, `lockScreenStatus`, returns the lock state, so it is not a button: its
- * operation and binder sit below the family, and its fact is built with the family's. What
- * varies between them is which
- * owners carry the control, and that is the fact table's job, not a per-button module's: a
- * button joins this list and its owners state a cell.
+ * operation and binder sit below the family, and its fact is built alongside the family's cells.
+ * What varies between them is which owners carry the control, and that is the fact table's
+ * job, not a per-button module's: a button joins this list and its owners state a cell.
  */
 export const SYSTEM_BUTTONS = [
   'home',
