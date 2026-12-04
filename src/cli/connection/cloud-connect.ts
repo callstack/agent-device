@@ -309,7 +309,7 @@ function cloudAttempt(location: ConnectionLocation, record: CloudConnectionRecor
 /**
  * Whether the record belongs to a connect that did not finish. An earlier build closed a failed
  * connect without the marker: a proxy-front record that proposed a lease its candidate never held
- * is unfinished too.
+ * is unfinished too. A committed record, or one whose lease the connection saw end, held its lease.
  */
 function isUnfinishedConnect(
   location: ConnectionLocation,
@@ -320,7 +320,10 @@ function isUnfinishedConnect(
   return (
     record.phase === 'closing' &&
     record.hostedLeaseId !== undefined &&
+    record.target === undefined &&
+    record.receipt === undefined &&
     !state?.leaseId &&
+    state?.endedLeaseId !== record.hostedLeaseId &&
     readProxyFrontAttachment(location) !== undefined
   );
 }

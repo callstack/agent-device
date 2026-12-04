@@ -692,7 +692,7 @@ function cloudConnectionRecoveryHint(
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.rollbackFailed.reason:
-      return 'A failed connect did not confirm that the session it started has ended. Run agent-device disconnect --session <name> to finish the cleanup, or run connect again: it retries the cleanup first.';
+      return `A failed connect did not confirm that the session it started has ended. Run agent-device disconnect --session <name> to finish the cleanup, or run connect again: it retries the cleanup first. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.kindConflict.reason:
       return 'Run agent-device disconnect --session <name> first, then connect again. --force does not switch between a direct and a hosted connection.';
     default:

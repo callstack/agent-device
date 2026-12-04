@@ -4,7 +4,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
 import type { DaemonResponse } from '@agent-device/daemon-client';
-import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import {
+  readRemoteConnectionState,
+  writeRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 import { runCliCapture } from './cli-capture.ts';
 import {
   readCloudConnection,
@@ -555,6 +558,31 @@ test('disconnect retried after a stop keeps the committed best-effort lease rele
   expect((await runCliCapture(connectArgs, { env, sendToDaemon: front })).code).toBeNull();
   // A disconnect ended the booking and marked the record closing, then stopped before the release.
   const committed = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...committed, phase: 'closing', brokerReleased: true });
+
+  const ended = await runCliCapture(['disconnect', '--json'], {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'lease_release' ? { ok: true, data: { released: false } } : await front(req),
+  });
+  expect(ended.code, ended.stdout).toBeNull();
+  expect(readCloudConnection(location)).toBeNull();
+  expect(readRemoteConnectionState(location)).toBeNull();
+});
+
+test('a retried committed disconnect whose lease ended keeps the best-effort teardown', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  stubCloudApi(proxyFrontDevice);
+  const front = withLeaseAllocation();
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon: front })).code).toBeNull();
+  // The lease ended under the committed connection; the receipt was already delivered.
+  const { receipt: _receipt, target: _target, ...committed } = readCloudConnection(location)!;
+  const { leaseId: _leaseId, ...state } = readRemoteConnectionState(location)!;
+  writeRemoteConnectionState({
+    stateDir: location.stateDir,
+    state: { ...state, endedLeaseId: committed.hostedLeaseId },
+  });
   writeCloudConnection(location, { ...committed, phase: 'closing', brokerReleased: true });
 
   const ended = await runCliCapture(['disconnect', '--json'], {
