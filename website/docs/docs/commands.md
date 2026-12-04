@@ -976,6 +976,8 @@ Handle system alerts:
 
 ## Interactions
 
+On Android, `press --double-tap` and `click --double-tap` send both taps in one device-side gesture through the snapshot helper.
+
 <!-- generated:command click -->
 
 Click or tap a UI target.

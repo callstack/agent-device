@@ -19,6 +19,7 @@ export const ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT: AndroidSnapshotHelperArti
     packageName: SNAPSHOT_HELPER_PACKAGE,
     versionCode: 13003,
     instrumentationRunner: `${SNAPSHOT_HELPER_PACKAGE}/.SnapshotInstrumentation`,
+    helperApiVersion: 3,
     minSdk: 23,
     targetSdk: 36,
     outputFormat: 'uiautomator-xml',

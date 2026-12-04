@@ -9,6 +9,10 @@ import { writeZipFixture } from '@agent-device/host-kit/archive-fixtures';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 const repo = path.resolve(import.meta.dirname, '../..');
+const HELPER_PROTOCOL_SOURCE = path.join(
+  repo,
+  'android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/HelperProtocol.java',
+);
 const workflows = ['release-ios-runner.yml', 'release-android-snapshot-helper.yml'];
 const test = vitestTest.skipIf(process.platform === 'win32');
 
@@ -110,6 +114,14 @@ function fixture(sdk: 'iphonesimulator' | 'watchsimulator' = 'iphonesimulator') 
   ]) {
     fs.copyFileSync(path.join(repo, 'scripts', name), path.join(scripts, name));
   }
+  // The packaging script reads the helper's wire version from its source, so the staged project
+  // carries that one source file at the path a real checkout has.
+  const stagedHelperProtocol = path.join(
+    root,
+    'android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/HelperProtocol.java',
+  );
+  fs.mkdirSync(path.dirname(stagedHelperProtocol), { recursive: true });
+  fs.copyFileSync(HELPER_PROTOCOL_SOURCE, stagedHelperProtocol);
   for (const name of [
     'mkdir',
     'dirname',
@@ -402,6 +414,14 @@ for (const [version, tag] of [
             assert.equal(manifest.minSdk, 23);
             assert.equal(manifest.targetSdk, 36);
             assert.equal(manifest.apkUrl, assetUrl(manifest.assetName));
+            assert.equal(
+              manifest.helperApiVersion,
+              Number(
+                /HELPER_API_VERSION = "(\d+)"/.exec(
+                  fs.readFileSync(HELPER_PROTOCOL_SOURCE, 'utf8'),
+                )?.[1],
+              ),
+            );
           } else {
             assert.equal(
               manifest.serviceComponent,

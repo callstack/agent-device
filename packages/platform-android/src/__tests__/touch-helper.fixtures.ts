@@ -15,6 +15,7 @@ export const ANDROID_TOUCH_HELPER_MANIFEST = {
   packageName: 'com.callstack.agentdevice.snapshothelper',
   versionCode: 17000,
   instrumentationRunner: 'com.callstack.agentdevice.snapshothelper/.SnapshotInstrumentation',
+  helperApiVersion: 3,
   statusProtocol: 'android-snapshot-helper-v1' as const,
 };
 
