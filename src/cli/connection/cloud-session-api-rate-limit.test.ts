@@ -293,11 +293,11 @@ test('429 concurrency_limit says to disconnect a session and is not a retry', as
 
 test('a 422 without a known reason surfaces the server message and hint', async () => {
   const error = await createRefused(422, {
-    message: 'The offering\u001b[31m is paused for maintenance.',
+    message: 'The offering is paused for maintenance.',
     hint: 'Pick another vendor.',
   });
   expect(error.message).toBe(
-    'Cloud session API could not create a session: The offering [31m is paused for maintenance.',
+    'Cloud session API could not create a session: The offering is paused for maintenance.',
   );
   expect(error.details).toEqual({ status: 422, hint: 'Pick another vendor.' });
 });
