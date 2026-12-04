@@ -90,7 +90,6 @@ test('a press whose tap point reaches another element is refused as covered befo
     {
       node: TREE.nodes[3],
       point: { x: 201, y: 636 },
-      nestedTouchControl: false,
     },
   ]);
   assert.deepEqual(taps, []);
@@ -108,7 +107,7 @@ test('a nested control whose tap point reaches another element is refused as not
     assert.equal(details?.coveredBy, undefined, 'the recovery is to reveal the control');
     return true;
   });
-  assert.equal(probes[0]?.nestedTouchControl, true);
+  assert.equal(probes.length, 1);
   assert.deepEqual(taps, []);
 });
 

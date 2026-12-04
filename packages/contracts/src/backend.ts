@@ -46,8 +46,6 @@ export type TouchReceiverVerdict =
 export type TouchReceiverTarget = Readonly<{
   node: Pick<SnapshotNode, 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
   point: Point;
-  /** The target is a touch control nested in a larger touch control of its tree. */
-  nestedTouchControl: boolean;
 }>;
 
 export type BackendCommandContext = {

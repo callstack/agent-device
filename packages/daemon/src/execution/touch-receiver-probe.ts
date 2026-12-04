@@ -75,10 +75,6 @@ function normalizedText(text: string | undefined): string {
   return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
 }
 
-/**
- * A simulator reads every press. A physical device reads only a control nested in a larger touch
- * control, since each read there is a device round trip.
- */
 export async function probeIosTouchReceiver(params: {
   session: SessionState;
   target: TouchReceiverTarget;
@@ -87,9 +83,6 @@ export async function probeIosTouchReceiver(params: {
   signal?: AbortSignal;
 }): Promise<TouchReceiverVerdict> {
   const { session, target, querySelector, execution, signal } = params;
-  if (session.device.kind !== 'simulator' && !target.nestedTouchControl) {
-    return { kind: 'inapplicable' };
-  }
   try {
     const { touchReceiver } = await querySelector({
       probe: 'touchReceiver',

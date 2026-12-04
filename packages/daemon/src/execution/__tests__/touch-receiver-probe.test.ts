@@ -27,15 +27,11 @@ type ProbeQuery = (input: QuerySelectorInput) => Promise<QuerySelectorResult>;
 
 function probe(
   querySelector: ProbeQuery,
-  options: { device?: DeviceInfo; nestedTouchControl?: boolean; signal?: AbortSignal } = {},
+  options: { device?: DeviceInfo; signal?: AbortSignal } = {},
 ) {
   return probeIosTouchReceiver({
     session: { ...makeSession(options.device), appBundleId: 'com.example.demo' },
-    target: {
-      node: INCREMENT,
-      point: { x: 201, y: 232 },
-      nestedTouchControl: options.nestedTouchControl ?? false,
-    },
+    target: { node: INCREMENT, point: { x: 201, y: 232 } },
     querySelector,
     execution: { requestId: 'req-1' },
     ...(options.signal ? { signal: options.signal } : {}),
@@ -177,16 +173,14 @@ test('probeIosTouchReceiver: asks the hit test at the tap point with the app sco
   });
 });
 
-test('probeIosTouchReceiver: a physical device reads only a nested touch control', async () => {
-  const device = IOS_DEVICE;
+test('probeIosTouchReceiver: a physical device reads every press', async () => {
   const querySelector = vi.fn<ProbeQuery>(async () => ({
     found: false,
     touchReceiver: measured({ identifier: 'row', rect: SCREEN }),
   }));
 
-  assert.deepEqual(await probe(querySelector, { device }), { kind: 'inapplicable' });
-  assert.equal(querySelector.mock.calls.length, 0);
-  assert.equal((await probe(querySelector, { device, nestedTouchControl: true })).kind, 'other');
+  assert.equal((await probe(querySelector, { device: IOS_DEVICE })).kind, 'other');
+  assert.equal(querySelector.mock.calls.length, 1);
 });
 
 test('probeIosTouchReceiver: a failed read is unknown', async () => {

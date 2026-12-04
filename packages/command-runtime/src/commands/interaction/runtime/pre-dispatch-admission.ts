@@ -247,14 +247,11 @@ async function refuseUnreachedTarget(
   const { node, point } = resolved;
   const rect = node?.rect;
   if (!node || !rect || !point) return;
-  const nodes = resolved.preAction?.nodes;
-  const nestedTouchControl = Boolean(nodes && isNestedTouchControl(nodes, node));
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
         point,
-        nestedTouchControl,
       }),
     'deadline',
   );
@@ -262,8 +259,11 @@ async function refuseUnreachedTarget(
     case 'target':
     case 'inapplicable':
       return;
-    case 'other':
-      if (!nestedTouchControl) throw coveredRefusal(resolved, node, action, verdict.receiver);
+    case 'other': {
+      const nodes = resolved.preAction?.nodes;
+      if (!nodes || !isNestedTouchControl(nodes, node)) {
+        throw coveredRefusal(resolved, node, action, verdict.receiver);
+      }
       throw targetRefusal(
         resolved,
         node,
@@ -271,6 +271,7 @@ async function refuseUnreachedTarget(
         'is not hittable: a tap would land on another element.',
         'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
       );
+    }
     case 'unknown':
       throw targetRefusal(
         resolved,
