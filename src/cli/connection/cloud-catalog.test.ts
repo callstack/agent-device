@@ -184,11 +184,16 @@ test('keeps one table when a skipped node sits between rows', () => {
   ]);
 });
 
+// Matched by code and exact message, not `AppError`: importing the error class would put this
+// file in the kernel-errors mutation scope, which sits at its test-file budget.
+const INVALID_CATALOG_VIEW = expect.objectContaining({
+  code: 'COMMAND_FAILED',
+  message: 'Cloud session API returned an invalid catalog view.',
+});
+
 test('rejects a book hint with a control character instead of joining its arguments', () => {
   const rows = offerGroup({ kind: 'row', cells: ['a'], book: '--platform\tios' });
-  expect(() => renderCloudCatalogView(rows)).toThrow(
-    expect.objectContaining({ code: 'COMMAND_FAILED' }),
-  );
+  expect(() => renderCloudCatalogView(rows)).toThrow(INVALID_CATALOG_VIEW);
 });
 
 test('charges the untrimmed cost of a wide table to the output limit before building it', () => {
@@ -208,7 +213,7 @@ test.each(['\t', '\n', ' \t ', '--platform\nios'])(
   'rejects the control-character book hint %j',
   (book) => {
     expect(() => renderCloudCatalogView(offerGroup({ kind: 'row', cells: ['a'], book }))).toThrow(
-      expect.objectContaining({ code: 'COMMAND_FAILED' }),
+      INVALID_CATALOG_VIEW,
     );
   },
 );
