@@ -30,6 +30,7 @@ export {
   inspectProcessLock,
   readProcessLock,
   withProcessLock,
+  withProcessGuardSync,
   type ProcessLockAcquisition,
   type ProcessLockAttempt,
   type ProcessLockInspection,
