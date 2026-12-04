@@ -36,7 +36,17 @@ async function runCatalogPreflight(
   if (positionals.length !== (positionals[1] === 'list' ? 2 : 1)) {
     throw new AppError('INVALID_ARGS', 'A catalog listing accepts no additional arguments.');
   }
-  const allowed = ['config', 'stateDir', 'live', 'json', 'platform', 'form', 'osVersion', 'device'];
+  const allowed = [
+    'config',
+    'stateDir',
+    'live',
+    'json',
+    'platform',
+    'form',
+    'osVersion',
+    'device',
+    'vendor',
+  ];
   const invalid = providedFlags.find(({ key }) => !allowed.includes(key));
   if (invalid) {
     throw new AppError('INVALID_ARGS', `${invalid.token} is unavailable for a catalog listing.`);
@@ -62,6 +72,7 @@ async function runCatalogPreflight(
       form: flags.form,
       os: flags.osVersion ?? defaults.configFileFlags.osVersion,
       device: flags.device ?? defaults.configFileFlags.device,
+      vendor: flags.vendor,
     },
     json: flags.json,
   });
