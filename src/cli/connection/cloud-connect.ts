@@ -14,10 +14,10 @@ import {
   createCloudSession,
   deleteCloudSession,
   lookupCloudSession,
-  postCloudReadinessReceipt,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from './cloud-session-api.ts';
+import { postCloudReadinessReceipt } from './cloud-readiness-receipt.ts';
 import type { CloudReceiptDevice } from './cloud-session-labels.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {

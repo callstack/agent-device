@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
-import { createCloudSession, postCloudReadinessReceipt } from './cloud-session-api.ts';
+import { createCloudSession } from './cloud-session-api.ts';
+import { postCloudReadinessReceipt } from './cloud-readiness-receipt.ts';
 import { cloudReceiptDevice } from './cloud-session-labels.ts';
 
 const testBudget = () => startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS });
@@ -170,4 +171,25 @@ test('a create carries the session name only as a safe label, and keeps the same
   }));
   expect(sent[0]).toEqual({ key: 'cloud-key', body: { ...request, sessionName: 'qa.run-1' } });
   expect(sent[1]).toEqual({ key: 'cloud-key', body: request });
+});
+
+test('a receipt device refused with 422 falls back to the time alone, and keeps it when that fails', async () => {
+  const device = { model: 'Pixel 9' };
+  const statuses = [422, 503, 422, 400];
+  const fetchMock = vi.fn(
+    async (_url: URL, _init: RequestInit) => new Response(null, { status: statuses.shift() }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(
+    postCloudReadinessReceipt(access, response.id, 'cloud-key', 10, device),
+  ).resolves.toBe('unconfirmed');
+  await expect(
+    postCloudReadinessReceipt(access, response.id, 'cloud-key', 10, device),
+  ).resolves.toBe('rejected');
+  expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+    { elapsedMs: 10, device },
+    { elapsedMs: 10 },
+    { elapsedMs: 10, device },
+    { elapsedMs: 10 },
+  ]);
 });

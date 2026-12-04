@@ -40,7 +40,7 @@ import {
   unexpectedCloudApiAnswer,
 } from '../cloud-response.ts';
 import { CLOUD_SETUP_REASONS, setupRequired } from './cloud-setup-required.ts';
-import { cloudSessionLabel, type CloudReceiptDevice } from './cloud-session-labels.ts';
+import { cloudSessionLabel } from './cloud-session-labels.ts';
 export const CLOUD_SESSION_API_REASONS = {
   // The app URL is not a valid HTTPS archive reference.
   appUrlFormat: { reason: 'cloud_invalid_app_url', commands: ['connect'] },
@@ -68,7 +68,11 @@ export const CLOUD_SESSION_API_REASONS = {
   sessionNotFound: { reason: 'cloud_session_not_found', commands: ['disconnect', 'connect'] },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
-type CloudAccess = { cloudBaseUrl: string; accessToken: string; credentials?: ReadonlySet<string> };
+export type CloudAccess = {
+  cloudBaseUrl: string;
+  accessToken: string;
+  credentials?: ReadonlySet<string>;
+};
 
 export type CreatedCloudSession = {
   binding: Omit<CloudSessionBinding, 'generation'>;
@@ -77,9 +81,7 @@ export type CreatedCloudSession = {
   fallbackFrom?: string[];
 };
 
-const READINESS_RECEIPT_TIMEOUT_MS = 2_000;
-
-const SESSIONS_PATH = '/v1/sessions';
+export const SESSIONS_PATH = '/v1/sessions';
 const PRELOADED_SESSIONS_PATH = '/v1/sessions/preloaded';
 const BOUNDED_SESSIONS_PATH = '/v1/sessions/bounded';
 const MAX_USD_WHOLE_DIGITS = 13;
@@ -764,44 +766,6 @@ function formatUsdMicros(micros: string): string {
     .padStart(USD_FRACTION_DIGITS, '0')
     .replace(/0+$/, '');
   return `${negative ? '-' : ''}$${whole}.${fraction.padEnd(2, '0')}`;
-}
-
-export type ReadinessReceiptOutcome = 'accepted' | 'rejected' | 'unconfirmed';
-
-/**
- * Reports one readiness observation with the original create key. 204 accepts it, also on replay;
- * 404, 409 and 422 reject it for good. Any other answer leaves the receipt for a later attempt.
- */
-export async function postCloudReadinessReceipt(
-  access: CloudAccess,
-  id: string,
-  key: string,
-  elapsedMs: number | null,
-  device?: CloudReceiptDevice,
-): Promise<ReadinessReceiptOutcome> {
-  if (!isSessionId(id)) throw invalidSession();
-  assertSafeAllocationId(id, access);
-  try {
-    const response = await fetchCloudApi(
-      new URL(`${SESSIONS_PATH}/${id}/readiness`, access.cloudBaseUrl),
-      {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${access.accessToken}`,
-          'content-type': 'application/json',
-          'Idempotency-Key': key,
-        },
-        body: JSON.stringify({ elapsedMs, ...(device ? { device } : {}) }),
-        signal: AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
-      },
-    );
-    await response.body?.cancel().catch(() => undefined);
-    if (response.status === 204 || response.status === 200) return 'accepted';
-    if ([404, 409, 422].includes(response.status)) return 'rejected';
-    return 'unconfirmed';
-  } catch {
-    return 'unconfirmed';
-  }
 }
 
 export async function deleteCloudSession(access: CloudAccess, id: string): Promise<void> {
