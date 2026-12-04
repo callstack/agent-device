@@ -1,5 +1,4 @@
 import { expect, test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { readCliBatchStepsJson } from './batch-steps.ts';
 import { createBatchCommandMetadata } from './metadata.ts';
@@ -17,12 +16,11 @@ const batchWriterInput = (steps: unknown): CommandInput => ({ steps }) as Comman
 
 // A client tells these refusals apart by the typed reason and keys in details,
 // never by message text; every assertion below pins that data next to the text.
-function refusalOf(fn: () => unknown): AppError {
+function refusalOf(fn: () => unknown): unknown {
   try {
     fn();
   } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
+    return error;
   }
   throw new Error('Expected the call to refuse');
 }
@@ -50,15 +48,18 @@ test('a screenshot step accepts out as the structured spelling of path', () => {
 });
 
 test('a step field written at the top level is refused with its destination', () => {
-  const refusal = refusalOf(() =>
+  expect(() =>
     readCliBatchStepsJson('[{"command":"press","settle":true,"input":{"ref":"@e1"}}]'),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      message: expect.stringContaining("Pass settle inside the step's input."),
+      details: expect.objectContaining({
+        reason: 'batch_step_misplaced_input_key',
+        keys: ['settle'],
+      }),
+    }),
   );
-  expect(refusal.code).toBe('INVALID_ARGS');
-  expect(refusal.message).toContain("Pass settle inside the step's input.");
-  expect(refusal.details).toMatchObject({
-    reason: 'batch_step_misplaced_input_key',
-    keys: ['settle'],
-  });
   // The shared reader sits inside the family registry's import subtree, so it
   // cannot name the nested command's fields; its refusal carries the shape
   // hint, and no misplaced reason: that reason marks a refusal that names a
@@ -75,44 +76,39 @@ test('a step field written at the top level is refused with its destination', ()
       steps: [{ command: 'press', settle: true, input: { ref: '@e1' } }],
     }),
   );
-  expect(unplaced.details?.reason).toBeUndefined();
+  expect(unplaced).not.toHaveProperty('details.reason');
 });
 
 test('an undeclared input key is refused with the closest accepted key', () => {
-  const refusal = refusalOf(() =>
+  expect(() =>
     readCliBatchStepsJson('[{"command":"press","input":{"ref":"@e1","setle":true}}]'),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      message: expect.stringContaining('Did you mean settle?'),
+      details: expect.objectContaining({
+        reason: 'batch_step_unknown_input_key',
+        unknownKeys: ['setle'],
+        suggestion: 'settle',
+      }),
+    }),
   );
-  expect(refusal.code).toBe('INVALID_ARGS');
-  expect(refusal.message).toContain('Did you mean settle?');
-  expect(refusal.details).toMatchObject({
-    reason: 'batch_step_unknown_input_key',
-    unknownKeys: ['setle'],
-    suggestion: 'settle',
-  });
 });
 
 test('the daemon projection refuses an undeclared step input key before preparation', async () => {
   const writer = createBatchDaemonWriter(async () => {
     throw new Error('prepare must not run for a refused step');
   });
-  const refusal = (await writer(
-    batchWriterInput([{ command: 'press', input: { ref: '@e1', setle: true } }]),
-    host,
-  ).then(
-    () => {
-      throw new Error('Expected the projection to refuse');
+  await expect(
+    writer(batchWriterInput([{ command: 'press', input: { ref: '@e1', setle: true } }]), host),
+  ).rejects.toMatchObject({
+    code: 'INVALID_ARGS',
+    message: 'Batch step 1 input has unknown field(s): setle. Did you mean settle?',
+    details: {
+      reason: 'batch_step_unknown_input_key',
+      unknownKeys: ['setle'],
+      suggestion: 'settle',
     },
-    (error: unknown) => error,
-  )) as AppError;
-  expect(refusal).toBeInstanceOf(AppError);
-  expect(refusal.code).toBe('INVALID_ARGS');
-  expect(refusal.message).toBe(
-    'Batch step 1 input has unknown field(s): setle. Did you mean settle?',
-  );
-  expect(refusal.details).toMatchObject({
-    reason: 'batch_step_unknown_input_key',
-    unknownKeys: ['setle'],
-    suggestion: 'settle',
   });
 });
 
