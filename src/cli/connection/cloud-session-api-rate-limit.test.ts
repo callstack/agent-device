@@ -315,3 +315,12 @@ test('a server message that echoes the access token is an invalid session answer
   expect(error.details.reason).toBe('cloud_session_invalid');
   expect(JSON.stringify(error)).not.toContain('test-cloud-key');
 });
+
+test.each(['message', 'detail', 'hint'])(
+  'a credential cut at the display limit of %s is still an invalid session answer',
+  async (field) => {
+    const error = await createRefused(422, { [field]: `${'x'.repeat(499)}test-cloud-key` });
+    expect(error.details.reason).toBe('cloud_session_invalid');
+    expect(JSON.stringify(error)).not.toContain('xt');
+  },
+);

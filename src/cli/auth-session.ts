@@ -35,6 +35,8 @@ const MAX_CLI_SESSION_TOKEN_EXCHANGES = 2;
 const CLI_SESSION_REASONS = {
   // The cloud answered a refresh by reporting the stored session revoked.
   revoked: { reason: 'cli_session_revoked', commands: ['connect'] },
+  // auth login could not reach the cloud to confirm the stored session.
+  unverified: { reason: 'cli_session_unverified', commands: ['auth'] },
   // The refresh answered without an access token, so the CLI has nothing to send.
   tokenless: { reason: 'cli_session_refresh_unanswered', commands: ['connect'] },
   // The directory holding the session file cannot be written, so its lock cannot be taken.
@@ -475,17 +477,35 @@ export function summarizeCliSession(options: { stateDir: string; now?: () => num
 }
 
 /**
- * The stored CLI session that `auth login` keeps instead of signing in again: unexpired and issued
- * by the configured cloud origin.
+ * The stored CLI session that `auth login` keeps instead of signing in again: unexpired, issued by
+ * the configured cloud origin, and accepted by that cloud for one token exchange. A session the cloud
+ * refuses is not reusable, so the login proceeds. A cloud that cannot be asked fails the login,
+ * because the session can be neither confirmed nor replaced.
  */
 export async function readReusableCliSession(options: {
   stateDir: string;
   env: EnvMap;
-  now?: () => number;
+  flags: CliFlags;
+  io?: AuthIo;
 }): Promise<ReturnType<typeof summarizeCliSession> | undefined> {
-  const status = summarizeCliSession(options);
+  const status = summarizeCliSession({ stateDir: options.stateDir, now: options.io?.now });
   if (!status.authenticated || status.expired) return undefined;
-  return status.cloudBaseUrl === (await resolveCloudBaseUrl(options.env)) ? status : undefined;
+  if (status.cloudBaseUrl !== (await resolveCloudBaseUrl(options.env))) return undefined;
+  try {
+    if (!(await resolveCliSessionAccess(options))) return undefined;
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'UNAUTHORIZED') return undefined;
+    throw new AppError(
+      'COMMAND_FAILED',
+      'The stored cloud CLI session could not be verified.',
+      {
+        reason: CLI_SESSION_REASONS.unverified.reason,
+        hint: 'Check the connection to the cloud and retry, or run agent-device auth login --force.',
+      },
+      error,
+    );
+  }
+  return summarizeCliSession({ stateDir: options.stateDir, now: options.io?.now });
 }
 
 export async function resolveCliSessionAccess(options: {

@@ -23,7 +23,7 @@ export const authCommand: ClientCommandHandler = async ({ positionals, flags, ho
   if (subcommand === 'login') {
     const existing = flags.force
       ? undefined
-      : await readReusableCliSession({ stateDir, env: host.env });
+      : await readReusableCliSession({ stateDir, env: host.env, flags });
     if (existing) {
       const data = { ...existing, alreadyAuthenticated: true };
       await writeCommandOutput(flags, data, () =>

@@ -324,11 +324,24 @@ const NON_INTERACTIVE_ENV = {
   CI: 'true',
 };
 
-test('auth login in a non-interactive shell reports a valid stored session and exits 0', async () => {
+function stubRefresh(answer: () => Response | Promise<Response>) {
+  const paths: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: URL | RequestInfo) => {
+      paths.push(new URL(String(input)).pathname);
+      return await answer();
+    }),
+  );
+  return paths;
+}
+
+test('auth login in a non-interactive shell reports a session the cloud accepts and exits 0', async () => {
   const stateDir = mkdtempForTestSync('agent-device-auth-login-existing-');
   writeStoredCliSession(stateDir, { accountId: 'acct-9', expiresAt: '2099-01-01T00:00:00.000Z' });
-  const fetchMock = vi.fn();
-  vi.stubGlobal('fetch', fetchMock);
+  const paths = stubRefresh(() =>
+    jsonResponse({ accessToken: 'access-token-live', expiresAt: '2099-01-01T00:00:00.000Z' }),
+  );
 
   const text = await runCliCapture(['auth', 'login', '--state-dir', stateDir], {
     env: NON_INTERACTIVE_ENV,
@@ -342,14 +355,46 @@ test('auth login in a non-interactive shell reports a valid stored session and e
     env: NON_INTERACTIVE_ENV,
   });
   assert.equal(json.code, null);
+  const { data } = JSON.parse(json.stdout);
   assert.deepEqual(
-    {
-      alreadyAuthenticated: JSON.parse(json.stdout).data.alreadyAuthenticated,
-      accountId: JSON.parse(json.stdout).data.accountId,
-    },
+    { alreadyAuthenticated: data.alreadyAuthenticated, accountId: data.accountId },
     { alreadyAuthenticated: true, accountId: 'acct-9' },
   );
-  assert.equal(fetchMock.mock.calls.length, 0);
+  assert.deepEqual(paths, [
+    '/api/control-plane/cli-session/refresh',
+    '/api/control-plane/cli-session/refresh',
+  ]);
+});
+
+test.each([
+  ['a 401', () => new Response('{}', { status: 401 })],
+  ['a 403', () => new Response('{}', { status: 403 })],
+  ['a revocation', () => jsonResponse({ status: 'revoked' })],
+])('auth login treats %s from the cloud as no session', async (_, answer) => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-revoked-');
+  writeStoredCliSession(stateDir, { expiresAt: '2099-01-01T00:00:00.000Z' });
+  stubRefresh(answer);
+  const result = await runCliCapture(['auth', 'login', '--state-dir', stateDir], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /cannot perform interactive login in CI/);
+  assert.doesNotMatch(result.stdout, /Already authenticated/);
+});
+
+test('auth login says a session it cannot verify was not verified', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-login-offline-');
+  writeStoredCliSession(stateDir, { expiresAt: '2099-01-01T00:00:00.000Z' });
+  stubRefresh(() => {
+    throw new TypeError('fetch failed');
+  });
+  const result = await runCliCapture(['auth', 'login', '--state-dir', stateDir, '--json'], {
+    env: NON_INTERACTIVE_ENV,
+  });
+  assert.equal(result.code, 1);
+  const { error } = JSON.parse(result.stdout);
+  assert.equal(error.message, 'The stored cloud CLI session could not be verified.');
+  assert.equal(error.details.reason, 'cli_session_unverified');
 });
 
 test.each([

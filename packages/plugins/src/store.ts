@@ -449,31 +449,7 @@ async function stagePlugin(
     await installInProject(stage.project, env, undefined, expectedVersion !== undefined);
   } catch (error) {
     if (!expectedVersion) throw error;
-    const failure = normalizeError(error);
-    const npmCode =
-      readNpmErrorCode(failure.details?.stdout) ?? readNpmErrorCode(failure.details?.stderr);
-    const unavailable = npmCode === 'ETARGET' || npmCode === 'E404';
-    throw new AppError(
-      failure.code,
-      npmCode === 'ETARGET'
-        ? `${name}@${expectedVersion}, the release that matches this agent-device, is not published.`
-        : `Could not install ${name}@${expectedVersion}: ${failure.message}`,
-      {
-        ...failure.details,
-        ...(unavailable
-          ? {
-              reason: PLUGIN_STORE_REASONS.versionResolutionFailed.reason,
-              hint:
-                npmCode === 'ETARGET'
-                  ? await unpublishedReleaseHint(name, coreVersion)
-                  : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
-            }
-          : {}),
-        package: name,
-        version: expectedVersion,
-      },
-      error,
-    );
+    throw await pinnedInstallFailure(error, name, expectedVersion, coreVersion);
   }
   const directory = installationDirectory(stage.home, name, stage.installation);
   const installation = await describeInstallation(name, directory, {
@@ -487,6 +463,44 @@ async function stagePlugin(
       `Expected ${name}@${expectedVersion}, installed ${installation.version}.`,
     );
   installation.assertCompatibleHost();
+}
+
+/** A failed install of the release the core pinned, with guidance for a release npm lacks. */
+async function pinnedInstallFailure(
+  error: unknown,
+  name: string,
+  expectedVersion: string,
+  coreVersion: string,
+): Promise<AppError> {
+  const failure = normalizeError(error);
+  const npmError = readNpmError(failure.details?.stdout) ?? readNpmError(failure.details?.stderr);
+  const npmCode = npmError?.code;
+  const unavailable = npmCode === 'ETARGET' || npmCode === 'E404';
+  // Only a missing target that npm names as the pinned release is this plugin's own; any other is a
+  // dependency of it.
+  const unpublished =
+    npmCode === 'ETARGET' &&
+    npmError?.summary?.trim().replace(/\.$/, '').endsWith(` ${name}@${expectedVersion}`) === true;
+  return new AppError(
+    failure.code,
+    unpublished
+      ? `${name}@${expectedVersion}, the release that matches this agent-device, is not published.`
+      : `Could not install ${name}@${expectedVersion}: ${failure.message}`,
+    {
+      ...failure.details,
+      ...(unavailable
+        ? {
+            reason: PLUGIN_STORE_REASONS.versionResolutionFailed.reason,
+            hint: unpublished
+              ? await unpublishedReleaseHint(name, coreVersion)
+              : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
+          }
+        : {}),
+      package: name,
+      version: expectedVersion,
+    },
+    error,
+  );
 }
 
 /** A first-party plugin that npm lacks at the core's version ships in a later core release. */
@@ -522,11 +536,14 @@ async function nameResolvedRelease(
   );
 }
 
-function readNpmErrorCode(output: unknown): string | undefined {
+function readNpmError(output: unknown): { code: string; summary?: string } | undefined {
   if (typeof output !== 'string') return undefined;
   try {
-    const code: unknown = JSON.parse(output)?.error?.code;
-    return typeof code === 'string' ? code : undefined;
+    const error: unknown = JSON.parse(output)?.error;
+    if (!isRecord(error) || typeof error.code !== 'string') return undefined;
+    return typeof error.summary === 'string'
+      ? { code: error.code, summary: error.summary }
+      : { code: error.code };
   } catch {
     return undefined;
   }

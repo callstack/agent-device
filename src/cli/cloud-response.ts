@@ -105,6 +105,21 @@ export function isCloudText(value: unknown): value is string {
 }
 
 const MAX_SERVER_TEXT_LENGTH = 500;
+const SERVER_PROSE = new WeakMap<object, readonly unknown[]>();
+
+/**
+ * Keeps the untruncated server fields a failure was built from. A credential check reads them,
+ * because a credential cut at the display limit leaves a prefix no displayed field still matches.
+ */
+export function recordCloudServerProse<T extends object>(error: T, fields: readonly unknown[]): T {
+  SERVER_PROSE.set(error, fields);
+  return error;
+}
+
+/** The untruncated server fields recorded for a failure, if any. */
+export function cloudServerProse(error: object): readonly unknown[] | undefined {
+  return SERVER_PROSE.get(error);
+}
 
 /** Server prose for a terminal: control characters become spaces, and long text is cut. */
 export function readCloudServerText(value: unknown): string | undefined {

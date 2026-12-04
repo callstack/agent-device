@@ -27,12 +27,14 @@ import {
   canonicalCloudTimestamp,
   readBoundedCloudJson,
   containsCloudCredential,
+  cloudServerProse,
   cloudUrlContainsCredential,
   fetchCloudApi,
   isCloudTextArray,
   isUnexpectedCloudApiAnswer,
   readCloudJsonResponse,
   readCloudServerText,
+  recordCloudServerProse,
   requireCloudApiAnswer,
   unexpectedCloudApiAnswer,
 } from '../cloud-response.ts';
@@ -452,7 +454,8 @@ async function requestCreateResponse(
     return await readCreateResponse(response, needs, url);
   } catch (error) {
     if (!(error instanceof AppError)) return RETRY_CREATION;
-    if (containsCloudCredential([error.message, error.details], credentials)) {
+    const prose = cloudServerProse(error);
+    if (containsCloudCredential([error.message, error.details, prose], credentials)) {
       throw invalidSession();
     }
     if (observeInitialRejection && isInitialCreateRejection(error)) observeInitialRejection();
@@ -595,13 +598,15 @@ function genericCreateRejection(
 ): AppError {
   const explanation = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
   const hint = readCloudServerText(body?.hint);
-  return new AppError(
-    'COMMAND_FAILED',
-    explanation
-      ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}`
-      : CREATE_REJECTED_MESSAGE,
-    { status, ...(reason ? { reason } : {}), ...(hint ? { hint } : {}) },
-  );
+  const message = explanation
+    ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}`
+    : CREATE_REJECTED_MESSAGE;
+  const error = new AppError('COMMAND_FAILED', message, {
+    status,
+    ...(reason ? { reason } : {}),
+    ...(hint ? { hint } : {}),
+  });
+  return recordCloudServerProse(error, [body?.message, body?.detail, body?.hint]);
 }
 
 function appSourceUnsupported(status: 400 | 404 | 405): AppError {
