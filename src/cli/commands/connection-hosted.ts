@@ -163,7 +163,8 @@ export async function connectHostedCloud(
   readCloudSessionRequest(vendor ? { ...flags, platform: 'android' } : flags);
   const timings = startConnectTimings();
   try {
-    // Sign-in time is outside the budget: the clock starts once a credential is in hand.
+    // Sign-in time is outside the budget: the clock and the Ctrl-C scope start once a credential is
+    // in hand, and cover every request after it, the catalog read for a vendor's platform included.
     const access = await timings.measure('auth', () =>
       resolveHostedCloudAccess({
         env: host.env,
@@ -172,15 +173,17 @@ export async function connectHostedCloud(
         interactive: true,
       }),
     );
-    if (vendor) flags.platform = await inferVendorPlatform(access, vendor);
-    return await connectSignedIn(params, location, { ...options, access, timings });
+    return await connectSignedIn(params, location, { ...options, access, timings, vendor });
   } finally {
     // A failed connect reports the stages it ran too.
     reportConnectTimings(timings, location.session);
   }
 }
 
-/** Spends one budget on the lock, allocation, lease, readiness check and publication. */
+/**
+ * Spends one budget on the vendor's platform lookup, the lock, allocation, lease, readiness check
+ * and publication.
+ */
 async function connectSignedIn(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
@@ -190,6 +193,7 @@ async function connectSignedIn(
     activeConnectionConflict: (previous: RemoteConnectionState) => AppError;
     access: HostedCloudAccess;
     timings: ConnectTimings;
+    vendor?: string;
   },
 ): Promise<boolean> {
   const { flags, host } = params;
@@ -201,8 +205,11 @@ async function connectSignedIn(
     totalMs: HOSTED_CONNECT_BUDGET_MS,
     cancel: interrupt.signal,
   });
-  const endLockWait = timings.begin('lock');
   try {
+    if (options.vendor) {
+      flags.platform = await inferVendorPlatform(access, options.vendor, budget);
+    }
+    const endLockWait = timings.begin('lock');
     const connected = await withConnectionLock(
       location.stateDir,
       location.session,
@@ -263,21 +270,34 @@ async function connectSignedIn(
   }
 }
 
-/** The one platform a vendor offers, or a refusal that lists what it offers. */
+/**
+ * The one platform a vendor offers that `connect cloud` can book, or a refusal that lists the
+ * bookable ones, or says there are none. The catalog read spends the connect budget.
+ */
 async function inferVendorPlatform(
   access: HostedCloudAccess,
   vendor: string,
+  budget: ConnectBudget,
 ): Promise<'ios' | 'android'> {
-  const platforms = await catalogVendorPlatforms(access, vendor);
-  const [only] = platforms;
-  if (platforms.length === 1 && (only === 'ios' || only === 'android')) return only;
+  let platforms: string[];
+  try {
+    platforms = await catalogVendorPlatforms(access, vendor, { signal: budget.signal });
+  } catch (error) {
+    throw budget.stopError('catalog', error) ?? error;
+  }
+  const bookable = platforms.filter(
+    (platform): platform is 'ios' | 'android' => platform === 'ios' || platform === 'android',
+  );
+  if (bookable.length === 1) return bookable[0]!;
   throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.', {
     vendor,
     platforms,
     hint:
-      platforms.length > 0
-        ? `Vendor ${vendor} offers ${platforms.join(', ')}. Pass --platform with one of them.`
-        : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
+      bookable.length > 0
+        ? `Vendor ${vendor} offers ${bookable.join(', ')}. Pass --platform with one of them.`
+        : platforms.length > 0
+          ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
+          : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
   });
 }
 

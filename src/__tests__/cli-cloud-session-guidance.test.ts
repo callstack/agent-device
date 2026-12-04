@@ -72,6 +72,10 @@ test.each([
     /offers android, ios/,
   ],
   [[], /lists no offers from vendor provider-a/],
+  [
+    [{ vendor: 'provider-a', platform: 'webos' }],
+    /^Vendor provider-a offers no platform connect cloud can book \(the catalog lists webos\)\. Run agent-device connect cloud list/,
+  ],
 ] as const)(
   'connect cloud --vendor without --platform keeps the refusal for %j',
   async (offers, hint) => {
@@ -88,3 +92,56 @@ test.each([
     expect(fetchMock).not.toHaveBeenCalled();
   },
 );
+
+test('connect cloud --vendor without --platform books the one bookable platform among the offers', async () => {
+  // Only ios and android can be booked, so a TV platform the vendor also offers is never inferred.
+  const env = cloudEnv();
+  const { fetchMock } = stubCatalogOffers([
+    { vendor: 'provider-a', platform: 'webos' },
+    { vendor: 'provider-a', platform: 'ios' },
+  ]);
+  const connect = await runCliCapture(['connect', 'cloud', '--vendor', 'provider-a', '--json'], {
+    env,
+  });
+  expect(connect.code, connect.stderr || connect.stdout).toBeNull();
+  expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1].body))).toMatchObject({
+    platform: 'ios',
+  });
+});
+
+test('Ctrl-C during the vendor catalog read cancels connect within its budget', async () => {
+  // The catalog read runs after sign-in, inside the connect budget and its Ctrl-C scope, so an
+  // interrupt aborts the read instead of waiting for it.
+  const env = cloudEnv();
+  const fetchMock = stubCloudApi();
+  const sessions = globalThis.fetch;
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (url.pathname !== '/v1/catalog/view') return await sessions(url, init);
+    setTimeout(() => process.emit('SIGINT'), 0);
+    return await new Promise<Response>((resolve, reject) => {
+      // A read the interrupt does not reach answers late, and the connect goes on to book.
+      const late = setTimeout(
+        () =>
+          resolve(
+            Response.json({
+              version: 1,
+              nodes: [],
+              data: [{ vendor: 'provider-a', platform: 'ios' }],
+            }),
+          ),
+        500,
+      );
+      init.signal?.addEventListener('abort', () => {
+        clearTimeout(late);
+        reject(init.signal?.reason);
+      });
+    });
+  });
+  const connect = await runCliCapture(['connect', 'cloud', '--vendor', 'provider-a', '--json'], {
+    env,
+  });
+  expect(connect.code).toBe(130);
+  const { error } = JSON.parse(connect.stdout);
+  expect(error.details).toMatchObject({ reason: 'connect_cancelled', stage: 'catalog' });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
