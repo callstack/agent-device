@@ -13,6 +13,7 @@ import { runAppleRunnerCommand } from './core/runner-client.ts';
 import { isAppleFoldableSimulator, setAppleFoldableOrientation } from './foldable/orientation.ts';
 import { createFoldHelper } from './foldable/fold-helper.ts';
 import { shakeIosSimulator } from './navigation/shake.ts';
+import { readIosSimulatorLockScreenState } from './navigation/lock-screen-status.ts';
 import {
   withAppleRunnerProvider,
   type AppleRunnerCommandExecutor,
@@ -27,11 +28,7 @@ import {
   type MacOsHelperSurface,
   type SessionSurface,
 } from '@agent-device/contracts/session';
-import {
-  DEVICE_ROTATIONS,
-  type DeviceRotation,
-  type LockScreenState,
-} from '@agent-device/contracts/device';
+import { DEVICE_ROTATIONS, type DeviceRotation } from '@agent-device/contracts/device';
 import { normalizeSnapshotScope } from '@agent-device/contracts/snapshot';
 import { stampSnapshotIdentity } from '@agent-device/contracts/snapshot-producers';
 import { withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
@@ -219,14 +216,7 @@ export function createAppleInteractor(
         runnerOpts,
       );
     },
-    lockScreenStatus: async () => {
-      const result = await runAppleRunnerCommand(
-        device,
-        { command: 'lockScreenStatus', appBundleId: runnerContext.appBundleId },
-        runnerOpts,
-      );
-      return readRunnerLockScreenState(result);
-    },
+    lockScreenStatus: () => readIosSimulatorLockScreenState(device, runnerOpts.signal),
     // Volume presses reach the runner only on physical iPhone/iPad; the facts refuse every other
     // kind, and Apple exposes no power press at all, so no `power` member exists here.
     volumeUp: async () => {
@@ -553,15 +543,6 @@ async function setRunnerOrientation(
   return { orientation: observed };
 }
 
-/** SpringBoard's lock state as the runner read it; an answer without one is never read as unlocked. */
-function readRunnerLockScreenState(result: Record<string, unknown>): LockScreenState {
-  const locked = readRunnerBoolean(result, 'locked');
-  if (locked !== undefined) return locked ? 'locked' : 'unlocked';
-  throw new AppError('COMMAND_FAILED', 'iOS runner returned no lock state', {
-    locked: result.locked,
-  });
-}
-
 function readRunnerOrientation(result: Record<string, unknown>): DeviceRotation {
   const orientation = result.orientation;
   if (typeof orientation === 'string' && DEVICE_ROTATIONS.includes(orientation as DeviceRotation)) {
@@ -620,6 +601,10 @@ function withInjectedAppleRunnerTransport(
     shake: async (...args) => {
       if (!hasScopedAppleToolProvider()) rejectLocalAppleToolMethod('shake');
       return await interactor.shake!(...args);
+    },
+    lockScreenStatus: async () => {
+      if (!hasScopedAppleToolProvider()) rejectLocalAppleToolMethod('lockScreenStatus');
+      return await interactor.lockScreenStatus!();
     },
     // The foldable probe and HID dispatch use local tooling; a provider device keeps the runner.
     setOrientation: async (orientation) =>

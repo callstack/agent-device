@@ -5,10 +5,15 @@ import { PROVIDER_SCENARIO_IOS_SIMULATOR } from './fixtures.ts';
 import { createProviderScenarioHarness } from './harness.ts';
 import { createRecordingAppleToolProvider } from './providers.ts';
 
-test('Provider-backed integration iOS lock-screen sends lockScreen, unlockScreen, and lockScreenStatus to the runner without activating the app', async () => {
+test('Provider-backed integration iOS lock-screen sends lockScreen and unlockScreen to the runner and reads status on the host, without activating the app', async () => {
   const ok = { stdout: '', stderr: '', exitCode: 0 };
+  // Successive notifyutil answers for status: locked, unlocked, then one without a lock state.
+  const lockStates = ['1', '0', ''];
   const tool = createRecordingAppleToolProvider({
     simctl: async (args) => {
+      if (args.includes('notifyutil')) {
+        return { ...ok, stdout: `com.apple.springboard.lockstate ${lockStates.shift()!}\n` };
+      }
       if (args[0] !== 'list') return ok;
       return {
         ...ok,
@@ -21,15 +26,13 @@ test('Provider-backed integration iOS lock-screen sends lockScreen, unlockScreen
     },
   });
   const runnerCommands: string[] = [];
-  // Successive lockScreenStatus answers: locked, unlocked, then one without a lock state.
-  const statusAnswers: Record<string, unknown>[] = [{ locked: true }, { locked: false }, {}];
   const daemon = await createProviderScenarioHarness({
     deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
     appleRunnerProvider: () => ({
       hasLiveSession: () => true,
       runCommand: async (_device, command) => {
         runnerCommands.push(command.command);
-        return command.command === 'lockScreenStatus' ? statusAnswers.shift()! : {};
+        return {};
       },
     }),
     appleToolProvider: () => tool.provider,
@@ -65,17 +68,15 @@ test('Provider-backed integration iOS lock-screen sends lockScreen, unlockScreen
       await daemon.callCommand('lock-screen', ['status'], selection),
       500,
       'COMMAND_FAILED',
-      /no lock state/,
+      /Unable to read the lock state/,
     );
-    // Activating the session app would dismiss the lock screen the first command shows, and the
-    // lock screen a status read reports on.
-    assert.deepEqual(runnerCommands, [
-      'lockScreen',
-      'unlockScreen',
-      'lockScreenStatus',
-      'lockScreenStatus',
-      'lockScreenStatus',
-    ]);
+    // Activating the session app would dismiss the lock screen the first command shows. Status
+    // reaches no runner: each read is one notifyutil call inside the simulator.
+    assert.deepEqual(runnerCommands, ['lockScreen', 'unlockScreen']);
+    assert.deepEqual(
+      tool.calls.filter((call) => call.includes('notifyutil')).map((call) => call.slice(-2)),
+      Array.from({ length: 3 }, () => ['-g', 'com.apple.springboard.lockstate']),
+    );
     assert.deepEqual(
       tool.calls.filter((call) => call.includes('launch')),
       [],

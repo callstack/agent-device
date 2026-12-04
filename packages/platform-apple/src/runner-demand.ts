@@ -55,6 +55,8 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   readSetting: 'simulator',
   setFoldPose: 'simulator',
   shake: 'simulator',
+  // `simctl spawn notifyutil -g` reads SpringBoard's lock state; lock and unlock need the runner.
+  lockScreenStatus: 'simulator',
   // Refused on every Apple leaf at admission, so nothing waits on the runner. The volume keys are
   // refused on the simulator leaf too (XCUIDevice exposes no volume press there), and power and
   // the mute/sleep/wake/media keys are refused on every kind and OS.
@@ -106,7 +108,6 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   actionButton: 'runner',
   lockScreen: 'runner',
   unlockScreen: 'runner',
-  lockScreenStatus: 'runner',
   tvRemote: 'runner',
   keyboardDismiss: 'runner',
   keyboardEnter: 'runner',

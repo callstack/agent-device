@@ -83,7 +83,6 @@ const RUNNER_TRANSPORT_METHODS: Record<
   volumeDown: { invoke: (i) => i.volumeDown!(), runnerCommand: 'volumeDown' },
   lockScreen: { invoke: (i) => i.lockScreen!(), runnerCommand: 'lockScreen' },
   unlockScreen: { invoke: (i) => i.unlockScreen!(), runnerCommand: 'unlockScreen' },
-  lockScreenStatus: { invoke: (i) => i.lockScreenStatus!(), runnerCommand: 'lockScreenStatus' },
   tvRemote: { invoke: (i) => i.tvRemote!('select'), runnerCommand: 'remotePress' },
   keyboardDismiss: { invoke: (i) => i.keyboardDismiss!(), runnerCommand: 'keyboardDismiss' },
   keyboardEnter: { invoke: (i) => i.keyboardEnter!(), runnerCommand: 'keyboardReturn' },
@@ -110,6 +109,8 @@ const LOCAL_TOOL_METHODS: Record<string, (interactor: Interactor) => Promise<unk
   readSetting: (i) => i.readSetting!('text-size'),
   // `simctl spawn notifyutil` is local Apple tooling, so a provider-owned device cannot shake.
   shake: (i) => i.shake!(),
+  // The lock state is read with `simctl spawn notifyutil -g` too.
+  lockScreenStatus: (i) => i.lockScreenStatus!(),
 };
 
 test('the runner/local partition covers the full provider-backed interactor surface', () => {
