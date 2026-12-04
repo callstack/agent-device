@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { LOCK_SCREEN_REASONS } from '@agent-device/contracts/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import {
   COMMAND_ALREADY_FINISHED_RUNNER_CODE,
@@ -8,7 +9,7 @@ import {
 } from '../runner-contract.ts';
 import {
   RUNNER_ERROR_RULES,
-  RUNNER_REPLY_LOST_REASON,
+  RUNNER_EXCHANGE_REASONS,
   isRetryableRunnerError,
   isRunnerBusyError,
   resolveRunnerFatalErrorReason,
@@ -51,7 +52,7 @@ test('transport-shaped failures are retryable', () => {
 
 test('a lost reply keys on its typed reason, never on the transport text it carries', () => {
   for (const message of ['fetch failed', 'connect ECONNREFUSED 127.0.0.1:8100', 'socket hang up']) {
-    const lostReply = commandFailed(message, { reason: RUNNER_REPLY_LOST_REASON });
+    const lostReply = commandFailed(message, { reason: RUNNER_EXCHANGE_REASONS.replyLost.reason });
     assert.equal(isRetryableRunnerError(lostReply), false, message);
     assert.equal(shouldRetryRunnerConnectError(lostReply), false, message);
     assert.equal(shouldRestartRunnerBeforeCommandSend(lostReply, TAP), false, message);
@@ -214,6 +215,27 @@ test('the hardware-control refusal keeps UNSUPPORTED_OPERATION and says nothing 
   // `reason` cannot mistake prose for the typed refusal.
   const untyped = commandFailed('actionButton requires a device model with an Action Button');
   assert.equal(untyped.details?.reason, undefined);
+});
+
+// The two lock-screen outcomes the runner reports after its dispatch publish the reasons the
+// Android owner raises for the same outcomes, so a caller branches on one vocabulary.
+test('the lock-screen runner outcomes publish the shared lock-screen reasons', () => {
+  assert.deepEqual(classifyRunnerReportedError('LOCK_SCREEN_UNVERIFIED'), {
+    code: 'COMMAND_FAILED',
+    details: {
+      runnerErrorCode: 'LOCK_SCREEN_UNVERIFIED',
+      reason: LOCK_SCREEN_REASONS.stateUnverified.reason,
+      dispatched: 'unknown',
+    },
+  });
+  assert.deepEqual(classifyRunnerReportedError('LOCK_SCREEN_SECURE'), {
+    code: 'UNSUPPORTED_OPERATION',
+    details: {
+      runnerErrorCode: 'LOCK_SCREEN_SECURE',
+      reason: LOCK_SCREEN_REASONS.secureLock.reason,
+      dispatched: 'unknown',
+    },
+  });
 });
 
 test('the keyboard-return refusal keeps UNSUPPORTED_OPERATION and reports an unknown dispatch', () => {

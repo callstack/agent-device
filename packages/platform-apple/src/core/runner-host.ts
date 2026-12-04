@@ -9,7 +9,7 @@ import {
   runCmdStreaming,
 } from '@agent-device/host-kit/command';
 import { shellQuote } from '@agent-device/kernel/device-shell';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import {
   isProcessAlive,
@@ -26,7 +26,11 @@ import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 
 import { withKeyedLock } from '@agent-device/kernel/keyed-lock';
 
-import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
+import {
+  findProjectRoot,
+  isSourceCheckoutProjectRoot,
+  readVersion,
+} from '@agent-device/host-kit/version';
 import { isRecord } from '@agent-device/kernel/record';
 import { parseBooleanLiteral } from '@agent-device/kernel/source-value';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -53,6 +57,11 @@ import {
   runXcrun,
 } from './tool-provider.ts';
 
+const RUNNER_HOST_REASONS = {
+  // The Apple runner was asked for its host before the daemon bound one.
+  hostUnbound: { reason: 'apple_runner_host_unbound' },
+} as const satisfies ReasonTable<'apple runner'>;
+
 /**
  * The real host capabilities for `@agent-device/platform-apple/runner`: the one place
  * the runner package's port meets the root-owned utilities. Consumed by the
@@ -76,7 +85,7 @@ export const appleRunnerHost: AppleRunnerHost = {
     const host = getAppleRunnerHostEnvironment();
     if (!host) {
       throw new AppError('COMMAND_FAILED', 'Apple runner configuration has no bound host.', {
-        reason: 'apple_runner_host_unbound',
+        reason: RUNNER_HOST_REASONS.hostUnbound.reason,
       });
     }
     return host;
@@ -94,11 +103,20 @@ export const appleRunnerHost: AppleRunnerHost = {
   signalPidsBestEffort,
   signalProcessGroupBestEffort,
   findProjectRoot,
+  isSourceCheckoutProjectRoot,
   readVersion,
   acquireProcessLock,
   withProcessLock,
   withKeyedLock,
   publishFileSync,
+  async extractRunnerReleaseArchive(options) {
+    const { ArchiveBudget, extractArchiveSafely } = await import('@agent-device/host-kit/archive');
+    await extractArchiveSafely({
+      ...options,
+      type: 'tgz',
+      budget: new ArchiveBudget({ maxBytes: 48 * 1024 * 1024, maxEntries: 256 }),
+    });
+  },
   classifyOwnerLiveness,
   readHostCpuArchSync,
   parseBooleanLiteral,

@@ -472,23 +472,6 @@ test('parseArgs accepts open --launch-args with double-dash-prefixed values', ()
   assert.deepEqual(parsed.flags.launchArgs, ['--es', 'EXTRA_CONFIG', '{"mode":"debug"}']);
 });
 
-test('parseArgs accepts install-from-source GitHub Actions artifact flag', () => {
-  const parsed = parseArgs(
-    [
-      'install-from-source',
-      '--github-actions-artifact',
-      'thymikee/RNCLI83:6635342232',
-      '--platform',
-      'android',
-    ],
-    { strictFlags: true },
-  );
-  assert.equal(parsed.command, 'install-from-source');
-  assert.deepEqual(parsed.positionals, []);
-  assert.equal(parsed.flags.githubActionsArtifact, 'thymikee/RNCLI83:6635342232');
-  assert.equal(parsed.flags.platform, 'android');
-});
-
 test('parseArgs accepts metro prepare arguments', () => {
   const parsed = parseArgs(
     [
@@ -786,17 +769,22 @@ test('parseArgs recognizes connect aws-device-farm provider flags', () => {
   assert.equal(parsed.flags.awsInteractionMode, 'INTERACTIVE');
 });
 
-test('parseArgs accepts auth management subcommands', () => {
+test('parseArgs accepts auth management subcommands and rejects --remote-config', () => {
   const status = parseArgs(['auth', 'status'], { strictFlags: true });
   assert.equal(status.command, 'auth');
   assert.deepEqual(status.positionals, ['status']);
 
-  const login = parseArgs(['auth', 'login', '--remote-config', './remote.json'], {
+  const login = parseArgs(['auth', 'login', '--state-dir', './tmp-state'], {
     strictFlags: true,
   });
   assert.equal(login.command, 'auth');
   assert.deepEqual(login.positionals, ['login']);
-  assert.equal(login.flags.remoteConfig, './remote.json');
+  assert.equal(login.flags.stateDir, './tmp-state');
+
+  assert.throws(
+    () => parseArgs(['auth', 'login', '--remote-config', './remote.json'], { strictFlags: true }),
+    /Flag --remote-config is not supported for command auth\./,
+  );
 });
 
 test('parseArgs accepts proxy command flags', () => {

@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import type {
   AppLogCompletion,
   AppLogLiveHandle,
@@ -55,12 +55,28 @@ function assertConfirmedCleanup(outcome: CleanupOutcome, cause?: unknown): void 
     outcome.message ?? 'Durable resource cleanup could not be confirmed',
     {
       reason: outcome.reason,
-      retriable: outcome.reason !== 'ownership-fence-lost',
+      retriable: outcome.reason !== DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason,
       hint:
-        outcome.reason === 'ownership-fence-lost'
+        outcome.reason === DURABLE_RESOURCE_REASONS.ownershipFenceLost.reason
           ? 'Use the current resource owner or recovery record before retrying cleanup.'
           : 'Keep the recovery record and retry cleanup through the exact runtime owner.',
     },
     cause,
   );
+}
+
+/** Runs cleanup in order and retains failed steps for retry. */
+export async function settleAppLogCleanupSteps(
+  steps: Set<() => Promise<void>>,
+): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+      steps.delete(step);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  return failures;
 }

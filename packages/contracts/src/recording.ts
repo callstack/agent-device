@@ -13,6 +13,11 @@ export type RecordingStartCommandResult = {
   outPath: string;
   sessionStateDir: string;
   recordingBackend?: string;
+  /**
+   * Why the runner recorded a physical iOS device instead of its USB screen capture, which ended
+   * before its first frame. Absent when the first recorder chosen records.
+   */
+  recorderFallbackReason?: string;
   recordingScope?: RecordingScope;
   recordOnlySession?: boolean;
   activeSessionApp?: RecordingAppIdentity;
@@ -25,6 +30,11 @@ export type RecordingStopCommandResult = {
   telemetryPath?: string;
   artifacts: DaemonArtifact[];
   recordingBackend?: string;
+  /**
+   * Why the runner recorded a physical iOS device instead of its USB screen capture, which ended
+   * before its first frame. Absent when the first recorder chosen records.
+   */
+  recorderFallbackReason?: string;
   recordingScope?: RecordingScope;
   recordOnlySession?: boolean;
   activeSessionApp?: RecordingAppIdentity;

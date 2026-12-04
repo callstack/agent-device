@@ -1,16 +1,24 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { leaseScopeToReleaseRequest } from '@agent-device/contracts/lease-scope';
+import { LEASE_REASONS, leaseScopeToReleaseRequest } from '@agent-device/contracts/lease-scope';
 import { clearDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
+import { resolveCommandDeviceClaimPolicy } from '@agent-device/command-registry/registry';
+import { isLeaseAdmissionExempt } from '../core/daemon-command-registry.ts';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
 import type {
   DeviceLease,
   LeaseLifecycleProvider,
   ProviderAppCatalog,
 } from '@agent-device/contracts/device';
-import { buildSessionLeaseFromRequest, type SessionLease } from '../core/lease-context.ts';
+import {
+  buildSessionLeaseFromRequest,
+  isBoundedCompositeRequest,
+  resolveLeaseScope,
+  type SessionLease,
+} from '../core/lease-context.ts';
 import { assertRequestLeaseAdmission } from './request-admission.ts';
-import { errorMessage } from '@agent-device/kernel/errors';
+import { AppError, errorMessage } from '@agent-device/kernel/errors';
+import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
 import type { SessionStore } from '../core/session-store.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
@@ -53,31 +61,87 @@ export async function releaseExpiredProviderLease(
   }
 }
 
+/**
+ * Ends the session of the request whose session lease expired, or refuses the request before that
+ * teardown. A composite is refused so it does not lose its session mid-run. A request that would do
+ * device work and names a lease that is not live is refused so its client can reallocate and resend:
+ * the refusal says `dispatched: no`, so nothing of the request may run first, and the lease expiry
+ * sweep ends the session instead. A `close` or an admission-exempt command ends it now. For a
+ * session whose lease the registry no longer holds, such a command queues the daemon's lease end,
+ * and a `close` that holds the session also ends it at once.
+ * Returns whether the request ended the session or queued its end.
+ */
 export async function cleanupExpiredLeasedSession(params: {
+  req: DaemonRequest;
   env: HostEnvironment['env'];
   sessionName: string;
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
   teardownSession: SessionTeardown;
-  assertTeardownAllowed?: (ref: SessionRef) => void;
+  /** Starts the daemon's lease end outside this request's execution locks. */
+  queueLeaseEnd?: (leaseId: string) => Promise<void>;
+  /**
+   * Can be false for a `close` planned before its session existed, because locks are planned before
+   * they are taken. A `close` whose device flags select the session device still plans both keys.
+   */
+  holdsSessionLocks: (ref: SessionRef) => boolean;
 }): Promise<boolean> {
   const ref = params.sessionStore.lookup(params.sessionName);
   const lease = ref?.session.lease;
   if (!ref || !lease) return false;
+  const kind = classifyEndedLeaseRequest(params.req);
+  const expired = params.leaseRegistry.consumeExpiredLease(lease.leaseId, () => {
+    const refuses =
+      kind === 'composite' ||
+      (kind === 'device-work' && namesInactiveLease(params.req, params.leaseRegistry));
+    if (!refuses) return;
+    throw new AppError('UNAUTHORIZED', 'Lease is not active', {
+      reason: LEASE_REASONS.notFound.reason,
+      dispatched: 'no',
+    });
+  });
+  const end = async () =>
+    await endLeasedSession(
+      ref,
+      params.sessionStore,
+      params.teardownSession,
+      'LEASE_EXPIRED',
+      params.env,
+    );
+  if (expired) {
+    await end();
+    return true;
+  }
   if (
-    !params.leaseRegistry.consumeExpiredLease(lease.leaseId, () =>
-      params.assertTeardownAllowed?.(ref),
-    )
-  )
+    !params.queueLeaseEnd ||
+    kind === 'composite' ||
+    kind === 'device-work' ||
+    params.leaseRegistry.inspectLeaseBackend(lease.leaseId) !== undefined
+  ) {
     return false;
-  await endLeasedSession(
-    ref,
-    params.sessionStore,
-    params.teardownSession,
-    'LEASE_EXPIRED',
-    params.env,
-  );
+  }
+  // The lease end locks every session of the lease, so no request waits for it under its own locks.
+  void params.queueLeaseEnd(lease.leaseId);
+  if (kind === 'ends-session' && params.holdsSessionLocks(ref)) await end();
   return true;
+}
+
+type EndedLeaseRequestKind = 'composite' | 'ends-session' | 'exempt' | 'device-work';
+
+function classifyEndedLeaseRequest(req: DaemonRequest): EndedLeaseRequestKind {
+  if (req.command === 'batch' || req.command === 'replay' || isBoundedCompositeRequest(req)) {
+    return 'composite';
+  }
+  // A `close` ends its session, unless a replay step asks it to close only the app.
+  const releases = resolveCommandDeviceClaimPolicy(req.command) === 'release-session';
+  if (releases && req.internal?.closeAppOnly !== true) return 'ends-session';
+  return isLeaseAdmissionExempt(req.command) ? 'exempt' : 'device-work';
+}
+
+/** Whether admission would refuse the lease the request names, which must then come first. */
+function namesInactiveLease(req: DaemonRequest, leaseRegistry: LeaseRegistry): boolean {
+  const { leaseId } = resolveLeaseScope(req);
+  return leaseId !== undefined && leaseRegistry.inspectLeaseBackend(leaseId) === undefined;
 }
 
 /**
@@ -128,15 +192,25 @@ export function admitRequestLeaseForLockedScope(params: {
   leaseRegistry: LeaseRegistry;
   providerAppCatalog?: ProviderAppCatalog;
   daemonPolicy?: DaemonPolicy;
+  /** The request ended its session, or queued that end, just before admission. */
+  sessionEnded?: boolean;
 }): DaemonRequest {
   const { sessionName, sessionStore, leaseRegistry } = params;
   const ref = sessionStore.lookup(sessionName);
   const existingSession = ref?.session;
-  const activeLease = assertRequestLeaseAdmission(params.req, leaseRegistry, existingSession, {
-    env: params.env,
-    providerAppCatalog: params.providerAppCatalog,
-    daemonPolicy: params.daemonPolicy,
-  });
+  // Admission runs before any handler, so its refusal says `dispatched: no`: a client that let
+  // admission check its lease (`lease-admission`) reallocates and resends on that refusal alone.
+  // After a teardown the refusal cannot claim that nothing ran.
+  let activeLease: DeviceLease | undefined;
+  try {
+    activeLease = assertRequestLeaseAdmission(params.req, leaseRegistry, existingSession, {
+      env: params.env,
+      providerAppCatalog: params.providerAppCatalog,
+      daemonPolicy: params.daemonPolicy,
+    });
+  } catch (error) {
+    throw params.sessionEnded ? error : thrownBeforeDispatch(error);
+  }
   if (!activeLease) return params.req;
 
   const nextReq = {

@@ -83,7 +83,7 @@ test('usageForCommand explains focused perf evidence', async () => {
   const help = await usageForCommand('perf');
   assert.equal(help === null, false);
   assert.match(help ?? '', /agent-device perf frames/);
-  assert.match(help ?? '', /report --kind xctrace --out <report\.json>/);
+  assert.match(help ?? '', /report --kind xctrace \[--template <name>\] --out <report\.json>/);
   assert.match(help ?? '', /profile report --kind simpleperf --out <cpu-report\.json>/);
   assert.match(help ?? '', /report produces bounded agent-readable evidence/);
   assert.match(help ?? '', /raw artifacts on disk/);
@@ -185,13 +185,14 @@ test('proxy command help describes tunnel usage', async () => {
   assert.doesNotMatch(help, /agent-device-proxy/);
 });
 
-test('takeover command help documents lease-bound foreground and host API flows', async () => {
+test('takeover command help documents lease-bound foreground and hold flows', async () => {
   const help = await usageForCommand('takeover');
   if (help === null) throw new Error('Expected command help text');
   assert.match(help, /Usage:\s+agent-device takeover/);
   assert.match(help, /foreground command pauses state-changing agent commands/);
   assert.match(help, /until Ctrl\+C/);
-  assert.match(help, /\/admin\/human-control\/holds/);
+  assert.match(help, /device identity only from the admitted lease/);
+  assert.match(help, /device mutations served by that lease refuse with DEVICE_IN_USE/);
   assert.match(help, /active remote lease device/);
   assert.match(help, /do not survive daemon restart/);
 });
@@ -208,10 +209,10 @@ test('connect command help lists lease id in usage and flags', async () => {
   assert.doesNotMatch(help, /--launch-url <url>/);
 });
 
-test('install-from-source command help describes all source types', async () => {
+test('install-from-source command help names signed CI artifact URLs', async () => {
   const help = await usageForCommand('install-from-source');
   if (help === null) throw new Error('Expected command help text');
-  assert.match(help, /Install app builds from URLs, remote source specs, or CI artifacts/);
+  assert.match(help, /Install app builds from URLs, including signed CI artifact download URLs/);
 });
 
 test('session command help includes daemon state directory discovery', async () => {
@@ -439,8 +440,9 @@ test('settings usage documents canonical faceid states', async () => {
   assert.match(help, /match\|nonmatch\|enroll\|unenroll/);
   assert.match(
     help,
-    /camera\|microphone\|photos\|contacts\|contacts-limited\|notifications\|calendar\|location\|location-always\|media-library\|motion\|reminders\|siri/,
+    /camera\|microphone\|contacts\|contacts-limited\|notifications\|calendar\|location\|location-always\|media-library\|motion\|reminders\|siri>/,
   );
+  assert.match(help, /permission <grant\|deny\|reset> photos \[full\|limited\]/);
   assert.doesNotMatch(help, /validate\|unvalidate/);
 });
 

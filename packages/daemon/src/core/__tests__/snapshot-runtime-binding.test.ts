@@ -6,7 +6,13 @@ import { resolveSnapshotRuntimePlan } from '@agent-device/contracts/platform-run
 import { IOS_SIMULATOR } from '@agent-device/test-kit';
 import { makeAndroidSession, makeIosSession } from '../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
-import type { BindDeviceRuntime } from '../request-runtime-binding.ts';
+import type { BindDeviceRuntime, InspectDeviceRuntimeFacts } from '../request-runtime-binding.ts';
+import {
+  localRuntimeOwner,
+  narrowDeviceBinding,
+  PLATFORM_RUNTIME_REASONS,
+  unavailableFact,
+} from '@agent-device/contracts/platform-runtime';
 import {
   admitAndBindSnapshotCapture,
   resolveBoundSnapshotCaptureRuntime,
@@ -226,4 +232,73 @@ test('audit binds the heuristic capture alone on an owner without a native audit
     if (!resolved.ok) throw new Error('Expected a bound audit capture');
     expect(resolved.accessibilityAudit).toBeUndefined();
   }
+});
+
+// The text snapshot folds the software keyboard only on these facts, so each must follow the owner's
+// own operation fact, not the presence of an implementation on the binding.
+test('the capture carries each keyboard route fact only when the owner facts serve that operation', async () => {
+  const fixture = snapshotRuntimeFixture();
+  // Binding them must not press a key; a call would throw out of the capture.
+  const refuseCall = (operation: string) => async (): Promise<never> => {
+    throw new Error(`${operation} must not run during a snapshot bind`);
+  };
+  const fact = (served: boolean) =>
+    served
+      ? { available: true as const }
+      : unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason);
+  const admitAndBind = async (served: { enter: boolean; dismiss: boolean }) => {
+    const inspectFacts: InspectDeviceRuntimeFacts = async (device) => {
+      const facts = await fixture.inspectFacts(device);
+      return {
+        ...facts,
+        operations: {
+          ...facts.operations,
+          keyboardEnter: fact(served.enter),
+          keyboardDismiss: fact(served.dismiss),
+        },
+      };
+    };
+    const bindDevice: BindDeviceRuntime = async (device, use) =>
+      narrowDeviceBinding(
+        {
+          device,
+          owner: localRuntimeOwner(device.platform),
+          facts: await inspectFacts(device),
+          operations: {
+            captureSnapshot: async () => ({ nodes: [] }) as unknown as SnapshotResult,
+            keyboardEnter: refuseCall('keyboardEnter'),
+            keyboardDismiss: refuseCall('keyboardDismiss'),
+          },
+          [Symbol.asyncDispose]: async () => {},
+        },
+        use,
+      );
+    return await admitAndBindSnapshotCapture({
+      platformServices: daemonPlatformServicesFixture(),
+      command: 'snapshot',
+      device: IOS_SIMULATOR,
+      session: undefined,
+      plan: resolveSnapshotRuntimePlan({ customActions: false, hasActiveApp: true }),
+      inspectFacts,
+      bindDevice,
+      readinessScope: platformRequestScopeFixture(),
+    });
+  };
+
+  const refused = await admitAndBind({ enter: false, dismiss: false });
+  expect(refused.ok).toBe(true);
+  expect(refused.ok && 'keyboardEnterServed' in refused).toBe(false);
+  expect(refused.ok && 'keyboardDismissServed' in refused).toBe(false);
+
+  const enterOnly = await admitAndBind({ enter: true, dismiss: false });
+  expect(enterOnly.ok && enterOnly.keyboardEnterServed).toBe(true);
+  expect(enterOnly.ok && 'keyboardDismissServed' in enterOnly).toBe(false);
+
+  const both = await admitAndBind({ enter: true, dismiss: true });
+  expect(both.ok && both.keyboardEnterServed).toBe(true);
+  expect(both.ok && both.keyboardDismissServed).toBe(true);
+
+  const dismissOnly = await admitAndBind({ enter: false, dismiss: true });
+  expect(dismissOnly.ok && dismissOnly.keyboardDismissServed).toBe(true);
+  expect(dismissOnly.ok && 'keyboardEnterServed' in dismissOnly).toBe(false);
 });

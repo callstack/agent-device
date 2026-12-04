@@ -15,7 +15,7 @@ test('root help is a bounded first-success decision card', async () => {
   assert.match(help, /agent-device open <app> --foreground/);
   assert.match(help, /scroll <direction\|top\|bottom\|refresh> \[amount\] --settle; back --settle/);
   assert.match(help, /Do not probe first with devices, apps, appstate, snapshot, or screenshot/);
-  assert.match(help, /Copy refs exactly: @e12, @e12~s4/);
+  assert.match(help, /Copy refs exactly: @e12, @e12-s4/);
   assert.match(help, /Coordinates are last resort/);
   assert.doesNotMatch(help, /^Commands:/m);
   assert.doesNotMatch(help, /^Global Flags:/m);
@@ -46,7 +46,7 @@ test('help commands preserves the complete reference displaced from root help', 
 
   assert.match(help, /^agent-device \S+ — commands/);
   assert.match(help, /^Commands:/m);
-  assert.match(help, /install-from-source\s{2,}Install app builds from URLs or CI artifacts/);
+  assert.match(help, /install-from-source\s{2,}Install app builds from URLs$/m);
   assert.match(help, /^Global Flags:/m);
   assert.match(help, /^Configuration:/m);
   assert.match(help, /^Environment:/m);

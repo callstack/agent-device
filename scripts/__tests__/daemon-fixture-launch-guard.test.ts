@@ -105,6 +105,42 @@ for (const specifier of ['..', '.', String.raw`.\u002e`]) {
   });
 }
 
+for (const [fixture, consumer, specifier] of [
+  ['src/support.ts', 'src/support/consumer.test.ts', '.'],
+  ['src/support.ts', 'src/support/nested/consumer.test.ts', '..'],
+  ['src/support.ts', 'src/support.js/consumer.test.ts', '.'],
+  ['src/support/.ts', 'src/support/consumer.test.ts', './.ts'],
+] as const) {
+  test(`the repo scan follows '${specifier}' from ${consumer} to ${fixture}`, () => {
+    const bad = `import { runCmdDetachedMonitored } from '@agent-device/host-kit/command'; const spawn = vi.mocked(runCmdDetachedMonitored); spawn.mockImplementation(() => { throw new Error('raw'); });`;
+    const violations = scanDaemonFixtureLaunches([
+      {
+        file: fixture,
+        source: `import { createRegisteredDaemonFixtures } from '@agent-device/test-kit'; export const fixtures = createRegisteredDaemonFixtures({});`,
+      },
+      { file: consumer, source: `import { fixtures } from '${specifier}'; ${bad}` },
+    ]);
+    assert.equal(violations.length, 1);
+    assert.ok(violations[0]!.includes(consumer));
+  });
+}
+
+test('a stray quote before a request on the same line cannot hide the request', () => {
+  const bad = `import { runCmdDetachedMonitored } from '@agent-device/host-kit/command'; const spawn = vi.mocked(runCmdDetachedMonitored); spawn.mockImplementation(() => { throw new Error('raw'); });`;
+  const violations = scanDaemonFixtureLaunches([
+    {
+      file: 'src/support.ts',
+      source: `import { createRegisteredDaemonFixtures } from '@agent-device/test-kit'; export const fixtures = createRegisteredDaemonFixtures({});`,
+    },
+    {
+      file: 'src/consumer.test.ts',
+      source: `const note = "it'."; import { fixtures } from './support.ts'; ${bad}`,
+    },
+  ]);
+  assert.equal(violations.length, 1);
+  assert.ok(violations[0]!.includes('src/consumer.test.ts'));
+});
+
 for (const expression of [
   '(spawn as any)',
   'spawn!',

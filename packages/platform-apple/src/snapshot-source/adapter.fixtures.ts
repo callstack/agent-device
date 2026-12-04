@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
 import { simulatorAddressFor } from '../core/simctl.ts';
+import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 import { createSnapshotSourceHost } from './host.ts';
 import { MAXIMUM_REQUEST_LEVELS } from './limits.ts';
 import {
@@ -98,7 +99,7 @@ export function createAdapterHost(buildDelayMs = 0): AdapterFixture {
           command === 'xcodebuild'
             ? 'Xcode 16.4\nBuild version 16F6'
             : command === 'sw_vers'
-              ? '15.6'
+              ? SW_VERS_OUTPUT
               : '26.2',
         stderr: '',
         exitCode: 0,
@@ -117,15 +118,13 @@ export function createAdapterHost(buildDelayMs = 0): AdapterFixture {
 
 class AdapterProcess implements SnapshotSourceProcess {
   readonly pid = 801;
-  readonly wait: Promise<{ stdout: string; stderr: string; exitCode: number }>;
-  private resolveWait!: (result: { stdout: string; stderr: string; exitCode: number }) => void;
+  private readonly exit = Promise.withResolvers<{
+    stdout: string;
+    stderr: string;
+    exitCode: number;
+  }>();
+  readonly wait = this.exit.promise;
   private alive = true;
-
-  constructor() {
-    this.wait = new Promise((resolve) => {
-      this.resolveWait = resolve;
-    });
-  }
 
   isAlive(): boolean {
     return this.alive;
@@ -133,7 +132,7 @@ class AdapterProcess implements SnapshotSourceProcess {
 
   signal(): void {
     this.alive = false;
-    this.resolveWait({ stdout: '', stderr: '', exitCode: 0 });
+    this.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
   }
 
   readLog(): string {

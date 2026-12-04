@@ -1,7 +1,7 @@
-import { inspectProcessLock } from '@agent-device/host-kit/file';
+import { readProcessLock } from '@agent-device/host-kit/file';
 import { isProcessPid } from '@agent-device/host-kit/process';
-
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
+import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
   admitDaemonStateRoot,
   readDaemonCapabilities,
@@ -40,10 +40,11 @@ export type DaemonInfo = {
   baseUrl?: string;
   remoteInstanceId?: string;
   remoteUpstreamInstanceId?: string;
+  /** Requests go on the checked RPC route, and no `/health` probe preceded them. */
+  checkedRpc?: true;
 };
 
-/**
- * Why a daemon is not the one this client would use. `transport` means alive but not on the
+/** Why a daemon is not the one this client would use. `transport` means alive but not on the
  * transport this client uses: the ladder only ever answers `unreachable` for it, and a caller that
  * must not kill a live daemon refines it with `observeLocalDaemon`.
  */
@@ -53,7 +54,12 @@ export type DaemonTakeoverCause = 'version' | 'code' | 'transport' | 'unreachabl
 export type DaemonTakeoverDecision =
   | { kind: 'reuse' }
   | { kind: 'replace'; reason: string; cause: DaemonTakeoverCause }
-  | { kind: 'refuseNewer'; daemonVersion: string; clientVersion: string };
+  | { kind: 'refuseNewer'; daemonVersion: string; clientVersion: string }
+  /**
+   * The host refused this client's connect to the registered daemon, so the client cannot tell
+   * whether that daemon lives. Nothing is replaced, retired, or signaled on this answer.
+   */
+  | { kind: 'connectDenied'; denial: LoopbackConnectDenial };
 
 export type DaemonObservationSettings = {
   paths: DaemonPaths;
@@ -96,7 +102,7 @@ export async function readRegisteredDaemon(
   admitDaemonStateRoot({ paths, mode: 'repair' });
   const { processLockHoldsDaemonIdentity } =
     await import('@agent-device/daemon-contracts/daemon-registration');
-  const inspection = inspectProcessLock(paths.lockPath);
+  const inspection = readProcessLock(paths.lockPath);
   if (inspection.state === 'unproven') {
     const { daemonRegistrationUnprovenError } = await import('./daemon-lifecycle-errors.ts');
     throw daemonRegistrationUnprovenError(paths, inspection);

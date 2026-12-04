@@ -1,5 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -13,6 +14,7 @@ import {
   runCmdDetached,
   runCmdStreaming,
   runCmdSync,
+  unrefDetachedChannel,
   whichCmd,
   withCommandHost,
   type ExecResult,
@@ -319,6 +321,31 @@ test('a request command env reaches spawned commands; outside it they inherit th
   assert.equal(hostOnly.stdout, '/daemon/Developer');
 });
 
+const PRINT_TZ_AND_LOCALE = [
+  '-e',
+  'process.stdout.write(`${process.env.TZ ?? ""}|${process.env.LC_ALL ?? ""}`)',
+];
+
+test('envOverrides are the final word over the bound host environment, keeping TZ under a locale pin', async () => {
+  // Overrides merge over the effective child env instead of replacing it, so an `LC_ALL=C` pin
+  // alone still lets `TZ` through; the lstart probe itself pins `TZ=UTC` on top (host-process).
+  const host = hostWith({ TZ: 'Pacific/Kiritimati' });
+  const [pinned, requestEnvOverridden] = await Promise.all([
+    withCommandHost({ host, requestEnv: undefined }, async () =>
+      runCmd(process.execPath, PRINT_TZ_AND_LOCALE, { envOverrides: { LC_ALL: 'C' } }),
+    ),
+    withCommandHost({ host, requestEnv: { LC_ALL: 'fr_FR.UTF-8' } }, async () =>
+      runCmd(process.execPath, PRINT_TZ_AND_LOCALE, { envOverrides: { LC_ALL: 'C' } }),
+    ),
+  ]);
+  assert.equal(pinned.stdout, 'Pacific/Kiritimati|C');
+  assert.equal(
+    requestEnvOverridden.stdout,
+    'Pacific/Kiritimati|C',
+    'the override is the final word, ahead of the request env too',
+  );
+});
+
 test.runIf(process.platform !== 'win32')(
   'xcrun tool-not-found failures name the developer dir and how to change it',
   async () => {
@@ -500,3 +527,51 @@ test.skipIf(process.platform === 'win32')(
     assert.equal('signal' in exited, false);
   },
 );
+
+test('the streams and error argv stay byte for byte', async () => {
+  const echoed =
+    '-authenticationKeyPath /secrets/AuthKey_ABCDEF1234.p8 -authenticationKeyID KID12345';
+  const result = await runCmdStreaming(process.execPath, [
+    '-e',
+    `process.stdout.write(${JSON.stringify(echoed)})`,
+    '--',
+    echoed,
+  ]);
+  assert.equal(result.stdout, echoed, 'the retained output is untouched');
+  const failure = await runCmdStreaming(process.execPath, [
+    '-e',
+    'process.exit(3)',
+    '--',
+    echoed,
+  ]).catch((error: unknown) => error as AppError);
+  assert.ok(failure instanceof AppError, 'the failing run is an AppError');
+  assert.deepEqual(
+    failure.details?.args,
+    ['-e', 'process.exit(3)', '--', echoed],
+    'the argv is raw',
+  );
+});
+
+test('unrefDetachedChannel skips a Bun-shaped channel that lacks unref', () => {
+  // Bun exposes the IPC channel without an `unref` method (oven-sh/bun#33593, #5314); an
+  // optional chain only guards a missing channel, so the call must check the method.
+  const child = {
+    channel: {} as ChildProcess['channel'],
+    unref: () => {},
+  } as unknown as ChildProcess;
+  assert.doesNotThrow(() => unrefDetachedChannel(child));
+});
+
+test('unrefDetachedChannel unrefs a channel that carries unref', () => {
+  let unrefCalls = 0;
+  const child = {
+    channel: {
+      unref: () => {
+        unrefCalls += 1;
+      },
+    },
+    unref: () => {},
+  } as unknown as ChildProcess;
+  unrefDetachedChannel(child);
+  assert.equal(unrefCalls, 1);
+});

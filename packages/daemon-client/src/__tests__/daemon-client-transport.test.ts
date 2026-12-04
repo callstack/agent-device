@@ -23,11 +23,12 @@ import {
 } from '@agent-device/contracts/daemon-http';
 import { sendToDaemon } from '../index.ts';
 import {
-  canConnect,
   isDaemonTransportUnavailableError,
+  probeDaemonReachability,
   sendRequest,
 } from '../daemon-client-transport.ts';
-import { REMOTE_DAEMON_UNAVAILABLE_REASON } from '../daemon-lifecycle-errors.ts';
+import { DAEMON_TRANSPORT_REASONS } from '../daemon-client-transport-reasons.ts';
+import { DAEMON_UNAVAILABLE_REASONS } from '../daemon-lifecycle-errors.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { createDaemonProxyServer } from '@agent-device/proxy';
 import { invalidateRemoteDaemonHealth } from '../daemon-client-remote-health-cache.ts';
@@ -54,20 +55,35 @@ function sendWithStaleInstance(port: number, timeoutMs: number) {
   );
 }
 
-test('auto health probing reserves time for a healthy fallback when HTTP hangs', async (t) => {
+test('a refused socket connect fails the request without retrying over HTTP', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
-  const httpServer = http.createServer(() => {});
-  const socketServer = net.createServer((socket) => socket.on('error', () => {}));
+  let httpRequests = 0;
+  const httpServer = http.createServer((_req, res) => {
+    httpRequests += 1;
+    res.end('{}');
+  });
+  const closedSocketServer = net.createServer();
   try {
     const httpPort = await listenOnLoopback(httpServer);
-    const port = await listenOnLoopback(socketServer);
-    assert.equal(
-      await canConnect({ token: 'secret', pid: 1, transport: 'http', httpPort, port }, 'auto', 120),
-      true,
-    );
+    const port = await listenOnLoopback(closedSocketServer);
+    await closeLoopbackServer(closedSocketServer);
+    const info = { token: 'secret', pid: 1, transport: 'dual', port, httpPort } as const;
+    const failure = await sendRequest(
+      info,
+      { token: 'secret', command: 'devices', session: 'default', positionals: [], flags: {} },
+      'auto',
+      resolveDaemonPaths('/tmp/agent-device-no-http-retry-test'),
+      1000,
+      { host: createTestHostEnvironment() },
+    ).catch((error: unknown) => error);
+    assert.ok(failure instanceof AppError);
+    assert.equal(failure.details?.reason, DAEMON_TRANSPORT_REASONS.failure.reason);
+    assert.equal(failure.details?.daemonRequestSent, false);
+    assert.equal(httpRequests, 0);
+    assert.equal((await probeDaemonReachability(info, 'auto', 500)).reachable, false);
+    assert.equal(httpRequests, 0);
   } finally {
     await closeLoopbackServer(httpServer);
-    await closeLoopbackServer(socketServer);
   }
 });
 
@@ -93,10 +109,12 @@ test('the health deadline includes requester loading and forbids a late request'
   try {
     const httpPort = await listenOnLoopback(server);
     let settled = false;
-    probing = canConnect({ token: 'secret', pid: 1, httpPort }, 'http', 40).then((reachable) => {
-      settled = true;
-      return reachable;
-    });
+    probing = probeDaemonReachability({ token: 'secret', pid: 1, httpPort }, 'http', 40).then(
+      (probe) => {
+        settled = true;
+        return probe.reachable;
+      },
+    );
     await sleep(90);
     assert.equal(settled, true, 'loading must not extend the probe deadline');
     assert.equal(await probing, false);
@@ -368,7 +386,7 @@ async function assertRestartProbeFailureReportsUnavailable(
     await assert.rejects(sendWithStaleInstance(port, 150), (error: unknown) => {
       assert.ok(error instanceof AppError);
       assert.equal(error.message, 'Remote daemon is unavailable');
-      assert.equal(error.details?.reason, REMOTE_DAEMON_UNAVAILABLE_REASON);
+      assert.equal(error.details?.reason, DAEMON_UNAVAILABLE_REASONS.remoteUnavailable.reason);
       assert.equal(error.details?.dispatched, 'no');
       assert.equal(error.details?.daemonBaseUrl, `http://127.0.0.1:${port}`);
       assert.notEqual(error.details?.reason, 'daemon_transport_timeout');
@@ -560,7 +578,7 @@ test.for([
 
 test('an endpoint missing for the requested transport rejects with a typed reason the classifier accepts', async () => {
   const socketOnly = { port: 1, token: 't', pid: 1 };
-  const error = await canConnect(socketOnly, 'http').then(
+  const error = await probeDaemonReachability(socketOnly, 'http').then(
     () => undefined,
     (error: unknown) => error,
   );

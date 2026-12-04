@@ -61,6 +61,8 @@ export type LifecycleFixture = {
   directorySetups: string[];
   /** The socket each bridge connect attempt was for, in order, including one that has not returned. */
   connects: string[];
+  /** Each target identity read, in order, with how many requests the bridge had been sent by then. */
+  identityReads: Array<{ pid: number; requestsSent: number }>;
 };
 
 /**
@@ -117,10 +119,7 @@ export async function waitForFixture(condition: () => boolean, message: string):
 }
 
 export function createPause(): Readonly<{ wait: () => Promise<void>; release: () => void }> {
-  let release!: () => void;
-  const resumed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: resumed, resolve: release } = Promise.withResolvers<void>();
   return {
     wait: async () => {
       await resumed;
@@ -159,6 +158,8 @@ export function createLifecycleFixture(
     responseGeneration?: string;
     responseErrorKind?: string;
     targetStartTimes?: Array<string | null>;
+    /** The start time the guest reports with each tree it returns, in order; none past the list. */
+    guestStartTimes?: Array<string | undefined>;
     /** Holds the bridge's directory setup open so a test can close the manager inside it. */
     pauseAtDirectorySetup?: () => Promise<void>;
     /** Holds a bridge connect open so a test can close the manager inside it. */
@@ -177,6 +178,7 @@ export function createLifecycleFixture(
   const startedTargets: LifecycleFixture['startedTargets'] = [];
   const directorySetups: string[] = [];
   const connects: string[] = [];
+  const identityReads: LifecycleFixture['identityReads'] = [];
   const realHost = createSnapshotSourceHost(createLiveTestHostEnvironment());
   const host: SnapshotSourceHost = {
     ...realHost,
@@ -188,7 +190,11 @@ export function createLifecycleFixture(
       if (options.pauseAtDirectorySetup) await options.pauseAtDirectorySetup();
     },
     remove: async () => {},
-    readTargetProcessStartTime: async () => {
+    readTargetProcessStartTime: async (pid) => {
+      identityReads.push({
+        pid,
+        requestsSent: sockets.reduce((sent, socket) => sent + socket.writes, 0),
+      });
       const startTime = options.targetStartTimes?.shift();
       return startTime === undefined ? 'target-start' : startTime;
     },
@@ -229,6 +235,7 @@ export function createLifecycleFixture(
         options.responsePid ?? target.pid,
         options.responseGeneration,
         options.responseErrorKind,
+        options.guestStartTimes,
       );
       sockets.push(socket);
       return socket;
@@ -236,6 +243,7 @@ export function createLifecycleFixture(
   };
   return {
     host,
+    identityReads,
     processes,
     sockets,
     diagnostics,
@@ -252,20 +260,14 @@ class FakeProcess implements SnapshotSourceProcess {
   /** How often the manager asked for the exit status, counting one read still awaiting a result. */
   exitStatusReads = 0;
   private readonly processId: number;
-  private readonly exitStatus: Promise<{ stdout: string; stderr: string; exitCode: number }>;
-  private resolveExitStatus!: (result: {
+  private readonly exitStatus = Promise.withResolvers<{
     stdout: string;
     stderr: string;
     exitCode: number;
-  }) => void;
-  private rejectExitStatus!: (error: Error) => void;
+  }>();
 
   constructor(pid: number) {
     this.processId = pid;
-    this.exitStatus = new Promise((resolve, reject) => {
-      this.resolveExitStatus = resolve;
-      this.rejectExitStatus = reject;
-    });
   }
 
   get pid(): number {
@@ -274,7 +276,7 @@ class FakeProcess implements SnapshotSourceProcess {
 
   get wait(): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     this.exitStatusReads += 1;
-    return this.exitStatus;
+    return this.exitStatus.promise;
   }
 
   isAlive(): boolean {
@@ -284,12 +286,12 @@ class FakeProcess implements SnapshotSourceProcess {
   signal(signal: NodeJS.Signals): void {
     this.signals.push(signal);
     this.alive = false;
-    this.resolveExitStatus({ stdout: '', stderr: '', exitCode: signal === 'SIGKILL' ? 137 : 0 });
+    this.exitStatus.resolve({ stdout: '', stderr: '', exitCode: signal === 'SIGKILL' ? 137 : 0 });
   }
 
   crash(): void {
     this.alive = false;
-    this.resolveExitStatus({ stdout: '', stderr: 'crashed', exitCode: 1 });
+    this.exitStatus.resolve({ stdout: '', stderr: 'crashed', exitCode: 1 });
   }
 
   /** Goes away without ever reporting its status, the way a helper with inherited pipes can. */
@@ -300,7 +302,7 @@ class FakeProcess implements SnapshotSourceProcess {
   /** Goes away with the status read itself failing, the way a launch that never started can. */
   exitWithFailedStatus(): void {
     this.alive = false;
-    this.rejectExitStatus(new Error('helper launch failed'));
+    this.exitStatus.reject(new Error('helper launch failed'));
   }
 
   readLog(): string {
@@ -315,18 +317,23 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
   private readonly responsePid: number;
   private readonly responseGeneration: string | undefined;
   private readonly responseErrorKind: string | undefined;
+  private readonly guestStartTimes: Array<string | undefined>;
+  /** Every request frame this socket received, decoded. */
+  readonly requests: Array<Readonly<Record<string, unknown>>> = [];
 
   constructor(
     responseDelayMs: number,
     responsePid: number,
     responseGeneration: string | undefined,
     responseErrorKind?: string,
+    guestStartTimes: Array<string | undefined> = [],
   ) {
     super();
     this.responseDelayMs = responseDelayMs;
     this.responsePid = responsePid;
     this.responseGeneration = responseGeneration;
     this.responseErrorKind = responseErrorKind;
+    this.guestStartTimes = guestStartTimes;
   }
 
   write(frame: Buffer): boolean {
@@ -337,6 +344,8 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
       pid: number;
       generation: string;
     };
+    this.requests.push(request);
+    const guestStartTime = this.responseErrorKind ? undefined : this.guestStartTimes.shift();
     setTimeout(() => {
       if (this.destroyed) return;
       this.emit(
@@ -362,6 +371,7 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
                 generation: this.responseGeneration ?? request.generation,
                 truncated: false,
                 automationEnabled: true,
+                ...(guestStartTime ? { processStartTime: guestStartTime } : {}),
                 tree: {
                   XC_kAXXCAttributeElementType: 'Application',
                   XC_kAXXCAttributeChildren: [],

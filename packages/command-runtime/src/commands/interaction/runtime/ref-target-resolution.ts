@@ -34,9 +34,10 @@ import {
   describeResolvedInteractionNode,
   type ResolvedRefNode,
 } from './resolution-disclosure.ts';
+import { offscreenRefFailure } from '@agent-device/selectors/interaction-offscreen';
 import {
-  assertVisibleRefTarget,
   runInteractionPipelineStages,
+  throwIfOffscreenInteractionTarget,
 } from './target-visibility-stages.ts';
 
 /** The node a ref target acts on, plus the tree the shared guards read it against. */
@@ -122,7 +123,13 @@ export async function resolveRefInteractionTarget(
     hooks: {
       onResolved: (node, tree) => assertReplayTargetResolution(node, tree, params),
       offscreen: async (node, tree) =>
-        await assertVisibleRefTarget(runtime, options, node, tree, target.ref, params),
+        await throwIfOffscreenInteractionTarget(
+          runtime,
+          options,
+          node,
+          tree,
+          offscreenRefFailure(target.ref, params.action),
+        ),
     },
     resolveTapPoint: (node) =>
       resolveNodeTouchPoint(node, nodes, {
@@ -303,12 +310,12 @@ function refMissRefusal(
   const refusal =
     miss.kind === 'unusable'
       ? new AppError('COMMAND_FAILED', `Ref ${refInput} has no usable bounds`, {
-          reason: INTERACTION_ERROR_REASONS.targetBoundsInvalid,
+          reason: INTERACTION_ERROR_REASONS.targetBoundsInvalid.reason,
           ref,
           hint: STALE_REF_HINT,
         })
       : new AppError('COMMAND_FAILED', `Ref ${refInput} not found`, {
-          reason: INTERACTION_ERROR_REASONS.refNotFound,
+          reason: INTERACTION_ERROR_REASONS.refNotFound.reason,
           ref,
           hint: STALE_REF_HINT,
         });

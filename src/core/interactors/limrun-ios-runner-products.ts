@@ -1,4 +1,5 @@
 import { limrunRunnerError } from './limrun-ios-runner-errors.ts';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import {
   runnerListenerEnv,
   RUNNER_XCTESTRUN_CAPTURE_OPTIONS,
@@ -14,80 +15,33 @@ import { extractArchiveSafely } from '@agent-device/host-kit/archive';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import { downloadLimrunFile } from '../limrun-download-file.ts';
 
+type RunnerProductFile = Readonly<{ path: string; size: number; sha256: string; mode: number }>;
+
+/** A private staged tree. Its app files never change; only the configuration is rewritten. */
+export type LimrunRunnerProducts = Readonly<{
+  directory: string;
+  appFiles: readonly RunnerProductFile[];
+}>;
+
+export const CONFIGURATION_FILE = 'Runner.xctestrun';
+
 /** Stages the version-matched release runner, or an explicitly supplied development build. */
 export async function prepareLimrunRunnerProducts(input: {
   directory: string;
   version: string;
+  platform?: 'ios' | 'watchos';
   appPath?: string;
   bindAddress: string;
   endpoint: { port: number; token: string };
   signal: AbortSignal;
-}): Promise<string> {
+}): Promise<LimrunRunnerProducts> {
   if (isIP(input.bindAddress) !== 4 || input.bindAddress === '0.0.0.0') {
-    throw limrunRunnerError(
-      'limrun_runner_products_invalid',
-      'Limrun USE_IP must be a concrete IPv4 address',
-    );
+    throw limrunRunnerError('productsInvalid', 'Limrun USE_IP must be a concrete IPv4 address');
   }
   const products = path.join(input.directory, `runner-${randomUUID()}`);
   await fs.mkdir(products);
-  let appPath = input.appPath;
-  if (!appPath) {
-    if (!/^\d+\.\d+\.\d+$/.test(input.version)) {
-      throw limrunRunnerError(
-        'limrun_runner_products_invalid',
-        'Nightly and development builds require AGENT_DEVICE_LIMRUN_IOS_RUNNER_APP',
-        {
-          hint: 'Point it at the simulator runner .app built from this agent-device checkout.',
-        },
-        'INVALID_ARGS',
-      );
-    }
-    const name = `agent-device-ios-runner-${input.version}`;
-    const release = `https://github.com/callstack/agent-device/releases/download/v${input.version}`;
-    const manifestPath = path.join(input.directory, 'manifest.json');
-    await downloadLimrunFile({
-      url: `${release}/${name}.manifest.json`,
-      headers: {},
-      destinationPath: manifestPath,
-      timeoutMs: 120_000,
-      signal: input.signal,
-    });
-    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as Record<string, unknown>;
-    if (
-      manifest.version !== input.version ||
-      manifest.platform_target !== 'iphonesimulator' ||
-      typeof manifest.sha256 !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(manifest.sha256)
-    ) {
-      throw limrunRunnerError(
-        'limrun_runner_products_invalid',
-        'Invalid iOS runner release manifest',
-      );
-    }
-    const archivePath = path.join(input.directory, 'runner.tar.gz');
-    await downloadLimrunFile({
-      url: `${release}/${name}.app.tar.gz`,
-      headers: {},
-      destinationPath: archivePath,
-      timeoutMs: 120_000,
-      signal: input.signal,
-    });
-    input.signal.throwIfAborted();
-    const digest = createHash('sha256')
-      .update(await fs.readFile(archivePath, { signal: input.signal }))
-      .digest('hex');
-    if (digest !== manifest.sha256)
-      throw limrunRunnerError('limrun_runner_products_invalid', 'iOS runner checksum mismatch');
-    const extracted = path.join(input.directory, 'extracted');
-    await extractArchiveSafely({
-      archivePath,
-      outputRoot: extracted,
-      type: 'tgz',
-      signal: input.signal,
-    });
-    appPath = path.join(extracted, `${name}.app`);
-  }
+  const platform = input.platform ?? 'ios';
+  const appPath = input.appPath || (await downloadReleaseRunner(input, platform));
   input.signal.throwIfAborted();
   if (
     !appPath.endsWith('.app') ||
@@ -99,8 +53,8 @@ export async function prepareLimrunRunnerProducts(input: {
     )?.isDirectory()
   ) {
     throw limrunRunnerError(
-      'limrun_runner_products_invalid',
-      'The Limrun XCTest runner must be an iOS simulator .app',
+      'productsInvalid',
+      'The Limrun XCTest runner must be a simulator .app',
       {},
       'INVALID_ARGS',
     );
@@ -113,7 +67,7 @@ export async function prepareLimrunRunnerProducts(input: {
     });
   if (!plugins.includes('AgentDeviceRunnerUITests.xctest')) {
     throw limrunRunnerError(
-      'limrun_runner_products_invalid',
+      'productsInvalid',
       'The app does not contain AgentDeviceRunnerUITests.xctest',
       {},
       'INVALID_ARGS',
@@ -127,7 +81,7 @@ export async function prepareLimrunRunnerProducts(input: {
     .catch(() => null);
   if (embeddedXctest?.isDirectory()) {
     throw limrunRunnerError(
-      'limrun_runner_products_invalid',
+      'productsInvalid',
       'The Limrun XCTest runner embeds XCTest.framework from an Xcode older than 27',
       {
         hint: 'Build and package the simulator runner with Xcode 27, for example with DEVELOPER_DIR set to an Xcode 27 install.',
@@ -136,16 +90,122 @@ export async function prepareLimrunRunnerProducts(input: {
     );
   }
   await fs.cp(appPath, path.join(products, 'Runner.app'), { recursive: true });
-  await writeLimrunRunnerConfiguration(products, input.bindAddress, input.endpoint);
-  return products;
+  const hashing = AbortSignal.any([input.signal, AbortSignal.timeout(300_000)]);
+  // Listed before the configuration exists, so every entry is an app file.
+  // A stalled read does not observe the signal, so the wait is bounded here as well.
+  const appFiles = await awaitWithSignal(listRunnerProductFiles(products, hashing), hashing);
+  await writeLimrunRunnerConfiguration(products, input.bindAddress, input.endpoint, platform);
+  return { directory: products, appFiles };
+}
+
+async function listRunnerProductFiles(
+  directory: string,
+  signal: AbortSignal,
+  relative = '',
+): Promise<RunnerProductFile[]> {
+  const files: RunnerProductFile[] = [];
+  for (const entry of await fs.readdir(path.join(directory, relative), { withFileTypes: true })) {
+    signal.throwIfAborted();
+    const name = path.posix.join(relative, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await listRunnerProductFiles(directory, signal, name)));
+      continue;
+    }
+    if (!entry.isFile())
+      throw limrunRunnerError(
+        'productsInvalid',
+        'Runner products must contain regular files',
+        {},
+        'INVALID_ARGS',
+      );
+    files.push(await describeRunnerProductFile(directory, name, signal));
+  }
+  return files;
+}
+
+async function describeRunnerProductFile(
+  directory: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<RunnerProductFile> {
+  const file = path.join(directory, name);
+  const stat = await fs.stat(file);
+  const sha256 = createHash('sha256')
+    .update(await fs.readFile(file, { signal }))
+    .digest('hex');
+  return { path: name, size: stat.size, mode: stat.mode & 0o777, sha256 };
+}
+
+async function downloadReleaseRunner(
+  input: { directory: string; version: string; signal: AbortSignal },
+  platform: 'ios' | 'watchos',
+): Promise<string> {
+  const sdk = platform === 'watchos' ? 'watchsimulator' : 'iphonesimulator';
+  if (!/^\d+\.\d+\.\d+$/.test(input.version)) {
+    throw limrunRunnerError(
+      'productsInvalid',
+      `Nightly and development builds require AGENT_DEVICE_LIMRUN_${platform.toUpperCase()}_RUNNER_APP`,
+      {
+        hint: 'Point it at the simulator runner .app built from this agent-device checkout.',
+      },
+      'INVALID_ARGS',
+    );
+  }
+  const name = `agent-device-${platform}-runner-${input.version}`;
+  const release = `https://github.com/callstack/agent-device/releases/download/v${input.version}`;
+  const manifestPath = path.join(input.directory, 'manifest.json');
+  await downloadLimrunFile({
+    url: `${release}/${name}.manifest.json`,
+    headers: {},
+    destinationPath: manifestPath,
+    timeoutMs: 120_000,
+    signal: input.signal,
+  });
+  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+  if (
+    manifest.version !== input.version ||
+    manifest.platform_target !== sdk ||
+    typeof manifest.sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(manifest.sha256)
+  ) {
+    throw limrunRunnerError('productsInvalid', `Invalid ${sdk} runner release manifest`);
+  }
+  const archivePath = path.join(input.directory, 'runner.tar.gz');
+  await downloadLimrunFile({
+    url: `${release}/${name}.app.tar.gz`,
+    headers: {},
+    destinationPath: archivePath,
+    timeoutMs: 120_000,
+    signal: input.signal,
+  });
+  input.signal.throwIfAborted();
+  const digest = createHash('sha256')
+    .update(await fs.readFile(archivePath, { signal: input.signal }))
+    .digest('hex');
+  if (digest !== manifest.sha256)
+    throw limrunRunnerError(
+      'productsInvalid',
+      `${platform === 'ios' ? 'iOS' : 'watchOS'} runner checksum mismatch`,
+    );
+  const extracted = path.join(input.directory, 'extracted');
+  await extractArchiveSafely({
+    archivePath,
+    outputRoot: extracted,
+    type: 'tgz',
+    signal: input.signal,
+  });
+  return path.join(extracted, `${name}.app`);
 }
 
 export async function writeLimrunRunnerConfiguration(
   directory: string,
   bindAddress: string,
   endpoint: { port: number; token: string },
+  platform: 'ios' | 'watchos',
 ): Promise<void> {
   const string = (value: string) => `<string>${escapeXmlTextAndAttribute(value)}</string>`;
+  const platformDirectory =
+    platform === 'watchos' ? 'WatchSimulator.platform' : 'iPhoneSimulator.platform';
   const environment = runnerListenerEnv(endpoint, bindAddress);
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -161,62 +221,39 @@ ${Object.entries(RUNNER_XCTESTRUN_CAPTURE_OPTIONS)
   .join('')}
 <key>OnlyTestIdentifiers</key><array><string>RunnerTests/testCommand</string></array>
 <key>TestingEnvironmentVariables</key><dict>
-<key>DYLD_FRAMEWORK_PATH</key><string>__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Frameworks</string>
-<key>DYLD_LIBRARY_PATH</key><string>__PLATFORMS__/iPhoneSimulator.platform/Developer/usr/lib</string>
+<key>DYLD_FRAMEWORK_PATH</key><string>__PLATFORMS__/${platformDirectory}/Developer/Library/Frameworks</string>
+<key>DYLD_LIBRARY_PATH</key><string>__PLATFORMS__/${platformDirectory}/Developer/usr/lib</string>
 </dict>
 <key>EnvironmentVariables</key><dict>${Object.entries(environment)
     .map(([key, value]) => `<key>${key}</key>${string(value)}`)
     .join('')}</dict>
 </dict><key>__xctestrun_metadata__</key><dict><key>FormatVersion</key><integer>1</integer></dict></dict></plist>`;
-  await fs.writeFile(path.join(directory, 'Runner.xctestrun'), xml, { mode: 0o600 });
+  await fs.writeFile(path.join(directory, CONFIGURATION_FILE), xml, { mode: 0o600 });
 }
 
 /** The SDK syncFolder cannot accept cancellation and may load the omitted xdelta WASM even with gzip. */
 export async function uploadLimrunRunnerProducts(
-  directory: string,
+  products: LimrunRunnerProducts,
   apiUrl: string,
   token: string,
   signal: AbortSignal,
   payloadPaths?: readonly string[],
 ): Promise<void> {
-  const files: Array<{ path: string; size: number; sha256: string; mode: number }> = [];
-  const visit = async (relative: string) => {
-    for (const entry of await fs.readdir(path.join(directory, relative), { withFileTypes: true })) {
-      signal.throwIfAborted();
-      const name = path.posix.join(relative, entry.name);
-      if (entry.isDirectory()) {
-        await visit(name);
-        continue;
-      }
-      if (!entry.isFile())
-        throw limrunRunnerError(
-          'limrun_runner_products_invalid',
-          'Runner products must contain regular files',
-          {},
-          'INVALID_ARGS',
-        );
-      const file = path.join(directory, name);
-      const stat = await fs.stat(file);
-      const sha256 = createHash('sha256')
-        .update(await fs.readFile(file, { signal }))
-        .digest('hex');
-      files.push({ path: name, size: stat.size, mode: stat.mode & 0o777, sha256 });
-    }
-  };
-  await visit('');
+  const { directory } = products;
+  signal.throwIfAborted();
+  const files = [
+    ...products.appFiles,
+    await describeRunnerProductFile(directory, CONFIGURATION_FILE, signal),
+  ];
   const selected = payloadPaths ? files.filter((file) => payloadPaths.includes(file.path)) : files;
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
     const result = await upload(attempt === 0 ? selected : files);
     if (result.ok === true && !result.needFull?.length) return;
     if (!result.needFull?.length || attempt === 1) {
-      throw limrunRunnerError(
-        'limrun_runner_upload_failed',
-        'Limrun runner products could not be synchronized',
-        {
-          needFull: result.needFull,
-        },
-      );
+      throw limrunRunnerError('uploadFailed', 'Limrun runner products could not be synchronized', {
+        needFull: result.needFull,
+      });
     }
   }
 
@@ -261,7 +298,7 @@ export async function uploadLimrunRunnerProducts(
       if (!response.ok) {
         await response.body?.cancel();
         throw limrunRunnerError(
-          'limrun_runner_upload_failed',
+          'uploadFailed',
           `Limrun runner upload failed (${response.status})`,
           {
             status: response.status,

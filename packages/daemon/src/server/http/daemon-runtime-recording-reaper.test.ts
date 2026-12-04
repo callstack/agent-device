@@ -41,9 +41,11 @@ test('daemon startup reaps orphaned simctl recorders with a graceful finalize wi
     expect(runtime).not.toBeNull();
 
     const recordingReap = reapCalls.find(
-      (call) => JSON.stringify(call.purposes) === JSON.stringify(['simctl-screen-recording']),
+      (call) =>
+        JSON.stringify(call.purposes) ===
+        JSON.stringify(['simctl-screen-recording', 'ios-usb-capture-recording']),
     );
-    expect(recordingReap, 'startup should reap the simctl recorder purpose').toBeDefined();
+    expect(recordingReap, 'startup should reap both host recorder purposes').toBeDefined();
     // An orphaned recorder must get the same graceful finalize window the live stop path allows,
     // so it releases the host recording lock instead of leaving it dangling for the next session.
     expect(Number(recordingReap!.termTimeoutMs)).toBeGreaterThanOrEqual(5_000);

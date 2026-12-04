@@ -89,6 +89,8 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - If your target only appears in an off-screen summary, run `scroll <direction> --until <selector>` to stop on it, or `scroll <direction> --settle` to get the diff with fresh refs. See [Interactions](/docs/commands#interactions).
 - When agent-device knows which container holds the hidden content, it shows the summary inside that scroll or list container, for example `[content above scroll-area hidden]` or `[content below list hidden]`.
 - In a regular (non-`--raw`) snapshot, a listed element whose frame has no area is marked `[unmeasured]`: nothing confirms it is on screen. On iOS, a Flutter scroll view keeps its scrolled-out content this way. If the element is inside scrollable content, run `scroll <direction> --until <selector>` before acting on it.
+- On an iOS device that serves `keyboard enter`, such as a local simulator, a regular text `snapshot` replaces the software keyboard's keys, QuickType bar, and dock buttons with one notice. When the capture measured the keyboard frame, the notice names the area the keyboard covers. To send Return, run `keyboard enter`. On other devices, such as cloud WebDriver iOS sessions, every key stays listed so you can press Return by its ref. `diff snapshot` output lists every key, and `--json` and `--raw` keep every keyboard node.
+- On an Android device that serves `keyboard enter` and `keyboard dismiss`, such as a device connected over adb, a regular text `snapshot` replaces the software keyboard with one notice the same way. The notice covers every node of the input method's own window, including the back and switch-keyboard buttons it draws. Status bar, navigation bar, and app nodes stay listed. To send Return, run `keyboard enter`. To hide the keyboard, run `keyboard dismiss`. On an emulator, agent-device uses a headless test keyboard that draws nothing, so the notice appears only when you pass `open --no-test-ime`.
 - Add `-s "<label>"` (or `-s @ref`) to limit output to one part of the screen. See [Scope a snapshot](#scope-a-snapshot).
 - Add `-d <depth>` when you only need the upper layers of the hierarchy.
 - If `snapshot -i -d <n>` reports no interactive elements at that depth, retry once without `-d` instead of taking more shallow snapshots.
@@ -246,8 +248,8 @@ the tree to work out whether a sheet or alert was up.
   screen served by a backend that publishes none answers `"unknown"` even when nothing is presented.
   That is the private accessibility backend (`snapshotQuality.backend: "private-ax"`, which `--actions`
   asks for) and an Appium tree. Never treat `"unknown"` as `"absent"`.
-- A physical iOS device has one capture backend, and it publishes no class names, so there the answer
-  is `"presented"` or `"unknown"` and never `"absent"`.
+- No capture backend on a physical iOS device publishes class names, so there the answer is
+  `"presented"` or `"unknown"` and never `"absent"`.
 - The field is absent entirely when the platform publishes no reading at all: Android, web, Linux,
   and macOS captures.
 
@@ -255,7 +257,7 @@ The answer describes the screen, not the view of it you asked for, so `--raw`, `
 `--scope` all report the same value for one screen. Use `-i` or a `--scope` to keep the output small
 and still trust the answer.
 
-With `--scope`, the text output prints every ref pinned to its ref generation, such as `@e12~s42`, under one `Refs generation: 42` line. Paste the ref as printed into the next command. `--json` and `--raw` keep plain refs.
+With `--scope`, the text output prints every ref pinned to its ref generation, such as `@e12-s42`, under one `Refs generation: 42` line. Paste the ref as printed into the next command. `--json` and `--raw` keep plain refs.
 
 ## iOS capture behavior
 
@@ -265,12 +267,24 @@ outside it, including system alerts at large text sizes. With `--json`,
 and `droppedNodeCount`. You can continue using visible controls. Use `--raw` to inspect reported
 frames before clipping.
 
+A regular snapshot that can't present the screen fails with a typed `details.reason`, such as
+`regular-node-outside-cumulative-clip`, and `details.index` names the node it refused. One capture
+gets renumbered along the way, so `details.indexTree` tells you which numbering to read it in:
+
+- `presented` — the tree this command publishes. A passing capture asked the same way lists that node
+  at the same index.
+- `acquired` — the tree an unscoped `snapshot --raw` lists, before any clipping.
+- `runner-payload` — what the iOS capture published for the request. A passing plain `snapshot`
+  publishes that tree at the same numbers; a passing `snapshot -i` compacts and renumbers it.
+- `runner-quality-payload` — a quality-only tree no command lists. Match `details.frame` against a
+  `snapshot --raw` capture to find that node.
+
 iOS snapshots use XCTest on simulators and physical devices. You can't pick the capture backend. `--raw` switches between two strategies, and each strategy
 decides which backends it tries.
 
 - Regular (non-`--raw`) capture starts with the XCTest tree. When that comes back **sparse** for a
-  screen XCTest cannot read, it retries with a query sweep and then, on simulators, a private
-  accessibility backend.
+  screen XCTest cannot read, it retries with a query sweep and then a private accessibility
+  backend. That backend also reads trees too deep for XCTest.
 - Retries stop when the capture budget runs out, and you get the best result captured so far.
 - A failed or partial capture is reported as such instead of looking like an empty UI. A
   **recovered** capture warns that it fell back to another backend; you can keep working from it. A
@@ -290,8 +304,8 @@ decides which backends it tries.
   recovered raw capture shows the same hierarchy as a healthy one.
 - `-d` still applies with `--raw`, where it counts traversal depth. `-i` narrows only the default
   view, so `--raw -i` returns the same tree as `--raw`.
-- Private-accessibility recovery and `--actions` work on simulators only. Physical iOS devices have
-  no second backend to fall back to.
+- Private-accessibility recovery works on iOS simulators and physical iOS devices. `--actions`
+  works on simulators only.
 
 ## Android capture behavior
 
@@ -345,11 +359,14 @@ node field or expansion selector.
 
 ## Android node metadata
 
-Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
+By default, Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
 `press`, `fill`, and the gesture commands take. `androidSnapshot.pixelDensity` on a helper capture
 is the display's physical pixels per density-independent pixel (a 420 dpi phone reports `2.625`,
-including any `wm density` override). To work in dp, divide rects by it and multiply your points by
-it. An older helper omits it. iOS already reports points, so iOS snapshots have no such factor.
+including any `wm density` override). An older helper omits it. To work in dp, set the Node.js
+client's `coordinateUnit: 'dp'`: the daemon then publishes rects in dp and reads your points as dp,
+and the response names its unit in `coordinates` (see
+[Coordinate units](/docs/client-api#coordinate-units)). iOS already reports points, so iOS snapshots
+have no such factor.
 
 `androidSnapshot.missingRootWindowTypes` lists the `AccessibilityWindowInfo` types of windows the
 helper listed but could not serialize, for example because the window's root was null or reading its
@@ -392,6 +409,10 @@ no membership. Both decisions survive filtering and scoping. An omitted field me
 was not evaluated. On native XCTest captures, an `Other` node identified as
 `SystemInputAssistantView` and its descendants belong to that surface even when the tree has no
 `Keyboard` node. App controls in the assistant remain part of settle observations.
+Android helper captures also mark each node of the input method window with `inputMethodWindow: true`.
+The text snapshot folds only those nodes, so app controls the keyboard hosts stay listed.
+Those nodes also report `keyboardOwned: true`, for any keyboard app.
+So `audit snapshot` treats them as system controls, and the tap guard treats a tap on them as a keyboard tap.
 
 The Android keyboard band is the input method window's bounds, the box around the area it takes
 touches in. On Android 13 (API 33) and later the helper also checks that this area is one rectangle.

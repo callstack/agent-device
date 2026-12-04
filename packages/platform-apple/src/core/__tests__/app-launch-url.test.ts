@@ -7,6 +7,8 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
   return { ...actual, runCmd: vi.fn(actual.runCmd) };
 });
+// Keyboard intro preparation has its own coverage in ios-simulator-keyboard.test.ts.
+vi.mock('../ios-simulator-keyboard.ts', () => ({ prepareIosSimulatorKeyboardIntros: vi.fn() }));
 vi.mock('../simulator.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../simulator.ts')>();
   return { ...actual, ensureBootedSimulator: vi.fn(actual.ensureBootedSimulator) };
@@ -17,7 +19,7 @@ import { runCmd } from '@agent-device/host-kit/command';
 import { ensureBootedSimulator } from '../simulator.ts';
 import {
   IOS_SIMULATOR_OPENURL_TIMEOUT_HINT,
-  IOS_SIMULATOR_OPENURL_TIMEOUT_REASON,
+  APP_LAUNCH_REASONS,
   openIosApp,
 } from '../app-launch.ts';
 
@@ -84,7 +86,7 @@ test('a Simulator that never answers openurl fails the open at its own bound', a
   assert.equal(failure.code, 'COMMAND_FAILED');
   assert.deepEqual(failure.details, {
     timeoutMs: IOS_SIMULATOR_OPENURL_TIMEOUT_MS,
-    reason: IOS_SIMULATOR_OPENURL_TIMEOUT_REASON,
+    reason: APP_LAUNCH_REASONS.simulatorOpenUrlTimeout.reason,
     deviceId: IOS_TEST_SIMULATOR.id,
     hint: IOS_SIMULATOR_OPENURL_TIMEOUT_HINT,
   });

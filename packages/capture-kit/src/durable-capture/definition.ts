@@ -56,6 +56,7 @@ export type DurableCaptureRecordDefinition<K extends string, C> = Readonly<{
   resourceKind: K;
   displayName: string;
   store: DurableCaptureResourceStore<K>;
+  resumeFinish?(envelope: DurableResourceEnvelope<K>): boolean;
   completionMetadata(result: C): JsonObject;
   /**
    * The completion this kind stored in a record that is already committed, or nothing it can serve.

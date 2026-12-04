@@ -18,7 +18,6 @@ Scores are advisory. Incomplete sweeps fail.
 Before a pilot, read `pnpm mutation:run --help`.
 Concurrency torture uses production lock decisions.
 Run `pnpm test:concurrency-torture`.
-To replay, use the printed `TORTURE_SEED`.
 
 Do not commit output stamped with a run or commit under `scripts/`.
 Generate it or fetch evidence artifacts.

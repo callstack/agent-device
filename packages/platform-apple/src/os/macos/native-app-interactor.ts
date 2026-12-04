@@ -1,3 +1,4 @@
+import { PLATFORM_RUNTIME_REASONS } from '@agent-device/contracts/platform-runtime';
 import type {
   Interactor,
   PressPointOptions,
@@ -21,8 +22,6 @@ const NATIVE_APP_SURFACE = macOsHelperSurface('app', 'native')!;
 
 const NATIVE_BACKEND_HINT =
   'The native macOS app backend acts through accessibility actions only. Unset AGENT_DEVICE_MACOS_APP_BACKEND to drive this app with XCTest.';
-
-const REFUSAL_REASONS: ReadonlySet<string> = new Set(MACOS_HELPER_REFUSAL_REASONS);
 
 /**
  * The macOS interactor of the native backend. It is assembled member by member so that nothing
@@ -145,7 +144,7 @@ function nativeBackendRefusal(action: string): AppError {
   return new AppError(
     'UNSUPPORTED_OPERATION',
     `${action} is not supported by the native macOS app backend.`,
-    { reason: 'unsupported-device-backend', hint: NATIVE_BACKEND_HINT },
+    { reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason, hint: NATIVE_BACKEND_HINT },
   );
 }
 
@@ -155,13 +154,13 @@ async function withHelperRefusals<T>(action: Promise<T>): Promise<T> {
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
     const reason = error.details?.reason;
-    if (typeof reason !== 'string' || !REFUSAL_REASONS.has(reason)) throw error;
+    if (typeof reason !== 'string' || !MACOS_HELPER_REFUSAL_REASONS.has(reason)) throw error;
     throw new AppError(
       'UNSUPPORTED_OPERATION',
       error.message,
       {
         ...error.details,
-        reason: 'unsupported-device-backend',
+        reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
         helperReason: reason,
         hint: NATIVE_BACKEND_HINT,
       },

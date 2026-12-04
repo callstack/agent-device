@@ -622,6 +622,50 @@ test('an unproven registration exit reports startup-exited even under a short en
   assert.equal(failure.details?.startupTimeoutMs, 2_000);
 });
 
+test.for([
+  { label: 'generic', sandbox: undefined, codexHome: undefined, rulesPath: undefined },
+  {
+    label: 'default Codex',
+    sandbox: 'seatbelt',
+    codexHome: undefined,
+    rulesPath: '~/.codex/rules/agent-device.rules',
+  },
+  {
+    label: 'custom Codex',
+    sandbox: 'seatbelt',
+    codexHome: path.join(path.sep, 'custom codex home'),
+    rulesPath: path.join(path.sep, 'custom codex home', 'rules', 'agent-device.rules'),
+  },
+])(
+  'a denied listen fails once with startup-listen-denied and the $label hint',
+  async ({ sandbox, codexHome, rulesPath }) => {
+    vi.stubEnv('CODEX_SANDBOX', sandbox);
+    vi.stubEnv('CODEX_HOME', codexHome);
+    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-listen-denied-'));
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        { kind: 'exit', exit: { pid: 998_555, exitCode: DAEMON_STARTUP_EXIT_CODES.listenDenied } },
+        { kind: 'exit', exit: { pid: 998_556, exitCode: DAEMON_STARTUP_EXIT_CODES.listenDenied } },
+      ]),
+    );
+    pause.mockImplementation(async () => {
+      await realPause();
+    });
+    const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+    assert.equal(failure.details?.reason, 'startup-listen-denied');
+    const hint = String(failure.details?.hint);
+    if (rulesPath) {
+      assert.match(hint, /as its own shell command\./);
+      assert.match(hint, /Rerun once with escalated permissions\./);
+      assert.match(hint, /prefix_rule\(pattern=\["agent-device"\], decision="allow"\)/);
+      assert.ok(hint.includes(`to \`${rulesPath}\` and restart Codex`), hint);
+    } else {
+      assert.match(hint, /A sandbox around this command/);
+    }
+    assert.equal(spawn.mock.calls.length, 1, 'a denied listen is not retried');
+  },
+);
+
 test('a startup ceiling that is not a positive integer is rejected before any daemon spawns', async () => {
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-bad-ceiling-'));
   for (const raw of ['0', '-5', 'abc', '12.5']) {

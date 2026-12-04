@@ -52,6 +52,7 @@ test('the composed Android perf operation reports an unavailable ADB memory samp
   const sessionsDir = mkdtempForTestSync('platform-runtime-perf-host-');
   const gateway = createPlatformRuntimeGateway({
     host: createLiveTestHostEnvironment(),
+    stateDir: sessionsDir,
     sessionsDir,
     resolveSessionArtifacts: (sessionId) => ({
       outputPath: `${sessionsDir}/${sessionId}/app.log`,
@@ -77,6 +78,26 @@ test('the composed Android perf operation reports an unavailable ADB memory samp
   } finally {
     await gateway.shutdown();
   }
+});
+
+test('refuses to stage a different host file for a stopped Simpleperf session', async () => {
+  await expect(
+    createPerfRuntimeHost().android.writeProfileReport(device, {
+      kind: 'simpleperf',
+      tracePath: '/tmp/unrelated',
+      outPath: '/tmp/report.json',
+      profile: {
+        kind: 'simpleperf',
+        mode: 'cpu-profile',
+        type: 'cpu-profile',
+        appPid: '101',
+        profilerPid: '202',
+        packageName: 'com.example',
+        remotePath: '/data/local/tmp/capture',
+        outPath: '/tmp/capture',
+      },
+    }),
+  ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
 });
 
 bindTestCommandHost();

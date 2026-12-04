@@ -1,6 +1,7 @@
 // The public API vocabulary for how a client reaches a daemon and selects a device.
 
 import type {
+  CoordinateUnit,
   DaemonLockPolicy,
   DaemonServerMode,
   DaemonTransportPreference,
@@ -117,6 +118,12 @@ export type AgentDeviceClientConfig = RemoteConnectionProfileFields &
      * {@link DaemonBinding}.
      */
     daemonBinding?: DaemonBinding;
+    /**
+     * The fingerprint of the checked RPC target `connect` approved. The CLI sets it from the
+     * connection record, and checked RPC then applies only to that exact target. SDK callers leave it
+     * unset.
+     */
+    daemonRpcTarget?: string;
     session?: string;
     lockPolicy?: DaemonLockPolicy;
     lockPlatform?: PlatformSelector;
@@ -129,6 +136,22 @@ export type AgentDeviceClientConfig = RemoteConnectionProfileFields &
     debug?: boolean;
     cost?: boolean;
     responseLevel?: ResponseLevel;
+    /**
+     * The unit screen geometry is read and written in; default `native`. `dp` makes an Android
+     * session publish rects, viewports, keyboard frames, and result points in density-independent
+     * pixels and read every point, distance, and pixel amount a request carries in dp too. The
+     * daemon converts at its edge, so `.ad` recordings keep physical pixels. A converted response
+     * names its unit in `coordinates`. The client refuses a dp call to a daemon that does not
+     * report `android-dp-coordinates` before sending, with `dp_coordinates_unsupported`. Apple
+     * platforms and the web publish their native unit.
+     */
+    coordinateUnit?: CoordinateUnit;
+    /**
+     * With `coordinateUnit: 'dp'`, the `pixelDensity` of an earlier `coordinates` label. The daemon
+     * converts with it only when it cannot measure the density itself: on a hosted Android device
+     * (Limrun, BrowserStack, TestMu AI, Revyl), a dp point is refused without it.
+     */
+    coordinateDensity?: number;
     iosXctestrunFile?: string;
     iosXctestDerivedDataPath?: string;
     iosXctestEnvDir?: string;
@@ -179,6 +202,8 @@ export type AgentDeviceRequestOverrides = Pick<
   | 'debug'
   | 'cost'
   | 'responseLevel'
+  | 'coordinateUnit'
+  | 'coordinateDensity'
   | 'iosXctestrunFile'
   | 'iosXctestDerivedDataPath'
   | 'iosXctestEnvDir'

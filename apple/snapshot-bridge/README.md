@@ -17,8 +17,8 @@ UTF-8 JSON object
 ```
 
 The host owns all target identity, bounds, deadlines, and lifecycle decisions.
-A successful response carries only a bounded raw tree, the target pid,
-truncation, and protocol/source versions. A refusal carries the target pid, a
+A successful response carries only a bounded raw tree, the target pid and its
+start time, truncation, and protocol/source versions. A refusal carries the target pid, a
 typed error kind and code, and, for a running surface host, the
 `surfaceHostExecutable` it found. It does not expose an HTTP route or a public
 CLI surface.
@@ -48,6 +48,16 @@ connectable socket means the runtime is ready. Readiness does not create a
 target root or change automation settings, and it does not prove that an app's
 accessibility server can answer a capture. The host bounds startup and shares
 one readiness allowance between binary preparation and helper startup.
+
+## Target identity
+
+The guest server reads the target's kernel start time before and after it reads the tree.
+If the two reads differ, it refuses the read as `stale_target`.
+If the request names `expectedProcessStartTime` and the target's start time differs, it refuses the read in the same way.
+If no live process has the target pid, the reader answers the request, and the host explains a failed read with `ps`.
+A tree carries the start time as `processStartTime`.
+The host verifies the first read of a target generation with `ps`, and then sends that start time with each later read of the generation.
+A tree that carries the expected start time needs no `ps` after it.
 
 ## Foreground ownership
 
@@ -190,7 +200,7 @@ the AX server rejects a request that would return more than about 62 levels, so
 there the first request is rejected once and the lower-depth retry applies. Each
 acquisition allows two lower-depth retries, and recovery allows at most 64
 native requests within the existing capture deadline, checks foreground
-ownership on every request, and returns a failure when it cannot complete a
+ownership on every request (the check before acquisition covers the first), and returns a failure when it cannot complete a
 continuation. Budget exhaustion and malformed continuations use non-launch
 failure codes, so the route falls back without launch re-polling. At each native
 fragment boundary, an absent or invalid child count means unknown completeness

@@ -11,17 +11,20 @@ import os from 'node:os';
 import path from 'node:path';
 import type { LimrunRuntimeDependencies } from '@agent-device/provider-limrun';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, TIMEOUT_REASONS } from '@agent-device/kernel/errors';
 import { readVersion } from '@agent-device/host-kit/version';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
+  CONFIGURATION_FILE,
   prepareLimrunRunnerProducts,
   uploadLimrunRunnerProducts,
   writeLimrunRunnerConfiguration,
+  type LimrunRunnerProducts,
 } from './limrun-ios-runner-products.ts';
 
 type LimrunIosRunner = Awaited<ReturnType<LimrunRuntimeDependencies['ios']['createRunner']>>;
 type Session = Parameters<LimrunRuntimeDependencies['ios']['createRunner']>[0];
+type StagedRunner = { products: LimrunRunnerProducts; bindAddress: string };
 
 /** Owns the lease’s XCTest runs; closing an attached lease never terminates its simulator. */
 export async function createLimrunIosRunner(
@@ -46,12 +49,13 @@ export async function createLimrunIosRunner(
   const hostTools = withMethodScope({ ...appleApplications }, (task) =>
     hasScopedAppleToolProvider() ? task() : withTools(task),
   );
+  const platform = session.device.appleOs === 'watchos' ? 'watchos' : 'ios';
   const port = randomInt(20000, 50000);
   const apiUrl = session.apiUrl.replace(/\/$/, '');
   const commandUrl = new URL(`targetHttpPort${port}/command`, `${apiUrl}/../`).href;
   const headers = { Authorization: `Bearer ${session.token}` };
   let staging: string | undefined;
-  let products: Promise<{ directory: string; bindAddress: string }> | undefined;
+  let stagedRunner: Promise<StagedRunner> | undefined;
   let preparationController: AbortController | undefined;
   let preparationWaiters = 0;
   let prepared = false;
@@ -75,40 +79,39 @@ export async function createLimrunIosRunner(
       if (bindSignal.aborted) bindCommand.stop();
     });
     if (bind.code !== 0)
-      throw limrunRunnerError('limrun_runner_bind_address_missing', 'Limrun did not expose USE_IP');
-    const directory = await prepareLimrunRunnerProducts({
+      throw limrunRunnerError('bindAddressMissing', 'Limrun did not expose USE_IP');
+    const products = await prepareLimrunRunnerProducts({
       directory: staging,
       version: readVersion(),
-      appPath: host.env.AGENT_DEVICE_LIMRUN_IOS_RUNNER_APP,
+      platform,
+      appPath: host.env[`AGENT_DEVICE_LIMRUN_${platform.toUpperCase()}_RUNNER_APP`],
       bindAddress: bind.stdout.trim(),
       endpoint,
       signal: preparation,
     });
     preparation.throwIfAborted();
     await uploadLimrunRunnerProducts(
-      directory,
+      products,
       apiUrl,
       session.token,
       AbortSignal.any([preparation, AbortSignal.timeout(300_000)]),
     );
-    return { directory, bindAddress: bind.stdout.trim() };
+    return { products, bindAddress: bind.stdout.trim() };
   };
-  const cachedProducts = async (
-    signal?: AbortSignal,
-  ): Promise<{ directory: string; bindAddress: string }> => {
+  const cachedProducts = async (signal?: AbortSignal): Promise<StagedRunner> => {
     lifetime.signal.throwIfAborted();
     signal?.throwIfAborted();
-    if (products && preparationController?.signal.aborted) {
+    if (stagedRunner && preparationController?.signal.aborted) {
       await awaitWithSignal(
-        products.catch(() => {}),
+        stagedRunner.catch(() => {}),
         signal,
       );
       return await cachedProducts(signal);
     }
     emitDiagnostic({ level: 'info', phase: 'limrun.runner.prepare', data: { cached: prepared } });
-    if (!products) {
+    if (!stagedRunner) {
       preparationController = new AbortController();
-      products = prepareProducts(preparationController.signal)
+      stagedRunner = prepareProducts(preparationController.signal)
         .then((value) => {
           prepared = true;
           return value;
@@ -116,11 +119,11 @@ export async function createLimrunIosRunner(
         .catch(async (error: unknown) => {
           if (staging) await fs.rm(staging, { recursive: true, force: true });
           staging = undefined;
-          products = undefined;
+          stagedRunner = undefined;
           throw error;
         });
     }
-    const pending = products;
+    const pending = stagedRunner;
     preparationWaiters++;
     try {
       return await awaitWithSignal(pending, signal);
@@ -148,10 +151,11 @@ export async function createLimrunIosRunner(
     let lastConflict: AppError | undefined;
     try {
       startupSignal.throwIfAborted();
-      const { directory, bindAddress } = await cachedProducts(signal);
-      await writeLimrunRunnerConfiguration(directory, bindAddress, ownedEndpoint);
-      await uploadLimrunRunnerProducts(directory, apiUrl, session.token, signal, [
-        'Runner.xctestrun',
+      const { products, bindAddress } = await cachedProducts(signal);
+      const { directory } = products;
+      await writeLimrunRunnerConfiguration(directory, bindAddress, ownedEndpoint, platform);
+      await uploadLimrunRunnerProducts(products, apiUrl, session.token, signal, [
+        CONFIGURATION_FILE,
       ]);
       emitDiagnostic({
         level: 'info',
@@ -170,7 +174,7 @@ export async function createLimrunIosRunner(
               headers: { ...headers, 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 root: path.basename(directory),
-                xctestrun: 'Runner.xctestrun',
+                xctestrun: CONFIGURATION_FILE,
               }),
               signal,
               redirect: 'error',
@@ -179,7 +183,7 @@ export async function createLimrunIosRunner(
           );
           if (!result.ok) {
             const failure = limrunRunnerError(
-              result.status === 409 ? 'limrun_xctest_slot_occupied' : 'limrun_runner_launch_failed',
+              result.status === 409 ? 'xctestSlotOccupied' : 'launchFailed',
               `Limrun XCTest launch failed (${result.status})`,
               {
                 status: result.status,
@@ -206,10 +210,7 @@ export async function createLimrunIosRunner(
         },
       );
       if (!response.body)
-        throw limrunRunnerError(
-          'limrun_runner_launch_failed',
-          'Limrun XCTest launch returned no stream',
-        );
+        throw limrunRunnerError('launchFailed', 'Limrun XCTest launch returned no stream');
       canceledRunMayHoldSlot = false;
     } catch (error) {
       // An interrupted HTTP request can reach the server before it returns the run stream.
@@ -218,14 +219,14 @@ export async function createLimrunIosRunner(
       const admissionExpired =
         !signal.aborted &&
         error instanceof AppError &&
-        error.details?.reason === 'operation_deadline_expired';
+        error.details?.reason === TIMEOUT_REASONS.operationDeadline.reason;
       abort.abort(error);
       if (lastConflict && admissionExpired) throw lastConflict;
       throw error;
     } finally {
       startupSignal.removeEventListener('abort', cancel);
     }
-    const reader = response.body!.getReader();
+    const reader = response.body.getReader();
     let settle!: () => void;
     const exited = new Promise<void>((resolve) => {
       settle = resolve;
@@ -329,7 +330,8 @@ export async function createLimrunIosRunner(
         await transport.shutdown();
       } finally {
         lifetime.abort();
-        await products?.catch(() => {});
+        await stagedRunner?.catch(() => {});
+        stagedRunner = undefined;
         if (staging) await fs.rm(staging, { recursive: true, force: true });
       }
     },

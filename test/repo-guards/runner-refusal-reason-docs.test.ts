@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { memberPath } from '../../scripts/layering/layering-ast.ts';
+import { collectReasonTables } from '../../scripts/reasons/collect.ts';
 import {
   exportedConstObject,
   parseTs,
@@ -11,11 +13,13 @@ import {
  * `error.details.reason` is a published vocabulary: a client that branches on it treats an
  * undocumented member as an unknown value. Every exported typed published-reason table must have
  * each reason documented at the surfaces that enumerate it, in the same change that adds it.
- * Tables are read as typed syntax (oxc), so an unreadable member fails here instead of being dropped.
+ * Reason tables are read by the collector the reasons page uses; the runner code rows, which are not a
+ * reason table, are read as typed syntax (oxc), so an unreadable member fails here instead of being
+ * dropped.
  */
 
 type Surface = Readonly<{ name: string; relativePath: string }>;
-type Kind = 'rows' | 'object' | 'union';
+type Kind = 'table' | 'runnerCodes';
 const commandsDoc: Surface = { name: 'commands.md', relativePath: 'website/docs/docs/commands.md' };
 const cliHelpWorkflows: Surface = {
   name: 'cli-help-workflows.ts',
@@ -30,14 +34,23 @@ const reasonTable = (
 ) => ({ name, relativePath, kind, surfaces });
 
 const REASON_TABLES = [
-  reasonTable('RUNNER_ERROR_CODES', 'packages/apple-runner/src/runner-contract.ts', 'rows'),
-  reasonTable('PRE_DISPATCH_REFUSAL_REASONS', 'packages/kernel/src/errors.ts', 'object'),
-  reasonTable('SCROLL_REASONS', 'packages/contracts/src/scroll-reasons.ts', 'rows'),
-  reasonTable('WAIT_REASONS', 'packages/contracts/src/wait.ts', 'object', [
+  reasonTable('RUNNER_ERROR_CODES', 'packages/apple-runner/src/runner-contract.ts', 'runnerCodes'),
+  reasonTable('PRE_DISPATCH_REFUSAL_REASONS', 'packages/kernel/src/errors.ts', 'table'),
+  reasonTable('SCROLL_REASONS', 'packages/contracts/src/scroll-reasons.ts', 'table'),
+  reasonTable(
+    'ANDROID_SCREEN_RECORDING_REASONS',
+    'packages/contracts/src/screen-recording-runtime-host.ts',
+    'table',
+  ),
+  reasonTable('WAIT_REASONS', 'packages/contracts/src/wait.ts', 'table', [
     commandsDoc,
     cliHelpWorkflows,
   ]),
-  reasonTable('DeviceClaimConflictReason', 'packages/contracts/src/device-inventory.ts', 'union'),
+  reasonTable(
+    'DEVICE_CLAIM_CONFLICT_REASONS',
+    'packages/contracts/src/device-inventory.ts',
+    'table',
+  ),
 ];
 
 test('every reason of every exported published-reason table is documented at its surfaces', () => {
@@ -72,55 +85,47 @@ test('a documented reason does not stand in for a longer undocumented one', () =
 
 test('the extractors read every member and reject unsupported ones instead of dropping them', () => {
   const read = (source: string, name: string, kind: Kind) =>
-    readReasons(source, 'fixture.ts', name, kind);
+    readReasons(source, 'packages/a/src/table.ts', name, kind);
   const expectRead = (source: string, name: string, kind: Kind, expected: string[]) =>
     assert.deepEqual(read(source, name, kind), expected);
   const expectReject = (source: string, name: string, kind: Kind, pattern: RegExp) =>
     assert.throws(() => read(source, name, kind), pattern);
+  const codes = (reason: string) =>
+    `export const R = {
+    // Busy.
+    busy: { reason: 'runner_busy' } } as const satisfies ReasonTable<'r'>;
+    export const RUNNER_ERROR_CODES = { RUNNER_BUSY: { dispatched: 'no', reason: ${reason} }, RUNNER_WEDGED: { dispatched: 'no' } } as const satisfies Record<string, RunnerErrorCodeRow>;`;
 
-  expectRead(
-    `export const RUNNER_ERROR_CODES = {
-      RUNNER_BUSY: { dispatched: 'no', reason: 'runner_busy' },
-      RUNNER_WEDGED: { dispatched: 'no' },
-    } as const satisfies Record<string, RunnerErrorCodeRow>;`,
-    'RUNNER_ERROR_CODES',
-    'rows',
-    ['runner_busy'],
-  );
+  expectRead(codes('R.busy.reason'), 'RUNNER_ERROR_CODES', 'runnerCodes', ['runner_busy']);
   expectReject(
-    `export const RUNNER_ERROR_CODES = { RUNNER_BUSY: { dispatched: 'no', reason: R.busy } } as const satisfies Record<string, RunnerErrorCodeRow>;`,
+    codes('R.gone.reason'),
     'RUNNER_ERROR_CODES',
-    'rows',
-    /unsupported reason in RUNNER_ERROR_CODES row RUNNER_BUSY/,
+    'runnerCodes',
+    /RUNNER_ERROR_CODES row RUNNER_BUSY must write its reason as a literal or read it from a reason table row/,
   );
+  expectRead(codes("'runner_busy'"), 'RUNNER_ERROR_CODES', 'runnerCodes', ['runner_busy']);
+  for (const row of [
+    'RUNNER_BUSY: BUSY_ROW',
+    'RUNNER_BUSY: { ...BUSY_ROW }',
+    '...COMMON',
+    "[CODE]: { reason: 'x' }",
+  ]) {
+    expectReject(
+      `export const RUNNER_ERROR_CODES = { ${row} } as const;`,
+      'RUNNER_ERROR_CODES',
+      'runnerCodes',
+      /must be an object literal of named members/,
+    );
+  }
   expectRead(
-    `export const WAIT_REASONS = { captureStalled: 'wait_capture_stalled', deadlineExceeded: "wait_deadline_exceeded" } as const;`,
+    `export const WAIT_REASONS = {
+      // Stalled.
+      captureStalled: { reason: 'wait_capture_stalled' },
+    } as const satisfies ReasonTable<'wait'>;`,
     'WAIT_REASONS',
-    'object',
-    ['wait_capture_stalled', 'wait_deadline_exceeded'],
+    'table',
+    ['wait_capture_stalled'],
   );
-  for (const member of ['computeReason()']) {
-    expectReject(
-      `export const WAIT_REASONS = { a: ${member} } as const;`,
-      'WAIT_REASONS',
-      'object',
-      /unsupported member in WAIT_REASONS/,
-    );
-  }
-  expectRead(
-    `export type DeviceClaimConflictReason = 'DEVICE_CLAIM_LIVE_OWNER' | 'DEVICE_CLAIM_OWNER_UNCERTAIN';`,
-    'DeviceClaimConflictReason',
-    'union',
-    ['DEVICE_CLAIM_LIVE_OWNER', 'DEVICE_CLAIM_OWNER_UNCERTAIN'],
-  );
-  for (const member of ['string']) {
-    expectReject(
-      `export type DeviceClaimConflictReason = ${member};`,
-      'DeviceClaimConflictReason',
-      'union',
-      /unsupported member in DeviceClaimConflictReason/,
-    );
-  }
 });
 
 /** Whether `docs` names `reason` as a whole token, so a longer reason that extends it does not count. */
@@ -129,84 +134,58 @@ function documentsReason(docs: string, reason: string): boolean {
   return new RegExp(`(?<![A-Za-z0-9_-])${reason}(?![A-Za-z0-9_-])`).test(docs);
 }
 
-/** Reads a published-reason table's members from the typed syntax, failing on anything unreadable. */
-function readReasons(
-  source: string,
-  filename: string,
-  name: string,
-  kind: 'rows' | 'object' | 'union',
-): string[] {
-  if (kind === 'union') return readUnionReasons(parseTs(filename, source), filename, name);
-  return readTableReasons(exportedConstObject(parseTs(filename, source), name), name, kind);
+/** Reads a published-reason table's members, failing on anything unreadable. */
+function readReasons(source: string, filename: string, name: string, kind: Kind): string[] {
+  const tables = collectReasonTables(new Map([[filename, source]]));
+  if (kind === 'table') {
+    const table = tables.find((candidate) => candidate.name === name);
+    assert.ok(table, `${filename} must declare the ${name} reason table`);
+    return table.rows.map(({ reason }) => reason);
+  }
+  return readRunnerCodeReasons(parseTs(filename, source), tables, name);
 }
 
-/** The string members of an exported `type Name = 'a' | 'b'` union. */
-function readUnionReasons(
+/**
+ * The reasons the rows of the runner code table publish. A row writes its reason as
+ * a literal or `TABLE.member.reason`, which must name a row of a reason table in the same file.
+ */
+function readRunnerCodeReasons(
   parsed: ReturnType<typeof parseTs>,
-  filename: string,
+  tables: ReturnType<typeof collectReasonTables>,
   name: string,
 ): string[] {
-  const aliases = parsed.program.body.flatMap((statement) =>
-    statement.type === 'ExportNamedDeclaration' &&
-    statement.declaration?.type === 'TSTypeAliasDeclaration'
-      ? [statement.declaration]
-      : [],
-  );
-  const alias = aliases.find(
-    (candidate) => candidate.id.type === 'Identifier' && candidate.id.name === name,
-  );
-  assert.ok(alias !== undefined, `${filename} must export the ${name} union.`);
-  const annotation = alias.typeAnnotation;
-  const members = annotation.type === 'TSUnionType' ? annotation.types : [annotation];
-  return members.map((member) => {
+  return exportedConstObject(parsed, name).properties.flatMap((property: any) => {
+    const row = readRunnerCodeRow(name, property);
+    const reason = row.properties.find((member: any) => member.key.name === 'reason');
+    if (reason === undefined) return [];
+    if (reason.value.type === 'Literal' && typeof reason.value.value === 'string') {
+      return [reason.value.value];
+    }
+    const [table, member, field] = memberPath(reason.value) ?? [];
+    const found = tables
+      .find((candidate) => candidate.name === table)
+      ?.rows.find((candidate) => candidate.member === member);
     assert.ok(
-      member.type === 'TSLiteralType' &&
-        member.literal.type === 'Literal' &&
-        typeof member.literal.value === 'string',
-      `unsupported member in ${name}: ${member.type}`,
+      field === 'reason' && found !== undefined,
+      `${name} row ${property.key.name} must write its reason as a literal or read it from a reason table row as TABLE.member.reason.`,
     );
-    return member.literal.value;
+    return [found.reason];
   });
 }
 
-/** The reasons of an exported const table: each row's `reason`, or each member's literal. */
-function readTableReasons(
-  table: ReturnType<typeof exportedConstObject>,
-  name: string,
-  kind: 'rows' | 'object',
-): string[] {
-  const members: string[] = [];
-  for (const property of table.properties) {
-    assert.ok(
-      property.type === 'Property' && property.key.type === 'Identifier',
-      `unsupported member in ${name}: ${property.type}`,
-    );
-    if (kind === 'object') {
-      assert.ok(
-        property.value.type === 'Literal' && typeof property.value.value === 'string',
-        `unsupported member in ${name}: ${property.value.type}`,
-      );
-      members.push(property.value.value);
-      continue;
-    }
-    const row = unwrapAssertion(property.value);
-    assert.ok(
-      row?.type === 'ObjectExpression',
-      `unsupported row in ${name} for ${property.key.name}: ${row?.type ?? 'none'}`,
-    );
-    for (const member of row.properties) {
-      if (
-        member.type !== 'Property' ||
-        member.key.type !== 'Identifier' ||
-        member.key.name !== 'reason'
-      )
-        continue;
-      assert.ok(
-        member.value.type === 'Literal' && typeof member.value.value === 'string',
-        `unsupported reason in ${name} row ${property.key.name}: ${member.value.type}`,
-      );
-      members.push(member.value.value);
-    }
-  }
-  return members;
+/** A RUNNER_ERROR_CODES row written as a plain object of named members, or a failed assertion. */
+function readRunnerCodeRow(name: string, property: any): any {
+  const row = property.type === 'Property' ? unwrapAssertion(property.value) : undefined;
+  const label = property.key?.name ?? property.type;
+  assert.ok(
+    property.key?.type === 'Identifier' &&
+      !property.computed &&
+      row?.type === 'ObjectExpression' &&
+      row.properties.every(
+        (member: any) =>
+          member.type === 'Property' && member.key.type === 'Identifier' && !member.computed,
+      ),
+    `${name} row ${label} must be an object literal of named members, so its reason can be read.`,
+  );
+  return row;
 }

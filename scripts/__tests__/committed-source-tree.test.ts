@@ -91,7 +91,7 @@ test('a merge does not claim an origin replaced on its first parent', () => {
   const main = git('rev-parse', 'HEAD');
   expect(() => git('merge', '--no-ff', '--no-commit', pr)).toThrow();
   expect(git('diff', '--name-only', '--diff-filter=U')).toBe(original);
-  expect(git('status', '--short', '--', original)).toBe(`UD ${original}`);
+  expect(git('status', '--porcelain', '--', original)).toBe(`UD ${original}`);
   git('rm', original);
   git('commit', '-qm', 'merge PR');
   expect(renamedSince(repo, main, 'HEAD').has(moved)).toBe(false);

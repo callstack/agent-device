@@ -1,9 +1,9 @@
 import type { AppsFilter } from '@agent-device/contracts/device';
-import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { APP_DEVICE_REASONS, isDeepLinkTarget } from '@agent-device/contracts/command';
 import { parseAppearanceAction } from '@agent-device/contracts/settings';
 import { isMacOsBundleId, type DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   createAppResolutionCache,
@@ -12,6 +12,11 @@ import {
 import { quitMacOsApp } from './helper.ts';
 import { resolveAppleToolProvider, type AppleMacOsHostProvider } from '../../core/tool-provider.ts';
 import type { IosAppInfo } from '../../core/app-info.ts';
+
+const MACOS_APP_REASONS = {
+  // The macOS app was still running after every termination attempt.
+  terminationTimeout: { reason: 'MACOS_APP_TERMINATION_TIMEOUT' },
+} as const satisfies ReasonTable<'close'>;
 
 const MACOS_ALIASES: Record<string, string> = {
   settings: 'com.apple.systempreferences',
@@ -40,7 +45,8 @@ export async function resolveMacOsApp(app: string): Promise<string> {
     return trimmed;
   }
 
-  const cached = macOsAppResolutionCache.get(MACOS_APP_RESOLUTION_CACHE_SCOPE, trimmed);
+  const lookup = macOsAppResolutionCache.lookup(MACOS_APP_RESOLUTION_CACHE_SCOPE, trimmed);
+  const cached = lookup.get();
   if (cached) return cached;
 
   // An installed app matches by name, or by a bundle id spelled in another case: LaunchServices
@@ -52,7 +58,7 @@ export async function resolveMacOsApp(app: string): Promise<string> {
   );
   const match = matches[0];
   if (match !== undefined && matches.length === 1) {
-    return macOsAppResolutionCache.set(MACOS_APP_RESOLUTION_CACHE_SCOPE, trimmed, match.bundleId);
+    return lookup.set(match.bundleId);
   }
   if (matches.length > 1) {
     throw new AppError('INVALID_ARGS', `Multiple apps matched "${app}"`, { matches });
@@ -134,7 +140,7 @@ export async function closeMacOsApp(
     if (!(await quitMacOsApp(bundleId, env)).running) return;
   }
   throw new AppError('COMMAND_FAILED', `Timed out waiting for macOS app ${app} to close`, {
-    reason: 'MACOS_APP_TERMINATION_TIMEOUT',
+    reason: MACOS_APP_REASONS.terminationTimeout.reason,
     bundleId,
     attempts: MACOS_APP_TERMINATION_MAX_ATTEMPTS,
   });
@@ -153,7 +159,7 @@ function assertAppDeviceBundle(device: DeviceInfo, bundleId: string): void {
     'INVALID_ARGS',
     `This session drives ${app.bundleId} as its own device, so it cannot open or close ${bundleId}.`,
     {
-      reason: 'app-device-scope',
+      reason: APP_DEVICE_REASONS.scope.reason,
       bundleId: app.bundleId,
       hint: 'Open the other app in a new --session. To open a link in this app, pass the link alone.',
     },

@@ -35,6 +35,7 @@ export async function invokeReplayAction(params: {
   line: number;
   step: number;
   tracePath?: string;
+  appendTraceEvent?: typeof appendReplayTraceEvent;
   invoke: ReplayInvoke;
   /** The isolation scope the daemon already resolved for the request, when it did. */
   resolvedSessionScope: SessionScope | undefined;
@@ -49,12 +50,13 @@ export async function invokeReplayAction(params: {
     line,
     step,
     tracePath,
+    appendTraceEvent = appendReplayTraceEvent,
     invoke,
     resolvedSessionScope,
     dependencies,
   } = params;
   const startedAt = Date.now();
-  appendReplayTraceEvent(tracePath, {
+  appendTraceEvent(tracePath, {
     type: 'replay_action_start',
     ts: new Date(startedAt).toISOString(),
     replayPath: filePath,
@@ -91,7 +93,7 @@ export async function invokeReplayAction(params: {
   }
 
   const finishedAt = Date.now();
-  appendReplayTraceEvent(tracePath, {
+  appendTraceEvent(tracePath, {
     type: 'replay_action_stop',
     ts: new Date(finishedAt).toISOString(),
     replayPath: filePath,
@@ -141,12 +143,12 @@ async function invokeResolvedReplayAction(params: {
   // again once it is resolved. Parent flags may carry project defaults, so they are not checked.
   const gestureFlagError = describeReplayGestureFlagError(
     resolved.command,
-    resolved.positionals ?? [],
-    resolved.flags ?? {},
+    resolved.positionals,
+    resolved.flags,
     'after variable substitution',
   );
   if (gestureFlagError) throw new AppError('INVALID_ARGS', gestureFlagError);
-  const flags = mergeParentFlags(req.flags, { ...(resolved.flags ?? {}) });
+  const flags = mergeParentFlags(req.flags, { ...resolved.flags });
   const recordedInputVariable =
     sourceAction.command === 'fill'
       ? readRecordedInputVariableName(inferFillText(sourceAction))
@@ -180,7 +182,7 @@ function buildReplayInteractionRequest(
   baseReq: ReplayBaseRequest,
   action: SessionAction,
 ): ReplayDispatchRequest {
-  const positionals = action.positionals ?? [];
+  const positionals = action.positionals;
   if (action.command === 'gesture') {
     return {
       ...baseReq,

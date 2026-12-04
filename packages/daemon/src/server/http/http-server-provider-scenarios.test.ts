@@ -113,6 +113,13 @@ test('Provider-backed integration daemon HTTP server maps RPC methods, auth, and
     assert.equal(healthPayload.service, 'agent-device-daemon');
     assert.equal(typeof healthPayload.version, 'string');
     assert.equal(healthPayload.rpcProtocolVersion, DAEMON_RPC_PROTOCOL_VERSION);
+    // A remote client skips its lease heartbeat only for a daemon that says admission checks leases.
+    assert.deepEqual(healthPayload.capabilities, [
+      'script-artifacts',
+      'checked-rpc',
+      'lease-admission',
+      'android-dp-coordinates',
+    ]);
 
     const command = await callRpc(port, {
       jsonrpc: '2.0',
@@ -147,24 +154,6 @@ test('Provider-backed integration daemon HTTP server maps RPC methods, auth, and
       },
     });
     assert.equal(installFromUrl.status, 200);
-
-    const installFromGitHub = await callRpc(port, {
-      jsonrpc: '2.0',
-      id: 'rpc-install-github',
-      method: 'agent_device.install_from_source',
-      params: {
-        session: 'bootstrap',
-        platform: 'ios',
-        source: {
-          kind: 'github-actions-artifact',
-          owner: 'acme',
-          repo: 'mobile',
-          runId: '1234567890',
-          artifactName: 'ios-debug',
-        },
-      },
-    });
-    assert.equal(installFromGitHub.status, 200);
 
     const lease = await callRpc(port, {
       jsonrpc: '2.0',
@@ -228,17 +217,6 @@ test('Provider-backed integration daemon HTTP server maps RPC methods, auth, and
       kind: 'url',
       url: 'https://example.com/app.apk',
       headers: { authorization: 'Bearer signed-token' },
-    });
-
-    const githubRequest = observedRequests.find(
-      (req) => req.command === 'install_source' && req.flags?.platform === 'ios',
-    );
-    assert.deepEqual(githubRequest?.meta?.installSource, {
-      kind: 'github-actions-artifact',
-      owner: 'acme',
-      repo: 'mobile',
-      runId: 1234567890,
-      artifactName: 'ios-debug',
     });
 
     const leaseRequest = observedRequests.find((req) => req.command === 'lease_allocate');

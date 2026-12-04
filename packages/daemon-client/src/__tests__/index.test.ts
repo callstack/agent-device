@@ -1,5 +1,5 @@
 import type { RequestProgressEvent } from '@agent-device/contracts/progress';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
@@ -20,7 +20,7 @@ import { currentDaemonCodeSignature } from './code-signature-fixture.ts';
 import { computeDaemonCodeSignature } from '@agent-device/host-kit/code-signature';
 import { downloadRemoteArtifact } from '@agent-device/remote/daemon-artifacts';
 import { resolveDaemonStartupHint } from '../daemon-lifecycle-errors.ts';
-import { canConnectSocket } from '../daemon-client-transport.ts';
+import { probeLoopbackPort } from '../daemon-client-loopback-probe.ts';
 import { DAEMON_RPC_PROTOCOL_VERSION } from '@agent-device/contracts/daemon-http';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { readVersion } from '@agent-device/host-kit/version';
@@ -37,10 +37,13 @@ async function withRemoteDaemonEnv<T>(callback: () => Promise<T>): Promise<T> {
   const previousAuthToken = process.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
   process.env.AGENT_DEVICE_DAEMON_BASE_URL = 'http://remote-mac.example.test:7777/agent-device';
   process.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN = 'remote-secret';
+  // This host is not loopback: the transport warning would reach the tests that read stderr.
+  vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
 
   try {
     return await callback();
   } finally {
+    vi.unstubAllEnvs();
     if (previousBaseUrl === undefined) delete process.env.AGENT_DEVICE_DAEMON_BASE_URL;
     else process.env.AGENT_DEVICE_DAEMON_BASE_URL = previousBaseUrl;
     if (previousAuthToken === undefined) delete process.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
@@ -133,7 +136,7 @@ test('startup recovery guidance retains configured paths and requires stopping e
   }
 });
 
-test('canConnectSocket times out stalled local daemon probes', async () => {
+test('probeLoopbackPort times out stalled local daemon probes', async () => {
   const originalCreateConnection = net.createConnection;
   let timeoutMs: number | undefined;
   let destroyed = false;
@@ -156,9 +159,9 @@ test('canConnectSocket times out stalled local daemon probes', async () => {
   ) => socket) as typeof net.createConnection;
 
   try {
-    const reachable = await canConnectSocket(65_530);
+    const probe = await probeLoopbackPort(65_530, 'socket');
 
-    assert.equal(reachable, false);
+    assert.equal(probe.reachable, false);
     assert.equal(timeoutMs, 500);
     assert.equal(destroyed, true);
   } finally {
@@ -1037,37 +1040,6 @@ test('sendToDaemon preserves install_source payload metadata for remote HTTP RPC
       });
       assert.equal((rpcRequest as any)?.params?.meta?.retainMaterializedPaths, true);
       assert.equal((rpcRequest as any)?.params?.meta?.materializedPathRetentionMs, 60_000);
-
-      seenPaths.length = 0;
-      rpcRequest = null;
-
-      const githubArtifactResponse = await sendToDaemon({
-        session: 'default',
-        command: 'install_source',
-        positionals: [],
-        flags: { platform: 'android' },
-        meta: {
-          requestId: 'req-install-source-gh',
-          installSource: {
-            kind: 'github-actions-artifact',
-            owner: 'acme',
-            repo: 'mobile',
-            runId: 1234567890,
-            artifactName: 'app-debug',
-          },
-        },
-      });
-
-      assert.equal(githubArtifactResponse.ok, true);
-      assert.deepEqual(seenPaths, ['/agent-device/health', '/agent-device/rpc']);
-      assert.deepEqual((rpcRequest as any)?.params?.meta?.installSource, {
-        kind: 'github-actions-artifact',
-        owner: 'acme',
-        repo: 'mobile',
-        runId: 1234567890,
-        artifactName: 'app-debug',
-      });
-      assert.equal((rpcRequest as any)?.params?.meta?.uploadedArtifactId, undefined);
     });
   } finally {
     restoreHttpRequest();

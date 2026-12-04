@@ -36,15 +36,20 @@ function findPendingHold(
   return undefined;
 }
 
-/**
- * The frame an enclosing holder is still taking for `key`, once it lands. Queueing behind that hold
- * instead would wait on the holder's own request. Only this rare path awaits: with no pending hold,
- * callers reach `locks` synchronously, so a check made just before cannot go stale. A hold that
- * fails (it was cancelled) fails the caller too, rather than letting it queue unchecked.
- */
-async function pendingFrameOnceTaken(pending: PendingHold): Promise<LockFrame | undefined> {
-  await pending.acquired;
-  return findHeldFrame(pending.locks, pending.key);
+async function waitForLock<T>(
+  completion: Promise<T>,
+  signal?: AbortSignal,
+  canCancel = () => true,
+): Promise<T> {
+  if (!signal) return await completion;
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      if (canCancel()) reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    completion.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    if (signal.aborted) onAbort();
+  });
 }
 
 const keyedLockStorage = new AsyncLocalStorage<LockScope>();
@@ -94,10 +99,7 @@ export function heldKeyedLockKeys(locks: Map<string, Promise<unknown>>): string[
 }
 
 async function runInHeldFrame<T>(frame: LockFrame, task: () => Promise<T>): Promise<T> {
-  let markSettled!: () => void;
-  const settled = new Promise<void>((resolve) => {
-    markSettled = resolve;
-  });
+  const { promise: settled, resolve: markSettled } = Promise.withResolvers<void>();
   frame.descendants.add(settled);
   try {
     return await task();
@@ -138,15 +140,7 @@ async function acquireKeyedLock<T>(
       locks.delete(key);
     }
   });
-  if (!signal) return await completion;
-  return await new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      if (!entered) reject(signal.reason);
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    completion.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
-    if (signal.aborted) onAbort();
-  });
+  return await waitForLock(completion, signal, () => !entered);
 }
 
 export async function withKeyedLock<T>(
@@ -159,8 +153,12 @@ export async function withKeyedLock<T>(
   const held = findHeldFrame(locks, key);
   if (held) return await runInHeldFrame(held, task);
   const pending = findPendingHold(locks, key);
-  const landed = pending ? await pendingFrameOnceTaken(pending) : undefined;
-  if (landed) return await runInHeldFrame(landed, task);
+  if (pending) {
+    await waitForLock(pending.acquired, signal);
+    signal?.throwIfAborted();
+    const landed = findHeldFrame(locks, key);
+    if (landed) return await runInHeldFrame(landed, task);
+  }
   const parent = liveScope(keyedLockStorage.getStore());
   return await acquireKeyedLock(
     locks,
@@ -214,10 +212,15 @@ export async function withKeyedLockHolder<T>(
       signal?.throwIfAborted();
       if (!state.open) throw new Error('A keyed lock holder cannot take a lock after it ends.');
       const existing = holds.find((hold) => hold.locks === locks && hold.key === key);
-      if (existing) return await existing.acquired;
+      if (existing) return await waitForLock(existing.acquired, signal);
       if (findHeldFrame(locks, key)) return;
       const enclosing = findPendingHold(locks, key);
-      if (enclosing && (await pendingFrameOnceTaken(enclosing))) return;
+      if (enclosing) {
+        await waitForLock(enclosing.acquired, signal);
+        signal?.throwIfAborted();
+        if (findHeldFrame(locks, key)) return;
+        if (!state.open) throw new Error('A keyed lock holder cannot take a lock after it ends.');
+      }
       const hold = takeHold(scope, locks, key, signal);
       const pending: PendingHold = { locks, key, acquired: hold.acquired };
       state.pending.add(pending);
@@ -244,16 +247,12 @@ function takeHold(
   key: string,
   signal: AbortSignal | undefined,
 ): Hold {
-  let markAcquired: () => void = () => {};
-  let rejectAcquired: (error: unknown) => void = () => {};
-  let release: () => void = () => {};
-  const acquired = new Promise<void>((resolve, reject) => {
-    markAcquired = resolve;
-    rejectAcquired = reject;
-  });
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const {
+    promise: acquired,
+    resolve: markAcquired,
+    reject: rejectAcquired,
+  } = Promise.withResolvers<void>();
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const completion = acquireKeyedLock(
     locks,
     key,

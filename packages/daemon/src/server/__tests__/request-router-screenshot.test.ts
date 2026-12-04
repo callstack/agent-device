@@ -227,7 +227,7 @@ test('a failing crop with no destination leaves the earlier minted capture intac
   expect(failed.ok).toBe(false);
   if (!failed.ok) {
     expect(failed.error.code).toBe('COMMAND_FAILED');
-    expect(failed.error.details?.reason).toBe(SCREENSHOT_CROP_REASONS.targetNotFound);
+    expect(failed.error.details?.reason).toBe(SCREENSHOT_CROP_REASONS.targetNotFound.reason);
   }
 
   // The earlier capture keeps its bytes, and the failed request left no new file behind.
@@ -802,7 +802,9 @@ test('a named sessionless screenshot answers with the typed named-session refusa
   if (response.ok) return;
   expect(response.error.code).toBe('SESSION_NOT_FOUND');
   expect(response.error.message).toContain("agent-device open <app> --session 'qa run'");
-  expect(response.error.details?.reason).toBe(PRE_DISPATCH_REFUSAL_REASONS.namedSessionNotFound);
+  expect(response.error.details?.reason).toBe(
+    PRE_DISPATCH_REFUSAL_REASONS.namedSessionNotFound.reason,
+  );
   expect(response.error.details?.dispatched).toBe('no');
   expect(response.error.details?.session).toBe('qa run');
 });

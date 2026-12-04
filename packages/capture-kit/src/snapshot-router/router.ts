@@ -13,7 +13,11 @@ import type {
 } from '@agent-device/contracts/ios-snapshot';
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
-import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  isRequestCanceledError,
+  REQUEST_CANCELED_REASONS,
+} from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   buildIosSnapshotPresentationKey,
@@ -219,6 +223,15 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       // predicate it serves a surface by, read in a few milliseconds. When it cannot answer, the
       // bridge itself refuses the capture while a host process runs for this Simulator.
       const startingCircuit = currentCircuit;
+      // A route-scoped circuit does not depend on the runner session the probe names, so its target
+      // is resolved while the probe's runner round trips are in flight. A capture that the probe
+      // sends elsewhere drops the resolution; a runner-session channel resolves after the probe,
+      // because a new session drops that channel's cached targets.
+      const routeResolution =
+        channel.circuit.scope === 'route'
+          ? resolveTargetForObservation(channel, device, input, signal)
+          : undefined;
+      routeResolution?.catch(() => {});
       const probeResult = await readSurfaceForeground(device, input, signal, surfaceForeground);
       const circuit = circuitForProbe(startingCircuit, probeResult, device);
       const { foreground } = probeResult;
@@ -240,7 +253,14 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       }
       let target: Target;
       try {
-        target = await resolveCaptureTarget(channel, device, input, signal, captureBridgeDisabled);
+        target = await resolveCaptureTarget(
+          channel,
+          device,
+          input,
+          signal,
+          captureBridgeDisabled,
+          routeResolution,
+        );
       } catch (error) {
         rethrowIfResolutionCancelled(signal, error);
         const reason = targetFailureReason(error, device, circuit);
@@ -325,9 +345,11 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
 function rethrowCancelledFailure(failure: SnapshotSourceFailure, signal: AbortSignal): void {
   if (failure.kind !== 'cancelled') return;
   signal.throwIfAborted();
+  // Every cancelled source failure stamps `request_canceled` into its own details; the router's
+  // own reason is that same typed value, never the bridge's internal `abort-signal` code.
   throw new AppError('COMMAND_FAILED', 'Simulator AX snapshot acquisition was cancelled.', {
-    reason: failure.code,
     ...failure.details,
+    reason: REQUEST_CANCELED_REASONS.canceled.reason,
   });
 }
 
@@ -437,8 +459,9 @@ async function resolveCaptureTarget<Target extends SnapshotRouteTarget>(
   input: CaptureSnapshotInput,
   signal: AbortSignal,
   isBridgeDisabled: (target: SnapshotRouteTarget) => boolean,
+  resolution: Promise<Target> | undefined,
 ): Promise<Target> {
-  const target = await resolveTargetForObservation(channel, device, input, signal);
+  const target = await (resolution ?? resolveTargetForObservation(channel, device, input, signal));
   if (channel.resolutionVerifiesIdentity || !isBridgeDisabled(target)) return target;
   // A refresh that fails leaves the channel's cached target for its circuit, but this capture cannot
   // claim that generation: the app may have relaunched. The failure reaches the caller, which

@@ -1,6 +1,7 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import {
+  BATCH_STEP_REASONS,
   STRUCTURED_BATCH_COMMAND_NAMES,
   readStructuredBatchCommandName,
 } from '@agent-device/command-registry/batch-policy';
@@ -26,6 +27,7 @@ type PrepareDaemonCommandRequest = (
   input: CommandInput,
   stepNumber: number,
   host: HostEnvironment,
+  coordinateUnit: CommandInput['coordinateUnit'],
 ) => Promise<DaemonCommandRequest>;
 
 type PrepareBatchStep = (
@@ -40,8 +42,8 @@ export function createBatchDaemonWriter(
   return async (input, host) =>
     request(PUBLIC_COMMANDS.batch, [], {
       ...input,
-      batchSteps: await readBatchDaemonSteps(input.steps, (command, input, stepNumber) =>
-        prepareDaemonCommandRequest(command, input, stepNumber, host),
+      batchSteps: await readBatchDaemonSteps(input.steps, (command, stepInput, stepNumber) =>
+        prepareDaemonCommandRequest(command, stepInput, stepNumber, host, input.coordinateUnit),
       ),
       batchOnError: input.onError,
       batchMaxSteps: input.maxSteps,
@@ -93,7 +95,7 @@ function assertNoStdinFillStep(
   throw new AppError(
     'INVALID_ARGS',
     `Batch step ${stepNumber}: fill textStdin is not supported because batch steps have no stdin of their own. Run that fill on its own with --text-stdin.`,
-    { reason: 'fill_text_stdin_in_batch' },
+    { reason: BATCH_STEP_REASONS.fillTextStdin.reason },
   );
 }
 

@@ -7,7 +7,7 @@ import { appleRunnerTestHost } from '../test-host.ts';
 import type { ExecResult } from '@agent-device/host-kit/command';
 import { ensureXctestrunArtifact } from '../runner-xctestrun.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 const XCTESTRUN_NAME =
@@ -44,7 +44,8 @@ test('a custom Xcode build location cannot move the built xctestrun out of the r
   const built = await ensureXctestrunArtifact(IOS_SIMULATOR, {});
 
   assert.equal(built.artifact, 'rebuilt');
-  assert.equal(built.xctestrunPath, path.join(derived, 'Build', 'Products', XCTESTRUN_NAME));
+  assert.equal(path.dirname(path.dirname(built.xctestrunPath)), path.join(derived, 'Build'));
+  assert.equal(path.basename(built.xctestrunPath), XCTESTRUN_NAME);
   assert.deepEqual(fs.readdirSync(customBuildLocation), []);
 
   const reused = await ensureXctestrunArtifact(IOS_SIMULATOR, {});
@@ -67,20 +68,9 @@ async function xcodebuildHonoringCustomBuildLocation(
   await seedRunnerProductBundle(
     path.join(productsRoot, 'Debug-iphonesimulator', 'AgentDeviceRunner.app'),
   );
-  fs.writeFileSync(
-    path.join(productsRoot, XCTESTRUN_NAME),
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>ProjectRootHint</key>
-  <string>${projectRoot}</string>
-  <key>ProductPaths</key>
-  <array>
-    <string>__TESTROOT__/Debug-iphonesimulator/AgentDeviceRunner.app</string>
-  </array>
-</dict>
-</plist>`,
-  );
+  writeXctestrunFixture(path.join(productsRoot, XCTESTRUN_NAME), {
+    projectRoot,
+    productRelativePaths: ['Debug-iphonesimulator/AgentDeviceRunner.app'],
+  });
   return { exitCode: 0, stdout: '', stderr: '' };
 }

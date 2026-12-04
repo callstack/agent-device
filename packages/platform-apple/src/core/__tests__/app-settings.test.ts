@@ -26,7 +26,7 @@ const retryActual = await vi.importActual<typeof import('@agent-device/host-kit/
 );
 const simulatorActual = await vi.importActual<typeof import('../simulator.ts')>('../simulator.ts');
 
-import { IOS_NO_DATA_CONTAINER_REASON, setIosSetting } from '../app-settings.ts';
+import { APP_SETTINGS_REASONS, setIosSetting } from '../app-settings.ts';
 import { withMockedMacOsHelper } from './macos-helper-test-utils.ts';
 import { ensureBootedSimulator } from '../simulator.ts';
 import {
@@ -344,7 +344,7 @@ test('setIosSetting clear-app-state refuses an appless session with the publishe
           ),
         {
           code: 'INVALID_ARGS',
-          reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired,
+          reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired.reason,
           dispatched: 'no',
         },
       );
@@ -407,7 +407,7 @@ test('setIosSetting clear-app-state refuses a system app whose simctl answer is 
       assert.ok(thrown instanceof AppError);
       assert.equal(thrown.code, 'UNSUPPORTED_OPERATION');
       // The refusal is keyed on the typed reason, not on prose a driver must not match.
-      assert.equal(thrown.details?.reason, IOS_NO_DATA_CONTAINER_REASON);
+      assert.equal(thrown.details?.reason, APP_SETTINGS_REASONS.noDataContainer.reason);
       assert.equal(thrown.details?.appBundleId, 'com.apple.Preferences');
       assert.equal(thrown.details?.deviceId, 'sim-1');
       // Normalization keeps the reason, hint, and typed details intact through the wire shape.
@@ -415,7 +415,7 @@ test('setIosSetting clear-app-state refuses a system app whose simctl answer is 
       assert.equal(normalized.code, 'UNSUPPORTED_OPERATION');
       assert.match(normalized.message, /com\.apple\.Preferences has no data container to clear/);
       assert.match(normalized.hint ?? '', /Clear the app under test instead/);
-      assert.equal(normalized.details?.reason, IOS_NO_DATA_CONTAINER_REASON);
+      assert.equal(normalized.details?.reason, APP_SETTINGS_REASONS.noDataContainer.reason);
       assert.equal(normalized.details?.appBundleId, 'com.apple.Preferences');
 
       const flat = calls.map((args) => args.join(' '));
@@ -457,7 +457,7 @@ test('setIosSetting clear-app-state refuses an empty container answer with the s
           ),
         {
           code: 'UNSUPPORTED_OPERATION',
-          reason: IOS_NO_DATA_CONTAINER_REASON,
+          reason: APP_SETTINGS_REASONS.noDataContainer.reason,
         },
       );
     },
@@ -550,6 +550,36 @@ test('setIosSetting reset-keychain resets the whole simulator keychain', async (
   );
 });
 
+test.for([
+  ['wifi', 'off'],
+  ['airplane', 'on'],
+] as const)(
+  'setIosSetting %s %s warns that only the status bar changed',
+  async ([setting, state]) => {
+    await withFakeAppleTool(
+      (args) => {
+        if (isSimctlListDevices(args)) return BOOTED_SIM_LIST_JSON;
+        if (args[0] === 'simctl' && args[1] === 'status_bar') return '';
+        return unexpectedArgs(args);
+      },
+      async () => {
+        const result = await setIosSetting(
+          IOS_TEST_SIMULATOR,
+          setting,
+          state,
+          undefined,
+          undefined,
+          process.env,
+        );
+        assert.ok(Array.isArray(result?.warnings));
+        assert.equal(result.warnings.length, 1);
+        assert.match(result.warnings[0], new RegExp(`^settings ${setting} `));
+        assert.match(result.warnings[0], /status bar/);
+      },
+    );
+  },
+);
+
 test('setIosSetting reset-keychain rejects unsupported state', async () => {
   await withFakeAppleTool(
     (args) => {
@@ -582,7 +612,7 @@ test('setIosSetting permission runs the simctl plan on the simulator udid and su
   await withFakeAppleTool(
     (args) => {
       if (isSimctlListApps(args)) return INSTALLED_APPS_JSON;
-      if (args.join(' ') === 'simctl privacy sim-1 revoke notifications com.example.app') {
+      if (args.join(' ') === 'simctl privacy sim-1 revoke camera com.example.app') {
         return { stderr: 'Failed to revoke access\nOperation not permitted', exitCode: 1 };
       }
       return unexpectedArgs(args);
@@ -596,13 +626,13 @@ test('setIosSetting permission runs the simctl plan on the simulator udid and su
             'deny',
             'com.example.app',
             {
-              permissionTarget: 'notifications',
+              permissionTarget: 'camera',
             },
             process.env,
           ),
         {
           code: 'UNSUPPORTED_OPERATION',
-          message: /does not support setting notifications permission/i,
+          message: /does not support setting camera permission/i,
         },
       );
       assert.deepEqual(calls.at(-1), [
@@ -610,7 +640,7 @@ test('setIosSetting permission runs the simctl plan on the simulator udid and su
         'privacy',
         'sim-1',
         'revoke',
-        'notifications',
+        'camera',
         'com.example.app',
       ]);
     },
@@ -713,7 +743,7 @@ test.for([
           ),
         {
           code: 'APP_NOT_INSTALLED',
-          reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled,
+          reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled.reason,
           dispatched: 'no',
           hint: /apps --all/,
         },
@@ -742,7 +772,7 @@ test('setIosSetting permission keeps a failed app listing distinct from a missin
       ).catch((error: unknown) => error);
       assert.ok(thrown instanceof AppError);
       assert.equal(thrown.code, 'COMMAND_FAILED');
-      assert.notEqual(thrown.details?.reason, PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled);
+      assert.notEqual(thrown.details?.reason, PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled.reason);
       assert.equal(thrown.details?.dispatched, 'no');
       assert.deepEqual(calls, [['simctl', 'listapps', 'sim-1']]);
     },

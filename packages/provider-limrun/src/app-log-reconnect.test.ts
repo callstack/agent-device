@@ -321,3 +321,50 @@ test('does not connect once the reconnect request is aborted', async () => {
   ).rejects.toThrow();
   expect(vi.mocked(createIosInstanceClient)).not.toHaveBeenCalled();
 });
+
+test('releases a reader acquired after reconnect cancellation', async () => {
+  const controller = new AbortController();
+  const dispose = vi.fn(async () => {
+    throw new Error('reader disposal failed');
+  });
+  iosClient.disconnect.mockClear();
+  await expect(
+    reconnectLimrunAppLogReader({
+      instances: { ios: ATTACHED_ACCESS },
+      descriptor: attachedDescriptor(),
+      dependencies: {
+        ...iosDependencies,
+        ios: {
+          ...iosDependencies.ios,
+          createAppLogReader: () => {
+            controller.abort(new Error('recovery ended'));
+            return { readLogs: iosClient.appLogTail, [Symbol.asyncDispose]: dispose };
+          },
+        },
+      },
+      signal: controller.signal,
+    }),
+  ).rejects.toThrow('recovery ended');
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(iosClient.disconnect).toHaveBeenCalledOnce();
+});
+
+test('disconnects the acquired iOS client when reader construction fails', async () => {
+  iosClient.disconnect.mockClear();
+  await expect(
+    reconnectLimrunAppLogReader({
+      instances: { ios: ATTACHED_ACCESS },
+      descriptor: attachedDescriptor(),
+      dependencies: {
+        ...iosDependencies,
+        ios: {
+          ...iosDependencies.ios,
+          createAppLogReader: () => {
+            throw new Error('reader unavailable');
+          },
+        },
+      },
+    }),
+  ).rejects.toThrow('reader unavailable');
+  expect(iosClient.disconnect).toHaveBeenCalledOnce();
+});

@@ -1,4 +1,4 @@
-import type { ProcessLockInspection } from '@agent-device/host-kit/file';
+import type { ProcessLockReading } from '@agent-device/host-kit/file';
 import {
   isProcessAlive,
   ownerIdentityDiffers,
@@ -30,7 +30,7 @@ export function readRegisteredDaemonIdentity(infoPath: string): OwnerIdentity | 
 }
 
 export function processLockHoldsDaemonIdentity(
-  inspection: ProcessLockInspection,
+  inspection: ProcessLockReading,
   identity: OwnerIdentity,
 ): boolean {
   return (

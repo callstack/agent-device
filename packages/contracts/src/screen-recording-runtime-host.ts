@@ -1,4 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { AppError, ReasonTable } from '@agent-device/kernel/errors';
 import type { RecordingExportQuality } from './recording-export-quality.ts';
 import type {
   HostCommandResult,
@@ -41,6 +42,39 @@ export type AppleScreenRecordingAvailability =
   | Readonly<{ available: true }>
   | Readonly<{ available: false; hint: string }>;
 
+/**
+ * Which recorder captures a physical iOS device: the XCTest runner on the device, or the host's USB
+ * screen-capture source for a device connected by cable.
+ */
+export type ApplePhysicalDeviceRecorder = 'runner' | 'usb-capture';
+
+/**
+ * Why USB screen capture of a physical iOS device ended before its first frame. The runner then
+ * records instead, and the recording result names the reason.
+ */
+export const IOS_USB_CAPTURE_FALLBACK_REASONS = {
+  // Neither the USB screen-capture source learned for the device nor another source with the device name appeared on the host.
+  deviceNotFound: { reason: 'ios_usb_capture_device_not_found' },
+  // The capture source opened but sent no frame before the first-frame timeout.
+  noFrames: { reason: 'ios_usb_capture_no_frames' },
+  // macOS camera access is not authorized for the app that launched the daemon. Nothing prompts for it.
+  cameraAccessNotAuthorized: { reason: 'ios_usb_capture_camera_access_not_authorized' },
+  // Another USB capture recording on this Mac, of any user, held the start lock for the whole lock timeout.
+  startBusy: { reason: 'ios_usb_capture_start_busy' },
+  // No capture source is learned for the device, and the device name is not unique among the unlearned: another Apple device in the daemon's inventory, cabled or wireless, with no learned source, or another USB capture source on this Mac not learned for another device, has it, or the inventory could not be read.
+  deviceNameShared: { reason: 'ios_usb_capture_device_name_shared' },
+  // Another Apple device learned the capture source that matched the device name while this start ran.
+  sourceOfAnotherDevice: { reason: 'ios_usb_capture_source_of_another_device' },
+} as const satisfies ReasonTable<'record'>;
+
+export type IosUsbCaptureFallbackReason =
+  (typeof IOS_USB_CAPTURE_FALLBACK_REASONS)[keyof typeof IOS_USB_CAPTURE_FALLBACK_REASONS]['reason'];
+
+/** A USB capture start: recording once its first frame is written, or unavailable before that. */
+export type IosUsbCaptureStart =
+  | Readonly<{ status: 'recording'; process: ScreenRecordingBackgroundProcess }>
+  | Readonly<{ status: 'unavailable'; reason: IosUsbCaptureFallbackReason; message: string }>;
+
 export type AppleScreenRecordingClockAnchor = Readonly<{
   wallClockAtMs: number;
   uptimeMs: number;
@@ -58,6 +92,12 @@ export type AppleScreenRecordingHost = Readonly<{
     outputPath: string,
     signal?: AbortSignal,
   ): Promise<ScreenRecordingBackgroundProcess>;
+  physicalDeviceRecorder(device: DeviceInfo): Promise<ApplePhysicalDeviceRecorder>;
+  startUsbCapture(
+    device: DeviceInfo,
+    outputPath: string,
+    signal?: AbortSignal,
+  ): Promise<IosUsbCaptureStart>;
   inspectProcess(marker: ManagedProcessIdentity): Promise<ManagedProcessOwnership>;
   terminateProcess(
     marker: ManagedProcessIdentity,
@@ -161,12 +201,31 @@ export type AndroidScreenRecordingStopOutcome =
   | 'ownership-lost'
   | 'uncertain';
 
+/**
+ * Every `details.reason` the Android screen recording host publishes. A recorder that exits before
+ * it produces frames is the device refusing the recording, not a lost request, so the refusal names
+ * itself here rather than as an untyped `UNKNOWN`.
+ */
+export const ANDROID_SCREEN_RECORDING_REASONS = {
+  // Android `screenrecord` exited before it began writing; its startup output says why.
+  startupFailed: { reason: 'android_screenrecord_startup_failed' },
+} as const satisfies ReasonTable<'record'>;
+
 export type AndroidScreenRecordingTransport = Readonly<{
   mode: 'local' | 'transport-composed';
   start(
     input: Readonly<{ remotePath: string; quality?: RecordingExportQuality }>,
     signal?: AbortSignal,
   ): Promise<Readonly<{ process: AndroidScreenRecordingProcessIdentity }>>;
+  /**
+   * Reads back the recorder's bounded startup capture, removing it, and reports a
+   * {@link ANDROID_SCREEN_RECORDING_REASONS.startupFailed} refusal when it holds a message. A
+   * recorder still starting may have written nothing yet, so an empty capture is not a refusal and
+   * answers `undefined`. The launch keeps the capture until readiness settles the chunk.
+   */
+  readStartupFailure(remotePath: string, signal?: AbortSignal): Promise<AppError | undefined>;
+  /** Drops the startup capture of a launch whose recording is confirmed, or already reported. */
+  discardStartupCapture(remotePath: string, signal?: AbortSignal): Promise<void>;
   inspect(
     process: AndroidScreenRecordingProcessIdentity,
     signal?: AbortSignal,
@@ -204,7 +263,7 @@ export type AndroidScreenRecordingHost = Readonly<{
 }>;
 
 export type HarmonyScreenRecordingHost = Readonly<{
-  start(device: DeviceInfo, fileName: string, signal?: AbortSignal): Promise<HostCommandResult>;
+  start(device: DeviceInfo, fileName: string): Promise<HostCommandResult>;
   stop(device: DeviceInfo, signal?: AbortSignal): Promise<HostCommandResult>;
   findMedia(
     device: DeviceInfo,
@@ -226,6 +285,7 @@ export type HarmonyScreenRecordingHost = Readonly<{
     input: Readonly<{ remotePath: string; outputPath: string }>,
     signal?: AbortSignal,
   ): Promise<HostCommandResult>;
+  exportSha256(outputPath: string): Promise<string>;
   remove(device: DeviceInfo, remotePath: string, signal?: AbortSignal): Promise<boolean>;
   removeMedia(device: DeviceInfo, mediaUri: string, signal?: AbortSignal): Promise<boolean>;
 }>;

@@ -5,6 +5,7 @@ import type {
   ReplayDaemonDependencies,
 } from '@agent-device/replay-port/command-types';
 import type {
+  ReplayBackendCommand,
   ReplayDispatchRequest,
   ReplayInvoke,
   ReplaySessionObservation,
@@ -230,6 +231,7 @@ export function createAdReplayStepRuntime(params: {
         line: sourceLine,
         step: index + 1,
         tracePath: ctx.actionTracePath,
+        appendTraceEvent: ctx.appendTraceEvent,
         invoke: ctx.invoke,
         resolvedSessionScope: ctx.resolvedSessionScope,
         dependencies: ctx.dependencies,
@@ -351,6 +353,7 @@ export type ReplayStepContext = {
   actionLines: number[];
   planDigest: string;
   actionTracePath: string | undefined;
+  appendTraceEvent?: ReplayBackendCommand['appendTraceEvent'];
   responseLevel: ResponseLevel | undefined;
   invoke: ReplayInvoke;
   signal: AbortSignal | undefined;
@@ -423,7 +426,7 @@ async function buildReplayActionFailure(
  * engine loop as the narrow `describeStepValue` capability.
  */
 function describeReplayStepValue(action: SessionAction): string | undefined {
-  const positionals = action.positionals ?? [];
+  const positionals = action.positionals;
   const selectorValue = readReplaySelectorDisplayValue(positionals[0]);
   if (selectorValue) return selectorValue;
   if (positionals.length === 0) return undefined;

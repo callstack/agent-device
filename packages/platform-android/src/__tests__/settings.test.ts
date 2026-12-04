@@ -1,6 +1,5 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { SETTINGS_APP_NOT_PACKAGE_REASON } from '@agent-device/contracts/settings';
 import { TEXT_SIZE_CATEGORIES } from '@agent-device/contracts/settings-catalog';
 import { AppError, PRE_DISPATCH_REFUSAL_REASONS } from '@agent-device/kernel/errors';
 import { readAndroidSetting, setAndroidSetting } from '../settings.ts';
@@ -73,7 +72,7 @@ test('setAndroidSetting clear-app-state refuses an appless session with the publ
     async ({ device }) => {
       await assertRejectsAppError(() => setAndroidSetting(device, 'clear-app-state', 'clear'), {
         code: 'INVALID_ARGS',
-        reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired,
+        reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired.reason,
         dispatched: 'no',
       });
     },
@@ -167,7 +166,7 @@ test('setAndroidSetting permission refuses a name resolved earlier whose package
           setAndroidSetting(device, 'permission', 'grant', 'Chrome', {
             permissionTarget: 'camera',
           }),
-        { code: 'APP_NOT_INSTALLED', reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled },
+        { code: 'APP_NOT_INSTALLED', reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled.reason },
       );
       assert.deepEqual(calls, [CURRENT_USER, [...LIST_PACKAGES, '--user', '0']]);
     },
@@ -181,7 +180,7 @@ test('setAndroidSetting permission requires an app in session with the published
         setAndroidSetting(device, 'permission', 'deny', undefined, { permissionTarget: 'camera' }),
       {
         code: 'INVALID_ARGS',
-        reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired,
+        reason: PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired.reason,
         dispatched: 'no',
       },
     );
@@ -205,7 +204,7 @@ test.for([
           }),
         {
           code: 'APP_NOT_INSTALLED',
-          reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled,
+          reason: PRE_DISPATCH_REFUSAL_REASONS.appNotInstalled.reason,
           dispatched: 'no',
           hint: /apps --all/,
         },
@@ -227,7 +226,7 @@ test('setAndroidSetting permission refuses an app alias that resolves to an inte
         setAndroidSetting(device, 'permission', 'grant', 'settings', {
           permissionTarget: 'camera',
         }),
-      { code: 'INVALID_ARGS', reason: SETTINGS_APP_NOT_PACKAGE_REASON, dispatched: 'no' },
+      { code: 'INVALID_ARGS', reason: 'setting_app_not_package', dispatched: 'no' },
     );
     assert.deepEqual(calls, [CURRENT_USER]);
   });
@@ -649,6 +648,89 @@ test('setAndroidSetting mobile-data stops sampling when the request is cancelled
         setAndroidSetting(device, 'mobile-data', 'on', undefined, undefined, controller.signal),
       );
       assert.equal(flatCalls(calls).filter((call) => call === GET_MOBILE_DATA).length, 1);
+    },
+  );
+});
+
+// --- settings keep-awake: svc power stayon with the mask read-back ---
+
+test('setAndroidSetting keep-awake writes svc stayon and reads the mask back to a state', async () => {
+  for (const { state, word, row, keepAwake } of [
+    { state: 'on', word: 'true', row: '15', keepAwake: 'enabled' },
+    { state: 'off', word: 'false', row: '0', keepAwake: 'disabled' },
+  ] as const) {
+    await withFakeAdb(
+      (args) => {
+        const joined = args.join(' ');
+        if (joined === `shell svc power stayon ${word}`) return '';
+        if (joined === 'shell settings get global stay_on_while_plugged_in') return row;
+        return undefined;
+      },
+      async ({ calls, device }) => {
+        const result = await setAndroidSetting(device, 'keep-awake', state);
+        assert.deepEqual(flatCalls(calls), [
+          `shell svc power stayon ${word}`,
+          'shell settings get global stay_on_while_plugged_in',
+        ]);
+        assert.deepEqual(result, { keepAwake });
+      },
+    );
+  }
+});
+
+test('setAndroidSetting keep-awake reports not-applied when the row stays off', async () => {
+  await withFakeAdb(
+    (args) => {
+      const joined = args.join(' ');
+      if (joined === 'shell svc power stayon true') return '';
+      if (joined === 'shell settings get global stay_on_while_plugged_in') return '0';
+      return undefined;
+    },
+    async ({ device }) => {
+      await assert.rejects(
+        () => setAndroidSetting(device, 'keep-awake', 'on'),
+        (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, 'COMMAND_FAILED');
+          assert.equal(error.details?.reason, 'keep-awake-not-applied');
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test('setAndroidSetting keep-awake reports unreadable for a row that is not a mask', async () => {
+  await withFakeAdb(
+    (args) => {
+      const joined = args.join(' ');
+      if (joined === 'shell svc power stayon true') return '';
+      if (joined === 'shell settings get global stay_on_while_plugged_in') return 'null';
+      return undefined;
+    },
+    async ({ device }) => {
+      await assert.rejects(
+        () => setAndroidSetting(device, 'keep-awake', 'on'),
+        (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, 'COMMAND_FAILED');
+          assert.equal(error.details?.reason, 'keep-awake-unreadable');
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test('setAndroidSetting keep-awake runs nothing for a state svc cannot spell', async () => {
+  await withFakeAdb(
+    (args) => ({ stderr: `unexpected args: ${args.join(' ')}`, exitCode: 1 }),
+    async ({ calls, device }) => {
+      await assertRejectsAppError(() => setAndroidSetting(device, 'keep-awake', 'forever'), {
+        code: 'INVALID_ARGS',
+        message: /Invalid setting state: forever/,
+      });
+      assert.deepEqual(calls, []);
     },
   );
 });

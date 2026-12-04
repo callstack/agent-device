@@ -106,6 +106,24 @@ test('iOS device session exposes reusable capabilities without its raw client', 
   assert.equal('client' in session, false);
 });
 
+test.each([
+  ['attached', { recordingId: 'rec', quality: 5, persist: { ttlSeconds: 172_800 } }],
+  ['created', { recordingId: 'rec', quality: 5 }],
+] as const)(
+  'a %s instance starts recordings with the matching persistence',
+  async (ownership, expected) => {
+    const startRecordingSession = vi.fn(async () => 'rec');
+    const session = createLimrunDeviceSession({
+      ...iosSession({ deviceInfo: { screenWidth: 1, screenHeight: 1 }, startRecordingSession }),
+      ownership,
+    });
+
+    await session.startRecording({ recordingId: 'rec', quality: 5 });
+
+    assert.deepEqual(startRecordingSession.mock.calls[0], [expected]);
+  },
+);
+
 test('iOS remote install bypasses stale digest caching and waits for app inventory', async () => {
   const staleApps = IOS_APPS.slice(0, 1);
   const installedApps = [...staleApps, IOS_APPS[1]];

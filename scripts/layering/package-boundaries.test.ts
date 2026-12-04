@@ -578,7 +578,6 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/provision-kit/boot-diagnostics',
     '@agent-device/provision-kit/install-artifact-archive-context',
     '@agent-device/provision-kit/install-source',
-    '@agent-device/provision-kit/install-source-config',
     '@agent-device/provision-kit/install-source-network',
     '@agent-device/provision-kit/install-source-network-transport',
     '@agent-device/provision-kit/provider-lease-table',
@@ -609,10 +608,12 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/host-kit/archive-fixtures',
     // Test-only entry: the one inert audio-probe double the platform runtime fixtures share.
     '@agent-device/host-kit/audio-probe-fixtures',
+    '@agent-device/host-kit/code-identity',
     '@agent-device/host-kit/code-signature',
-    '@agent-device/host-kit/code-signature-cache',
     '@agent-device/host-kit/command',
+    '@agent-device/host-kit/credential-admission',
     '@agent-device/host-kit/diagnostics',
+    '@agent-device/host-kit/display-density-scope',
     '@agent-device/host-kit/doctor-lines',
     '@agent-device/host-kit/file',
     '@agent-device/host-kit/gzip-tar',
@@ -757,7 +758,6 @@ test('the real tree parses, declares, and passes R11', () => {
       'AdReplayStepRuntime',
       'AdReplayTargetBindingEvidence',
       'AdReplayTargetClassification',
-      'AdReplayTargetObservation',
       'AdReplayVarSources',
       'AdReplayVerificationEntry',
       'inspectAdReplay',
@@ -786,6 +786,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/selectors/engine',
     '@agent-device/selectors/interaction-action',
     '@agent-device/selectors/interaction-error',
+    '@agent-device/selectors/interaction-offscreen',
     '@agent-device/selectors/interaction-positionals',
     '@agent-device/selectors/interaction-targeting',
     '@agent-device/selectors/interaction-touch-point',
@@ -817,7 +818,7 @@ test('the real tree parses, declares, and passes R11', () => {
     'selectors façade keeps AST and grammar internals private',
   );
   // Named exports are not the whole boundary. A parser-side type reached
-  // through a NESTED field — `PolicyResolutionOutcome.resolution` typed as
+  // through a NESTED field — `SelectorResolution` typed as
   // `AstSelectorResolution` — leaks the same objects while exporting none of
   // their names, and the assertion above stays green on it (#1649). What
   // separates the two is which module the type is re-exported FROM:
@@ -829,7 +830,7 @@ test('the real tree parses, declares, and passes R11', () => {
     fs.readFileSync(path.join(repoRoot, 'packages/selectors/src/index.ts'), 'utf8'),
   );
   assert.deepEqual(
-    ['PolicyResolutionOutcome', 'SelectorResolution', 'SelectorChainMatchList'].filter(
+    ['SelectorResolution', 'SelectorChainMatchList'].filter(
       (name) => selectorsReExports.get(name) !== './internal/public-resolution-types.ts',
     ),
     [],

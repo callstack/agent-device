@@ -5,6 +5,7 @@ import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { resolveCommandTimeoutPolicy } from '@agent-device/command-registry/registry';
 import { resolveCommandRequestTimeoutMs } from '@agent-device/command-registry/timeout-policy';
 import {
+  LEASE_REASONS,
   MIN_LEASE_WINDOW_MS,
   isInactiveLeaseError,
   isProviderInstanceEndedError,
@@ -44,8 +45,8 @@ const MIN_LEASE_BEAT_INTERVAL_MS = 1_000;
  * a lease that stops renewing — the #2946 failure with extra steps.
  */
 const UNRENEWABLE_LEASE_BEAT_REASONS: ReadonlySet<unknown> = new Set([
-  'LEASE_SCOPE_REQUIRED',
-  'LEASE_SCOPE_MISMATCH',
+  LEASE_REASONS.scopeRequired.reason,
+  LEASE_REASONS.scopeMismatch.reason,
 ]);
 
 /**
@@ -136,10 +137,7 @@ export async function runProtectedLeaseWork<T>(
     beatControl.abort();
   };
   let terminalError: unknown;
-  let reportTerminal: ((error: unknown) => void) | undefined;
-  const terminal = new Promise<never>((_, reject) => {
-    reportTerminal = reject;
-  });
+  const { promise: terminal, reject: reportTerminal } = Promise.withResolvers<never>();
   if (callerSignal) callerSignal.addEventListener('abort', stopBeating, { once: true });
 
   const runBeat = (): void => {
@@ -166,7 +164,7 @@ export async function runProtectedLeaseWork<T>(
         return;
       }
       control.abort();
-      reportTerminal?.(error);
+      reportTerminal(error);
     };
     const reportTransientBeatFailure = (error: unknown): void => {
       // A beat the loop itself canceled — for a caller that has already given up — failed for a

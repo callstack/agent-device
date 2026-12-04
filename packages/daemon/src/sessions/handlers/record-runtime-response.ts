@@ -32,6 +32,9 @@ export function buildRecordingStartResponse(
       outPath: snapshot.clientOutPath ?? requestedOutPath,
       sessionStateDir,
       recordingBackend: snapshot.backend,
+      ...(snapshot.recorderFallbackReason === undefined
+        ? {}
+        : { recorderFallbackReason: snapshot.recorderFallbackReason }),
       recordingScope: snapshot.scope,
       recordOnlySession: snapshot.recordOnlySession,
       activeSessionApp: snapshot.activeSessionApp,
@@ -73,6 +76,9 @@ export function buildRecordingStopResponse(completion: ScreenRecordingCompletion
       telemetryPath: completion.telemetryPath,
       artifacts: recordingStopArtifacts(completion),
       recordingBackend: completion.backend,
+      ...(completion.recorderFallbackReason === undefined
+        ? {}
+        : { recorderFallbackReason: completion.recorderFallbackReason }),
       recordingScope: completion.scope,
       recordOnlySession: completion.recordOnlySession,
       activeSessionApp: completion.activeSessionApp,

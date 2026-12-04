@@ -13,9 +13,7 @@ export async function openLinuxApp(app: string): Promise<void> {
 }
 
 /**
- * Close an application by name on Linux.
- *
- * Uses wmctrl if available, falls back to pkill.
+ * Close an application window by title on Linux with wmctrl.
  */
 export async function closeLinuxApp(app: string): Promise<void> {
   await resolveLinuxToolProvider().desktop.closeApp(app);

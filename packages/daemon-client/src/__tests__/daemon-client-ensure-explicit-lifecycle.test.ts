@@ -6,7 +6,6 @@ import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_TEARDOWN_GRACE_MS } from '@agent-device/daemon-contracts/daemon-process';
 import { DAEMON_QUIESCE_COMMAND } from '@agent-device/daemon-contracts/daemon-resolution';
-import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import { isProcessAlive } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import {
@@ -38,28 +37,12 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
   sleep: vi.fn(async () => {}),
 }));
-// Reading the registration judges its lock owner, and one judgement runs one process-table snapshot.
-// The contention budget is 300 judgements of a registration that does not change under the client,
-// so its inspection is read once from the real host and replayed for the rest of the loop. The seam
-// answers only that one lock path, and `afterEach` clears it.
-let recordedRegistrationLock:
-  | { readonly lockPath: string; readonly inspection: ProcessLockInspection }
-  | undefined;
-vi.mock('@agent-device/host-kit/file', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@agent-device/host-kit/file')>();
-  return {
-    ...actual,
-    inspectProcessLock: (lockPath: string) =>
-      recordedRegistrationLock?.lockPath === lockPath
-        ? recordedRegistrationLock.inspection
-        : actual.inspectProcessLock(lockPath),
-  };
-});
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
 import * as transport from '../daemon-client-transport.ts';
-import { sendToDaemon } from '../index.ts';
-import { ensureDaemon } from '../daemon-client-ensure.ts';
+import * as daemonClient from '../index.ts';
+import * as daemonEnsure from '../daemon-client-ensure.ts';
 
 // The explicit lifecycle: what an attach client may never do, and what `ensureDaemon` may do only
 // through the daemon's own answer. Daemons here are loopback stand-ins registered by real children,
@@ -69,49 +52,124 @@ const spawn = vi.mocked(runCmdDetachedMonitored);
 const actualRetry = await vi.importActual<typeof import('@agent-device/host-kit/retry')>(
   '@agent-device/host-kit/retry',
 );
+// `JUDGE_AGAIN_DELAY_MS` in `daemon-client-ensure.ts`.
+const JUDGE_AGAIN_DELAY_MS = 250;
+// Held before any test replaces `performance.now`, so a moved clock still starts from real elapsed time.
+const realNow = performance.now.bind(performance);
+
+// Vitest never cancels a test body: a case that runs long keeps driving its client call while the
+// next case is already running, and that call then spends the next case's launch plan and records
+// its spawns against it. Every client call is registered here, and `afterEach` joins the ones that
+// outlived their case before it resets the shared seams or tears the fixtures down.
+const inFlightClientCalls = new Set<Promise<unknown>>();
+// Long enough for a real quiesce, drain and start to finish on a loaded runner, and short enough
+// that vitest's own hook timeout never reports the leak instead of this file's report.
+const JOIN_OUTLIVED_CALLS_MS = 5_000;
+
+function trackedClientCall<A extends readonly unknown[], R>(
+  start: (...args: A) => Promise<R>,
+): (...args: A) => Promise<R> {
+  return (...args: A) => {
+    const call = start(...args);
+    inFlightClientCalls.add(call);
+    const settled = () => {
+      inFlightClientCalls.delete(call);
+    };
+    void call.then(settled, settled);
+    return call;
+  };
+}
+
+const sendToDaemon = trackedClientCall(daemonClient.sendToDaemon);
+const ensureDaemon = trackedClientCall(daemonEnsure.ensureDaemon);
+
+/**
+ * Waits for the client calls that outlived their case, so every launch they make is spent on the
+ * seams of the case that started them and never on the next one. A client call cannot be cancelled,
+ * so this is bounded: a call that outlasts the join is reported once, by the case that owns it, and
+ * dropped. Dropping it means its remaining launches still land on the next case, which is why the
+ * join bound is a last resort and not the mechanism the file relies on — a case is expected to leave
+ * nothing for the join to wait out.
+ */
+async function joinOutlivedClientCalls(): Promise<void> {
+  const deadline = Date.now() + JOIN_OUTLIVED_CALLS_MS;
+  while (inFlightClientCalls.size > 0) {
+    const pending = [...inFlightClientCalls];
+    const joined = await settleWithin(
+      () => Promise.allSettled(pending).then(() => undefined),
+      Math.max(0, deadline - Date.now()),
+    );
+    if (joined.kind === 'settled') continue;
+    for (const call of pending) inFlightClientCalls.delete(call);
+    assert.fail(
+      `${pending.length} client call(s) outlived their case and did not settle within ${JOIN_OUTLIVED_CALLS_MS}ms; leaving them running hands their daemon launches to the next case`,
+    );
+  }
+}
 
 afterEach(async () => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  spawn.mockReset();
-  vi.mocked(sleep).mockReset();
-  vi.mocked(sleep).mockImplementation(async () => {});
-  recordedRegistrationLock = undefined;
-  await finishRegisteredDaemonFixtures();
+  // Every reset runs even when the join reports a call that never settled. Skipping one reset is
+  // exactly the half-reset state that let one slow case fail the case after it.
+  const failures: unknown[] = [];
+  const attempt = async (step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  await attempt(joinOutlivedClientCalls);
+  await attempt(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    spawn.mockReset();
+    vi.mocked(sleep).mockReset();
+    vi.mocked(sleep).mockImplementation(async () => {});
+    await finishRegisteredDaemonFixtures();
+  });
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1)
+    throw new AggregateError(failures, 'teardown reported more than one problem');
 });
 
 /**
- * Leaves the lock inspection of this registration at what the host really says right now. A daemon
- * that keeps changing under `ensureDaemon` is judged once per attempt and one judgement runs one
- * process-table snapshot, so a full budget is 300 snapshots of a registration these cases keep
- * alive and unchanged. The first snapshot is the host's own answer, taken here.
+ * The budget clock, moved by this file: every wait advances it by `stepMs` while the loop keeps asking
+ * for its own delay, so the teardown grace passes in a few judgements instead of the hundreds it costs
+ * at the real cadence. The loop reads `performance.now()`, the clock this package budgets on, and it is
+ * a per-test spy rather than `Date.now`: lock-guard ages are judged off real file mtimes and `Date.now`
+ * in the same window.
  */
-function registrationLockStaysAsRecorded(
-  paths: ReturnType<typeof stateDirAndPaths>['paths'],
-): void {
-  const inspection = inspectProcessLock(paths.lockPath);
-  if (inspection.state !== 'held')
-    assert.fail(
-      `the registered daemon must hold its own registration lock, saw "${inspection.state}"`,
-    );
-  recordedRegistrationLock = { lockPath: paths.lockPath, inspection };
+function judgeAgainBudgetOnMovedClock(stepMs: number): { waitedMs(): number } {
+  const startedAtMs = realNow();
+  let waitedMs = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => startedAtMs + waitedMs);
+  vi.mocked(sleep).mockImplementation(async () => {
+    waitedMs += stepMs;
+  });
+  return { waitedMs: () => waitedMs };
 }
 
 /**
- * The attempt budget, through the waits it asks for: the judge-again waits must just cover the
- * teardown grace, so one fewer wait falls short of it. Halving the loop halves this total.
+ * The budget, through the clock it counts: every wait is asked for at the production cadence, and the
+ * loop stopped once that cadence had covered the teardown grace on the clock it reads — one fewer wait
+ * falls short of it. Halving the grace or the cadence stops the loop earlier and fails this.
  */
-function assertJudgedAgainForTheFullBudget(): void {
+function assertJudgedAgainForTheFullBudget(clock: { waitedMs(): number }, stepMs: number): void {
   const waits = vi.mocked(sleep).mock.calls.map(([ms]) => Number(ms));
   assert.ok(waits.length > 0, 'a contended ensure judged again at least once');
-  const delays = [...new Set(waits)];
-  assert.equal(delays.length, 1, `every attempt judged again with one delay, saw ${delays}`);
-  const [delay] = delays;
-  assert.ok(delay !== undefined && delay > 0, `a judge-again wait must be positive, saw ${delay}`);
-  const totalMs = waits.reduce((total, ms) => total + ms, 0);
+  assert.deepEqual(
+    [...new Set(waits)],
+    [JUDGE_AGAIN_DELAY_MS],
+    'every attempt judged again after one production wait, whatever the clock says since',
+  );
+  const { waitedMs } = clock;
   assert.ok(
-    totalMs >= DAEMON_TEARDOWN_GRACE_MS && totalMs - delay < DAEMON_TEARDOWN_GRACE_MS,
-    `${waits.length} judge-again waits of ${delay}ms must just cover the ${DAEMON_TEARDOWN_GRACE_MS}ms teardown grace (${totalMs}ms)`,
+    waitedMs() >= DAEMON_TEARDOWN_GRACE_MS && waitedMs() - stepMs < DAEMON_TEARDOWN_GRACE_MS,
+    `${waits.length} judge-again waits must just cover the ${DAEMON_TEARDOWN_GRACE_MS}ms teardown grace (${waitedMs()}ms)`,
+  );
+  assert.ok(
+    waits.length < Math.ceil(DAEMON_TEARDOWN_GRACE_MS / JUDGE_AGAIN_DELAY_MS),
+    `the clock, not the wait ceiling, ended the loop: ${waits.length} waits`,
   );
 }
 
@@ -470,6 +528,41 @@ test('ensureDaemon retires a daemon that timed out on quiesce and answers no liv
   }
 });
 
+// The route that force-retires a daemon which timed out on quiesce and answered no probe. A connect
+// the HOST refused is not a missed probe, so this daemon is neither retired nor spawned over.
+test('ensureDaemon reports a host denial instead of retiring a daemon whose quiesce timed out', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const { stateDir, paths } = stateDirAndPaths();
+  const stale = await startScriptedDaemon(okResult({}));
+  const { child } = await registerDaemon(paths, {
+    httpPort: stale.port,
+    version: '0.0.0-stale',
+    capabilities: ['quiesce'],
+  });
+  vi.spyOn(transport, 'sendRequest').mockRejectedValueOnce(
+    new AppError('COMMAND_FAILED', 'Daemon request timed out', {
+      reason: 'daemon_transport_timeout',
+    }),
+  );
+  const liveness = await import('../daemon-client-liveness-probe.ts');
+  vi.spyOn(liveness, 'answersLivenessProbe').mockResolvedValue({
+    reachable: false,
+    denial: { errno: 'EPERM', transport: 'socket', port: stale.port },
+  });
+
+  try {
+    const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));
+
+    assert.equal(error.details?.reason, 'daemon-connect-denied');
+    assert.equal(error.details?.errno, 'EPERM');
+    assert.match(String(error.details?.hint), /A sandbox around this command/);
+    assert.equal(isProcessAlive(child.pid), true, 'a refused probe authorizes no signal');
+    assert.equal(spawn.mock.calls.length, 0, 'a daemon this client cannot see is not replaced');
+  } finally {
+    await closeLoopbackServer(stale.server);
+  }
+});
+
 test('ensureDaemon keeps a daemon that timed out on quiesce but still answers a probe', async (t) => {
   if (!(await withLoopback(t))) return;
   const { stateDir, paths } = stateDirAndPaths();
@@ -607,7 +700,7 @@ test('ensureDaemon reports contention when the daemon keeps changing under it', 
     version: '0.0.0-stale',
     capabilities: ['quiesce'],
   });
-  registrationLockStaysAsRecorded(paths);
+  const clock = judgeAgainBudgetOnMovedClock(15_000);
 
   try {
     const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));
@@ -615,7 +708,7 @@ test('ensureDaemon reports contention when the daemon keeps changing under it', 
     assert.equal(error.details?.reason, 'daemon-lifecycle-contended');
     assert.equal(isProcessAlive(child.pid), true);
     assert.equal(spawn.mock.calls.length, 0);
-    assertJudgedAgainForTheFullBudget();
+    assertJudgedAgainForTheFullBudget(clock, 15_000);
   } finally {
     await closeLoopbackServer(stale.server);
   }
@@ -759,12 +852,51 @@ test('a quiesce the daemon never hears is judged again, not reported as a transp
     version: '0.0.0-stale',
     capabilities: ['quiesce'],
   });
-  registrationLockStaysAsRecorded(paths);
+  const clock = judgeAgainBudgetOnMovedClock(15_000);
 
   const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));
 
   assert.equal(error.details?.reason, 'daemon-lifecycle-contended');
   assert.equal(isProcessAlive(child.pid), true);
   assert.equal(spawn.mock.calls.length, 0);
-  assertJudgedAgainForTheFullBudget();
+  assertJudgedAgainForTheFullBudget(clock, 15_000);
+});
+
+test('a client call that outlives its case is still running when the next one begins', async (t) => {
+  if (!(await withLoopback(t))) return;
+  // This call is deliberately not awaited. Its first start answers 250 ms late and the retry between
+  // the two starts waits 150 ms of real time, so its second start reaches the shared launch seam
+  // roughly 400 ms after this case's body has ended and its seams have been reset. Those waits are
+  // this crossing's own window, not a production budget.
+  const { stateDir } = stateDirAndPaths();
+  vi.mocked(sleep).mockImplementation(actualRetry.sleep);
+  const exit = { pid: 999_999, exitCode: 1 };
+  const startAnsweredLate = new Promise<void>((resolve) => setTimeout(resolve, 250));
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([
+      { kind: 'exit', exit, exitGate: startAnsweredLate },
+      { kind: 'exit', exit },
+    ]),
+  );
+
+  void ensureDaemon({ stateDir, daemonTransport: 'http' });
+
+  // The call must have reached its launch seam, and be one start from its end, before its case ends.
+  for (let poll = 0; spawn.mock.calls.length === 0 && poll < 100; poll += 1)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(spawn.mock.calls.length, 1, 'the call had reached its launch seam in its own case');
+  assert.equal(inFlightClientCalls.size, 1, 'the call was still running when its case ended');
+});
+
+test('the call that outlived the case before this one records no launch here', async (t) => {
+  if (!(await withLoopback(t))) return;
+  // The case above ends while its client call is still running, and that call's second start lands
+  // about 400 ms into this one. This case asks its client for nothing, so nothing may be recorded on
+  // the launch seam while it waits: any recorded start belongs to the outlived call, spending this
+  // case's seams — which is how one slow case used to fail the case after it.
+  assert.equal(inFlightClientCalls.size, 0, 'the case before this one left no call in flight');
+  for (let poll = 0; poll < 10; poll += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(spawn.mock.calls.length, 0, 'no daemon launch may be recorded during this case');
+  }
 });

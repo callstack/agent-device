@@ -103,6 +103,8 @@ export async function cleanupSession(context: LiveContext): Promise<void> {
     cleanupSteps.push(
       [MICROPHONE_PERMISSION_RESET_STEP, ['settings', 'permission', 'reset', 'microphone']],
       ['restore light appearance', ['settings', 'appearance', 'light']],
+      ['reset time zone', ['settings', 'timezone', 'reset']],
+      ['reset locale', ['settings', 'locale', 'reset']],
       ['restore portrait orientation', ['orientation', 'portrait']],
     );
   }
@@ -154,6 +156,6 @@ function sessionAlreadyClean(step: string, result: CliJsonResult): boolean {
   return (
     step === MICROPHONE_PERMISSION_RESET_STEP &&
     result.json?.error?.code === 'INVALID_ARGS' &&
-    result.json?.error?.details?.reason === PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired
+    result.json?.error?.details?.reason === PRE_DISPATCH_REFUSAL_REASONS.sessionAppRequired.reason
   );
 }

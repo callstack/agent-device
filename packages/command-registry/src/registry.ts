@@ -439,6 +439,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   // -- snapshot (route: snapshot) --
   {
     name: 'snapshot',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/capture/snapshot.ts'] as const }
@@ -481,6 +482,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'audit',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/capture/snapshot.ts'] as const }
@@ -496,6 +498,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   ...DEVICE_OPERATION_COMMAND_DESCRIPTORS.captureAndSystem,
   {
     name: 'find',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -712,6 +715,32 @@ const COMMAND_DESCRIPTOR_BY_NAME: ReadonlyMap<
   CommandDescriptor & { standaloneCommandProjection: StandaloneCommandProjection | undefined }
 > = new Map(commandDescriptors.map((descriptor) => [descriptor.name, descriptor]));
 
+const DAEMON_COMMAND_BY_SERVED_PUBLIC_COMMAND: ReadonlyMap<string, string> = new Map(
+  (commandDescriptors as readonly CommandDescriptor[]).flatMap(({ name, catalog }) =>
+    catalog.group === 'internal' && catalog.servesPublicCommand
+      ? [[catalog.servesPublicCommand, name] as const]
+      : [],
+  ),
+);
+
+/**
+ * The name the daemon runs a command under: the internal command that declares it serves this public
+ * command (`install-from-source` runs as `install_source`), or else the name itself. Daemon traits
+ * are declared under this name.
+ */
+export function resolveDaemonCommandName(command: string): string {
+  return DAEMON_COMMAND_BY_SERVED_PUBLIC_COMMAND.get(command) ?? command;
+}
+
+/**
+ * Whether the daemon admits this command's request against the lease it names (ADR 0007). A name
+ * outside the registry, or a command exempt from lease admission, never meets lease admission.
+ */
+export function commandMeetsLeaseAdmission(command: string): boolean {
+  const daemon = COMMAND_DESCRIPTOR_BY_NAME.get(command)?.daemon;
+  return daemon !== undefined && daemon.leaseAdmissionExempt !== true;
+}
+
 export function resolveCommandCompositeResourceTrait(
   command: string,
 ): CompositeResourceTrait | undefined {
@@ -812,6 +841,11 @@ export function resolveCommandResponseDataTransform(
 ): CommandResponseDataTransform | undefined {
   if (command === undefined) return undefined;
   return RESPONSE_DATA_TRANSFORM_BY_COMMAND.get(command);
+}
+
+/** Whether a command carries screen geometry (see `carriesScreenGeometry`). */
+export function commandCarriesScreenGeometry(command: string): boolean {
+  return COMMAND_DESCRIPTOR_BY_NAME.get(command)?.carriesScreenGeometry === true;
 }
 
 export function resolveCommandRecordsSessionAction(command: string | undefined): boolean {

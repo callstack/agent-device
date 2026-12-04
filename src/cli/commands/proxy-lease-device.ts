@@ -11,10 +11,11 @@ import {
   type ConnectionDeviceScope,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   deviceSpecUnsupportedError,
   LEASE_DEVICE_SPEC_KEYS,
+  LEASE_REASONS,
   requireLeaseDeviceSpec,
 } from '@agent-device/contracts/lease-scope';
 import type { Lease, LeaseDevice, LeaseDeviceSpec } from '@agent-device/contracts/client';
@@ -23,8 +24,9 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { LeaseLedger } from './connection-lease-transaction.ts';
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
+import { resolveDaemonCommandName } from '@agent-device/command-registry/registry';
 
-const proxyLeaseAllocatingCommands: ReadonlySet<string> = new Set([
+const proxyLeaseAllocatingDaemonCommands: ReadonlySet<string> = new Set([
   PUBLIC_COMMANDS.open,
   PUBLIC_COMMANDS.install,
   PUBLIC_COMMANDS.reinstall,
@@ -40,6 +42,16 @@ export type ResolvedLeaseState = {
   allocateBySpec?: boolean;
 };
 
+// Why the connection a live session already holds refuses the device or platform this request
+// names. `connect --force` replaces the whole connection, the one recovery every row shares.
+export const CONNECTION_SCOPE_REASONS = {
+  // The connection is bound to another device, or its lease was allocated by another device spec;
+  // `details.keys` names the disagreeing keys, and is present only for a device-spec mismatch.
+  device: { reason: 'CONNECTION_DEVICE_CONFLICT' },
+  // The connection is bound to another platform, or the request names one its lease backend does not rent.
+  platform: { reason: 'CONNECTION_PLATFORM_CONFLICT' },
+} as const satisfies ReasonTable<'remote connection'>;
+
 /**
  * Decides which device a proxy lease is for. A request with an exact identity and no device spec
  * picks the device here and points `flags` at it; any other allocating request is allocated by spec.
@@ -51,7 +63,7 @@ export async function resolveProxyLeaseState(options: {
   flags: CliFlags;
   leaseBackend?: LeaseBackend;
 }): Promise<ResolvedLeaseState> {
-  if (!proxyLeaseAllocatingCommands.has(options.command)) {
+  if (!proxyLeaseAllocatingDaemonCommands.has(resolveDaemonCommandName(options.command))) {
     if (options.state.leaseId && options.state.deviceKey) return { state: options.state };
     throw new AppError(
       'INVALID_ARGS',
@@ -230,7 +242,7 @@ function assertLeaseSpecMatchesRequest(
       keys: conflicting,
       deviceSpec: bound,
       requestedDeviceSpec: requested,
-      reason: 'CONNECTION_DEVICE_CONFLICT',
+      reason: CONNECTION_SCOPE_REASONS.device.reason,
     },
   );
 }
@@ -253,7 +265,7 @@ function leasedIdentityConflict(
       session: state.session,
       deviceKey: buildConnectionDeviceKey(leased),
       requestedDevice: requested,
-      reason: 'CONNECTION_DEVICE_CONFLICT',
+      reason: CONNECTION_SCOPE_REASONS.device.reason,
     },
   );
 }
@@ -278,7 +290,7 @@ function unboundLeaseError(state: RemoteConnectionState, lease: Lease): AppError
       session: state.session,
       leaseId: lease.leaseId,
       deviceKey: lease.deviceKey,
-      reason: 'LEASE_SCOPE_MISMATCH',
+      reason: LEASE_REASONS.scopeMismatch.reason,
       hint: 'Use a lease that names its device, or drop the lease id from the remote config and flags so open allocates one.',
     },
   );
@@ -315,7 +327,7 @@ async function assertLeasedDeviceMatchesRequest(
       session: state.session,
       deviceKey: buildConnectionDeviceKey(leased),
       requestedDevice: deviceName,
-      reason: 'CONNECTION_DEVICE_CONFLICT',
+      reason: CONNECTION_SCOPE_REASONS.device.reason,
     },
   );
 }

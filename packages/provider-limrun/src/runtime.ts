@@ -14,7 +14,7 @@ import type {
   ProviderPortReverseOptions,
 } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, errorMessage } from '@agent-device/kernel/errors';
+import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   configureLimrunAndroidPortReverse,
   createLimrunAndroidInteractor,
@@ -29,6 +29,7 @@ import {
   parseLimrunDeviceId,
   platformForLimrunLeaseBackend,
   type LimrunPlatform,
+  type LimrunIosModel,
 } from './device.ts';
 import { createLimrunIosInteractor, createLimrunIosSession, installLimrunIosApp } from './ios.ts';
 import { createLimrunDeviceSession, type LimrunDeviceSession } from './device-session.ts';
@@ -67,6 +68,14 @@ import type {
 import type { LimrunCaptureLifecycle } from './capture-lifecycle.ts';
 import type { LimrunDisposalHost } from './lease-release.ts';
 
+/** Why the Limrun runtime refuses a lease request. */
+const LIMRUN_RUNTIME_REASONS = {
+  // The lease holds no live session, so the command that addresses it has nothing to act on.
+  leaseNotLive: { reason: 'limrun_lease_not_live' },
+  // This runtime is shut down, so it refuses to allocate a lease into it.
+  runtimeShutDown: { reason: 'limrun_runtime_shut_down' },
+} as const satisfies ReasonTable<'limrun provider'>;
+
 const HEARTBEAT_PROBE_BUDGET_MS = 2_000;
 const KEEP_ALIVE_INTERVAL_MS = 30_000;
 
@@ -74,6 +83,7 @@ export type LimrunRuntimeOptions = {
   /** Organization API key. It creates and deletes instances for platforms without `instances`. */
   apiKey?: string;
   region?: string;
+  iosModel?: LimrunIosModel;
   /** Pings each leased instance every 30 s so Limrun's inactivity timeout does not end idle sessions. */
   keepAlive?: boolean;
   runtimeInstance?: string;
@@ -85,6 +95,12 @@ export type LimrunRuntimeOptions = {
 export type LimrunRuntime = ProviderDeviceRuntime & {
   recoverExpiredLease: ProviderExpiredLeaseRecovery;
   getDeviceSession(device: DeviceInfo): LimrunDeviceSession | undefined;
+  /** Installs an already-built app path; the public Limrun SDK exposes it. */
+  installInstallablePath(
+    device: DeviceInfo,
+    installablePath: string,
+    options?: ProviderDeviceInstallOptions,
+  ): Promise<ProviderDeviceInstallResult | undefined>;
 };
 
 export type LimrunRuntimeRegistration = Readonly<{
@@ -482,10 +498,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     platform: LimrunPlatform,
     context?: LeaseLifecycleContext,
   ): LimrunLeaseOwner {
-    let report!: (create: LimrunCreateOutcome) => void;
-    const creation = new Promise<LimrunCreateOutcome>((settled) => {
-      report = settled;
-    });
+    const { promise: creation, resolve: report } = Promise.withResolvers<LimrunCreateOutcome>();
     const owner: LimrunLeaseOwner = {
       lease,
       platform,
@@ -610,10 +623,8 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     const taken = owner.state;
     const settled = taken.phase === 'releasing' ? taken.settled : undefined;
     if (taken.phase === 'releasing' && !(settled?.cleanup === 'uncertain')) return taken.disposal;
-    let reportDisposal!: (outcome: LimrunDisposalOutcome) => void;
-    const disposal = new Promise<LimrunDisposalOutcome>((settledOutcome) => {
-      reportDisposal = settledOutcome;
-    });
+    const { promise: disposal, resolve: reportDisposal } =
+      Promise.withResolvers<LimrunDisposalOutcome>();
     owner.state = {
       phase: 'releasing',
       by,
@@ -745,6 +756,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       lease,
       metadata: this.buildInstanceMetadata(lease),
       region: this.options.region,
+      iosModel: this.options.iosModel,
       app,
       dependencies: this.dependencies,
     };
@@ -777,9 +789,9 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       terminationReason = 'Unknown';
     }
     if (terminationReason === undefined) return undefined;
-    const { PROVIDER_INSTANCE_ENDED } = await import('@agent-device/contracts/lease-scope');
+    const { LEASE_REASONS } = await import('@agent-device/contracts/lease-scope');
     throw new AppError('COMMAND_FAILED', `The Limrun instance ended (${terminationReason}).`, {
-      reason: PROVIDER_INSTANCE_ENDED,
+      reason: LEASE_REASONS.instanceEnded.reason,
       terminationReason,
       instanceId: session.instanceId,
     });
@@ -810,7 +822,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       throw new AppError(
         'COMMAND_FAILED',
         `Limrun lease '${owner.lease.leaseId}' has no live session`,
-        { reason: 'limrun_lease_not_live' },
+        { reason: LIMRUN_RUNTIME_REASONS.leaseNotLive.reason },
       );
     }
     return session;
@@ -939,7 +951,7 @@ function allocationRefusedAfterShutdown(lease: DeviceLease): never {
     'SESSION_NOT_FOUND',
     `Cannot allocate Limrun lease '${lease.leaseId}': this runtime is shut down`,
     {
-      reason: 'limrun_runtime_shut_down',
+      reason: LIMRUN_RUNTIME_REASONS.runtimeShutDown.reason,
       hint: 'Start the daemon again to allocate a Limrun lease.',
     },
   );

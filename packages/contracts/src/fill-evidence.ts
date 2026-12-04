@@ -29,3 +29,10 @@ export type FillUnconfirmedVerification = {
   after: string | null;
   target: FillVerificationTarget;
 };
+
+/**
+ * Set when a fill carried the resolved node's identity but its pre-read could not check that the
+ * node still covered the point (the capture failed or was not fresh). The fill ran unchecked, so
+ * its target is not reported as verified.
+ */
+export type FillTargetIdentityEvidence = { targetIdentity?: 'unverified' };

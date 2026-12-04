@@ -1,6 +1,5 @@
 import {
   DAEMON_LIFECYCLE_REASONS,
-  DAEMON_SHUTTING_DOWN_REASON,
   DAEMON_QUIESCE_COMMAND,
   readDaemonLifecycleFence,
   type DaemonLifecycleCensus,
@@ -203,7 +202,7 @@ export function daemonShuttingDownResponse(): DaemonResponse {
     error: {
       code: 'COMMAND_FAILED',
       message: 'Daemon is shutting down.',
-      details: { reason: DAEMON_SHUTTING_DOWN_REASON },
+      details: { reason: DAEMON_LIFECYCLE_REASONS.shuttingDown.reason },
     },
   };
 }
@@ -297,14 +296,14 @@ function isHeld(census: DaemonLifecycleCensus): boolean {
 
 function busy(census: DaemonLifecycleCensus): AppError {
   return new AppError('COMMAND_FAILED', 'Daemon is busy and was not asked to leave.', {
-    reason: DAEMON_LIFECYCLE_REASONS.busy,
+    reason: DAEMON_LIFECYCLE_REASONS.busy.reason,
     ...census,
   });
 }
 
 function instanceMismatch(): AppError {
   return new AppError('COMMAND_FAILED', 'A lifecycle request names a different daemon instance.', {
-    reason: DAEMON_LIFECYCLE_REASONS.instanceMismatch,
+    reason: DAEMON_LIFECYCLE_REASONS.instanceMismatch.reason,
   });
 }
 
@@ -312,6 +311,6 @@ function ownerEmbedded(): AppError {
   return new AppError(
     'COMMAND_FAILED',
     'A host process owns this daemon, so only that host can retire it.',
-    { reason: DAEMON_LIFECYCLE_REASONS.ownerEmbedded },
+    { reason: DAEMON_LIFECYCLE_REASONS.ownerEmbedded.reason },
   );
 }

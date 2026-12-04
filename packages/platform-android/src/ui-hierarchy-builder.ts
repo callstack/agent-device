@@ -20,6 +20,7 @@ import type {
 } from '@agent-device/kernel/snapshot';
 import { isPositiveFiniteRect, pickLargestRect, rectContains } from '@agent-device/kernel/rect';
 import {
+  ANDROID_WINDOW_TYPE_INPUT_METHOD,
   isAgentTarget,
   readAndroidSiblingOrder,
   type AndroidNode,
@@ -81,6 +82,8 @@ type AndroidSnapshotBuildState = {
   composeRoleFolds: ReadonlyMap<AndroidNode, AndroidNode>;
   /** The role nodes those containers absorb, which the regular projection omits. */
   foldedComposeRoleNodes: ReadonlySet<AndroidNode>;
+  /** Every node of an input method window, published as `keyboardOwned`. */
+  inputMethodWindowNodes: ReadonlySet<AndroidNode>;
   /** Largest helper-reported application/window frame, used as the regular viewport fallback. */
   viewport?: Rect;
   presentationBudget: AndroidSnapshotPresentationBudget;
@@ -118,6 +121,7 @@ export function buildUiHierarchySnapshot(
     systemBarContentClips: new Map(),
     composeRoleFolds: new Map(),
     foldedComposeRoleNodes: new Set(),
+    inputMethodWindowNodes: new Set(),
     presentationBudget,
     presentationNodes: [],
     truncated: false,
@@ -206,6 +210,32 @@ function initializeAndroidSnapshotPresentation(
     ? new Map()
     : collectComposeRoleFolds(tree, state.presentationBudget);
   state.foldedComposeRoleNodes = new Set(state.composeRoleFolds.values());
+  state.inputMethodWindowNodes = collectAndroidInputMethodWindowNodes(
+    tree,
+    state.presentationBudget,
+  );
+}
+
+/**
+ * Nodes of the windows Android types `TYPE_INPUT_METHOD`: the software keyboard and the navigation
+ * buttons the input method draws for itself. Window membership is the structural signal, so it holds
+ * for any input method package and never reaches status bar, navigation bar, or app windows.
+ */
+function collectAndroidInputMethodWindowNodes(
+  tree: AndroidUiHierarchy,
+  budget: AndroidSnapshotPresentationBudget,
+): ReadonlySet<AndroidNode> {
+  const nodes = new Set<AndroidNode>();
+  const stack = tree.children.filter(
+    (window) => window.windowType === ANDROID_WINDOW_TYPE_INPUT_METHOD,
+  );
+  while (stack.length > 0) {
+    budget.check('work');
+    const node = stack.pop()!;
+    nodes.add(node);
+    stack.push(...node.children);
+  }
+  return nodes;
 }
 
 function collectAndroidSiblingOrders(
@@ -483,6 +513,9 @@ function createAndroidRawSnapshotNode(
     ...androidScrollActionHints(node, state.hidden),
     ...(systemChrome ? { systemChrome: true } : {}),
     ...(systemBar ? { systemBar } : {}),
+    ...(state.inputMethodWindowNodes.has(node)
+      ? { keyboardOwned: true, inputMethodWindow: true as const }
+      : {}),
   };
 }
 
@@ -623,6 +656,21 @@ const COMPOSE_ROLE_CLASS_NAMES = new Set([
   'android.widget.numberpicker',
 ]);
 const COMPOSE_CONTAINER_CLASS_NAME = 'android.view.view';
+
+/**
+ * Whether a raw hierarchy node of `rawClass` can be the node the regular projection published as
+ * `publishedType`: the same class, or a Compose container published with its role node's class.
+ */
+export function androidRawClassMatchesPublishedType(
+  rawClass: string | null,
+  publishedType: string,
+): boolean {
+  if (rawClass === publishedType) return true;
+  return (
+    rawClass?.toLowerCase() === COMPOSE_CONTAINER_CLASS_NAME &&
+    COMPOSE_ROLE_CLASS_NAMES.has(publishedType.toLowerCase())
+  );
+}
 
 /** Each Compose container the regular projection publishes with its role node's class. */
 function collectComposeRoleFolds(

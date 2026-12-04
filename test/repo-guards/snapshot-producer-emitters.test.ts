@@ -96,6 +96,9 @@ function publishArgument(call: AstNode): AstNode | undefined {
 }
 
 function scanModule(file: string, source: string): ProducerScan {
+  // Only a `producer` key or a `*_PRODUCER` binding records anything, and an escape can spell either.
+  // Skipping the other modules unparsed keeps each repo scan well under the test timeout.
+  if (!/producer|PRODUCER|\\/.test(source)) return { emissions: [], references: [] };
   const program = parseSync(file, source).program as unknown as AstNode;
   const constants = moduleConstants(program);
   const producerOf = (node: unknown) => {
@@ -257,6 +260,17 @@ test('an unlisted producer in a residue is reported even though the residue publ
     `${EXAMPLE_CAPTURE}:1 emits 'unlisted-tree', which SNAPSHOT_PRODUCERS does not list`,
   ]);
 });
+
+for (const declaration of [
+  String.raw`export const residue = { 'produc\u0065r': 'unlisted-tree' };`,
+  "export const EXAMPLE_PRODUCER = 'unlisted-tree';",
+]) {
+  test(`a module that never spells producer in plain lowercase is still scanned: ${declaration}`, () => {
+    assert.deepEqual(producerEmitterViolations([], example([declaration, ''])), [
+      `${EXAMPLE_CAPTURE}:1 emits 'unlisted-tree', which SNAPSHOT_PRODUCERS does not list`,
+    ]);
+  });
+}
 
 test('a computed identifier key is not a producer property, but a computed string key is', () => {
   const keyed = (key: string) =>

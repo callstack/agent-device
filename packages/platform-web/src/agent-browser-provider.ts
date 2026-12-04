@@ -29,11 +29,13 @@ import {
 } from './json-utils.ts';
 import type { WebProvider, WebSnapshotOptions, WebSnapshotResult } from './provider.ts';
 import {
+  AGENT_BROWSER_REFUSAL_REASONS,
   getManagedAgentBrowserStatus,
   mapManagedAgentBrowserError,
   runManagedAgentBrowser,
+  type AgentBrowserBatchRefusal,
 } from './agent-browser-tool.ts';
-import { agentBrowserFleetOf, type AgentBrowserFleet } from './agent-browser-fleet.ts';
+import { agentBrowserFleetOf } from './agent-browser-fleet.ts';
 import { cleanupManagedAgentBrowserOrphansForProviderStartup } from './agent-browser-lifecycle.ts';
 import {
   managedWebBrowserProcessRecordIsLive,
@@ -227,7 +229,7 @@ async function sendTextEntry(
       cmd: AGENT_BROWSER,
       args: ['batch'],
       command: commandName,
-      reason: 'text-entry-result-unusable',
+      reason: AGENT_BROWSER_REFUSAL_REASONS.textEntryResultUnusable.reason,
       hint: AGENT_BROWSER_DOCTOR_HINT,
     });
   }
@@ -238,7 +240,7 @@ async function sendTextEntry(
     cmd: AGENT_BROWSER,
     args: ['batch'],
     command: commandName,
-    reason: 'text-entry-failed',
+    reason: AGENT_BROWSER_REFUSAL_REASONS.textEntryFailed.reason,
     // The backend ran and refused this entry, so its install is not the suspect.
     hint:
       userCommand === 'fill'
@@ -424,7 +426,7 @@ async function fetchRefRects(
       {
         cmd: AGENT_BROWSER,
         args: ['batch'],
-        reason: 'snapshot-refs-unmeasurable',
+        reason: AGENT_BROWSER_REFUSAL_REASONS.snapshotRefsUnmeasurable.reason,
         requestedRefs: refs.length,
         measuredRects: 0,
         hint: AGENT_BROWSER_DOCTOR_HINT,
@@ -486,7 +488,7 @@ function parseBatchEntries(
   commands: readonly (readonly string[])[],
   captureRefs: number,
 ): AgentBrowserBatchEntry[] {
-  const unusable = (reason: string): AppError =>
+  const unusable = (reason: AgentBrowserBatchRefusal): AppError =>
     new AppError(
       'COMMAND_FAILED',
       `agent-browser returned an unusable batch result for snapshot geometry (${reason})`,
@@ -499,12 +501,15 @@ function parseBatchEntries(
         hint: AGENT_BROWSER_DOCTOR_HINT,
       },
     );
-  if (!Array.isArray(data)) throw unusable('batch-result-not-a-list');
-  if (data.length !== commands.length) throw unusable('entry-count');
-  if (!data.every(isBatchEntry)) throw unusable('entry-shape');
+  if (!Array.isArray(data))
+    throw unusable(AGENT_BROWSER_REFUSAL_REASONS.batchResultNotAList.reason);
+  if (data.length !== commands.length)
+    throw unusable(AGENT_BROWSER_REFUSAL_REASONS.entryCount.reason);
+  if (!data.every(isBatchEntry)) throw unusable(AGENT_BROWSER_REFUSAL_REASONS.entryShape.reason);
   const entries = data;
   for (const [index, entry] of entries.entries()) {
-    if (!sameBatchCommand(entry.command, commands[index])) throw unusable('entry-command');
+    if (!sameBatchCommand(entry.command, commands[index]))
+      throw unusable(AGENT_BROWSER_REFUSAL_REASONS.entryCommand.reason);
   }
   return entries;
 }
@@ -671,14 +676,18 @@ async function finalizeAgentBrowserProcessRecord(params: {
   const fleet = agentBrowserFleetOf(store);
   const currentSession = fleetSessionOf(params.options);
   await fleet.updateRecord(async () => {
-    settleFleetMembership(fleet, currentSession, params);
+    const command = params.cliArgs[0];
+    const succeeded = params.commandCompleted && params.semanticSuccess && params.exitCode === 0;
+    const closeConfirmed = command === 'close' && succeeded;
+    if (command === 'open') fleet.openSettled(currentSession, succeeded);
+    else if (closeConfirmed) fleet.closed(currentSession);
     if (!params.status.installed) return;
     try {
       const otherSessions = uniqueStrings([
-        ...(params.options.openWebSessionNames?.() ?? []),
+        ...(params.options.openWebSessionNames?.() ?? []).filter((name) => name !== currentSession),
         ...fleet.sessions(),
-      ]).filter((name) => name !== currentSession);
-      if (canClearAgentBrowserRecord(params, otherSessions.length)) {
+      ]);
+      if (closeConfirmed && otherSessions.length === 0) {
         store.clear({ kind: 'daemon' });
         return;
       }
@@ -698,19 +707,6 @@ async function finalizeAgentBrowserProcessRecord(params: {
 /** The fleet names a provider without a session `''`, which no published session name equals. */
 function fleetSessionOf(options: AgentBrowserProviderOptions): string {
   return options.session ?? '';
-}
-
-function settleFleetMembership(
-  fleet: AgentBrowserFleet,
-  session: string,
-  params: Pick<
-    Parameters<typeof finalizeAgentBrowserProcessRecord>[0],
-    'cliArgs' | 'commandCompleted' | 'exitCode' | 'semanticSuccess'
-  >,
-): void {
-  const succeeded = params.commandCompleted && params.semanticSuccess && params.exitCode === 0;
-  if (params.cliArgs[0] === 'open') fleet.openSettled(session, succeeded);
-  else if (params.cliArgs[0] === 'close' && params.commandCompleted) fleet.closed(session);
 }
 
 /**
@@ -756,22 +752,6 @@ async function shouldRefreshAgentBrowserProcessRecord(
   const command = params.cliArgs[0];
   if (command !== undefined && AGENT_BROWSER_FLEET_LIFECYCLE_COMMANDS.has(command)) return true;
   return !(await managedWebBrowserProcessRecordIsLive(store));
-}
-
-function canClearAgentBrowserRecord(
-  params: Pick<
-    Parameters<typeof finalizeAgentBrowserProcessRecord>[0],
-    'cliArgs' | 'commandCompleted' | 'exitCode' | 'semanticSuccess'
-  >,
-  otherOpenSessionCount: number,
-): boolean {
-  return (
-    params.commandCompleted &&
-    params.semanticSuccess &&
-    params.cliArgs[0] === 'close' &&
-    params.exitCode === 0 &&
-    otherOpenSessionCount === 0
-  );
 }
 
 async function cleanupProviderStartupOrphans(
@@ -830,7 +810,16 @@ function unwrapAgentBrowserJson(
     );
   }
 
-  return Object.hasOwn(parsed, 'data') ? parsed.data : parsed;
+  const data = Object.hasOwn(parsed, 'data') ? parsed.data : parsed;
+  if (cliArgs[0] === 'close' && isJsonObject(data) && data.confirmation_required === true) {
+    throw new AppError('COMMAND_FAILED', 'agent-browser requires confirmation to close', {
+      cmd: AGENT_BROWSER,
+      args: cliArgs,
+      confirmationRequired: true,
+      hint: 'Leave the browser session idle so the managed backend can close it. See `agent-device help web`.',
+    });
+  }
+  return data;
 }
 
 function parseAgentBrowserJson(

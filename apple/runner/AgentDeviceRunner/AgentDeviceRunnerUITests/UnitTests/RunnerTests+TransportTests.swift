@@ -290,17 +290,6 @@ extension RunnerTests {
     }
   }
 
-  func testHttpPartialFollowupGetsAnArrivalDeadline() throws {
-    try withWarmTransportSocket { socket in
-      let request = rawCommand(#"{"command":"uptime"}"#)
-      try socket.send(String(request.dropLast(2)))
-      let timedOut = try socket.response(timeout: Self.requestTimeout + 3)
-      XCTAssertEqual(timedOut.status, 408)
-      XCTAssertTrue(timedOut.head.contains("Connection: close"))
-      try socket.expectEOF()
-    }
-  }
-
   private func withWarmTransportSocket(_ body: (TransportSocket) throws -> Void) throws {
     let listener = try startTransportListener()
     defer { listener.cancel() }
@@ -391,17 +380,33 @@ extension RunnerTests {
     }
   }
 
-  func testHttpIdleExpiryPreservesUnusedLoopbackListenerWatch() throws {
+  func testHttpDeadlinesDistinguishPartialIdleAndUnusedConnections() throws {
     let listener = try startTransportListener()
     defer { listener.cancel() }
     let port = try XCTUnwrap(listener.port)
     let watch = TransportSocket(port: port)
-    let used = TransportSocket(port: port)
-    defer { watch.connection.cancel(); used.connection.cancel() }
-    try used.send(rawCommand(#"{"command":"uptime"}"#))
-    XCTAssertEqual(try used.response().status, 200)
-    try used.expectEOF(timeout: Self.connectionIdleTimeout + 3)
-    try watch.send(rawCommand(#"{"command":"uptime"}"#))
+    let idle = TransportSocket(port: port)
+    let partial = TransportSocket(port: port)
+    defer {
+      watch.connection.cancel()
+      idle.connection.cancel()
+      partial.connection.cancel()
+    }
+
+    let request = rawCommand(#"{"command":"uptime"}"#)
+    try partial.send(request)
+    XCTAssertEqual(try partial.response().status, 200)
+    try idle.send(request)
+    XCTAssertEqual(try idle.response().status, 200)
+    let idleDeadline = ProcessInfo.processInfo.systemUptime + Self.connectionIdleTimeout + 3
+    try partial.send(String(request.dropLast(2)))
+
+    let timedOut = try partial.response(timeout: Self.requestTimeout + 3)
+    XCTAssertEqual(timedOut.status, 408)
+    XCTAssertTrue(timedOut.head.contains("Connection: close"))
+    try partial.expectEOF()
+    try idle.expectEOF(timeout: max(0, idleDeadline - ProcessInfo.processInfo.systemUptime))
+    try watch.send(request)
     XCTAssertEqual(try watch.response().status, 200)
   }
 

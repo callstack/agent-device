@@ -111,6 +111,10 @@ export function appleRecordingHost(
       runRunner: async (_device: DeviceInfo, request: AppleScreenRecordingRunnerRequest) =>
         request.kind === 'start' ? coreDeviceRunnerStart : {},
       startSimulator,
+      physicalDeviceRecorder: async () => 'runner' as const,
+      startUsbCapture: async () => {
+        throw new Error('unused');
+      },
       inspectProcess: async () => 'owned-alive' as const,
       terminateProcess: async () => 'terminated' as const,
       inspectRunner: async () => 'owned-alive' as const,

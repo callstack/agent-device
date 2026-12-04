@@ -18,6 +18,7 @@ import {
   type SnapshotProducerRegistry,
   type SnapshotProvenance,
 } from './snapshot-producers.ts';
+import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
 
 export {
   isSnapshotBackend,
@@ -88,6 +89,39 @@ export function usesMobileSnapshotPresentation(backend: SnapshotBackend | undefi
   );
 }
 
+/**
+ * An occluding system surface a capture shows instead of app content, one shape for every platform.
+ * Android reports an overlay (notification shade, quick settings) without a host identity. iOS
+ * reports the registered in-place host it serves (#2438).
+ */
+export type SnapshotSystemSurface =
+  | Readonly<{ kind: 'android-system-overlay' }>
+  | IosSystemSurfaceProvenance;
+
+/**
+ * The surface host bundle id a capture scopes comparisons by, or undefined when the surface carries
+ * no host identity (ordinary app content or an Android system overlay).
+ */
+export function systemSurfaceBundleId(
+  surface: SnapshotSystemSurface | undefined,
+): string | undefined {
+  if (surface === undefined) return undefined;
+  switch (surface.kind) {
+    case 'android-system-overlay':
+      return undefined;
+    case 'web-auth':
+    case 'payment':
+      return surface.bundleId;
+  }
+}
+
+/** Maps Android capture metadata to the shared occluding-surface model when it reports one. */
+export function androidSnapshotSystemSurface(
+  metadata: Readonly<{ systemSurfaceOnly?: boolean }> | undefined,
+): SnapshotSystemSurface | undefined {
+  return metadata?.systemSurfaceOnly === true ? { kind: 'android-system-overlay' } : undefined;
+}
+
 export type SnapshotState = {
   nodes: SnapshotNode[];
   createdAt: number;
@@ -100,23 +134,22 @@ export type SnapshotState = {
   presentation?: SnapshotPresentation;
   /** Opaque equality key for iOS acquisition and presentation lineage. */
   comparisonKey?: string;
+  /** Opaque key for quiet pairs when the strict key carries a per-capture unknown-generation ID. */
+  quietComparisonKey?: string;
+  /** The capture producer guarantees ordered acquisition without replaying an earlier tree. */
+  orderedAcquisition?: true;
   /**
-   * Android: the capture is an occluding system surface (notification shade, quick settings)
-   * rather than app content. Consumers that surface this tree to the agent must disclose the
-   * occlusion (see `@agent-device/contracts/android-system-surface-disclosure`).
+   * The occluding system surface this capture describes instead of app content. Consumers that
+   * surface this tree to the agent disclose it through
+   * `@agent-device/contracts/system-surface-disclosure`. Two captures that name different iOS
+   * hosts describe different surfaces and are never compared as the same presentation.
    */
-  systemSurfaceOnly?: boolean;
+  systemSurface?: SnapshotSystemSurface;
   /**
    * Android: the producer proved this capture a complete read of the current hierarchy, taken after
    * it cleared the platform node cache. Absent proves nothing.
    */
   freshTraversal?: true;
-  /**
-   * iOS: the bundle id of the in-place system surface this capture describes (a web sign-in sheet
-   * presented over the app, #2438). Two captures that disagree here describe different surfaces and
-   * must never be compared as the same presentation; consumers that surface the tree disclose it.
-   */
-  iosSystemSurfaceBundleId?: string;
   /**
    * iOS: whether this capture read a modal presentation over the app's own content (#3565), decided
    * on the acquired tree before interactive filtering, compaction, depth, or scope, so every view of
@@ -143,6 +176,14 @@ export type SnapshotState = {
    * producer's scale. See {@link SnapshotCaptureScale}.
    */
   captureScale?: SnapshotCaptureScale;
+  /**
+   * Rect units per density-independent pixel of the surface these rects are measured in: 1 where the
+   * producer publishes points (Apple), the display's density where it publishes physical pixels
+   * (Android). A consumer that reads a layout constant written in dp — LogBox's 10-unit banner inset
+   * — can only check it on a device-pixel tree with this fact, so the state carries it beside
+   * `viewport`. Absent means the producer published nothing, which reads as 1.
+   */
+  rectUnitsPerDp?: number;
   /**
    * iOS: this capture's own command found the session app out of foreground and the runner
    * activated it before answering, so an earlier observation in the session described whatever held

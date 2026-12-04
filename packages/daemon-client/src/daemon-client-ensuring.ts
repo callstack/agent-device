@@ -74,6 +74,12 @@ export function withEnsuredDaemon(
       // Only the promise this attach relied on is dropped: a concurrent request may already have
       // replaced it with a fresh one.
       if (ensured.get(stateDir) === relied) ensured.delete(stateDir);
+      if (context?.signal?.aborted) {
+        throw createRequestCanceledError(
+          { requestId: req.meta?.requestId, dispatched: 'no' },
+          context.signal.reason,
+        );
+      }
       await ensure();
       return await attach();
     }

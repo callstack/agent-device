@@ -18,7 +18,7 @@ import {
   getDiagnosticsMeta,
   updateDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
-import { AppError, errorMessage, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import {
   type DaemonCommandContext,
   contextFromFlags as contextFromFlagsWithLog,
@@ -39,13 +39,11 @@ import { isBoundedCompositeRequest } from '../core/lease-context.ts';
 import {
   admitRequestLeaseForLockedScope,
   cleanupExpiredLeasedSession,
-  endLeasedSession,
   inspectSessionProviderReleaseOnClose,
-  type LeaseEndReason,
-  type SessionTeardown,
 } from '../sessions/lease-lifecycle.ts';
 import {
-  existingSessionExecutionLockKeys,
+  applyRequestCommandDefaults,
+  holdsSessionExecutionLocks,
   prepareLockedRequestBinding,
   resolveRequestExecutionLockPlan,
   type RequestExecutionLockPlan,
@@ -55,10 +53,7 @@ import {
   findSessionDeviceConflict,
   readOpenWaitBudgetMs,
 } from '../sessions/open-device-contention-wait.ts';
-import {
-  createRequestExecutionLocks,
-  withRequestExecutionLockKeys,
-} from './request-execution-locks.ts';
+import { bindOutsideRequestLocks, createRequestExecutionLocks } from './request-execution-locks.ts';
 import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
 import { finalizeDaemonResponse } from './request-finalization.ts';
 import { remoteScriptVersionDelivery } from '../core/session-script-publication-capability.ts';
@@ -83,7 +78,7 @@ import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 import { teardownSessionResources } from '../sessions/session-teardown.ts';
 import { finalizeBoundSessionApplicationLifecycle } from './application-lifecycle-recovery.ts';
-import { runtimeHintValues } from '../sessions/session-runtime.ts';
+import { runtimeHintsClearInput } from '../sessions/session-runtime.ts';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
@@ -98,10 +93,7 @@ import {
   createDeviceClaimAdmission,
   type DeviceClaimAdmission,
 } from '../resources/device/device-claim-admission.ts';
-import {
-  applyCommandDefaults,
-  resolveCommandDeviceClaimPolicy,
-} from '@agent-device/command-registry/registry';
+import { resolveCommandDeviceClaimPolicy } from '@agent-device/command-registry/registry';
 import type { PlatformResourceCleanup } from '../core/platform-resource-cleanup.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import {
@@ -231,12 +223,16 @@ export async function createRequestExecutionScope(params: {
   deviceRuntimeGateway: DeviceRuntimeGateway<PlatformRuntimeOperations>;
   platformServices: DaemonPlatformServices;
   claimRecoveryGateway: ClaimRecoveryGatewayFactory;
+  trackClaimRecoveryDisposal: (disposal: Promise<void>) => void;
   platformRequestScope: PlatformRequestScope;
   platformResourceCleanup?: PlatformResourceCleanup;
   providerAppCatalog?: ProviderAppCatalog;
   daemonPolicy?: DaemonPolicy;
+  endSessionsForLease?: (leaseId: string) => Promise<void>;
 }): Promise<RequestExecutionScope> {
   const { sessionStore, leaseRegistry } = params;
+  // Bound here, before this request takes a lock.
+  const queueLeaseEnd = bindOutsideRequestLocks(params.endSessionsForLease);
   const tenantScopedReq = scopeRequestSession(restrictRemoteHostInputs(params.req));
   // A nested batch or replay step arrives with the identity of the request that spawned it, and its
   // own name is already the store key.
@@ -351,6 +347,7 @@ export async function createRequestExecutionScope(params: {
           ? (device) => pinPolicy.assertDeviceHonorsPin(devicePin, device, scopedReq.flags)
           : undefined,
       claimRecoveryGateway: params.claimRecoveryGateway,
+      trackClaimRecoveryDisposal: params.trackClaimRecoveryDisposal,
       sessionStore,
     });
 
@@ -462,19 +459,14 @@ export async function createRequestExecutionScope(params: {
             });
           }
           throwIfRequestCanceled(scopedReq.meta?.requestId);
-          await cleanupExpiredLeasedSession({
+          const sessionEnded = await cleanupExpiredLeasedSession({
             env: params.host.env,
             sessionName,
             sessionStore,
             leaseRegistry,
-            assertTeardownAllowed: () => {
-              if (command === 'batch' || command === 'replay' || boundedStep) {
-                throw new AppError('UNAUTHORIZED', 'Lease is not active', {
-                  reason: 'LEASE_NOT_FOUND',
-                  dispatched: 'no',
-                });
-              }
-            },
+            req: scopedReq,
+            queueLeaseEnd,
+            holdsSessionLocks: (ref) => holdsSessionExecutionLocks(executionLocks, ref),
             teardownSession: async (ref) =>
               await teardownExpiredSession({
                 ref,
@@ -492,6 +484,7 @@ export async function createRequestExecutionScope(params: {
             leaseRegistry,
             providerAppCatalog: params.providerAppCatalog,
             daemonPolicy: params.daemonPolicy,
+            sessionEnded,
           });
           scope.req = scopedReq;
           admissionCompleted = true;
@@ -583,6 +576,7 @@ function createRequestDeviceAccess(params: {
   daemonPolicy: DaemonPolicy | undefined;
   admitDevicePin: ((device: DeviceInfo) => void) | undefined;
   claimRecoveryGateway: ClaimRecoveryGatewayFactory;
+  trackClaimRecoveryDisposal: (disposal: Promise<void>) => void;
   sessionStore: SessionStore;
 }): {
   claimAdmission: DeviceClaimAdmission;
@@ -607,6 +601,7 @@ function createRequestDeviceAccess(params: {
         return createBoundedClaimRecoveryBeforeGateway(params.req)(claim);
       },
       composeGateway: params.claimRecoveryGateway,
+      trackDisposal: params.trackClaimRecoveryDisposal,
     }),
   });
   return {
@@ -654,7 +649,10 @@ async function teardownExpiredSession(params: {
   const { ref, sessionStore, inspectFacts, bindDevice, platformCleanup } = params;
   const session = sessionStore.resolveCurrent(ref) ?? ref.session;
   const sessionName = ref.address;
-  const runtimeHints = runtimeHintValues(sessionStore.getRuntimeHints(ref.address));
+  const runtimeHints = runtimeHintsClearInput(
+    sessionStore.getRuntimeHints(ref.address),
+    session.appBundleId,
+  );
   let primaryError: unknown;
   try {
     await teardownSessionResources({
@@ -702,16 +700,6 @@ function requirePlatformCleanup(
     );
   }
   return cleanup;
-}
-
-function applyRequestCommandDefaults(req: DaemonRequest): DaemonRequest {
-  const flags = { ...(req.flags ?? {}) };
-  const changed = applyCommandDefaults(req.command, flags);
-  if (!changed) return req;
-  return {
-    ...req,
-    flags: flags as CommandFlags,
-  };
 }
 
 export async function prepareLockedRequestScope(params: {
@@ -852,149 +840,4 @@ export function getLeaseRegistryExecutionLocks(
     leaseRegistryExecutionLocks.set(leaseRegistry, locks);
   }
   return locks;
-}
-
-export type LeaseSessionEnd = Readonly<{
-  /**
-   * Ends sessions and retained execution hosts owned by `leaseId` under their execution locks.
-   * Clears live sessions' device claims after teardown. Never rejects.
-   */
-  end: (leaseId: string, reason: LeaseEndReason) => Promise<void>;
-  /** Retries retained-host cleanup that failed after the registry removed its lease. */
-  retryPending: () => Promise<void>;
-  /**
-   * Called when the daemon begins to leave. Shutdown tears every session down without taking an
-   * execution lock, so no lease end may start a teardown after this, including one already queued
-   * on the locks.
-   */
-  cancel: () => void;
-  /** Resolves once every lease end already started has finished. */
-  drain: () => Promise<void>;
-}>;
-
-const LEASE_END_RETRY_INTERVAL_MS = 10_000;
-
-export function createLeaseSessionEnd(params: {
-  env: HostEnvironment['env'];
-  sessionStore: SessionStore;
-  executionLocks: Map<string, Promise<unknown>>;
-  teardownSession: SessionTeardown;
-  cleanupSessionlessExecutionHost: PlatformResourceCleanup['cleanupSessionlessExecutionHost'];
-  withinDiagnosticsScope?: (run: () => Promise<void>) => Promise<void>;
-}): LeaseSessionEnd {
-  const { sessionStore, executionLocks, teardownSession } = params;
-  let closing = false;
-  const inFlight = new Map<string, Set<Promise<void>>>();
-  const pending = new Map<string, { reason: LeaseEndReason; nextRetryAt: number }>();
-
-  const endLiveSessions = async (leaseId: string, reason: LeaseEndReason): Promise<void> => {
-    const refs = sessionStore.listRefs().filter((ref) => ref.session.lease?.leaseId === leaseId);
-    await Promise.all(
-      refs.map(
-        async (ref) =>
-          await withRequestExecutionLockKeys(
-            executionLocks,
-            existingSessionExecutionLockKeys(ref.address, ref.session.device.id),
-            async () => {
-              if (closing) return;
-              if (sessionStore.resolveCurrent(ref)?.lease?.leaseId !== leaseId) return;
-              await endLeasedSession(
-                sessionStore.refresh(ref),
-                sessionStore,
-                teardownSession,
-                reason,
-                params.env,
-              );
-            },
-          ),
-      ),
-    );
-  };
-
-  const endUnderLocks = async (leaseId: string, reason: LeaseEndReason): Promise<void> => {
-    await endLiveSessions(leaseId, reason);
-    // A close queued before this lease end can retire its session while we wait for its locks.
-    const retainedHosts = sessionStore.listRetainedExecutionHosts(leaseId);
-    await Promise.all(
-      retainedHosts.map(async (host) => {
-        try {
-          await withRequestExecutionLockKeys(
-            executionLocks,
-            existingSessionExecutionLockKeys(host.address, host.device.id),
-            async () => {
-              if (closing || !sessionStore.ownsRetainedExecutionHost(host)) return;
-              if (!sessionStore.findByDevice(host.device.id)) {
-                await params.cleanupSessionlessExecutionHost(host.device);
-              }
-              sessionStore.releaseRetainedExecutionHost(host);
-            },
-          );
-        } catch (error) {
-          emitDiagnostic({
-            level: 'warn',
-            phase: 'retained_execution_host_cleanup_failed',
-            data: { leaseId, reason, deviceId: host.device.id, error: errorMessage(error) },
-          });
-        }
-      }),
-    );
-    // A reopen can publish its same-lease session while retained-host cleanup waits for the device.
-    await endLiveSessions(leaseId, reason);
-  };
-
-  const run = async (leaseId: string, reason: LeaseEndReason): Promise<void> => {
-    try {
-      await endUnderLocks(leaseId, reason);
-    } catch (error) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'leased_session_end_failed',
-        data: { leaseId, reason, error: errorMessage(error) },
-      });
-    } finally {
-      if (
-        !closing &&
-        sessionStore.listRetainedExecutionHosts(leaseId).length === 0 &&
-        !sessionStore.listRefs().some((ref) => ref.session.lease?.leaseId === leaseId)
-      ) {
-        pending.delete(leaseId);
-      } else if (!closing) {
-        pending.set(leaseId, { reason, nextRetryAt: Date.now() + LEASE_END_RETRY_INTERVAL_MS });
-      }
-    }
-  };
-
-  const end = async (leaseId: string, reason: LeaseEndReason): Promise<void> => {
-    if (closing) return;
-    pending.set(leaseId, { reason, nextRetryAt: 0 });
-    const ending = params.withinDiagnosticsScope
-      ? params.withinDiagnosticsScope(async () => await run(leaseId, reason))
-      : run(leaseId, reason);
-    const running = inFlight.get(leaseId) ?? new Set<Promise<void>>();
-    running.add(ending);
-    inFlight.set(leaseId, running);
-    try {
-      await ending;
-    } finally {
-      running.delete(ending);
-      if (running.size === 0) inFlight.delete(leaseId);
-    }
-  };
-
-  return {
-    end,
-    retryPending: async () => {
-      await Promise.all(
-        Array.from(pending, async ([leaseId, { reason, nextRetryAt }]) => {
-          if (!inFlight.has(leaseId) && Date.now() >= nextRetryAt) await end(leaseId, reason);
-        }),
-      );
-    },
-    cancel: () => {
-      closing = true;
-    },
-    drain: async () => {
-      await Promise.allSettled(Array.from(inFlight.values()).flatMap((running) => [...running]));
-    },
-  };
 }

@@ -13,6 +13,7 @@ import type {
   SwipeOptions,
   TypeTextOptions,
 } from '@agent-device/contracts/client';
+import { SWIPE_PATTERNS } from '@agent-device/contracts/scroll-gesture';
 import type { CommandSchemaOverride } from '@agent-device/command-registry/command-schema';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
 import { readGesturePayload } from '@agent-device/gestures/gesture-payload-reader';
@@ -300,14 +301,33 @@ const unconfirmedFillResponseSchema = interactionResponseDataSchema({
   required: ['text', 'verification', 'requested', 'before', 'after', 'target'],
 });
 
+const gesturePointResponse = objectSchema({ x: numberSchema(), y: numberSchema() }, ['x', 'y']);
+const gestureResponseProperties = {
+  kind: stringSchema(),
+  durationMs: numberSchema(),
+  pointerCount: numberSchema(),
+  from: gesturePointResponse,
+  to: gesturePointResponse,
+};
+const gestureResponseRequired = Object.keys(gestureResponseProperties);
+
 /**
  * This family's advertised MCP `outputSchema`s, keyed by daemon command name and projected into
  * the command map by `command-output-schemas.ts`. Non-strict like every other entry: no
  * `additionalProperties: false`, so additive response fields such as `settle`/`cost` keep
- * validating. #1652: the opt-in `settle` observation is NOT listed here — the trait derivation
- * pass in that file grafts it onto settle-capable entries.
+ * validating. The registry adds `settle` to commands with the post-action observation trait.
  */
 export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
+  gesture: objectSchema(gestureResponseProperties, gestureResponseRequired),
+  swipe: objectSchema(
+    {
+      ...gestureResponseProperties,
+      count: numberSchema(),
+      pauseMs: numberSchema(),
+      pattern: enumSchema(SWIPE_PATTERNS),
+    },
+    [...gestureResponseRequired, 'count', 'pauseMs', 'pattern'],
+  ),
   press: tapInteractionResponseDataSchema,
   click: tapInteractionResponseDataSchema,
   fill: {
@@ -345,6 +365,10 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
       x: numberSchema('Resolved x coordinate for mutating find actions.'),
       y: numberSchema('Resolved y coordinate for mutating find actions.'),
       message: stringSchema('Diagnostic message for mutating find actions.'),
+      targetHittable: booleanSchema(
+        'false when the element find focus or find type focused reports hittable: false.',
+      ),
+      hint: stringSchema('Recovery hint that accompanies targetHittable: false.'),
       cost: responseCostSchema,
     },
     [],
@@ -353,7 +377,8 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
 } satisfies Pick<
   Record<keyof CommandResultMap, JsonSchema>,
   'press' | 'click' | 'fill' | 'longpress' | 'hover' | 'find'
->;
+> &
+  Record<'gesture' | 'swipe', JsonSchema>;
 
 /** The `.ad` preflight owns the same table, so `gesture pinch --count 3` is refused on both paths. */
 const GESTURE_FLAGS_BY_ACTION: Readonly<Record<string, readonly FlagKey[]>> = GESTURE_FLAGS_BY_KIND;
@@ -424,7 +449,13 @@ const interactionCliSchemas = {
     // Arity is enforced by swipePayloadFromPositionals (assertGestureArity), so
     // an extra positional reaches that migration-hint error, not this schema's.
     allowsExtraPositionals: true,
-    allowedFlags: ['count', 'pauseMs', 'pattern', 'postGestureStabilization'],
+    allowedFlags: [
+      'count',
+      'pauseMs',
+      'pattern',
+      'postGestureStabilization',
+      ...postActionObservationCliFlags('swipe'),
+    ],
   },
   gesture: {
     usageOverride: 'gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag> ...',
@@ -432,7 +463,7 @@ const interactionCliSchemas = {
     listUsageOverride: 'gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag> ...',
     positionalArgs: ['pan|fling|swipe|pinch|rotate|transform|tap|drag', 'args?'],
     allowsExtraPositionals: true,
-    allowedFlags: GESTURE_CLI_FLAGS,
+    allowedFlags: [...GESTURE_CLI_FLAGS, ...postActionObservationCliFlags('gesture')],
     flagsByAction: GESTURE_FLAGS_BY_ACTION,
   },
   focus: {
@@ -475,14 +506,16 @@ const interactionCliSchemas = {
 type InteractionCommandMetadata = (typeof interactionCommandMetadata)[number];
 type InteractionCommandName = InteractionCommandMetadata['name'];
 
+const tapTextSelectorHelp =
+  'Boolean keys and valid key=value terms keep their selector meaning. Text with = or ||, a @ref shape, or two numbers (a point) is refused. Use text="..." to force a visible-text match.';
+
 const clickCommandFacet = defineCommandFacet({
   name: 'click',
   effect: 'destructive',
   text: {
     summary: 'Click or tap a UI target',
     searchHint: 'press button link web mouse',
-    cliDetail:
-      "A comma-separated ref sequence follows the press form: click @e13,@e14 clicks each key in order as one command, with press's plan contract. See press for the plan semantics and recovery fields. Script recording refuses the sequence form: record one click per key.",
+    cliDetail: `Use one argument for visible text, for example click "Sign in". ${tapTextSelectorHelp} A comma-separated ref sequence follows the press form: click @e13,@e14 clicks each key in order as one command, with press's plan contract. See press for the plan semantics and recovery fields. Script recording refuses the sequence form: record one click per key.`,
   },
   metadata: metadata('click'),
   run: (client, input) => client.interactions.click(toClickOptions(input)),
@@ -497,8 +530,7 @@ const pressCommandFacet = defineCommandFacet({
   text: {
     summary: 'Short-press a UI target',
     searchHint: 'click touch button',
-    cliDetail:
-      'The hold duration is positional on longpress, not press --hold-ms. A comma-separated ref plan (press @e13,@e14,@e15,@e16; 2 to 16 refs, repeats allowed) resolves and admits every key against the current frame, then dispatches the admitted points: key 1 expires the frame, later keys dispatch where the snapshot showed them; a later refusal carries details.dispatchedSteps, details.refPlanKey, and details.refPlanPending, and sequence.points holds the dispatched points. --interval-ms sleeps between keys; --count, --hold-ms, --jitter-px, and --double-tap apply to every key; the response ref is the first key. Recording refuses the plan.',
+    cliDetail: `Use one argument for visible text, for example press "Sign in". ${tapTextSelectorHelp} The hold duration is positional on longpress, not press --hold-ms. A comma-separated ref plan (press @e13,@e14,@e15,@e16; 2 to 16 refs, repeats allowed) resolves and admits every key against the current frame, then dispatches the admitted points: key 1 expires the frame, later keys dispatch where the snapshot showed them; a later refusal carries details.dispatchedSteps, details.refPlanKey, and details.refPlanPending, and sequence.points holds the dispatched points. --interval-ms sleeps between keys; --count, --hold-ms, --jitter-px, and --double-tap apply to every key; the response ref is the first key. Recording refuses the plan.`,
   },
   metadata: metadata('press'),
   run: (client, input) => client.interactions.press(toPressOptions(input)),
@@ -514,7 +546,7 @@ const fillCommandFacet = defineCommandFacet({
     summary: 'Replace text in a UI input',
     searchHint: 'enter form textbox',
     cliDetail:
-      'Every positional after an @ref is the replacement text, so fill @e57 good morning enters "good morning"; quote the text when the shell must preserve exact whitespace. Clear a field with an empty text argument: fill @e57 "" (the argument must be present — fill @e57 alone is a missing argument, not a clear). When visible label text also matches a non-input element, constrain the target with editable=true, for example fill \'label="Email" editable=true\' "qa@example.com". To keep a secret out of argv, omit the text and pipe it in: printf %s "$PASSWORD" | fill @e57 --text-stdin (max 64 KiB, one trailing newline removed). On web, a coordinate fill selects the clicked field in the page and refuses with COMMAND_FAILED and details.reason text_entry_focus_not_observed, before it sends any text or key, when the click did not reach an editable text field it can reach: a read-only, disabled, date, checkbox, or select control, a field in a cross-origin frame, a sandboxed frame without allow-same-origin, or a closed shadow root, or a click that missed. The click has already landed, so run snapshot -i again and fill the field it reports by ref (fill @e2 text); a selector fill reaches the same coordinate path and hits the same limits.',
+      'Every positional after an @ref is the replacement text, so fill @e57 good morning enters "good morning"; quote the text when the shell must preserve exact whitespace. Clear a field with an empty text argument: fill @e57 "" (the argument must be present — fill @e57 alone is a missing argument, not a clear). On an iOS simulator, fill sets the whole value of a readable text field in one accessibility change and reads it back, so the app gets one text change and no key events and key-based filters such as maxLength do not apply; --delay-ms types key by key instead, as a secure or masked field, text with a newline, a web view, an input the runner cannot bind to the focused field, and a physical device do. When visible label text also matches a non-input element, constrain the target with editable=true, for example fill \'label="Email" editable=true\' "qa@example.com". To keep a secret out of argv, omit the text and pipe it in: printf %s "$PASSWORD" | fill @e57 --text-stdin (max 64 KiB, one trailing newline removed). On web, a coordinate fill selects the clicked field in the page and refuses with COMMAND_FAILED and details.reason text_entry_focus_not_observed, before it sends any text or key, when the click did not reach an editable text field it can reach: a read-only, disabled, date, checkbox, or select control, a field in a cross-origin frame, a sandboxed frame without allow-same-origin, or a closed shadow root, or a click that missed. The click has already landed, so run snapshot -i again and fill the field it reports by ref (fill @e2 text); a selector fill reaches the same coordinate path and hits the same limits.',
   },
   metadata: metadata('fill'),
   run: (client, input) => client.interactions.fill(toFillOptions(input)),
@@ -529,7 +561,7 @@ const longPressCommandFacet = defineCommandFacet({
   text: {
     summary: 'Hold a UI target to open a context menu',
     searchHint: 'long press',
-    cliDetail: 'Duration is positional, for example longpress @e12 800 or longpress 300 500 800.',
+    cliDetail: `Use one argument for visible text, for example longpress "Sign in" 800. ${tapTextSelectorHelp} Duration is positional, for example longpress @e12 800 or longpress 300 500 800.`,
   },
   metadata: metadata('longpress'),
   run: (client, input) => client.interactions.longPress(toLongPressOptions(input)),
@@ -561,7 +593,7 @@ const swipeCommandFacet = defineCommandFacet({
     summary: 'Fling between coordinates',
     searchHint: 'flick slide carousel page',
     cliDetail:
-      'A swipe never pauses on the start point, so it does not engage a hold-to-reorder handle -- use gesture drag @src @dst for a held move. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
+      'A swipe never pauses on the start point, so it does not engage a hold-to-reorder handle -- use gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('swipe'),
   run: (client, input) => client.interactions.swipe(input as SwipeOptions),
@@ -663,13 +695,18 @@ const gestureCommandFacet = defineCommandFacet({
     summary: 'Run pan, fling, swipe, pinch, rotate, transform, tap, or drag gestures',
     searchHint: 'reorder zoom multi-touch',
     cliDetail:
-      'Argument shapes: pan <x> <y> <dx> <dy> [durationMs], fling <up|down|left|right> <x> <y> [distance], swipe <left|right|left-edge|right-edge>, pinch <scale> [x] [y], rotate <degrees> [x] [y], transform <x> <y> <dx> <dy> <scale> <degrees> [durationMs], tap <x1> <y1> <x2> <y2> [... <x5> <y5>] [--hold-ms <ms>] [--count <n>] [--pause-ms <ms>], or drag <source-selector|pinned-ref> <destination-selector|pinned-ref> [sourceHoldMs] [moveMs] [destinationHoldMs]; drag holds the source down first (800 ms by default) before moving, which is what engages a reorder handle. For command plans, output only command lines. Android transform verification should use all app-observable effects, for example wait text "pan changed yes", wait text "pinch changed yes", and wait text "rotate changed yes", not exact transform values. gesture swipe accepts --no-post-gesture-stabilization to skip the stabilization wait before the next read, for a caller whose own polling verifies the screen.',
+      'Argument shapes: pan <x> <y> <dx> <dy> [durationMs], fling <up|down|left|right> <x> <y> [distance], swipe <left|right|left-edge|right-edge|split-view-left|split-view-right|split-view-exit>, pinch <scale> [x y | @ref|selector] (centered on the screen when neither is given), rotate <degrees> [x] [y], transform <x> <y> <dx> <dy> <scale> <degrees> [durationMs], tap <x1> <y1> <x2> <y2> [... <x5> <y5>] [--hold-ms <ms>] [--count <n>] [--pause-ms <ms>], or drag <source-selector|pinned-ref> <destination-selector|pinned-ref> [sourceHoldMs] [moveMs] [destinationHoldMs]; drag holds the source down first (800 ms by default) before moving, which is what engages a reorder handle. For command plans, output only command lines. Android transform verification should use all app-observable effects, for example wait text "pan changed yes", wait text "pinch changed yes", and wait text "rotate changed yes", not exact transform values. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. gesture swipe accepts --no-post-gesture-stabilization to skip the stabilization wait before the next read, for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('gesture'),
   run: (client, input) =>
     client.interactions.gesture({
       ...readGesturePayload(input),
       ...commonToClientOptions(input),
+      ...(input.settle !== undefined ||
+      input.settleQuietMs !== undefined ||
+      input.timeoutMs !== undefined
+        ? toSettleOptions(input)
+        : undefined),
       ...(input.postGestureStabilization === false ? { postGestureStabilization: false } : {}),
     }),
   cliSchema: interactionCliSchemas.gesture,

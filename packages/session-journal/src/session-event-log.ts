@@ -25,7 +25,6 @@ const MAX_QUEUED_ENTRIES = 128;
 const MAX_QUEUED_BYTES = 16 * 1024 * 1024;
 type EventLogQueue = { pending: Promise<void>; entries: number; bytes: number };
 const pendingEventLogWrites = new Map<string, EventLogQueue>();
-const ensuredEventLogDirs = new Set<string>();
 
 export type SessionEventLogEntry = {
   version: 1;
@@ -118,6 +117,49 @@ function reportEventLogFailure(
   });
 }
 
+async function prepareEventLogAppend(
+  eventLogPath: string,
+  maxBytes: number,
+  lineBytes: number,
+): Promise<boolean> {
+  try {
+    await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+      return false;
+    }
+    try {
+      const parent = await fs.promises.stat(path.dirname(eventLogPath));
+      if (parent.isDirectory()) {
+        reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+        return false;
+      }
+    } catch (parentError) {
+      const parentCode = (parentError as NodeJS.ErrnoException).code;
+      if (parentCode !== 'ENOENT' && parentCode !== 'ENOTDIR') {
+        reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
+        return false;
+      }
+    }
+  }
+  try {
+    await fs.promises.mkdir(path.dirname(eventLogPath), { recursive: true });
+  } catch (mkdirError) {
+    reportEventLogFailure(eventLogPath, 'maintenance-failed', 'mkdir', mkdirError);
+    return false;
+  }
+  try {
+    await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
+  } catch (retryError) {
+    reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', retryError);
+    return false;
+  }
+  return true;
+}
+
 function queueEventLogWrite(eventLogPath: string, line: string, env: NodeJS.ProcessEnv): void {
   const maxBytes = resolveSessionEventLogMaxBytes(env);
   const lineBytes = Buffer.byteLength(line, 'utf8');
@@ -142,22 +184,25 @@ function queueEventLogWrite(eventLogPath: string, line: string, env: NodeJS.Proc
   current.bytes += lineBytes;
   current.pending = current.pending
     .then(async () => {
-      try {
-        await ensureEventLogDir(eventLogPath);
-      } catch (error) {
-        reportEventLogFailure(eventLogPath, 'maintenance-failed', 'mkdir', error);
-        return;
-      }
-      try {
-        await rotateSessionEventLogIfNeeded(eventLogPath, maxBytes, lineBytes);
-      } catch (error) {
-        reportEventLogFailure(eventLogPath, 'maintenance-failed', 'rotation', error);
-        return;
-      }
+      if (!(await prepareEventLogAppend(eventLogPath, maxBytes, lineBytes))) return;
       try {
         await fs.promises.appendFile(eventLogPath, line, 'utf8');
       } catch (error) {
-        reportEventLogFailure(eventLogPath, 'append-failed', 'append', error);
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          reportEventLogFailure(eventLogPath, 'append-failed', 'append', error);
+          return;
+        }
+        try {
+          await fs.promises.mkdir(path.dirname(eventLogPath), { recursive: true });
+        } catch (mkdirError) {
+          reportEventLogFailure(eventLogPath, 'maintenance-failed', 'mkdir', mkdirError);
+          return;
+        }
+        try {
+          await fs.promises.appendFile(eventLogPath, line, 'utf8');
+        } catch (retryError) {
+          reportEventLogFailure(eventLogPath, 'append-failed', 'append', retryError);
+        }
       }
     })
     .finally(() => {
@@ -165,13 +210,6 @@ function queueEventLogWrite(eventLogPath: string, line: string, env: NodeJS.Proc
       current.bytes -= lineBytes;
       if (current.entries === 0) pendingEventLogWrites.delete(eventLogPath);
     });
-}
-
-async function ensureEventLogDir(eventLogPath: string): Promise<void> {
-  const dir = path.dirname(eventLogPath);
-  if (ensuredEventLogDirs.has(dir)) return;
-  await fs.promises.mkdir(dir, { recursive: true });
-  ensuredEventLogDirs.add(dir);
 }
 
 export function appendActionEvent(

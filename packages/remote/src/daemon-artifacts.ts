@@ -12,7 +12,7 @@ import {
   buildRemoteTempArtifactDirPath,
   buildRemoteTempArtifactPath,
 } from '@agent-device/contracts/daemon-http';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import {
@@ -43,6 +43,18 @@ export type PreparedRemoteRequest = {
   uploadedArtifactId?: string;
   clientArtifactPaths?: Record<string, string>;
 };
+
+/** The commands whose remote preparation can upload an artifact before their command RPC. */
+const ARTIFACT_UPLOAD_COMMANDS: ReadonlySet<string> = new Set([
+  'install',
+  'reinstall',
+  'install_source',
+]);
+
+/** Whether preparing this request for a remote daemon can upload an artifact before its RPC. */
+export function requestUploadsArtifacts(req: Pick<DaemonWireRequest, 'command'>): boolean {
+  return ARTIFACT_UPLOAD_COMMANDS.has(req.command);
+}
 
 export async function prepareRemoteRequestArtifacts(
   req: Omit<DaemonWireRequest, 'token'>,
@@ -93,6 +105,9 @@ async function prepareRemoteRequestArtifactsWithinBudget(
 
   flags = prepareRemoteScriptOutput(req, flags, clientArtifactPaths, host);
   flags = applyRemoteArtifactCommand(req, positionals, flags, clientArtifactPaths, host);
+  if (!requestUploadsArtifacts(req)) {
+    return createPreparedRemoteRequest({ positionals, flags, installSource, clientArtifactPaths });
+  }
   const remoteInstallSource = await prepareRemoteInstallSource(
     req,
     info,
@@ -127,6 +142,12 @@ async function prepareRemoteRequestArtifactsWithinBudget(
   return baseResult();
 }
 
+/** Why a remote request's script answer is refused. */
+const REMOTE_SCRIPT_OUTPUT_REASONS = {
+  // `--save-script` was asked for on a command whose script lifecycle the daemon does not remote.
+  lifecycleUnsupported: { reason: 'remote_script_lifecycle_unsupported' },
+} as const satisfies ReasonTable<'remote transfer'>;
+
 /**
  * A remote `open --save-script` names a caller file. The daemon allocates its own output and
  * returns each script version as an artifact, which the client downloads to that file.
@@ -142,7 +163,7 @@ function prepareRemoteScriptOutput(
   if (requested === undefined || requested === false) return flags;
   if (req.command !== 'open') {
     throw new AppError('INVALID_ARGS', 'Remote --save-script is supported only on a fresh open.', {
-      reason: 'remote_script_lifecycle_unsupported',
+      reason: REMOTE_SCRIPT_OUTPUT_REASONS.lifecycleUnsupported.reason,
       hint: 'Use open --save-script. A remote close writes the recording to that path. Remote repaired-script output is not supported.',
     });
   }
@@ -536,6 +557,8 @@ async function downloadResponseArtifacts(
   const nextData: Record<string, unknown> = { ...(data ?? {}) };
   const nextArtifacts: DaemonArtifact[] = [];
   const recording = isRecordStop(req) ? recordingDelivery() : undefined;
+  const dropped: DroppedArtifact[] = [];
+  const delivery = { nextData, nextArtifacts, recording, dropped };
   for (const artifact of artifacts) {
     if (isSessionScriptArtifact(artifact)) {
       await scripts?.publish(artifact, nextData, nextArtifacts);
@@ -545,41 +568,68 @@ async function downloadResponseArtifacts(
       nextArtifacts.push(artifact);
       continue;
     }
-    if (typeof artifact.field !== 'string' || isClientOwnedResponseField(artifact.field)) continue;
-    const destination = resolveMaterializedArtifactPath(artifact, req, host);
-    const materializedPath = await downloadRemoteArtifact({
-      ...endpoint,
-      artifactId: artifact.artifactId,
-      destinationPath: destination.path,
-      requestScope: req.meta,
-      // #2246: `test-artifacts` is the one directory-shaped artifact type today — known from the
-      // response, before any bytes arrive, so cleanup-on-error can be decided up front instead of
-      // racing the response headers (a directory destination must never be `rm`'d wholesale; see
-      // `downloadRemoteArtifact`).
-      isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
-      stagedFile: recording !== undefined,
-    });
-    recording?.add(artifact.field, materializedPath, destination.fallback);
-    // Directory artifacts download into a caller-owned root, then atomically publish their one
-    // top-level entry beneath it. Use the path the download actually published rather than the
-    // root hint sent over the wire; otherwise `artifactsDir` loses its suite invocation segment.
-    nextData[artifact.field] = materializedPath;
-    nextArtifacts.push({
-      ...artifact,
-      localPath: materializedPath,
-    });
+    await downloadOneArtifact(endpoint, req, host, artifact, delivery);
   }
   nextData.artifacts = nextArtifacts;
   recording?.report(nextData);
+  if (dropped.length > 0) discloseDroppedArtifacts(nextData, dropped);
   return { ok: true, data: nextData };
 }
 
+async function downloadOneArtifact(
+  endpoint: Required<DaemonArtifactEndpoint>,
+  req: DaemonWireRequest,
+  host: HostEnvironment,
+  artifact: DaemonArtifact & { artifactId: string },
+  {
+    nextData,
+    nextArtifacts,
+    recording,
+    dropped,
+  }: {
+    nextData: Record<string, unknown>;
+    nextArtifacts: DaemonArtifact[];
+    recording: { add(field: string, written: string, fallback: boolean): void } | undefined;
+    dropped: DroppedArtifact[];
+  },
+): Promise<void> {
+  if (typeof artifact.field !== 'string' || isClientOwnedResponseField(artifact.field)) return;
+  const destination = resolveMaterializedArtifactPath(artifact, req, host);
+  if (!destination || destination.path.includes('\0')) {
+    dropped.push({ field: artifact.field, reason: 'artifact_name_invalid' });
+    return;
+  }
+  const materializedPath = await downloadRemoteArtifact({
+    ...endpoint,
+    artifactId: artifact.artifactId,
+    destinationPath: destination.path,
+    requestScope: req.meta,
+    // #2246: `test-artifacts` is the one directory-shaped artifact type today — known from the
+    // response, before any bytes arrive, so cleanup-on-error can be decided up front instead of
+    // racing the response headers (a directory destination must never be `rm`'d wholesale; see
+    // `downloadRemoteArtifact`).
+    isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
+    stagedFile: recording !== undefined,
+  });
+  recording?.add(artifact.field, materializedPath, destination.fallback);
+  // Directory artifacts download into a caller-owned root, then atomically publish their one
+  // top-level entry beneath it. Use the path the download actually published rather than the
+  // root hint sent over the wire; otherwise `artifactsDir` loses its suite invocation segment.
+  nextData[artifact.field] = materializedPath;
+  nextArtifacts.push({
+    ...artifact,
+    localPath: materializedPath,
+  });
+}
+
 const RECORDING_DESTINATION_REASONS = {
-  notRequested: 'recording_destination_not_requested',
-} as const;
+  // A remote recording was saved to the current directory because the request named no destination;
+  // a warning.
+  notRequested: { reason: 'recording_destination_not_requested' },
+} as const satisfies ReasonTable<'record'>;
 
 type RecordingDestinationWarning = {
-  reason: typeof RECORDING_DESTINATION_REASONS.notRequested;
+  reason: typeof RECORDING_DESTINATION_REASONS.notRequested.reason;
   field: string;
   path: string;
 };
@@ -591,7 +641,7 @@ function recordingDelivery() {
     add(field: string, written: string, fallback: boolean): void {
       if (fallback) {
         destinationWarnings.push({
-          reason: RECORDING_DESTINATION_REASONS.notRequested,
+          reason: RECORDING_DESTINATION_REASONS.notRequested.reason,
           field,
           path: written,
         });
@@ -640,8 +690,27 @@ function isClientOwnedResponseField(field: string): boolean {
     field === 'artifacts' ||
     field === 'savedScript' ||
     field === 'scriptDeliveryFailure' ||
+    field === 'droppedArtifacts' ||
     field === 'warnings'
   );
+}
+
+/** A response artifact the client did not download, and why. */
+type DroppedArtifact = { field: string; reason: 'artifact_name_invalid' };
+
+/**
+ * Adds the artifacts this client dropped, and one warning for each, to a response body. The action
+ * keeps its own outcome; only the dropped artifacts are missing from `artifacts`.
+ */
+function discloseDroppedArtifacts(data: Record<string, unknown>, dropped: DroppedArtifact[]): void {
+  data.droppedArtifacts = dropped;
+  data.warnings = [
+    ...(Array.isArray(data.warnings) ? data.warnings : []),
+    ...dropped.map(
+      ({ field }) =>
+        `The remote artifact for ${JSON.stringify(field)} was not downloaded: its name cannot be a file name.`,
+    ),
+  ];
 }
 
 // Only a successfully published version can name a caller's savedScript destination.
@@ -676,12 +745,13 @@ function isRecordStop(req: DaemonWireRequest): boolean {
 /**
  * A path from this request wins. A record stop without one can use only a plain name in cwd.
  * Trace and perf stop or report can still use an echoed destination from an earlier request.
+ * A NUL in a response file name cannot provide a fallback destination.
  */
 function resolveMaterializedArtifactPath(
   artifact: DaemonArtifact,
   req: DaemonWireRequest,
   host: HostEnvironment,
-): { path: string; fallback: boolean } {
+): { path: string; fallback: boolean } | undefined {
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
   if (hasNonEmptyString(requestedPath)) return { path: requestedPath, fallback: false };
   if (isRecordStop(req)) {
@@ -689,18 +759,31 @@ function resolveMaterializedArtifactPath(
     if (hasNonEmptyString(requested)) {
       return { path: resolveAbsoluteClientPath(requested, req.meta?.cwd, host), fallback: false };
     }
+    if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
     const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
     return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
   }
   if (hasNonEmptyString(artifact.localPath) && finishesEarlierClientCapture(req)) {
     return { path: artifact.localPath, fallback: false };
   }
-  const responseName = path.basename(artifact.fileName?.trim() ?? '');
+  const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
+  return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
+}
+
+function resolveOrdinaryArtifactFallbackPath(
+  artifact: DaemonArtifact,
+  cwd: string,
+): string | undefined {
+  const { fileName: rawName = '' }: { fileName?: unknown } = artifact;
+  if (typeof rawName !== 'string' || rawName.includes('\0')) return undefined;
+  const pathRules = process.platform === 'win32' ? path.win32 : path.posix;
+  const responseName = pathRules.basename(rawName.trim());
   const fileName =
     responseName && responseName !== '.' && responseName !== '..'
       ? responseName
-      : `${path.basename(artifact.field)}-${Date.now()}`;
-  return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: false };
+      : `${pathRules.basename(artifact.field)}-${Date.now()}`;
+  if (pathRules === path.win32 && /^[a-z]:/i.test(fileName)) return undefined;
+  return pathRules.resolve(cwd, fileName);
 }
 
 function localFileName(value: unknown): string | undefined {

@@ -50,8 +50,8 @@ test('the Simulator AX source returns raw acquisition facts and discloses unsupp
       ['/tmp/scoped-set'],
     );
     assert.equal(fixture.builds, 1);
-    // Three identity probes and one clang build: the identity read execs one Xcode-owned binary.
-    assert.equal(fixture.runs, 4);
+    // One `xcodebuild` probe, one `sw_vers` probe, and one clang build.
+    assert.equal(fixture.runs, 3);
     assert.equal(result.stage, 'acquired');
     assert.equal(result.acquisition.producer, 'simulator-ax-bridge');
     assert.equal(result.acquisition.intent, 'full');
@@ -110,7 +110,7 @@ test('the Simulator AX source returns raw acquisition facts and discloses unsupp
     });
     assert.equal(outcome.stage, 'failed');
     if (outcome.stage === 'failed') assert.equal(outcome.failure.kind, 'stale-target');
-    assert.equal(fixture.runs, 4);
+    assert.equal(fixture.runs, 3);
   } finally {
     await source.close();
     await rm(root, { recursive: true, force: true });
@@ -161,8 +161,9 @@ test('the Simulator AX source refuses a tree that ends at content another proces
   }
 });
 
-// #2751: the check rides on the bridge request, so an acquisition spawns no surface probe. What it
-// still spawns is the target's two `ps` identity reads around the request, which guard pid reuse.
+// #2751: the check rides on the bridge request, so an acquisition spawns no surface probe. For a
+// target whose start time the guest has not reported, it still spawns the two `ps` identity reads
+// around the request, which guard pid reuse.
 test('the Simulator AX source asks the guest for running surface hosts only when told to', async () => {
   const root = await mkdtempForTest('agent-device-snapshot-adapter-surface-');
   const sourceRoot = path.join(root, 'source');

@@ -178,7 +178,7 @@ extension RunnerTests {
         context = try XCTUnwrap(
           SynthesizedCoordinateContext(
             validating: surfaceGeometry(windowFrame: windowFrame ?? resolved.frame, app: app),
-            resolvedWindow: resolved.window,
+            windowSource: .resolved(resolved.window, fillsSoleScreen: false),
             accessibilityHealth: .healthy
           )
         )
@@ -254,17 +254,17 @@ extension RunnerTests {
   }
 
   /// A long press whose synthesis failed after its events reached XCTest may have run, so it reports
-  /// an unknown outcome and no XCTest fallback presses a second time.
+  /// an unknown outcome and no XCTest press repeats it.
   @MainActor
-  func testLongPressSynthesisFailingAfterDispatchIsUnknownAndNeverFallsBack() throws {
+  func testLongPressSynthesisFailingAfterDispatchIsUnknownAndNeverRepeated() throws {
     let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: true, health: .healthy)
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureOutcomeUnknown)
-    XCTAssertEqual(presses, 0, "no XCTest fallback repeats a gesture that may have run")
+    XCTAssertEqual(presses, 0, "no XCTest press repeats a gesture that may have run")
   }
 
   /// A sequence step whose synthesis failed after hand-off reports the same unknown code as the
-  /// standalone command, keeps its gesture window, and stops the sequence: no XCTest fallback press,
+  /// standalone command, keeps its gesture window, and stops the sequence: no XCTest press,
   /// and the next step never runs.
   @MainActor
   func testSequenceLongPressFailingAfterDispatchReportsTheUnknownCodeAndStops() throws {
@@ -289,8 +289,9 @@ extension RunnerTests {
   }
 
   /// A sequence long-press step refused before its events reached XCTest reports the same
-  /// not-dispatched code as the standalone command, whether or not an earlier step ran. The host
-  /// reads the sequence as sent nothing only when no earlier step ran.
+  /// not-dispatched code as the standalone command, whether or not an earlier step ran, and on a
+  /// healthy tree no XCTest press replaces it. The host reads the sequence as sent nothing only when
+  /// no earlier step ran.
   @MainActor
   func testSequenceLongPressRefusedBeforeDispatchIsNotDispatched() throws {
     for (steps, failedIndex) in [
@@ -299,7 +300,7 @@ extension RunnerTests {
     ] {
       let (response, presses) = try longPressWithFailingSynthesis(
         dispatchedBeforeFailing: false,
-        health: .unavailable,
+        health: .healthy,
         command: #"{"command":"sequence","commandId":"refused-synthesis-sequence-\#(failedIndex)","steps":\#(steps)}"#
       )
 
@@ -311,12 +312,14 @@ extension RunnerTests {
     }
   }
 
-  /// One refused before its events reached XCTest sent nothing, and says so.
+  /// One refused before its events reached XCTest sent nothing, and says so with the synthesis
+  /// hint: on a healthy tree too, no XCTest press replaces it.
   @MainActor
   func testLongPressSynthesisRefusedBeforeDispatchIsNotDispatched() throws {
-    let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: false, health: .unavailable)
+    let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: false, health: .healthy)
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
+    XCTAssertNotNil(response.error?.hint)
     XCTAssertEqual(presses, 0)
   }
 
@@ -401,22 +404,8 @@ extension RunnerTests {
     guard case .ready(let fling) = try prepareDeviceBackFling(app: app, context: context) else {
       return XCTFail("a readable tree resolves the fling")
     }
-    let selector = NSSelectorFromString("allElementsBoundByIndex")
-    let query = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
-    let originalQuery = method_getImplementation(query)
-    var queries = 0
-    let countedQuery = imp_implementationWithBlock({ (target: AnyObject) -> NSArray in
-      queries += 1
-      typealias Query = @convention(c) (AnyObject, Selector) -> NSArray
-      return unsafeBitCast(originalQuery, to: Query.self)(target, selector)
-    } as @convention(block) (AnyObject) -> NSArray)
-    method_setImplementation(query, countedQuery)
-    defer {
-      method_setImplementation(query, originalQuery)
-      imp_removeBlock(countedQuery)
-    }
-
-    guard case .sent = try fling() else { return XCTFail("the fling must be sent") }
+    let (dispatch, queries) = try countingElementQueries { try fling() }
+    guard case .sent = dispatch else { return XCTFail("the fling must be sent") }
 
     XCTAssertEqual(queries, 0, "no windows query runs inside the gap")
   }
@@ -458,7 +447,7 @@ extension RunnerTests {
       return XCTFail("no failure is performed")
     }
     guard case .notDispatched = try Self.synthesizedGestureOutcome(failure: "x", dispatched: false, refusalHint: "") else {
-      return XCTFail("a failure before dispatch is a refusal a fallback may answer")
+      return XCTFail("a failure before dispatch is a not-dispatched refusal")
     }
     XCTAssertThrowsError(try Self.synthesizedGestureOutcome(failure: "x", dispatched: true, refusalHint: "")) {
       XCTAssertTrue($0 is RunnerGestureOutcomeUnknown)
@@ -533,7 +522,6 @@ extension RunnerTests {
       XCTAssertEqual(longPressResponse.data?.message, "long pressed")
       XCTAssertTrue(pressSeriesResponse.ok, String(describing: pressSeriesResponse.error))
       XCTAssertEqual(longPressCoordinatePresses, 0)
-      XCTAssertNil(longPressResponse.data?.gestureFallback)
       XCTAssertEqual(pressSeriesResponse.data?.completedSteps, 2)
       XCTAssertEqual(RunnerCoordinatePressCounter.presses, 0)
       XCTAssertEqual(RunnerUnserializableTreeStub.frameReads, 0)
@@ -711,12 +699,13 @@ extension RunnerTests {
     XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))
   }
 
+#if targetEnvironment(simulator)
   /// A refused coordinate tap answers `UNSUPPORTED_OPERATION` with a hint, not an uncoded failure:
   /// the daemon surfaces the code, and the runner stays up.
   @MainActor
   func testRefusedCoordinateTapAnswersACodedUnsupportedOperationWithAHint() throws {
-    let restoreSynthesizedTap = try forceSynthesizedTapFailure()
-    defer { restoreSynthesizedTap() }
+    let restoreHIDTap = try makeSimulatorHIDTapUnavailable()
+    defer { restoreHIDTap() }
     app.launch()
     mainOwned.app = app
     let restoreXCTest = try simulateUnserializableAppTree()
@@ -734,6 +723,7 @@ extension RunnerTests {
     XCTAssertNotNil(response.error?.hint)
     XCTAssertEqual(RunnerCoordinateTapCounter.taps, 0)
   }
+#endif
 
   /// With the penalty lapsed and the windows query failing, a probe that still answers an input
   /// carries the fill through the synthesized replacement: one value decides the route, the
@@ -990,10 +980,12 @@ extension RunnerTests {
     XCTAssertEqual(unscopedDigitizerBasis(app: app, window: placedWindow, interfaceOrientation: landscape), measured)
   }
 
-  /// #4091: a portrait turn leaves the point as it is, so an unreadable display box neither refuses
-  /// it nor is read for it: the tap is dispatched even through a placed window on either family.
+#if targetEnvironment(simulator)
+  /// #4091: a portrait turn leaves the point as it is, so an unreadable display box does not refuse
+  /// it through a placed window. On a simulator the HID contact then needs that display size, so the
+  /// tap answers the HID refusal and sends nothing.
   @MainActor
-  func testPortraitTapDispatchesWhenTheSoleDisplayCannotBeMeasured() throws {
+  func testPortraitTapOnAnUnmeasuredSoleDisplayAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
     let (context, cleanup) = try launchWithUnreadableDisplay(landscape: false, windowFrame: placedWindow)
@@ -1003,17 +995,14 @@ extension RunnerTests {
       RunnerInterfaceOrientation.portrait
     )
 
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
-    guard case .performed? = outcome else {
-      return XCTFail("expected a portrait tap to be dispatched, got \(String(describing: outcome))")
-    }
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40, context: context) }
   }
 
   /// #4091: with the window query rejected (a tree XCTest cannot serialize) and the display
   /// unreadable there is no box at all. A portrait turn leaves the point as it is, so an admitted sole
-  /// screen still takes the tap as given.
+  /// screen admits the tap as given; on a simulator its HID contact then answers the refusal.
   @MainActor
-  func testWindowlessPortraitTapDispatchesWhenTheSoleDisplayCannotBeMeasured() throws {
+  func testWindowlessPortraitTapOnAnUnmeasuredSoleDisplayAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let (_, cleanup) = try launchWithUnreadableDisplay(landscape: false, windowQueryRejected: true)
     defer { cleanup() }
@@ -1026,11 +1015,26 @@ extension RunnerTests {
       RunnerInterfaceOrientation.portrait
     )
 
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40)
-    guard case .performed? = outcome else {
-      return XCTFail("expected a window-less portrait tap to be dispatched, got \(String(describing: outcome))")
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40) }
+  }
+
+  /// The HID refusal, not a rotation refusal, shows that the point resolved and only the contact
+  /// failed for want of the display size.
+  private func assertUnmeasuredDisplayHIDRefusal(
+    _ tap: () throws -> RunnerInteractionOutcome?,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    XCTAssertThrowsError(try tap(), file: file, line: line) { error in
+      XCTAssertEqual(
+        (error as? RunnerGestureNotSent)?.message,
+        Self.simulatorHIDTapRefusal(reason: "the display size could not be read").message,
+        file: file,
+        line: line
+      )
     }
   }
+#endif
 
   /// #4091: a landscape turn needs the box, and with the window query rejected no window can stand in
   /// for an unreadable display, so the tap refuses before it dispatches instead of falling back to the
@@ -1063,11 +1067,12 @@ extension RunnerTests {
     XCTAssertEqual(message, "synthesized coordinate drag could not resolve an app window with a finite screen frame")
   }
 
+#if targetEnvironment(simulator)
   /// #4091: when the device's only screen will not report its size, an app the sole-screen rule
   /// proves full-screen (an iPhone by its idiom) has a window that is the display, so its tap still
-  /// turns about that window and is dispatched.
+  /// turns about that window. On a simulator its HID contact then answers the refusal.
   @MainActor
-  func testTapTurnsAboutTheWindowWhenTheSoleDisplayCannotBeMeasuredOnAFullScreenApp() throws {
+  func testTapTurnsAboutTheWindowOnAnUnmeasuredSoleDisplayAndAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let (context, cleanup) = try launchWithUnreadableDisplay(landscape: true)
     defer { cleanup() }
@@ -1082,11 +1087,9 @@ extension RunnerTests {
       unscopedDigitizerBasis(app: app, window: windowFrame, interfaceOrientation: orientation),
       windowFrame
     )
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
-    guard case .performed? = outcome else {
-      return XCTFail("expected the tap to be dispatched about the window, got \(String(describing: outcome))")
-    }
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40, context: context) }
   }
+#endif
 
   /// #4091: when the device's only screen will not report its size and the app is not proven to fill
   /// it, a placed window's smaller box is no basis to turn about (#3899), so a tap through a resolved

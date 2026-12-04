@@ -14,12 +14,14 @@ import { runCmdSync, runCmdDetached } from '@agent-device/host-kit/command';
 import {
   confirmedProcessStopDetails,
   describeUnconfirmedProcessStop,
+  PROCESS_STOP_REASONS,
   readConfirmedProcessStopDetails,
   readProcessStartTime,
   stopProcessAndConfirmExit,
   type ConfirmedProcessStop,
 } from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
+import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
 import { ensureMetroCompanion } from '../companion/client-metro-companion.ts';
 import type {
   MetroBridgeDescriptor,
@@ -27,6 +29,16 @@ import type {
   MetroBridgeRuntimePayload,
   MetroRuntimeHints,
 } from './metro-types.ts';
+import type {
+  EnvSource,
+  MetroBridgeRequestError,
+  MetroProcessResult,
+  MetroProcessState,
+  PackageManagerConfig,
+  ProxyBridgeRequestOptions,
+  RepackBundlerKind,
+  ResolvedMetroPrepareSettings,
+} from './client-metro-types.ts';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
@@ -41,58 +53,17 @@ import { normalizeBaseUrl } from './base-url.ts';
 import { buildBundleUrl } from './bundle-url.ts';
 import {
   EXPO_VIRTUAL_ENTRY_BUNDLE_PATH,
+  buildMetroReloadEndpoints,
   parsePort,
   resolveMetroReloadEndpoints,
+  type MetroReloadEndpoints,
 } from './metro-reload-endpoints.ts';
-
+import { resolveMetroReloadServerUrl, type MetroAppTarget } from './metro-dev-server-discovery.ts';
 const DEV_SERVER_STATUS_READY_TEXT = 'packager-status:running';
 const METRO_TERM_TIMEOUT_MS = 1_000;
 const METRO_KILL_TIMEOUT_MS = 1_000;
 
-type EnvSource = NodeJS.ProcessEnv | Record<string, string | undefined>;
-type RepackBundlerKind = 'rspack' | 'webpack';
-
 export type { MetroBridgeScope } from '@agent-device/contracts/remote';
-
-type PackageManagerConfig = {
-  command: string;
-  installArgs: string[];
-};
-
-type MetroProcessResult = {
-  pid: number;
-  /** The lifetime the host reported at spawn; a stale pid cannot imitate it. */
-  startTime?: string;
-};
-
-type ResolvedMetroPrepareSettings = {
-  env: EnvSource;
-  cwd: string;
-  projectRoot: string;
-  kind: ResolvedMetroKind;
-  repackBundler: RepackBundlerKind | null;
-  metroPort: number;
-  listenHost: string;
-  statusHost: string;
-  publicBaseUrl: string;
-  proxyBaseUrl: string;
-  proxyBearerToken: string;
-  bridgeScope: MetroBridgeScope | null;
-  startupTimeoutMs: number;
-  probeTimeoutMs: number;
-  reuseExisting: boolean;
-  installProjectDeps: boolean;
-  runtimeFilePath: string | null;
-  logPath: string;
-};
-
-type MetroProcessState = {
-  started: boolean;
-  reused: boolean;
-  pid: number;
-  statusUrl: string;
-};
-
 export type PrepareMetroRuntimeOptions = {
   projectRoot?: string;
   kind?: MetroPrepareKind;
@@ -121,18 +92,12 @@ export type ReloadMetroOptions = {
   bundleUrl?: string;
   runtime?: MetroRuntimeHints;
   timeoutMs?: number | string;
-};
-
-type ProxyBridgeRequestOptions = {
-  baseUrl: string;
-  bearerToken: string;
-  scope: MetroBridgeScope;
-  runtime?: MetroBridgeRuntimePayload;
-  timeoutMs: number;
-};
-
-type MetroBridgeRequestError = Error & {
-  retryable?: boolean;
+  /** The host the reload runs on: where a local dev server, or a simulator's app, gets read. */
+  host?: HostEnvironment;
+  /** The session's app, when the caller knows it: the signal a local reload checks first. */
+  app?: MetroAppTarget;
+  /** The project whose dev server a local search matches; defaults to the host's working directory. */
+  projectRoot?: string;
 };
 
 function normalizeOptionalBaseUrl(input: unknown): string {
@@ -296,7 +261,7 @@ function installDependenciesIfNeeded(
   try {
     runCmdSync(packageManager.command, packageManager.installArgs, {
       cwd: projectRoot,
-      env: env as NodeJS.ProcessEnv,
+      env,
     });
   } catch (error) {
     throw wrapDependencyInstallError(error, packageManager);
@@ -401,7 +366,7 @@ function startMetroProcess(
     // cwd is --project-root; monorepo-root module resolution beyond that is Expo's own behavior.
     pid = runCmdDetached(metro.command, metro.installArgs, {
       cwd: projectRoot,
-      env: env as NodeJS.ProcessEnv,
+      env,
       stdio: ['ignore', logFd, logFd],
     });
   } finally {
@@ -438,9 +403,13 @@ function metroStartupFailure(
   if (stop.status === 'stopped')
     return new AppError('COMMAND_FAILED', message, { logPath: settings.logPath });
   const kept =
-    stop.reason === 'identity-unverified'
+    stop.reason === PROCESS_STOP_REASONS.identityUnverified.reason
       ? describeUnconfirmedProcessStop(pid, 'the process this run started')
-      : `pid ${pid} is still running${stop.reason === 'signal-failed' ? ` and refused ${stop.signal} (${stop.errno})` : ''}`;
+      : `pid ${pid} is still running${
+          stop.reason === PROCESS_STOP_REASONS.signalFailed.reason
+            ? ` and refused ${stop.signal} (${stop.errno})`
+            : ''
+        }`;
   return new AppError('COMMAND_FAILED', `${message} Dev server ${kept}; stop it before retrying.`, {
     logPath: settings.logPath,
     ...confirmedProcessStopDetails(stop, pid),
@@ -739,6 +708,8 @@ function resolveMetroPrepareSettings(
     normalizeOptionalString(input.proxyBearerToken) ?? '',
     env,
   );
+  // The bearer goes to this URL. `input.env` does not decide the transport; the host does.
+  if (proxyEnabled) admitCredentialDestination(proxyBaseUrl, host.env);
 
   return {
     env,
@@ -937,7 +908,7 @@ async function configureProxyBridgeViaCompanion(
       launchUrl: normalizeOptionalString(input.launchUrl),
       profileKey: normalizeOptionalString(input.companionProfileKey),
       consumerKey: normalizeOptionalString(input.companionConsumerKey),
-      env: settings.env as NodeJS.ProcessEnv,
+      env: settings.env,
       cwd: settings.cwd,
     });
     companionLogPath = companion.logPath;
@@ -1084,9 +1055,29 @@ async function broadcastReloadOverMessageSocket(
   });
 }
 
+/**
+ * Resolves the reload endpoints. With a `host`, an unbound target goes through discovery, which fails
+ * typed rather than calling `localhost:8081`. Without one, this stays the pre-discovery behavior: the
+ * address the flags and runtime hints resolve to, the default included, because a caller that names
+ * no host has named no machine to look a dev server up on.
+ */
+async function resolveReloadEndpoints(input: ReloadMetroOptions): Promise<MetroReloadEndpoints> {
+  if (!input.host) return resolveMetroReloadEndpoints(input);
+  const resolved = await resolveMetroReloadServerUrl({
+    metroHost: input.metroHost,
+    metroPort: input.metroPort,
+    bundleUrl: input.bundleUrl,
+    runtime: input.runtime,
+    app: input.app,
+    host: input.host,
+    projectRoot: input.projectRoot,
+  });
+  return buildMetroReloadEndpoints(resolved.serverUrl);
+}
+
 export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<ReloadMetroResult> {
   const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
-  const { reloadUrl, messageSocketUrl } = resolveMetroReloadEndpoints(input);
+  const { reloadUrl, messageSocketUrl } = await resolveReloadEndpoints(input);
   const response = await fetchText(reloadUrl, timeoutMs);
   if (response.ok && !looksLikeHtmlDocumentBody(response.body)) {
     return {

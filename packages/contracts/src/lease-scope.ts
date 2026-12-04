@@ -1,5 +1,5 @@
 import type { DaemonResponse, LeaseBackend } from '@agent-device/kernel/contracts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { stripUndefined } from '@agent-device/kernel/record';
 import type { CloudProviderProfileFields } from './remote-config-fields.ts';
 import type { CommandFlags } from './command-flags.ts';
@@ -283,12 +283,6 @@ export const LEASE_DEVICE_SPEC_KEYS = [
 
 type LeaseDeviceSpecKey = (typeof LEASE_DEVICE_SPEC_KEYS)[number];
 
-/** The typed reason a request naming a device spec is refused with. */
-const DEVICE_SPEC_UNSUPPORTED_REASON = 'device-spec-unsupported';
-
-/** The typed reason a request giving a device-spec key a value of the wrong type is refused with. */
-const DEVICE_SPEC_INVALID_REASON = 'device-spec-invalid';
-
 // A Cloud provider profile field added without joining the projection would be dropped from the
 // envelope and fail `prepareSession` on the remote daemon — this makes that omission fail to build.
 type LeaseAllocateProfileKeysAreExhaustive =
@@ -410,7 +404,7 @@ export function deviceSpecUnsupportedError(
 ): AppError {
   return new AppError('UNSUPPORTED_OPERATION', message, {
     ...details,
-    reason: DEVICE_SPEC_UNSUPPORTED_REASON,
+    reason: LEASE_REASONS.deviceSpecUnsupported.reason,
     keys: [...keys],
     hint: 'Drop --os, --image-tag, --device-mode, --device-baseline and --physical, or connect through a proxy whose backend picks devices by spec.',
   });
@@ -421,7 +415,7 @@ export function deviceSpecInvalidError(keys: readonly string[]): AppError {
   return new AppError(
     'INVALID_ARGS',
     'osVersion, imageTag, deviceMode and deviceBaseline take a string, and physical takes a boolean.',
-    { reason: DEVICE_SPEC_INVALID_REASON, keys: [...keys] },
+    { reason: LEASE_REASONS.deviceSpecInvalid.reason, keys: [...keys] },
   );
 }
 
@@ -477,6 +471,15 @@ export function parseLeaseDeviceKey(
   return { platform: platform!, target: target!, id: id! };
 }
 
+/** A lease id as the registry stores it: trimmed lower-case hex. `undefined` for any other value. */
+export function normalizeLeaseId(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const value = raw.trim();
+  if (!value) return undefined;
+  if (!/^[a-f0-9]{16,128}$/i.test(value)) return undefined;
+  return value.toLowerCase();
+}
+
 export function isProxyLeaseScope(scope: LeaseScope): boolean {
   return scope.leaseProvider === PROXY_LEASE_PROVIDER;
 }
@@ -508,6 +511,22 @@ export const MIN_LEASE_WINDOW_MS = 5_000;
 /** The idle window of every remote device lease: proxy, cloud device and cloud WebDriver. */
 export const REMOTE_LEASE_IDLE_TTL_MS = 5 * 60 * 1000;
 
+/** The lease reasons that more than one package raises or reads. */
+export const LEASE_REASONS = {
+  // The lease that the request names is not active.
+  notFound: { reason: 'LEASE_NOT_FOUND' },
+  // The lease does not match the tenant, run, backend, provider, device, or client of the request.
+  scopeMismatch: { reason: 'LEASE_SCOPE_MISMATCH' },
+  // The lease was allocated with an owner scope that the request does not repeat.
+  scopeRequired: { reason: 'LEASE_SCOPE_REQUIRED' },
+  // The request picks a device by OS version, image tag, device mode, baseline, or class, and nothing on its path honours a spec.
+  deviceSpecUnsupported: { reason: 'device-spec-unsupported' },
+  // A device-spec key was given a value of the wrong type.
+  deviceSpecInvalid: { reason: 'device-spec-invalid' },
+  // The device instance behind the lease ended outside the daemon, which ends the lease with it.
+  instanceEnded: { reason: 'provider-instance-ended' },
+} as const satisfies ReasonTable<'leases'>;
+
 /**
  * Why a lease stopped being ours: it is gone, spent, or taken back.
  *
@@ -517,7 +536,7 @@ export const REMOTE_LEASE_IDLE_TTL_MS = 5 * 60 * 1000;
  * a request and a lease is not in here: that says something about the request, not the lease.
  */
 const INACTIVE_LEASE_REASONS: ReadonlySet<unknown> = new Set([
-  'LEASE_NOT_FOUND',
+  LEASE_REASONS.notFound.reason,
   'LEASE_EXPIRED',
   'LEASE_REVOKED',
 ]);
@@ -534,8 +553,18 @@ export function isInactiveLeaseError(error: unknown): boolean {
   );
 }
 
-/** The reason a provider gives when the device instance behind a lease ended outside the daemon. */
-export const PROVIDER_INSTANCE_ENDED = 'provider-instance-ended';
+/**
+ * Whether `error` is the daemon's lease-admission refusal: the lease is gone, and the request never
+ * reached a handler. A client that let admission check a reused lease (the `lease-admission`
+ * capability) reallocates and resends on this refusal alone.
+ */
+export function isUndispatchedInactiveLeaseRefusal(error: unknown): boolean {
+  return (
+    isInactiveLeaseError(error) &&
+    (error as Readonly<{ details?: Readonly<{ dispatched?: unknown }> }>).details?.dispatched ===
+      'no'
+  );
+}
 
 /** Whether `error` says the provider's device instance ended, which ends its lease. */
 export function isProviderInstanceEndedError(error: unknown): boolean {
@@ -544,7 +573,7 @@ export function isProviderInstanceEndedError(error: unknown): boolean {
     error !== null &&
     (error as Readonly<{ code?: unknown }>).code === 'COMMAND_FAILED' &&
     (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason ===
-      PROVIDER_INSTANCE_ENDED
+      LEASE_REASONS.instanceEnded.reason
   );
 }
 

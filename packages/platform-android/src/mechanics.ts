@@ -171,8 +171,11 @@ export {
   setAndroidTestImeActiveForTests,
 } from './ime-lifecycle.ts';
 export {
+  clearAndroidTestImeFlushRecord,
   clearAndroidTestImeRecoveryMarker,
+  readAndroidTestImeFlushRecord,
   readAndroidTestImeRecoveryMarkers,
+  writeAndroidTestImeFlushRecord,
   writeAndroidTestImeRecoveryMarker,
 } from './ime-recovery-marker.ts';
 export {
@@ -273,6 +276,7 @@ export {
 export {
   androidSnapshotPublicationInput,
   createAndroidSnapshotCapture,
+  requireCompleteAndroidSnapshotCapture,
   type AndroidSnapshotCapture,
   type AndroidSnapshotPublicationInput,
 } from './snapshot-capture.ts';
@@ -341,7 +345,11 @@ export type { AndroidImeHelperArtifact, AndroidImeHelperManifest } from './helpe
 export type { AndroidAdbEnvironment, AndroidAdbFileHost, AndroidAdbHost } from './adb-host.ts';
 export { ensureAndroidSdkPathConfigured } from './sdk.ts';
 export { fillAndroid, typeAndroid } from './text-input.ts';
-export { executeAndroidTouchPlan, readAndroidGestureViewport } from './touch-executor.ts';
+export {
+  executeAndroidTouchPlan,
+  readAndroidDisplayDensity,
+  readAndroidGestureViewport,
+} from './touch-executor.ts';
 export {
   ANDROID_TOUCH_HELPER_GESTURE_PHASE,
   ANDROID_TOUCH_PLAN_PROTOCOL,
@@ -398,4 +406,22 @@ export async function shakeAndroidEmulator(
 ): Promise<void> {
   const { shakeAndroidEmulator: shake } = await import('./shake/console-shake.ts');
   await shake(device, signal);
+}
+
+/** Deferred to keep this entry's eager closure within scripts/__tests__/eager-closure-budgets.test.ts. */
+export async function lockAndroidScreen(
+  device: DeviceInfo,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const { lockAndroidScreen: lock } = await import('./lock-screen.ts');
+  await lock(device, signal);
+}
+
+/** Deferred like {@link lockAndroidScreen}. */
+export async function unlockAndroidScreen(
+  device: DeviceInfo,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const { unlockAndroidScreen: unlock } = await import('./lock-screen.ts');
+  await unlock(device, signal);
 }

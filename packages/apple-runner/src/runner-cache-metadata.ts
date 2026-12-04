@@ -3,8 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
-import { hostEnvironment, isEnvTruthy, findProjectRoot, readVersion } from './host.ts';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  hostEnvironment,
+  isEnvTruthy,
+  findProjectRoot,
+  isSourceCheckoutProjectRoot,
+  readVersion,
+} from './host.ts';
 import {
   resolveRunnerBuildDestinationFamily,
   resolveRunnerDerivedBaseName,
@@ -18,6 +24,18 @@ import {
 } from './runner-toolchain-identity.ts';
 import type { RunnerPhaseBudget } from './runner-phase-budget.ts';
 import { computeRunnerSourceFingerprint } from './runner-source.ts';
+
+const RUNNER_BUILD_SETTINGS_REASONS = {
+  // The runner build used settings other than those its cache identity records.
+  buildSettingsMismatch: { reason: 'runner_build_settings_mismatch' },
+} as const satisfies ReasonTable<'apple runner'>;
+
+const RUNNER_SIGNING_AUTH_REASONS = {
+  // The App Store Connect API key variables are set only in part; xcodebuild takes all three or none.
+  signingAuthKeyIncomplete: { reason: 'signing_auth_key_incomplete' },
+  // The App Store Connect API key path names no readable regular file; the build refuses before it starts.
+  signingAuthKeyInvalidPath: { reason: 'signing_auth_key_invalid_path' },
+} as const satisfies ReasonTable<'apple runner'>;
 
 const DEFAULT_IOS_RUNNER_APP_BUNDLE_ID = 'com.callstack.agentdevice.runner';
 const RUNNER_DERIVED_ROOT = path.join(os.homedir(), '.agent-device', 'apple-runner');
@@ -136,7 +154,7 @@ export function resolveExpectedRunnerCacheMetadata(
   return {
     schemaVersion: RUNNER_CACHE_SCHEMA_VERSION,
     packageVersion: readVersion(projectRoot),
-    runnerSourceFingerprint: computeRunnerSourceFingerprint(projectRoot),
+    runnerSourceFingerprint: readRunnerSourceFingerprint(projectRoot),
     ...requireRunnerToolchainFingerprint(
       resolveRunnerSdkName(platformName, device.kind),
       budget?.signal,
@@ -155,6 +173,36 @@ export function resolveExpectedRunnerCacheMetadata(
     runnerArchBuildSettings: resolveRunnerArchBuildSettings(env),
     runnerSandboxBuildArgs: resolveRunnerSandboxBuildArgs(env),
   };
+}
+
+/**
+ * The runner source fingerprint is read for every runner command that reuses a session. Its walk
+ * stats every runner source file, about 2.5 ms on macOS. An installed package's sources change only
+ * with its version, and a new version replaces the daemon, so its fingerprint holds for the life of
+ * this process. A checkout's sources change under one version, so each reuse reads them again.
+ */
+const installedRunnerSourceFingerprints = new Map<string, string>();
+
+function readRunnerSourceFingerprint(projectRoot: string): string {
+  if (isSourceCheckoutProjectRoot(projectRoot)) return computeRunnerSourceFingerprint(projectRoot);
+  const remembered = installedRunnerSourceFingerprints.get(projectRoot);
+  if (remembered !== undefined) return remembered;
+  const fingerprint = computeRunnerSourceFingerprint(projectRoot);
+  installedRunnerSourceFingerprints.set(projectRoot, fingerprint);
+  return fingerprint;
+}
+
+/**
+ * The metadata a build keys and certifies, with the installed fingerprint read afresh: it must come
+ * from the bytes being built, and later reuse checks then read that same refreshed value.
+ */
+export function resolveBuildRunnerCacheMetadata(
+  device: DeviceInfo,
+  projectRoot: string,
+  budget?: RunnerPhaseBudget,
+): RunnerXctestrunCacheMetadata {
+  installedRunnerSourceFingerprints.delete(projectRoot);
+  return resolveExpectedRunnerCacheMetadata(device, projectRoot, budget);
 }
 
 export function resolveRunnerDerivedPath(
@@ -293,6 +341,92 @@ export function resolveRunnerSigningBuildSettings(
   return args;
 }
 
+/**
+ * One typed configuration refusal for the key path: the error names the variable, never the value
+ * and never the raw filesystem error, so neither reaches a log or an error payload.
+ */
+function invalidAuthKeyPathError(envName: string): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'The App Store Connect API key path is not a readable key file',
+    {
+      reason: RUNNER_SIGNING_AUTH_REASONS.signingAuthKeyInvalidPath.reason,
+      envName,
+      hint: `Set ${envName} to the absolute path of a readable App Store Connect API key .p8 file.`,
+    },
+  );
+}
+
+/** True only for a regular file the process can open for reading; NUL bytes and every other stat or access failure answer false. */
+function isReadableRegularFilePath(candidate: string): boolean {
+  if (candidate.length === 0 || candidate.includes('\0')) return false;
+  try {
+    if (!fs.statSync(candidate).isFile()) return false;
+    fs.accessSync(candidate, fs.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The App Store Connect API key that lets `-allowProvisioningUpdates` resolve automatic signing on
+ * a host with no interactive Xcode sign-in, read beside the signing settings it complements. The
+ * whole trio rides the command, a partial trio refuses the build here — before `xcodebuild` runs,
+ * so the failure carries this typed reason instead of the classifier's unclassified one — and no
+ * trio leaves the invocation byte-identical.
+ */
+export function resolveRunnerProvisioningAuthArgs(
+  env: NodeJS.ProcessEnv = hostEnvironment().env,
+  forDevice = false,
+  device: Pick<DeviceInfo, 'platform' | 'appleOs'> = { platform: 'apple' },
+): string[] {
+  if (isMacOs(device) || !forDevice) {
+    return [];
+  }
+  const values = [
+    {
+      name: 'AGENT_DEVICE_IOS_AUTH_KEY_PATH',
+      value: env.AGENT_DEVICE_IOS_AUTH_KEY_PATH?.trim() || '',
+    },
+    { name: 'AGENT_DEVICE_IOS_AUTH_KEY_ID', value: env.AGENT_DEVICE_IOS_AUTH_KEY_ID?.trim() || '' },
+    {
+      name: 'AGENT_DEVICE_IOS_AUTH_KEY_ISSUER_ID',
+      value: env.AGENT_DEVICE_IOS_AUTH_KEY_ISSUER_ID?.trim() || '',
+    },
+  ];
+  const missing = values.filter((entry) => entry.value.length === 0).map((entry) => entry.name);
+  if (missing.length === values.length) {
+    return [];
+  }
+  if (missing.length > 0) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'The App Store Connect API key environment variables are only partially set',
+      {
+        reason: RUNNER_SIGNING_AUTH_REASONS.signingAuthKeyIncomplete.reason,
+        missingEnv: missing,
+        hint: 'Set all three of AGENT_DEVICE_IOS_AUTH_KEY_PATH, AGENT_DEVICE_IOS_AUTH_KEY_ID and AGENT_DEVICE_IOS_AUTH_KEY_ISSUER_ID, or unset the rest.',
+      },
+    );
+  }
+  const [keyPath, keyId, issuerId] = values.map((entry) => entry.value);
+  // The path is validated before the argv is built: a missing file, a directory, an unreadable
+  // file, or a NUL-bearing value refuses here with the typed config error instead of reaching
+  // xcodebuild, whose spawn failure would carry the value into the error details.
+  if (!isReadableRegularFilePath(keyPath!)) {
+    throw invalidAuthKeyPathError('AGENT_DEVICE_IOS_AUTH_KEY_PATH');
+  }
+  return [
+    '-authenticationKeyPath',
+    keyPath!,
+    '-authenticationKeyID',
+    keyId!,
+    '-authenticationKeyIssuerID',
+    issuerId!,
+  ];
+}
+
 export function resolveRunnerBundleBuildSettings(
   env: NodeJS.ProcessEnv = hostEnvironment().env,
 ): string[] {
@@ -328,14 +462,14 @@ export function resolveRunnerArchBuildSettings(
 }
 
 /**
- * Pins the build roots to the default layout under `derived`. `-derivedDataPath` alone does not:
- * a custom or legacy build location in the user's Xcode settings still redirects products and
- * intermediates, so the `.xctestrun` would land outside the cache directory.
+ * Pins the build roots under `derived`, with the products in `productsDir`. `-derivedDataPath`
+ * alone does not: a custom or legacy build location in the user's Xcode settings still redirects
+ * products and intermediates, so the `.xctestrun` would land outside the cache directory.
  */
-export function resolveRunnerBuildLocationSettings(derived: string): string[] {
+export function resolveRunnerBuildLocationSettings(derived: string, productsDir: string): string[] {
   const intermediates = path.join(derived, 'Build', 'Intermediates.noindex');
   return [
-    `SYMROOT=${path.join(derived, 'Build', 'Products')}`,
+    `SYMROOT=${productsDir}`,
     `OBJROOT=${intermediates}`,
     `SHARED_PRECOMPS_DIR=${path.join(intermediates, 'PrecompiledHeaders')}`,
   ];
@@ -504,7 +638,7 @@ export function requireRunnerBuildSettingsMatchBuildLog(
     'COMMAND_FAILED',
     'The Apple runner build did not use the settings its cache identity records',
     {
-      reason: 'runner_build_settings_mismatch',
+      reason: RUNNER_BUILD_SETTINGS_REASONS.buildSettingsMismatch.reason,
       buildLogPath: logPath,
       differences,
       hint: 'Align the build invocation with the runner cache identity resolvers, or rebuild without the cache.',

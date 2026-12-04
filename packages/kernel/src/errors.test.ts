@@ -17,7 +17,11 @@ import {
 } from './errors.ts';
 
 test('the pre-dispatch refusal reasons are the values consumers branch on', () => {
-  assert.deepEqual(PRE_DISPATCH_REFUSAL_REASONS, {
+  const reasons = Object.entries(PRE_DISPATCH_REFUSAL_REASONS).map(([key, row]) => [
+    key,
+    row.reason,
+  ]);
+  assert.deepEqual(Object.fromEntries(reasons), {
     sessionAppRequired: 'session_app_required',
     sessionOrDeviceSelectorRequired: 'session_or_device_selector_required',
     namedSessionNotFound: 'named_session_not_found',
@@ -94,7 +98,7 @@ test('normalizeError retains redacted nested command errors through repeated nor
 test('readElementMatchCandidateRefs extracts refs from candidate lines', () => {
   assert.deepEqual(
     readElementMatchCandidateRefs({
-      candidates: ['@e2 [button] "Follow"', '@e5~s42 [button] "Follow"', 'not a ref'],
+      candidates: ['@e2 [button] "Follow"', '@e5-s42 [button] "Follow"', 'not a ref'],
     }),
     ['e2', 'e5'],
   );

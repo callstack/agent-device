@@ -34,6 +34,10 @@ export const screenRecordingDurableResource = createDurableCaptureResource<
   resourceKind: 'screen-recording',
   displayName: 'screen recording',
   store: screenRecordingResourceStore,
+  resumeFinish: (envelope) =>
+    envelope.descriptor.body.backend === 'harmony-screen-recorder' &&
+    envelope.metadata?.harmonyStoppedFile === envelope.descriptor.body.fileName &&
+    typeof envelope.metadata?.harmonyStoppedFile === 'string',
   completionMetadata: encodeScreenRecordingCompletionMetadata,
   // The manifest holds the whole stop response this kind wrote, so a caller that reaches the committed
   // record is served the same export the first stop was answered with. That answer is a cold path: the

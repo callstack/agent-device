@@ -36,10 +36,6 @@
       "types": "./src/android-system-chrome.ts",
       "default": "./src/android-system-chrome.ts"
     },
-    "./android-system-surface-disclosure": {
-      "types": "./src/android-system-surface-disclosure.ts",
-      "default": "./src/android-system-surface-disclosure.ts"
-    },
     "./app-deployment-runtime": {
       "types": "./src/app-deployment-runtime.ts",
       "default": "./src/app-deployment-runtime.ts"
@@ -87,6 +83,10 @@
     "./async-lifecycle": {
       "types": "./src/async-lifecycle.ts",
       "default": "./src/async-lifecycle.ts"
+    },
+    "./audit-result-refs": {
+      "types": "./src/audit-result-refs.ts",
+      "default": "./src/audit-result-refs.ts"
     },
     "./audio-probe-result": {
       "types": "./src/audio-probe-result.ts",
@@ -163,6 +163,10 @@
     "./command-policy": {
       "types": "./src/command-policy.ts",
       "default": "./src/command-policy.ts"
+    },
+    "./credential-transport": {
+      "types": "./src/credential-transport.ts",
+      "default": "./src/credential-transport.ts"
     },
     "./daemon-command-surface": {
       "types": "./src/daemon-command-surface.ts",
@@ -279,6 +283,10 @@
     "./interactor-types": {
       "types": "./src/interactor-types.ts",
       "default": "./src/interactor-types.ts"
+    },
+    "./loopback-host": {
+      "types": "./src/loopback-host.ts",
+      "default": "./src/loopback-host.ts"
     },
     "./unsupported-interactor": {
       "types": "./src/unsupported-interactor.ts",
@@ -523,6 +531,10 @@
     "./system-button-runtime": {
       "types": "./src/system-button-runtime.ts",
       "default": "./src/system-button-runtime.ts"
+    },
+    "./system-surface-disclosure": {
+      "types": "./src/system-surface-disclosure.ts",
+      "default": "./src/system-surface-disclosure.ts"
     },
     "./tap-keyboard-occlusion": {
       "types": "./src/tap-keyboard-occlusion.ts",

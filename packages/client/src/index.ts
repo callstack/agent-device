@@ -19,6 +19,7 @@ import type {
   CaptureSnapshotResult,
   DaemonBinding,
   DaemonLifecycle,
+  DeviceSelectionMetadata,
   FlingOptions,
   MaterializationReleaseOptions,
   PanOptions,
@@ -30,7 +31,12 @@ import type {
 } from '@agent-device/contracts/client';
 import type { AgentArtifactsResult } from '@agent-device/contracts/observability';
 import type { MetroPrepareOptions } from '@agent-device/contracts/remote';
-import { isNonDefaultResponseLevel, type ResponseLevel } from '@agent-device/kernel/contracts';
+import {
+  isNonDefaultResponseLevel,
+  readResponseCoordinates,
+  type ResponseCoordinates,
+  type ResponseLevel,
+} from '@agent-device/kernel/contracts';
 import { AppError, throwDaemonError } from '@agent-device/kernel/errors';
 import { createRequestId } from '@agent-device/host-kit/diagnostics';
 import {
@@ -63,8 +69,12 @@ import {
 } from '@agent-device/command-surface';
 import type { CommandResult } from '@agent-device/command-registry/command-result';
 import { createDaemonTransport, createRequestGuard } from '@agent-device/daemon-client';
-import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import {
+  daemonBaseUrlIsLocal,
+  resolveDaemonPaths,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import * as devServer from '@agent-device/react-native';
+import type { MetroAppTarget } from '@agent-device/react-native';
 import {
   asOptionalRecord,
   readPresentedSurfaceFact,
@@ -114,6 +124,8 @@ export function createAgentDeviceClient(
   ) => devServer.recordOpenedMetroSession(withHost(options), input);
   const readMetroSessionRuntime = (options: { session: string; stateDir?: string }) =>
     devServer.readMetroSessionRuntime(withHost(options));
+  const readMetroSessionAppTarget = (options: { session: string; stateDir?: string }) =>
+    devServer.readMetroSessionAppTarget(withHost(options));
 
   // A non-default responseLevel (digest/full) makes the daemon return a leveled
   // shape; the per-command client normalizers assume the default shape, so the
@@ -183,7 +195,14 @@ export function createAgentDeviceClient(
     command: DaemonCommandName,
     options: InternalRequestOptions = {},
   ): Promise<T> => {
-    const request = await prepareDaemonCommandRequest(command, options, host);
+    // The configured unit decides, before the send, whether a batch step's pixel amounts may
+    // carry a fraction.
+    const coordinateUnit = mergeClientOptions(config, options).coordinateUnit;
+    const request = await prepareDaemonCommandRequest(
+      command,
+      coordinateUnit === undefined ? options : { ...options, coordinateUnit },
+      host,
+    );
     return (await execute(
       request.command,
       request.positionals,
@@ -220,6 +239,8 @@ export function createAgentDeviceClient(
         await executeCommand<CommandResult<'tv-remote'>>('tv-remote', options),
       hardwareButton: async (options) =>
         await executeCommand<CommandResult<'hardware-button'>>('hardware-button', options),
+      lockScreen: async (options) =>
+        await executeCommand<CommandResult<'lock-screen'>>('lock-screen', options),
       telephony: async (options) =>
         await executeCommand<CommandResult<'telephony'>>('telephony', options),
       reactNative: async (options) => await executeCommand('react-native', options),
@@ -336,17 +357,23 @@ export function createAgentDeviceClient(
       open: async (options: AppOpenOptions) => {
         const session = resolveRequestSession(options);
         const data = await executeCommand<Record<string, unknown>>('open', options);
+        const device = normalizeOpenDevice(data);
+        const appBundleId = readOptionalString(data, 'appBundleId');
+        const appId = appBundleId;
+        const selection = normalizeDeviceSelection(data.selection);
         await recordOpenedMetroSession(
           { ...mergeClientOptions(config, options), session },
           {
             explicitRuntime: options.runtime !== undefined,
             runtime: mergeClientOptions(config, options).runtime,
             sessionReused: data.sessionReused === true,
+            app: metroAppTargetFromOpen(
+              device,
+              appBundleId,
+              appHostedLocally(config, host, selection),
+            ),
           },
         );
-        const device = normalizeOpenDevice(data);
-        const appBundleId = readOptionalString(data, 'appBundleId');
-        const appId = appBundleId;
         return {
           session,
           ...readScriptDeliveryDisclosure(data),
@@ -357,12 +384,13 @@ export function createAgentDeviceClient(
           appName: readOptionalString(data, 'appName'),
           appBundleId,
           appId,
-          selection: normalizeDeviceSelection(data.selection),
+          selection,
           startup: normalizeStartupSample(data.startup),
           runtime: normalizeRuntimeHints(data.runtime),
           device,
           ...normalizeLaunchConfirmation(data),
           ...normalizeOpenForegroundComposition(data),
+          ...optionalCoordinates(data),
           identifiers: {
             session,
             deviceId: device?.id,
@@ -428,15 +456,26 @@ export function createAgentDeviceClient(
         );
         return result;
       },
-      reload: async (options = {}) =>
-        await reloadMetro({
+      reload: async (options = {}) => {
+        const session = resolveSessionName(config.session);
+        const sessionOptions = { ...config, session };
+        // Discovery reads this machine: an app's stored address in a simulator container, and this
+        // host's listening ports. A client aimed at a non-loopback daemon drives devices on another
+        // machine, so its reload keeps the address its hints resolve to and probes nothing here.
+        if (!daemonIsLocal(config, host)) {
+          return await reloadMetro({
+            ...options,
+            runtime: (await readMetroSessionRuntime(sessionOptions)) ?? config.runtime,
+          });
+        }
+        return await reloadMetro({
           ...options,
-          runtime:
-            (await readMetroSessionRuntime({
-              ...config,
-              session: resolveSessionName(config.session),
-            })) ?? config.runtime,
-        }),
+          runtime: (await readMetroSessionRuntime(sessionOptions)) ?? config.runtime,
+          host,
+          projectRoot: config.cwd ?? host.cwd,
+          app: await readMetroSessionAppTarget(sessionOptions),
+        });
+      },
     },
     capture: {
       snapshot: async (options: CaptureSnapshotOptions = {}) => {
@@ -564,6 +603,54 @@ function centeredGestureInput(
   };
 }
 
+/**
+ * Whether this client talks to a daemon on this machine. Discovery in `metro reload` reads local
+ * state — a simulator container file, this host's listening ports — so it is only meaningful when
+ * the devices the session drives are hosted here too, which for a client is the daemon's machine.
+ */
+function daemonIsLocal(config: AgentDeviceClientConfig, host: HostEnvironment): boolean {
+  return daemonBaseUrlIsLocal(config.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL);
+}
+
+/**
+ * Whether `open` proved where the session's device runs. A daemon on another machine proves the device
+ * is not on this one: the record is written here, so nothing here can read that device's state, and the
+ * answer is `false`. On a local daemon the device's origin decides: `true` when the daemon resolved it
+ * from its own inventory, `false` when it came from a provider, and `undefined` when the answer says
+ * nothing, which keeps whatever an earlier open proved for the same device.
+ */
+function appHostedLocally(
+  config: AgentDeviceClientConfig,
+  host: HostEnvironment,
+  selection: DeviceSelectionMetadata | undefined,
+): boolean | undefined {
+  if (!daemonIsLocal(config, host)) return false;
+  if (selection?.source === 'local') return true;
+  if (selection?.source === 'provider') return false;
+  return undefined;
+}
+
+/**
+ * The app an `open` launched, in the shape the Metro reload discovery reads back. Only an iOS or
+ * Android app with a resolved device and bundle id is worth recording: anything else has no
+ * app-reported dev server to look up.
+ */
+function metroAppTargetFromOpen(
+  device: ReturnType<typeof normalizeOpenDevice>,
+  appBundleId: string | undefined,
+  hostedLocally: boolean | undefined,
+): MetroAppTarget | undefined {
+  if (!device || !appBundleId) return undefined;
+  if (device.platform !== 'ios' && device.platform !== 'android') return undefined;
+  return {
+    platform: device.platform,
+    deviceId: device.id,
+    ...(device.kind ? { deviceKind: device.kind } : {}),
+    appId: appBundleId,
+    ...(hostedLocally === undefined ? {} : { hostedLocally }),
+  };
+}
+
 function normalizeSnapshotResult(
   data: Record<string, unknown>,
   session: string | undefined,
@@ -592,6 +679,8 @@ function optionalSnapshotResponseFields(
     | 'unchanged'
     | 'visibility'
     | 'keyboard'
+    | 'keyboardEnterServed'
+    | 'keyboardDismissServed'
     | 'viewport'
     | 'presentedSurface'
     | 'postGestureOutcome'
@@ -600,6 +689,7 @@ function optionalSnapshotResponseFields(
     | 'snapshotDiagnostics'
     | 'fallbackScreenshotPath'
     | 'refsGeneration'
+    | 'coordinates'
   >
 > {
   const visibility = asOptionalRecord(data.visibility);
@@ -610,8 +700,12 @@ function optionalSnapshotResponseFields(
   const presentedSurface = readPresentedSurfaceFact(data);
   const postGestureOutcome = readPostGestureOutcome(data.postGestureOutcome);
   const { scriptDeliveryFailure } = readScriptDeliveryDisclosure(data);
+  const coordinates = readResponseCoordinates(data.coordinates);
   return {
+    ...(coordinates ? { coordinates } : {}),
     ...(keyboard ? { keyboard } : {}),
+    ...(data.keyboardEnterServed === true ? { keyboardEnterServed: true as const } : {}),
+    ...(data.keyboardDismissServed === true ? { keyboardDismissServed: true as const } : {}),
     ...(viewport ? { viewport } : {}),
     ...(presentedSurface ? { presentedSurface } : {}),
     ...(postGestureOutcome ? { postGestureOutcome } : {}),
@@ -626,7 +720,7 @@ function optionalSnapshotResponseFields(
       ? { fallbackScreenshotPath: data.fallbackScreenshotPath }
       : {}),
     // ADR 0014: keep the response-level ref-frame generation on Node.js results
-    // so callers can pin refs (`@e12~s<refsGeneration>`) before a mutation.
+    // so callers can pin refs (`@e12-s<refsGeneration>`) before a mutation.
     ...(typeof data.refsGeneration === 'number' ? { refsGeneration: data.refsGeneration } : {}),
   };
 }
@@ -677,4 +771,11 @@ function mergeClientOptions(
   options: InternalRequestOptions,
 ): InternalRequestOptions {
   return { ...config, ...options };
+}
+
+function optionalCoordinates(
+  data: Record<string, unknown>,
+): Partial<Record<'coordinates', ResponseCoordinates>> {
+  const coordinates = readResponseCoordinates(data.coordinates);
+  return coordinates ? { coordinates } : {};
 }

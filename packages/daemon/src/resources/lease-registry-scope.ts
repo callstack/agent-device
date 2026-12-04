@@ -1,13 +1,21 @@
 import crypto from 'node:crypto';
 import { providerInstanceUnallocatedError, type DeviceLease } from '@agent-device/contracts/device';
 import {
+  LEASE_REASONS,
   MIN_LEASE_WINDOW_MS,
   leaseScopeToReleaseRequest,
   leaseProviderRequiringRuntime,
+  normalizeLeaseId,
 } from '@agent-device/contracts/lease-scope';
 import { LEASE_BACKENDS, type LeaseBackend } from '@agent-device/kernel/contracts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { normalizeTenantId } from '@agent-device/contracts/daemon-http';
+
+export const DEVICE_LEASE_REASONS = {
+  // Another lease, or this tenant run, already holds the device; retry after that lease is released
+  // or expires.
+  busy: { reason: 'DEVICE_LEASE_BUSY' },
+} as const satisfies ReasonTable<'leases'>;
 
 export type LeaseRegistryOptions = {
   maxActiveSimulatorLeases?: number;
@@ -130,14 +138,6 @@ function normalizeRunId(raw: string | undefined): string | undefined {
   return value;
 }
 
-export function normalizeLeaseId(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const value = raw.trim();
-  if (!value) return undefined;
-  if (!/^[a-f0-9]{16,128}$/i.test(value)) return undefined;
-  return value.toLowerCase();
-}
-
 export function normalizeRequiredLeaseId(raw: string | undefined): string {
   const leaseId = normalizeLeaseId(raw);
   if (!leaseId) throw new AppError('INVALID_ARGS', 'Invalid lease id.');
@@ -249,7 +249,7 @@ export function assertLeaseScopeMatch(
     (normalized.clientId && lease.clientId !== normalized.clientId)
   ) {
     throw new AppError('UNAUTHORIZED', 'Lease does not match tenant/run scope', {
-      reason: 'LEASE_SCOPE_MISMATCH',
+      reason: LEASE_REASONS.scopeMismatch.reason,
     });
   }
 }
@@ -310,7 +310,7 @@ function normalizeOptionalLeaseScope(
 export function assertLeaseOwnerScope(lease: DeviceLease, request: HeartbeatLeaseRequest): void {
   if (leaseRequiresOwnerScope(lease) && !hasRequiredOwnerScope(lease, request)) {
     throw new AppError('UNAUTHORIZED', 'Lease owner scope is required', {
-      reason: 'LEASE_SCOPE_REQUIRED',
+      reason: LEASE_REASONS.scopeRequired.reason,
     });
   }
 }
@@ -388,7 +388,7 @@ export function leaseOwnTtlMs(lease: Pick<DeviceLease, 'expiresAt' | 'heartbeatA
 
 export function deviceLeaseBusyError(activeLease: DeviceLease): AppError {
   return new AppError('DEVICE_IN_USE', 'Device is already leased', {
-    reason: 'DEVICE_LEASE_BUSY',
+    reason: DEVICE_LEASE_REASONS.busy.reason,
     deviceKey: activeLease.deviceKey,
     backend: activeLease.backend,
     leaseProvider: activeLease.leaseProvider,

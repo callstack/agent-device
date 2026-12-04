@@ -3,24 +3,65 @@ import XCTest
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
 import ObjectiveC.runtime
 
-final class RunnerTapSynthesisStub: NSObject {
-  static var status: RunnerTapSynthesisStatus?
-  static var interruptionHandlingDisabled: Bool?
+#if targetEnvironment(simulator)
+extension RunnerTests {
+  static let stubbedSimulatorHIDTapFailure = "simulator HID tap stubbed out by the test"
 
-  @objc(synthesizeTapWithApplication:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:)
-  class func synthesizeTap(
-    application: XCUIApplication,
-    resolvedWindow: Any?,
-    interfaceOrientation: Int,
-    point: CGPoint,
-    deadline: NSDate?,
-    errorMessage: AutoreleasingUnsafeMutablePointer<NSString?>?
-  ) -> RunnerTapSynthesisStatus {
-    interruptionHandlingDisabled = (application.value(forKey: "doesNotHandleUIInterruptions") as? NSNumber)?.boolValue
-    if status == .failed { errorMessage?.pointee = "forced private synthesis failure" }
-    return status ?? (deadline == nil ? .succeeded : .deadlineExceeded)
+  /// Replaces `RunnerSimulatorTouch.prepare` until the returned closure runs. `replacement` gets the
+  /// application, the resolved window, the failure out-parameter, and the original preparation.
+  func replaceSimulatorTouchPreparation(
+    _ replacement: @escaping (
+      _ application: AnyObject,
+      _ resolvedWindow: AnyObject?,
+      _ failure: AutoreleasingUnsafeMutablePointer<NSString?>,
+      _ original: () -> AnyObject?
+    ) -> AnyObject?
+  ) throws -> () -> Void {
+    let selector = NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")
+    let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorTouch.self, selector))
+    let original = method_getImplementation(method)
+    typealias Prepare = @convention(c) (
+      AnyObject, Selector, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>
+    ) -> AnyObject?
+    let stub = imp_implementationWithBlock({ (
+      target: AnyObject, application: AnyObject, window: AnyObject?, failure: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) -> AnyObject? in
+      replacement(application, window, failure) {
+        unsafeBitCast(original, to: Prepare.self)(target, selector, application, window, failure)
+      }
+    } as @convention(block) (AnyObject, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject?)
+    method_setImplementation(method, stub)
+    return {
+      method_setImplementation(method, original)
+      imp_removeBlock(stub)
+    }
+  }
+
+  /// Makes every simulator tap's HID contact fail to prepare until the returned closure runs.
+  func makeSimulatorHIDTapUnavailable() throws -> () -> Void {
+    try replaceSimulatorTouchPreparation { _, _, failure, _ in
+      failure.pointee = Self.stubbedSimulatorHIDTapFailure as NSString
+      return nil
+    }
+  }
+
+  /// Makes every simulator tap prepare a touch whose contact never goes down until the returned
+  /// closure runs.
+  func makeSimulatorHIDContactNeverDown() throws -> () -> Void {
+    try replaceSimulatorTouchPreparation { _, _, _, _ in RunnerNeverDownTouch() }
   }
 }
+
+/// Answers `RunnerSimulatorTouch.dispatchTap` as a contact that failed before its touch-down. The
+/// runner sends it the same message, so it stands in for a prepared touch.
+final class RunnerNeverDownTouch: NSObject {
+  @objc(dispatchTapAtPoint:screenSize:touchDown:)
+  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    touchDown.pointee = false
+    return RunnerTests.stubbedSimulatorHIDTapFailure as NSString
+  }
+}
+#endif
 #endif
 
 extension RunnerTests {
@@ -120,27 +161,53 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
   }
 
+#if targetEnvironment(simulator)
+  /// The deadline passes while the simulator tap prepares its HID contact, so no contact goes down.
   @MainActor
-  func testAlertDeadlineDuringSynthesisPreparationLeavesTheOriginalUntouched() throws {
+  func testAlertDeadlineDuringTapPreparationLeavesTheOriginalUntouched() throws {
     defer { tearDownReplacementAlert() }
     let alert = try launchReplacementAlert()
     let button = try XCTUnwrap(alert.actions.first { $0.label == "OK" })
     let frame = button.frame
-    try withAlertTapStub {
-      let outcome = try activateAlertButton(alert, button: button, action: "accept", frame: frame, deadline: .distantFuture)
-
-      XCTAssertNil(outcome)
-      XCTAssertTrue(app.alerts.firstMatch.exists)
-      XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
-
-      RunnerTapSynthesisStub.status = RunnerTapSynthesisStatus(rawValue: 999)
-      let unknown = try activateAlertButton(alert, button: button, action: "accept", frame: frame, deadline: .distantFuture)
-      guard case .unsupported? = unknown else {
-        return XCTFail("an unknown native status must report failure rather than deadline expiry")
+    let deadline = Date().addingTimeInterval(2)
+    var prepared = false
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, original in
+      prepared = true
+      Thread.sleep(until: deadline)
+      return original()
     }
+    defer { restore() }
+
+    let outcome = try activateAlertButton(alert, button: button, action: "accept", frame: frame, deadline: deadline)
+
+    XCTAssertTrue(prepared, "the tap must reach its HID preparation before the deadline")
+    XCTAssertNil(outcome)
+    XCTAssertTrue(app.alerts.firstMatch.exists)
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
-    }
   }
+
+  /// A simulator tap whose HID contact cannot be prepared refuses the alert action and taps nothing.
+  @MainActor
+  func testAlertActivationRefusesWhenTheSimulatorHIDTapCannotBePrepared() throws {
+    defer { tearDownReplacementAlert() }
+    let alert = try launchReplacementAlert()
+    let button = try XCTUnwrap(alert.actions.first { $0.label == "OK" })
+    let frame = button.frame
+    let restore = try makeSimulatorHIDTapUnavailable()
+    defer { restore() }
+
+    let outcome = try activateAlertButton(alert, button: button, action: "accept", frame: frame, deadline: .distantFuture)
+
+    let refusal = Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure)
+    guard case .unsupported(let message, let hint)? = outcome else {
+      return XCTFail("an unprepared HID tap must refuse, got \(String(describing: outcome))")
+    }
+    XCTAssertEqual(message, refusal.message)
+    XCTAssertEqual(hint, refusal.hint)
+    XCTAssertTrue(app.alerts.firstMatch.exists)
+    XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
+  }
+#endif
 
   @MainActor
   func testAlertActivationIgnoresAnAppThatNeverSettlesBeforeTheDeadline() throws {
@@ -191,16 +258,24 @@ extension RunnerTests {
 
   @MainActor
   private func assertAlertActivationDisablesInterruptionHandling(_ alert: RunnerAlert) throws {
+#if targetEnvironment(simulator)
     let button = try XCTUnwrap(alert.actions.first { $0.label == "OK" })
     let frame = button.frame
-    try withAlertTapStub {
-      RunnerTapSynthesisStub.status = .deadlineExceeded
-      let outcome = try activateAlertButton(
-        alert, button: button, action: "accept", frame: frame, deadline: .distantFuture
-      )
-      XCTAssertNil(outcome)
-      XCTAssertEqual(RunnerTapSynthesisStub.interruptionHandlingDisabled, true)
+    var interruptionHandlingDisabled: Bool?
+    let restore = try replaceSimulatorTouchPreparation { application, _, failure, _ in
+      interruptionHandlingDisabled = (application.value(forKey: "doesNotHandleUIInterruptions") as? NSNumber)?.boolValue
+      failure.pointee = Self.stubbedSimulatorHIDTapFailure as NSString
+      return nil
     }
+    defer { restore() }
+    let outcome = try activateAlertButton(
+      alert, button: button, action: "accept", frame: frame, deadline: .distantFuture
+    )
+    guard case .unsupported? = outcome else {
+      return XCTFail("the stubbed HID tap must refuse, got \(String(describing: outcome))")
+    }
+    XCTAssertEqual(interruptionHandlingDisabled, true)
+#endif
   }
 
   @MainActor
@@ -215,20 +290,6 @@ extension RunnerTests {
   private func tearDownReplacementAlert() {
     invalidateCachedTarget(reason: "unit_test_cleanup")
     app.terminate()
-  }
-
-  @MainActor
-  private func withAlertTapStub(_ body: () throws -> Void) throws {
-    let selector = NSSelectorFromString("synthesizeTapWithApplication:resolvedWindow:interfaceOrientation:point:deadline:errorMessage:")
-    let method = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, selector))
-    let stub = try XCTUnwrap(class_getClassMethod(RunnerTapSynthesisStub.self, selector))
-    let original = method_setImplementation(method, method_getImplementation(stub))
-    defer {
-      RunnerTapSynthesisStub.status = nil
-      RunnerTapSynthesisStub.interruptionHandlingDisabled = nil
-      method_setImplementation(method, original)
-    }
-    try body()
   }
 
   @MainActor

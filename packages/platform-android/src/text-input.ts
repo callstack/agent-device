@@ -4,14 +4,21 @@
  * Pointer, key, and gesture actions stay in `input-actions.ts`; what the field ended up holding is
  * `fill-verification.ts`.
  */
-import type { FillUnconfirmedVerification } from '@agent-device/contracts/fill-evidence';
-import {
-  ANDROID_IME_HELPER_DISPATCH_REJECTED_REASON,
-  ANDROID_SHELL_TEXT_UNSUPPORTED_REASON,
-} from '@agent-device/contracts/command';
+import type {
+  FillTargetIdentityEvidence,
+  FillUnconfirmedVerification,
+} from '@agent-device/contracts/fill-evidence';
+import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
+import type { Point, Rect } from '@agent-device/kernel/snapshot';
+import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
-import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  discloseDispatch,
+  discloseDispatchAfterSteps,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 
 import {
@@ -40,8 +47,10 @@ import {
 } from './ime-helper.ts';
 import { getAndroidTestImeOwnership } from './ime-state.ts';
 import { discloseAdbInputDispatch } from './adb-failure.ts';
-import { focusAndroid } from './input-actions.ts';
+import { focusAndroid, type AndroidInputDispatchOptions } from './input-actions.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
+import { holdAndroidSnapshotHelperSessionForOperation } from './snapshot-helper-session-lifecycle.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-retirement.ts';
 
 /**
  * `input text` truncates long strings in some app/IME states (#531), so ASCII is written in short
@@ -87,6 +96,12 @@ export async function typeAndroid(device: DeviceInfo, text: string, delayMs = 0)
   });
 }
 
+/**
+ * Replaces the text of the field at the point. Outside a daemon session, the fill owns the helper
+ * generation its reads start: the pre-read and the verification samples share one helper start and
+ * one stop, and the helper is stopped before the fill returns. The held helper serves the fill's
+ * reads only; the fill's own input stays off it.
+ */
 export async function fillAndroid(
   device: DeviceInfo,
   x: number,
@@ -94,8 +109,40 @@ export async function fillAndroid(
   text: string,
   delayMs = 0,
   helper: AndroidHelperSessionOptions = {},
+  resolvedTarget?: ElementTextTarget,
+): Promise<
+  (FillUnconfirmedVerification & FillTargetIdentityEvidence) | FillTargetIdentityEvidence | void
+> {
+  const fill = () => fillAndroidTarget(device, { x, y, text, delayMs }, helper, resolvedTarget);
+  if (helper.helperSessionScope === 'daemon-session') return await fill();
+  return await holdAndroidSnapshotHelperSessionForOperation(
+    getAndroidSnapshotHelperSessionDeviceKey(device),
+    fill,
+  );
+}
+
+async function fillAndroidTarget(
+  device: DeviceInfo,
+  input: { x: number; y: number; text: string; delayMs: number },
+  helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
+): Promise<
+  (FillUnconfirmedVerification & FillTargetIdentityEvidence) | FillTargetIdentityEvidence | void
+> {
+  const { x, y } = input;
+  const preRead = await readAndroidFillTargetForInput(device, { x, y }, helper, resolvedTarget);
+  const result = await fillAndroidAfterPreRead(device, input, helper, preRead.capture);
+  if (!preRead.identityUnverified) return result;
+  return { ...result, targetIdentity: 'unverified' };
+}
+
+async function fillAndroidAfterPreRead(
+  device: DeviceInfo,
+  input: { x: number; y: number; text: string; delayMs: number },
+  helper: AndroidHelperSessionOptions,
+  beforeCapture: Awaited<ReturnType<typeof readAndroidFillTargetBeforeMutation>>,
 ): Promise<FillUnconfirmedVerification | void> {
-  const beforeCapture = await readAndroidFillTargetBeforeMutation(device, x, y, helper);
+  const { x, y, text, delayMs } = input;
   const beforeTarget = beforeCapture?.targetInput ?? null;
   const providerText = resolveAndroidTextInjector(device);
   if (providerText) {
@@ -104,9 +151,11 @@ export async function fillAndroid(
     const verification = await verifyAndroidFilledText(device, x, y, text, helper);
     return completeAndroidFillVerification(text, beforeTarget, verification);
   }
+  const inputDispatch = resolveAndroidFillInputDispatch(helper);
   const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
   if (
     delayMs === 0 &&
+    inputDispatch.channel !== 'adb-shell' &&
     (await runAndroidAutomationHelper(device, {
       action: 'input',
       input: { kind: 'fill', x, y, text },
@@ -120,7 +169,7 @@ export async function fillAndroid(
   let dispatchedSteps = 0;
   try {
     for (const attempt of buildAndroidShellFillAttempts(delayMs)) {
-      await focusAndroid(device, x, y);
+      await focusAndroid(device, x, y, inputDispatch);
       dispatchedSteps += 1;
       const channel = await admitAndroidTextChannel(device, 'fill', text);
       if (channel.backend === 'test-ime') {
@@ -153,6 +202,13 @@ export async function fillAndroid(
   }
 
   return completeAndroidFillVerification(text, beforeTarget, lastVerification);
+}
+
+/** Only a daemon-session fill dispatches its input over the helper session. */
+function resolveAndroidFillInputDispatch(
+  helper: AndroidHelperSessionOptions,
+): AndroidInputDispatchOptions {
+  return helper.helperSessionScope === 'daemon-session' ? {} : { channel: 'adb-shell' };
 }
 
 type AndroidShellFillAttempt = {
@@ -259,6 +315,66 @@ async function admitAndroidTextChannel(
   return { backend: 'adb-shell' };
 }
 
+/** Why the Android text routes refuse before any text is sent. */
+const ANDROID_TEXT_ROUTE_REASONS = {
+  // The test IME rebind could not be confirmed, so the focused field may have no input session.
+  testImeRebindUnconfirmed: {
+    reason: 'android_test_ime_rebind_unconfirmed',
+    commands: ['type'],
+  },
+  // No visible node with the resolved identity covers the fill point.
+  fillTargetMoved: { reason: 'android_fill_target_moved', commands: ['fill'] },
+} as const satisfies ReasonTable<'fill'>;
+
+/**
+ * The pre-mutation read of the fill point. It refuses before any input when no visible node with
+ * the resolved identity covers the point. A failed or stale pre-read cannot show that, and main
+ * tolerates a failed pre-read, so the fill runs and reports its identity as unverified.
+ */
+async function readAndroidFillTargetForInput(
+  device: DeviceInfo,
+  point: Point,
+  helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
+) {
+  const capture = await readAndroidFillTargetBeforeMutation(
+    device,
+    point.x,
+    point.y,
+    helper,
+    resolvedTarget,
+  );
+  const check = capture?.resolvedTarget;
+  if (resolvedTarget && check?.kind === 'absent') {
+    throw androidFillTargetMovedError(point, resolvedTarget, check.movedTo);
+  }
+  return {
+    capture,
+    identityUnverified: !!resolvedTarget?.identifier && check?.kind !== 'covers_point',
+  };
+}
+
+function androidFillTargetMovedError(
+  point: Point,
+  target: ElementTextTarget,
+  movedTo: Rect | undefined,
+) {
+  return discloseDispatch(
+    new AppError(
+      'COMMAND_FAILED',
+      `No visible ${target.identifier} covers (${point.x}, ${point.y}) before input`,
+      {
+        reason: ANDROID_TEXT_ROUTE_REASONS.fillTargetMoved.reason,
+        identifier: target.identifier,
+        point,
+        ...(movedTo ? { movedToRect: movedTo } : {}),
+        hint: 'Nothing was typed. Retry the fill with a selector so it resolves the field again, or run snapshot -i before using an @ref.',
+      },
+    ),
+    'no',
+  );
+}
+
 /**
  * Rebinds the test IME so the focused field gets a fresh input session, or throws: a helper whose
  * rebind went unconfirmed may hold no session, so no text may reach it.
@@ -271,7 +387,7 @@ async function confirmAndroidTestImeRebound(device: DeviceInfo): Promise<void> {
     'COMMAND_FAILED',
     `Could not confirm the Android test IME rebind on ${device.name ?? device.id}.`,
     {
-      reason: 'android_test_ime_rebind_unconfirmed',
+      reason: ANDROID_TEXT_ROUTE_REASONS.testImeRebindUnconfirmed.reason,
       rebindCause: outcome.kind === 'not-owned' ? 'not-owned' : outcome.cause,
       deviceId: device.id,
       hint: 'Close and reopen the session to restore the keyboard and reactivate the test IME.',
@@ -362,7 +478,7 @@ async function fillAndroidImeHelper(
     ) {
       await confirmAndroidTestImeRebound(device);
     }
-    await focusAndroid(device, x, y);
+    await focusAndroid(device, x, y, resolveAndroidFillInputDispatch(helper));
     dispatchedSteps += 1;
     return await attemptFill();
   };
@@ -382,7 +498,7 @@ function isImeDispatchRejection(
 ): error is AppError {
   return (
     error instanceof AppError &&
-    error.details?.reason === ANDROID_IME_HELPER_DISPATCH_REJECTED_REASON &&
+    error.details?.reason === ANDROID_TEXT_CHANNEL_REASONS.imeHelperDispatchRejected.reason &&
     error.details.dispatchKind === kind
   );
 }
@@ -630,7 +746,7 @@ function unsupportedAndroidShellTextError(text: string, cause?: unknown): AppErr
     'Android text input requires provider-native text injection or the bundled test IME helper for non-ASCII/control characters; the adb-shell fallback supports ASCII text only.',
     {
       backend: 'adb-shell',
-      reason: ANDROID_SHELL_TEXT_UNSUPPORTED_REASON,
+      reason: ANDROID_TEXT_CHANNEL_REASONS.shellTextUnsupported.reason,
       textLength: Array.from(text).length,
       textPreview: text.slice(0, 32),
       // The direct-interaction route's recovery. The replay failure boundary rewrites it

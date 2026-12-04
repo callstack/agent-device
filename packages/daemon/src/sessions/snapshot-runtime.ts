@@ -25,6 +25,8 @@ export async function dispatchSnapshotViaRuntime(
       sessionName: resolvedSessionName,
       req: request,
       snapshotScope,
+      keyboardEnterServed,
+      keyboardDismissServed,
       getSession,
     }) => {
       const result = await agentRuntime.capture.snapshot({
@@ -65,15 +67,21 @@ export async function dispatchSnapshotViaRuntime(
             }
           : publicResult,
       );
-      const data =
-        refsGeneration === undefined
-          ? published
-          : copySnapshotClickabilityEvidence(published, { ...published, refsGeneration });
+      const stamped = {
+        ...published,
+        ...(refsGeneration === undefined ? {} : { refsGeneration }),
+        // Text-presentation facts: the text snapshot may fold the keyboard into a notice that names
+        // `keyboard enter` (and on Android `keyboard dismiss`) only where the bound device serves
+        // those routes. CLI `snapshot --json` strips them.
+        ...(keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
+        ...(keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
+      };
+      const data = copySnapshotClickabilityEvidence(published, stamped);
       return {
         data,
         record: {
           kind: 'snapshot',
-          nodes: result.nodes.length,
+          nodeCount: result.nodes.length,
           truncated: result.truncated,
         },
       };
