@@ -459,31 +459,10 @@ async function runCloseTeardownAndRelease(params: {
     finalizeOrdinaryCloseScript,
     platformResourceCleanup: params.platformResourceCleanup,
   });
+  const mayRetireAfterAppStopError =
+    cleanupFailures.length === 0 && (await isAndroidCloseSerialAbsent(appStopError, params));
+  const platformCloseError = mayRetireAfterAppStopError ? undefined : appStopError;
   let session = sessionStore.requireCurrent(ref);
-  let platformCloseError = appStopError;
-  if (
-    cleanupFailures.length === 0 &&
-    lifecycle.owner.kind === 'local-family' &&
-    lifecycle.owner.family === 'android' &&
-    !req.positionals?.length &&
-    !req.flags?.shutdown &&
-    !req.flags?.saveScript &&
-    !req.internal?.killApp &&
-    appStopError instanceof AppError &&
-    appStopError.details?.reason === 'android-process-probe-unavailable'
-  ) {
-    const signal = getRequestSignal(req.meta?.requestId);
-    const serials = await params.observeLocalAndroidAdbSerials(signal).catch(() => undefined);
-    session = sessionStore.requireCurrent(ref);
-    if (!signal?.aborted && serials && !serials.includes(session.device.id)) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'android_app_stop_skipped_device_absent',
-        data: { serial: session.device.id },
-      });
-      platformCloseError = undefined;
-    }
-  }
   // Each cleanup report is built where the session's fate is decided, so its diagnostic and hint
   // describe what actually happened to the session. It is built even when a platform-close error
   // takes precedence, so that error never hides the cleanup failures.
@@ -529,6 +508,47 @@ async function runCloseTeardownAndRelease(params: {
     shutdownResult: leaseRelease.shutdownResult ?? shutdownResult,
     remoteScript: saveScriptOutcome.remote,
   };
+}
+
+async function isAndroidCloseSerialAbsent(
+  error: unknown,
+  {
+    req,
+    ref,
+    sessionStore,
+    lifecycle,
+    observeLocalAndroidAdbSerials,
+  }: {
+    req: DaemonRequest;
+    ref: SessionRef;
+    sessionStore: SessionStore;
+    lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+    observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
+  },
+): Promise<boolean> {
+  if (
+    !(error instanceof AppError) ||
+    error.details?.reason !== 'android-process-probe-unavailable' ||
+    lifecycle.owner.kind !== 'local-family' ||
+    lifecycle.owner.family !== 'android' ||
+    req.positionals?.length ||
+    req.flags?.shutdown ||
+    req.flags?.saveScript ||
+    req.internal?.killApp
+  ) {
+    return false;
+  }
+  sessionStore.requireCurrent(ref);
+  const signal = getRequestSignal(req.meta?.requestId);
+  const serials = await observeLocalAndroidAdbSerials(signal).catch(() => undefined);
+  const { id: serial } = sessionStore.requireCurrent(ref).device;
+  if (signal?.aborted || !serials || serials.includes(serial)) return false;
+  emitDiagnostic({
+    level: 'warn',
+    phase: 'android_app_stop_skipped_device_absent',
+    data: { serial },
+  });
+  return true;
 }
 
 function buildCloseSuccessResponse(params: {
