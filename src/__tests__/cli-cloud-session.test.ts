@@ -265,10 +265,11 @@ test('requires an explicit API key before contacting a custom origin with a stor
   expect(new Headers(fetchMock.mock.calls[0]?.[1].headers).get('authorization')).toBe(
     'Bearer explicit-key',
   );
+  // A login from another origin is another identity than the key that booked the session.
   const refused = await runCliCapture(['disconnect', '--json'], { env: withoutKey });
   expect(JSON.parse(refused.stdout).error).toMatchObject({
-    code: 'UNAUTHORIZED',
-    details: { reason: 'cloud_login_origin_mismatch' },
+    code: 'COMMAND_FAILED',
+    details: { reason: 'cloud_connection_credential_mismatch' },
   });
   expect(fetchMock).toHaveBeenCalledOnce();
 });
@@ -733,7 +734,7 @@ test('disconnect closes a cloud session while an admitted RPC is still in flight
           },
           positionals: [],
           client: createTestClient(),
-          host: createTestHostEnvironment({ env }),
+          host: createTestHostEnvironment(),
         }),
       ).toBe(true);
       await expect(admit(lateDispatch, 'dispatch')).rejects.toMatchObject({
@@ -828,8 +829,8 @@ test('rolls back a malformed allocation whose ID was observed', async () => {
 });
 
 test.each([
-  ['http://unsafe.example', 'cloud_login_origin_mismatch'],
-  ['https://other.example', 'cloud_login_origin_mismatch'],
+  ['http://unsafe.example', 'cloud_connection_credential_mismatch'],
+  ['https://other.example', 'cloud_connection_credential_mismatch'],
 ])('disconnect refuses saved login issuer %s before any auth request', async (issuer, reason) => {
   const env = cloudEnv();
   const fetchMock = stubCloudApi();
@@ -946,7 +947,9 @@ test('a current API key cannot follow a saved lease to another origin', async ()
       AGENT_DEVICE_CLOUD_API_KEY: 'default-cloud-key',
     },
   });
-  expect(JSON.parse(result.stdout).error.details.reason).toBe('cloud_origin_mismatch');
+  expect(JSON.parse(result.stdout).error.details.reason).toBe(
+    'cloud_connection_credential_mismatch',
+  );
   expect(fetchMock).not.toHaveBeenCalled();
   expect(readCloudConnection(locationOf(env))?.id).toBe(hostedDevice.id);
 });

@@ -23,7 +23,9 @@ import type { CloudReceiptDevice } from './cloud-session-labels.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {
   assertCloudRecordSession,
+  samePairedBooking,
   cloudConnectionUnavailable,
+  CLOUD_CONNECTION_DROP_CREDENTIAL_HINT,
   CLOUD_CONNECTION_FORGET_HINT,
   CLOUD_CONNECTION_REASONS,
   admitCloudConnectionFilesForForget,
@@ -46,8 +48,11 @@ import {
   recognizedReleaseFailure,
 } from '../commands/hosted-lease-target.ts';
 import {
+  admitHostedCaller,
+  assertCloudConnectionCaller,
   hostedCloudAccountBinding,
   matchesHostedCloudAccount,
+  readCloudCaller,
   resolveHostedCloudAccess,
   type HostedCloudAccess,
 } from './cloud-access.ts';
@@ -220,23 +225,25 @@ function logLateClose(
   });
 }
 
+const UNBOUND_RELEASED_HINT = `The hosted session has ended, but its record names no account, so no credential can release what it left. Run agent-device disconnect --forget --session <name>, naming default if you connected without --session, then connect again. ${CLOUD_CONNECTION_DROP_CREDENTIAL_HINT}`;
+
 /**
  * Refuses to look up an uncommitted generation with another origin or account: its recovery key
- * means nothing there, so an absent session would prove nothing.
+ * means nothing there, so an absent session would prove nothing. After a confirmed cloud end no
+ * lookup proves the owner, so only a record that names its account lets that account release the
+ * lease; an unbound one is left to `disconnect --forget`.
  */
 export function assertUncommittedGenerationAccess(
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
 ): void {
-  // A confirmed cloud end needs no lookup, so only local cleanup remains.
-  if (record.brokerReleased) return;
-  // A record saved without an account binding matches any account, as elsewhere.
-  if (record.origin !== access.cloudBaseUrl) requireMatchingOrigin();
-  requireMatchingAccount(access, record);
-}
-
-function requireMatchingOrigin(): never {
-  throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
+  if (record.brokerReleased && record.accountBinding === undefined) {
+    throw new AppError('COMMAND_FAILED', 'The cloud connection cannot serve this command.', {
+      reason: CLOUD_CONNECTION_REASONS.credentialMismatch.reason,
+      hint: UNBOUND_RELEASED_HINT,
+    });
+  }
+  assertCloudConnectionCaller(record, access);
 }
 
 /**
@@ -266,12 +273,6 @@ function sameHostedAccount(record: CloudConnectionRecord, access: HostedCloudAcc
   return (
     record.accountBinding !== undefined && matchesHostedCloudAccount(access, record.accountBinding)
   );
-}
-
-function requireMatchingAccount(access: HostedCloudAccess, record: CloudConnectionRecord): void {
-  if (record.accountBinding !== undefined && !sameHostedAccount(record, access)) {
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
-  }
 }
 
 async function lookupRecordedAllocation(
@@ -508,7 +509,14 @@ export async function releaseCloudConnection(options: {
   if (brokerRelease && record) await sendReceiptWithin(location, record, brokerRelease.access);
   const releasedId = await releaseBrokerSession(brokerRelease);
   if (releasedId) {
-    const proofRecord = record ?? (binding && prepareReleasedCloudConnection(location, binding));
+    // A proof written from the state alone records the account that confirmed the release.
+    const proofRecord =
+      record ??
+      (binding &&
+        brokerRelease && {
+          ...prepareReleasedCloudConnection(location, binding),
+          accountBinding: hostedCloudAccountBinding(brokerRelease.access),
+        });
     if (proofRecord) persistBrokerRelease(location, proofRecord);
   }
   // A failed or unfinished connect keeps its fence and credential until its lease release is
@@ -563,7 +571,18 @@ async function verifyBrokerRelease(options: {
 }): Promise<VerifiedBrokerRelease | undefined> {
   const { location, record, host, binding } = options;
   const allocation = record ?? binding;
-  if (!allocation || record?.brokerReleased) return undefined;
+  if (!allocation) return undefined;
+  if (record?.brokerReleased) {
+    // The broker already ended the booking, but the local teardown left still uses its saved
+    // attachment credentials, so only a caller admitted to use the booking continues.
+    admitHostedCaller({ stateDir: location.stateDir, env: host.env, booking: record }, 'use');
+    return undefined;
+  }
+  const origin = 'origin' in allocation ? allocation.origin : allocation.baseUrl;
+  // Another identity is refused before live access can refresh or save its credentials. An
+  // unbound record still proves its owner through the broker lookup below.
+  const caller = readCloudCaller(location.stateDir, host.env, origin);
+  if (caller) assertCloudConnectionCaller(record ?? { origin }, caller);
   const access = await resolveHostedCloudAccess({
     env: host.env,
     stateDir: location.stateDir,
@@ -585,7 +604,7 @@ async function verifyBrokerRelease(options: {
     );
   });
   if (record) {
-    requireMatchingAccount(access, record);
+    assertCloudConnectionCaller(record, access);
     if (record.id && record.accountBinding !== undefined) {
       return { access, id: record.id, active: true };
     }
@@ -630,10 +649,22 @@ function cloudBindingForTeardown(
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.sessionMismatch.reason);
   }
   const binding = state?.cloudSession;
-  if (binding && record && (binding.generation !== record.generation || binding.id !== record.id)) {
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  }
+  if (binding && record && !samePairedBooking(binding, record)) throw unpairedBooking();
   return binding;
+}
+
+/**
+ * The saved connection and its record name different bookings, so no credential can be checked
+ * against the booking that teardown would end. A local forget, which uses no saved credential,
+ * recovers.
+ */
+function unpairedBooking(): AppError {
+  const error = cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  error.details = {
+    ...error.details,
+    hint: `The saved connection and its record name different bookings. Run agent-device disconnect --forget --session <name> with the same --state-dir as this command, then connect again. ${CLOUD_CONNECTION_DROP_CREDENTIAL_HINT} The rental may continue until its deadline.`,
+  };
+  return error;
 }
 
 const FORGET_TEARDOWN_TIMEOUT_MS = 1000;
@@ -647,6 +678,17 @@ export async function forgetCloudConnection(options: {
   const { client, location, state, host } = options;
   const hasFiles = admitCloudConnectionFilesForForget(location);
   const binding = cloudBindingForTeardown(location, state, null);
+  // The record names the booking's identity, else the saved state names its origin. Forget refuses
+  // only a credential that verifiably names another identity, so an unreadable, unbound or unpaired
+  // booking can still be cleared locally. Its saved credentials serve only the paired record.
+  const record = readCloudConnectionQuietly(location);
+  const booking = record ?? (binding && { origin: binding.baseUrl });
+  const { mayUseSavedCredentials } =
+    booking || hasFiles
+      ? admitHostedCaller({ stateDir: location.stateDir, env: host.env, booking }, 'clear')
+      : { mayUseSavedCredentials: false };
+  const usesSavedCredentials =
+    mayUseSavedCredentials && record !== null && samePairedBooking(binding, record);
   const hostedState =
     state && (binding || isLegacyCloudProfile(location.stateDir, state.remoteConfigPath))
       ? state
@@ -654,7 +696,7 @@ export async function forgetCloudConnection(options: {
   if (!hasFiles && !hostedState) return null;
   const [daemonStateDir] = await Promise.all([
     stopHostedDaemonForForget(location, binding, host),
-    binding?.transport === 'agent-device-daemon'
+    binding?.transport === 'agent-device-daemon' && usesSavedCredentials
       ? settleWithin(
           () => releaseProxyFrontTeardownLease(client, location, hostedState),
           FORGET_TEARDOWN_TIMEOUT_MS,

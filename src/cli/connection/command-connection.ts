@@ -15,6 +15,7 @@ import {
   claimRemoteConnectionState,
   readRemoteConnectionDefault,
   readRemoteConnectionState,
+  matchesRequestedRemoteConfig,
   requireLeasedConnectionSession,
   resolveRemoteConnectionDefaults,
   type RemoteConnectionState,
@@ -22,6 +23,7 @@ import {
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { readCloudConnection } from './cloud-connection-record.ts';
+import { admitPairedHostedCaller } from './cloud-access.ts';
 import { selectCloudSessionPath } from './connect-provider-adapters.ts';
 
 /** The session a hosted cloud connect books, and bare commands then use, when no session is named. */
@@ -155,6 +157,16 @@ export function resolveCommandConnection(
   const storedState = options.readDefaults
     ? (selected ?? readRemoteConnectionDefault({ stateDir: paths.baseDir, session: flags.session }))
     : null;
+  // Only the booking the command uses is admitted: another profile's record is set aside, and an
+  // unselected booking needs its session named first.
+  if (storedState?.cloudSession && matchesRequestedRemoteConfig(storedState, request)) {
+    requireLeasedConnectionSession(storedState, flags.session);
+    admitPairedHostedCaller(
+      { stateDir: paths.baseDir, session: storedState.session },
+      storedState.cloudSession,
+      host.env,
+    );
+  }
   const defaults = resolveRemoteConnectionDefaults({
     ...request,
     state: storedState,
@@ -218,6 +230,7 @@ function resolveMaterializingConnection(
     storedState,
     session: merged.session ?? 'default',
     requestedSession: flags.session,
+    env: host.env,
   });
   // The discovery record can point at a profile that redirects the state directory. Once that
   // happens, only the record from the effective directory supplies connection defaults.
@@ -253,12 +266,21 @@ function selectCommandRecord(options: {
   storedState: RemoteConnectionState | null;
   session: string;
   requestedSession: string | undefined;
+  env: HostEnvironment['env'];
 }): RemoteConnectionState | null {
   const { daemonPaths, redirected, storedState, session, requestedSession } = options;
   if (!redirected) return storedState?.session === session ? storedState : null;
   admitDaemonStateRoot({ paths: daemonPaths, mode: 'repair' });
   const selected = readRemoteConnectionState({ stateDir: daemonPaths.baseDir, session });
   if (selected) requireLeasedConnectionSession(selected, requestedSession);
+  // The redirected directory's booking is the one the command uses, so its identity is checked.
+  if (selected?.cloudSession) {
+    admitPairedHostedCaller(
+      { stateDir: daemonPaths.baseDir, session },
+      selected.cloudSession,
+      options.env,
+    );
+  }
   return selected;
 }
 

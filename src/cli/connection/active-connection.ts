@@ -6,6 +6,7 @@ import { parseCloudEndpoint } from '../cloud-origin.ts';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
+  type CloudConnectionRecord,
   type ConnectionLocation,
   type ProxyFrontAttachment,
   CLOUD_CONNECTION_REASONS,
@@ -14,18 +15,21 @@ import {
   readCloudConnection,
   withCloudConnectionOwner,
 } from './cloud-connection-record.ts';
+import { admitHostedCaller } from './cloud-access.ts';
 import {
   type CloudSessionBinding,
   readRemoteConnectionState,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 
+type ReleaseProxyFrontLease = (
+  state: RemoteConnectionState,
+  attachment: ProxyFrontAttachment,
+) => Promise<void>;
+
 export async function resolveCloudAdmission(options: {
   /** Ends the lease of an expired proxy front, through the hosted daemon that issued it. */
-  releaseProxyFrontLease?: (
-    state: RemoteConnectionState,
-    attachment: ProxyFrontAttachment,
-  ) => Promise<void>;
+  releaseProxyFrontLease?: ReleaseProxyFrontLease;
   command: string;
   usesSessions: boolean;
   forget?: boolean;
@@ -38,14 +42,55 @@ export async function resolveCloudAdmission(options: {
 }) {
   const { command, usesSessions, stateDir, session, binding } = options;
   if (!usesSessions || command === 'auth' || (command === 'disconnect' && options.forget)) return;
+  const sweep = () =>
+    sweepAdmittedExpiredBookings(stateDir, options.host, options.releaseProxyFrontLease);
+  if (command === 'connect' || command === 'connection' || command === 'disconnect') {
+    await sweep();
+    return;
+  }
+  const location = { stateDir, session: session ?? 'default' };
+  // `resolveCommandConnection` already admitted the caller to the selected booking.
+  await sweep();
+  return await admitSessionCommand(location, binding, options);
+}
+
+/** Admits a device command to its session's connection, and fences its dispatch by generation. */
+async function admitSessionCommand(
+  location: ConnectionLocation,
+  binding: CloudSessionBinding | undefined,
+  options: { remoteConfig?: string; remoteRoute?: boolean },
+) {
+  if (!binding && isLegacyCloudProfile(location.stateDir, options.remoteConfig)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Reconnect this session with connect cloud --force before using it.',
+    );
+  }
+  if (!binding) {
+    if (readCloudConnection(location)) {
+      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.ownsSession.reason);
+    }
+    if (!options.remoteRoute && !options.remoteConfig) return;
+  }
+  if (binding) await withCloudConnectionOwner(location, binding.generation, () => {});
+  return <T>(start: () => Promise<T>, _phase?: 'startup' | 'dispatch') =>
+    withCloudConnectionOwner(location, binding?.generation, start);
+}
+
+/** Clears what expired bookings left, for the bookings this caller is admitted to. */
+async function sweepAdmittedExpiredBookings(
+  stateDir: string,
+  host: HostEnvironment,
+  release: ReleaseProxyFrontLease | undefined,
+): Promise<void> {
   await cleanExpiredCloudAttachments(
     stateDir,
+    (record) => admitsExpiredBooking(stateDir, host.env, record),
     async (location, generation) => {
       const { stopHostedPluginDaemon } = await import('./cloud-plugin-attachment.ts');
-      await stopHostedPluginDaemon(location, generation, options.host);
+      await stopHostedPluginDaemon(location, generation, host);
     },
     async (location, attachment) => {
-      const release = options.releaseProxyFrontLease;
       const state = readRemoteConnectionState(location);
       if (!release || !state) return;
       try {
@@ -60,23 +105,20 @@ export async function resolveCloudAdmission(options: {
       }
     },
   );
-  if (command === 'connect' || command === 'connection' || command === 'disconnect') return;
-  if (!binding && isLegacyCloudProfile(stateDir, options.remoteConfig)) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Reconnect this session with connect cloud --force before using it.',
-    );
+}
+
+/** The sweep clears an expired booking only for a caller admitted to it. */
+function admitsExpiredBooking(
+  stateDir: string,
+  env: HostEnvironment['env'],
+  record: CloudConnectionRecord,
+): boolean {
+  try {
+    admitHostedCaller({ stateDir, env, booking: record }, 'use');
+    return true;
+  } catch {
+    return false;
   }
-  const location = { stateDir, session: session ?? 'default' };
-  if (!binding) {
-    if (readCloudConnection(location)) {
-      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.ownsSession.reason);
-    }
-    if (!options.remoteRoute && !options.remoteConfig) return;
-  }
-  if (binding) await withCloudConnectionOwner(location, binding.generation, () => {});
-  return <T>(start: () => Promise<T>, _phase?: 'startup' | 'dispatch') =>
-    withCloudConnectionOwner(location, binding?.generation, start);
 }
 
 export function isLegacyCloudProfile(stateDir: string, remoteConfig: string | undefined): boolean {
