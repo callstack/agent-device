@@ -104,12 +104,8 @@ test('a lease granted on another target fails connect before it commits', async 
     granted: 'tv',
     cleanup: 'released',
   });
-  // The connect releases the grant at once; its cleanup finds the lease already gone.
-  expect(failed.calls.map(({ command }) => command)).toEqual([
-    'lease_allocate',
-    'lease_release',
-    'lease_release',
-  ]);
+  // The connect releases the grant at once and clears its scope, so the cleanup sends no second.
+  expect(failed.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'lease_release']);
   expect(failed.calls[1]?.meta?.leaseId).toBe(failed.calls[0]?.meta?.leaseId);
   expect(brokerCalls(broker)).toEqual(['POST', 'DELETE']);
   expect(readCloudConnection(location)).toBeNull();
@@ -252,7 +248,11 @@ test('a lease refused after the broker ended the booking counts as released, so 
 test('a stalled off-target rollback release ends at the connect deadline and broker cleanup still runs', async () => {
   const env = cloudEnv();
   const location = locationOf(env);
-  const broker = stubCloudApi(proxyFrontDevice);
+  // A session that ends in 2 s ends the connect budget there, before the 5 s release cap.
+  const broker = stubCloudApi({
+    ...proxyFrontDevice,
+    deadlineAt: new Date(Date.now() + 2_000).toISOString(),
+  });
   const front = withLeaseAllocation(undefined, { target: 'tv' });
   let markStalled!: () => void;
   const stalled = new Promise<void>((resolve) => {
@@ -276,7 +276,7 @@ test('a stalled off-target rollback release ends at the connect deadline and bro
     },
   });
   await stalled;
-  await vi.advanceTimersByTimeAsync(300_001);
+  await vi.advanceTimersByTimeAsync(2_500);
   const failed = await connecting;
   expect(failed.code).toBe(1);
   const { error } = JSON.parse(failed.stdout);

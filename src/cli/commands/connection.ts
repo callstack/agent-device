@@ -9,7 +9,6 @@ import {
 import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
-  leaseReleaseWarning,
   type CloudConnection,
   type HostedPublication,
   type HostedReadiness,
@@ -636,7 +635,7 @@ async function disconnectCloud(
   client: ConnectionCommandParams['client'],
 ): Promise<boolean> {
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
-  const { cloudSessionId, leaseReleaseError } = await releaseCloudConnection({
+  const { cloudSessionId } = await releaseCloudConnection({
     ...connection,
     client,
   });
@@ -649,12 +648,8 @@ async function disconnectCloud(
       session,
       cloudSessionId,
       released: true,
-      ...(leaseReleaseError ? { leaseReleaseError } : {}),
     },
-    () =>
-      leaseReleaseError
-        ? `Ended cloud session "${session}". ${leaseReleaseWarning(session, leaseReleaseError)}`
-        : `Ended cloud session "${session}".`,
+    () => `Ended cloud session "${session}".`,
   );
   return true;
 }

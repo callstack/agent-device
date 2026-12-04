@@ -21,6 +21,7 @@ import {
   type PluginCloudAttachment,
 } from './cloud-attachment-schema.ts';
 import { asCloudRecord } from '../cloud-response.ts';
+import { leaseReleaseScope, withLeaseRelease } from './hosted-lease-release.ts';
 import {
   admitCloudCredentialDirectory,
   CLOUD_CONNECTION_REASONS,
@@ -214,7 +215,7 @@ function bindAttachmentFlags(
   const namesLease =
     attachment.kind !== 'agent-device-daemon' || (proxyFront && (owner || !!record.hostedLeaseId));
   const hostedLease = namesLease
-    ? hostedLeaseFor(location, session.generation, record, owner)
+    ? hostedLeaseFor(location, session.generation, { record, state: scope }, owner)
     : undefined;
   if (attachment.kind === 'plugin') {
     delete env.AGENT_DEVICE_CLOUD_API_KEY;
@@ -276,16 +277,22 @@ function probedDeviceSelector(
   return target.platform === 'ios' ? { udid: target.id } : { serial: target.id };
 }
 
-/** The lease id this generation names, saved before any allocation can use it. */
+/**
+ * The lease id this generation names, saved with its release scope before any allocation can use
+ * it: a front that allocates but loses its reply still leaves a lease that a later cleanup can end.
+ */
 function hostedLeaseFor(
   location: ConnectionLocation,
   generation: string,
-  record: CloudConnectionRecord,
+  { record, state }: { record: CloudConnectionRecord; state: RemoteConnectionState },
   owner: boolean,
 ): HostedConnectionLease {
   const id = record.hostedLeaseId ?? randomBytes(16).toString('hex');
   if (record.hostedLeaseId === undefined)
-    writeCloudConnection(location, { ...record, hostedLeaseId: id });
+    writeCloudConnection(location, {
+      ...withLeaseRelease(record, leaseReleaseScope(id, { ...state, deviceKey: undefined })),
+      hostedLeaseId: id,
+    });
   return {
     id,
     replaceSettled: (settled) =>
@@ -311,12 +318,14 @@ function replaceHostedLeaseIdLocked(
   settledId: string,
   owner: boolean,
 ): string {
-  const { record } = readOwnedGeneration(location, generation, owner);
+  const { record, state } = readOwnedGeneration(location, generation, owner);
   const currentId = record.hostedLeaseId;
   if (!currentId) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   if (currentId !== settledId) return currentId;
   const hostedLeaseId = randomBytes(16).toString('hex');
-  writeCloudConnection(location, { ...record, hostedLeaseId });
+  // The front settled the old id, so the replacement takes over its release scope.
+  const scope = leaseReleaseScope(hostedLeaseId, { ...state, deviceKey: undefined });
+  writeCloudConnection(location, { ...withLeaseRelease(record, scope, settledId), hostedLeaseId });
   return hostedLeaseId;
 }
 

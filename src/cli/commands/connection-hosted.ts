@@ -10,10 +10,7 @@ import {
   type CloudSessionBinding,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import {
-  parseLeaseDeviceKey,
-  remoteSessionRequiredError,
-} from '@agent-device/contracts/lease-scope';
+import { remoteSessionRequiredError } from '@agent-device/contracts/lease-scope';
 import {
   matchesHostedCloudAccount,
   resolveHostedCloudAccess,
@@ -47,7 +44,6 @@ import {
   CLOUD_CONNECTION_REASONS,
   cloudSessionEnded,
   readCloudConnection,
-  readProxyFrontAttachment,
   refuseContendedConnection,
   withConnectionLock,
   writeCloudConnection,
@@ -61,8 +57,9 @@ import {
   commitHostedGeneration,
   forgetUncommittedGeneration,
   openHostedGeneration,
+  drainProxyFrontLeases,
+  leaseReleaseUnconfirmed,
   releaseCloudConnection,
-  type CloudConnectionRelease,
   type OpenedHostedGeneration,
 } from '../connection/cloud-connect.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
@@ -80,14 +77,14 @@ import {
   removeGeneratedRemoteConfigIfUnused,
   requireConnectionTarget,
 } from '../connection/generated-config.ts';
-import { writeStderr } from '../process-exit.ts';
-import { isUnexpectedCloudApiAnswer } from '../cloud-response.ts';
 import {
-  acquireConnectionLease,
-  createLeaseLedger,
-  releaseProxyFrontConnectionLease,
-  type LeaseLedger,
-} from './connection-lease-transaction.ts';
+  daemonLeaseReleaser,
+  holdGrantedLease,
+  leaseReleaseTimeout,
+  rollbackOffTargetGrant,
+} from '../connection/hosted-lease-release.ts';
+import { isUnexpectedCloudApiAnswer } from '../cloud-response.ts';
+import { acquireConnectionLease, createLeaseLedger } from './connection-lease-transaction.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 import { reconcileHostedLease } from './connection-runtime.ts';
 import type { ResolvedConnectProfile } from '../connection/connect-provider-adapters.ts';
@@ -119,16 +116,6 @@ type WriteRevalidated = (
   state: RemoteConnectionState,
   readiness: HostedReadiness,
 ) => Promise<boolean>;
-
-export function leaseReleaseWarning(session: string, leaseReleaseError: string): string {
-  return `Warning: the proxy front for session "${session}" did not confirm its lease release (${leaseReleaseError}); the lease ends when its heartbeats stop.`;
-}
-
-function warnLeaseReleaseFailure(release: CloudConnectionRelease, session: string): void {
-  if (release.leaseReleaseError) {
-    writeStderr(`${leaseReleaseWarning(session, release.leaseReleaseError)}\n`);
-  }
-}
 
 /**
  * `connect cloud`: authenticate first, then spend one budget on the lock, allocation, lease,
@@ -199,10 +186,7 @@ export async function connectHostedCloud(
         }
         // A forced hosted replacement ends the previous allocation before it creates the next one.
         if (record || previous?.cloudSession) {
-          warnLeaseReleaseFailure(
-            await releaseCloudConnection({ ...connection, client: params.client }),
-            location.session,
-          );
+          await releaseCloudConnection({ ...connection, client: params.client });
         }
         return await connectCloudProfile(params, location, { request, access, budget, ...options });
       },
@@ -297,7 +281,10 @@ async function closeWithin(
   location: ConnectionLocation,
   access: HostedCloudAccess,
 ): Promise<'released' | 'unconfirmed'> {
-  const close = () => closeHostedGeneration(location, access, () => releaseLease(params, location));
+  const close = () =>
+    closeHostedGeneration(location, access, (brokerEnded) =>
+      releaseLease(params, location, brokerEnded),
+    );
   const outcome = await settleWithin(close, CLEANUP_TIMEOUT_MS).catch(() => undefined);
   return outcome?.kind === 'settled' ? outcome.value : 'unconfirmed';
 }
@@ -386,6 +373,7 @@ async function publishHostedGeneration(options: {
     session: session.binding,
   });
   const observed = await observeBoundGuest(params, bound, candidate, budget, {
+    location,
     // The grant is saved at once, so a stop releases the exact lease.
     onGranted: (state) => writeRemoteConnectionState({ stateDir: location.stateDir, state }),
   });
@@ -403,28 +391,24 @@ async function publishHostedGeneration(options: {
 const LEASE_RELEASE_TIMEOUT_MS = 5_000;
 
 /**
- * Ends the lease an uncommitted generation holds: the proxy-front grant, by its granted or
- * proposed id, or the attachment daemon. Throws when the release is not confirmed.
+ * Ends the leases an uncommitted generation holds: every saved proxy-front scope, granted or only
+ * proposed, or the attachment daemon. Throws when a release is not confirmed.
  */
 async function releaseLease(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
+  brokerEnded: () => Promise<boolean>,
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   const state = readRemoteConnectionState(location);
-  const proxyFront = readProxyFrontAttachment(location);
-  const leaseId = state?.leaseId ?? record?.hostedLeaseId;
-  if (proxyFront && state?.cloudSession && leaseId) {
-    const release = await releaseProxyFrontConnectionLease(
-      params.client,
-      { ...state, leaseId },
-      proxyFront,
-      LEASE_RELEASE_TIMEOUT_MS,
-    );
-    if (!release.released && !release.absent) {
-      throw new AppError('COMMAND_FAILED', 'The proxy front did not confirm the lease release.');
-    }
-  }
+  const drain = await drainProxyFrontLeases({
+    client: params.client,
+    location,
+    state,
+    brokerEnded,
+    timeoutMs: LEASE_RELEASE_TIMEOUT_MS,
+  });
+  if (!drain.confirmed) throw leaseReleaseUnconfirmed(drain);
   const transport = state?.cloudSession?.transport;
   if (record && transport === 'plugin') {
     await stopHostedPluginDaemon(location, record.generation, params.host);
@@ -436,7 +420,11 @@ async function observeBoundGuest(
   bound: BoundCloudAttachment,
   state: RemoteConnectionState,
   budget: ConnectBudget,
-  options: { onGranted?: (state: RemoteConnectionState) => void; expectedId?: string } = {},
+  options: {
+    location: ConnectionLocation;
+    onGranted?: (state: RemoteConnectionState) => void;
+    expectedId?: string;
+  },
 ) {
   const platform = params.flags.platform;
   if (platform !== 'ios' && platform !== 'android') {
@@ -449,10 +437,9 @@ async function observeBoundGuest(
   if (leased) {
     writeConnectProgress('waiting for lease', budget);
     budget.assertOpen('lease');
-    const acquired = await acquireReadinessLease(client, bound, state, platform, budget);
+    const acquired = await acquireReadinessLease(client, bound, state, platform, budget, options);
     nextState = acquired.state;
     leasedId = acquired.flags.udid ?? acquired.flags.serial;
-    options.onGranted?.(nextState);
   }
   writeConnectProgress('checking device', budget);
   const target = await observeHostedGuest(client, {
@@ -465,32 +452,6 @@ async function observeBoundGuest(
   return { state: nextState, target };
 }
 
-/**
- * The lease names its device as `<platform>:<target>:<id>`. A device on another target is one that
- * no command of this connection can see, so connect stops before it commits. A lease this call
- * allocated is released here, before any caller could lose its id.
- */
-async function releaseOffTargetGrant(
-  leaseLedger: LeaseLedger,
-  state: RemoteConnectionState,
-): Promise<void> {
-  const granted = parseLeaseDeviceKey(state.deviceKey)?.target;
-  const bound = state.target ?? 'mobile';
-  if (granted === undefined || granted === bound) return;
-  const failure = new AppError(
-    'COMMAND_FAILED',
-    `The hosted lease granted a ${granted} device, but this connection is bound to ${bound}.`,
-    {
-      reason: HOSTED_READINESS_REASONS.targetMismatch.reason,
-      stage: 'lease',
-      target: bound,
-      granted,
-    },
-  );
-  if (state.leaseId) await leaseLedger.end(state.leaseId, failure);
-  throw failure;
-}
-
 /** Takes or renews the lease within the budget: allocation and heartbeat stop with it. */
 async function acquireReadinessLease(
   client: AgentDeviceClient,
@@ -498,27 +459,44 @@ async function acquireReadinessLease(
   savedState: RemoteConnectionState,
   platform: 'ios' | 'android',
   budget: ConnectBudget,
+  grant: {
+    location: ConnectionLocation;
+    onGranted?: (state: RemoteConnectionState) => void;
+  },
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {
   const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
   // As in command dispatch: a saved lease that the generation no longer names is not renewed.
   const state = reconcileHostedLease(savedState, flags, bound.hostedLease?.id);
   // `--device` and `--os` choose the model of a new lease; a granted lease names its device.
   if (state.leaseId) Object.assign(flags, { device: undefined, osVersion: undefined });
-  const leaseLedger = createLeaseLedger();
+  const leaseClient = withSignal(client, budget.signal);
   try {
     // Allocates as the first `open` would, without an app: connect never sends `open` itself.
     const acquired = await acquireConnectionLease({
       command: PUBLIC_COMMANDS.open,
-      client: withSignal(client, budget.signal),
+      client: leaseClient,
       state,
       nextFlags: flags,
       positionals: [],
-      leaseLedger,
+      leaseLedger: createLeaseLedger(),
       env: bound.host.env,
       hostedLease: bound.hostedLease,
       savedState: state.leaseId ? state : undefined,
     });
-    await releaseOffTargetGrant(leaseLedger, acquired.state);
+    // Every grant is saved before it is validated, so no failure below can lose its id.
+    if (savedState.cloudSession) {
+      holdGrantedLease(grant.location, savedState.cloudSession.generation, acquired.state);
+    }
+    grant.onGranted?.(acquired.state);
+    await rollbackOffTargetGrant({
+      location: grant.location,
+      state: acquired.state,
+      release: daemonLeaseReleaser(leaseClient, {
+        daemonBaseUrl: bound.flags.daemonBaseUrl,
+        daemonAuthToken: bound.flags.daemonAuthToken,
+        daemonTransport: bound.flags.daemonTransport,
+      }),
+    });
     return { state: acquired.state, flags };
   } catch (error) {
     const stop = budget.stopError('lease', error);
@@ -546,7 +524,7 @@ function withSignal(client: AgentDeviceClient, signal: AbortSignal): AgentDevice
       release: (options) =>
         client.leases.release({
           ...options,
-          signal: AbortSignal.any([signal, AbortSignal.timeout(LEASE_RELEASE_TIMEOUT_MS)]),
+          signal: AbortSignal.any([signal, leaseReleaseTimeout(LEASE_RELEASE_TIMEOUT_MS)]),
         }),
     },
   };
@@ -624,6 +602,15 @@ async function revalidateHostedConnection(
   const renewal = { location, state, binding, access: options.access, params, budget };
   const plugin = binding.transport === 'plugin';
   let renewed = plugin && (await settlePluginAttachment(renewal));
+  // A grant an earlier connect could not roll back is released now; the current lease stays.
+  await drainProxyFrontLeases({
+    client: params.client,
+    location,
+    state,
+    brokerEnded: async () => false,
+    timeoutMs: LEASE_RELEASE_TIMEOUT_MS,
+    select: ({ leaseId }) => leaseId !== record.hostedLeaseId && leaseId !== state.leaseId,
+  });
   const observe = async () => {
     const bound = await bindOwnedCloudAttachment({
       host: params.host,
@@ -632,6 +619,7 @@ async function revalidateHostedConnection(
       session: binding,
     });
     return await observeBoundGuest(params, bound, state, budget, {
+      location,
       expectedId: record.target?.id,
     });
   };

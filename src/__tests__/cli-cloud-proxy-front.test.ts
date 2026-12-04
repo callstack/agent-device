@@ -295,7 +295,7 @@ test('disconnect sends no lease release for a daemon attachment without the prox
   expect(disconnected.calls).toEqual([]);
 });
 
-test('a failed proxy-front lease release still ends disconnect and removes the attachment', async () => {
+test('a failed proxy-front lease release keeps the connection until a disconnect confirms it', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
   const front = withLeaseAllocation();
@@ -316,9 +316,20 @@ test('a failed proxy-front lease release still ends disconnect and removes the a
       error: { code: 'COMMAND_FAILED', message: 'the proxy front is unreachable' },
     }),
   });
-  expect(disconnected.code, disconnected.stderr || disconnected.stdout).toBeNull();
-  expect(JSON.parse(disconnected.stdout).data.leaseReleaseError).toContain('unreachable');
+  expect(disconnected.code).toBe(1);
+  expect(JSON.parse(disconnected.stdout).error.details).toMatchObject({
+    reason: 'cloud_lease_release_unconfirmed',
+    cause: 'the proxy front is unreachable',
+  });
+  expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(true);
+  expect(readRemoteConnectionState(locationOf(env))?.leaseId).toBeTypeOf('string');
+
+  // The broker already ended the booking; the retry needs only the lease release.
+  const retried = await runCliCapture(['disconnect', '--json'], { env, sendToDaemon: front });
+  expect(retried.code, retried.stdout).toBeNull();
+  expect(retried.calls.map(({ command }) => command)).toEqual(['lease_release']);
   expect(fs.existsSync(cloudAttachmentPath(locationOf(env)))).toBe(false);
+  expect(readCloudConnection(locationOf(env))).toBeNull();
 });
 
 test('a proxy-front command ignores a lease id passed on its command line', async () => {
@@ -342,7 +353,7 @@ test('a proxy-front command ignores a lease id passed on its command line', asyn
   ).toBeNull();
 });
 
-test('a connect replacement whose proxy-front lease release fails prints the warning', async () => {
+test('a connect replacement whose proxy-front lease release fails keeps the connection', async () => {
   const env = cloudEnv();
   stubCloudApi(proxyFrontDevice);
   const front = withLeaseAllocation();
@@ -363,7 +374,10 @@ test('a connect replacement whose proxy-front lease release fails prints the war
       error: { code: 'COMMAND_FAILED', message: 'the proxy front is unreachable' },
     }),
   });
-  expect(replaced.stderr).toContain('did not confirm its lease release');
-  expect(replaced.stderr).toContain('unreachable');
-  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
+  expect(replaced.code).toBe(1);
+  expect(JSON.parse(replaced.stdout).error.details.reason).toBe('cloud_lease_release_unconfirmed');
+  expect(replaced.calls.map(({ command }) => command)).toEqual(['lease_release']);
+  expect(
+    (await runCliCapture(['disconnect', '--json'], { env, sendToDaemon: front })).code,
+  ).toBeNull();
 });

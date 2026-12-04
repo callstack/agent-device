@@ -38,7 +38,7 @@ import {
 } from './cloud-connection-record.ts';
 import { hostedPluginDaemonDir, stopHostedPluginDaemon } from './cloud-plugin-attachment.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
-import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
+import { daemonLeaseReleaser, drainHostedLeases, type LeaseDrain } from './hosted-lease-release.ts';
 import {
   hostedCloudAccountBinding,
   matchesHostedCloudAccount,
@@ -150,7 +150,7 @@ export function commitHostedGeneration(
 export async function closeHostedGeneration(
   location: ConnectionLocation,
   access: HostedCloudAccess,
-  releaseLease: () => Promise<void>,
+  releaseLease: (brokerEnded: () => Promise<boolean>) => Promise<void>,
 ): Promise<'released' | 'unconfirmed'> {
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return 'released';
@@ -158,24 +158,25 @@ export async function closeHostedGeneration(
     // The fence goes up before any cleanup step: no command uses the candidate state after this.
     writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
   }
+  // A confirmed end is saved at once, so a later absence of that booking counts as released.
+  const brokerEnd = record.brokerReleased
+    ? Promise.resolve()
+    : endBrokerSession(access, record).then(() => {
+        const current = readCloudConnectionQuietly(location);
+        if (current?.generation === record.generation) persistBrokerRelease(location, current);
+      });
+  // Both run at once. The broker end can revoke the token before the release arrives; the lease
+  // drain then waits for that end before it counts a refused token as released.
   const [lease, broker] = await Promise.allSettled([
-    releaseLease(),
-    // A confirmed end is saved at once, so a later absence of that booking counts as released.
-    record.brokerReleased
-      ? Promise.resolve()
-      : endBrokerSession(access, record).then(() => {
-          const current = readCloudConnectionQuietly(location);
-          if (current?.generation === record.generation) persistBrokerRelease(location, current);
-        }),
+    releaseLease(() =>
+      brokerEnd.then(
+        () => true,
+        () => false,
+      ),
+    ),
+    brokerEnd,
   ]);
-  if (broker.status !== 'fulfilled') return 'unconfirmed';
-  // A booking the broker ended takes the lease's authority with it. Its end may revoke the token
-  // before the concurrent release arrives, so a refused token counts as released.
-  return lease.status === 'fulfilled' || isAuthRefusal(lease.reason) ? 'released' : 'unconfirmed';
-}
-
-function isAuthRefusal(error: unknown): boolean {
-  return error instanceof AppError && error.code === 'UNAUTHORIZED';
+  return lease.status === 'fulfilled' && broker.status === 'fulfilled' ? 'released' : 'unconfirmed';
 }
 
 /**
@@ -272,36 +273,42 @@ function markCloudConnectionClosing(
   writeCloudConnection(location, record);
 }
 
-export type CloudConnectionRelease = {
-  cloudSessionId?: string;
-  /** Set when a proxy front did not confirm its lease release. Its lease ends by TTL instead. */
-  leaseReleaseError?: string;
-};
+export type CloudConnectionRelease = { cloudSessionId?: string };
 
-/** Returns the release failure to report, if any. A front without state has no lease id to release. */
-async function releaseProxyFrontTeardownLease(
-  client: AgentDeviceClient,
-  location: ConnectionLocation,
-  state: RemoteConnectionState | null,
-): Promise<string | undefined> {
+/**
+ * Drains the proxy-front leases a generation still holds, with the attachment token, through the
+ * shared drain. Without a proxy front there is no front lease to release.
+ */
+export async function drainProxyFrontLeases(options: {
+  client: AgentDeviceClient;
+  location: ConnectionLocation;
+  state: RemoteConnectionState | null;
+  brokerEnded: () => Promise<boolean>;
+  timeoutMs?: number;
+  select?: Parameters<typeof drainHostedLeases>[0]['select'];
+}): Promise<LeaseDrain> {
+  const { client, location, timeoutMs } = options;
   const proxyFront = readProxyFrontAttachment(location);
-  if (!proxyFront) return undefined;
-  if (!state) {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'proxy_front_attachment_without_state',
-      data: { session: location.session },
-    });
-    return undefined;
-  }
-  try {
-    const release = await releaseProxyFrontConnectionLease(client, state, proxyFront);
-    return state.leaseId && !release.released && !release.absent
-      ? 'the proxy front did not confirm the lease release'
-      : undefined;
-  } catch (error) {
-    return errorMessage(error);
-  }
+  if (!proxyFront) return { confirmed: true, outstanding: [] };
+  const route = {
+    daemonBaseUrl: proxyFront.daemonBaseUrl,
+    daemonAuthToken: proxyFront.daemonAuthToken,
+    daemonTransport: 'http' as const,
+  };
+  return await drainHostedLeases({
+    ...options,
+    release: daemonLeaseReleaser(client, route, timeoutMs),
+  });
+}
+
+/** The refusal of a teardown that would drop a lease the front has not confirmed released. */
+export function leaseReleaseUnconfirmed(drain: LeaseDrain): AppError {
+  return new AppError('COMMAND_FAILED', 'The proxy front did not confirm the lease release.', {
+    reason: CLOUD_CONNECTION_REASONS.leaseReleaseUnconfirmed.reason,
+    leaseIds: drain.outstanding,
+    ...(drain.error ? { cause: drain.error } : {}),
+    hint: `Retry agent-device disconnect --session <name> once the proxy front is reachable. ${CLOUD_CONNECTION_FORGET_HINT}`,
+  });
 }
 
 function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {
@@ -390,15 +397,23 @@ export async function releaseCloudConnection(options: {
     if (proofRecord) persistBrokerRelease(location, proofRecord);
   }
   markCloudConnectionClosing(location, record);
-  // The lease release needs the attachment token. If it fails, the front ends the lease by TTL.
-  const leaseReleaseError = await releaseProxyFrontTeardownLease(client, location, state);
+  // The lease release needs the attachment token, so local state stays until every lease is
+  // confirmed released. An ended booking takes the lease's authority with it.
+  const brokerEnded = !!releasedId || !!readCloudConnectionQuietly(location)?.brokerReleased;
+  const drain = await drainProxyFrontLeases({
+    client,
+    location,
+    state,
+    brokerEnded: async () => brokerEnded,
+  });
+  if (!drain.confirmed) throw leaseReleaseUnconfirmed(drain);
   removeCloudAttachment(location);
   const daemonGeneration =
     binding?.transport === 'agent-device-daemon' ? undefined : (record ?? binding)?.generation;
   await stopHostedPluginDaemon(location, daemonGeneration, host);
   await stopMetroCleanup(binding ? state?.metro : undefined);
   removeCloudState(location, state, record);
-  return { cloudSessionId: releasedId ?? record?.id, leaseReleaseError };
+  return { cloudSessionId: releasedId ?? record?.id };
 }
 
 function persistBrokerRelease(location: ConnectionLocation, record: CloudConnectionRecord): void {
@@ -528,9 +543,15 @@ export async function forgetCloudConnection(options: {
     stopHostedDaemonForForget(location, binding, host),
     binding?.transport === 'agent-device-daemon'
       ? settleWithin(
-          () => releaseProxyFrontTeardownLease(client, location, hostedState),
+          () =>
+            drainProxyFrontLeases({
+              client,
+              location,
+              state: hostedState,
+              brokerEnded: async () => false,
+            }),
           FORGET_TEARDOWN_TIMEOUT_MS,
-        )
+        ).catch(() => undefined)
       : undefined,
     settleWithin(() => stopMetroCleanup(hostedState?.metro), FORGET_TEARDOWN_TIMEOUT_MS).catch(
       () => undefined,

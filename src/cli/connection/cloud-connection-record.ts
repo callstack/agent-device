@@ -17,6 +17,7 @@ import {
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
+import type { LeaseBackend } from '@agent-device/kernel/contracts';
 import { asCloudRecord } from '../cloud-response.ts';
 import type { CloudSessionRequest } from './cloud-session-api.ts';
 import { parseCloudAttachment, type CloudAttachment } from './cloud-attachment-schema.ts';
@@ -44,6 +45,8 @@ export const CLOUD_CONNECTION_REASONS = {
   changed: { reason: 'cloud_connection_changed' },
   // The cloud did not confirm that the session an unfinished connect left has ended.
   rollbackFailed: { reason: 'cloud_connect_rollback_failed' },
+  // The proxy front did not confirm the release of a lease the connection still holds.
+  leaseReleaseUnconfirmed: { reason: 'cloud_lease_release_unconfirmed' },
   // The cloud returned a different session ID for the same request.
   idChanged: { reason: 'cloud_session_id_changed' },
   // A direct and a hosted connection cannot replace each other under one session name.
@@ -51,6 +54,20 @@ export const CLOUD_CONNECTION_REASONS = {
 } as const satisfies ReasonTable<'cloud sessions'>;
 
 export type ConnectionLocation = { stateDir: string; session: string };
+
+/**
+ * Everything a release of one proxy-front lease names: the exact lease id and the scope it was
+ * proposed or granted under. `deviceKey` (`<platform>:<target>:<id>`) is known once granted.
+ */
+export type LeaseReleaseScope = {
+  leaseId: string;
+  tenant: string;
+  runId: string;
+  leaseBackend?: LeaseBackend;
+  leaseProvider?: string;
+  clientId?: string;
+  deviceKey?: string;
+};
 
 export type CloudConnectionRecord = {
   session: string;
@@ -63,6 +80,11 @@ export type CloudConnectionRecord = {
   id?: string;
   deadlineAt?: string;
   hostedLeaseId?: string;
+  /**
+   * The leases this generation proposed or was granted and has not yet seen released or absent.
+   * Absent on a record saved before scopes were tracked; then the saved state names the lease.
+   */
+  leaseReleases?: LeaseReleaseScope[];
   /** A hash of the device assignment that the plugin read at connect; a renewal must keep it. */
   assignment?: string;
   /**
@@ -265,6 +287,7 @@ function isCloudConnectionRecord(
       (field) => record[field] === undefined || typeof record[field] === 'string',
     ) &&
     hasValidRefreshMarker(record.attachmentRefresh) &&
+    hasValidLeaseReleases(record.leaseReleases) &&
     (record.brokerReleased === undefined || record.brokerReleased === true) &&
     (record.rollback === undefined || record.rollback === true) &&
     hasValidReadinessFields(record) &&
@@ -292,6 +315,22 @@ export function readCloudConnection(location: ConnectionLocation): CloudConnecti
         : undefined;
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.recordUnreadable.reason, ioCode);
   }
+}
+
+function hasValidLeaseReleases(scopes: unknown): boolean {
+  return (
+    scopes === undefined ||
+    (Array.isArray(scopes) &&
+      scopes.every((scope) => {
+        const entry = asCloudRecord(scope);
+        return (
+          ['leaseId', 'tenant', 'runId'].every((field) => typeof entry?.[field] === 'string') &&
+          ['leaseBackend', 'leaseProvider', 'clientId', 'deviceKey'].every(
+            (field) => entry?.[field] === undefined || typeof entry[field] === 'string',
+          )
+        );
+      }))
+  );
 }
 
 function hasValidRefreshMarker(marker: unknown): boolean {
