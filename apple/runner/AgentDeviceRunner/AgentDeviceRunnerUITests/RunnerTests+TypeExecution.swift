@@ -140,19 +140,7 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: message))
       }
     }
-#if os(iOS) && targetEnvironment(simulator)
-    let accessibilityValueResult = try fillThroughAccessibilityValue(
-      app: activeApp,
-      target: target,
-      text: text,
-      delaySeconds: delaySeconds,
-      mode: textEntryMode,
-      commandId: command.commandId
-    )
-#else
-    let accessibilityValueResult: TextEntryResult? = nil
-#endif
-    let textResult = try accessibilityValueResult ?? typeTextReliably(
+    let textResult = try typeTextReliably(
       app: activeApp,
       target: target,
       text: text,

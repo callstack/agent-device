@@ -2,7 +2,6 @@
 
 #import "RunnerObjCExceptionCatcher.h"
 #import "RunnerAXSnapshotBridge.h"
-#import "RunnerAXTextValue.h"
 #import "RunnerSimulatorTouch.h"
 #import "RunnerSnapshotBridge.h"
 #import "RunnerSynthesizedGesture.h"
