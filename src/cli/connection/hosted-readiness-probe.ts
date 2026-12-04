@@ -2,7 +2,10 @@ import { AppError } from '@agent-device/kernel/errors';
 import { sleep } from '@agent-device/host-kit/retry';
 import { TEXT_SIZE_CATEGORIES } from '@agent-device/contracts/settings-catalog';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import type { AgentDeviceRequestOverrides } from '@agent-device/contracts/client';
+import type {
+  AgentDeviceDevice,
+  AgentDeviceRequestOverrides,
+} from '@agent-device/contracts/client';
 import {
   HOSTED_READINESS_REASONS,
   type ConnectBudget,
@@ -68,12 +71,13 @@ export async function observeHostedGuest(
   } & ({ leasedId: string | undefined } | { expectedId: string | undefined }),
 ): Promise<ProbedTarget> {
   const { platform, scope, budget } = options;
-  const id =
+  const listed =
     'leasedId' in options
-      ? options.leasedId
+      ? undefined
       : await retryProbe(budget, (signal) =>
           resolveSingleTarget(client, platform, scope, signal, options.expectedId),
         );
+  const id = 'leasedId' in options ? options.leasedId : listed?.id;
   const target = { ...scope, platform, ...selector(platform, id) };
   // The first read the bound provider supports answers. A provider refuses one it does not declare
   // with a typed unsupported code before it touches the device, so the next read is tried then.
@@ -86,7 +90,12 @@ export async function observeHostedGuest(
       if (index === reads.length - 1 || !isProbeUnsupported(error)) throw error;
     }
   }
-  return Object.freeze({ platform, ...(id ? { id } : {}) });
+  return Object.freeze({
+    platform,
+    ...(id ? { id } : {}),
+    ...(listed?.model || listed?.name ? { name: listed.model || listed.name } : {}),
+    ...(listed?.osVersion ? { osVersion: listed.osVersion } : {}),
+  });
 }
 
 type ReadTarget = ProbeScope & { platform: 'ios' | 'android'; udid?: string; serial?: string };
@@ -134,15 +143,16 @@ async function resolveSingleTarget(
   scope: ProbeScope,
   signal: AbortSignal,
   expectedId: string | undefined,
-): Promise<string> {
+): Promise<Pick<AgentDeviceDevice, 'id' | 'name' | 'model' | 'osVersion'>> {
   const devices = await client.devices.list({ ...scope, platform, signal });
   const foreign = devices.filter(
     (device) => device.platform !== platform || device.kind === 'device',
   );
   const candidates = devices.filter((device) => !foreign.includes(device));
   const booted = candidates.filter((device) => device.booted === true);
-  const only = booted.length === 1 ? booted[0]!.id : undefined;
-  if (only !== undefined && (expectedId === undefined || only === expectedId)) return only;
+  const onlyDevice = booted.length === 1 ? booted[0] : undefined;
+  const only = onlyDevice?.id;
+  if (onlyDevice && (expectedId === undefined || only === expectedId)) return onlyDevice;
   if (only !== undefined || booted.length > 1 || (candidates.length === 0 && foreign.length > 0)) {
     throw new AppError(
       'COMMAND_FAILED',

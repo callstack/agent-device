@@ -72,7 +72,7 @@ test('an unleased route reads text size from the single booted device it found',
     budget,
     expectedId: undefined,
   });
-  expect(target).toEqual({ platform: 'android', id: 'emulator-5554' });
+  expect(target).toEqual({ platform: 'android', id: 'emulator-5554', name: 'Pixel' });
   expect(update).toHaveBeenCalledWith(
     expect.objectContaining({
       setting: 'text-size',
@@ -125,6 +125,20 @@ test('a revalidation that finds another device fails as target_mismatch', async 
   budget.dispose();
 });
 
+test('the listed model and OS version name the device that answered', async () => {
+  const { client } = fakeClient({ devices: [[device({ model: 'Pixel 9', osVersion: '16' })]] });
+  const budget = startConnectBudget({ totalMs: 240_000 });
+  await expect(
+    observeHostedGuest(client, { platform: 'android', scope, budget, expectedId: undefined }),
+  ).resolves.toEqual({
+    platform: 'android',
+    id: 'emulator-5554',
+    name: 'Pixel 9',
+    osVersion: '16',
+  });
+  budget.dispose();
+});
+
 test('a device that is still booting is polled until it boots', async () => {
   useFakeClock();
   const { client, list } = fakeClient({
@@ -138,7 +152,11 @@ test('a device that is still booting is polled until it boots', async () => {
     expectedId: undefined,
   });
   await vi.advanceTimersByTimeAsync(1_000);
-  await expect(observed).resolves.toEqual({ platform: 'android', id: 'emulator-5554' });
+  await expect(observed).resolves.toEqual({
+    platform: 'android',
+    id: 'emulator-5554',
+    name: 'Pixel',
+  });
   expect(list).toHaveBeenCalledTimes(3);
   budget.dispose();
 });

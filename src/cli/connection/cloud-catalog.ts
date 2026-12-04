@@ -5,6 +5,7 @@ import {
   fetchCloudApi,
   isCloudText,
   readCloudJsonResponse,
+  isControlCharacter,
 } from '../cloud-response.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { writeCommandOutput } from '../commands/shared.ts';
@@ -141,11 +142,7 @@ export function renderCloudCatalogView(nodes: readonly unknown[]): string {
 
 /** Server text never reaches the terminal as a control sequence. */
 function printable(text: string): string {
-  return [...text].filter((char) => !isControl(char.codePointAt(0)!)).join('');
-}
-
-function isControl(code: number): boolean {
-  return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+  return [...text].filter((char) => !isControlCharacter(char.codePointAt(0)!)).join('');
 }
 
 /** The node's text field, when it is non-empty text. */
@@ -190,7 +187,8 @@ function catalogRow(node: Record<string, unknown>): CatalogRow | undefined {
 /** A hint is a command line fragment. Deleting a separator would join two arguments. */
 function bookHint(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  if ([...value].some((char) => isControl(char.codePointAt(0)!))) throw invalidCatalogView();
+  if ([...value].some((char) => isControlCharacter(char.codePointAt(0)!)))
+    throw invalidCatalogView();
   return isCloudText(value) ? value : undefined;
 }
 
