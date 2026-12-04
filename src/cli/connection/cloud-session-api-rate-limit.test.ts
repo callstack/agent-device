@@ -336,20 +336,47 @@ test('keeps server text that shares fewer than eight characters with the key', a
   expect(error.details).toEqual({ status: 422, hint: 'Retry.' });
 });
 
-test('shows server text that mentions only the public prefix of a credential', async () => {
+async function refusedWithKey(accessToken: string, body: unknown) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () =>
-      Response.json({ message: 'Keys start with adc_live_ or adc_refresh_.' }, { status: 422 }),
-    ),
+    vi.fn(async () => Response.json(body, { status: 422 })),
   );
-  const error = (await createCloudSession(
-    { cloudBaseUrl: 'https://cloud.example', accessToken: 'adc_live_Q7x9Lm2Pz4Rt8Vw1' },
+  return (await createCloudSession(
+    { cloudBaseUrl: 'https://cloud.example', accessToken },
     request,
     attempt,
     startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS }),
-  ).catch((error: unknown) => error)) as { message: string };
+  ).catch((error: unknown) => error)) as { message: string; details: Record<string, unknown> };
+}
+
+test('shows server text that mentions only the public prefix of a credential', async () => {
+  const error = await refusedWithKey('adc_live_Q7x9Lm2Pz4Rt8Vw1', {
+    message: 'Keys start with adc_live_ or adc_refresh_.',
+  });
   expect(error.message).toBe(
     'Cloud session API could not create a session: Keys start with adc_live_ or adc_refresh_.',
   );
+});
+
+test('a lowercase underscore-delimited secret is matched, not taken for a prefix', async () => {
+  const key = 'adc_live_abcdefghijklmn_opqrstuvwx';
+  const error = await refusedWithKey(key, { message: `echo ${key.slice(0, 23)}` });
+  expect(error.message).toBe('Cloud session API could not create a session.');
+  expect(JSON.stringify(error)).not.toContain('abcdefgh');
+});
+
+test('a key ending in a short segment still shows text that names only its prefix', async () => {
+  const error = await refusedWithKey('adc_live_abcdefghijklmn_E', {
+    message: 'Expected adc_live_ credentials',
+  });
+  expect(error.message).toBe(
+    'Cloud session API could not create a session: Expected adc_live_ credentials',
+  );
+});
+
+test('a short secret is matched whole', async () => {
+  const shown = await refusedWithKey('adc_live_Ab3', { message: 'Expected adc_live_ credentials' });
+  expect(shown.message).toContain('Expected adc_live_ credentials');
+  const withheld = await refusedWithKey('adc_live_Ab3', { message: 'key adc_live_Ab3 rejected' });
+  expect(withheld.message).toBe('Cloud session API could not create a session.');
 });

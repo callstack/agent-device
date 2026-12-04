@@ -132,7 +132,7 @@ export function recordCloudServerProse<T extends object>(
  * and each credential are reduced to ASCII letters and digits after NFKC. A credential split across
  * fields, cut at the display limit, or spaced with punctuation or invisible characters still matches.
  * Any run of eight or more characters of the credential's secret part withholds the prose. The
- * public prefix, such as `adc_refresh_`, is not secret, so mentioning it alone never does.
+ * known public type prefix, such as `adc_refresh_`, is not secret, so mentioning it alone never does.
  */
 export function withholdRevealingProse(error: AppError, credentials: readonly string[]): AppError {
   const recorded = SERVER_PROSE.get(error);
@@ -148,13 +148,19 @@ function comparable(text: string): string {
   return text.normalize('NFKC').replaceAll(/[^A-Za-z0-9]/g, '');
 }
 
-/** The credential without its public type prefix, such as `adc_live_`. */
+// The public type prefixes of the credentials this CLI sends: API keys, refresh credentials and
+// access tokens. Only these literals are stripped, so no part of a secret is ever taken for one.
+const CREDENTIAL_TYPE_PREFIXES = ['adc_live_', 'adc_refresh_', 'adc_agent_'] as const;
+
+/** The credential without its public type prefix, when it starts with a known one. */
 function secretPart(credential: string): string {
-  return credential.replace(/^[a-z]+(?:_[a-z]+)*_/, '');
+  const prefix = CREDENTIAL_TYPE_PREFIXES.find((candidate) => credential.startsWith(candidate));
+  return prefix ? credential.slice(prefix.length) : credential;
 }
 
 function revealsSecret(text: string, secret: string): boolean {
   if (!secret) return false;
+  // A secret shorter than one run is matched whole.
   if (secret.length <= CREDENTIAL_RUN_LENGTH) return text.includes(secret);
   for (let start = 0; start + CREDENTIAL_RUN_LENGTH <= secret.length; start += 1) {
     if (text.includes(secret.slice(start, start + CREDENTIAL_RUN_LENGTH))) return true;
