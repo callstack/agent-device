@@ -3,7 +3,13 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { runCliCapture } from './cli-capture.ts';
-import { cloudEnv, connectArgs, sessionName, stubCloudApi } from './cli-cloud-session.fixtures.ts';
+import {
+  cloudEnv,
+  connectArgs,
+  sessionName,
+  stubCloudApi,
+  stubFetchWithReceipts,
+} from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,6 +37,20 @@ test('an unreachable hosted daemon after connect cloud suggests reconnecting, no
     `The hosted device for session ${sessionName} stopped responding. Run agent-device disconnect --session ${sessionName}, then agent-device connect cloud --session ${sessionName} with your original options.`,
   );
   expect(hint).not.toMatch(/daemon-base-url|connect proxy/);
+});
+
+test('a refused connect keeps the server hint in front of unconfirmed cleanup guidance', async () => {
+  const env = cloudEnv();
+  stubFetchWithReceipts(async () =>
+    Response.json({ hint: 'Ask an admin to enable cloud sessions.' }, { status: 403 }),
+  );
+  const connect = await runCliCapture(connectArgs, { env });
+  expect(connect.code).toBe(1);
+  const { error } = JSON.parse(connect.stdout);
+  expect(error.details).toMatchObject({ status: 403, cleanup: 'unconfirmed' });
+  expect(error.hint).toMatch(
+    /^Ask an admin to enable cloud sessions\. Run agent-device disconnect --session /,
+  );
 });
 
 function stubCatalogOffers(offers: Array<{ vendor: string; platform: string }>) {

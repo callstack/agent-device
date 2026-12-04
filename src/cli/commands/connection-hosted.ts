@@ -87,7 +87,7 @@ import {
   requireConnectionTarget,
 } from '../connection/generated-config.ts';
 import { writeStderr } from '../process-exit.ts';
-import { isUnexpectedCloudApiAnswer } from '../cloud-response.ts';
+import { isUnexpectedCloudApiAnswer, showsCloudServerProse } from '../cloud-response.ts';
 import {
   acquireConnectionLease,
   createLeaseLedger,
@@ -337,10 +337,18 @@ const CLEANUP_TIMEOUT_MS = 15_000;
 const UNCONFIRMED_CLEANUP_HINT =
   'Run agent-device disconnect --session <name> to end what this connect left. If the hosted broker is still allocating, retry it after a minute; the lease and session also expire on their own.';
 
-/** The cleanup guidance for a failed connect. A wrong origin keeps its own hint in front. */
+/**
+ * The cleanup guidance for a failed connect. A wrong origin and a server refusal keep their own hint
+ * in front: a refusal's hint can be its only explanation.
+ */
 function unconfirmedCleanupHint(error: AppError): string {
-  if (!isUnexpectedCloudApiAnswer(error)) return UNCONFIRMED_CLEANUP_HINT;
-  return `${String(error.details?.hint)} Then run connect again: it first retries the cleanup, because this connect may have started a session.`;
+  const hint = error.details?.hint;
+  if (isUnexpectedCloudApiAnswer(error)) {
+    return `${String(hint)} Then run connect again: it first retries the cleanup, because this connect may have started a session.`;
+  }
+  return showsCloudServerProse(error) && typeof hint === 'string'
+    ? `${hint} ${UNCONFIRMED_CLEANUP_HINT}`
+    : UNCONFIRMED_CLEANUP_HINT;
 }
 
 /**
