@@ -102,7 +102,7 @@ type CoveredNodeFacts = Pick<SnapshotAddressableNode, 'ref' | 'interactionBlocke
 export function coveredInteractionDetails(
   node: CoveredNodeFacts,
   subject: { selector?: string } = {},
-): Record<string, unknown> {
+): Record<string, unknown> & { hint: string } {
   const coveredBy = node.coveredBy;
   return {
     reason: INTERACTION_ERROR_REASONS.targetCovered.reason,
