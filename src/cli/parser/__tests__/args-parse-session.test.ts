@@ -829,11 +829,11 @@ test('parseArgs recognizes session lock policy flag', () => {
 test('parseArgs rejects removed session lock aliases with a pointer to --session-lock', () => {
   assert.throws(
     () => parseArgs(['snapshot', '--session-locked'], { strictFlags: true }),
-    /Unknown flag: --session-locked\. Use --session-lock reject\|strip instead\./,
+    /Unknown flag\. Use --session-lock reject\|strip instead\./,
   );
   assert.throws(
     () => parseArgs(['snapshot', '--session-lock-conflicts', 'strip'], { strictFlags: true }),
-    /Unknown flag: --session-lock-conflicts\. Use --session-lock reject\|strip instead\./,
+    /Unknown flag\. Use --session-lock reject\|strip instead\./,
   );
 });
 
@@ -913,7 +913,7 @@ test('apps defaults to user-installed filter and allows overrides', () => {
 
   assert.throws(
     () => parseArgs(['apps', '--user-installed'], { strictFlags: true }),
-    /Unknown flag: --user-installed/,
+    /Unknown flag\./,
   );
 });
 

@@ -255,7 +255,7 @@ test('unknown flag that looks like an app/bundle id hints at the open positional
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
       error.message ===
-        'Unknown flag: --bundle-id. The app or bundle id is a positional argument, e.g. open <app> --relaunch.',
+        'Unknown flag. The app or bundle id is a positional argument, e.g. open <app> --relaunch.',
   );
 });
 
@@ -265,7 +265,7 @@ test('unrelated unknown flags are unaffected', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --not-a-real-flag',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -290,7 +290,7 @@ for (const guess of ['--output', '--path', '--Output']) {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown flag: ${guess}. Did you mean --out?`,
+        error.message === 'Unknown flag. Did you mean --out?',
     );
   });
 }
@@ -304,7 +304,7 @@ test('a guessed flag the command does not accept is not pushed at it', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --path',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -316,7 +316,7 @@ test('a mistyped flag the command accepts is suggested by nearest name', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --pixel-densityy. Did you mean --pixel-density?',
+      error.message === 'Unknown flag. Did you mean --pixel-density?',
   );
 });
 

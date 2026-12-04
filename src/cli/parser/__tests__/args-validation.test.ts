@@ -250,7 +250,7 @@ test('strict mode rejects removed secondary alias', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --secondary',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -270,7 +270,7 @@ test('unknown short flags are rejected', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: -x',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -348,7 +348,7 @@ test('invalid range errors are deterministic', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --backend',
+      error.message === 'Unknown flag.',
   );
   assert.throws(
     () => parseArgs(['snapshot', '--depth', '-1'], { strictFlags: true }),
@@ -402,6 +402,11 @@ test('INVALID_ARGS messages never echo a rejected argv value', () => {
       capture(() => parseArgs(['fill', '--platform', value], { strictFlags: true })),
       capture(() => parseArgs(['record', 'start', 'x', '--fps', value], { strictFlags: true })),
       capture(() => parseArgs(['mcp', value], { strictFlags: true })),
+      // A dash-prefixed credential lands on the unknown-flag path instead, in
+      // both its short and long spellings; the formatter must not echo it there
+      // either, whatever the caller does with `--debug`/`--json` output.
+      capture(() => parseArgs(['fill', '@e1', `-${value}`], { strictFlags: true })),
+      capture(() => parseArgs(['fill', '--debug', `--${value}`], { strictFlags: true })),
     ]) {
       assert.equal(message.includes(value), false, `${value} leaked through: ${message}`);
     }

@@ -293,15 +293,15 @@ export function formatUnknownCommandMessage(command: string): string {
 export function formatUnknownFlagMessage(token: string, command: string | null): string {
   const normalized = token.toLowerCase();
   if (POSITIONAL_APP_FLAG_GUESSES.has(normalized)) {
-    return `Unknown flag: ${token}. The app or bundle id is a positional argument, e.g. ${OPEN_RELAUNCH_EXAMPLE}.`;
+    return `Unknown flag. The app or bundle id is a positional argument, e.g. ${OPEN_RELAUNCH_EXAMPLE}.`;
   }
   if (REMOVED_SESSION_LOCK_ALIASES.has(normalized)) {
-    return `Unknown flag: ${token}. Use --session-lock reject|strip instead.`;
+    return 'Unknown flag. Use --session-lock reject|strip instead.';
   }
   if (normalized === RETIRED_SCREENSHOT_MAX_SIZE.cliToken) {
-    return `Unknown flag: ${token}. ${RETIRED_SCREENSHOT_MAX_SIZE.migration.screenshot}. ${RETIRED_SCREENSHOT_MAX_SIZE.migration.record}.`;
+    return `Unknown flag. ${RETIRED_SCREENSHOT_MAX_SIZE.migration.screenshot}. ${RETIRED_SCREENSHOT_MAX_SIZE.migration.record}.`;
   }
   const suggestion = suggestFlagFor(token, command);
-  if (suggestion) return `Unknown flag: ${token}. Did you mean ${suggestion}?`;
-  return `Unknown flag: ${token}`;
+  if (suggestion) return `Unknown flag. Did you mean ${suggestion}?`;
+  return 'Unknown flag.';
 }
