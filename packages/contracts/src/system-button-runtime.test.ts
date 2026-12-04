@@ -80,7 +80,11 @@ test('a local lockScreenStatus binding returns the state the interactor read', a
     new AbortController().signal,
     async () => ({}) as unknown as Interactor,
   );
-  await expect(missing.lockScreenStatus({})).rejects.toThrow();
+  await expect(missing.lockScreenStatus({})).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'lock-screen status was admitted but its bound interactor has no implementation.',
+    details: { reason: 'runtime-contract-invalid' },
+  });
 });
 
 test.each(SYSTEM_BUTTONS)(
