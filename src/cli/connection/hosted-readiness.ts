@@ -11,7 +11,7 @@ export const HOSTED_READINESS_REASONS = {
   timeout: { reason: 'connect_timeout', commands: ['connect'] },
   // The caller interrupted connect before the hosted device was ready.
   cancelled: { reason: 'connect_cancelled', commands: ['connect'] },
-  // The hosted daemon reports no single booted device that matches the allocation.
+  // The hosted daemon reports no single booted device that matches the allocation, or the lease granted a device on another target.
   targetMismatch: { reason: 'target_mismatch', commands: ['connect'] },
   // The hosted daemon cannot answer the readiness read for this platform.
   probeUnsupported: { reason: 'probe_unsupported', commands: ['connect'] },

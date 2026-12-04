@@ -53,7 +53,7 @@ function admitAppStateTarget(params: RuntimeCommandHandlerParams): AppStateTarge
     namesSessionExplicitly(req) &&
     (!hasExplicitDeviceSelector(flags) || isApplePlatform(normalizedPlatform))
   ) {
-    return { refusal: appStateSessionNotFoundResponse(sessionName, normalizedPlatform) };
+    return { refusal: appStateSessionNotFoundResponse(req, sessionName, normalizedPlatform) };
   }
 
   const guard = requireSessionOrExplicitSelector('appstate', session, flags);

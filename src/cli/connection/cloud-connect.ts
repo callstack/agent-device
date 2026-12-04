@@ -155,7 +155,8 @@ export async function closeHostedGeneration(
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return 'released';
   if (record.phase === 'pending') {
-    writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing' });
+    // The fence goes up before any cleanup step: no command uses the candidate state after this.
+    writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
   }
   const [lease, broker] = await Promise.allSettled([
     releaseLease(),

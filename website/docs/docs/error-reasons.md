@@ -120,7 +120,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
 | `connect_timeout` | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step. |
 | `connect_cancelled` | The caller interrupted connect before the hosted device was ready. |
-| `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
+| `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation, or the lease granted a device on another target. |
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
 | `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
 

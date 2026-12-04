@@ -33,7 +33,7 @@ import {
   requestDiagnosticsRecordId,
   type TrackDownloadableArtifact,
 } from '../resources/artifact-tracking.ts';
-import { tenantScopedSessionName } from '../core/session-tenant-scope.ts';
+import { callerSessionName, tenantScopedSessionName } from '../core/session-tenant-scope.ts';
 import {
   captureOutputOwner,
   captureOutputOwnership,
@@ -311,7 +311,9 @@ export function idleExpiredIfTombstoned(
   if (error.code !== 'SESSION_NOT_FOUND') return error;
   const tombstone = readIdleExpiryTombstoneSafely(req, sessionStore);
   if (!tombstone) return error;
-  return normalizeError(sessionIdleExpiredError(tombstone.owner, tombstone));
+  return normalizeError(
+    sessionIdleExpiredError(callerSessionName(req, tombstone.owner), tombstone),
+  );
 }
 
 function resolveTombstoneSessionAddress(

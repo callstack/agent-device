@@ -2617,13 +2617,13 @@ One budget covers the whole connect. It starts after sign-in succeeds, so the ti
 
 While `connect` waits, it prints progress on stderr: `allocating`, `waiting on rate limit`, `waiting for lease`, and `checking device`. The session deadline appears when the cloud service reports it. With `--json`, stdout contains one result when the command finishes. A ready result has `ready: true` and `readyElapsedMs`, the milliseconds from sign-in to the device reply.
 
-If the device does not become ready, `connect` tries to end the lease and the hosted session, and fails with exit status 1, or 130 after Ctrl-C. `error.details.cleanup` is `released` when both the lease and the hosted session ended, or `unconfirmed` when either could not be confirmed. For `unconfirmed`, run `disconnect` to try again; while the hosted broker is still allocating, it cannot end the session yet, so retry after the allocation finishes. Whatever remains ends by itself: a proxy-front lease after its heartbeat TTL (about 5 minutes), and the hosted session at its deadline. `error.details.stage` names the step: `lock`, `allocation`, `lease`, `probe`, or `publish`. `error.details.reason` names the cause:
+If the device does not become ready, `connect` tries to end the lease and the hosted session, and fails with exit status 1, or 130 after Ctrl-C. `error.details.cleanup` is `released` when both the lease and the hosted session ended, or `unconfirmed` when either could not be confirmed. For `unconfirmed`, device commands in that session fail with `cloud_connect_rollback_failed` until `disconnect` or the next `connect` confirms the cleanup. Run `disconnect` to try again; while the hosted broker is still allocating, it cannot end the session yet, so retry after the allocation finishes. Whatever remains ends by itself: a proxy-front lease after its heartbeat TTL (about 5 minutes), and the hosted session at its deadline. `error.details.stage` names the step: `lock`, `allocation`, `lease`, `probe`, or `publish`. `error.details.reason` names the cause:
 
 | Reason | Meaning |
 | --- | --- |
 | `connect_timeout` | The session was not allocated, leased, or ready before the budget ended. `details.stage` names the step. |
 | `connect_cancelled` | You interrupted `connect`. |
-| `target_mismatch` | The hosted daemon shows no single booted device for the session, or a retry found a different device than the one `connect` committed. |
+| `target_mismatch` | The hosted daemon shows no single booted device for the session, the lease granted a device on another target than the connection, or a retry found a different device than the one `connect` committed. |
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
 | `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
 
@@ -2642,6 +2642,8 @@ Connect reports a money failure with a typed reason in `error.details`. `insuffi
 When the cloud service rate limits a session start (HTTP 429, `rate_limited`), `connect` waits the number of whole seconds in `Retry-After`, and at least 2 seconds. It prints `waiting on rate limit` and sends the same request again. If the wait does not fit in the remaining connect budget, connect fails at once with the reason `rate_limited` and says when to try again. A `concurrency_limit` refusal fails at once.
 
 Use `--needs <capability,...>` to require every listed capability. For example, `agent-device connect cloud --platform android --needs adb,viewer` requires ADB and live view. If no vendor matches, check the platform and capabilities with `connect list`. If the cloud session API tries another vendor after an allocation fails, the connect output names the unavailable vendor.
+
+The cloud API decides the device target of a session. A session it attaches as `tv` binds the connection, its lease and its commands to `tv`; any other session binds them to `mobile`. `--target <mobile|tv>` only confirms that target: when the session serves another target, `connect` ends the session and fails with `INVALID_ARGS`, naming both targets in `error.details`.
 
 Use `--device <model>` to pick a catalog device model, such as `iphone`, `ipad`, or `pixel-9`. Use `--os <version>` to pick an OS version, such as `"iOS 26"` or `26`. A bare major version takes the platform name from `--platform`. If no provider offers that device and OS pair, connect reports that the device is unavailable.
 

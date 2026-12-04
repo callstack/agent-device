@@ -10,7 +10,10 @@ import {
   type CloudSessionBinding,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import { remoteSessionRequiredError } from '@agent-device/contracts/lease-scope';
+import {
+  parseLeaseDeviceKey,
+  remoteSessionRequiredError,
+} from '@agent-device/contracts/lease-scope';
 import {
   matchesHostedCloudAccount,
   resolveHostedCloudAccess,
@@ -142,7 +145,6 @@ export async function connectHostedCloud(
 ): Promise<boolean> {
   const { flags, host } = params;
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
-  requireConnectionTarget(flags, 'mobile');
   // Refuse invalid options before sign-in.
   readCloudSessionRequest(flags);
   // Sign-in time is outside the budget: the clock starts once a credential is in hand.
@@ -450,6 +452,7 @@ async function observeBoundGuest(
     nextState = acquired.state;
     leasedId = acquired.flags.udid ?? acquired.flags.serial;
     options.onGranted?.(nextState);
+    assertGrantedTarget(nextState);
   }
   writeConnectProgress('checking device', budget);
   const target = await observeHostedGuest(client, {
@@ -460,6 +463,26 @@ async function observeBoundGuest(
     ...(leased ? { leasedId } : { expectedId: options.expectedId }),
   });
   return { state: nextState, target };
+}
+
+/**
+ * The lease names its device as `<platform>:<target>:<id>`. A device on another target is one that
+ * no command of this connection can see, so connect stops before it commits.
+ */
+function assertGrantedTarget(state: RemoteConnectionState): void {
+  const granted = parseLeaseDeviceKey(state.deviceKey)?.target;
+  const bound = state.target ?? 'mobile';
+  if (granted === undefined || granted === bound) return;
+  throw new AppError(
+    'COMMAND_FAILED',
+    `The hosted lease granted a ${granted} device, but this connection is bound to ${bound}.`,
+    {
+      reason: HOSTED_READINESS_REASONS.targetMismatch.reason,
+      stage: 'lease',
+      target: bound,
+      granted,
+    },
+  );
 }
 
 /** Takes or renews the lease within the budget: allocation and heartbeat stop with it. */
@@ -574,6 +597,7 @@ async function revalidateHostedConnection(
   const binding = state?.cloudSession;
   if (!state || !binding || !record)
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  requireConnectionTarget(params.flags, state.target);
   // An elapsed booking can no longer be renewed or verified.
   if (Date.parse(binding.deadlineAt) <= Date.now()) throw cloudSessionEnded();
   budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(binding.deadlineAt) - Date.now()));

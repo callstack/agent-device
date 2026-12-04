@@ -78,10 +78,12 @@ function resolveGeneratedRemoteConfigProfile(options: {
 }
 
 export function requireConnectionTarget(flags: CliFlags, selected: RemoteConfigProfile['target']) {
-  if (flags.target && flags.target !== (selected ?? 'mobile'))
+  const supplied = selected ?? 'mobile';
+  if (flags.target && flags.target !== supplied)
     throw new AppError(
       'INVALID_ARGS',
       'The connection provider does not supply the requested target.',
+      { target: flags.target, supplied },
     );
 }
 
