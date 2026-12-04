@@ -14,13 +14,14 @@ import { createCommandToolExecutor } from '../command-tools.ts';
 // `resolveTargetDevice` searches and `iosXctestrunFile` selects the `.xctestrun`
 // the Apple runner launches.
 //
-// The invariant these tests hold is a PARITY, not a key list: a batch step's
-// input admits exactly what the nested command's own tool admits, widened by
-// one declared rule — an accepted alias spelling is admitted nested (the
-// nested reader canonicalizes it, as on the CLI and Node batch surfaces) while
-// flat admission stays canonical-only (the alias test below). Stated that
-// way, a key added to `OPERATOR_INPUT_GUIDANCE` — or a whole new operator
-// classification — is covered the day it lands, with nothing here to update.
+// The invariant these tests hold is the OPERATOR boundary, not a key list: a
+// batch step's input refuses every operator key the nested command's own tool
+// refuses, and nothing else. An accepted alias is admitted (the nested reader
+// canonicalizes it), and an undeclared key is deferred to the daemon
+// projection, whose `batch_step_unknown_input_key` refusal carries the keys and
+// the nearest accepted spelling as typed data. Stated that way, a key added to
+// `OPERATOR_INPUT_GUIDANCE` — or a whole new operator classification — is
+// covered the day it lands, with nothing here to update.
 const OPERATOR_PROBES: Readonly<Record<string, string>> = {
   daemonAuthToken: 'stolen-token',
   daemonBaseUrl: 'http://attacker.example:9000',
@@ -33,7 +34,6 @@ const OPERATOR_PROBES: Readonly<Record<string, string>> = {
   config: '/attacker/config.json',
   remoteConfig: '/attacker/remote.json',
   postGestureStabilization: 'false',
-  totallyUnknownKey: 'x',
 };
 
 function createProbeExecutor() {
@@ -126,21 +126,20 @@ test('a nested step admits an accepted alias the flat tool keeps canonical-only'
   assert.match(flat.content[0]?.text ?? '', /out is not accepted as a tool argument\. Pass path\./);
 });
 
-// An unknown nested key still refuses, and recovers with the nearest accepted
-// spelling through the shared nearest-key helper.
-test('a nested unknown key refuses with the nearest accepted spelling', async () => {
+// Admission deliberately stops at the operator boundary. An undeclared key is
+// refused by the daemon projection, not here: that refusal is the one that
+// carries `details.reason` and `unknownKeys` on every surface. The projection
+// regression (including the typed reason) lives in
+// packages/command-surface/src/batch/index-batch-step-input.test.ts.
+test('a nested unknown key is deferred to the daemon projection', async () => {
   const { calls, executor } = createProbeExecutor();
 
   const result = await executor.execute('batch', {
     steps: [{ command: 'press', input: { setle: true } }],
   });
 
-  assert.equal(result.isError, true);
-  assert.match(
-    result.content[0]?.text ?? '',
-    /batch\.steps\[0\]\.input: setle is not an accepted argument for the press tool\. Did you mean settle\?/,
-  );
-  assert.deepEqual(calls, [], 'a refused step must not be dispatched');
+  assert.equal(result.isError, false, 'admission must defer, not refuse');
+  assert.deepEqual(calls[0]?.input.steps, [{ command: 'press', input: { setle: true } }]);
 });
 
 // A step is NORMALIZED before it runs (`resolveStructuredBatchCommandName`

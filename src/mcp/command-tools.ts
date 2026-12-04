@@ -447,11 +447,10 @@ function advertisedInputSchema(
 
 /**
  * The first raw input key the advertised schema does not list, with guidance, or
- * undefined. Flat admission is canonical-only. Nested admission (`nested`) is
- * the same scan with one widening: a key the command declares as an accepted
- * alias (`out` for `path`) is admitted there, because the nested reader
- * canonicalizes it exactly as the CLI and Node batch surfaces do; a flat call
- * still answers with the canonical spelling.
+ * undefined. Flat admission is canonical-only. Nested admission (`nested`)
+ * checks only the operator boundary: every other key is left to the batch
+ * reader, which answers undeclared keys with the typed
+ * `batch_step_unknown_input_key` refusal.
  */
 function findInadmissibleInput(
   name: CommandName,
@@ -493,6 +492,15 @@ function inadmissibleKey(
   // `__proto__`/`constructor`/`toString` would otherwise read a value off
   // `Object.prototype` and classify against it.
   const keyAudience = Object.hasOwn(audience, key) ? audience[key] : undefined;
+  if (nested) {
+    // Nested admission protects the operator boundary only. Every other key is
+    // deferred to `readBatchDaemonStep`, so one typed refusal
+    // (`batch_step_unknown_input_key` + `unknownKeys`) answers on the CLI, Node,
+    // MCP and AI SDK surfaces instead of a second, untyped admission error here.
+    return keyAudience?.kind === 'operator'
+      ? { message: operatorInputRefusal(key, keyAudience.source) }
+      : undefined;
+  }
   if (keyAudience === undefined) return unknownKeyRejection(name, metadata, key, advertised);
   // Retired keys are absent from the advertised schema but still recognized:
   // admit them so the command's own reader answers with migration guidance
@@ -543,11 +551,12 @@ function unknownKeyRejection(
  * So the schema declares where those objects are (`commandInputFor` names the
  * sibling holding the command name) and this walks the tool's own schema against
  * the raw arguments, checking each one with {@link findInadmissibleInput}
- * against that command's advertised schema. Nested admission is the same
- * function and the same answer as flat admission, widened by one rule: a step's
- * input also accepts the alias spellings the nested command declares, because
- * its reader canonicalizes them the way the CLI and Node batch surfaces do.
- * Operator and undeclared keys are still refused.
+ * against that command's advertised schema. Nested admission refuses the
+ * operator keys flat admission refuses and nothing else. Every other key —
+ * declared, alias, retired or undeclared — is deferred to
+ * `readBatchDaemonStep`, whose `batch_step_unknown_input_key` refusal carries
+ * the unknown keys and the nearest accepted spelling as typed data on the CLI,
+ * Node, MCP and AI SDK surfaces.
  */
 function findInadmissibleNestedCommandInput(
   schema: JsonSchema | undefined,
