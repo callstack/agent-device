@@ -785,7 +785,8 @@ These reasons can come from more than one command.
 | `ref_unlabeled` | The `@ref` names a node with no label to wait on or scope by. |
 | `target_bounds_invalid` | The target has no usable center to touch. |
 | `target_covered` | Another visible element covers the target; `details.coveredBy` names it when known. |
-| `target_not_hittable` | The platform reports the target as not hittable, so nothing was pressed. |
+| `target_not_hittable` | A touch at the nested target's point reaches another element, so nothing was pressed. |
+| `target_receiver_unconfirmed` | The touch receiver at the tap point could not be confirmed, so nothing was pressed. |
 | `target_disabled` | `find focus` or `find type` resolved to a disabled text field. |
 | `target_still_moving` | The target did not come to rest before the press; wait for the screen, then retry. |
 | `covered_by_interactive_descendants` | Every tappable region of the target belongs to one of its interactive children. |

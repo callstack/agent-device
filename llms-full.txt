@@ -2801,7 +2801,9 @@ agent-device diff screenshot --baseline before.png --out diff.png --json
 
 `diff screenshot` ranks the changed regions and writes the tinted diff PNG. Before you retry a coordinate press that produced no change, see [Screenshots](#media-and-logs).
 
-On iOS, a press on a control nested inside a larger touch control, such as a swipe action beside its row, refuses with `target_not_hittable` when the platform reports the control as not hittable. Reveal the control, for example by swiping its row, and take a new `snapshot -i`.
+On an iPhone or iPad, simulator or physical, a ref or selector press first checks what a touch at its point would reach. When another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. This catches covers that `snapshot -i` does not show, such as an overlay that fades out on its own. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, and presses in an app whose window is smaller than the screen.
+
+On iOS, a press on a control nested inside a larger touch control, such as a swipe action beside its row, refuses with `target_not_hittable` when a touch at its point would reach another element. Reveal the control, for example by swiping its row, and take a new `snapshot -i`.
 
 A comma-separated ref plan, such as `press @e13,@e14`, presses 2 to 16 refs as one command. Run `snapshot -i` first and copy the refs exactly. A refusal after the first press reports `details.dispatchedSteps`; plan again from a new `snapshot -i`. While script recording is armed, a plan needs `--no-record`. See `agent-device help press`.
 
@@ -5706,7 +5708,8 @@ These reasons can come from more than one command.
 | `ref_unlabeled`                      | The `@ref` names a node with no label to wait on or scope by.                           |
 | `target_bounds_invalid`              | The target has no usable center to touch.                                               |
 | `target_covered`                     | Another visible element covers the target; `details.coveredBy` names it when known.     |
-| `target_not_hittable`                | The platform reports the target as not hittable, so nothing was pressed.                |
+| `target_not_hittable`                | A touch at the nested target’s point reaches another element, so nothing was pressed.   |
+| `target_receiver_unconfirmed`        | The touch receiver at the tap point could not be confirmed, so nothing was pressed.     |
 | `target_disabled`                    | `find focus` or `find type` resolved to a disabled text field.                          |
 | `target_still_moving`                | The target did not come to rest before the press; wait for the screen, then retry.      |
 | `covered_by_interactive_descendants` | Every tappable region of the target belongs to one of its interactive children.         |
