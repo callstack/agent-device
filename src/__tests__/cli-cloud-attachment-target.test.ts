@@ -33,6 +33,7 @@ test('a TV attachment binds the connection, its lease and its commands to the TV
   expect(connected.code, connected.stdout).toBeNull();
   expect(connected.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'settings']);
   expect(connected.calls[0]?.flags?.target).toBe('tv');
+  expect(connected.calls[1]?.flags?.target).toBe('tv');
   expect(readRemoteConnectionState(locationOf(env))?.target).toBe('tv');
 
   const snapshot = await runCliCapture(['snapshot', '--json'], { env, sendToDaemon: front });
@@ -102,7 +103,12 @@ test('a lease granted on another target fails connect before it commits', async 
     granted: 'tv',
     cleanup: 'released',
   });
-  expect(failed.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'lease_release']);
+  // The connect releases the grant at once; its cleanup finds the lease already gone.
+  expect(failed.calls.map(({ command }) => command)).toEqual([
+    'lease_allocate',
+    'lease_release',
+    'lease_release',
+  ]);
   expect(failed.calls[1]?.meta?.leaseId).toBe(failed.calls[0]?.meta?.leaseId);
   expect(brokerCalls(broker)).toEqual(['POST', 'DELETE']);
   expect(readCloudConnection(location)).toBeNull();
@@ -170,4 +176,74 @@ test('connect finishes the cleanup that an unconfirmed lease failure left before
   expect(connected.code, connected.stdout).toBeNull();
   expect(readCloudConnection(location)?.phase).toBe('committed');
   expect(brokerCalls(broker)).toEqual(['POST', 'DELETE', 'DELETE', 'POST']);
+});
+
+const leaseExpired = {
+  ok: false,
+  error: { code: 'UNAUTHORIZED', message: 'Lease expired.', details: { reason: 'LEASE_EXPIRED' } },
+} as const;
+
+test('a repeat connect releases a replacement lease granted on another target', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  stubCloudApi(proxyFrontDevice);
+  expect(
+    (await runCliCapture(connectArgs, { env, sendToDaemon: withLeaseAllocation() })).code,
+  ).toBeNull();
+  const committedLease = readRemoteConnectionState(location)?.leaseId;
+
+  const tvFront = withLeaseAllocation(undefined, { target: 'tv' });
+  const retried = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'lease_heartbeat' ? leaseExpired : await tvFront(req),
+  });
+  expect(retried.code).toBe(1);
+  expect(JSON.parse(retried.stdout).error.details).toMatchObject({
+    reason: 'target_mismatch',
+    stage: 'lease',
+    granted: 'tv',
+  });
+  const allocate = retried.calls.find(({ command }) => command === 'lease_allocate');
+  const release = retried.calls.find(({ command }) => command === 'lease_release');
+  expect(allocate?.meta?.leaseId).toBeTypeOf('string');
+  expect(release?.meta?.leaseId).toBe(allocate?.meta?.leaseId);
+  // The front holds no lease once the call returns: the release took effect.
+  const probe = await tvFront({ ...release!, command: 'lease_release' });
+  expect(probe).toMatchObject({ ok: true, data: { released: false, absent: true } });
+  expect(readRemoteConnectionState(location)?.leaseId).toBe(committedLease);
+});
+
+test('a lease refused after the broker ended the booking counts as released, so connect books again', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi(proxyFrontDevice);
+  const front = withLeaseAllocation();
+  const failed = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) => {
+      if (req.command === 'lease_allocate') {
+        return { ok: false, error: { code: 'COMMAND_FAILED', message: 'No device is free.' } };
+      }
+      if (req.command === 'lease_release') {
+        return { ok: false, error: { code: 'COMMAND_FAILED', message: 'Front unreachable.' } };
+      }
+      return await front(req);
+    },
+  });
+  expect(JSON.parse(failed.stdout).error.details.cleanup).toBe('unconfirmed');
+  expect(readCloudConnection(location)).toMatchObject({ rollback: true, brokerReleased: true });
+
+  // The ended booking revoked the attachment token: the front now refuses the release.
+  const connected = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'lease_release' && req.meta?.leaseId === failed.calls[0]?.meta?.leaseId
+        ? { ok: false, error: { code: 'UNAUTHORIZED', message: 'Token revoked.' } }
+        : await front(req),
+  });
+  expect(connected.code, connected.stdout).toBeNull();
+  expect(connected.calls[0]?.command).toBe('lease_release');
+  expect(readCloudConnection(location)?.phase).toBe('committed');
+  expect(brokerCalls(broker)).toEqual(['POST', 'DELETE', 'POST']);
 });

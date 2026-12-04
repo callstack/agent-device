@@ -86,6 +86,7 @@ import {
   acquireConnectionLease,
   createLeaseLedger,
   releaseProxyFrontConnectionLease,
+  type LeaseLedger,
 } from './connection-lease-transaction.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 import { reconcileHostedLease } from './connection-runtime.ts';
@@ -452,7 +453,6 @@ async function observeBoundGuest(
     nextState = acquired.state;
     leasedId = acquired.flags.udid ?? acquired.flags.serial;
     options.onGranted?.(nextState);
-    assertGrantedTarget(nextState);
   }
   writeConnectProgress('checking device', budget);
   const target = await observeHostedGuest(client, {
@@ -467,13 +467,17 @@ async function observeBoundGuest(
 
 /**
  * The lease names its device as `<platform>:<target>:<id>`. A device on another target is one that
- * no command of this connection can see, so connect stops before it commits.
+ * no command of this connection can see, so connect stops before it commits. A lease this call
+ * allocated is released here, before any caller could lose its id.
  */
-function assertGrantedTarget(state: RemoteConnectionState): void {
+async function releaseOffTargetGrant(
+  leaseLedger: LeaseLedger,
+  state: RemoteConnectionState,
+): Promise<void> {
   const granted = parseLeaseDeviceKey(state.deviceKey)?.target;
   const bound = state.target ?? 'mobile';
   if (granted === undefined || granted === bound) return;
-  throw new AppError(
+  const failure = new AppError(
     'COMMAND_FAILED',
     `The hosted lease granted a ${granted} device, but this connection is bound to ${bound}.`,
     {
@@ -483,6 +487,8 @@ function assertGrantedTarget(state: RemoteConnectionState): void {
       granted,
     },
   );
+  if (state.leaseId) await leaseLedger.end(state.leaseId, failure);
+  throw failure;
 }
 
 /** Takes or renews the lease within the budget: allocation and heartbeat stop with it. */
@@ -498,6 +504,7 @@ async function acquireReadinessLease(
   const state = reconcileHostedLease(savedState, flags, bound.hostedLease?.id);
   // `--device` and `--os` choose the model of a new lease; a granted lease names its device.
   if (state.leaseId) Object.assign(flags, { device: undefined, osVersion: undefined });
+  const leaseLedger = createLeaseLedger();
   try {
     // Allocates as the first `open` would, without an app: connect never sends `open` itself.
     const acquired = await acquireConnectionLease({
@@ -506,11 +513,12 @@ async function acquireReadinessLease(
       state,
       nextFlags: flags,
       positionals: [],
-      leaseLedger: createLeaseLedger(),
+      leaseLedger,
       env: bound.host.env,
       hostedLease: bound.hostedLease,
       savedState: state.leaseId ? state : undefined,
     });
+    await releaseOffTargetGrant(leaseLedger, acquired.state);
     return { state: acquired.state, flags };
   } catch (error) {
     const stop = budget.stopError('lease', error);
@@ -568,6 +576,7 @@ function probeScope(
 ): ProbeScope {
   return {
     session: state.session,
+    target: state.target,
     daemonBaseUrl: bound.flags.daemonBaseUrl,
     daemonAuthToken: bound.flags.daemonAuthToken,
     daemonTransport: bound.flags.daemonTransport,

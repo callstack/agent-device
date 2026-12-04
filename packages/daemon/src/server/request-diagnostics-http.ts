@@ -24,6 +24,7 @@ import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
 import { decodeUriSegment } from './http-request-target.ts';
 import {
   isTenantAddressableSessionName,
+  tenantPublicSessionName,
   type TenantSessionNamespace,
 } from '../core/session-tenant-scope.ts';
 import { failStreamedHttpResponse, sendRestJsonError } from './http-errors.ts';
@@ -159,7 +160,7 @@ async function handleRequestDiagnostics(
       stats = await statRecord(recordPath);
     }
     if (!stats) {
-      sendRestJsonError(res, normalizeError(missingRecordError(ref)));
+      sendRestJsonError(res, normalizeError(missingRecordError(ref, auth.sessionNamespace)));
       return;
     }
 
@@ -187,10 +188,17 @@ async function statRecord(recordPath: string): Promise<fs.Stats | null> {
   }
 }
 
-function missingRecordError(ref: { session: string; requestId: string }): AppError {
+/** The 404 names the session as the caller's tenant knows it, never by its scoped store key. */
+function missingRecordError(
+  ref: { session: string; requestId: string },
+  namespace: TenantSessionNamespace | undefined,
+): AppError {
+  const session = namespace?.partitioned
+    ? tenantPublicSessionName(namespace.tenant, ref.session)
+    : ref.session;
   return new AppError(
     'SESSION_NOT_FOUND',
-    `No diagnostics record for request ${ref.requestId} in session ${ref.session}`,
+    `No diagnostics record for request ${ref.requestId} in session ${session}`,
     {
       hint: 'The daemon keeps a request record only for the session it ran in; re-run the command against this daemon to produce a fresh one.',
     },
