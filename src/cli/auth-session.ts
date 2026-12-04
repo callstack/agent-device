@@ -35,8 +35,6 @@ const MAX_CLI_SESSION_TOKEN_EXCHANGES = 2;
 const CLI_SESSION_REASONS = {
   // The cloud answered a refresh by reporting the stored session revoked.
   revoked: { reason: 'cli_session_revoked', commands: ['connect'] },
-  // auth login could not reach the cloud to confirm the stored session.
-  unverified: { reason: 'cli_session_unverified', commands: ['auth'] },
   // The refresh answered without an access token, so the CLI has nothing to send.
   tokenless: { reason: 'cli_session_refresh_unanswered', commands: ['connect'] },
   // The directory holding the session file cannot be written, so its lock cannot be taken.
@@ -94,7 +92,7 @@ type CliSessionRefreshResponse = {
   error?: string;
 };
 
-type AuthIo = {
+export type AuthIo = {
   stdinIsTTY?: boolean;
   stdoutIsTTY?: boolean;
   stderr?: Pick<NodeJS.WriteStream, 'write'>;
@@ -476,38 +474,6 @@ export function summarizeCliSession(options: { stateDir: string; now?: () => num
   };
 }
 
-/**
- * The stored CLI session that `auth login` keeps instead of signing in again: unexpired, issued by
- * the configured cloud origin, and accepted by that cloud for one token exchange. A session the cloud
- * refuses is not reusable, so the login proceeds. A cloud that cannot be asked fails the login,
- * because the session can be neither confirmed nor replaced.
- */
-export async function readReusableCliSession(options: {
-  stateDir: string;
-  env: EnvMap;
-  flags: CliFlags;
-  io?: AuthIo;
-}): Promise<ReturnType<typeof summarizeCliSession> | undefined> {
-  const status = summarizeCliSession({ stateDir: options.stateDir, now: options.io?.now });
-  if (!status.authenticated || status.expired) return undefined;
-  if (status.cloudBaseUrl !== (await resolveCloudBaseUrl(options.env))) return undefined;
-  try {
-    if (!(await resolveCliSessionAccess(options))) return undefined;
-  } catch (error) {
-    if (error instanceof AppError && error.code === 'UNAUTHORIZED') return undefined;
-    throw new AppError(
-      'COMMAND_FAILED',
-      'The stored cloud CLI session could not be verified.',
-      {
-        reason: CLI_SESSION_REASONS.unverified.reason,
-        hint: 'Check the connection to the cloud and retry, or run agent-device auth login --force.',
-      },
-      error,
-    );
-  }
-  return summarizeCliSession({ stateDir: options.stateDir, now: options.io?.now });
-}
-
 export async function resolveCliSessionAccess(options: {
   stateDir: string;
   flags: CliFlags;
@@ -518,9 +484,12 @@ export async function resolveCliSessionAccess(options: {
   accessToken: string;
   sessionId: string;
   accountId?: string;
+  workspaceId?: string;
   expiresAt?: string;
+  sessionExpiresAt?: string;
   cloudBaseUrl: string;
   catalogCredentials?: ReadonlySet<string>;
+  credentialSaved: boolean;
 } | null> {
   const { env, flags, io, stateDir } = options;
   // This read only asks whether there is a session to exchange, so a command that has none takes no
@@ -546,7 +515,10 @@ export async function resolveCliSessionAccess(options: {
     accessToken: exchanged.accessToken,
     sessionId: exchanged.session.id,
     accountId: exchanged.session.accountId,
+    workspaceId: exchanged.session.workspaceId,
+    sessionExpiresAt: exchanged.session.expiresAt,
     catalogCredentials,
+    credentialSaved: exchanged.credentialSaved,
     ...(hasToken(exchanged.expiresAt) ? { expiresAt: exchanged.expiresAt } : {}),
     // The refresh went to the stored URL. A same-origin override still names the connection.
     cloudBaseUrl: await resolveCloudBaseUrl(env, exchanged.session.cloudBaseUrl),
@@ -592,7 +564,12 @@ async function exchangeCliSessionAccess(options: {
   flags: CliFlags;
   io?: AuthIo;
   catalogCredentials?: Set<string>;
-}): Promise<{ accessToken: string; expiresAt?: string; session: CliSessionRecord }> {
+}): Promise<{
+  accessToken: string;
+  expiresAt?: string;
+  session: CliSessionRecord;
+  credentialSaved: boolean;
+}> {
   const { flags, io, stateDir, catalogCredentials } = options;
   // `asked` follows cloud rotation. `saved` follows the file, which may be behind after a write fails.
   const file = { holds: options.session as CliSessionRecord | null };
@@ -612,7 +589,7 @@ async function exchangeCliSessionAccess(options: {
     } catch (error) {
       // A failed optional refresh keeps the earlier token unless its session was refused.
       if (!received || refreshRejected(error, catalogCredentials !== undefined)) throw error;
-      return { ...received, session: saved };
+      return { ...received, session: saved, credentialSaved: asked === saved };
     }
     catalogCredentials?.add(refreshed.accessToken);
     const rotation = readCredentialRotation(refreshed, asked.refreshCredential);
@@ -632,7 +609,8 @@ async function exchangeCliSessionAccess(options: {
       ...(hasToken(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
     };
     if (!isExpired(refreshed.expiresAt, io?.now) || exchange >= MAX_CLI_SESSION_TOKEN_EXCHANGES) {
-      return { ...received, session: saved };
+      // A rotation this command could not save leaves the file behind what the cloud now accepts.
+      return { ...received, session: saved, credentialSaved: asked === saved };
     }
   }
 }

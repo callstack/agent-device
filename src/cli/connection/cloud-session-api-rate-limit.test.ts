@@ -310,17 +310,23 @@ test('a 422 without a message falls back to its detail, and without either keeps
   expect(bare.details).toEqual({ status: 422 });
 });
 
-test('a server message that echoes the access token is an invalid session answer', async () => {
-  const error = await createRefused(422, { message: 'bad test-cloud-key' });
-  expect(error.details.reason).toBe('cloud_session_invalid');
-  expect(JSON.stringify(error)).not.toContain('test-cloud-key');
+const WITHHELD = { message: 'Cloud session API could not create a session.', status: 422 };
+
+test.each<[string, Record<string, unknown>]>([
+  ['the whole key in the message', { message: 'bad test-cloud-key' }],
+  ['a key cut at the display limit', { hint: `${'x'.repeat(499)}test-cloud-key` }],
+  ['a key prefix at the display limit', { detail: `${'x'.repeat(492)}test-clo` }],
+  ['a key split across fields', { message: 'see test-cl', hint: 'oud-key now' }],
+  ['a key spaced with zero-width characters', { message: 't\u200best-clo\u2060ud-k ey' }],
+  ['eight key characters in a row', { message: 'ends with -cloud-k' }],
+])('withholds server text that reveals %s', async (_, body) => {
+  const error = await createRefused(422, body);
+  expect({ message: error.message, status: error.details.status }).toEqual(WITHHELD);
+  expect(error.details).toEqual({ status: 422 });
 });
 
-test.each(['message', 'detail', 'hint'])(
-  'a credential cut at the display limit of %s is still an invalid session answer',
-  async (field) => {
-    const error = await createRefused(422, { [field]: `${'x'.repeat(499)}test-cloud-key` });
-    expect(error.details.reason).toBe('cloud_session_invalid');
-    expect(JSON.stringify(error)).not.toContain('xt');
-  },
-);
+test('keeps server text that shares fewer than eight characters with the key', async () => {
+  const error = await createRefused(422, { message: 'test-cl is not it', hint: 'Retry.' });
+  expect(error.message).toBe('Cloud session API could not create a session: test-cl is not it');
+  expect(error.details).toEqual({ status: 422, hint: 'Retry.' });
+});

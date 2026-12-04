@@ -105,20 +105,56 @@ export function isCloudText(value: unknown): value is string {
 }
 
 const MAX_SERVER_TEXT_LENGTH = 500;
-const SERVER_PROSE = new WeakMap<object, readonly unknown[]>();
+const SERVER_PROSE = new WeakMap<object, { fields: readonly unknown[]; withheld: AppError }>();
+// The shortest run of a credential that counts as revealing it.
+const CREDENTIAL_RUN_LENGTH = 8;
 
 /**
- * Keeps the untruncated server fields a failure was built from. A credential check reads them,
- * because a credential cut at the display limit leaves a prefix no displayed field still matches.
+ * Records the untruncated server fields a failure shows, and the failure to show instead when they
+ * reveal a credential. See `withholdRevealingProse`.
  */
-export function recordCloudServerProse<T extends object>(error: T, fields: readonly unknown[]): T {
-  SERVER_PROSE.set(error, fields);
+export function recordCloudServerProse<T extends object>(
+  error: T,
+  fields: readonly unknown[],
+  withheld: AppError,
+): T {
+  SERVER_PROSE.set(error, { fields, withheld });
   return error;
 }
 
-/** The untruncated server fields recorded for a failure, if any. */
-export function cloudServerProse(error: object): readonly unknown[] | undefined {
-  return SERVER_PROSE.get(error);
+/**
+ * The failure to show: its server prose only when no credential hides in it. Every string it shows
+ * or was built from is joined without format characters and whitespace, so a credential split across
+ * fields, cut at the display limit, or spaced with invisible characters still matches. Any run of
+ * eight or more credential characters withholds the prose.
+ */
+export function withholdRevealingProse(error: AppError, credentials: readonly string[]): AppError {
+  const recorded = SERVER_PROSE.get(error);
+  if (!recorded) return error;
+  const shown = collectStrings([recorded.fields, error.message, error.details]);
+  const text = shown.map(withoutInvisible).join('');
+  return credentials.some((credential) => revealsCredential(text, withoutInvisible(credential)))
+    ? recorded.withheld
+    : error;
+}
+
+function withoutInvisible(text: string): string {
+  return text.replaceAll(/[\p{Cf}\s]/gu, '');
+}
+
+function revealsCredential(text: string, credential: string): boolean {
+  if (!credential) return false;
+  if (credential.length <= CREDENTIAL_RUN_LENGTH) return text.includes(credential);
+  for (let start = 0; start + CREDENTIAL_RUN_LENGTH <= credential.length; start += 1) {
+    if (text.includes(credential.slice(start, start + CREDENTIAL_RUN_LENGTH))) return true;
+  }
+  return false;
+}
+
+function collectStrings(value: unknown, depth = 0): string[] {
+  if (typeof value === 'string') return [value];
+  if (depth > 8 || !value || typeof value !== 'object') return [];
+  return Object.values(value).flatMap((item) => collectStrings(item, depth + 1));
 }
 
 /** Server prose for a terminal: control characters become spaces, and long text is cut. */

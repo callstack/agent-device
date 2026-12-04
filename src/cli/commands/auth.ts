@@ -1,11 +1,7 @@
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { AppError } from '@agent-device/kernel/errors';
-import {
-  loginWithDeviceAuth,
-  readReusableCliSession,
-  removeCliSession,
-  summarizeCliSession,
-} from '../auth-session.ts';
+import { loginWithDeviceAuth, removeCliSession, summarizeCliSession } from '../auth-session.ts';
+import { readReusableCliSession } from '../auth-session-reuse.ts';
 import { writeCommandOutput } from './shared.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 

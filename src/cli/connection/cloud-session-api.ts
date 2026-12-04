@@ -27,7 +27,6 @@ import {
   canonicalCloudTimestamp,
   readBoundedCloudJson,
   containsCloudCredential,
-  cloudServerProse,
   cloudUrlContainsCredential,
   fetchCloudApi,
   isCloudTextArray,
@@ -37,6 +36,7 @@ import {
   recordCloudServerProse,
   requireCloudApiAnswer,
   unexpectedCloudApiAnswer,
+  withholdRevealingProse,
 } from '../cloud-response.ts';
 import { CLOUD_SETUP_REASONS, setupRequired } from './cloud-setup-required.ts';
 import { cloudSessionLabel, type CloudReceiptDevice } from './cloud-session-labels.ts';
@@ -454,12 +454,11 @@ async function requestCreateResponse(
     return await readCreateResponse(response, needs, url);
   } catch (error) {
     if (!(error instanceof AppError)) return RETRY_CREATION;
-    const prose = cloudServerProse(error);
-    if (containsCloudCredential([error.message, error.details, prose], credentials)) {
+    const shown = withholdRevealingProse(error, credentials);
+    if (containsCloudCredential([shown.message, shown.details], credentials))
       throw invalidSession();
-    }
-    if (observeInitialRejection && isInitialCreateRejection(error)) observeInitialRejection();
-    throw error;
+    if (observeInitialRejection && isInitialCreateRejection(shown)) observeInitialRejection();
+    throw shown;
   }
 }
 
@@ -598,15 +597,15 @@ function genericCreateRejection(
 ): AppError {
   const explanation = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
   const hint = readCloudServerText(body?.hint);
-  const message = explanation
-    ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}`
-    : CREATE_REJECTED_MESSAGE;
-  const error = new AppError('COMMAND_FAILED', message, {
+  const plain = new AppError('COMMAND_FAILED', CREATE_REJECTED_MESSAGE, {
     status,
     ...(reason ? { reason } : {}),
-    ...(hint ? { hint } : {}),
   });
-  return recordCloudServerProse(error, [body?.message, body?.detail, body?.hint]);
+  if (!explanation && !hint) return plain;
+  const shown = explanation ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}` : null;
+  const details = { ...plain.details, ...(hint ? { hint } : {}) };
+  const error = new AppError('COMMAND_FAILED', shown ?? CREATE_REJECTED_MESSAGE, details);
+  return recordCloudServerProse(error, [body?.message, body?.detail, body?.hint], plain);
 }
 
 function appSourceUnsupported(status: 400 | 404 | 405): AppError {
