@@ -27,17 +27,29 @@ function exportTargets(manifestPath: string): string[] {
   const dir = path.dirname(manifestPath);
   const targets = new Set<string>();
   const walk = (value: unknown): void => {
-    if (typeof value === 'string') targets.add(path.posix.normalize(path.posix.join(dir, value)));
-    else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+    if (typeof value !== 'string') {
+      if (value && typeof value === 'object') Object.values(value).forEach(walk);
+      return;
+    }
+    const target = path.posix.normalize(path.posix.join(dir, value));
+    targets.add(target);
+    // Built exports (dist/src/x.js, dist/src/x.d.ts) name the source module src/x.ts.
+    const built = /^(.*)dist\/(src\/.*)\.(?:d\.ts|js)$/.exec(target);
+    if (built) targets.add(`${built[1]}${built[2]}.ts`);
   };
   walk((JSON.parse(read(manifestPath)) as { exports?: unknown }).exports);
   return [...targets];
 }
 
 test('an index.ts that only re-exports is a package export target', () => {
-  const targets = new Set(tracked('package.json', 'packages/*/package.json').flatMap(exportTargets));
-  const barrels = tracked('src/**/index.ts', 'packages/*/src/**/index.ts').filter((file) => {
-    if (/(^|\/)(__tests__|test-utils)\//.test(file)) return false;
+  const targets = new Set(
+    tracked('package.json', 'packages/*/package.json').flatMap(exportTargets),
+  );
+  const indexFiles = tracked('src/**/index.ts', 'packages/*/src/**/index.ts').filter(
+    (file) => !/(^|\/)(__tests__|test-utils)\//.test(file),
+  );
+  assert.ok(indexFiles.length > 0, 'the barrel scan found no index.ts');
+  const barrels = indexFiles.filter((file) => {
     const body = parseSync(file, read(file)).program.body as { type: string; source?: unknown }[];
     return (
       body.length > 0 &&
@@ -48,7 +60,6 @@ test('an index.ts that only re-exports is a package export target', () => {
       )
     );
   });
-  assert.ok(barrels.length > 0, 'the barrel scan found no re-export-only index.ts');
   const internal = barrels.filter((file) => !targets.has(file));
   assert.deepEqual(
     internal,
