@@ -56,7 +56,7 @@ describe('planted CLI violations are refused where the generator says they are',
   it.each([
     ['excess-positional', 'command-validation', /accepts at most \d+ positional argument/],
     ['unsupported-flag', 'command-validation', /is not supported for command/],
-    ['unknown-command', 'command-validation', /^Unknown command:/],
+    ['unknown-command', 'command-validation', /^Unknown command\./],
     ['bad-enum-value', 'token-scan', /^Invalid /],
     ['int-out-of-range', 'token-scan', /^Invalid /],
     ['missing-flag-value', 'token-scan', /requires a value\./],

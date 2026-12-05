@@ -67,6 +67,7 @@ const RUNNER_INTERNAL: Readonly<Record<string, boolean>> = {
   appState: true,
   snapshotBridge: true,
   gestureViewport: true,
+  touchReceiver: true,
   sequence: false,
   shutdown: false,
   activate: false,

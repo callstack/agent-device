@@ -967,3 +967,17 @@ test('MCP screenshot and record schemas do not advertise the retired maxSize inp
     assert.equal('maxSize' in (tool.inputSchema.properties ?? {}), false);
   }
 });
+
+// A rejected tool name may be a credential the caller put in the wrong slot.
+// The refusal names no value; the client already knows which tool it called.
+test('an unknown MCP tool name is not echoed in the refusal', async () => {
+  const executor = createCommandToolExecutor();
+
+  await assert.rejects(
+    executor.execute('Sup3rSecretPass!2026', {}),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message === 'Unknown command tool.',
+  );
+});

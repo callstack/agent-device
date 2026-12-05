@@ -205,6 +205,12 @@
   },
   {
     "command": {
+      "command": "touchReceiver"
+    },
+    "readOnly": true
+  },
+  {
+    "command": {
       "command": "type"
     },
     "readOnly": false

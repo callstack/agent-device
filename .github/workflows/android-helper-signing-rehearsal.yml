@@ -1,0 +1,151 @@
+name: Android Helper Signing Rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-helper-signing-rehearsal.yml'
+      - '.github/actions/setup-android-sdk/action.yml'
+      - 'android/snapshot-helper/**'
+      - 'android/ime-helper/**'
+      - 'package.json'
+      - 'scripts/build-android-helper.sh'
+      - 'scripts/package-android-helper.sh'
+      - 'scripts/check-unsigned-android-helper.mjs'
+      - 'scripts/rehearse-android-helper-signing.sh'
+      - 'scripts/release-version.mjs'
+
+permissions: {}
+
+jobs:
+  compile-helpers:
+    name: Compile unsigned Android helpers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.compile.outputs.version }}
+    steps:
+      - name: Checkout planned source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android-sdk
+      - name: Compile unsigned helpers
+        id: compile
+        env:
+          AGENT_DEVICE_ANDROID_HELPER_UNSIGNED: '1'
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p 'require("./package.json").version')"
+          node scripts/release-version.mjs asset-tag "v$VERSION"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+          for helper in snapshot ime; do
+            sh scripts/build-android-helper.sh "$helper" "$VERSION" "$RUNNER_TEMP/unsigned-helpers"
+          done
+      - name: Upload unsigned helpers
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-helpers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned-helpers/*.apk
+          if-no-files-found: error
+
+  sign-helpers:
+    name: Rehearse Android helper signing
+    needs: compile-helpers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      certificate: ${{ steps.sign.outputs.certificate }}
+    steps:
+      - name: Checkout signing tools
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-android-sdk/action.yml
+            scripts/check-unsigned-android-helper.mjs
+            scripts/rehearse-android-helper-signing.sh
+            scripts/release-version.mjs
+          sparse-checkout-cone-mode: false
+      - name: Require the compiler artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.compile-helpers.outputs.artifact_id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - name: Download unsigned helpers
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.compile-helpers.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned-helpers
+          merge-multiple: true
+      - uses: ./.github/actions/setup-android-sdk
+      - name: Setup Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.13'
+          package-manager-cache: false
+      - name: Check and sign helpers with a disposable key
+        id: sign
+        env:
+          VERSION: ${{ needs.compile-helpers.outputs.version }}
+        run: |
+          set -euo pipefail
+          fingerprint="$(sh scripts/rehearse-android-helper-signing.sh "$VERSION" \
+            "$RUNNER_TEMP/unsigned-helpers" "$RUNNER_TEMP/signed-helpers")"
+          printf 'certificate=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Upload signed helpers
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rehearsal-signed-helpers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed-helpers/*.apk
+          if-no-files-found: error
+
+  package-helpers:
+    name: Package separately signed Android helpers
+    needs: [compile-helpers, sign-helpers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout packaging tools
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the signed artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.sign-helpers.outputs.artifact_id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - name: Download signed helpers
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.sign-helpers.outputs.artifact_id }}
+          path: ${{ runner.temp }}/signed-helpers
+          merge-multiple: true
+      - uses: ./.github/actions/setup-android-sdk
+      - name: Package and verify signed APKs
+        env:
+          VERSION: ${{ needs.compile-helpers.outputs.version }}
+          AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1'
+          AGENT_DEVICE_ANDROID_SIGNED_HELPERS_DIR: ${{ runner.temp }}/signed-helpers
+          AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: ${{ needs.sign-helpers.outputs.certificate }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/packaged-helpers"
+          sh scripts/package-android-helper.sh snapshot "$VERSION" "v$VERSION" "$output"
+          sh scripts/package-android-helper.sh ime "$VERSION" "$output"
+          cd "$output"
+          for helper in snapshot ime; do
+            apk="agent-device-android-$helper-helper-$VERSION.apk"
+            cmp "$AGENT_DEVICE_ANDROID_SIGNED_HELPERS_DIR/$apk" "$apk"
+            shasum -a 256 -c "$apk.sha256"
+          done

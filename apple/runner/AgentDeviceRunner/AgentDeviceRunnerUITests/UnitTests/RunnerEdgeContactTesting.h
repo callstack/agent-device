@@ -36,6 +36,22 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerTouchscreenSelection(
   NSString * _Nullable * _Nullable selection
 );
 
+/// Runs the keyboard sender selection over fake HID services, described as for
+/// `RunnerTouchscreenSelection`.
+FOUNDATION_EXPORT NSString * _Nullable RunnerKeyboardSelection(
+  NSArray<NSDictionary<NSString *, id> *> *services,
+  uint64_t *sender,
+  NSString * _Nullable * _Nullable selection
+);
+
+/// Runs `RunnerDispatchKeyEvents` on one Delete press with keyboard event constructors that fail
+/// from the `failingEvent`th event on, -1 never. Returns each dispatched event in order as `usage`,
+/// `down`, and `sender`.
+FOUNDATION_EXPORT NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerDeleteKeyDispatches(
+  NSInteger failingEvent,
+  NSString * _Nullable * _Nullable failure
+);
+
 #endif
 
 NS_ASSUME_NONNULL_END

@@ -237,7 +237,10 @@ test('help unknown command prints error plus root decision card and skips daemon
   const result = await runCliCapture(['help', 'not-a-command']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: not-a-command/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
   assert.match(result.stdout, /All \d+ commands: agent-device help commands/);
   assert.match(result.stdout, /When starting a task with a known app/);
   assert.doesNotMatch(result.stdout, /Global Flags:/);
@@ -256,7 +259,7 @@ for (const argv of [
     assert.equal(result.calls.length, 0);
     assert.match(
       result.stderr,
-      /Unknown command: (reload|restart)\. Did you mean open <app> --relaunch \(or metro reload\)\?/,
+      /Unknown command\. Did you mean open <app> --relaunch \(or metro reload\)\?/,
     );
     assert.doesNotMatch(result.stderr, /record/);
     assert.doesNotMatch(result.stdout, /All \d+ commands: agent-device help commands/);
@@ -287,7 +290,10 @@ test('unknown command --help prints error plus root decision card and skips daem
   const result = await runCliCapture(['not-a-command', '--help']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: not-a-command/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
   assert.match(result.stdout, /All \d+ commands: agent-device help commands/);
 });
 
@@ -347,7 +353,7 @@ test('tap with a bare ref gets the @ref hint, not an unknown-command error', asy
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
   assert.match(result.stderr, /Did you mean "@e3"\?/);
-  assert.doesNotMatch(result.stderr, /Unknown command: tap/);
+  assert.doesNotMatch(result.stderr, /Unknown command/);
 });
 
 // Regression coverage for #1036 (moved off `tap` when it became an alias):
@@ -356,7 +362,10 @@ test('unknown command with flags reports unknown command before flag validation'
   const result = await runCliCapture(['bogus-cmd', 'e3', '--session', 'foo']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: bogus-cmd/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
   assert.doesNotMatch(result.stderr, /not supported for command/);
 });
 
@@ -364,7 +373,10 @@ test('unknown command without flags reports unknown command', async () => {
   const result = await runCliCapture(['bogus-cmd', 'e3']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: bogus-cmd/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
 });
 
 test('help accepts device selection flags and rejects unrelated flags', async () => {

@@ -124,13 +124,10 @@ export type InteractionRuntimeInput = {
     node: Pick<import('@agent-device/kernel/snapshot').SnapshotNode, 'identifier' | 'label'>,
     rootViewport: Rect | null,
   ) => Promise<Rect | null>;
-  probeTargetHittability?: (
-    node: Pick<
-      import('@agent-device/kernel/snapshot').SnapshotNode,
-      'identifier' | 'label' | 'rect'
-    >,
+  probeTouchReceiver?: (
+    target: import('@agent-device/contracts/backend').TouchReceiverTarget,
     signal: AbortSignal | undefined,
-  ) => Promise<import('@agent-device/contracts/backend').TargetHittability>;
+  ) => Promise<import('@agent-device/contracts/backend').TouchReceiverVerdict>;
   pairedGestureViewport?: Rect;
   touchExecutor?: BoundTouchExecutor;
   gestures?: BoundGestureExecutor;

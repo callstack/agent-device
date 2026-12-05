@@ -10,6 +10,7 @@ type Job = {
   'cache-mode'?: string;
   'runs-on'?: string;
   environment?: string;
+  needs?: string | string[];
   env?: Record<string, string>;
   permissions?: Record<string, string>;
   steps?: Array<{
@@ -70,6 +71,41 @@ test('the publisher authenticates through OIDC alone', () => {
     step.uses?.startsWith('actions/setup-node@'),
   );
   expect(setupNode?.with).not.toHaveProperty('registry-url');
+});
+
+test('the Android signing rehearsal validates version changes without release credentials', () => {
+  const declaration = fs.readFileSync(
+    path.join(repoRoot, '.github/workflows/android-helper-signing-rehearsal.yml'),
+    'utf8',
+  );
+  const rehearsal = parse(declaration) as {
+    on: { pull_request: { paths: string[] } };
+    permissions: unknown;
+    jobs: Record<string, Job>;
+  };
+  expect(Object.keys(rehearsal.on)).toEqual(['pull_request']);
+  expect(rehearsal.on.pull_request.paths).toContain('package.json');
+  expect(rehearsal.permissions).toEqual({});
+  for (const job of Object.values(rehearsal.jobs)) {
+    expect(job.environment).toBeUndefined();
+    expect(job.permissions).toEqual({ contents: 'read' });
+    expect(secretsOf(job)).toEqual([]);
+  }
+
+  for (const name of ['sign-helpers', 'package-helpers']) {
+    const download = rehearsal.jobs[name]?.steps?.find((step) =>
+      step.uses?.startsWith('actions/download-artifact@'),
+    );
+    expect(download?.with?.['artifact-ids']).toBeDefined();
+    expect(download?.with?.['merge-multiple']).toBe(true);
+  }
+  expect(rehearsal.jobs['sign-helpers']?.needs).toBe('compile-helpers');
+  expect(rehearsal.jobs['package-helpers']?.needs).toEqual(['compile-helpers', 'sign-helpers']);
+});
+
+test('release publication follows the build directly', () => {
+  expect(workflow.jobs.build?.needs).toBe('plan');
+  expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
 });
 
 test('the release build uses a GitHub-hosted runner and restores no dependency cache', () => {

@@ -234,3 +234,48 @@ test('activation claims ownership before settling an earlier rebind record', asy
   expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
   expect(getAndroidTestImeOwnership(DEVICE)?.rebindUnconfirmed).toBe(true);
 });
+
+test.each(['readable', 'unreadable'])(
+  'a reinstall keeps the recorded user keyboard when the pre-install IME is %s',
+  async (preInstallRead) => {
+    const state: FakeImeDeviceState = {
+      settings: new Map([
+        ['default_input_method', HELPER_SERVICE],
+        ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
+      ]),
+    };
+    bindAndroidAdbHostStub({
+      // An incompatible-signature reinstall uninstalls the helper, so Android falls back.
+      ensureHelperInstalled: async (_config, request) => {
+        state.settings.set('default_input_method', 'com.android.inputmethod.latin/.LatinIME');
+        return {
+          packageName: request.artifact.manifest.packageName,
+          versionCode: request.artifact.manifest.versionCode,
+          installed: true,
+          reason: 'mismatched',
+        };
+      },
+    });
+
+    const deviceAdb = fakeImeDeviceAdb(state);
+
+    let firstImeRead = true;
+    const result = await withDeviceAdb(
+      async (args) => {
+        if (args[2] === 'list') return { exitCode: 0, stdout: `${HELPER_SERVICE}\n`, stderr: '' };
+        if (firstImeRead && args[4] === 'default_input_method') {
+          firstImeRead = false;
+          if (preInstallRead === 'unreadable')
+            return { exitCode: 1, stdout: '', stderr: 'adb error' };
+        }
+        return await deviceAdb(args);
+      },
+      async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+    );
+
+    expect(result).toMatchObject({ activated: true, previousIme: 'com.samsung/.Keyboard' });
+    expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe(
+      'com.samsung/.Keyboard',
+    );
+  },
+);

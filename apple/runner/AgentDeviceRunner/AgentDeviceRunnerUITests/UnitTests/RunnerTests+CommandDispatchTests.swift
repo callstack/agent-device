@@ -477,7 +477,7 @@ extension RunnerTests {
 
     let preparation = prepareActiveCommandContext(
       command: tap,
-      routeToSpringboard: shouldRouteToSpringboardBlockingSystemModal(tap)
+      routeToSpringboard: try XCTUnwrap(springboardBlockingSystemModalRoute(tap))
     )
 
     guard case .context(let context) = preparation else {
@@ -485,6 +485,25 @@ extension RunnerTests {
       return
     }
     XCTAssertTrue(context.app === springboard)
+  }
+
+  @MainActor
+  func testCoordinateTapRefusesDispatchWhenModalQueryFails() throws {
+    modalElementsQueryOverrideForTesting = {
+      NSException(name: .internalInconsistencyException, reason: "injected modal query failure", userInfo: nil).raise()
+      return []
+    }
+    defer { modalElementsQueryOverrideForTesting = nil }
+    let tap = try runnerCommandFixture(
+      #"{"command":"tap","commandId":"unreadable-modal-tap","x":10,"y":20}"#
+    )
+
+    let response = try execute(command: tap)
+
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertUnresolved)
+    guard case .execute = commandJournal.accept(command: tap) else {
+      return XCTFail("a tap refused before dispatch must leave its command ID executable")
+    }
   }
 
   func testExecuteDispatchedReturnsBusyBeforeBlockingSystemModalProbeDrains() throws {
@@ -498,7 +517,7 @@ extension RunnerTests {
         mainOwned.app = nil
         mainOwned.bundleId = nil
       }
-      systemModalProbeOverrideForTesting = nil
+      modalElementsQueryOverrideForTesting = nil
       clearSnapshotXCTestChannelPenalty(reason: "test-cleanup")
       app.terminate()
     }
@@ -516,10 +535,10 @@ extension RunnerTests {
     let verificationFinished = expectation(description: "command recovery and modal probe drain verified")
     let probeReleaseGate = DispatchSemaphore(value: 0)
     let commandFinishedGate = DispatchSemaphore(value: 0)
-    systemModalProbeOverrideForTesting = { _ in
+    modalElementsQueryOverrideForTesting = {
       probeStarted.fulfill()
       _ = probeReleaseGate.wait(timeout: .now() + 15)
-      return DataPayload(message: "late system modal")
+      return []
     }
 
     let command = try runnerCommandFixture(
@@ -586,7 +605,7 @@ extension RunnerTests {
     snapshotXCTestPenaltyWarmupExemption.isPending = false
     clearSnapshotXCTestChannelPenalty(reason: "test-setup")
     defer {
-      systemModalProbeOverrideForTesting = nil
+      modalElementsQueryOverrideForTesting = nil
       clearSnapshotXCTestChannelPenalty(reason: "test-cleanup")
       MainActor.assumeIsolated {
         invalidateCachedTarget(reason: "unit_test_cleanup")
@@ -604,11 +623,11 @@ extension RunnerTests {
 
     let probeStarted = expectation(description: "system-modal routing probe started")
     let probeReleaseGate = DispatchSemaphore(value: 0)
-    systemModalProbeOverrideForTesting = { _ in
+    modalElementsQueryOverrideForTesting = {
       probeStarted.fulfill()
       // Outlives the probe's own slice, so the abandonment hook is what arms the penalty.
       _ = probeReleaseGate.wait(timeout: .now() + 15)
-      return nil
+      return []
     }
     let tap = try runnerCommandFixture(
       #"{"command":"tap","commandId":"tap-pending-target-write","x":10,"y":20}"#

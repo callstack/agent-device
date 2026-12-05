@@ -326,6 +326,7 @@ function parseFlagValue(
     throw new AppError('INVALID_ARGS', `Flag ${token} requires a value.`);
   }
   const parsed = Number(value);
+
   if (
     !Number.isFinite(parsed) ||
     (typeof definition.min === 'number' && parsed < definition.min) ||
@@ -355,9 +356,14 @@ function invalidFlagValue(definition: FlagDefinition, token: string, value: stri
     definition.type === 'int'
       ? `${describeAcceptedValues({ ...definition, type: 'number' })} (rounded down to an integer)`
       : describeAcceptedValues(definition);
+  // Echo a value only when it is a number. An enum value or arbitrary text in a
+  // numeric slot may be a credential the caller typed into the wrong place, and
+  // the flag name plus the accepted set is enough to correct it.
+  const echoValue =
+    definition.type !== 'enum' && value.trim() !== '' && Number.isFinite(Number(value));
   return new AppError(
     'INVALID_ARGS',
-    `Invalid ${labelForFlag(token)}: ${value}. Expected ${accepted}.`,
+    `Invalid ${labelForFlag(token)}${echoValue ? `: ${value}` : ''}. Expected ${accepted}.`,
     {
       reason: FLAG_VALUE_REFUSAL_REASONS.invalid.reason,
       flag: token,

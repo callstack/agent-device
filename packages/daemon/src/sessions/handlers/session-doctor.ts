@@ -27,6 +27,7 @@ import {
   remoteConnectionChecks,
   sessionChecks,
 } from './session-doctor-options.ts';
+import { agentDeviceCheck, probeFirstPathInstall } from './session-doctor-version-drift.ts';
 import {
   appendDoctorCheck,
   appendDoctorChecks,
@@ -69,14 +70,12 @@ export async function handleDoctorCommand(params: {
   const options = readDoctorOptions(req, session);
   const stateDir = resolveDoctorStateDir(sessionStore, sessionName);
   const checks: DoctorCheck[] = [];
+  // Remote doctor keeps its connection-setup-only scope: only a local daemon
+  // probes the local PATH.
+  const pathInstall = options.remote ? null : await probeFirstPathInstall(params.host.env);
   appendDoctorChecks(
     checks,
-    {
-      id: 'agent-device',
-      status: 'pass',
-      summary: `agent-device ${readVersion()} using ${stateDir}`,
-      evidence: { version: readVersion(), stateDir },
-    },
+    agentDeviceCheck(readVersion(), stateDir, pathInstall),
     ...remoteConnectionChecks(req, { required: options.remote }),
     ...sessionChecks(sessionStore, sessionName, session, { remote: options.remote }),
   );
