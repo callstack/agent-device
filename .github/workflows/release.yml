@@ -367,7 +367,8 @@ jobs:
         with:
           name: next-version-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/next-version.patch
-          retention-days: 1
+          # The push job may wait for an environment approval or a rerun.
+          retention-days: 30
 
   # main must never carry a published version. The ruleset on main lets only admins and deploy
   # keys push without a PR. The push key is a deploy key that only the `release` environment holds,
@@ -444,9 +445,20 @@ jobs:
           for attempt in 1 2 3; do
             git fetch origin main
             git reset --hard origin/main
-            git apply --unidiff-zero "$PATCH_FILE"
+            if ! git apply --unidiff-zero "$PATCH_FILE"; then
+              # Another release or a manual commit can move main first.
+              current="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+              if [ "$current" != "$VERSION-dev" ]; then
+                echo "main already moved past $VERSION to $current."
+                exit 0
+              fi
+              echo "The version patch does not apply to main at $current."
+              exit 1
+            fi
             git add -u
-            git commit -m "chore: mark $VERSION as released"
+            # A deploy-key push starts workflows. The release planner treats version-only commits
+            # as having no CI run, so the bump skips CI.
+            git commit -m "chore: mark $VERSION as released [skip ci]"
             if git push origin HEAD:main; then
               exit 0
             fi

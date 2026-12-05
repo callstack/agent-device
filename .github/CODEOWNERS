@@ -1,6 +1,7 @@
 # Release and signing paths need the release owner's review. The branch ruleset on main and 0.22
 # requires code-owner review and no other approvals, so other changes merge as before.
-# Jobs that hold release secrets run only these paths. See docs/agents/pull-requests.md.
+# Target: jobs that hold release secrets run only these paths. Until the Android helper signing
+# split lands, the Build job in release.yml is the known exception. See docs/agents/pull-requests.md.
 /.github/ @thymikee
 /scripts/release-* @thymikee
 /scripts/*android-helper* @thymikee
