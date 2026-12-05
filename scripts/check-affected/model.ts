@@ -651,7 +651,7 @@ const docsOwnership: OwnershipRule = ({ file }) => {
         'agent-guidance',
         file,
         'own:agent-guidance',
-        'agent guidance is held to glossary, routing, and context-budget contracts',
+        'agent guidance is held to routing and context-budget contracts',
       ),
     );
   }

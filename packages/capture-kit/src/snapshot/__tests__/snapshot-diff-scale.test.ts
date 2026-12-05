@@ -16,7 +16,7 @@ function screen(prefix: string, count: number): SnapshotNode[] {
 test('two disjoint 3,000-line screens produce the full replacement diff', () => {
   // A navigation replaces every line: the edit distance is 6,000, the worst case for the trace.
   // The gain over a Map copy per step is a constant factor, so this pins correctness at that size
-  // and leaves cost to the slow-test budget rather than a wall-clock assertion.
+  // and leaves cost to the slow-test budget (scripts/vitest-slow-test-reporter.ts) rather than a wall-clock assertion.
   const diff = buildSnapshotDiff(screen('Before', 3_000), screen('After', 3_000), {
     flatten: true,
   });

@@ -18,7 +18,7 @@ import { runCmdSync } from '@agent-device/host-kit/command';
 //
 // Lives in the Node integration lane, not vitest's unit-core: it spawns a real
 // tsc Program over a chunk of src/, which comfortably exceeds the unit suite's
-// 2.5s slow-test budget.
+// 2.5s slow-test budget (scripts/vitest-slow-test-reporter.ts).
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Pages left out: ai-sdk.md and eve.md import third-party packages the repo does not install;
