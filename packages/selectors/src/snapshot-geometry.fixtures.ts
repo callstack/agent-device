@@ -5,9 +5,9 @@ export { makeSnapshotState } from '@agent-device/capture-kit/snapshot-state-fixt
 
 /**
  * Run budget for every property in the unit suite. Properties share the unit
- * slow-test budget (2.5s per file, scripts/vitest-slow-test-reporter.ts), so the count is
+ * slow-test budget (2.5s per test, scripts/vitest-slow-test-reporter.ts), so the count is
  * bounded here rather than per call site — raise it in one place, and only with
- * a measured file duration.
+ * a measured test duration.
  */
 export const PROPERTY_RUNS = 100;
 
