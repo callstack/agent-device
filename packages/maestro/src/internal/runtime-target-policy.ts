@@ -6,7 +6,7 @@ export type MaestroFlatSelector = MaestroLeafSelector & {
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
 import { matchesMaestroRegex } from './selector-regex.ts';
-import { extractNodeText, normalizeText } from './shared.ts';
+import { normalizeText } from './shared.ts';
 import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
 export type MaestroRuntimePlatform = 'ios' | 'android';
@@ -17,7 +17,7 @@ export type MaestroRuntimePlatform = 'ios' | 'android';
  *
  * Maestro intersects every authored selector field. String values are
  * full-match regular expressions. Text is the visible-text form used by
- * scalar selectors, so it checks label, readable node text, and identifier
+ * scalar selectors, so it checks label, accessibility value, and identifier
  * values; `label` itself is command metadata, never a selector field. Enabled
  * and selected are independent state constraints.
  */
@@ -64,7 +64,8 @@ function matchesMaestroSelectorValue(value: string | undefined, query: string): 
 }
 
 function matchesMaestroVisibleText(node: SnapshotNode, query: string): boolean {
-  return [node.label, extractNodeText(node), node.identifier]
+  return [node.label, node.value, node.identifier]
+    .map((value) => value?.trim())
     .filter((value): value is string => Boolean(value))
     .some((value) => matchesMaestroSelectorValue(value, query));
 }

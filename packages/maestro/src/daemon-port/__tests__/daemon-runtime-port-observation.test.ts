@@ -223,6 +223,81 @@ test('matches iOS Maestro ids on semantic nodes suppressed from interactive pres
   ).resolves.toMatchObject({ matched: true, visible: true, candidateCount: 1, ref: 'e2' });
 });
 
+test('matches Maestro text against an accessibility value that differs from the label', async () => {
+  const snapshot = makeSnapshot([
+    { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'Slider',
+      kind: formatRole('Slider'),
+      identifier: 'volume-slider',
+      label: 'Volume',
+      value: '50%',
+      rect: { x: 20, y: 100, width: 300, height: 32 },
+    },
+  ]);
+  const observe = (selector: { text: string } | { id: string }) =>
+    observeTypedMaestroCondition({
+      condition: { kind: 'visible', selector },
+      timeoutMs: 0,
+      context: { generation: 0, env: {} },
+      snapshot: async () => snapshot,
+      dependencies: makeDependencies(),
+      platform: 'ios',
+    });
+
+  for (const selector of [{ text: '50%' }, { text: 'Volume' }, { id: 'volume-slider' }]) {
+    await expect(observe(selector)).resolves.toMatchObject({ matched: true, ref: 'e2' });
+  }
+});
+
+test('assertVisible and tapOn select a node by accessibility value and trimmed label', async () => {
+  const snapshot = makeSnapshot([
+    { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'Slider',
+      kind: formatRole('Slider'),
+      identifier: 'volume-slider',
+      label: ' Volume ',
+      value: '50%',
+      rect: { x: 20, y: 100, width: 300, height: 32 },
+    },
+  ]);
+  const requests: MaestroDaemonOperationRequest[] = [];
+  const port = createDaemonMaestroRuntimePort({
+    ...makeRuntimeEnvelope({ flags: { platform: 'ios', replayBackend: 'maestro' } }),
+    invoke: async (request) => {
+      requests.push(request);
+      if (request.command === 'snapshot') return { ok: true, data: snapshot };
+      return { ok: true, data: {} };
+    },
+    dependencies: makeDependencies(),
+    platform: 'ios',
+  });
+
+  const flow = inspectMaestroFlow(
+    [
+      'appId: com.example.app',
+      '---',
+      '- assertVisible:',
+      '    text: 50%',
+      '- tapOn:',
+      '    text: 50%',
+      '- assertVisible:',
+      String.raw`    text: Vol\w+`,
+    ].join('\n'),
+    '/flows/value.yaml',
+  );
+
+  const result = await executeMaestroFlow(flow, port, { readSource: noMaestroIncludeSources });
+
+  expect(result).toMatchObject({ ok: true, replayed: 3 });
+  expect(requests.some((request) => request.command !== 'snapshot')).toBe(true);
+});
+
 test('reports iOS Maestro evidence refs in semantic snapshot space after earlier suppression', async () => {
   const snapshot = makeSnapshot([
     { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } },
