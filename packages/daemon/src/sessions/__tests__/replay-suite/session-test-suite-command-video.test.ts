@@ -121,6 +121,7 @@ function startMockRecording(params: {
       setTouchReferenceFrame: () => {},
       setRunnerSessionId: () => {},
       invalidate: () => {},
+      skipOverlay: () => {},
       finish: state.finish,
       forceCleanup: async () => ({ status: 'cleaned' }),
       [Symbol.asyncDispose]: async () => {},

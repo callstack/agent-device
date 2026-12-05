@@ -88,6 +88,10 @@ export function createScreenRecordingLiveHandle(
       if (terminal() || snapshot.invalidatedReason) return;
       snapshot = freezeSnapshot({ ...snapshot, invalidatedReason });
     },
+    skipOverlay: () => {
+      if (terminal() || snapshot.overlaySkipped) return;
+      snapshot = freezeSnapshot({ ...snapshot, overlaySkipped: true });
+    },
     finish: finishRecording,
     ...createRetryableCleanup(() => {
       terminalRequested = true;

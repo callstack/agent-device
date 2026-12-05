@@ -36,6 +36,7 @@ export function makeRecordingSession(params: {
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
+    skipOverlay: () => {},
     finish,
     forceCleanup: async () => ({ status: 'cleaned' }),
     [Symbol.asyncDispose]: async () => {},

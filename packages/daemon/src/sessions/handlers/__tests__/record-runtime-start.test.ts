@@ -85,3 +85,21 @@ test.each(['linux', 'vega'] as const)(
     expect(harness.runtime.start).not.toHaveBeenCalled();
   },
 );
+
+test('record stop skips the overlay only when it carries --hide-touches', async () => {
+  for (const [flags, calls] of [
+    [{}, 0],
+    [{ hideTouches: true }, 1],
+  ] as const) {
+    const harness = makeRecordRuntimeHarness('record-runtime-stop-hide-touches-', {
+      appBundleId: 'com.example.app',
+    });
+    const outPath = path.join(mkdtempForTestSync('record-runtime-output-'), 'capture.mp4');
+    await harness.run(['start', outPath]);
+
+    const response = await harness.run(['stop'], undefined, flags);
+
+    expect(response).toMatchObject({ ok: true });
+    expect(harness.runtime.handle.skipOverlay).toHaveBeenCalledTimes(calls);
+  }
+});

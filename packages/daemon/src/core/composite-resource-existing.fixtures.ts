@@ -99,6 +99,7 @@ export function seedExistingCapture(
           setTouchReferenceFrame: vi.fn(),
           setRunnerSessionId: vi.fn(),
           invalidate: vi.fn(),
+          skipOverlay: vi.fn(),
         },
       };
       patch = { screenRecording: resource };

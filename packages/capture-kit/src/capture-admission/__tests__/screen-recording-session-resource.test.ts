@@ -71,6 +71,7 @@ test('screen recording persists durable truth before adopting only handle and en
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
+    skipOverlay: () => {},
     finish,
     forceCleanup: async () => ({ status: 'cleaned' }),
     [Symbol.asyncDispose]: async () => {},
@@ -144,6 +145,7 @@ test('a failed recording finish keeps the record open and never disposes the rec
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
+    skipOverlay: () => {},
     finish: async () => {
       throw finishError;
     },
