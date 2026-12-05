@@ -9,12 +9,14 @@ export async function pressVegaTvRemote(
   device: Pick<DeviceInfo, 'id'>,
   button: TvRemoteButton,
   durationMs?: number,
+  signal?: AbortSignal,
 ): Promise<void> {
   const key = toVegaTvRemoteKey(button);
   requireExecSuccess(
     await resolveVegaToolProvider().pressRemote(device.id, key, durationMs, {
       allowFailure: true,
       timeoutMs: VEGA_INPUT_TRANSPORT_OVERHEAD_MS + (durationMs ?? 0),
+      ...(signal ? { signal } : {}),
     }),
     `Failed to press Vega TV remote ${button}`,
     {

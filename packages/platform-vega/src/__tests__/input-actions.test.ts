@@ -1,18 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import type { ExecOptions, ExecResult } from '@agent-device/host-kit/command';
 import { AppError } from '@agent-device/kernel/errors';
 import { pressVegaTvRemote } from '../input-actions.ts';
 import { createLocalVegaToolProvider, withVegaToolProvider } from '../tool-provider.ts';
 
-test('pressVegaTvRemote maps every shared button without leaking key names to callers', async () => {
-  const commands: string[][] = [];
+type DeviceCall = { deviceId: string; command: string; timeoutMs?: number };
+
+function deviceShellProvider(answer: ExecResult = { exitCode: 0, stdout: '', stderr: '' }) {
+  const calls: DeviceCall[] = [];
   const provider = createLocalVegaToolProvider({
     isAvailable: async () => true,
-    run: async (args) => {
-      commands.push(args);
-      return { exitCode: 0, stdout: '', stderr: '' };
+    run: async () => {
+      throw new Error('a remote press runs on the device shell, not the Vega CLI');
+    },
+    runOnDevice: async (deviceId: string, command: string, options?: ExecOptions) => {
+      calls.push({ deviceId, command, timeoutMs: options?.timeoutMs });
+      return answer;
     },
   });
+  return { provider, calls };
+}
+
+test('pressVegaTvRemote maps every shared button without leaking key names to callers', async () => {
+  const { provider, calls } = deviceShellProvider();
 
   await withVegaToolProvider(provider, async () => {
     for (const button of [
@@ -30,70 +41,44 @@ test('pressVegaTvRemote maps every shared button without leaking key names to ca
   });
 
   assert.deepEqual(
-    commands.map((args) => args.at(-1)),
+    calls.map(({ command }) => command),
     [
-      'inputd-cli button_press KEY_UP',
-      'inputd-cli button_press KEY_DOWN',
-      'inputd-cli button_press KEY_LEFT',
-      'inputd-cli button_press KEY_RIGHT',
-      'inputd-cli button_press KEY_ENTER',
-      'inputd-cli button_press KEY_MENU',
-      'inputd-cli button_press KEY_HOMEPAGE',
-      'inputd-cli button_press KEY_BACK',
+      'inputd-cli button_press KEY_UP --holdDuration 40',
+      'inputd-cli button_press KEY_DOWN --holdDuration 40',
+      'inputd-cli button_press KEY_LEFT --holdDuration 40',
+      'inputd-cli button_press KEY_RIGHT --holdDuration 40',
+      'inputd-cli button_press KEY_ENTER --holdDuration 350',
+      'inputd-cli button_press KEY_MENU --holdDuration 40',
+      'inputd-cli button_press KEY_HOMEPAGE --holdDuration 40',
+      'inputd-cli button_press KEY_BACK --holdDuration 40',
     ],
   );
 });
 
 test('pressVegaTvRemote passes exact hold duration boundaries to inputd', async () => {
-  const calls: Array<{ args: string[]; timeoutMs?: number }> = [];
-  const provider = createLocalVegaToolProvider({
-    isAvailable: async () => true,
-    run: async (args, options) => {
-      calls.push({ args, timeoutMs: options?.timeoutMs });
-      return { exitCode: 0, stdout: '', stderr: '' };
-    },
-  });
+  const { provider, calls } = deviceShellProvider();
 
   await withVegaToolProvider(provider, async () => {
-    await pressVegaTvRemote({ id: 'VirtualDevice' }, 'select', 0);
-    await pressVegaTvRemote({ id: 'VirtualDevice' }, 'select', 10_000);
+    await pressVegaTvRemote({ id: '192.168.0.10:5555' }, 'select', 0);
+    await pressVegaTvRemote({ id: '192.168.0.10:5555' }, 'select', 10_000);
   });
 
   assert.deepEqual(calls, [
     {
-      args: [
-        'device',
-        'run-cmd',
-        '--device',
-        'VirtualDevice',
-        '--command',
-        'inputd-cli button_press KEY_ENTER --holdDuration 0',
-      ],
+      deviceId: '192.168.0.10:5555',
+      command: 'inputd-cli button_press KEY_ENTER --holdDuration 0',
       timeoutMs: 10_000,
     },
     {
-      args: [
-        'device',
-        'run-cmd',
-        '--device',
-        'VirtualDevice',
-        '--command',
-        'inputd-cli button_press KEY_ENTER --holdDuration 10000',
-      ],
+      deviceId: '192.168.0.10:5555',
+      command: 'inputd-cli button_press KEY_ENTER --holdDuration 10000',
       timeoutMs: 20_000,
     },
   ]);
 });
 
 test('pressVegaTvRemote surfaces unsupported inputd controls as command failures', async () => {
-  const provider = createLocalVegaToolProvider({
-    isAvailable: async () => true,
-    run: async () => ({
-      exitCode: 2,
-      stdout: '',
-      stderr: 'Unsupported key',
-    }),
-  });
+  const { provider } = deviceShellProvider({ exitCode: 2, stdout: '', stderr: 'Unsupported key' });
 
   await assert.rejects(
     withVegaToolProvider(provider, async () => {

@@ -1,5 +1,4 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -10,11 +9,6 @@ import {
   hasScopedVegaToolProvider,
   resolveVegaToolProvider,
 } from './tool-provider.ts';
-
-type VegaInventoryProbe = Readonly<{
-  devices: readonly DeviceInfo[];
-  listedSerials: readonly string[];
-}>;
 
 export async function vegaToolchainCheck(
   context: HostDiagnosticsContext,
@@ -42,7 +36,7 @@ export async function vegaToolchainCheck(
   });
   const inventory = await readLocalVegaInventory(context);
   const versionLine = firstOutputLine(version.stdout);
-  const hasRunningVvd = inventory.devices.some(
+  const hasRunningVvd = inventory.some(
     (device) =>
       device.platform === 'vega' &&
       device.kind === 'emulator' &&
@@ -66,32 +60,15 @@ export async function vegaToolchainCheck(
 
 async function readLocalVegaInventory(
   context: HostDiagnosticsContext,
-): Promise<VegaInventoryProbe> {
+): Promise<readonly DeviceInfo[]> {
   try {
-    return {
-      devices: await context.listLocalDeviceInventory({ platform: 'vega', target: 'tv' }),
-      listedSerials: [],
-    };
+    return await context.listLocalDeviceInventory({ platform: 'vega', target: 'tv' });
   } catch (error) {
     if (context.shouldPropagateInventoryProbeError(error)) throw error;
-    return { devices: [], listedSerials: listedVegaSerials(error) };
+    return [];
   }
 }
 
-function listedVegaSerials(error: unknown): readonly string[] {
-  if (!(error instanceof AppError) || error.code !== 'DEVICE_NOT_FOUND') return [];
-  const listed = error.details?.listedSerials;
-  return isStringArray(listed) ? listed : [];
-}
-
-function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
-}
-
-function vegaInventoryEvidence(inventory: VegaInventoryProbe): string | null {
-  const serials =
-    inventory.devices.length > 0
-      ? inventory.devices.map((device) => device.id)
-      : inventory.listedSerials;
-  return serials.join(', ') || null;
+function vegaInventoryEvidence(devices: readonly DeviceInfo[]): string | null {
+  return devices.map((device) => device.id).join(', ') || null;
 }

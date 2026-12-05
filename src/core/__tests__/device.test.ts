@@ -138,7 +138,7 @@ test('resolveDevice accepts serial selection for Android, HarmonyOS, and Vega', 
   );
   assert.ok(unsupported instanceof AppError);
   assert.equal(unsupported.code, 'DEVICE_NOT_FOUND');
-  assert.match(unsupported.message, /Android, HarmonyOS device, or Vega VVD/);
+  assert.match(unsupported.message, /Android, HarmonyOS, or Vega device/);
 
   const missingAndroid = await resolveDevice([], {
     platform: 'android',
