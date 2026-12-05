@@ -188,16 +188,27 @@ test('MCP gesture tool exposes and forwards two-finger pan topology', async () =
   ]);
 });
 
-test('MCP gesture metadata exposes pan/transform duration', () => {
+test('MCP gesture metadata exposes pan, transform, and path duration', () => {
   const gesture = listCommandTools({ outputSchemas: true }).find((tool) => tool.name === 'gesture');
   assert.ok(gesture);
   assert.equal(gesture.inputSchema.properties?.velocity, undefined);
   assert.deepEqual(gesture.inputSchema.properties?.durationMs, {
     type: 'integer',
-    description: 'Pan/transform duration.',
+    description: 'Pan, transform, or path duration.',
     minimum: 16,
     maximum: 10_000,
   });
+});
+
+test('MCP gesture tool bounds path samples to one timed contact', () => {
+  const gesture = listCommandTools({ outputSchemas: true }).find((tool) => tool.name === 'gesture');
+  assert.ok(gesture);
+  const samples = gesture.inputSchema.properties?.samples as Record<string, unknown> | undefined;
+  assert.ok(samples);
+  assert.equal(samples.type, 'array');
+  assert.equal(samples.minItems, 2);
+  assert.equal(samples.maxItems, 256);
+  assert.deepEqual((samples.items as { required?: unknown }).required, ['offsetMs', 'point']);
 });
 
 test('MCP gesture tool exposes generic drag endpoints and bounded timing phases', () => {
@@ -206,7 +217,7 @@ test('MCP gesture tool exposes generic drag endpoints and bounded timing phases'
   assert.deepEqual(gesture.inputSchema.properties?.kind, {
     type: 'string',
     description: 'Gesture variant.',
-    enum: ['pan', 'fling', 'swipe', 'pinch', 'rotate', 'transform', 'tap', 'drag'],
+    enum: ['pan', 'fling', 'swipe', 'pinch', 'rotate', 'transform', 'tap', 'drag', 'path'],
   });
   assert.deepEqual(gesture.inputSchema.properties?.source, {
     type: 'string',

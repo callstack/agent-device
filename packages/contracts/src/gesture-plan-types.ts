@@ -20,7 +20,7 @@ export const DEFAULT_DRAG_SOURCE_HOLD_MS = 800;
 export const DEFAULT_DRAG_MOVE_MS = 500;
 export const DEFAULT_DRAG_DESTINATION_HOLD_MS = 0;
 
-export type GestureIntent = 'fling' | 'pan' | 'pinch' | 'rotate' | 'transform' | 'tap';
+export type GestureIntent = 'path' | 'fling' | 'pan' | 'pinch' | 'rotate' | 'transform' | 'tap';
 
 export type DragGestureInput = {
   intent: 'drag';
@@ -42,6 +42,7 @@ export type TargetedPinchGestureInput = {
 export type GestureExecutionProfile = 'endpoint-hold' | 'timed-pan';
 
 export type GestureSemanticInput =
+  | { intent: 'path'; durationMs: number; samples: SinglePointerTrajectory['samples'] }
   | { intent: 'fling'; from: Point; to: Point }
   | { intent: 'fling'; preset: SwipePreset }
   | {

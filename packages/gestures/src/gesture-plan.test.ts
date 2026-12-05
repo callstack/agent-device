@@ -250,3 +250,31 @@ for (const [name, offsets] of [
     });
   });
 }
+
+test('a path plans one timed contact over exactly its authored samples', () => {
+  const samples = [
+    { offsetMs: 0, point: { x: 100, y: 160 } },
+    { offsetMs: 400, point: { x: 100, y: 300 } },
+    { offsetMs: 800, point: { x: 100, y: 160 } },
+    { offsetMs: 1000, point: { x: 100, y: 160 } },
+  ] as const;
+
+  const plan = buildGesturePlan({ intent: 'path', durationMs: 1000, samples }, VIEWPORT, 'ios');
+
+  assert.equal(plan.topology, 'single');
+  assert.equal(plan.topology === 'single' && plan.executionProfile, 'timed-pan');
+  assert.equal(plan.durationMs, 1000);
+  assert.deepEqual(plan.pointers[0]?.samples, samples);
+});
+
+test('a path with a sample outside the viewport is refused before dispatch', () => {
+  const samples = [
+    { offsetMs: 0, point: { x: 100, y: 160 } },
+    { offsetMs: 100, point: { x: 100, y: 900 } },
+  ] as const;
+
+  assert.throws(
+    () => buildGesturePlan({ intent: 'path', durationMs: 100, samples }, VIEWPORT),
+    /Gesture point \(100, 900\) is outside/,
+  );
+});

@@ -5,6 +5,7 @@ import {
   type DragGesturePayload,
   type GesturePayload,
   type PanGesturePayload,
+  type PathGesturePayload,
   type PinchGesturePayload,
   type TapGesturePayload,
 } from '@agent-device/contracts/gesture-input';
@@ -26,6 +27,7 @@ import {
   GESTURE_MAX_CONTACTS,
   GESTURE_TAP_MIN_CONTACTS,
   type GesturePointerCount,
+  type PointerTrajectorySample,
 } from '@agent-device/contracts/gesture-plan-types';
 
 /**
@@ -36,20 +38,42 @@ const TAP_SERIES_OVERHEAD_ALLOWANCE_MS = 500;
 
 const TAP_ONLY_FIELDS = ['points', 'count', 'pauseMs'] as const;
 
+const PATH_GESTURE_MAX_SAMPLES = 256;
+
+/** Every field another gesture kind reads. A path takes its whole motion from its samples. */
+const NON_PATH_GESTURE_FIELDS = [
+  'origin',
+  'delta',
+  'pointerCount',
+  'holdMs',
+  'direction',
+  'distance',
+  'preset',
+  'scale',
+  'element',
+  'degrees',
+  'velocity',
+  ...TAP_ONLY_FIELDS,
+  'source',
+  'destination',
+  'sourceHoldMs',
+  'moveMs',
+  'destinationHoldMs',
+] as const;
+
 export function readGesturePayload(input: unknown): GesturePayload {
   const record = readRecord(input);
   const kind = readEnum(record, 'kind', GESTURE_KINDS);
+  if (kind === 'path') return readPathGesturePayload(record);
   assertNoPinchOnlyFields(kind, record);
   if (kind === 'tap') {
     return readTapGesturePayload(record);
   }
   assertNoTapOnlyFields(kind, record);
-  if (kind !== 'pan') {
-    assertNoHoldMs(kind, record);
-  }
   if (kind === 'pan') {
     return readPanGesturePayload(record);
   }
+  assertNoHoldMs(kind, record);
   if (kind === 'drag') {
     return readDragGesturePayload(record);
   }
@@ -231,6 +255,50 @@ function readPanGesturePayload(record: Record<string, unknown>): PanGesturePaylo
     ...(durationMs === undefined ? {} : { durationMs }),
     ...(holdMs === undefined ? {} : { holdMs }),
   };
+}
+
+function readPathGesturePayload(record: Record<string, unknown>): PathGesturePayload {
+  const field = NON_PATH_GESTURE_FIELDS.find((key) => record[key] !== undefined);
+  if (field !== undefined) {
+    throw new AppError('INVALID_ARGS', `gesture path does not accept ${field}`, {
+      hint: 'A path takes its whole motion from samples and durationMs.',
+    });
+  }
+  const durationMs = readOptionalGestureDuration(record);
+  if (durationMs === undefined) {
+    throw new AppError('INVALID_ARGS', 'gesture path requires durationMs');
+  }
+  const values = record.samples;
+  if (!Array.isArray(values) || values.length < 2 || values.length > PATH_GESTURE_MAX_SAMPLES) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `gesture path requires 2 to ${PATH_GESTURE_MAX_SAMPLES} samples`,
+    );
+  }
+  const samples = values.map((value: unknown, index) => readPathSample(value, index));
+  for (const [index, sample] of samples.entries()) {
+    const previous = samples[index - 1];
+    if (index === 0 ? sample.offsetMs !== 0 : sample.offsetMs <= previous!.offsetMs) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'gesture path sample offsets must start at 0 and strictly increase',
+        { index, offsetMs: sample.offsetMs },
+      );
+    }
+  }
+  if (samples.at(-1)!.offsetMs !== durationMs) {
+    throw new AppError('INVALID_ARGS', 'gesture path final sample offset must equal durationMs');
+  }
+  const [first, second, ...rest] = samples;
+  return { kind: 'path', durationMs, samples: [first!, second!, ...rest] };
+}
+
+function readPathSample(value: unknown, index: number): PointerTrajectorySample {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AppError('INVALID_ARGS', `Expected samples[${index}] to be an object.`);
+  }
+  const sample = value as Record<string, unknown>;
+  return { offsetMs: readNumber(sample, 'offsetMs'), point: readPoint(sample, 'point') };
 }
 
 function readDragGesturePayload(record: Record<string, unknown>): DragGesturePayload {

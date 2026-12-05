@@ -1,6 +1,6 @@
 import type { Point } from '@agent-device/kernel/snapshot';
 import type { ScrollDirection, SwipePreset } from './scroll-gesture.ts';
-import type { GesturePointerCount } from './gesture-plan-types.ts';
+import type { GesturePointerCount, SinglePointerTrajectory } from './gesture-plan-types.ts';
 
 export const COORDINATE_GESTURE_KINDS = [
   'pan',
@@ -11,7 +11,7 @@ export const COORDINATE_GESTURE_KINDS = [
   'transform',
   'tap',
 ] as const;
-export const GESTURE_KINDS = [...COORDINATE_GESTURE_KINDS, 'drag'] as const;
+export const GESTURE_KINDS = [...COORDINATE_GESTURE_KINDS, 'drag', 'path'] as const;
 
 export type DragGesturePayload = {
   kind: 'drag';
@@ -75,7 +75,18 @@ export type TapGesturePayload = {
   pauseMs?: number;
 };
 
+/**
+ * One contact that follows caller-authored samples. Each sample's offset is measured from touch-down,
+ * and a repeated point at a later offset holds the contact there.
+ */
+export type PathGesturePayload = {
+  kind: 'path';
+  durationMs: number;
+  samples: SinglePointerTrajectory['samples'];
+};
+
 export type GesturePayload =
+  | PathGesturePayload
   | PanGesturePayload
   | FlingGesturePayload
   | SwipeGesturePayload
