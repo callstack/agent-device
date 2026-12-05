@@ -3932,7 +3932,7 @@ Exact behavior: `agent-device help diff`.
 Start or stop screen recording.
 
 ```bash
-agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop | record contact-sheet <video.mp4> [--out <sheet.png>]
+agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
 ```
 
 **`record start`**
@@ -3941,12 +3941,14 @@ agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--qu
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--fps <n>`                     | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30                                                                                                                                                             |
 | `--quality <medium\|high>`      | Record: output quality preset; Android maps this to screenrecord bitrate, Limrun sessions map medium to recorder quality 5 and high to 8; Apple export always preserves the captured resolution, so it has no effect there. Legacy numeric values 5-7 map to medium; 8-10 map to high |
-| `--hide-touches`                | Record: skip touch-overlay post-processing for faster raw benchmark videos                                                                                                                                                                                                            |
+| `--hide-touches`                | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only                                                                                                                                                         |
 | `--scope <app\|device\|system>` | Record: app requires an active app session; device/system records the whole screen                                                                                                                                                                                                    |
 
 **`record stop`**
 
-Reads no options.
+| Option           | What it does                                                                                                                  |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 
 **`record contact-sheet`**
 
