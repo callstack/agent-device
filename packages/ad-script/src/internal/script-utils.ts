@@ -2,6 +2,7 @@ import type { SessionAction } from '@agent-device/contracts/session';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import { appendScreenshotScriptFlags } from '@agent-device/contracts/capture';
 import { splitRecordedRefGenerationSuffix } from '@agent-device/kernel/snapshot';
+import type { SCROLL_UNTIL_MAX_PASSES } from '@agent-device/contracts/scroll-command';
 
 const SCRIPT_RUNTIME_PLATFORMS = {
   ios: true,
@@ -72,7 +73,10 @@ const TYPING_NUMERIC_FLAG_MAP = new Map<string, 'delayMs'>([['--delay-ms', 'dela
  */
 const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--until', { key: 'until', kind: 'string' }],
-  ['--max-passes', { key: 'maxPasses', kind: 'int', min: 1, max: 200 }],
+  [
+    '--max-passes',
+    { key: 'maxPasses', kind: 'int', min: 1, max: 200 satisfies typeof SCROLL_UNTIL_MAX_PASSES },
+  ],
   ['--pixels', { key: 'pixels', kind: 'int', min: 1, max: 100_000 }],
 ]);
 

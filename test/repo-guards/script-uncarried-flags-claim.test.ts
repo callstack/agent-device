@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'vitest';
-import { usageForCommand } from '../../cli/parser/args.ts';
+import { usageForCommand } from '../../src/cli/parser/args.ts';
 import { DEVICE_SELECTION_FLAG_KEYS } from '@agent-device/command-registry/flag-groups';
 import { getFlagDefinition } from '@agent-device/command-registry/flag-registry';
+import { REPO_ROOT } from '@agent-device/test-kit';
 
 // The scripting help and the replay guide each name the flags a script line does not carry.
 // A flag the recorder carries (`recorded: true`) belongs in the grammar, so naming one there
@@ -16,10 +17,7 @@ const CLAIM_MARKER = 'a script does not carry';
 const SOURCES = {
   'help scripting': async () => (await usageForCommand('scripting')) ?? '',
   'website replay-e2e guide': async () =>
-    fs.readFileSync(
-      path.resolve(import.meta.dirname, '../../../website/docs/docs/replay-e2e.md'),
-      'utf8',
-    ),
+    fs.readFileSync(path.join(REPO_ROOT, 'website/docs/docs/replay-e2e.md'), 'utf8'),
 };
 
 function flagsNamedInClaim(text: string): string[] {
