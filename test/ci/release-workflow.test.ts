@@ -113,6 +113,9 @@ test('the release push key reaches only a job that runs no repository code', () 
   const steps = job?.steps ?? [];
   expect(steps.filter((step) => step.uses?.startsWith('./'))).toEqual([]);
   expect(JSON.stringify(steps)).not.toMatch(/pnpm|scripts\//);
+  // An ID download without merge-multiple nests the file under the artifact name.
+  const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
+  expect(download?.with?.['merge-multiple']).toBe(true);
   expect(secretsOf(workflow.jobs['prepare-next-version'] ?? {})).toEqual([]);
 });
 

@@ -398,6 +398,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.prepare-next-version.outputs.artifact_id }}
           path: ${{ runner.temp }}/next-version
+          merge-multiple: true
 
       - name: Require a patch that changes only version strings
         env:
