@@ -8,6 +8,7 @@ import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   type CloudConnectionRecord,
   type ConnectionLocation,
+  type ExpiredBookingAdmission,
   type ProxyFrontAttachment,
   CLOUD_CONNECTION_REASONS,
   cleanExpiredCloudAttachments,
@@ -112,12 +113,11 @@ function admitsExpiredBooking(
   stateDir: string,
   env: HostEnvironment['env'],
   record: CloudConnectionRecord,
-): boolean {
+): ExpiredBookingAdmission | null {
   try {
-    admitHostedCaller({ stateDir, env, booking: record }, 'use');
-    return true;
+    return admitHostedCaller({ stateDir, env, booking: record }, 'clear');
   } catch {
-    return false;
+    return null;
   }
 }
 

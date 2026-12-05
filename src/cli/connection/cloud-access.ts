@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
@@ -7,6 +8,7 @@ import {
   loginWithDeviceAuth,
   readStoredCliSession,
   resolveCliSessionAccess,
+  resolveCliSessionPath,
 } from '../auth-session.ts';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import { containsCloudCredential } from '../cloud-response.ts';
@@ -100,8 +102,8 @@ export function readCloudCaller(
   env: EnvMap,
   savedOrigin: string,
 ): CloudCallerIdentity | undefined {
-  if (!presentsCloudCredential(stateDir, env)) return undefined;
-  return readCallerIdentity(env, savedOrigin, readStoredCliSession(stateDir));
+  const caller = readCloudCallerForPurpose(stateDir, env, savedOrigin, 'use');
+  return caller === 'unverified' ? undefined : caller;
 }
 
 /**
@@ -133,7 +135,8 @@ export function admitHostedCaller(
     if (purpose === 'use' || presentsCloudCredential(stateDir, env)) throw credentialMismatch();
     return { mayUseSavedCredentials: false };
   }
-  const caller = readCloudCaller(stateDir, env, booking.origin);
+  const caller = readCloudCallerForPurpose(stateDir, env, booking.origin, purpose);
+  if (caller === 'unverified') return { mayUseSavedCredentials: false };
   if (caller) assertCloudConnectionCaller(booking, caller);
   const verifiable = booking.accountBinding !== undefined;
   if (purpose === 'use' && !verifiable) throw credentialMismatch();
@@ -156,19 +159,41 @@ export function admitPairedHostedCaller(
   admitHostedCaller({ stateDir: location.stateDir, env, booking: record }, 'use');
 }
 
+function readStoredLogin(stateDir: string): ReturnType<typeof readStoredCliSession> {
+  const stored = readStoredCliSession(stateDir);
+  if (stored !== null) return stored;
+  try {
+    return lstatIfPresent(resolveCliSessionPath(stateDir)) ? 'unverified' : null;
+  } catch {
+    return 'unverified';
+  }
+}
+
 function presentsCloudCredential(stateDir: string, env: EnvMap): boolean {
-  return Boolean(env.AGENT_DEVICE_CLOUD_API_KEY?.trim() || readStoredCliSession(stateDir));
+  return Boolean(env.AGENT_DEVICE_CLOUD_API_KEY?.trim() || readStoredLogin(stateDir));
 }
 
 function credentialMismatch() {
   return cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
 }
 
+function readCloudCallerForPurpose(
+  stateDir: string,
+  env: EnvMap,
+  savedOrigin: string,
+  purpose: HostedCallerPurpose,
+): CloudCallerIdentity | 'unverified' | undefined {
+  const login = readStoredLogin(stateDir);
+  if (!env.AGENT_DEVICE_CLOUD_API_KEY?.trim() && !login) return undefined;
+  return readCallerIdentity(env, savedOrigin, login, purpose === 'clear');
+}
+
 function readCallerIdentity(
   env: EnvMap,
   savedOrigin: string,
   login: ReturnType<typeof readStoredCliSession>,
-): CloudCallerIdentity {
+  allowUnverified: boolean,
+): CloudCallerIdentity | 'unverified' {
   // Another configured origin or key origin is another identity, not a malformed request.
   let cloudBaseUrl: string;
   let key: string | undefined;
@@ -186,7 +211,10 @@ function readCallerIdentity(
   }
   if (key) return { cloudBaseUrl, accountBinding: identityDigest('api-key', key) };
   // A login file that does not establish its issuer establishes no account either.
-  if (!login || login === 'unverified') throw credentialMismatch();
+  if (!login || login === 'unverified') {
+    if (allowUnverified) return 'unverified';
+    throw credentialMismatch();
+  }
   return {
     cloudBaseUrl: URL.parse(login.cloudBaseUrl)?.origin ?? login.cloudBaseUrl,
     accountBinding: hostedLoginBinding(login.accountId, login.id),

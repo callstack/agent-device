@@ -111,7 +111,7 @@ test('an expired proxy front is released with its attachment before the attachme
   const released: unknown[] = [];
   await cleanExpiredCloudAttachments(
     location.stateDir,
-    () => true,
+    () => ({ mayUseSavedCredentials: true }),
     async () => {
       throw new Error('a limrun daemon is not retired for a proxy front');
     },
@@ -124,12 +124,29 @@ test('an expired proxy front is released with its attachment before the attachme
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
 });
 
+test('an expired proxy-front attachment is removed without releasing when saved credentials are not admitted', async () => {
+  const location = expiredProxyFrontLocation();
+  const released: unknown[] = [];
+  await cleanExpiredCloudAttachments(
+    location.stateDir,
+    () => ({ mayUseSavedCredentials: false }),
+    async () => {
+      throw new Error('a limrun daemon is not retired for a proxy front');
+    },
+    async (_location, attachment) => {
+      released.push(attachment);
+    },
+  );
+  expect(released).toEqual([]);
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+});
+
 test('an expired proxy-front attachment is removed even when its release fails', async () => {
   const location = expiredProxyFrontLocation();
   const attempts: unknown[] = [];
   await cleanExpiredCloudAttachments(
     location.stateDir,
-    () => true,
+    () => ({ mayUseSavedCredentials: true }),
     async () => undefined,
     async (_location, attachment) => {
       attempts.push(attachment);

@@ -553,13 +553,17 @@ function isExpired(record: CloudConnectionRecord): boolean {
   return record.deadlineAt !== undefined && Date.parse(record.deadlineAt) <= Date.now();
 }
 
+export type ExpiredBookingAdmission = {
+  mayUseSavedCredentials: boolean;
+};
+
 /**
  * Clears what expired bookings left in the state directory. Only a booking that `admits` accepts
  * is touched, so a caller never tears down a booking that another identity made.
  */
 export async function cleanExpiredCloudAttachments(
   stateDir: string,
-  admits: (record: CloudConnectionRecord) => boolean,
+  admits: (record: CloudConnectionRecord) => ExpiredBookingAdmission | null,
   retireExpiredDaemon: (location: ConnectionLocation, generation: string) => Promise<void>,
   releaseExpiredProxyFront: (
     location: ConnectionLocation,
@@ -581,11 +585,14 @@ export async function cleanExpiredCloudAttachments(
     if (!location) continue;
     await tryWithConnectionLock(location, async () => {
       let current: CloudConnectionRecord | null;
+      let admission: ExpiredBookingAdmission | null;
       let kind: unknown;
       let proxyFront: ProxyFrontAttachment | undefined;
       try {
         current = readCloudConnection(location);
-        if (!current || !isExpired(current) || !admits(current)) return;
+        if (!current || !isExpired(current)) return;
+        admission = admits(current);
+        if (!admission) return;
         // Saved state of another booking is left for the explicit local recovery.
         const state = readRemoteConnectionState(location);
         if (state && !samePairedBooking(state.cloudSession, current)) return;
@@ -595,7 +602,7 @@ export async function cleanExpiredCloudAttachments(
       } catch {
         return;
       }
-      if (proxyFront && current.phase !== 'pending') {
+      if (proxyFront && current.phase !== 'pending' && admission.mayUseSavedCredentials) {
         await releaseExpiredProxyFront(location, proxyFront).catch(() => undefined);
         removeCloudAttachment(location);
       } else if (current.phase === 'pending' || kind === 'agent-device-daemon') {
