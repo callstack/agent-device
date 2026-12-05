@@ -32,9 +32,37 @@ test.each([
   ['value equal to the label', slider('Brightness')],
   ['unlabeled node, value already shown as the label', slider('60%', '')],
   ['editable node, value already shown as the label', slider('hello', 'Name', 'TextField')],
+  [
+    'checkable node, value already shown as its state',
+    { ...slider('1', 'Wi-Fi', 'Switch'), checked: true },
+  ],
 ])('no value marker for %s', (_name, node) => {
   const line = formatSnapshotLine(node, 0, false, undefined, { summarizeTextSurfaces: true });
   assert.doesNotMatch(line, /\[value:/);
+});
+
+test('a long value with quotes and backslashes is escaped and truncated', () => {
+  const value = `say "hi" C:\\dir ${'x'.repeat(60)}`;
+  const line = formatSnapshotLine(slider(value), 0, false, undefined, {});
+  assert.equal(
+    line,
+    `@e3 [other] "Brightness" [value:"say \\"hi\\" C:\\\\dir ${'x'.repeat(29)}..."]`,
+  );
+});
+
+test.each([
+  [
+    'a labeled SecureTextField',
+    { ...slider('••••••••', 'Password', 'SecureTextField'), password: true },
+  ],
+  ['a password node under a non-field role', { ...slider('hunter2', 'PIN'), password: true }],
+])('%s never prints its value', (_name, node) => {
+  for (const summarizeTextSurfaces of [false, true]) {
+    const line = formatSnapshotLine(node, 0, false, undefined, { summarizeTextSurfaces });
+    assert.doesNotMatch(line, /\[value:|••|hunter2/);
+  }
+  const diff = buildSnapshotDiff([node], [{ ...node, value: `${node.value}x` }]);
+  assert.equal(diff.summary.unchanged, 1);
 });
 
 test('a value-only change diffs as changed lines that read differently', () => {
