@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    # No Actions cache token: tag-source code cannot write the default-branch cache.
+    cache-mode: none
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       version: ${{ steps.meta.outputs.version }}

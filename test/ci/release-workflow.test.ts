@@ -213,6 +213,13 @@ test('the release build packages the signer output by artifact ID', () => {
   expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe('1');
 });
 
+test.each([
+  ['release.yml', 'compile-helpers'],
+  ['release-android-snapshot-helper.yml', 'compile-helper'],
+])('%s: %s runs release source without an Actions cache token', (file, name) => {
+  expect(readWorkflow(file).jobs[name]?.['cache-mode']).toBe('none');
+});
+
 test('release publication follows the build directly', () => {
   expect(workflow.jobs.build?.needs).toEqual(['plan', 'sign-helpers']);
   expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
