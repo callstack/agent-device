@@ -20,6 +20,7 @@ import {
 } from './cloud-session-api.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import type { CloudReceiptDevice } from './cloud-session-labels.ts';
+import type { ReceiptTiming } from './connect-timings.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {
   assertCloudRecordSession,
@@ -121,14 +122,16 @@ export async function openHostedGeneration(options: {
 
 /**
  * Publishes the generation once its device answered: the connection state, then the record, which
- * every other command admits from, with the device and the readiness observation for the receipt.
+ * every other command admits from, with the readiness observation for the receipt: the device and
+ * the client stage timings, which every later delivery sends unchanged.
  */
 export function commitHostedGeneration(
   location: ConnectionLocation,
   ready: ReadyTarget,
   state: RemoteConnectionState,
-  device?: CloudReceiptDevice,
+  observation: { device?: CloudReceiptDevice; timings?: ReceiptTiming[] } = {},
 ): void {
+  const { device, timings } = observation;
   const record = readCloudConnection(location);
   const binding = state.cloudSession;
   if (
@@ -149,7 +152,11 @@ export function commitHostedGeneration(
     ...(ready.target.id
       ? { target: { platform: ready.target.platform, id: ready.target.id } }
       : {}),
-    receipt: { elapsedMs: ready.elapsedMs, ...(device ? { device } : {}) },
+    receipt: {
+      elapsedMs: ready.elapsedMs,
+      ...(device ? { device } : {}),
+      ...(timings?.length ? { timings } : {}),
+    },
   });
 }
 
@@ -449,8 +456,7 @@ async function sendHostedReceipt(
     access,
     record.id,
     record.generation,
-    record.receipt.elapsedMs,
-    record.receipt.device,
+    record.receipt,
   );
   if (outcome === 'unconfirmed') return;
   const forget = () => {
