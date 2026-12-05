@@ -178,6 +178,22 @@ export function stateMarkers(node: SnapshotNode): string[] {
   return markers;
 }
 
+/**
+ * A labeled node prints its label, so a non-editable node's `value` (a slider's percentage, a picker
+ * wheel's selection) would otherwise never reach the text line. It rides along as metadata when it
+ * says something the label does not. Editable roles already print the value as their label, and an
+ * unlabeled node falls back to its value, so neither gets a second copy. Shared with the diff key so
+ * a value-only change reads as a changed pair, not as `+0 -0`.
+ */
+export function valueMarker(node: SnapshotNode, type: string): string | undefined {
+  if (isEditableRole(type)) return undefined;
+  const label = node.label?.trim();
+  if (!label || shouldSuppressScrollContainerLabel(type, label)) return undefined;
+  const value = collapseControlCharacters(node.value ?? '');
+  if (!value || value === collapseControlCharacters(label)) return undefined;
+  return `value:"${escapePreviewText(buildTextPreview(value))}"`;
+}
+
 function isEditableRole(type: string): boolean {
   return type === 'text-field' || type === 'text-view' || type === 'search';
 }
@@ -216,6 +232,8 @@ function buildLineMetadata(
   textSurface: { text: string; isLargeSurface: boolean; shouldSummarize: boolean },
 ): string[] {
   const metadata = [...stateMarkers(node), ...(node.presentationHints ?? [])];
+  const value = valueMarker(node, type);
+  if (value) metadata.push(value);
   if (!options.summarizeTextSurfaces) {
     return uniqueMetadata(metadata);
   }
