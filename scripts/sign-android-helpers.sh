@@ -6,7 +6,8 @@ set -eu
 # this script writes only the exact expected APK names, as regular files, into a fresh directory.
 # Release jobs run this script from the workflow commit, never from the planned source, and give
 # it the keystore through AGENT_DEVICE_ANDROID_KEYSTORE and AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD.
-# With AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256 set, a different signing certificate fails.
+# A keystore must sign with the release certificate below, unless
+# AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256 names another one (local tests).
 # AGENT_DEVICE_ANDROID_HELPER_DISPOSABLE_KEY=1 signs with a new one-day key instead (rehearsals).
 
 if [ "$#" -lt 4 ]; then
@@ -95,6 +96,7 @@ if [ "${AGENT_DEVICE_ANDROID_HELPER_DISPOSABLE_KEY:-}" = "1" ]; then
     -validity 1 -dname 'CN=agent-device signing rehearsal' >&2
 else
   KEYSTORE="${AGENT_DEVICE_ANDROID_KEYSTORE:?AGENT_DEVICE_ANDROID_KEYSTORE is required}"
+  EXPECTED_CERTIFICATE="${EXPECTED_CERTIFICATE:-734335265cd3d3231160896dc7675977c6a96db43a25ab09e9f225051d2639e1}"
   : "${AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD:?AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD is required}"
 fi
 export AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD

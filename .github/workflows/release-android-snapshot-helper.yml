@@ -146,8 +146,6 @@ jobs:
         env:
           VERSION: ${{ needs.compile-helper.outputs.version }}
           AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
-          # The release certificate. Keep it equal to the pin in release.yml.
-          AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: 734335265cd3d3231160896dc7675977c6a96db43a25ab09e9f225051d2639e1
         run: |
           set -euo pipefail
           fingerprint="$(sh scripts/sign-android-helpers.sh "$VERSION" \

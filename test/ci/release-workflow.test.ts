@@ -128,15 +128,22 @@ const readWorkflow = (file: string) =>
 // packed, by ID, and never through actions/download-artifact, which extracts without a path
 // containment check. Planned-source code can change APK bytes but cannot read the key.
 test.each([
-  ['release.yml', 'sign-helpers', ['compile-helpers', 'build']],
+  ['release.yml', 'sign-helpers', ['compile-helpers', 'build'], true],
   [
     'release-android-snapshot-helper.yml',
     'sign-helper',
     ['compile-helper', 'publish-android-snapshot-helper'],
+    true,
+  ],
+  [
+    'android-helper-signing-rehearsal.yml',
+    'sign-helpers',
+    ['compile-helpers', 'package-helpers'],
+    false,
   ],
 ])(
-  '%s: the helper keystore reaches only %s, which runs workflow-commit code',
-  (file, signerName, unkeyed) => {
+  '%s: %s is the only signer and runs workflow-commit code',
+  (file, signerName, unkeyed, holdsKeystore) => {
     const { jobs } = readWorkflow(file);
     for (const name of unkeyed) {
       expect(jobs[name]?.environment).toBeUndefined();
@@ -147,7 +154,7 @@ test.each([
         secretsOf(job).some((secret) => secret?.startsWith('ANDROID_HELPER_KEYSTORE')),
       )
       .map(([name]) => name);
-    expect(keyed).toEqual([signerName]);
+    expect(keyed).toEqual(holdsKeystore ? [signerName] : []);
     const steps = jobs[signerName]?.steps ?? [];
     const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
     expect(checkouts).toHaveLength(1);

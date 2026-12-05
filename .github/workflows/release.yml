@@ -183,10 +183,6 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           AGENT_DEVICE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_HELPER_KEYSTORE_PASSWORD }}
           AGENT_DEVICE_ANDROID_HELPER_DISPOSABLE_KEY: ${{ needs.plan.outputs.mode == 'dry-run' && '1' || '' }}
-          # The release certificate. A published helper signed by any other key fails here.
-          AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: >-
-            ${{ needs.plan.outputs.mode != 'dry-run'
-            && '734335265cd3d3231160896dc7675977c6a96db43a25ab09e9f225051d2639e1' || '' }}
         run: |
           set -euo pipefail
           fingerprint="$(sh scripts/sign-android-helpers.sh "$VERSION" \
