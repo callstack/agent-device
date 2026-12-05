@@ -447,8 +447,8 @@ jobs:
             git reset --hard origin/main
             if ! git apply --unidiff-zero "$PATCH_FILE"; then
               # Another release or a manual commit can move main first.
-              current="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
-              if [ "$current" != "$VERSION-dev" ]; then
+              current="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("package.json", "utf8")).version ?? "")')"
+              if [ -n "$current" ] && [ "$current" != "$VERSION-dev" ]; then
                 echo "main already moved past $VERSION to $current."
                 exit 0
               fi
@@ -456,8 +456,8 @@ jobs:
               exit 1
             fi
             git add -u
-            # A deploy-key push starts workflows. The release planner treats version-only commits
-            # as having no CI run, so the bump skips CI.
+            # A deploy-key push starts workflows. Without a CI run, the release planner reads a
+            # version-only head's CI from its parent, as it did for GITHUB_TOKEN pushes.
             git commit -m "chore: mark $VERSION as released [skip ci]"
             if git push origin HEAD:main; then
               exit 0
