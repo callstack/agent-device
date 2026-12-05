@@ -14,6 +14,15 @@ export function resolveSessionTestArtifactsRoot(sessionDir: string): string {
   return path.join(sessionDir, 'test-artifacts');
 }
 
+/**
+ * The one screenshot a session keeps for a capture that names no destination. A
+ * caller reads the latest destination-less capture from this path; a capture
+ * with an independent owner (remote or client-owned) keeps its own reserved file.
+ */
+export function resolveSessionScreenshotPath(sessionDir: string): string {
+  return path.join(sessionDir, 'screenshots', 'screenshot.png');
+}
+
 /** Path to request-scoped daemon diagnostics for this session. */
 export function resolveSessionRequestLogPath(
   sessionDir: string,

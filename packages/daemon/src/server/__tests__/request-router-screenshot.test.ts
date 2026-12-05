@@ -39,6 +39,8 @@ import {
 } from '@agent-device/test-kit';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { makeSession as makeBaseSession } from '../../__tests__/support/session-factories.ts';
+import { resolveSessionScreenshotPath } from '@agent-device/daemon-contracts/session-artifact-paths';
+import { SCREENSHOT_CROP_REASONS } from '@agent-device/contracts/capture';
 
 function makeSession(name: string): SessionState {
   return makeBaseSession(name, { device: ANDROID_EMULATOR });
@@ -152,8 +154,9 @@ test('screenshot resolves --out flag path against request cwd', async () => {
   expect(path.isAbsolute(capturedPath(runtime)!)).toBe(true);
 });
 
-test('screenshot runtime supplies default output path when none is requested', async () => {
-  const { handler, runtime } = screenshotRouter(makeSession('default'));
+test('screenshot runtime publishes a destination-less capture to the session default file', async () => {
+  const { handler, runtime, sessionStore } = screenshotRouter(makeSession('default'));
+  const stablePath = resolveSessionScreenshotPath(sessionStore.resolveSessionDir('default'));
 
   const response = await handler({
     token: 'test-token',
@@ -164,11 +167,86 @@ test('screenshot runtime supplies default output path when none is requested', a
   });
 
   expect(response.ok).toBe(true);
-  expect(capturedPath(runtime)).toContain('agent-device-screenshot-');
-  expect(path.basename(capturedPath(runtime) ?? '')).toBe('screenshot.png');
+  expect(capturedPath(runtime)).toBe(stablePath);
+  expect(path.basename(stablePath)).toBe('screenshot.png');
+  expect(fs.existsSync(stablePath)).toBe(true);
   if (response.ok) {
-    expect(response.data?.path).toBe(capturedPath(runtime));
+    expect(response.data?.path).toBe(stablePath);
   }
+});
+
+test('two destination-less captures report the same stable session path', async () => {
+  const { handler, runtime, sessionStore } = screenshotRouter(makeSession('default'));
+  const stablePath = resolveSessionScreenshotPath(sessionStore.resolveSessionDir('default'));
+
+  for (const requestId of ['req-first-capture', 'req-second-capture']) {
+    const response = await handler({
+      token: 'test-token',
+      session: 'default',
+      command: 'screenshot',
+      positionals: [],
+      meta: { requestId },
+    });
+    expect(response.ok).toBe(true);
+    if (response.ok) expect(response.data?.path).toBe(stablePath);
+  }
+  // One session file is the read-latest contract: the second capture keeps the address.
+  expect(runtime.captureScreenshot.mock.calls.map(([input]) => input.outPath)).toEqual([
+    stablePath,
+    stablePath,
+  ]);
+});
+
+test('a failing crop with no destination leaves the earlier stable capture intact', async () => {
+  const { handler, sessionStore } = screenshotRouter(makeSession('default'));
+  const stablePath = resolveSessionScreenshotPath(sessionStore.resolveSessionDir('default'));
+
+  const first = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'screenshot',
+    positionals: [],
+    meta: { requestId: 'req-before-crop' },
+  });
+  expect(first.ok).toBe(true);
+  const earlierBytes = fs.readFileSync(stablePath);
+
+  const failed = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'screenshot',
+    positionals: [],
+    flags: { screenshotCropOn: 'label="No such crop target"' },
+    meta: { requestId: 'req-crop-failure' },
+  });
+  expect(failed.ok).toBe(false);
+  if (!failed.ok) {
+    expect(failed.error.code).toBe('COMMAND_FAILED');
+    expect(failed.error.details?.reason).toBe(SCREENSHOT_CROP_REASONS.targetNotFound.reason);
+  }
+  // The staged crop never published, so the stable file still holds the earlier capture.
+  expect(fs.readFileSync(stablePath).equals(earlierBytes)).toBe(true);
+});
+
+test('a remote destination-less capture keeps its own per-capture reservation', async () => {
+  const { handler, runtime } = screenshotRouter(makeSession('default'));
+
+  const paths: string[] = [];
+  for (const requestId of ['req-remote-1', 'req-remote-2']) {
+    const response = await handler({
+      token: 'test-token',
+      session: 'default',
+      command: 'screenshot',
+      positionals: [],
+      internal: { publicNetworkOnly: true },
+      meta: { requestId },
+    });
+    expect(response.ok).toBe(true);
+    if (response.ok && typeof response.data?.path === 'string') paths.push(response.data.path);
+  }
+  expect(paths).toHaveLength(2);
+  expect(paths[0]).not.toBe(paths[1]);
+  expect(runtime.captureScreenshot.mock.calls.map(([input]) => input.outPath)).toEqual(paths);
 });
 
 test('screenshot forwards macOS session surface to the bound capture', async () => {

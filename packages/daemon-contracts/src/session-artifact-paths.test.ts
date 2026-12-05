@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
-import { requireManagedSessionArtifactPath, resolveSessionDir } from './session-artifact-paths.ts';
+import {
+  requireManagedSessionArtifactPath,
+  resolveSessionDir,
+  resolveSessionScreenshotPath,
+} from './session-artifact-paths.ts';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 test('resolveSessionDir keeps every session dir beneath the sessions dir', () => {
@@ -27,6 +31,18 @@ test('resolveSessionDir keeps every session dir beneath the sessions dir', () =>
       `expected resolveSessionDir(${JSON.stringify(name)}) to reject`,
     );
   }
+});
+
+test('a destination-less capture has one stable session screenshot file', () => {
+  const sessionDir = path.join(
+    mkdtempForTestSync('agent-device-screenshot-paths-'),
+    'sessions',
+    'one',
+  );
+  assert.equal(
+    resolveSessionScreenshotPath(sessionDir),
+    path.join(sessionDir, 'screenshots', 'screenshot.png'),
+  );
 });
 
 const roots: string[] = [];
