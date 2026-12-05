@@ -666,3 +666,189 @@ test("a direct profile that redirects to another state directory checks identity
   expect(result.calls).toEqual([]);
   expect(readCloudConnection(location)?.id).toBe(hostedDevice.id);
 });
+
+test.each(sessions)(
+  'a stale v1 login sweeps expired proxy-front files of session %s locally without using saved credentials',
+  async (session) => {
+    const { env, front, location } = await bookProxyFront(session);
+    expire(location);
+    const authDir = path.join(env.AGENT_DEVICE_STATE_DIR, 'auth');
+    fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(authDir, 'cli-session.json'),
+      JSON.stringify({
+        version: 1,
+        id: 'stale-login',
+        cloudBaseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
+        refreshCredential: 'stale-refresh-credential',
+        createdAt: new Date().toISOString(),
+      }),
+      { mode: 0o600 },
+    );
+    const staleEnv: Env = { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined };
+
+    const result = await runCliCapture(['connection', 'status', '--session', session, '--json'], {
+      env: staleEnv,
+      sendToDaemon: front,
+    });
+    expect(JSON.parse(result.stdout).error.details.reason).toBe(
+      'cloud_connection_credential_mismatch',
+    );
+    expect(result.calls).toEqual([]);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  },
+);
+
+test.each(sessions)(
+  'a malformed saved login sweeps expired proxy-front files of session %s locally without using saved credentials',
+  async (session) => {
+    const { env, front, location } = await bookProxyFront(session);
+    expire(location);
+    const authDir = path.join(env.AGENT_DEVICE_STATE_DIR, 'auth');
+    fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(authDir, 'cli-session.json'), '{', { mode: 0o600 });
+    const unreadableEnv: Env = { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined };
+
+    const result = await runCliCapture(['connection', 'status', '--session', session, '--json'], {
+      env: unreadableEnv,
+      sendToDaemon: front,
+    });
+    expect(JSON.parse(result.stdout).error.details.reason).toBe(
+      'cloud_connection_credential_mismatch',
+    );
+    expect(result.calls).toEqual([]);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === 'win32')(
+  'an unreadable saved login sweeps expired proxy-front files locally without using saved credentials',
+  async () => {
+    const { env, front, location } = await bookProxyFront('cloud-qa');
+    expire(location);
+    const authDir = path.join(env.AGENT_DEVICE_STATE_DIR, 'auth');
+    const sessionFile = path.join(authDir, 'cli-session.json');
+    fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(sessionFile, '{"version":2}', { mode: 0o600 });
+    fs.chmodSync(sessionFile, 0o000);
+    try {
+      const result = await runCliCapture(
+        ['connection', 'status', '--session', 'cloud-qa', '--json'],
+        {
+          env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined },
+          sendToDaemon: front,
+        },
+      );
+      expect(JSON.parse(result.stdout).error.details.reason).toBe(
+        'cloud_connection_credential_mismatch',
+      );
+      expect(result.calls).toEqual([]);
+      expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+    } finally {
+      fs.chmodSync(sessionFile, 0o600);
+    }
+  },
+);
+
+test('forget with a stale v1 login clears a bound booking locally without saved credentials and refuses with no identity source', async () => {
+  const { env, front, location } = await bookProxyFront('cloud-qa');
+  const authDir = path.join(env.AGENT_DEVICE_STATE_DIR, 'auth');
+  fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(authDir, 'cli-session.json'),
+    JSON.stringify({
+      version: 1,
+      id: 'stale-login',
+      cloudBaseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
+      refreshCredential: 'stale-refresh-credential',
+      createdAt: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
+  );
+  const staleEnv: Env = { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined };
+
+  const forgotten = await runCliCapture(
+    ['disconnect', '--forget', '--session', 'cloud-qa', '--json'],
+    { env: staleEnv, sendToDaemon: front },
+  );
+  expect(forgotten.code, forgotten.stdout).toBeNull();
+  expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true });
+  expect(forgotten.calls).toEqual([]);
+  expect(readCloudConnection(location)).toBeNull();
+
+  const second = await book('cloud-qa', 'api-key');
+  removeRemoteConnectionState(second.location);
+  const secondAuthDir = path.join(second.env.AGENT_DEVICE_STATE_DIR, 'auth');
+  fs.mkdirSync(secondAuthDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(secondAuthDir, 'cli-session.json'),
+    JSON.stringify({
+      version: 1,
+      id: 'stale-login',
+      cloudBaseUrl: second.env.AGENT_DEVICE_CLOUD_BASE_URL,
+      refreshCredential: 'stale-refresh-credential',
+      createdAt: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
+  );
+  fs.writeFileSync(path.join(cloudConnectionDir(second.location), 'record.json'), '{');
+  const refused = await runCliCapture(
+    ['disconnect', '--forget', '--session', 'cloud-qa', '--json'],
+    { env: { ...second.env, AGENT_DEVICE_CLOUD_API_KEY: undefined } },
+  );
+  expect(JSON.parse(refused.stdout).error.details.reason).toBe(
+    'cloud_connection_credential_mismatch',
+  );
+});
+
+test.each(sessions)(
+  'the sweep clears an expired pending booking of session %s that has no account binding',
+  async (session) => {
+    const { env, front, location } = await bookProxyFront(session);
+    const { accountBinding: _unbound, ...record } = readCloudConnection(location)!;
+    removeRemoteConnectionState(location);
+    writeCloudConnection(location, {
+      ...record,
+      phase: 'pending',
+      deadlineAt: new Date(Date.now() - 1000).toISOString(),
+    });
+
+    const result = await runCliCapture(['connection', 'status', '--json'], {
+      env,
+      sendToDaemon: front,
+    });
+    expect(result.calls).toEqual([]);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  },
+);
+
+test.each(sessions)(
+  'the sweep clears an expired unbound proxy-front booking of session %s without sending saved credentials',
+  async (session) => {
+    const { env, front, location } = await bookProxyFront(session);
+    const { accountBinding: _unbound, ...record } = readCloudConnection(location)!;
+    writeCloudConnection(location, {
+      ...record,
+      deadlineAt: new Date(Date.now() - 1000).toISOString(),
+    });
+
+    const foreignOrigin: Env = {
+      ...env,
+      AGENT_DEVICE_CLOUD_BASE_URL: 'https://other-cloud.example',
+      AGENT_DEVICE_CLOUD_API_KEY_ORIGIN: 'https://other-cloud.example',
+    };
+    const refused = await runCliCapture(['connection', 'status', '--json'], {
+      env: foreignOrigin,
+      sendToDaemon: front,
+    });
+    expect(refused.calls).toEqual([]);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+
+    const swept = await runCliCapture(['connection', 'status', '--json'], {
+      env,
+      sendToDaemon: front,
+    });
+    expect(swept.calls).toEqual([]);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  },
+);
