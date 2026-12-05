@@ -330,40 +330,120 @@ jobs:
           DEPLOY_HOOK: ${{ secrets.VERCEL_SITE_DEPLOY_HOOK }}
         run: curl -fsS -X POST "$DEPLOY_HOOK" > /dev/null
 
-  mark-released:
-    name: Move main past ${{ needs.plan.outputs.version }}
+  prepare-next-version:
+    name: Prepare the version after ${{ needs.plan.outputs.version }}
     needs: [plan, publish]
     if: needs.plan.outputs.mode == 'stable'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      next: ${{ steps.advance.outputs.next }}
     steps:
       - name: Checkout main
         uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
         with:
           ref: main
+          persist-credentials: false
 
       - name: Setup toolchain
         uses: ./.github/actions/setup-node-pnpm
 
-      # main must never carry a published version. Retried because merges can
-      # land on main while the release runs.
-      - name: Commit the next development version
+      - name: Compute the next development version
+        id: advance
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
+          next="$(node scripts/release-version.mjs advance "$VERSION")"
+          printf 'next=%s\n' "$next" >> "$GITHUB_OUTPUT"
+          git diff -U0 --no-color --no-ext-diff > "$RUNNER_TEMP/next-version.patch"
+
+      - name: Upload the version patch
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: next-version-${{ needs.plan.outputs.version }}
+          path: ${{ runner.temp }}/next-version.patch
+          retention-days: 1
+
+  # main must never carry a published version. The ruleset on main lets only admins and deploy
+  # keys push without a PR. The push key is a deploy key that only the `release` environment holds,
+  # so this job runs no repository code: it applies the patch only after it proves that the patch
+  # changes version strings and nothing else.
+  mark-released:
+    name: Move main past ${{ needs.plan.outputs.version }}
+    needs: [plan, prepare-next-version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          ssh-key: ${{ secrets.RELEASE_PUSH_DEPLOY_KEY }}
+
+      - name: Require the patch artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.prepare-next-version.outputs.artifact_id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+
+      - name: Download the version patch
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.prepare-next-version.outputs.artifact_id }}
+          path: ${{ runner.temp }}/next-version
+
+      - name: Require a patch that changes only version strings
+        env:
+          NEXT: ${{ needs.prepare-next-version.outputs.next }}
+          PATCH_FILE: ${{ runner.temp }}/next-version/next-version.patch
+        run: |
+          set -euo pipefail
+          [[ "$NEXT" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev$ ]] || { echo "Unexpected next version: $NEXT"; exit 1; }
+          awk -v next_version="$NEXT" '
+            function fail(why) { print "Rejected version patch line " NR ": " why > "/dev/stderr"; bad = 1; exit 1 }
+            function allowed(file) { return file ~ /^(package\.json|server\.json|packages\/[a-z0-9-]+\/package\.json)$/ }
+            /^diff --git / {
+              file = substr($4, 3)
+              if (NF != 4 || $3 != "a/" file || !allowed(file)) fail("unexpected file")
+              next
+            }
+            /^index [0-9a-f]+\.\.[0-9a-f]+ 100644$/ { next }
+            /^--- a\// { if ($0 != "--- a/" file) fail("unexpected file"); next }
+            /^\+\+\+ b\// { if ($0 != "+++ b/" file) fail("unexpected file"); next }
+            /^@@ -[0-9]+(,1)? \+[0-9]+(,1)? @@/ { next }
+            /^-[ \t]*"version": "[^"]+",?$/ { next }
+            /^\+[ \t]*"version": "[^"]+",?$/ {
+              if (index($0, "\"version\": \"" next_version "\"") == 0) fail("unexpected version")
+              next
+            }
+            { fail("unexpected content") }
+          ' "$PATCH_FILE"
+
+      - name: Commit the next development version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          NEXT: ${{ needs.prepare-next-version.outputs.next }}
+          PATCH_FILE: ${{ runner.temp }}/next-version/next-version.patch
+        run: |
+          set -euo pipefail
+          if [ ! -s "$PATCH_FILE" ]; then
+            echo "main already builds towards $NEXT."
+            exit 0
+          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # Retried because merges can land on main while the release runs.
           for attempt in 1 2 3; do
             git fetch origin main
             git reset --hard origin/main
-            next="$(node scripts/release-version.mjs advance "$VERSION")"
-            if git diff --quiet; then
-              echo "main already builds towards $next."
-              exit 0
-            fi
+            git apply --unidiff-zero "$PATCH_FILE"
             git add -u
             git commit -m "chore: mark $VERSION as released"
             if git push origin HEAD:main; then

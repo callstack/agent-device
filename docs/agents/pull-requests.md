@@ -64,3 +64,14 @@ Update the body after each push. Open as draft only when requested or incomplete
 - `## Validation`: the tested SHA and receipt, command results, CI obligations, and unresolved risks.
   Use evidence accessible remotely.
   For docs-only changes, explain why runtime tests do not apply.
+
+## Release and signing changes
+
+`.github/CODEOWNERS` names the release owner for release and signing paths.
+The branch ruleset on `main` and `0.22` requires the code owner's review for a PR that changes these paths.
+A PR that changes no owned path needs no approval.
+The release owner cannot approve a PR that they opened.
+If the release owner opens such a PR, the release owner merges it with the admin bypass.
+Use the admin bypass only for a reviewed release or signing change. Record the reason in the PR.
+A job that holds a release secret runs only owned paths.
+Do not add an unowned script, a dependency install, or a planned-source build to such a job.
