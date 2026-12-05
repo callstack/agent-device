@@ -526,7 +526,10 @@ async function publishHostedGeneration(options: {
       leaseId: observed.state.leaseId,
       budget,
     });
-    commitHostedGeneration(location, minted, observed.state, observed.device);
+    commitHostedGeneration(location, minted, observed.state, {
+      device: observed.device,
+      timings: timings.receiptTimings(),
+    });
     return minted;
   });
   return {

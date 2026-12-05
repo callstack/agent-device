@@ -77,7 +77,11 @@ test('connect succeeds only after the device answers, commits its device, and re
       path: `${sessionPath}/readiness`,
       key: record?.generation,
       // Without a lease, the receipt names the device the hosted daemon listed.
-      body: { elapsedMs: data.readyElapsedMs, device: { model: 'Hosted device' } },
+      body: {
+        elapsedMs: data.readyElapsedMs,
+        device: { model: 'Hosted device' },
+        timings: expect.arrayContaining([expect.objectContaining({ stage: 'commit' })]),
+      },
     },
   ]);
   expect(data.grantedDevice).toEqual({ model: 'Hosted device' });
@@ -107,12 +111,17 @@ test('an unreachable receipt endpoint never fails connect, and the committed rec
   const connected = await runCliCapture(connectArgs, { env });
   expect(connected.code, connected.stdout).toBeNull();
   const saved = readCloudConnection(locationOf(env))?.receipt;
-  expect(saved).toEqual({ elapsedMs: expect.any(Number), device: { model: 'Hosted device' } });
+  expect(saved).toEqual({
+    elapsedMs: expect.any(Number),
+    device: { model: 'Hosted device' },
+    timings: expect.arrayContaining([expect.objectContaining({ stage: 'create' })]),
+  });
 
   receiptStatus = 204;
   const command = await runCliCapture(['devices', '--json'], { env });
   expect(command.code, command.stdout).toBeNull();
   await vi.waitFor(() => expect(readCloudConnection(locationOf(env))?.receipt).toBeUndefined());
+  // The retry sends the observation captured at commit, timings included, unchanged.
   expect(broker.receipts().map(({ body }) => body)).toEqual([saved, saved]);
 });
 
@@ -455,7 +464,9 @@ test('a proxy front lease reports the device it granted in the receipt and the c
   const receipts = fetchMock.mock.calls
     .filter(([url]) => url.pathname.endsWith('/readiness'))
     .map(([, init]) => JSON.parse(String(init.body)));
-  expect(receipts).toEqual([{ elapsedMs: expect.any(Number), device: granted }]);
+  expect(receipts).toEqual([
+    { elapsedMs: expect.any(Number), device: granted, timings: expect.any(Array) },
+  ]);
 
   const human = await runCliCapture(
     ['connect', 'cloud', '--platform', 'ios', '--vendor', 'provider-a'],

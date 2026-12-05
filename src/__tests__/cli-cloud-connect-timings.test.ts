@@ -129,6 +129,20 @@ test('a remote daemon connect reports each stage it ran and no lease', async () 
   ]);
 });
 
+test('the readiness receipt carries the stages that ran before it', async () => {
+  const env = cloudEnv();
+  const fetchMock = stubTimedCloudApi(hostedDevice);
+
+  const result = await runCliCapture(connectArgs, timed(readiness), { env });
+
+  const receipts = fetchMock.mock.calls
+    .filter(([url]) => url.pathname.endsWith('/readiness'))
+    .map(([, init]) => JSON.parse(String(init.body)));
+  expect(receipts).toHaveLength(1);
+  // The receipt cannot time itself, so it reports the same stages as the result.
+  expect(receipts[0].timings).toEqual(timingsOf(result.stdout));
+});
+
 test('a proxy front connect reports the lease apart from the readiness probe', async () => {
   const env = cloudEnv();
   stubTimedCloudApi(proxyFrontDevice);
