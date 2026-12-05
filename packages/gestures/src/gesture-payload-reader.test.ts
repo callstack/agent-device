@@ -314,14 +314,26 @@ test.each([
   [
     'a first offset after touch-down',
     { ...PATH, samples: [{ ...PATH.samples[0]!, offsetMs: 10 }, ...PATH.samples.slice(1)] },
-    /start at 0 and strictly increase/,
+    /whole milliseconds that start at 0 and strictly increase/,
   ],
   [
     'a repeated offset',
     { ...PATH, samples: [PATH.samples[0]!, PATH.samples[0]!, ...PATH.samples.slice(1)] },
-    /start at 0 and strictly increase/,
+    /whole milliseconds that start at 0 and strictly increase/,
   ],
   ['a last offset before durationMs', { ...PATH, durationMs: 1200 }, /must equal durationMs/],
+  [
+    'a fractional offset',
+    {
+      ...PATH,
+      samples: [
+        PATH.samples[0]!,
+        { ...PATH.samples[1]!, offsetMs: 400.5 },
+        ...PATH.samples.slice(2),
+      ],
+    },
+    /whole milliseconds/,
+  ],
   [
     'a non-finite point',
     { ...PATH, samples: [PATH.samples[0]!, { offsetMs: 1000, point: { x: Number.NaN, y: 1 } }] },
@@ -331,5 +343,13 @@ test.each([
   assert.throws(
     () => readGesturePayload(input),
     (error: unknown) => error instanceof AppError && message.test(error.message),
+  );
+});
+
+test.each(['pan', 'fling', 'pinch', 'drag', 'tap'])('gesture %s refuses path samples', (kind) => {
+  assert.throws(
+    () => readGesturePayload({ kind, samples: PATH.samples }),
+    (error: unknown) =>
+      error instanceof AppError && error.message === 'samples is supported only for gesture path',
   );
 });

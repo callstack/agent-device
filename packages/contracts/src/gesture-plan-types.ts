@@ -42,7 +42,7 @@ export type TargetedPinchGestureInput = {
 export type GestureExecutionProfile = 'endpoint-hold' | 'timed-pan';
 
 export type GestureSemanticInput =
-  | { intent: 'path'; durationMs: number; samples: SinglePointerTrajectory['samples'] }
+  | { intent: 'path'; durationMs: number; samples: readonly PointerTrajectorySample[] }
   | { intent: 'fling'; from: Point; to: Point }
   | { intent: 'fling'; preset: SwipePreset }
   | {

@@ -32,6 +32,7 @@ import type {
   TapPointerId,
   TwoContactGesturePlan,
 } from '@agent-device/contracts/gesture-plan-types';
+import { pathTimeline } from './path-timeline.ts';
 
 export const GESTURE_SAMPLE_INTERVAL_MS = 16;
 export const GESTURE_INITIAL_ANGLE_DEGREES = -90;
@@ -100,16 +101,18 @@ export function buildGesturePlan(
   const frame = normalizeViewport(viewport);
   const profile = gesturePlatformProfile(platform);
   switch (input.intent) {
-    case 'path':
-      assertSamplesInViewport(input.samples, frame, { intent: 'path', pointerId: 0 });
+    case 'path': {
+      const samples = pathTimeline(input.samples, input.durationMs);
+      assertSamplesInViewport(samples, frame, { intent: 'path', pointerId: 0 });
       return {
         topology: 'single',
         intent: 'pan',
         executionProfile: 'timed-pan',
         durationMs: input.durationMs,
         viewport: frame,
-        pointers: [{ pointerId: 0, samples: input.samples }],
+        pointers: [{ pointerId: 0, samples }],
       };
+    }
     case 'fling':
       return buildFlingPlan(input, frame, platform);
     case 'pan':

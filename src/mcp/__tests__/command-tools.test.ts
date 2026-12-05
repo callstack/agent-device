@@ -200,15 +200,32 @@ test('MCP gesture metadata exposes pan, transform, and path duration', () => {
   });
 });
 
-test('MCP gesture tool bounds path samples to one timed contact', () => {
+test('MCP gesture tool bounds path samples and forwards a path unchanged', async () => {
   const gesture = listCommandTools({ outputSchemas: true }).find((tool) => tool.name === 'gesture');
-  assert.ok(gesture);
-  const samples = gesture.inputSchema.properties?.samples as Record<string, unknown> | undefined;
+  const samples = gesture?.inputSchema.properties?.samples as Record<string, unknown> | undefined;
   assert.ok(samples);
-  assert.equal(samples.type, 'array');
-  assert.equal(samples.minItems, 2);
-  assert.equal(samples.maxItems, 256);
-  assert.deepEqual((samples.items as { required?: unknown }).required, ['offsetMs', 'point']);
+  assert.deepEqual([samples.minItems, samples.maxItems], [2, 256]);
+  const item = samples.items as { properties: Record<string, unknown> };
+  assert.deepEqual(item.properties.offsetMs, { type: 'integer', minimum: 0 });
+
+  const calls: unknown[] = [];
+  const executor = createCommandToolExecutor({
+    createClient: () => ({}) as AgentDeviceClient,
+    runCommand: async (_client, name, input) => {
+      calls.push({ name, input });
+      return { message: 'Moved' };
+    },
+  });
+  const path = {
+    kind: 'path',
+    durationMs: 100,
+    samples: [
+      { offsetMs: 0, point: { x: 1, y: 2 } },
+      { offsetMs: 100, point: { x: 1, y: 9 } },
+    ],
+  };
+  await executor.execute('gesture', path);
+  assert.deepEqual(calls, [{ name: 'gesture', input: path }]);
 });
 
 test('MCP gesture tool exposes generic drag endpoints and bounded timing phases', () => {

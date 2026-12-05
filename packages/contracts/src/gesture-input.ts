@@ -1,6 +1,6 @@
 import type { Point } from '@agent-device/kernel/snapshot';
 import type { ScrollDirection, SwipePreset } from './scroll-gesture.ts';
-import type { GesturePointerCount, SinglePointerTrajectory } from './gesture-plan-types.ts';
+import type { GesturePointerCount, PointerTrajectorySample } from './gesture-plan-types.ts';
 
 export const COORDINATE_GESTURE_KINDS = [
   'pan',
@@ -82,7 +82,7 @@ export type TapGesturePayload = {
 export type PathGesturePayload = {
   kind: 'path';
   durationMs: number;
-  samples: SinglePointerTrajectory['samples'];
+  samples: readonly PointerTrajectorySample[];
 };
 
 export type GesturePayload =

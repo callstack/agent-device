@@ -29,6 +29,7 @@ import {
   type GesturePointerCount,
   type PointerTrajectorySample,
 } from '@agent-device/contracts/gesture-plan-types';
+import { pathTimeline } from './path-timeline.ts';
 
 /**
  * Per-iteration time a tap series budgets beyond its hold and pause: a whole repetition measured
@@ -37,8 +38,6 @@ import {
 const TAP_SERIES_OVERHEAD_ALLOWANCE_MS = 500;
 
 const TAP_ONLY_FIELDS = ['points', 'count', 'pauseMs'] as const;
-
-const PATH_GESTURE_MAX_SAMPLES = 256;
 
 /** Every field another gesture kind reads. A path takes its whole motion from its samples. */
 const NON_PATH_GESTURE_FIELDS = [
@@ -66,6 +65,7 @@ export function readGesturePayload(input: unknown): GesturePayload {
   const kind = readEnum(record, 'kind', GESTURE_KINDS);
   if (kind === 'path') return readPathGesturePayload(record);
   assertNoPinchOnlyFields(kind, record);
+  assertNoPathOnlyFields(kind, record);
   if (kind === 'tap') {
     return readTapGesturePayload(record);
   }
@@ -218,6 +218,13 @@ function assertNoPinchOnlyFields(kind: string, record: Record<string, unknown>):
   throw new AppError('INVALID_ARGS', 'element is supported only for gesture pinch');
 }
 
+function assertNoPathOnlyFields(kind: string, record: Record<string, unknown>): void {
+  if (record.samples === undefined) return;
+  throw new AppError('INVALID_ARGS', 'samples is supported only for gesture path', {
+    hint: `gesture ${kind} does not read samples.`,
+  });
+}
+
 function assertNoTapOnlyFields(kind: string, record: Record<string, unknown>): void {
   const field = TAP_ONLY_FIELDS.find((key) => record[key] !== undefined);
   if (field === undefined) return;
@@ -268,29 +275,11 @@ function readPathGesturePayload(record: Record<string, unknown>): PathGesturePay
   if (durationMs === undefined) {
     throw new AppError('INVALID_ARGS', 'gesture path requires durationMs');
   }
-  const values = record.samples;
-  if (!Array.isArray(values) || values.length < 2 || values.length > PATH_GESTURE_MAX_SAMPLES) {
-    throw new AppError(
-      'INVALID_ARGS',
-      `gesture path requires 2 to ${PATH_GESTURE_MAX_SAMPLES} samples`,
-    );
+  if (!Array.isArray(record.samples)) {
+    throw new AppError('INVALID_ARGS', 'gesture path requires a samples array');
   }
-  const samples = values.map((value: unknown, index) => readPathSample(value, index));
-  for (const [index, sample] of samples.entries()) {
-    const previous = samples[index - 1];
-    if (index === 0 ? sample.offsetMs !== 0 : sample.offsetMs <= previous!.offsetMs) {
-      throw new AppError(
-        'INVALID_ARGS',
-        'gesture path sample offsets must start at 0 and strictly increase',
-        { index, offsetMs: sample.offsetMs },
-      );
-    }
-  }
-  if (samples.at(-1)!.offsetMs !== durationMs) {
-    throw new AppError('INVALID_ARGS', 'gesture path final sample offset must equal durationMs');
-  }
-  const [first, second, ...rest] = samples;
-  return { kind: 'path', durationMs, samples: [first!, second!, ...rest] };
+  const samples = record.samples.map((value: unknown, index) => readPathSample(value, index));
+  return { kind: 'path', durationMs, samples: pathTimeline(samples, durationMs) };
 }
 
 function readPathSample(value: unknown, index: number): PointerTrajectorySample {

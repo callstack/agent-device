@@ -45,6 +45,7 @@ import {
   type CommandFieldMap,
   type InferCommandInput,
   type TargetedInput,
+  pointSchema,
 } from '../command-input.ts';
 import { readCommonInput, type CommonCommandInput } from '../common-input-fields.ts';
 import { optionalBoolean, readInputRecord } from '../input-readers.ts';
@@ -247,17 +248,12 @@ const gestureFields = {
   samples: jsonSchemaField<unknown>({
     type: 'array',
     description:
-      'Path samples for one contact: 2 to 256 points with offsetMs from touch-down. Offsets start at 0, strictly increase, and end at durationMs. A repeated point at a later offset holds the contact there.',
+      'Path samples for one contact: 2 to 256 points with whole-millisecond offsetMs from touch-down. Offsets start at 0, strictly increase, and end at durationMs. A repeated point at a later offset holds the contact there.',
     items: {
       type: 'object',
       properties: {
-        offsetMs: { type: 'number' },
-        point: {
-          type: 'object',
-          properties: { x: { type: 'number' }, y: { type: 'number' } },
-          required: ['x', 'y'],
-          additionalProperties: false,
-        },
+        offsetMs: { type: 'integer', minimum: 0 },
+        point: pointSchema('Contact position at offsetMs.'),
       },
       required: ['offsetMs', 'point'],
       additionalProperties: false,
