@@ -17,6 +17,7 @@ type Job = {
     id?: string;
     name?: string;
     if?: string;
+    run?: string;
     uses?: string;
     with?: Record<string, string>;
   }>;
@@ -119,7 +120,7 @@ test('the release push key reaches only a job that runs no repository code', () 
 
 const readWorkflow = (file: string) =>
   parse(fs.readFileSync(path.join(repoRoot, '.github/workflows', file), 'utf8')) as {
-    jobs: Record<string, Job & { steps?: Array<{ run?: string; with?: Record<string, unknown> }> }>;
+    jobs: Record<string, Job>;
   };
 
 // Planned-source code runs in the compile and package jobs, which hold no secret or environment.
@@ -143,7 +144,7 @@ test.each([
     }
     const keyed = Object.entries(jobs)
       .filter(([, job]) =>
-        secretsOf(job).some((secret) => secret.startsWith('ANDROID_HELPER_KEYSTORE')),
+        secretsOf(job).some((secret) => secret?.startsWith('ANDROID_HELPER_KEYSTORE')),
       )
       .map(([name]) => name);
     expect(keyed).toEqual([signerName]);
