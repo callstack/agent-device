@@ -35,6 +35,7 @@ Question: which agent-facing text changes the outcome of real repo tasks?
 - Verdict: A − B = 0 and B − C = 0 on both tasks. The routed docs fail the rule:
   `testing.md`, `test-authoring.md`, `cli-flags.md`, `selector-capture.md`, `code-ownership.md`, `CONTEXT.md`.
 - Transcript evidence per failed doc: A/B runs opened `code-ownership` (12/12), `test-authoring` (6/6 A), `cli-flags` (5/6 T1 A/B), `selector-capture` (4/6 B). No run in any condition opened `testing.md` or `CONTEXT.md`, so their verdict rests on non-use, not on a read that did not help.
+- `CONTEXT.md` stays until a second round with domain-vocabulary and ADR tasks gives a verdict. These tasks did not need domain vocabulary.
 - No verdict (not routed by either task, so kept): `review`, `pull-requests`, `test-audit`, `test-experiments`, `gates`,
   `device-verification`, `device-foldable`, `issue-tracker`, `triage-labels`, `security`, `web-backend`, `performance`.
 

@@ -16,6 +16,7 @@ PR #1241 was an earlier compatible transitional fix, not this architecture migra
 
 This section is a normative summary.
 [Decision](#decision) contains the binding contracts and edge cases.
+The ref-frame vocabulary is promoted into `CONTEXT.md`.
 
 - A session owns at most one **ref frame**.
   The ref frame is the authorization namespace for mutation refs.
@@ -81,6 +82,7 @@ The lifetime contract must meet these requirements:
 ## Decision
 
 The terms that this section introduces are now the implemented model.
+The ref-frame vocabulary is promoted into `CONTEXT.md`.
 The superseded coarse `snapshotRefsStale` marker is removed.
 Read-only ref staleness now derives from the frame state:
 

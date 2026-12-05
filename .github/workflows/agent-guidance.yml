@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'AGENTS.md'
+      - 'CONTEXT.md'
       - 'docs/adr/FORMAT.md'
       - 'docs/agents/**'
       - 'scripts/__tests__/agent-guidance-contract.test.ts'
@@ -17,6 +18,7 @@ on:
       - main
     paths:
       - 'AGENTS.md'
+      - 'CONTEXT.md'
       - 'docs/adr/FORMAT.md'
       - 'docs/agents/**'
       - 'scripts/__tests__/agent-guidance-contract.test.ts'
