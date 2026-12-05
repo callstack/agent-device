@@ -64,9 +64,9 @@ test('sends one readiness receipt with the create key and the measured interval'
     async (_url: URL, _init: RequestInit) => new Response(null, { status: 204 }),
   );
   vi.stubGlobal('fetch', fetchMock);
-  await expect(postCloudReadinessReceipt(access, response.id, 'cloud-key', 3472)).resolves.toBe(
-    'accepted',
-  );
+  await expect(
+    postCloudReadinessReceipt(access, response.id, 'cloud-key', { elapsedMs: 3472 }),
+  ).resolves.toBe('accepted');
   const [url, init] = fetchMock.mock.calls[0]!;
   expect(url.href).toBe(`https://cloud.example/v1/sessions/${response.id}/readiness`);
   expect(init.method).toBe('POST');
@@ -75,6 +75,29 @@ test('sends one readiness receipt with the create key and the measured interval'
     'Idempotency-Key': 'cloud-key',
   });
   expect(JSON.parse(String(init.body))).toEqual({ elapsedMs: 3472 });
+});
+
+test('a readiness receipt carries its stage timings, and leaves out an empty list', async () => {
+  const fetchMock = vi.fn(
+    async (_url: URL, _init: RequestInit) => new Response(null, { status: 204 }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const timings = [
+    { stage: 'create', ms: 700 },
+    { stage: 'probe', ms: 160 },
+  ] as const;
+  const device = { model: 'Pixel 9' };
+  await postCloudReadinessReceipt(access, response.id, 'cloud-key', {
+    elapsedMs: 900,
+    device,
+    timings: [...timings],
+  });
+  await postCloudReadinessReceipt(access, response.id, 'cloud-key', {
+    elapsedMs: 900,
+    timings: [],
+  });
+  const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)));
+  expect(bodies).toEqual([{ elapsedMs: 900, device, timings }, { elapsedMs: 900 }]);
 });
 
 test.each([
@@ -88,16 +111,16 @@ test.each([
     'fetch',
     vi.fn(async () => new Response(null, { status })),
   );
-  await expect(postCloudReadinessReceipt(access, response.id, 'cloud-key', null)).resolves.toBe(
-    outcome,
-  );
+  await expect(
+    postCloudReadinessReceipt(access, response.id, 'cloud-key', { elapsedMs: 0 }),
+  ).resolves.toBe(outcome);
 });
 
 test('a receipt that cannot reach the hosted broker stays unconfirmed', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
-  await expect(postCloudReadinessReceipt(access, response.id, 'cloud-key', 10)).resolves.toBe(
-    'unconfirmed',
-  );
+  await expect(
+    postCloudReadinessReceipt(access, response.id, 'cloud-key', { elapsedMs: 10 }),
+  ).resolves.toBe('unconfirmed');
 });
 
 test('a create response lost in transit is replayed under the same key', async () => {
