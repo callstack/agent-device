@@ -169,7 +169,7 @@ function mergeCommandResult(
  * tree is exactly what makes the daemon warn). A ref-issuing response WITHOUT
  * a `refsGeneration` (older remote daemon, find with no ref match) clears the
  * whole scope — never guess. (A local daemon always matches the client
- * version.)
+ * version; see the version-skew invariant in CONTEXT.md.)
  */
 type SnapshotPinView = {
   refsGeneration?: number;

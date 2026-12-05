@@ -620,7 +620,7 @@ const buildOwnership: OwnershipRule = ({ file }, input) => {
 // carry executable contracts and must reach their focused workflow even when the
 // main CI workflow ignores documentation.
 const COMMAND_DOCS = 'website/docs/docs/commands.md';
-const AGENT_GUIDANCE = new Set(['AGENTS.md', 'docs/adr/FORMAT.md']);
+const AGENT_GUIDANCE = new Set(['AGENTS.md', 'CONTEXT.md', 'docs/adr/FORMAT.md']);
 
 const ADR_RECORD = /^docs\/adr\/\d{4}-.*\.md$/;
 
@@ -651,7 +651,7 @@ const docsOwnership: OwnershipRule = ({ file }) => {
         'agent-guidance',
         file,
         'own:agent-guidance',
-        'agent guidance is held to routing and context-budget contracts',
+        'agent guidance is held to glossary, routing, and context-budget contracts',
       ),
     );
   }

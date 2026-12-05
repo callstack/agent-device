@@ -7,6 +7,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 
 const BYTE_BUDGETS = {
   'AGENTS.md': 4_000,
+  'CONTEXT.md': 11_000,
   'docs/adr/FORMAT.md': 4_000,
 } as const;
 const FOCUSED_DOC_BUDGET = 5_000;
@@ -51,6 +52,14 @@ test('task guidance stays focused instead of growing another handbook', async ()
     totalBytes <= AGENT_DOCS_TOTAL_BUDGET,
     `docs/agents is ${totalBytes} bytes; keep it at or below ${AGENT_DOCS_TOTAL_BUDGET} by deleting duplication before adding guidance`,
   );
+});
+
+test('CONTEXT.md remains a glossary rather than an architecture or workflow document', async () => {
+  const content = await read('CONTEXT.md');
+  const levelTwoHeadings = [...content.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+
+  assert.deepEqual(levelTwoHeadings, ['Language']);
+  assert.doesNotMatch(content, /(?:^|\s)(?:docs|packages|scripts|src|test)\//);
 });
 
 test('AGENTS.md routes each shared primitive to a package that publishes it', async () => {
