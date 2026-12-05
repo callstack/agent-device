@@ -75,7 +75,11 @@ test('every flag a command schema scopes or documents is a flag the command acce
   const unaccepted: string[] = [];
   for (const command of listCliCommandNames()) {
     const { accepted, named } = schemaFlagReferences(command);
-    for (const field of ['explicitOnlyFlags', 'flagsByAction', 'flagDescriptionOverrides'] as const) {
+    for (const field of [
+      'explicitOnlyFlags',
+      'flagsByAction',
+      'flagDescriptionOverrides',
+    ] as const) {
       for (const key of named[field]) {
         if (!accepted.has(key)) unaccepted.push(`${command}.${field}: ${key}`);
       }
