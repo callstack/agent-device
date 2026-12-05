@@ -86,11 +86,12 @@ test('the Android signing rehearsal validates version changes without release cr
   expect(rehearsal.permissions).toEqual({});
   for (const job of Object.values(rehearsal.jobs)) {
     expect(job.environment).toBeUndefined();
-    expect(job.permissions).toEqual({ contents: 'read' });
+    expect(job.permissions?.contents).toBe('read');
+    expect(Object.values(job.permissions ?? {}).every((level) => level === 'read')).toBe(true);
     expect(secretsOf(job)).toEqual([]);
   }
 
-  for (const name of ['sign-helpers', 'package-helpers']) {
+  for (const name of ['package-helpers']) {
     const download = rehearsal.jobs[name]?.steps?.find((step) =>
       step.uses?.startsWith('actions/download-artifact@'),
     );
@@ -116,26 +117,60 @@ test('the release push key reaches only a job that runs no repository code', () 
   expect(secretsOf(workflow.jobs['prepare-next-version'] ?? {})).toEqual([]);
 });
 
-// Planned-source code runs in compile-helpers and build. Neither holds a secret or an environment.
-// The signer runs only the workflow commit's sparse checkout and consumes the compiler's artifact
-// by its ID, so planned-source code can change APK bytes but cannot read the key.
-test('the helper keystore reaches only a signer that runs workflow-commit code', () => {
-  for (const name of ['compile-helpers', 'build']) {
-    expect(workflow.jobs[name]?.environment).toBeUndefined();
-    expect(secretsOf(workflow.jobs[name] ?? {})).toEqual([]);
-  }
-  const signer = workflow.jobs['sign-helpers'];
-  const steps = signer?.steps ?? [];
-  const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
-  expect(checkouts).toHaveLength(1);
-  expect(checkouts[0]?.with?.ref).toBe('${{ github.workflow_sha }}');
-  const sparse = (checkouts[0]?.with?.['sparse-checkout'] ?? '').trim().split('\n');
-  for (const step of steps.filter((entry) => entry.uses?.startsWith('./'))) {
-    expect(sparse).toContain(`${step.uses?.slice(2)}/action.yml`);
-  }
-  expect(JSON.stringify(steps)).not.toMatch(/pnpm|cache: true/);
-  const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
-  expect(download?.with?.['artifact-ids']).toBe('${{ needs.compile-helpers.outputs.artifact_id }}');
+const readWorkflow = (file: string) =>
+  parse(fs.readFileSync(path.join(repoRoot, '.github/workflows', file), 'utf8')) as {
+    jobs: Record<string, Job & { steps?: Array<{ run?: string; with?: Record<string, unknown> }> }>;
+  };
+
+// Planned-source code runs in the compile and package jobs, which hold no secret or environment.
+// Each signer runs only the workflow commit's sparse checkout. It fetches the compiler's artifact
+// packed, by ID, and never through actions/download-artifact, which extracts without a path
+// containment check. Planned-source code can change APK bytes but cannot read the key.
+test.each([
+  ['release.yml', 'sign-helpers', ['compile-helpers', 'build']],
+  [
+    'release-android-snapshot-helper.yml',
+    'sign-helper',
+    ['compile-helper', 'publish-android-snapshot-helper'],
+  ],
+])(
+  '%s: the helper keystore reaches only %s, which runs workflow-commit code',
+  (file, signerName, unkeyed) => {
+    const { jobs } = readWorkflow(file);
+    for (const name of unkeyed) {
+      expect(jobs[name]?.environment).toBeUndefined();
+      expect(secretsOf(jobs[name] ?? {})).toEqual([]);
+    }
+    const keyed = Object.entries(jobs)
+      .filter(([, job]) =>
+        secretsOf(job).some((secret) => secret.startsWith('ANDROID_HELPER_KEYSTORE')),
+      )
+      .map(([name]) => name);
+    expect(keyed).toEqual([signerName]);
+    const steps = jobs[signerName]?.steps ?? [];
+    const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0]?.with?.ref).toMatch(/^\$\{\{ (github|job)\.workflow_sha \}\}$/);
+    const sparse = String(checkouts[0]?.with?.['sparse-checkout'] ?? '')
+      .trim()
+      .split('\n');
+    for (const step of steps.filter((entry) => entry.uses?.startsWith('./'))) {
+      expect(sparse).toContain(`${step.uses?.slice(2)}/action.yml`);
+    }
+    for (const step of steps) {
+      expect(step.uses ?? '').not.toMatch(/^actions\/(cache|download-artifact)@/);
+      expect(step.run ?? '').not.toMatch(/\bpnpm\b|\bnpm (ci|install)\b/);
+      if (step.uses?.startsWith('actions/setup-node@')) {
+        expect(step.with?.['package-manager-cache']).toBe(false);
+        expect(step.with?.cache).toBeUndefined();
+      }
+    }
+    const fetch = steps.find((step) => step.name === 'Fetch unsigned helpers');
+    expect(fetch?.run).toContain('/zip');
+  },
+);
+
+test('the release build packages the signer output by artifact ID', () => {
   const buildDownload = workflow.jobs.build?.steps?.find((step) =>
     step.uses?.startsWith('actions/download-artifact@'),
   );

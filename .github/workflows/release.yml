@@ -116,7 +116,8 @@ jobs:
           name: unsigned-helpers-${{ needs.plan.outputs.commit }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/unsigned-helpers/*.apk
           if-no-files-found: error
-          retention-days: 1
+          # Covers the environment approval window and reruns of later jobs.
+          retention-days: 30
 
   # The only job that holds the helper keystore. It runs code from the workflow commit alone: a
   # sparse checkout of the signer, its checks, and the actions they need. It restores no cache and
@@ -127,6 +128,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
     environment: ${{ needs.plan.outputs.mode != 'dry-run' && 'release' || '' }}
     outputs:
@@ -146,17 +148,18 @@ jobs:
             scripts/sign-android-helpers.sh
           sparse-checkout-cone-mode: false
 
-      - name: Require the compiler artifact ID
+      # Fetched packed: actions/download-artifact extracts without a path containment check, and
+      # the compiler controls the entries. The signer unpacks only the expected APK names.
+      - name: Fetch unsigned helpers
         env:
+          GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.compile-helpers.outputs.artifact_id }}
-        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
-
-      - name: Download unsigned helpers
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          artifact-ids: ${{ needs.compile-helpers.outputs.artifact_id }}
-          path: ${{ runner.temp }}/unsigned-helpers
-          merge-multiple: true
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+          [ "$(gh api "$artifact" --jq .workflow_run.id)" = "$GITHUB_RUN_ID" ]
+          gh api "$artifact/zip" > "$RUNNER_TEMP/unsigned-helpers.zip"
 
       - name: Setup Android SDK
         uses: ./.github/actions/setup-android-sdk
@@ -187,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           fingerprint="$(sh scripts/sign-android-helpers.sh "$VERSION" \
-            "$RUNNER_TEMP/unsigned-helpers" "$RUNNER_TEMP/signed-helpers" snapshot ime)"
+            "$RUNNER_TEMP/unsigned-helpers.zip" "$RUNNER_TEMP/signed-helpers" snapshot ime)"
           printf 'certificate=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Upload signed helpers
@@ -197,7 +200,8 @@ jobs:
           name: signed-helpers-${{ needs.plan.outputs.commit }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signed-helpers/*.apk
           if-no-files-found: error
-          retention-days: 1
+          # Covers the environment approval window and reruns of later jobs.
+          retention-days: 30
 
   build:
     name: Build ${{ needs.plan.outputs.version }}

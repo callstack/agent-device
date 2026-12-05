@@ -47,6 +47,12 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.13'
+          package-manager-cache: false
+
       - name: Resolve release metadata
         id: meta
         env:
@@ -76,7 +82,8 @@ jobs:
           name: unsigned-snapshot-helper-${{ inputs.release_tag }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/unsigned-helpers/*.apk
           if-no-files-found: error
-          retention-days: 1
+          # Covers the environment approval window and reruns of later jobs.
+          retention-days: 30
 
   # The only job that holds the helper keystore. It runs code from the workflow commit alone.
   sign-helper:
@@ -86,6 +93,7 @@ jobs:
     timeout-minutes: 10
     environment: release
     permissions:
+      actions: read
       contents: read
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
@@ -105,17 +113,18 @@ jobs:
             scripts/sign-android-helpers.sh
           sparse-checkout-cone-mode: false
 
-      - name: Require the compiler artifact ID
+      # Fetched packed: actions/download-artifact extracts without a path containment check, and
+      # the compiler controls the entries. The signer unpacks only the expected APK names.
+      - name: Fetch unsigned helpers
         env:
+          GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.compile-helper.outputs.artifact_id }}
-        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
-
-      - name: Download unsigned helper
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          artifact-ids: ${{ needs.compile-helper.outputs.artifact_id }}
-          path: ${{ runner.temp }}/unsigned-helpers
-          merge-multiple: true
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+          [ "$(gh api "$artifact" --jq .workflow_run.id)" = "$GITHUB_RUN_ID" ]
+          gh api "$artifact/zip" > "$RUNNER_TEMP/unsigned-helpers.zip"
 
       - name: Setup Android SDK
         uses: ./.github/actions/setup-android-sdk
@@ -142,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           fingerprint="$(sh scripts/sign-android-helpers.sh "$VERSION" \
-            "$RUNNER_TEMP/unsigned-helpers" "$RUNNER_TEMP/signed-helpers" snapshot)"
+            "$RUNNER_TEMP/unsigned-helpers.zip" "$RUNNER_TEMP/signed-helpers" snapshot)"
           printf 'certificate=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Upload signed helper
@@ -152,7 +161,8 @@ jobs:
           name: signed-snapshot-helper-${{ inputs.release_tag }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signed-helpers/*.apk
           if-no-files-found: error
-          retention-days: 1
+          # Covers the environment approval window and reruns of later jobs.
+          retention-days: 30
 
   publish-android-snapshot-helper:
     name: Publish Android Snapshot Helper
