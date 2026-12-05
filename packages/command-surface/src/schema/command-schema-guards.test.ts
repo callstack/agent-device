@@ -51,7 +51,6 @@ function schemaFlagReferences(command: CliCommandName) {
   const named = {
     allowedFlags: schema.allowedFlags ?? [],
     supportedFlags: schema.supportedFlags ?? [],
-    usageFlags: schema.usageFlags ?? [],
     explicitOnlyFlags: schema.explicitOnlyFlags ?? [],
     flagsByAction: Object.values(schema.flagsByAction ?? {}).flat(),
     flagDescriptionOverrides: Object.keys(schema.flagDescriptionOverrides ?? {}) as FlagKey[],
@@ -76,7 +75,7 @@ test('every flag a command schema scopes or documents is a flag the command acce
   const unaccepted: string[] = [];
   for (const command of listCliCommandNames()) {
     const { accepted, named } = schemaFlagReferences(command);
-    for (const field of ['usageFlags', 'flagsByAction', 'flagDescriptionOverrides'] as const) {
+    for (const field of ['explicitOnlyFlags', 'flagsByAction', 'flagDescriptionOverrides'] as const) {
       for (const key of named[field]) {
         if (!accepted.has(key)) unaccepted.push(`${command}.${field}: ${key}`);
       }

@@ -24,10 +24,8 @@ Pass a flag only through layers that consume it:
 9. If the flag changes interaction semantics, examine the affected cells in `packages/contracts/src/interaction-guarantees.ts` again.
    If only some commands have the flag, use `appliesTo` to limit its scope.
 
-Tests enforce the mechanical rules.
-`command-schema-guards.test.ts` checks that every flag a command schema names has a definition, and that `usageFlags`, `flagsByAction`, and `flagDescriptionOverrides` name only accepted flags.
-The `integration-progress` gate checks that `scripts/integration-progress-model.ts` classifies every public flag.
-The fuzz arbitraries test checks that every flag key is reachable from a command.
+`command-schema-guards.test.ts` checks that schema flag keys have definitions and are accepted.
+Classify a new public flag in `scripts/integration-progress-model.ts` as device-observable or intentionally-outside.
 
 ## Where CLI help and schema live
 
