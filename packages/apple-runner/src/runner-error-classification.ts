@@ -791,14 +791,20 @@ export function resolveRunnerFatalErrorReason(error: unknown): string | undefine
  * A connect-shaped failure that lets the session restart and resend `command`, rather than probing a
  * runner that never accepted the connection. The connect loop posts the command on every attempt, so
  * its failure restarts only when no attempt could have written the command, or when the command is
- * read-only: a POST that timed out after it was written is no proof the
- * command did not run, and a mutation is never resent on it.
+ * read-only: a written POST that timed out is no proof it did not run, so a mutation is not resent.
  */
 export function shouldRestartRunnerBeforeCommandSend(
   error: unknown,
   command: RunnerCommand,
+  options?: { sessionWasReady?: boolean; sessionLost?: boolean },
 ): boolean {
-  if (!isRunnerConnectRefusal(error)) return false;
+  const earlyExitOnReady =
+    options?.sessionWasReady === true &&
+    error instanceof AppError &&
+    error.code === 'COMMAND_FAILED' &&
+    error.details?.runnerConnectFailureReason === 'xcodebuild_exited_early';
+  if (options?.sessionLost === true && isConnectionRefused(error, 0)) return true; // #5276
+  if (!isRunnerConnectRefusal(error) && !earlyExitOnReady) return false;
   return resolveFirstAttemptDispatch(error) === 'no' || isReadOnlyRunnerCommand(command);
 }
 
@@ -960,13 +966,10 @@ export function enrichRunnerStartupFailureWithDeviceStates(
  */
 function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReason | undefined {
   const reason = error.details?.reason;
-  if (
-    typeof reason !== 'string' ||
-    reason === RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason
-  ) {
-    return undefined;
-  }
-  return reason as RunnerStartupFailureReason;
+  const unclassified = RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason;
+  return typeof reason === 'string' && reason !== unclassified
+    ? (reason as RunnerStartupFailureReason)
+    : undefined;
 }
 
 /**
@@ -980,8 +983,7 @@ function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReaso
  */
 function startupFailureHostDeadlineHit(error: AppError): boolean {
   const published = error.details?.startupHostDeadlineHit;
-  if (typeof published === 'boolean') return published;
-  return isCommandTimeoutError(error);
+  return typeof published === 'boolean' ? published : isCommandTimeoutError(error);
 }
 
 /**

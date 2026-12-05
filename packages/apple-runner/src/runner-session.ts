@@ -10,7 +10,6 @@ import {
   hostEnvironment,
 } from './host.ts';
 import { isApplePlatform, type DeviceInfo } from '@agent-device/kernel/device';
-import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
 import type { AppleRunnerLifecycleOptions } from './runner-provider.ts';
 import { flushRunnerLogAppends, getFreePort, resolveRunnerLaunchLogPath } from './runner-io.ts';
 import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
@@ -66,6 +65,7 @@ import {
   buildRunnerSessionId,
   canWorkWithRunnerSession,
   isRunnerMainThreadOccupied,
+  normalizeRunnerLogicalLeaseContext,
   resolveRunnerSessionLiveness,
   RunnerCommandAccounting,
   type RunnerSession,
@@ -99,6 +99,8 @@ function withRunnerSessionLock<T>(deviceId: string, task: () => Promise<T>): Pro
 export async function ensureRunnerSession(
   device: DeviceInfo,
   options: RunnerSessionOptions,
+  /** Under the session lock, before reuse or replacement: a throw refuses the start (#5276). */
+  admitStart?: (liveness: RunnerSessionLiveness) => void,
 ): Promise<RunnerSession> {
   // This start's admission: the loop that owns the start across retries supplies one, and every
   // other start takes a token for itself. Both are taken synchronously, before the first await and
@@ -115,6 +117,10 @@ export async function ensureRunnerSession(
     // is refused here, before it adopts, boots, or builds (#3220).
     readmitRunnerStartAdmission(startAdmission);
     assertRunnerStartAdmitsPreparation(device.id, startAdmission);
+    const registered = runnerSessions().get(device.id);
+    // A lost listener is a generation this start will retire, so it is admitted as gone (#5276).
+    const lost = !registered || registered.listenerWatch?.lost;
+    admitStart?.(lost ? 'gone' : readRunnerSessionLivenessFor(registered));
     // One budget for the whole start, opened once the lock is held so a start queued behind
     // another does not spend its clock waiting: the reuse check, adoption and the startup itself
     // all read it. The request's cancellation rides with it, so a client
@@ -450,40 +456,53 @@ async function isRunnerSessionServing(
     return false;
   }
   const liveness = readRunnerSessionLivenessFor(existing);
-  if (liveness === 'gone') {
-    await measureRunnerStartupStep({}, 'stop_stale_session', async () => {
-      await stopRunnerSessionInternal(device.id, existing, {
-        graceful: false,
-        waitTimeoutMs: RUNNER_INVALIDATE_WAIT_TIMEOUT_MS,
-      });
-    });
-    return false;
-  }
+  if (liveness === 'gone')
+    return stopInvalidatedSession(device.id, existing, undefined, 'stop_stale_session');
   // A registered session already being taken down or already handed off is not usable, even when
   // its runner process is still there for a moment while disposal works.
   if (liveness !== 'starting' && liveness !== 'ready') return false;
+  // A runner app that died can leave xcodebuild alive a moment: never reuse it (#5276).
+  if (existing.listenerWatch?.lost) {
+    return stopInvalidatedSession(
+      device.id,
+      existing,
+      'runner_listener_lost',
+      'stop_lost_listener_session',
+    );
+  }
   if (liveness === 'starting' && existing.launchDeadline?.isExpired()) {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'ios_runner_session_invalidated',
-      data: {
-        deviceId: device.id,
-        sessionId: existing.sessionId,
-        reason: 'runner_launch_budget_exhausted',
-      },
-    });
-    await measureRunnerStartupStep({}, 'stop_expired_starting_session', async () => {
-      await stopRunnerSessionInternal(device.id, existing, {
-        graceful: false,
-        waitTimeoutMs: RUNNER_INVALIDATE_WAIT_TIMEOUT_MS,
-      });
-    });
-    return false;
+    return stopInvalidatedSession(
+      device.id,
+      existing,
+      'runner_launch_budget_exhausted',
+      'stop_expired_starting_session',
+    );
   }
   if (isSameRunnerSimulator(existing.device, device)) return true;
   await measureRunnerStartupStep({}, 'stop_other_simulator_set_session', async () => {
     await stopRunnerSessionInternal(device.id, existing);
   });
+  return false;
+}
+
+async function stopInvalidatedSession(
+  deviceId: string,
+  existing: RunnerSession,
+  reason: string | undefined,
+  step: string,
+): Promise<false> {
+  if (reason)
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'ios_runner_session_invalidated',
+      data: { deviceId, sessionId: existing.sessionId, reason },
+    });
+  await measureRunnerStartupStep({}, step, () =>
+    stopRunnerSessionInternal(deviceId, existing, {
+      graceful: false,
+      waitTimeoutMs: RUNNER_INVALIDATE_WAIT_TIMEOUT_MS,
+    }),
+  );
   return false;
 }
 
@@ -976,25 +995,4 @@ function emitRunnerStartupTimings(session: RunnerSession, command: string): void
       timings: session.startupTimings,
     },
   });
-}
-
-function normalizeRunnerLogicalLeaseContext(
-  context: RunnerLogicalLeaseContext | undefined,
-  deviceKey: string,
-): RunnerLogicalLeaseContext | undefined {
-  if (!context) return undefined;
-  const normalized = {
-    leaseId: readOptionalContextString(context.leaseId),
-    clientId: readOptionalContextString(context.clientId),
-    tenantId: readOptionalContextString(context.tenantId),
-    runId: readOptionalContextString(context.runId),
-    leaseProvider: readOptionalContextString(context.leaseProvider),
-    deviceKey: readOptionalContextString(context.deviceKey) ?? deviceKey,
-  };
-  const entries = Object.entries(normalized).filter(([, value]) => value !== undefined);
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
-}
-
-function readOptionalContextString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }

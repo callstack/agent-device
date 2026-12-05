@@ -520,6 +520,38 @@ test('an early exit or a foreign transport failure earns no restart before send'
   );
 });
 
+test('an early exit on an already-ready session restarts before send unless the POST may have been written', () => {
+  const unwrittenEarlyExit = runnerConnectFailure(
+    'xcodebuild_exited_early',
+    'xcodebuild exited early: runner did not accept connection',
+    { dispatched: 'no' },
+  );
+  assert.equal(
+    shouldRestartRunnerBeforeCommandSend(unwrittenEarlyExit, TAP, { sessionWasReady: true }),
+    true,
+  );
+  assert.equal(
+    shouldRestartRunnerBeforeCommandSend(unwrittenEarlyExit, SNAPSHOT, { sessionWasReady: true }),
+    true,
+  );
+
+  const maybeWrittenEarlyExit = runnerConnectFailure(
+    'xcodebuild_exited_early',
+    'xcodebuild exited early: runner did not accept connection',
+    { dispatched: 'unknown' },
+  );
+  assert.equal(
+    shouldRestartRunnerBeforeCommandSend(maybeWrittenEarlyExit, TAP, { sessionWasReady: true }),
+    false,
+  );
+  assert.equal(
+    shouldRestartRunnerBeforeCommandSend(maybeWrittenEarlyExit, SNAPSHOT, {
+      sessionWasReady: true,
+    }),
+    true,
+  );
+});
+
 // --- typed connect-failure reasons (agent-device's own connect path) ---
 
 test('xcodebuild_exited_early is decided by the typed reason, not the message', () => {
