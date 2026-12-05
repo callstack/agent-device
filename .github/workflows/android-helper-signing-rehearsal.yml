@@ -11,7 +11,7 @@ on:
       - 'scripts/build-android-helper.sh'
       - 'scripts/package-android-helper.sh'
       - 'scripts/check-unsigned-android-helper.mjs'
-      - 'scripts/rehearse-android-helper-signing.sh'
+      - 'scripts/sign-android-helpers.sh'
       - 'scripts/release-version.mjs'
 
 permissions: {}
@@ -72,7 +72,7 @@ jobs:
           sparse-checkout: |
             .github/actions/setup-android-sdk/action.yml
             scripts/check-unsigned-android-helper.mjs
-            scripts/rehearse-android-helper-signing.sh
+            scripts/sign-android-helpers.sh
             scripts/release-version.mjs
           sparse-checkout-cone-mode: false
       - name: Require the compiler artifact ID
@@ -95,10 +95,11 @@ jobs:
         id: sign
         env:
           VERSION: ${{ needs.compile-helpers.outputs.version }}
+          AGENT_DEVICE_ANDROID_HELPER_DISPOSABLE_KEY: '1'
         run: |
           set -euo pipefail
-          fingerprint="$(sh scripts/rehearse-android-helper-signing.sh "$VERSION" \
-            "$RUNNER_TEMP/unsigned-helpers" "$RUNNER_TEMP/signed-helpers")"
+          fingerprint="$(sh scripts/sign-android-helpers.sh "$VERSION" \
+            "$RUNNER_TEMP/unsigned-helpers" "$RUNNER_TEMP/signed-helpers" snapshot ime)"
           printf 'certificate=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Upload signed helpers
         id: upload

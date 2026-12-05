@@ -50,21 +50,18 @@ const secretsOf = (job: Job) => [
 
 test('the publisher authenticates through OIDC alone', () => {
   expect(source).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
-  // No secret reaches the publisher. The build reads only the Android helper keystore, and only
-  // in the protected `release` environment that PR dry runs never enter. The site's deploy hook
-  // is read only by the redeploy job after a stable release.
+  // No secret reaches the publisher. Only the helper signer reads the keystore, and only in the
+  // protected `release` environment that PR dry runs never enter. The site's deploy hook is read
+  // only by the redeploy job after a stable release.
   expect(secretsOf(workflow.jobs.publish ?? {})).toEqual([]);
-  expect(workflow.jobs.build?.environment).toBe(
+  expect(workflow.jobs['sign-helpers']?.environment).toBe(
     "${{ needs.plan.outputs.mode != 'dry-run' && 'release' || '' }}",
-  );
-  expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe(
-    "${{ needs.plan.outputs.mode != 'dry-run' && '1' || '' }}",
   );
   const withSecrets = Object.entries(workflow.jobs)
     .map(([name, job]) => [name, secretsOf(job)] as const)
     .filter(([, names]) => names.length > 0);
   expect(withSecrets).toEqual([
-    ['build', ['ANDROID_HELPER_KEYSTORE_BASE64', 'ANDROID_HELPER_KEYSTORE_PASSWORD']],
+    ['sign-helpers', ['ANDROID_HELPER_KEYSTORE_BASE64', 'ANDROID_HELPER_KEYSTORE_PASSWORD']],
     ['redeploy-site', ['VERCEL_SITE_DEPLOY_HOOK']],
     ['mark-released', ['RELEASE_PUSH_DEPLOY_KEY']],
   ]);
@@ -119,8 +116,37 @@ test('the release push key reaches only a job that runs no repository code', () 
   expect(secretsOf(workflow.jobs['prepare-next-version'] ?? {})).toEqual([]);
 });
 
+// Planned-source code runs in compile-helpers and build. Neither holds a secret or an environment.
+// The signer runs only the workflow commit's sparse checkout and consumes the compiler's artifact
+// by its ID, so planned-source code can change APK bytes but cannot read the key.
+test('the helper keystore reaches only a signer that runs workflow-commit code', () => {
+  for (const name of ['compile-helpers', 'build']) {
+    expect(workflow.jobs[name]?.environment).toBeUndefined();
+    expect(secretsOf(workflow.jobs[name] ?? {})).toEqual([]);
+  }
+  const signer = workflow.jobs['sign-helpers'];
+  const steps = signer?.steps ?? [];
+  const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+  expect(checkouts).toHaveLength(1);
+  expect(checkouts[0]?.with?.ref).toBe('${{ github.workflow_sha }}');
+  const sparse = (checkouts[0]?.with?.['sparse-checkout'] ?? '').trim().split('\n');
+  for (const step of steps.filter((entry) => entry.uses?.startsWith('./'))) {
+    expect(sparse).toContain(`${step.uses?.slice(2)}/action.yml`);
+  }
+  expect(JSON.stringify(steps)).not.toMatch(/pnpm|cache: true/);
+  const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
+  expect(download?.with?.['artifact-ids']).toBe('${{ needs.compile-helpers.outputs.artifact_id }}');
+  const buildDownload = workflow.jobs.build?.steps?.find((step) =>
+    step.uses?.startsWith('actions/download-artifact@'),
+  );
+  expect(buildDownload?.with?.['artifact-ids']).toBe(
+    '${{ needs.sign-helpers.outputs.artifact_id }}',
+  );
+  expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe('1');
+});
+
 test('release publication follows the build directly', () => {
-  expect(workflow.jobs.build?.needs).toBe('plan');
+  expect(workflow.jobs.build?.needs).toEqual(['plan', 'sign-helpers']);
   expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
 });
 
@@ -153,9 +179,6 @@ test('the version stamping entrypoint is pinned to the workflow commit', () => {
     (step) => step.with?.path === '.release-tools',
   );
   expect(entrypoint?.with?.ref).toBe('${{ github.workflow_sha }}');
-  expect(
-    workflow.jobs.build?.steps?.find((step) => step.name === 'Setup Android helper signing')?.uses,
-  ).toBe('./.release-tools/.github/actions/setup-android-helper-signing');
 });
 
 test('both nightly schedules keep separate concurrency groups for cron and manual selection', () => {
