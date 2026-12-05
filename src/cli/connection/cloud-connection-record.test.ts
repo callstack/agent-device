@@ -181,3 +181,62 @@ test.each([
     kept ? { elapsedMs: 10, device: kept } : { elapsedMs: 10 },
   );
 });
+
+function writeCommittedReceipt(receipt: unknown) {
+  const location = { stateDir: mkdtempForTestSync('cloud-record-timings-'), session: 'fixture' };
+  const record = {
+    session: 'fixture',
+    generation: 'g',
+    origin: 'https://cloud.example',
+    fingerprint: 'f',
+    phase: 'committed',
+    id: 'id',
+    receipt,
+  };
+  writeCloudConnection(location, record as never);
+  return location;
+}
+
+test('saved receipt timings round-trip unchanged', () => {
+  const timings = [
+    { stage: 'auth', ms: 0 },
+    { stage: 'create', ms: 700 },
+    { stage: 'commit', ms: 3 },
+  ];
+  const location = writeCommittedReceipt({ elapsedMs: 10, timings });
+  expect(readCloudConnection(location)?.receipt).toEqual({ elapsedMs: 10, timings });
+});
+
+test('saved receipt timings keep only known stages once, as whole milliseconds within the cap', () => {
+  const location = writeCommittedReceipt({
+    elapsedMs: 10,
+    timings: [
+      { stage: 'auth', ms: 4 },
+      { stage: 'auth', ms: 5 },
+      { stage: 'receipt', ms: 90 },
+      { stage: 'teleport', ms: 1 },
+      { stage: 'lock', ms: 1.5 },
+      { stage: 'plugins', ms: -1 },
+      { stage: 'create', ms: 300_001 },
+      { stage: 'attach', ms: '2' },
+      null,
+      { stage: 'probe', ms: 300_000 },
+    ],
+  });
+  expect(readCloudConnection(location)?.receipt).toEqual({
+    elapsedMs: 10,
+    timings: [
+      { stage: 'auth', ms: 4 },
+      { stage: 'probe', ms: 300_000 },
+    ],
+  });
+});
+
+test.each([
+  ['not a list', { stage: 'auth', ms: 1 }],
+  ['an empty list', []],
+  ['only invalid entries', [{ stage: 'receipt', ms: 1 }]],
+])('saved receipt timings that are %s leave the receipt without timings', (_case, timings) => {
+  const location = writeCommittedReceipt({ elapsedMs: 10, timings });
+  expect(readCloudConnection(location)?.receipt).toEqual({ elapsedMs: 10 });
+});

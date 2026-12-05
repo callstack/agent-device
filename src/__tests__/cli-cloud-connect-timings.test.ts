@@ -129,6 +129,27 @@ test('a remote daemon connect reports each stage it ran and no lease', async () 
   ]);
 });
 
+test('the readiness receipt carries the stages that ran before it', async () => {
+  const env = cloudEnv();
+  const fetchMock = stubTimedCloudApi(hostedDevice);
+
+  const result = await runCliCapture(connectArgs, timed(readiness), { env });
+
+  const receipts = fetchMock.mock.calls
+    .filter(([url]) => url.pathname.endsWith('/readiness'))
+    .map(([, init]) => JSON.parse(String(init.body)));
+  expect(receipts).toHaveLength(1);
+  // The receipt cannot time itself, so it reports the same stages as the result. It is built while
+  // commit still runs, so its commit can only be lower; this fake clock does not advance in commit.
+  const output = timingsOf(result.stdout);
+  const outputCommit = output.find((t: { stage: string }) => t.stage === 'commit');
+  const receiptCommit = receipts[0].timings.find((t: { stage: string }) => t.stage === 'commit');
+  expect(receipts[0].timings.filter((t: { stage: string }) => t.stage !== 'commit')).toEqual(
+    output.filter((t: { stage: string }) => t.stage !== 'commit'),
+  );
+  expect(receiptCommit.ms).toBeLessThanOrEqual(outputCommit!.ms);
+});
+
 test('a proxy front connect reports the lease apart from the readiness probe', async () => {
   const env = cloudEnv();
   stubTimedCloudApi(proxyFrontDevice);
