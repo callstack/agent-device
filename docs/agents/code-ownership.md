@@ -33,7 +33,6 @@ Change cross-language rules through `contracts/fixtures/` golden tables.
 ## Modules and tests
 
 Name modules for the domain question they answer. Keep claims with the code that enforces them.
-Use barrels only at package boundaries.
 Do not extend legacy interaction or platform index test aggregations.
 Keep tests beside their named module. Put repository artifact guards in `test/repo-guards/`.
 Shared test support belongs in `@agent-device/test-kit`, a devDependency.
