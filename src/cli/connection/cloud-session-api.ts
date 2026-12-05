@@ -35,6 +35,7 @@ import {
 } from '../cloud-response.ts';
 import { CLOUD_SETUP_REASONS, setupRequired } from './cloud-setup-required.ts';
 import { cloudSessionLabel, type CloudReceiptDevice } from './cloud-session-labels.ts';
+import type { ReceiptTiming } from './connect-timings.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import {
   appSourceUnsupported,
@@ -527,6 +528,17 @@ export function isSessionId(id: unknown): id is string {
 export type ReadinessReceiptOutcome = 'accepted' | 'rejected' | 'unconfirmed';
 
 /**
+ * One readiness observation, captured once at commit. `elapsedMs` identifies it: every attempt
+ * sends the same device and stage timings, because the cloud session API keeps the first ones.
+ */
+export type CloudReadinessReceipt = {
+  elapsedMs: number;
+  device?: CloudReceiptDevice;
+  /** The client stages that ran before the receipt was built. */
+  timings?: ReceiptTiming[];
+};
+
+/**
  * Reports one readiness observation with the original create key. 204 accepts it, also on replay;
  * 404, 409 and 422 reject it for good. Any other answer leaves the receipt for a later attempt.
  */
@@ -534,8 +546,7 @@ export async function postCloudReadinessReceipt(
   access: CloudAccess,
   id: string,
   key: string,
-  elapsedMs: number | null,
-  device?: CloudReceiptDevice,
+  { elapsedMs, device, timings }: CloudReadinessReceipt,
 ): Promise<ReadinessReceiptOutcome> {
   if (!isSessionId(id)) throw invalidSession();
   assertSafeAllocationId(id, access);
@@ -549,7 +560,11 @@ export async function postCloudReadinessReceipt(
           'content-type': 'application/json',
           'Idempotency-Key': key,
         },
-        body: JSON.stringify({ elapsedMs, ...(device ? { device } : {}) }),
+        body: JSON.stringify({
+          elapsedMs,
+          ...(device ? { device } : {}),
+          ...(timings?.length ? { timings } : {}),
+        }),
         signal: AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
       },
     );
