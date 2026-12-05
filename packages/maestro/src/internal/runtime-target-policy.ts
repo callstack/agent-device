@@ -65,6 +65,7 @@ function matchesMaestroSelectorValue(value: string | undefined, query: string): 
 
 function matchesMaestroVisibleText(node: SnapshotNode, query: string): boolean {
   return [node.label, node.value, node.identifier]
+    .map((value) => value?.trim())
     .filter((value): value is string => Boolean(value))
     .some((value) => matchesMaestroSelectorValue(value, query));
 }
