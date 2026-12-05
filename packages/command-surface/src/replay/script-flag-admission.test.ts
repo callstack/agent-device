@@ -60,6 +60,26 @@ describe.each(SCRIPT_FLAG_COMMANDS)('%s script flags', (command) => {
     }
   });
 
+  test('an int script token that declares a range carries the declaration range exactly', () => {
+    // A script range drops an out-of-range value before the daemon sees it, so it must equal
+    // the declaration (`--pixels` 1..100000). A token without a range defers to the daemon's
+    // typed range error (`--max-passes` 1..200). A missing script min reads as 0.
+    const ranged = entries.filter(
+      (candidate) =>
+        candidate.kind === 'int' && (candidate.min !== undefined || candidate.max !== undefined),
+    );
+    for (const entry of ranged) {
+      const definition = getFlagDefinitionsForKey(entry.key as never).find((candidate) =>
+        candidate.names.includes(entry.token),
+      );
+      expect({ token: entry.token, min: entry.min ?? 0, max: entry.max }).toEqual({
+        token: entry.token,
+        min: definition?.min ?? 0,
+        max: definition?.max,
+      });
+    }
+  });
+
   test('every recorded flag the command owns is in the script grammar', () => {
     // The direction #3197 actually broke: a flag a recording can write must be a
     // token the parser can read back, or the writer's own line would not replay.
