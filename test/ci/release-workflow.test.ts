@@ -178,6 +178,31 @@ test.each([
   },
 );
 
+// A called workflow's jobs can never get more than its caller grants. GitHub rejects the whole run
+// at startup when a nested job asks for more, so a dry run shows no job at all.
+const LEVELS = ['none', 'read', 'write'];
+test.each(
+  Object.entries(workflow.jobs)
+    .filter(([, job]) => job.uses?.startsWith('./.github/workflows/'))
+    .map(([name, job]) => [name, job] as const),
+)('%s grants every permission its called workflow needs', (_name, caller) => {
+  const called = readWorkflow(caller.uses!.slice('./.github/workflows/'.length)) as ReturnType<
+    typeof readWorkflow
+  > & { permissions?: Record<string, string> };
+  const granted = caller.permissions ?? {};
+  const requests = [
+    called.permissions ?? {},
+    ...Object.values(called.jobs).map((job) => job.permissions ?? {}),
+  ];
+  for (const request of requests) {
+    for (const [scope, level] of Object.entries(request)) {
+      expect(LEVELS.indexOf(granted[scope] ?? 'none'), scope).toBeGreaterThanOrEqual(
+        LEVELS.indexOf(level),
+      );
+    }
+  }
+});
+
 test('the release build packages the signer output by artifact ID', () => {
   const buildDownload = workflow.jobs.build?.steps?.find((step) =>
     step.uses?.startsWith('actions/download-artifact@'),

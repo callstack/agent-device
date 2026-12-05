@@ -387,6 +387,7 @@ jobs:
     name: Android helper assets
     needs: [plan, github-release]
     permissions:
+      actions: read
       contents: write
     uses: ./.github/workflows/release-android-snapshot-helper.yml
     with:
