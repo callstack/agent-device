@@ -14,7 +14,7 @@ Question: which agent-facing text changes the outcome of real repo tasks?
   - T2: #5375 (recovery suggestions name a covered ref), base `3e310e2f25^`.
 - Three fresh worktree runs per task and condition: 18 runs. Implementer: Codex gpt-6.1-sol, medium effort.
   Claude was not used as the implementer because its auto-memory adds repo knowledge to every condition.
-- Score (0–10): hidden tests from the merged PR (0–4) plus a blinded judge (Claude Opus, 0–6, six rubric items).
+- Score (0–10): hidden tests from the merged PR (0–4, computed as 4 × passed / total probes) plus a blinded judge (Claude Opus, 0–6, six rubric items).
   The judge saw only diffs with random labels, the issue, and the reference fix.
 - Prune rule: delete a routed doc if the larger set's median does not beat the smaller set's by 2 or more on both tasks.
   Only docs that the tasks route to get a verdict.
@@ -44,7 +44,7 @@ Question: which agent-facing text changes the outcome of real repo tasks?
 - About 15 of 18 runs read the Codex memory file (`~/.codex/memories/MEMORY.md`), and most read global skills. Neither had task content.
 - Docs follow the routing table: A and B runs opened `code-ownership` (and ran `pnpm depgraph affected`), `test-authoring`, `cli-flags`, `selector-capture`. C runs opened no `docs/agents` file.
 - Behavior difference without a score difference: all 12 A/B runs installed dependencies and ran their focused test. Only 2 of 6 C runs did; the others cited "leave validation to CI".
-  The kept `AGENTS.md` sentence "If a requested reproduction or a permitted test needs setup, prepare only what it needs" covers this.
+  Inference, not isolated by the runs: C removed several handoff and setup rules at once. The kept `AGENTS.md` sentence "If a requested reproduction or a permitted test needs setup, prepare only what it needs" is the likely cause.
 - Cost was flat: 19–29 tool calls and 1.5–3.0 minutes per run in every condition.
 
 ## Recurring failures turned into checks
