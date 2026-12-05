@@ -103,6 +103,22 @@ test('resolveIosApp installedOnly matches installed bundle ids, then display nam
   );
 });
 
+test('resolveIosApp prefers an exact dotless bundle id over another app with that display name', async () => {
+  mockRunSimctl.mockResolvedValue({
+    stdout: JSON.stringify({
+      'sample-app': { CFBundleDisplayName: 'Sample' },
+      'com.example.other': { CFBundleDisplayName: 'sample-app' },
+    }),
+  });
+
+  assert.equal(await resolveIosApp(bootedSimulator, 'sample-app'), 'sample-app');
+  assert.equal(
+    await resolveIosApp(bootedSimulator, 'sample-app', { installedOnly: true }),
+    'sample-app',
+  );
+  assert.equal(await resolveIosApp(bootedSimulator, 'Sample'), 'sample-app');
+});
+
 test('findIosSimulatorInstalledApp verifies exact bundle ids and app-name aliases', async () => {
   assert.equal(
     await findIosSimulatorInstalledApp(bootedSimulator, 'com.example.demo'),
