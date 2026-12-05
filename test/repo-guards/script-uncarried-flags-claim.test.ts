@@ -20,10 +20,20 @@ const SOURCES = {
     fs.readFileSync(path.join(REPO_ROOT, 'website/docs/docs/replay-e2e.md'), 'utf8'),
 };
 
+// A claim runs from the start of the sentence that holds the marker to the end of its line, so a
+// list that continues past a period on the same line is still checked.
 function flagsNamedInClaim(text: string): string[] {
-  const sentence = text.split(/\.\s+/).find((candidate) => candidate.includes(CLAIM_MARKER));
-  assert.ok(sentence, `no sentence containing "${CLAIM_MARKER}"`);
-  return [...sentence.matchAll(/--[a-z][a-z0-9-]*/g)].map((match) => match[0]);
+  const claims = text
+    .split('\n')
+    .filter((line) => line.includes(CLAIM_MARKER))
+    .map((line) => {
+      const sentenceStart = line.lastIndexOf('. ', line.indexOf(CLAIM_MARKER));
+      return line.slice(sentenceStart + 1);
+    });
+  assert.ok(claims.length > 0, `no line containing "${CLAIM_MARKER}"`);
+  return claims.flatMap((claim) =>
+    [...claim.matchAll(/--[a-z][a-z0-9-]*/g)].map((match) => match[0]),
+  );
 }
 
 describe.each(Object.entries(SOURCES))('%s', (_name, readText) => {
