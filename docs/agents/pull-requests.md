@@ -4,7 +4,7 @@ After validation, a request to open or ship a PR authorizes branch creation, com
 
 ## Validate
 
-Follow [validation](testing.md).
+If the task is not delegated, run `pnpm check:affected --run --head <commit>`. Only a passed receipt with `exactCommit: true` validates that commit.
 A serialized gate stage can validate the pushed head instead.
 An authorized incomplete draft can record a blocker. A blocker is not a pass.
 Push once per review round. Each push restarts CI. Drafts skip device lanes.

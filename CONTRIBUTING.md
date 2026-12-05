@@ -306,8 +306,7 @@ Useful direct entry points:
 For native duplication settings, reproduction commands, and baseline pruning, see
 [the experiment notes](docs/experiments/native-duplication.md).
 
-See [`docs/agents/testing.md`](docs/agents/testing.md) for check selection and blocked validation; see
-[`test authoring`](docs/agents/test-authoring.md) for shared test utilities and test-speed rules. See [gate maintenance](docs/agents/gates.md) for mutation and fuzz harnesses. For real devices, follow
+See [gate maintenance](docs/agents/gates.md) for mutation and fuzz harnesses. For real devices, follow
 [`docs/agents/device-verification.md`](docs/agents/device-verification.md); a fixture-backed test does
 not prove that a native path was active.
 

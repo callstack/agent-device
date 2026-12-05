@@ -6,8 +6,6 @@ import { parseSync } from 'oxc-parser';
 import { test } from 'vitest';
 import config from '../../vitest.config.ts';
 
-// Mechanical halves of the agent rules in docs/agents/code-ownership.md and test-authoring.md.
-
 const repoRoot = process.cwd();
 
 function tracked(...pathspecs: string[]): string[] {

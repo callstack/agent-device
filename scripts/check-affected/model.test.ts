@@ -322,7 +322,7 @@ test('user docs pages and README select the docs-links and docs-prose checks', (
 });
 
 test('agent guidance owns its focused contract instead of disappearing as docs-only', () => {
-  for (const file of ['AGENTS.md', 'CONTEXT.md', 'docs/agents/testing.md', 'docs/adr/FORMAT.md']) {
+  for (const file of ['AGENTS.md', 'CONTEXT.md', 'docs/agents/review.md', 'docs/adr/FORMAT.md']) {
     const result = plan([file]);
     assert.deepEqual(result.checks, ['agent-guidance']);
     assert.deepEqual(result.docsOnlyPaths, []);
@@ -453,7 +453,7 @@ test('workflow/tooling and selector implementation changes fail open', () => {
     plan(['scripts/check-affected/model.ts']).failOpenReasons[0]?.rule,
     'selector-owning',
   );
-  assert.deepEqual(plan(['docs/agents/testing.md']).checks, ['agent-guidance']);
+  assert.deepEqual(plan(['docs/agents/review.md']).checks, ['agent-guidance']);
 });
 
 test('a fail-open path in a mixed changeset forces the full set', () => {
