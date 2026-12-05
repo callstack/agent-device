@@ -16,7 +16,7 @@ type TypecheckOutcome = { exitCode: number; stderr: string; source: string };
 
 // The three `swiftc -typecheck` invocations run in beforeAll, not in the test bodies: each is a
 // real compiler launch, and the unit slow-test gate budgets `packages/**` test cases far below one
-// compile (see the budget note in docs/agents/testing.md). The snapshot-bridge and fold-helper
+// compile. The snapshot-bridge and fold-helper
 // gates in platform-apple keep their native compiles out of test-case wall time the same way.
 // One beforeAll covers all three so the SDK probe and the two shared-source compiles are paid once
 // per file rather than once per case.

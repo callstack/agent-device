@@ -8,7 +8,7 @@ import {
 
 /**
  * #1555 structural-quality review ("package-local tests... resume.ts and
- * cover its branches; counterfactual per docs/agents/testing.md on at least
+ * cover its branches; counterfactual on at least
  * the rejection path"): `resolveReplayEntryIndex` was previously exercised
  * only transitively, through the daemon's
  * `session-replay-runtime-plan.test.ts` (`resolveReplayPlanEntryIndex`
@@ -97,7 +97,7 @@ test('rejection: --from below 1 or above the plan length (with no matching empty
   assert.match(emptyTailNoWatermark.message, /out of range for a 5-step plan/);
 });
 
-// Counterfactual (docs/agents/testing.md): reverting describeOutOfRangeResumeFrom's
+// Counterfactual: reverting describeOutOfRangeResumeFrom's
 // `from <= actionCount` bound to `from <= actionCount + 1` (dropping the
 // authorization gate entirely) turns this red — verified by hand, restored
 // before commit. Recorded here so the proof does not have to be re-derived:

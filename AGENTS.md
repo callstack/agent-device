@@ -19,18 +19,12 @@ For each question that remains, use the matching row.
 
 | When the task involves | Read |
 | --- | --- |
-| Domain vocabulary | `CONTEXT.md` |
 | Architecture decisions | `docs/adr/README.md` |
 | Write or amend an ADR | `docs/adr/FORMAT.md` |
-| Source, package boundaries, routing, diagnostics, CI | `docs/agents/code-ownership.md` |
-| A CI failure to fix or local validation for maintainers | `docs/agents/testing.md` |
-| New or changed tests | `docs/agents/test-authoring.md` |
 | Test audits or deletions | `docs/agents/test-audit.md` |
 | Mutation experiments or base comparisons | `docs/agents/test-experiments.md` |
 | Gate selection, fuzzing, or mutation harnesses | `docs/agents/gates.md` |
-| Selector capture, polling, interaction fast paths, replay | `docs/agents/selector-capture.md` |
 | Request cost, process launches, caching, or benchmarks | `docs/agents/performance.md` |
-| A new or changed CLI flag | `docs/agents/cli-flags.md` |
 | A PR to open or update | `docs/agents/pull-requests.md` |
 | A change to review | `docs/agents/review.md` |
 | Trust boundaries, untrusted paths, security review | `docs/agents/security.md` |
@@ -50,7 +44,7 @@ The versioned CLI help owns command semantics. To drive an app, start with the s
 - Add compatibility or fallback behavior only on explicit request or approval. During a migration, remove superseded paths.
 - Encode invariants in names, types, and boundaries. Write comments only for public APIs, tool directives, or constraints that code cannot show.
 - Resolve a gate failure at the reported invariant. Do not suppress it. Do not add an allowlist to get a pass.
-- Use `@agent-device/selectors` to parse and match selectors. For other shared owners, see `docs/agents/code-ownership.md`.
+- Use `@agent-device/selectors` to parse and match selectors.
 - Keep skills as routing cards. When behavior changes, update the owning help and user docs.
 
 ## Worktree setup

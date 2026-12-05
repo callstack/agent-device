@@ -4,7 +4,7 @@ After validation, a request to open or ship a PR authorizes branch creation, com
 
 ## Validate
 
-Follow [validation](testing.md).
+Run the checks that the change needs.
 A serialized gate stage can validate the pushed head instead.
 An authorized incomplete draft can record a blocker. A blocker is not a pass.
 Push once per review round. Each push restarts CI. Drafts skip device lanes.

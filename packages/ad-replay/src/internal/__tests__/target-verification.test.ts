@@ -113,7 +113,7 @@ test('planPreDispatchTargetVerification: a malformed selector skips pre-dispatch
   assert.deepEqual(plan, { kind: 'skip' });
 });
 
-// Counterfactual (docs/agents/testing.md): removing the direct selector-engine
+// Counterfactual: removing the direct selector-engine
 // parse gate makes the malformed-selector case report `recorded-unverifiable`
 // instead of `skip`; the focused test was run red against that mutation and
 // restored before commit.

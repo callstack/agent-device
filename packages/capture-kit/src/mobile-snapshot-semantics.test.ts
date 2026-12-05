@@ -647,7 +647,7 @@ test('mobile presentation does not let contradictory scroll indicator add hidden
 // refusal double-check's direct probe (packages/daemon/src/execution/offscreen-target-probe.ts)
 // reduces its confirm/don't-confirm decision to, once it has a fresh,
 // tree-independent read of the target. Each branch below is proved with a
-// counterfactual per docs/agents/testing.md — see the comment on each test
+// counterfactual — see the comment on each test
 // for the one-line mutation that turns it red.
 
 const CONFIRM_PROBE_ROOT_VIEWPORT: Rect = { x: 0, y: 0, width: 400, height: 800 };

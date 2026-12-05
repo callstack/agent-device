@@ -1,7 +1,7 @@
 # Author iOS smoke scenarios
 
 Use this for `test/integration/ios-simulator-e2e/` and its native input regressions.
-Use [test authoring](../../../docs/agents/test-authoring.md) for test boundaries and [device verification](../../../docs/agents/device-verification.md) for builds and cleanup.
+Use [device verification](../../../docs/agents/device-verification.md) for builds and cleanup.
 
 ## Declare the starting state
 

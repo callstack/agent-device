@@ -5,7 +5,7 @@
 // daemon modules — `SessionStore` and `LeaseRegistry` — plus an in-memory model
 // of the enforced device claim. All concurrency is routed through the
 // `DeterministicScheduler`, so a seed fully determines the interleaving and any
-// failure replays exactly (see docs/agents/testing.md).
+// failure replays exactly.
 //
 // What is real vs modeled (issue review amendment "say which and why"):
 //   - REAL: `SessionStore` (session map/consistency) and `LeaseRegistry` (lease
