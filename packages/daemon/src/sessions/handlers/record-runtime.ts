@@ -419,6 +419,10 @@ async function stopRecording(
   needsReadiness: boolean,
 ): Promise<DaemonResponse> {
   let stopped: ScreenRecordingStop;
+  // A recovered recording has no touch events left to draw, so only a live stop reads the flag.
+  if (kind === 'stop-live' && params.req.flags?.hideTouches === true) {
+    session.screenRecording?.handle.skipOverlay();
+  }
   try {
     stopped =
       kind === 'stop-live'

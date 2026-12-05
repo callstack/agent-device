@@ -44,7 +44,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     max: 120,
     usageLabel: '--fps <n>',
     usageDescription:
-      'Record start: target frames per second (iOS physical device runner). Record start and record overlay: lowers the touch-overlay rate, which never exceeds 30',
+      'Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30',
     projectConfig: true,
     recorded: true,
   },
@@ -63,7 +63,8 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--hide-touches'],
     type: 'boolean',
     usageLabel: '--hide-touches',
-    usageDescription: 'Record: skip touch-overlay post-processing for faster raw benchmark videos',
+    usageDescription:
+      'Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only',
     projectConfig: true,
     recorded: true,
   },

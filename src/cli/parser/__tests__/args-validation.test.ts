@@ -89,14 +89,9 @@ test('parseArgs refuses a record option the chosen action never reads', () => {
       'record start does not read --out',
     ],
     [['record', 'stop', '--fps', '30'], 'record stop does not read --fps'],
-    [['record', 'stop', '--hide-touches'], 'record stop does not read --hide-touches'],
     [
       ['record', 'contact-sheet', './clip.mp4', '--fps', '30'],
       'record contact-sheet does not read --fps',
-    ],
-    [
-      ['record', 'overlay', './clip.mp4', '--hide-touches'],
-      'record overlay does not read --hide-touches',
     ],
   ];
 
@@ -116,8 +111,8 @@ test('parseArgs accepts the options each record action reads', () => {
   const cases: string[][] = [
     ['record', 'start', './capture.mp4', '--fps', '30', '--quality', 'high', '--hide-touches'],
     ['record', 'stop'],
+    ['record', 'stop', '--hide-touches'],
     ['record', 'contact-sheet', './clip.mp4', '--out', './sheet.png'],
-    ['record', 'overlay', './clip.mp4', '--out', './touches.mp4', '--fps', '10'],
   ];
 
   for (const argv of cases) {

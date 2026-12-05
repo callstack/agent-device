@@ -2345,33 +2345,28 @@ Exact behavior: `agent-device help diff`.
 Start or stop screen recording.
 
 ```bash
-agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop | record contact-sheet <video.mp4> [--out <sheet.png>] | record overlay <video.mp4> [--out <path>] [--fps <n>]
+agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
 ```
 
 **`record start`**
 
 | Option | What it does |
 | --- | --- |
-| `--fps <n>` | Record start: target frames per second (iOS physical device runner). Record start and record overlay: lowers the touch-overlay rate, which never exceeds 30 |
+| `--fps <n>` | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30 |
 | `--quality <medium\|high>` | Record: output quality preset; Android maps this to screenrecord bitrate, Limrun sessions map medium to recorder quality 5 and high to 8; Apple export always preserves the captured resolution, so it has no effect there. Legacy numeric values 5-7 map to medium; 8-10 map to high |
-| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw benchmark videos |
+| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 | `--scope <app\|device\|system>` | Record: app requires an active app session; device/system records the whole screen |
 
 **`record stop`**
 
-Reads no options.
+| Option | What it does |
+| --- | --- |
+| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 
 **`record contact-sheet`**
 
 | Option | What it does |
 | --- | --- |
-| `--out <path>` | Output path |
-
-**`record overlay`**
-
-| Option | What it does |
-| --- | --- |
-| `--fps <n>` | Record start: target frames per second (iOS physical device runner). Record start and record overlay: lowers the touch-overlay rate, which never exceeds 30 |
 | `--out <path>` | Output path |
 
 Supported targets: [Screen recording](/docs/capabilities#evidence-and-diagnostics).
@@ -2392,7 +2387,6 @@ Exact behavior: `agent-device help record`.
 - `record start --scope device` without a session creates one, and `record stop` ends it, unless something else started using the session meanwhile.
 - On a remote daemon, a recording whose leased session ends stays downloadable by the tenant for a short time through `GET /artifacts`.
 - `record contact-sheet` turns an exported MP4 into one PNG grid of the frames where the screen changed, each labeled with its time. It needs no session and runs on macOS hosts only. A short-lived screen between samples can be missing.
-- `record overlay` draws the touch overlay into a recording that `record stop` already exported, from the `<name>.gesture-telemetry.json` beside it. It needs no session and runs on macOS hosts only. Record with `--hide-touches` for a fast stop, then draw the overlay into the recordings you keep.
 
 **Session app logs:** See [Debugging and profiling](/docs/debugging-profiling#logs) for the clean-repro and grep workflow.
 

@@ -83,8 +83,7 @@ describe('record CLI option declaration', () => {
     // holds only while this family's table reaches the schema the parser reads.
     const reads = getCliCommandSchema('record').flagsByAction;
 
-    expect(reads?.['stop']).toEqual([]);
+    expect(reads?.['stop']).toEqual(['hideTouches']);
     expect(reads?.['contact-sheet']).toContain('out');
-    expect(reads?.['overlay']).toEqual(['out', 'fps']);
   });
 });
