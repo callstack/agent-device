@@ -163,6 +163,7 @@ export {
 export {
   ANDROID_TEST_IME_SETTINGS_KEYS,
   listAndroidAdbSerialsQuick,
+  observeAndroidAdbDevices,
   readAndroidDefaultInputMethod,
   restoreAndroidTestIme,
   restoreOrphanedAndroidTestImeOnDaemonStartup,
