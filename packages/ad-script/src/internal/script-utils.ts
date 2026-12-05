@@ -72,7 +72,7 @@ const TYPING_NUMERIC_FLAG_MAP = new Map<string, 'delayMs'>([['--delay-ms', 'dela
  */
 const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--until', { key: 'until', kind: 'string' }],
-  ['--max-passes', { key: 'maxPasses', kind: 'int' }],
+  ['--max-passes', { key: 'maxPasses', kind: 'int', min: 1, max: 200 }],
   ['--pixels', { key: 'pixels', kind: 'int', min: 1, max: 100_000 }],
 ]);
 
