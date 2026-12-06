@@ -27,12 +27,13 @@ test('a remote suite delivers the recording its script closed during the attempt
   const script = path.join(root, 'flow.ad');
   fs.writeFileSync(script, 'context platform=android\nopen "Demo"\nclose\n');
   const { sessionStore, runtime } = makeRecordRuntimeHarness('suite-recording-script-close-');
+  const telemetryContents = JSON.stringify({ gestures: [] });
   const finish = runtime.finish.getMockImplementation()!;
   runtime.finish.mockImplementation(async () => {
     const finished = await finish();
     fs.writeFileSync(finished.result.outPath, 'video-exported-by-script-close');
     const telemetryPath = deriveRecordingTelemetryPath(finished.result.outPath);
-    fs.writeFileSync(telemetryPath, '{}');
+    fs.writeFileSync(telemetryPath, telemetryContents);
     return { ...finished, result: { ...finished.result, telemetryPath } };
   });
   const platformResourceCleanup = platformResourceCleanupFixture();
@@ -102,25 +103,36 @@ test('a remote suite delivers the recording its script closed during the attempt
   expect(fs.readFileSync(outputPath, 'utf8')).toBe('video-exported-by-script-close');
   const archiveRoot = data.artifacts?.[0]?.path;
   expect(archiveRoot).toBeTypeOf('string');
-  const archiveRecording = fs
-    .readdirSync(archiveRoot!, { recursive: true })
-    .map(String)
-    .find((file) => path.basename(file) === 'recording.mp4');
+  const archivedFiles = fs.readdirSync(archiveRoot!, { recursive: true }).map(String);
   const inventory = await listDownloadableArtifacts({ tenantId }, {});
   try {
-    const output = inventory.find((artifact) => artifact.artifactType === 'screen-recording');
-    expect(archiveRecording).toBeTypeOf('string');
-    expect(fs.readFileSync(path.join(archiveRoot!, archiveRecording!), 'utf8')).toBe(
-      'video-exported-by-script-close',
-    );
-    expect(data.recordingArtifacts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          artifactId: output?.id,
-          path: expect.stringMatching(/client\/.*\/attempt-1\/recording\.mp4$/),
-        }),
-      ]),
-    );
+    for (const { name, type, contents } of [
+      {
+        name: 'recording.mp4',
+        type: 'screen-recording',
+        contents: 'video-exported-by-script-close',
+      },
+      {
+        name: 'recording.gesture-telemetry.json',
+        type: 'screen-recording-telemetry',
+        contents: telemetryContents,
+      },
+    ]) {
+      const archivedPath = archivedFiles.find((file) => path.basename(file) === name);
+      expect(archivedPath).toBeTypeOf('string');
+      expect(fs.readFileSync(path.join(archiveRoot!, archivedPath!), 'utf8')).toBe(contents);
+
+      const artifact = inventory.find((entry) => entry.artifactType === type);
+      expect(artifact?.id).toBeTypeOf('string');
+      expect(data.recordingArtifacts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            artifactId: artifact!.id,
+            path: path.join(clientRoot, path.basename(archiveRoot!), archivedPath!),
+          }),
+        ]),
+      );
+    }
   } finally {
     for (const artifact of inventory) cleanupDownloadableArtifact(artifact.id);
   }
