@@ -20,7 +20,7 @@ function headline(analysis: ReactProfileAnalysis): string {
   ];
   if (analysis.worstCommit && analysis.slowCommitCount > 0) {
     parts.push(
-      `${analysis.slowCommitCount} over ${FRAME_BUDGET_MS}ms (worst #${analysis.worstCommit.index} ${ms(analysis.worstCommit.durationMs)})`,
+      `${analysis.slowCommitCount} over ${FRAME_BUDGET_MS}ms (worst #${analysis.worstCommit.index} ${ms(analysis.worstCommit.workMs)})`,
     );
   }
   return parts.join(', ');
@@ -126,9 +126,9 @@ function componentDetail(analysis: ReactProfileAnalysis, component: ComponentPro
   if (component.costliestCommits.length > 0) {
     const commits = component.costliestCommits.map(({ index, selfMs }) => {
       const commit = analysis.commits[index];
-      return `#${index} ${ms(selfMs)}${commit ? ` of ${ms(commit.durationMs)}` : ''}`;
+      return `#${index} ${ms(selfMs)}${commit ? ` of ${ms(commit.workMs)}` : ''}`;
     });
-    lines.push(`its costliest commits (self time of commit duration): ${commits.join(', ')}`);
+    lines.push(`its costliest commits (self time of total render work): ${commits.join(', ')}`);
   }
   return lines;
 }
@@ -154,14 +154,14 @@ function commitLine(commit: CommitProfile): string {
       ? ` <- ${commit.updaters.map((updater) => updater.name).join(', ')}`
       : '';
   const mounts = commit.mounts > 0 ? ` (${commit.mounts} mounted)` : '';
-  return `#${commit.index} +${seconds(commit.atMs)} ${ms(commit.durationMs)} ${commit.rendered} rendered${mounts}${trigger}`;
+  return `#${commit.index} +${seconds(commit.atMs)} ${ms(commit.workMs)} ${commit.rendered} rendered${mounts}${trigger}`;
 }
 
 /** Every commit in order, or the slowest `limit` of them, still in order. */
 export function listedCommits(analysis: ReactProfileAnalysis, limit: number): CommitProfile[] {
   if (analysis.commits.length <= limit) return analysis.commits;
   return [...analysis.commits]
-    .sort((a, b) => b.durationMs - a.durationMs)
+    .sort((a, b) => b.workMs - a.workMs)
     .slice(0, limit)
     .sort((a, b) => a.index - b.index);
 }

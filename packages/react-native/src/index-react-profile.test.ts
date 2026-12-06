@@ -72,12 +72,36 @@ test('profile start, an interaction, and profile stop print a compact diagnosis 
   );
   assert.match(
     (await run('commit', '--limit', '1')).text,
-    /^Commits \(1 slowest of 3, --limit 3 for all\):\n {2}#0 \+0\.0s 40ms 13 rendered <- List$/,
+    /^Commits \(1 slowest of 3, --limit 3 for all\):\n {2}#0 \+0\.0s 37ms 13 rendered <- List$/,
   );
   assert.match(
     (await run('commit', '#1')).text,
-    /^#1 \+0\.2s 40ms 13 rendered <- List\n {2}Row \[memo\] x12 self 36ms props/,
+    /^#1 \+0\.2s 37ms 13 rendered <- List\n {2}Row \[memo\] x12 self 36ms props/,
   );
+});
+
+test('profile stop and saved commit agree on work from three independently updated siblings', async () => {
+  const { app, run } = harness();
+  await run('start');
+  // Timings captured from one synchronous update with React DOM 19.2.0 and DevTools 7.0.1.
+  app.renderer.commit(encodeOperations({ add: [3, 4, 5].map((id) => ({ id, name: 'Child' })) }), {
+    timestamp: 30.09,
+    duration: 9.484,
+    fibers: [
+      [3, 9.484, 9.423],
+      [4, 9.199, 9.117],
+      [5, 9.13, 9.106],
+    ],
+  });
+  const workMs = 9.423 + 9.117 + 9.106;
+  const stopped = await run('stop');
+  assert.partialDeepStrictEqual(stopped.data, {
+    renderMs: workMs,
+    slowCommitCount: 1,
+    worstCommit: { index: 0, durationMs: 9.484, workMs },
+  });
+  const saved = await run('commit', '0');
+  assert.partialDeepStrictEqual(saved.data, { durationMs: 9.484, workMs });
 });
 
 test('profile stop returns the findings and where the profile was saved', async () => {
