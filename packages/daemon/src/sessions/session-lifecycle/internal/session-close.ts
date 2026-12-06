@@ -553,7 +553,7 @@ async function isAndroidCloseSerialAbsent(
 }
 
 function adbInventoryOmitsSerial(serials: readonly string[] | undefined, serial: string): boolean {
-  return Boolean(serials?.length && !serials.includes(serial));
+  return serials !== undefined && !serials.includes(serial);
 }
 
 function buildCloseSuccessResponse(params: {

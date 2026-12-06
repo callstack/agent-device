@@ -179,6 +179,22 @@ const pidofFailure = new AppError('COMMAND_FAILED', 'Could not read process stat
   reason: 'android-process-probe-unavailable',
 });
 
+test('plain close releases the last device claim when adb confirms an empty inventory', async () => {
+  const name = 'last-adb-serial';
+  const sessionStore = await openSession(name, { device: wifiDevice });
+  const { loader } = lifecycleOperationsSpy({
+    closeApplication: async () => {
+      throw pidofFailure;
+    },
+  });
+
+  await expect(
+    close(sessionStore, name, loader, { observeLocalAndroidAdbSerials: async () => [] }),
+  ).resolves.toMatchObject({ ok: true, data: { session: name } });
+  expect(sessionStore.get(name)).toBeUndefined();
+  expect(inspectDeviceClaims({ serial: wifiDevice.id }, process.env)).toEqual([]);
+});
+
 test('plain close retires only the session and claim for a serial that left local adb', async () => {
   const sessionName = 'vanished-adb-serial';
   const sessionStore = await openSession(sessionName, { device: wifiDevice });
@@ -205,7 +221,6 @@ test('plain close retires only the session and claim for a serial that left loca
 
 test.each([
   { condition: 'still listed', serials: [wifiDevice.id], error: pidofFailure },
-  { condition: 'unconfirmed by an empty inventory', serials: [], error: pidofFailure },
   { condition: 'of unknown presence', serials: undefined, error: pidofFailure },
   {
     condition: 'absent but the app-stop failure has no typed reason',
