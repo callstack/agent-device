@@ -698,21 +698,20 @@ function createReclaimMutex(lockDirPath: string, holderStartTime: string | null)
     startTime: holderStartTime,
     token: crypto.randomUUID(),
   };
-  let descriptor: number;
+  // Published whole from a temporary sibling, so a holder that dies while taking the guard leaves
+  // either no guard or one that names it: never an empty guard nobody can attribute or reap.
   try {
-    descriptor = fs.openSync(mutexPath, 'wx', 0o600);
+    publishFileSync({
+      destination: mutexPath,
+      contents: JSON.stringify(holder),
+      mode: 0o600,
+      exactMode: true,
+      publish: 'link-exclusive',
+    });
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error;
     return false;
   }
-  try {
-    fs.writeSync(descriptor, JSON.stringify(holder));
-  } catch (error) {
-    fs.closeSync(descriptor);
-    fs.unlinkSync(mutexPath);
-    throw error;
-  }
-  fs.closeSync(descriptor);
   return true;
 }
 
