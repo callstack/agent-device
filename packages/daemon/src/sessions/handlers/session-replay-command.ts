@@ -137,6 +137,15 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
     return ref && sessionStore.resolveCurrent(ref) ? sessionStore.refresh(ref) : undefined;
   };
   const completed = (name: string) => (attempts.get(name)?.running ? undefined : pinned(name));
+  /**
+   * The attempt's session as cleanup sees it: the live one, or the last ref pinned for it once the
+   * script's own `close` retired it. A retired ref still names the session's directory and the
+   * lifetime its committed recording is guarded by, so that export can still join the archive.
+   */
+  const settled = (name: string) => {
+    const attempt = attempts.get(name);
+    return attempt?.running ? undefined : (pinned(name) ?? attempt?.ref);
+  };
   const recordingOutputs = new Map<string, ReplaySuiteRecordingArtifact>();
   const video = createReplayTestVideoOwner({
     suiteRequest: req,
@@ -212,16 +221,19 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
           },
         },
       });
-      if (attempt && isRunning(name)) attempt.ref = coordinator.pin(req, name);
+      // The attempt keeps the newest ref it can pin, and the last one it saw once a script's own
+      // `close` retires the session: the recording that close committed is still collected later.
+      const pinnedAfterAction = isRunning(name) ? coordinator.pin(req, name) : undefined;
+      if (attempt && pinnedAfterAction) attempt.ref = pinnedAfterAction;
       return result;
     }, req),
     dependencies: replayDaemonDependencies,
     cleanupSession: async (name, artifactPaths) => {
-      // A timed-out attempt can still hold the lock. Its late cleanup runs after it settles.
-      const lifetime = completed(name)?.lifetime;
+      // A timed-out attempt can still hold the lock. Its late cleanup runs after it settles, and a
+      // script that closed its own session settles it with the attempt's ref already retired.
+      const lifetime = settled(name)?.lifetime;
       if (!lifetime) return [];
       let acquiring = true;
-      let closingRef: SessionRef | undefined;
       const closePinned = (signal?: AbortSignal) =>
         withSessionExecutionLock(
           name,
@@ -230,7 +242,6 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
             if (ref?.lifetime !== lifetime) return [];
             await holdDevice(ref.session.device.id);
             acquiring = false;
-            closingRef = ref;
             return await closeReplayTestSession({
               host,
               req,
@@ -273,9 +284,14 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
         }
       };
       const warnings = await closeWithRetry();
-      // Detached cleanup can close the session after the archive has already been published.
+      // Detached cleanup can reach this point after the archive was already published. A script's
+      // own `close` retires the session earlier, and its teardown is what commits the recording;
+      // the attempt's last ref still names the session directory and the guarded lifetime, so the
+      // export is collected against that ref.
+      const closed = settled(name);
       if (
-        !closingRef ||
+        !closed ||
+        closed.lifetime !== lifetime ||
         !artifactPaths ||
         !video ||
         !req.flags?.recordVideo ||
@@ -284,7 +300,7 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
         return warnings;
       }
       const { collectSuiteRecordingOutputs } = await import('../recording-outputs.ts');
-      const outputs = await collectSuiteRecordingOutputs(sessionStore, closingRef);
+      const outputs = await collectSuiteRecordingOutputs(sessionStore, closed);
       if (outputs === null) {
         return [
           ...warnings,
