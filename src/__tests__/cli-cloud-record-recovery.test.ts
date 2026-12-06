@@ -368,12 +368,22 @@ test('connect on an expired unbound unfinished proxy-front booking releases its 
   expect(owned.broker.mock.calls.map(([, init]) => init.method)).not.toContain('DELETE');
 });
 
-test.each([false, true])(
-  'connect (force=%s) clears an ID-less legacy pending reservation on canonical not_found and continues',
-  async (force) => {
+test.each<{
+  label: string;
+  force: boolean;
+  overrides?: { phase: 'closing'; rollback: true };
+}>([
+  { label: 'pending', force: false },
+  { label: 'pending', force: true },
+  { label: 'closing rollback', force: false, overrides: { phase: 'closing', rollback: true } },
+  { label: 'closing rollback', force: true, overrides: { phase: 'closing', rollback: true } },
+])(
+  'connect (force=$force) clears an ID-less legacy $label reservation on canonical not_found and continues',
+  async ({ force, overrides }) => {
     const env = cloudEnv();
     const location = locationOf(env);
     const reservation = writeLegacyPending(env);
+    if (overrides) writeCloudConnection(location, { ...reservation, ...overrides });
     const broker = stubCloudApi();
     broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
 
@@ -395,6 +405,11 @@ test.each<{
   {
     label: 'non-canonical 404',
     response: () => Response.json({ error: 'other' }, { status: 404 }),
+  },
+  {
+    label: 'closing record without rollback',
+    setup: (location) =>
+      writeCloudConnection(location, { ...readCloudConnection(location)!, phase: 'closing' }),
   },
   {
     label: 'record with allocation ID',
