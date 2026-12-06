@@ -700,20 +700,25 @@ function expireUnbound(
   });
 }
 
-test.each(
-  sessions.flatMap((session) =>
-    (['stale-v1', 'malformed'] as const).map((kind) => [session, kind] as const),
-  ),
-)(
-  'an unverifiable (%s / %s) login sweeps expired proxy-front files locally without saved credentials',
-  async (session, kind) => {
-    const { env, front, location } = await bookProxyFront(session);
-    expire(location);
-    if (kind === 'stale-v1') writeStaleV1Login(env);
-    else writeRawLogin(env.AGENT_DEVICE_STATE_DIR, '{');
-
+async function assertLocalSweepWithLogin(
+  session: string,
+  kind: 'stale-v1' | 'malformed' | 'unreadable',
+  baseUrl?: string,
+): Promise<void> {
+  const { env, front, location } = await bookProxyFront(session);
+  expire(location);
+  const sessionFile =
+    kind === 'stale-v1'
+      ? writeStaleV1Login(env)
+      : writeRawLogin(env.AGENT_DEVICE_STATE_DIR, kind === 'malformed' ? '{' : '{"version":2}');
+  if (kind === 'unreadable') fs.chmodSync(sessionFile, 0o000);
+  try {
     const result = await runCliCapture(['connection', 'status', '--session', session, '--json'], {
-      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined },
+      env: {
+        ...env,
+        AGENT_DEVICE_CLOUD_API_KEY: undefined,
+        ...(baseUrl ? { AGENT_DEVICE_CLOUD_BASE_URL: baseUrl } : {}),
+      },
       sendToDaemon: front,
     });
     expect(JSON.parse(result.stdout).error.details.reason).toBe(
@@ -721,38 +726,28 @@ test.each(
     );
     expect(result.calls).toEqual([]);
     expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  } finally {
+    if (kind === 'unreadable') fs.chmodSync(sessionFile, 0o600);
+  }
+}
+
+test.each([
+  ...sessions.flatMap((session) =>
+    (['stale-v1', 'malformed'] as const).map((kind) => [session, kind, undefined] as const),
+  ),
+  ['cloud-qa', 'stale-v1', 'https://other-cloud.example'] as const,
+  ['cloud-qa', 'malformed', 'https://other-cloud.example'] as const,
+])(
+  'an unverifiable (%s / %s / baseUrl=%s) login sweeps expired proxy-front files locally without saved credentials',
+  async (session, kind, baseUrl) => {
+    await assertLocalSweepWithLogin(session, kind, baseUrl);
   },
 );
 
-test.skipIf(process.platform === 'win32')(
-  'an unreadable saved login sweeps expired proxy-front files locally without saved credentials, even with another base URL',
-  async () => {
-    for (const baseUrl of [undefined, 'https://other-cloud.example']) {
-      const { env, front, location } = await bookProxyFront('cloud-qa');
-      expire(location);
-      const sessionFile = writeRawLogin(env.AGENT_DEVICE_STATE_DIR, '{"version":2}');
-      fs.chmodSync(sessionFile, 0o000);
-      try {
-        const result = await runCliCapture(
-          ['connection', 'status', '--session', 'cloud-qa', '--json'],
-          {
-            env: {
-              ...env,
-              AGENT_DEVICE_CLOUD_API_KEY: undefined,
-              ...(baseUrl ? { AGENT_DEVICE_CLOUD_BASE_URL: baseUrl } : {}),
-            },
-            sendToDaemon: front,
-          },
-        );
-        expect(JSON.parse(result.stdout).error.details.reason).toBe(
-          'cloud_connection_credential_mismatch',
-        );
-        expect(result.calls).toEqual([]);
-        expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
-      } finally {
-        fs.chmodSync(sessionFile, 0o600);
-      }
-    }
+test.skipIf(process.platform === 'win32').each([undefined, 'https://other-cloud.example'])(
+  'an unreadable saved login (baseUrl=%s) sweeps expired proxy-front files locally without saved credentials',
+  async (baseUrl) => {
+    await assertLocalSweepWithLogin('cloud-qa', 'unreadable', baseUrl);
   },
 );
 
@@ -818,33 +813,6 @@ test.each(sessions)(
   },
 );
 
-test.each(['malformed', 'stale-v1'] as const)(
-  'an unverifiable (%s) login without an API key sweeps an expired booking even with another AGENT_DEVICE_CLOUD_BASE_URL',
-  async (kind) => {
-    const { env, front, location } = await bookProxyFront('cloud-qa');
-    expire(location);
-    if (kind === 'stale-v1') writeStaleV1Login(env);
-    else writeRawLogin(env.AGENT_DEVICE_STATE_DIR, '{');
-
-    const result = await runCliCapture(
-      ['connection', 'status', '--session', 'cloud-qa', '--json'],
-      {
-        env: {
-          ...env,
-          AGENT_DEVICE_CLOUD_API_KEY: undefined,
-          AGENT_DEVICE_CLOUD_BASE_URL: 'https://other-cloud.example',
-        },
-        sendToDaemon: front,
-      },
-    );
-    expect(JSON.parse(result.stdout).error.details.reason).toBe(
-      'cloud_connection_credential_mismatch',
-    );
-    expect(result.calls).toEqual([]);
-    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
-  },
-);
-
 test('a verified v2 login with another AGENT_DEVICE_CLOUD_BASE_URL still does not sweep an expired booking', async () => {
   const { env, front, location } = await bookProxyFront('cloud-qa');
   expire(location);
@@ -866,12 +834,7 @@ test.each(sessions)(
   async (session) => {
     const { env, front, fetchMock, location } = await bookProxyFront(session);
     expireUnbound(location);
-    fetchMock.mockImplementation(async (url: URL, init: RequestInit) => {
-      if (init.method === 'GET' && url.pathname === '/v1/sessions') {
-        return Response.json({ id: proxyFrontDevice.id, state: 'settled' });
-      }
-      return new Response(null, { status: 204 });
-    });
+    fetchMock.mockResolvedValueOnce(Response.json({ id: proxyFrontDevice.id, state: 'settled' }));
 
     const disconnected = await runCliCapture(['disconnect', '--session', session, '--json'], {
       env,
@@ -887,15 +850,9 @@ test.each(sessions)(
 test('connect cloud --force and unfinished disconnect keep an expired unbound proxy-front sidecar while other sessions sweep locally', async () => {
   const forceCase = await bookProxyFront('cloud-qa');
   expireUnbound(forceCase.location);
-  forceCase.fetchMock.mockImplementation(async (url: URL, init: RequestInit) => {
-    if (init.method === 'GET' && url.pathname === '/v1/sessions') {
-      return Response.json({ id: proxyFrontDevice.id, state: 'settled' });
-    }
-    if (init.method === 'POST' && url.pathname === '/v1/sessions') {
-      return Response.json(proxyFrontDevice, { status: 201 });
-    }
-    return new Response(null, { status: 204 });
-  });
+  forceCase.fetchMock.mockResolvedValueOnce(
+    Response.json({ id: proxyFrontDevice.id, state: 'settled' }),
+  );
   const replaced = await runCliCapture([...connectArgs, '--session', 'cloud-qa', '--force'], {
     env: forceCase.env,
     sendToDaemon: forceCase.front,
@@ -905,12 +862,9 @@ test('connect cloud --force and unfinished disconnect keep an expired unbound pr
 
   const pendingCase = await bookProxyFront('cloud-qa');
   expireUnbound(pendingCase.location, { phase: 'pending' });
-  pendingCase.fetchMock.mockImplementation(async (url: URL, init: RequestInit) => {
-    if (init.method === 'GET' && url.pathname === '/v1/sessions') {
-      return Response.json({ id: proxyFrontDevice.id, state: 'settled' });
-    }
-    return new Response(null, { status: 204 });
-  });
+  pendingCase.fetchMock.mockResolvedValueOnce(
+    Response.json({ id: proxyFrontDevice.id, state: 'settled' }),
+  );
   const refused = await runCliCapture(['disconnect', '--session', 'cloud-qa', '--json'], {
     env: pendingCase.env,
     sendToDaemon: async (req) =>
@@ -934,43 +888,34 @@ test('connect cloud --force and unfinished disconnect keep an expired unbound pr
 });
 
 test('forget recovers an orphan attachment with no identity source when cli-session.json is malformed or unreadable', async () => {
-  const malformedCase = await book('cloud-qa', 'api-key');
-  removeRemoteConnectionState(malformedCase.location);
-  const recordFile = path.join(cloudConnectionDir(malformedCase.location), 'record.json');
-  fs.writeFileSync(recordFile, '{');
-  writeRawLogin(malformedCase.env.AGENT_DEVICE_STATE_DIR, '{');
-  const forgotten = await runCliCapture(
-    ['disconnect', '--forget', '--session', 'cloud-qa', '--json'],
-    { env: { ...malformedCase.env, AGENT_DEVICE_CLOUD_API_KEY: undefined } },
-  );
-  expect(forgotten.code, forgotten.stdout).toBeNull();
-  expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true });
-  expect(fs.existsSync(recordFile)).toBe(false);
-  expect(fs.existsSync(cloudAttachmentPath(malformedCase.location))).toBe(false);
-
-  if (process.platform === 'win32') return;
-  const unreadableCase = await book('cloud-qa', 'api-key');
-  removeRemoteConnectionState(unreadableCase.location);
-  const unreadableRecord = path.join(cloudConnectionDir(unreadableCase.location), 'record.json');
-  fs.writeFileSync(unreadableRecord, '{');
-  const sessionFile = writeRawLogin(unreadableCase.env.AGENT_DEVICE_STATE_DIR, '{"version":2}');
-  fs.chmodSync(sessionFile, 0o000);
-  try {
-    const recovered = await runCliCapture(
-      ['disconnect', '--forget', '--session', 'cloud-qa', '--json'],
-      { env: { ...unreadableCase.env, AGENT_DEVICE_CLOUD_API_KEY: undefined } },
+  for (const unreadable of process.platform === 'win32' ? [false] : [false, true]) {
+    const { env, location } = await book('cloud-qa', 'api-key');
+    removeRemoteConnectionState(location);
+    const recordFile = path.join(cloudConnectionDir(location), 'record.json');
+    fs.writeFileSync(recordFile, '{');
+    const sessionFile = writeRawLogin(
+      env.AGENT_DEVICE_STATE_DIR,
+      unreadable ? '{"version":2}' : '{',
     );
-    expect(recovered.code, recovered.stdout).toBeNull();
-    expect(JSON.parse(recovered.stdout).data).toMatchObject({ forgotten: true });
-    expect(fs.existsSync(unreadableRecord)).toBe(false);
-    expect(fs.existsSync(cloudAttachmentPath(unreadableCase.location))).toBe(false);
-  } finally {
-    fs.chmodSync(sessionFile, 0o600);
+    if (unreadable) fs.chmodSync(sessionFile, 0o000);
+    try {
+      const forgotten = await runCliCapture(
+        ['disconnect', '--forget', '--session', 'cloud-qa', '--json'],
+        { env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined } },
+      );
+      expect(forgotten.code, forgotten.stdout).toBeNull();
+      expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true });
+      expect(fs.existsSync(recordFile)).toBe(false);
+      expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+    } finally {
+      if (unreadable) fs.chmodSync(sessionFile, 0o600);
+    }
   }
 });
 
 test('plain disconnect with a malformed cli-session.json keeps reporting cloud_api_key_required', async () => {
   const { env, fetchMock, location } = await book('cloud-qa', 'api-key');
+  expire(location);
   writeRawLogin(env.AGENT_DEVICE_STATE_DIR, '{');
 
   const refused = await runCliCapture(['disconnect', '--session', 'cloud-qa', '--json'], {
@@ -980,4 +925,5 @@ test('plain disconnect with a malformed cli-session.json keeps reporting cloud_a
   expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_api_key_required');
   expect(brokerCalls(fetchMock)).toEqual([]);
   expect(readCloudConnection(location)?.id).toBe(hostedDevice.id);
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
 });

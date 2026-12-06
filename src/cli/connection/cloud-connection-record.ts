@@ -13,6 +13,7 @@ import {
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import {
+  observeRemoteConnectionState,
   readRemoteConnectionState,
   type CloudSessionBinding,
   type RemoteConnectionState,
@@ -553,9 +554,7 @@ function isExpired(record: CloudConnectionRecord): boolean {
   return record.deadlineAt !== undefined && Date.parse(record.deadlineAt) <= Date.now();
 }
 
-export type ExpiredBookingAdmission = {
-  mayUseSavedCredentials: boolean;
-};
+export type ExpiredBookingAdmission = { mayUseSavedCredentials: boolean };
 
 /**
  * Clears what expired bookings left in the state directory. Only a booking that `admits` accepts
@@ -593,23 +592,30 @@ export async function cleanExpiredCloudAttachments(
         if (!current || !isExpired(current)) return;
         admission = admits(current);
         if (!admission) return;
-        // Saved state of another booking is left for the explicit local recovery.
-        const state = readRemoteConnectionState(location);
-        if (state && !samePairedBooking(state.cloudSession, current)) return;
+        // Saved state of another or invalid booking is left for explicit local recovery.
+        const observedState = observeRemoteConnectionState(location);
+        if (
+          observedState.kind === 'invalid' ||
+          observedState.kind === 'unknown' ||
+          (observedState.kind === 'valid' &&
+            !samePairedBooking(observedState.state.cloudSession, current))
+        ) {
+          return;
+        }
         kind = readExpiredAttachmentKind(location);
         proxyFront =
           kind === 'agent-device-daemon' ? readProxyFrontAttachment(location) : undefined;
       } catch {
         return;
       }
-      if (proxyFront && current.phase !== 'pending' && admission.mayUseSavedCredentials) {
+      if (!admission.mayUseSavedCredentials) {
+        removeCloudAttachment(location);
+        return;
+      }
+      if (proxyFront && current.phase !== 'pending') {
         await releaseExpiredProxyFront(location, proxyFront).catch(() => undefined);
         removeCloudAttachment(location);
-      } else if (
-        current.phase === 'pending' ||
-        kind === 'agent-device-daemon' ||
-        !admission.mayUseSavedCredentials
-      ) {
+      } else if (current.phase === 'pending' || kind === 'agent-device-daemon') {
         removeCloudAttachment(location);
       } else {
         await retireExpiredDaemon(location, current.generation).then(
@@ -624,7 +630,13 @@ export async function cleanExpiredCloudAttachments(
 function readExpiredAttachmentKind(location: ConnectionLocation): unknown {
   try {
     return asCloudRecord(readCloudCredentialJson(cloudAttachmentPath(location)))?.kind;
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason
+    ) {
+      throw error;
+    }
     return undefined;
   }
 }

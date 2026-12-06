@@ -135,9 +135,12 @@ export function admitHostedCaller(
     if (purpose === 'use' || presentsCloudCredential(stateDir, env)) throw credentialMismatch();
     return { mayUseSavedCredentials: false };
   }
-  const caller = readCloudCallerForPurpose(stateDir, env, booking.origin, purpose);
-  if (caller === 'unverified') return { mayUseSavedCredentials: false };
-  if (caller) assertCloudConnectionCaller(booking, caller);
+  const hasApiKey = Boolean(env.AGENT_DEVICE_CLOUD_API_KEY?.trim());
+  const login = hasApiKey ? null : readStoredLogin(stateDir);
+  if (login === 'unverified' && purpose === 'clear') return { mayUseSavedCredentials: false };
+  if (hasApiKey || login) {
+    assertCloudConnectionCaller(booking, readCallerIdentity(env, booking.origin, login));
+  }
   const verifiable = booking.accountBinding !== undefined;
   if (purpose === 'use' && !verifiable) throw credentialMismatch();
   return { mayUseSavedCredentials: verifiable };
@@ -175,21 +178,6 @@ function presentsCloudCredential(stateDir: string, env: EnvMap): boolean {
 
 function credentialMismatch() {
   return cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialMismatch.reason);
-}
-
-function readCloudCallerForPurpose(
-  stateDir: string,
-  env: EnvMap,
-  savedOrigin: string,
-  purpose: HostedCallerPurpose,
-): CloudCallerIdentity | 'unverified' | undefined {
-  const hasApiKey = Boolean(env.AGENT_DEVICE_CLOUD_API_KEY?.trim());
-  const login = hasApiKey ? null : readStoredLogin(stateDir);
-  if (!hasApiKey) {
-    if (!login) return undefined;
-    if (login === 'unverified' && purpose === 'clear') return 'unverified';
-  }
-  return readCallerIdentity(env, savedOrigin, login);
 }
 
 function readCallerIdentity(
