@@ -278,8 +278,11 @@ function isEmptyPendingReservation(
   stateAbsent: boolean,
   host: HostEnvironment,
 ): boolean {
+  const uncommitted =
+    record.phase === 'pending' || (record.phase === 'closing' && record.rollback === true);
   return (
-    record.phase === 'pending' &&
+    uncommitted &&
+    !record.brokerReleased &&
     record.id === undefined &&
     record.hostedLeaseId === undefined &&
     record.deadlineAt === undefined &&
@@ -287,7 +290,6 @@ function isEmptyPendingReservation(
     record.attachmentRefresh === undefined &&
     record.target === undefined &&
     record.receipt === undefined &&
-    record.rollback === undefined &&
     stateAbsent &&
     !hasAttachmentEntry(location) &&
     !hasHostedPluginDaemonRegistration(location, record.generation, host)
