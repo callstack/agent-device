@@ -176,19 +176,29 @@ export async function closeHostedGeneration(
   access: HostedCloudAccess,
   releaseLease: () => Promise<void>,
   abandoned: AbortSignal,
+  proven?: { id: string; active: boolean },
 ): Promise<HostedGenerationClose> {
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return { kind: 'released' };
+  if (record.accountBinding === undefined && !record.brokerReleased && !proven) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  }
   if (record.phase === 'pending') {
     // The fence goes up before any cleanup step: no command uses the candidate state after this.
     writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
   }
+  const endBroker = () =>
+    proven
+      ? proven.active
+        ? deleteCloudSession(access, proven.id)
+        : Promise.resolve()
+      : endBrokerSession(access, record);
   const [lease, broker] = await Promise.allSettled([
     releaseLease(),
     // A confirmed end is saved at once, so a later absence of that booking counts as released.
     record.brokerReleased
       ? Promise.resolve()
-      : endBrokerSession(access, record).then(() => {
+      : endBroker().then(() => {
           // The caller has left the lock: a late confirmation is logged below, never saved.
           if (abandoned.aborted) return;
           const current = readCloudConnectionQuietly(location);
@@ -244,7 +254,7 @@ const UNBOUND_RELEASED_HINT = `The hosted session has ended, but its record name
  * lookup proves the owner, so only a record that names its account lets that account release the
  * lease; an unbound one is left to `disconnect --forget`.
  */
-export function assertUncommittedGenerationAccess(
+function assertUncommittedGenerationAccess(
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
 ): void {
@@ -255,6 +265,25 @@ export function assertUncommittedGenerationAccess(
     });
   }
   assertCloudConnectionCaller(record, access);
+}
+
+/**
+ * Verifies pairing and broker ownership before an unfinished generation reaches attachment
+ * teardown. An unbound booking proves its owner through the broker lookup first.
+ */
+export async function verifyUncommittedGenerationCleanup(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  access: HostedCloudAccess,
+): Promise<{ id: string; active: boolean } | undefined> {
+  assertUncommittedGenerationAccess(record, access);
+  cloudBindingForTeardown(location, readRemoteConnectionState(location), record);
+  if (record.accountBinding !== undefined || record.brokerReleased) return undefined;
+  const found = await lookupRecordedAllocation(access, record);
+  record.accountBinding = hostedCloudAccountBinding(access);
+  record.id = found.id;
+  writeCloudConnection(location, record);
+  return found;
 }
 
 /**

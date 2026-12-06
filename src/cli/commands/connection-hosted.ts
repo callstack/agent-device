@@ -54,7 +54,6 @@ import {
   type ConnectionLocation,
 } from '../connection/cloud-connection-record.ts';
 import {
-  assertUncommittedGenerationAccess,
   sendReceiptWithin,
   cleanupFailureCodes,
   closeHostedGeneration,
@@ -63,6 +62,7 @@ import {
   openHostedGeneration,
   releaseCloudConnection,
   releaseUncommittedLease,
+  verifyUncommittedGenerationCleanup,
   type CloudConnectionRelease,
   type HostedGenerationClose,
   type OpenedHostedGeneration,
@@ -390,8 +390,10 @@ async function cleanUncommittedGeneration(
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return;
-  assertUncommittedGenerationAccess(record, access);
-  const closed = await timings.measure('cleanup', () => closeWithin(params, location, access));
+  const closed = await timings.measure('cleanup', async () => {
+    const proven = await verifyUncommittedGenerationCleanup(location, record, access);
+    return await closeWithin(params, location, access, proven);
+  });
   if (closed.kind !== 'released') throw leftoverCleanupFailure(closed.cause);
   forgetUncommittedGeneration(location, record);
 }
@@ -424,6 +426,7 @@ async function closeWithin(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
   access: HostedCloudAccess,
+  proven?: { id: string; active: boolean },
 ): Promise<HostedGenerationClose> {
   const abandoned = new AbortController();
   const close = () =>
@@ -432,6 +435,7 @@ async function closeWithin(
       access,
       () => releaseLease(params, location, abandoned.signal),
       abandoned.signal,
+      proven,
     );
   const outcome = await settleWithin(close, CLEANUP_TIMEOUT_MS).catch((error: unknown) => ({
     kind: 'failed' as const,
