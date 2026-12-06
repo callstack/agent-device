@@ -86,7 +86,7 @@ export function objectSchema(
   };
 }
 
-function pointSchema(description: string): JsonSchema {
+export function pointSchema(description: string): JsonSchema {
   return {
     type: 'object',
     description,

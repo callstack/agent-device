@@ -404,6 +404,8 @@ function gestureRuntimeTier(input: GestureCommandInput): GestureRuntimeTier {
   // drops them, so admit it through the tier whose fact promises hold-preserving execution and let
   // backends without that fact refuse before dispatch.
   if (input.intent === 'pan' && (input.holdMs ?? 0) > 0) return 'target-authored-drag';
+  // An authored path lives in its intermediate samples for the same reason.
+  if (input.intent === 'path') return 'target-authored-drag';
   if (isMultiTouchGesture(input)) return 'multi-touch';
   // A direction-authored fling carries speed semantics a coordinate fling does not, which is the
   // one thing the Linux drag primitive cannot reproduce.

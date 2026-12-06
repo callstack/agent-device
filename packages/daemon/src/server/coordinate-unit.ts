@@ -309,7 +309,9 @@ function readRequestGeometry(req: DaemonRequest): ((toPixels: Scale) => DaemonRe
   const input = isRecord(req.input) ? req.input : undefined;
   const inputGeometry =
     input !== undefined &&
-    ['from', 'to', 'origin', 'delta', 'points', 'distance'].some((key) => input[key] !== undefined);
+    ['from', 'to', 'origin', 'delta', 'points', 'samples', 'distance'].some(
+      (key) => input[key] !== undefined,
+    );
   const flagGeometry =
     typeof req.flags?.jitterPx === 'number' || typeof req.flags?.pixels === 'number';
   if (!point && !inputGeometry && !flagGeometry) return undefined;
@@ -326,6 +328,7 @@ function readRequestGeometry(req: DaemonRequest): ((toPixels: Scale) => DaemonRe
             origin: scalePoint(input.origin, toPixels),
             delta: scalePoint(input.delta, toPixels),
             points: scalePoints(input.points, toPixels),
+            samples: scaleSamples(input.samples, toPixels),
             distance: scaleNumber(input.distance, toPixels),
           }),
         }
@@ -507,4 +510,14 @@ function scalePoint(value: unknown, scale: Scale): Record<string, unknown> | und
 
 function scalePoints(value: unknown, scale: Scale): unknown[] | undefined {
   return Array.isArray(value) ? value.map((point) => scalePoint(point, scale) ?? point) : undefined;
+}
+
+/** A path sample keeps its offset; only its point is on the screen. */
+function scaleSamples(value: unknown, scale: Scale): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.map((sample) =>
+    isRecord(sample) && sample.point !== undefined
+      ? { ...sample, point: scalePoint(sample.point, scale) ?? sample.point }
+      : sample,
+  );
 }
