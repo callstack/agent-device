@@ -379,7 +379,7 @@ test('a finding about memo Row does not explain a slow commit spent in plain Row
   const findings = analyzeReactProfile(raw).findings;
   const slowCommit = findings.find((finding) => finding.kind === 'slow-commit');
   assert.equal(slowCommit?.costMs, 100);
-  assert.match(slowCommit!.evidence, /^commit #3 took 100ms/);
+  assert.match(slowCommit!.evidence, /^commit #3 recorded 100ms of render work/);
 });
 
 test('time inside a subtree a finding accounts for is not counted twice', () => {
@@ -422,7 +422,7 @@ test('time inside a subtree a finding accounts for is not counted twice', () => 
   );
   assert.match(
     findings.find((finding) => finding.kind === 'slow-commit')?.evidence ?? '',
-    /^commit #12 took 97ms/,
+    /^commit #12 recorded 97ms of render work/,
     'Panel accounts for 40ms including Box, which leaves most of the commit unexplained',
   );
 });
@@ -486,7 +486,7 @@ test('a slow commit nobody explains is reported with its heaviest components', (
   assert.equal(finding?.component, 'Login');
   assert.equal(
     finding?.evidence,
-    'commit #0 took 50ms rendering 3 components (3 mounted) after Login updated; most time in Text 30ms, Login 12ms, Form 8.0ms',
+    'commit #0 recorded 50ms of render work (3 profiled components) (3 mounted) after Login updated; most time in Text 30ms, Login 12ms, Form 8.0ms',
   );
 });
 
@@ -510,7 +510,7 @@ test('a slow commit names the app component whose subtree holds the time when it
   assert.equal(finding?.component, 'Feed');
   assert.match(
     finding?.evidence ?? '',
-    /rendering 3 components inside Feed after Store updated; most time in View 90ms/,
+    /of render work \(3 profiled components\) inside Feed after Store updated; most time in View 90ms/,
   );
   assert.equal(finding?.fix, 'render less under Feed per update (memoize, virtualize, or defer)');
 });
@@ -575,4 +575,8 @@ test('independent subtrees contribute their self time to the commit, including u
   const finding = analysis.findings.find((entry) => entry.kind === 'slow-commit');
   assert.equal(finding?.costMs, 56);
   assert.equal(finding?.component, '#1');
+  assert.match(
+    finding?.evidence ?? '',
+    /^commit #1 recorded 56ms of render work \(4 profiled components\)/,
+  );
 });

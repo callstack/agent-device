@@ -396,7 +396,7 @@ function slowCommitFinding(commit: CommitProfile): Finding {
     kind: 'slow-commit',
     ...(component ? about(component) : { component: `#${commit.index}` }),
     costMs: commit.workMs,
-    evidence: `commit #${commit.index} took ${ms(commit.workMs)} rendering ${commit.rendered} components${mounted}${inside}${trigger}; most time in ${heaviest.join(', ')}`,
+    evidence: `commit #${commit.index} recorded ${ms(commit.workMs)} of render work (${commit.rendered} profiled components)${mounted}${inside}${trigger}; most time in ${heaviest.join(', ')}`,
     fix: `render less ${owner ? `under ${owner.name} ` : ''}per update (memoize, virtualize, or defer)`,
   };
 }
