@@ -98,6 +98,8 @@ export const waitCommandFacet = defineCommandFacet({
   text: {
     summary: 'Wait for a duration, text, selector, strict absence, or stable UI',
     searchHint: 'disappear sleep assert visible',
+    cliDetail:
+      'Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500.',
   },
   metadata: waitCommandMetadata,
   run: (client, input) => client.command.wait(waitInputToOptions(input)),

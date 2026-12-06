@@ -106,6 +106,21 @@ test('explicit "text" keyword form bypasses selector-shape rejection entirely', 
   assert.deepEqual(result, { kind: 'text', text: 'label=Open', timeoutMs: 5000 });
 });
 
+test('a numeric text target keeps its spelling and only a separate operand supplies the budget', () => {
+  assert.deepEqual(parseWaitPositionals(['text', '0042']), {
+    kind: 'text',
+    text: '0042',
+    timeoutMs: null,
+  });
+  assert.equal(resolveWaitBudgetMs(['text', '0042']), null);
+  assert.deepEqual(parseWaitPositionals(['text', '0042', '2500']), {
+    kind: 'text',
+    text: '0042',
+    timeoutMs: 2500,
+  });
+  assert.equal(resolveWaitBudgetMs(['text', '0042', '2500']), 2500);
+});
+
 test('free prose containing a bare "=" with no key stays literal text', () => {
   const result = parseWaitPositionals(['Total', '=', '5', '3000']);
   assert.deepEqual(result, { kind: 'text', text: 'Total = 5', timeoutMs: 3000 });
