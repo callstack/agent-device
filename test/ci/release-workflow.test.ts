@@ -66,6 +66,7 @@ test('the publisher authenticates through OIDC alone', () => {
   expect(withSecrets).toEqual([
     ['build', ['ANDROID_HELPER_KEYSTORE_BASE64', 'ANDROID_HELPER_KEYSTORE_PASSWORD']],
     ['redeploy-site', ['VERCEL_SITE_DEPLOY_HOOK']],
+    ['mark-released', ['RELEASE_PUSH_DEPLOY_KEY']],
   ]);
   const setupNode = workflow.jobs.publish?.steps?.find((step) =>
     step.uses?.startsWith('actions/setup-node@'),
@@ -101,6 +102,21 @@ test('the Android signing rehearsal validates version changes without release cr
   }
   expect(rehearsal.jobs['sign-helpers']?.needs).toBe('compile-helpers');
   expect(rehearsal.jobs['package-helpers']?.needs).toEqual(['compile-helpers', 'sign-helpers']);
+});
+
+// The deploy key bypasses the branch ruleset on main, so its job runs no repository code: it
+// checks out main, validates the patch from the unprivileged job, and pushes.
+test('the release push key reaches only a job that runs no repository code', () => {
+  const job = workflow.jobs['mark-released'];
+  expect(job?.environment).toBe('release');
+  expect(job?.needs).toEqual(['plan', 'prepare-next-version']);
+  const steps = job?.steps ?? [];
+  expect(steps.filter((step) => step.uses?.startsWith('./'))).toEqual([]);
+  expect(JSON.stringify(steps)).not.toMatch(/pnpm|scripts\//);
+  // An ID download without merge-multiple nests the file under the artifact name.
+  const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
+  expect(download?.with?.['merge-multiple']).toBe(true);
+  expect(secretsOf(workflow.jobs['prepare-next-version'] ?? {})).toEqual([]);
 });
 
 test('release publication follows the build directly', () => {
