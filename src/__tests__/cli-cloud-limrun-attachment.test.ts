@@ -302,3 +302,70 @@ test('disconnect preserves recovery when a startup owns the lock before publishi
   expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
   expect(mock.mock.calls.filter(([, init]) => init.method === 'DELETE')).toHaveLength(1);
 });
+
+async function bookLimrunWithDaemon() {
+  const env = limrunEnv('current');
+  const location = locationOf(env);
+  const broker = stubCloudApi();
+  broker.mockResolvedValueOnce(Response.json(limrunLease('ios'), { status: 201 }));
+  expect((await runCliCapture(args('ios'), { env })).code).toBeNull();
+  writeHostedDaemonRegistration(location);
+  return { env, location };
+}
+
+function writeStaleV1Login(env: ReturnType<typeof limrunEnv>): void {
+  const authDir = path.join(env.AGENT_DEVICE_STATE_DIR, 'auth');
+  fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(authDir, 'cli-session.json'),
+    JSON.stringify({
+      version: 1,
+      id: 'stale-login',
+      cloudBaseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
+      refreshCredential: 'stale-refresh-credential',
+      createdAt: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
+  );
+}
+
+test.each(['stale-v1-login', 'unbound'] as const)(
+  'local-only sweep of an expired Limrun booking (%s) removes its attachment without stopping its daemon',
+  async (mode) => {
+    const { env, location } = await bookLimrunWithDaemon();
+    const record = readCloudConnection(location)!;
+    const { accountBinding: _unbound, ...unbound } = record;
+    writeCloudConnection(location, {
+      ...(mode === 'unbound' ? unbound : record),
+      deadlineAt: new Date(0).toISOString(),
+    });
+    if (mode === 'stale-v1-login') writeStaleV1Login(env);
+
+    await runCliCapture(['connection', 'status', '--session', location.session, '--json'], {
+      env: mode === 'stale-v1-login' ? { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined } : env,
+    });
+
+    expect(stop).not.toHaveBeenCalled();
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  },
+);
+
+test('forget with a stale v1 login clears a paired Limrun booking locally without stopping its daemon', async () => {
+  const { env, location } = await bookLimrunWithDaemon();
+  const daemonDir = hostedPluginDaemonDir(location, readCloudConnection(location)!);
+  writeStaleV1Login(env);
+
+  const forgotten = await runCliCapture(
+    ['disconnect', '--forget', '--session', location.session, '--json'],
+    { env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined } },
+  );
+
+  expect(forgotten.code, forgotten.stdout).toBeNull();
+  expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true, released: false });
+  expect(stop).not.toHaveBeenCalled();
+  expect(forgotten.stderr).toContain('local daemon may still be running');
+  expect(forgotten.stderr).toContain(daemonDir);
+  expect(readCloudConnection(location)).toBeNull();
+  expect(readRemoteConnectionState(location)).toBeNull();
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+});
