@@ -297,6 +297,7 @@ Profiling loop:
 
 Findings:
   slow-render: the component's own render is expensive. memo-defeated: a memoized component often re-renders because props change identity. parent-cascade: the component often re-renders with unchanged props, state, and context when its owner renders. context-cascade: most of the component's renders come from context changes. effect-chain: the component triggers a follow-up commit right after rendering, likely state set in an effect. render-storm: one component commits many times per second. eager-mount: hundreds of instances mount in one commit. slow-commit: a commit of three frames or more that other findings leave mostly unexplained.
+  Commit workMs sums fiber self times and determines render time and slow commits. durationMs is the largest updated subtree.
   Timings come from development builds and run slower than release builds; compare runs instead of reading absolute numbers.
 
 Rules:
