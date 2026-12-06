@@ -9,6 +9,7 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import { AppError, errorMessage } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   createCloudSession,
@@ -24,6 +25,7 @@ import type { ReceiptTiming } from './connect-timings.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {
   assertCloudRecordSession,
+  cloudAttachmentPath,
   samePairedBooking,
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_DROP_CREDENTIAL_HINT,
@@ -267,23 +269,54 @@ function assertUncommittedGenerationAccess(
   assertCloudConnectionCaller(record, access);
 }
 
+function hasAttachmentEntry(location: ConnectionLocation): boolean {
+  try {
+    return lstatIfPresent(cloudAttachmentPath(location)) !== undefined;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Verifies pairing and broker ownership before an unfinished generation reaches attachment
- * teardown. An unbound booking proves its owner through the broker lookup first.
+ * teardown. An unbound booking proves its owner through the broker lookup first; a reservation
+ * with no allocation ID, lease ID, saved state, or attachment clears on canonical `not_found`.
  */
 export async function verifyUncommittedGenerationCleanup(
   location: ConnectionLocation,
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
-): Promise<{ id: string; active: boolean } | undefined> {
+): Promise<
+  { kind: 'close'; proven?: { id: string; active: boolean } } | { kind: 'clear-reservation' }
+> {
   assertUncommittedGenerationAccess(record, access);
-  cloudBindingForTeardown(location, readRemoteConnectionState(location), record);
-  if (record.accountBinding !== undefined || record.brokerReleased) return undefined;
-  const found = await lookupRecordedAllocation(access, record);
+  const state = readRemoteConnectionState(location);
+  cloudBindingForTeardown(location, state, record);
+  if (record.accountBinding !== undefined || record.brokerReleased) return { kind: 'close' };
+  let found: { id: string; active: boolean } | undefined;
+  try {
+    found = await lookupCloudSession(access, record.generation);
+  } catch {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  }
+  if (!found) {
+    if (
+      record.id === undefined &&
+      record.hostedLeaseId === undefined &&
+      state === null &&
+      !hasAttachmentEntry(location)
+    ) {
+      return { kind: 'clear-reservation' };
+    }
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  }
+  if (record.id !== undefined && record.id !== found.id) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  }
   record.accountBinding = hostedCloudAccountBinding(access);
   record.id = found.id;
   writeCloudConnection(location, record);
-  return found;
+  return { kind: 'close', proven: found };
 }
 
 /**
