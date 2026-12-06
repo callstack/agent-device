@@ -48,6 +48,7 @@ import {
   cloudSessionEnded,
   readCloudConnection,
   refuseContendedConnection,
+  removeCloudConnection,
   withConnectionLock,
   writeCloudConnection,
   type CloudConnectionRecord,
@@ -390,11 +391,18 @@ async function cleanUncommittedGeneration(
 ): Promise<void> {
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return;
-  const closed = await timings.measure('cleanup', async () => {
-    const proven = await verifyUncommittedGenerationCleanup(location, record, access);
-    return await closeWithin(params, location, access, proven);
+  const outcome = await timings.measure('cleanup', async () => {
+    const plan = await verifyUncommittedGenerationCleanup(location, record, access);
+    if (plan.kind === 'clear-reservation') return plan;
+    return await closeWithin(params, location, access, plan.proven);
   });
-  if (closed.kind !== 'released') throw leftoverCleanupFailure(closed.cause);
+  if (outcome.kind === 'clear-reservation') {
+    if (readCloudConnectionQuietly(location)?.generation === record.generation) {
+      removeCloudConnection(location);
+    }
+    return;
+  }
+  if (outcome.kind !== 'released') throw leftoverCleanupFailure(outcome.cause);
   forgetUncommittedGeneration(location, record);
 }
 

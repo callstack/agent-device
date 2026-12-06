@@ -383,3 +383,97 @@ test('connect on an expired unbound unfinished proxy-front booking releases its 
   expect(replaced.calls.map(({ command }) => command)).toContain('lease_release');
   expect(owned.broker.mock.calls.map(([, init]) => init.method)).not.toContain('DELETE');
 });
+
+test.each([false, true])(
+  'connect (force=%s) clears an ID-less legacy pending reservation on canonical not_found and continues',
+  async (force) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    const reservation = writeLegacyPending(env);
+    const broker = stubCloudApi();
+    broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+
+    const result = await runCliCapture(force ? [...connectArgs, '--force'] : connectArgs, { env });
+    expect(result.code, result.stdout).toBeNull();
+    expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'POST']);
+    const committed = readCloudConnection(location);
+    expect(committed?.phase).toBe('committed');
+    expect(committed?.generation).not.toBe(reservation.generation);
+  },
+);
+
+test.each([
+  {
+    label: '500 lookup error',
+    setup: () => {},
+    response: () => new Response(null, { status: 500 }),
+  },
+  {
+    label: 'non-canonical 404',
+    setup: () => {},
+    response: () => Response.json({ error: 'other' }, { status: 404 }),
+  },
+  {
+    label: 'record with allocation ID',
+    setup: (location: ReturnType<typeof locationOf>) => {
+      writeCloudConnection(location, { ...readCloudConnection(location)!, id: hostedDevice.id });
+    },
+    response: () => Response.json({ error: 'not_found' }, { status: 404 }),
+  },
+  {
+    label: 'record with hostedLeaseId',
+    setup: (location: ReturnType<typeof locationOf>) => {
+      writeCloudConnection(location, {
+        ...readCloudConnection(location)!,
+        hostedLeaseId: 'proposed-lease-id',
+      });
+    },
+    response: () => Response.json({ error: 'not_found' }, { status: 404 }),
+  },
+  {
+    label: 'reservation with attachment file',
+    setup: (location: ReturnType<typeof locationOf>) => {
+      fs.writeFileSync(cloudAttachmentPath(location), '{}', { mode: 0o600 });
+    },
+    response: () => Response.json({ error: 'not_found' }, { status: 404 }),
+  },
+  {
+    label: 'broker allocation ID mismatch',
+    setup: (location: ReturnType<typeof locationOf>) => {
+      writeCloudConnection(location, { ...readCloudConnection(location)!, id: hostedDevice.id });
+    },
+    response: () => Response.json({ id: '00000000-0000-4000-8000-000000000099', state: 'running' }),
+  },
+])(
+  'connect keeps refusing an unbound pending reservation on $label',
+  async ({ setup, response }) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    const reservation = writeLegacyPending(env);
+    setup(location);
+    const broker = stubCloudApi();
+    broker.mockResolvedValueOnce(response());
+
+    const refused = await runCliCapture(connectArgs, { env });
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stdout).error.details.reason).toBe(
+      'cloud_connection_allocation_unconfirmed',
+    );
+    expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+    expect(readCloudConnection(location)?.generation).toBe(reservation.generation);
+  },
+);
+
+test('connect ends an active broker allocation found for an ID-less legacy pending reservation', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const reservation = writeLegacyPending(env);
+  const broker = stubCloudApi();
+  broker.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'running' }));
+  broker.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+  const result = await runCliCapture(connectArgs, { env });
+  expect(result.code, result.stdout).toBeNull();
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'DELETE', 'POST']);
+  expect(readCloudConnection(location)?.generation).not.toBe(reservation.generation);
+});
