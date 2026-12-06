@@ -6,7 +6,7 @@ import type {
 } from '@agent-device/kernel/snapshot';
 import { postActionPresentation } from '@agent-device/capture-kit/snapshot-baseline';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
-import { isViewportRootNode } from '@agent-device/contracts/snapshot';
+import { isViewportRootNode, normalizeType } from '@agent-device/contracts/snapshot';
 import { snapshotProducerFacts } from '@agent-device/contracts/snapshot-producers';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import type { SurfaceScopedNodes } from '@agent-device/contracts/interaction';
@@ -52,6 +52,7 @@ const QUIET_DEADLINE_EPSILON_MS = 2;
 // transitional AX tree for the default quiet window. Confirm those transitions longer without
 // adding latency to local mutations whose pre/post trees substantially overlap.
 const BROAD_TRANSITION_CONFIRMATION_QUIET_MS = 1_500;
+const KEYBOARD_DISMISSAL_CONFIRMATION_QUIET_MS = 1_500;
 export const DEFAULT_STABLE_QUIET_MS = 500;
 /**
  * The default quiet window a capture earns, keyed on the producer and not the channel: the bridge
@@ -123,11 +124,22 @@ export async function runStableCaptureLoop(
   // therefore shorten the window; a confirmed broad replacement never drops below its own floor.
   // A window the caller asked for is fixed.
   let quietMs = params.quietMs ?? DEFAULT_STABLE_QUIET_MS;
-  const confirmation = broadTransitionConfirmation({
+  const broadConfirmation = broadTransitionConfirmation({
     baseline: params.broadTransitionBaseline,
     platform: runtime.backend.platform,
     appBundleId: session?.appBundleId,
   });
+  const keyboardConfirmation = keyboardDisappearanceConfirmation({
+    baseline: params.broadTransitionBaseline,
+    platform: runtime.backend.platform,
+  });
+  const confirmation: StableCaptureConfirmation = {
+    requiredQuietMs: (snapshot, currentQuietMs) =>
+      Math.max(
+        broadConfirmation.requiredQuietMs(snapshot, currentQuietMs),
+        keyboardConfirmation.requiredQuietMs(snapshot, currentQuietMs),
+      ),
+  };
   // The first capture is routed afresh rather than pinned to the producer of the session's last
   // read. That read may come from a runner fallback the route no longer needs, such as a system
   // surface since dismissed, and a pin taken from it would keep every later settle on the runner,
@@ -403,6 +415,28 @@ function broadTransitionConfirmation(params: {
       return confirmedQuietMs === undefined
         ? currentQuietMs
         : Math.max(currentQuietMs, confirmedQuietMs);
+    },
+  };
+}
+
+function keyboardDisappearanceConfirmation(params: {
+  baseline: SurfaceScopedNodes | undefined;
+  platform: AgentDeviceRuntime['backend']['platform'];
+}): StableCaptureConfirmation {
+  const hadKeyboard = params.baseline?.nodes.some(
+    (node) => normalizeType(node.type ?? '') === 'keyboard',
+  );
+  return {
+    requiredQuietMs(snapshot, currentQuietMs) {
+      // A captured tree can miss the keyboard window while it remains visible (#5417).
+      if (
+        !hadKeyboard ||
+        !isBoundIosXCTestCapture(snapshot.backend, params.platform) ||
+        snapshot.nodes.some((node) => normalizeType(node.type ?? '') === 'keyboard')
+      ) {
+        return currentQuietMs;
+      }
+      return Math.max(currentQuietMs, KEYBOARD_DISMISSAL_CONFIRMATION_QUIET_MS);
     },
   };
 }
