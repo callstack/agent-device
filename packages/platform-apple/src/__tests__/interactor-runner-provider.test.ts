@@ -109,6 +109,8 @@ const LOCAL_TOOL_METHODS: Record<string, (interactor: Interactor) => Promise<unk
   readSetting: (i) => i.readSetting!('text-size'),
   // `simctl spawn notifyutil` is local Apple tooling, so a provider-owned device cannot shake.
   shake: (i) => i.shake!(),
+  // The lock state is read with `simctl spawn notifyutil -g` too.
+  lockScreenStatus: (i) => i.lockScreenStatus!(),
 };
 
 test('the runner/local partition covers the full provider-backed interactor surface', () => {

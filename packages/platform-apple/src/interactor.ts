@@ -13,6 +13,7 @@ import { runAppleRunnerCommand } from './core/runner-client.ts';
 import { isAppleFoldableSimulator, setAppleFoldableOrientation } from './foldable/orientation.ts';
 import { createFoldHelper } from './foldable/fold-helper.ts';
 import { shakeIosSimulator } from './navigation/shake.ts';
+import { readIosSimulatorLockScreenState } from './navigation/lock-screen-status.ts';
 import {
   withAppleRunnerProvider,
   type AppleRunnerCommandExecutor,
@@ -215,6 +216,7 @@ export function createAppleInteractor(
         runnerOpts,
       );
     },
+    lockScreenStatus: () => readIosSimulatorLockScreenState(device, runnerOpts.signal),
     // Volume presses reach the runner only on physical iPhone/iPad; the facts refuse every other
     // kind, and Apple exposes no power press at all, so no `power` member exists here.
     volumeUp: async () => {
@@ -599,6 +601,10 @@ function withInjectedAppleRunnerTransport(
     shake: async (...args) => {
       if (!hasScopedAppleToolProvider()) rejectLocalAppleToolMethod('shake');
       return await interactor.shake!(...args);
+    },
+    lockScreenStatus: async () => {
+      if (!hasScopedAppleToolProvider()) rejectLocalAppleToolMethod('lockScreenStatus');
+      return await interactor.lockScreenStatus!();
     },
     // The foldable probe and HID dispatch use local tooling; a provider device keeps the runner.
     setOrientation: async (orientation) =>
