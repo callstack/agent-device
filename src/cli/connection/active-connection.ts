@@ -43,8 +43,15 @@ export async function resolveCloudAdmission(options: {
 }) {
   const { command, usesSessions, stateDir, session, binding } = options;
   if (!usesSessions || command === 'auth' || (command === 'disconnect' && options.forget)) return;
+  const teardownSession =
+    command === 'disconnect' || command === 'connect' ? (session ?? 'default') : undefined;
   const sweep = () =>
-    sweepAdmittedExpiredBookings(stateDir, options.host, options.releaseProxyFrontLease);
+    sweepAdmittedExpiredBookings(
+      stateDir,
+      options.host,
+      options.releaseProxyFrontLease,
+      teardownSession,
+    );
   if (command === 'connect' || command === 'connection' || command === 'disconnect') {
     await sweep();
     return;
@@ -83,10 +90,11 @@ async function sweepAdmittedExpiredBookings(
   stateDir: string,
   host: HostEnvironment,
   release: ReleaseProxyFrontLease | undefined,
+  teardownSession?: string,
 ): Promise<void> {
   await cleanExpiredCloudAttachments(
     stateDir,
-    (record) => admitsExpiredBooking(stateDir, host.env, record),
+    (record) => admitsExpiredBooking(stateDir, host.env, record, teardownSession),
     async (location, generation) => {
       const { stopHostedPluginDaemon } = await import('./cloud-plugin-attachment.ts');
       await stopHostedPluginDaemon(location, generation, host);
@@ -113,7 +121,15 @@ function admitsExpiredBooking(
   stateDir: string,
   env: HostEnvironment['env'],
   record: CloudConnectionRecord,
+  teardownSession?: string,
 ): ExpiredBookingAdmission | null {
+  if (
+    teardownSession &&
+    record.session === teardownSession &&
+    record.accountBinding === undefined
+  ) {
+    return null;
+  }
   try {
     return admitHostedCaller({ stateDir, env, booking: record }, 'clear');
   } catch {

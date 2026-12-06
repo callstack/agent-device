@@ -302,3 +302,82 @@ test('disconnect preserves recovery when a startup owns the lock before publishi
   expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
   expect(mock.mock.calls.filter(([, init]) => init.method === 'DELETE')).toHaveLength(1);
 });
+
+test.each(['stale-v1-login', 'unbound'] as const)(
+  'local-only sweep of an expired Limrun booking (%s) removes its attachment without stopping its daemon',
+  async (mode) => {
+    const env = limrunEnv('current');
+    const location = locationOf(env);
+    const broker = stubCloudApi();
+    broker.mockResolvedValueOnce(Response.json(limrunLease('ios'), { status: 201 }));
+    expect((await runCliCapture(args('ios'), { env })).code).toBeNull();
+    writeHostedDaemonRegistration(location);
+    const { accountBinding, ...unboundRecord } = readCloudConnection(location)!;
+    writeCloudConnection(location, {
+      ...(mode === 'unbound' ? unboundRecord : { ...unboundRecord, accountBinding }),
+      deadlineAt: new Date(0).toISOString(),
+    });
+    let sweepEnv: Record<string, string | undefined> = env;
+    if (mode === 'stale-v1-login') {
+      const authDir = path.join(env.AGENT_DEVICE_STATE_DIR, 'auth');
+      fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(
+        path.join(authDir, 'cli-session.json'),
+        JSON.stringify({
+          version: 1,
+          id: 'stale-login',
+          cloudBaseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
+          refreshCredential: 'stale-refresh-credential',
+          createdAt: new Date().toISOString(),
+        }),
+        { mode: 0o600 },
+      );
+      sweepEnv = { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined };
+    }
+
+    await runCliCapture(['connection', 'status', '--session', location.session, '--json'], {
+      env: sweepEnv,
+    });
+
+    expect(stop).not.toHaveBeenCalled();
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  },
+);
+
+test('forget with a stale v1 login clears a paired Limrun booking locally without stopping its daemon', async () => {
+  const env = limrunEnv('current');
+  const location = locationOf(env);
+  const broker = stubCloudApi();
+  broker.mockResolvedValueOnce(Response.json(limrunLease('ios'), { status: 201 }));
+  expect((await runCliCapture(args('ios'), { env })).code).toBeNull();
+  const record = readCloudConnection(location)!;
+  const daemonDir = hostedPluginDaemonDir(location, record);
+  writeHostedDaemonRegistration(location);
+  const authDir = path.join(env.AGENT_DEVICE_STATE_DIR, 'auth');
+  fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(authDir, 'cli-session.json'),
+    JSON.stringify({
+      version: 1,
+      id: 'stale-login',
+      cloudBaseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
+      refreshCredential: 'stale-refresh-credential',
+      createdAt: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
+  );
+
+  const forgotten = await runCliCapture(
+    ['disconnect', '--forget', '--session', location.session, '--json'],
+    { env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined } },
+  );
+
+  expect(forgotten.code, forgotten.stdout).toBeNull();
+  expect(JSON.parse(forgotten.stdout).data).toMatchObject({ forgotten: true, released: false });
+  expect(stop).not.toHaveBeenCalled();
+  expect(forgotten.stderr).toContain('local daemon may still be running');
+  expect(forgotten.stderr).toContain(daemonDir);
+  expect(readCloudConnection(location)).toBeNull();
+  expect(readRemoteConnectionState(location)).toBeNull();
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+});
