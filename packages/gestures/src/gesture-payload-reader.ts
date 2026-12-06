@@ -16,6 +16,7 @@ import {
   SWIPE_PRESETS,
   SWIPE_REPETITION_MAX,
   SWIPE_SERIES_MAX_SCHEDULED_DURATION_MS,
+  pathTimeline,
 } from '@agent-device/contracts/scroll-gesture';
 import {
   DEFAULT_DRAG_DESTINATION_HOLD_MS,
@@ -29,7 +30,6 @@ import {
   type GesturePointerCount,
   type PointerTrajectorySample,
 } from '@agent-device/contracts/gesture-plan-types';
-import { pathTimeline } from './path-timeline.ts';
 
 /**
  * Per-iteration time a tap series budgets beyond its hold and pause: a whole repetition measured

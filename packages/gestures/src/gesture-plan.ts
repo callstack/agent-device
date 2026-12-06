@@ -9,6 +9,7 @@ import {
   splitViewUnavailableError,
   type SplitViewSwipePreset,
   type SwipePreset,
+  pathTimeline,
 } from '@agent-device/contracts/scroll-gesture';
 import {
   DEFAULT_DRAG_DESTINATION_HOLD_MS,
@@ -32,7 +33,6 @@ import type {
   TapPointerId,
   TwoContactGesturePlan,
 } from '@agent-device/contracts/gesture-plan-types';
-import { pathTimeline } from './path-timeline.ts';
 
 export const GESTURE_SAMPLE_INTERVAL_MS = 16;
 export const GESTURE_INITIAL_ANGLE_DEGREES = -90;
