@@ -153,7 +153,7 @@ const COMMON_INPUT_FIELDS = {
   serial: {
     schema: {
       type: 'string',
-      description: 'Android, HarmonyOS, or Vega VVD serial.',
+      description: 'Android, HarmonyOS, or Vega serial.',
     },
     read: (record) => optionalString(record, 'serial'),
     flagKey: 'serial',

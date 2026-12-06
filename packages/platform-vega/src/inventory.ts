@@ -18,18 +18,22 @@ export function createVegaInventory(host: DeviceInventoryHostFor<'vega'>): Devic
   };
 }
 
+/**
+ * The Vega Virtual Device is an emulator; any other serial, such as a Fire TV's `<ip>:5555`, is hardware,
+ * named by the device serial number the list prints beside it, which stays put when the address changes.
+ */
 function parseVegaDeviceList(rawOutput: string): DeviceInfo[] {
-  if (!parseListedVegaSerials(rawOutput).some(isVegaVirtualDevice)) return [];
-  return [
-    {
+  return parseListedVegaDevices(rawOutput).map(({ serial, details }) => {
+    const isVirtual = isVegaVirtualDevice(serial);
+    return {
       platform: 'vega',
-      id: VVD_SERIAL,
-      name: `Vega Virtual Device (${VVD_SERIAL})`,
-      kind: 'emulator',
+      id: isVirtual ? VVD_SERIAL : serial,
+      name: isVirtual ? `Vega Virtual Device (${VVD_SERIAL})` : `Vega TV (${details})`,
+      kind: isVirtual ? 'emulator' : 'device',
       target: 'tv',
       booted: true,
-    },
-  ];
+    };
+  });
 }
 
 async function discoverVegaDevices(
@@ -52,19 +56,7 @@ async function discoverVegaDevices(
     scope.signal,
   );
   assertCommandSuccess(result);
-  const devices = parseVegaDeviceList(result.stdout);
-  const listedSerials = parseListedVegaSerials(result.stdout);
-  if (devices.length === 0 && listedSerials.length > 0) {
-    throw new AppError(
-      'DEVICE_NOT_FOUND',
-      'Vega CLI found devices, but no supported Vega Virtual Device is running.',
-      {
-        listedSerials,
-        hint: 'Start the Vega Virtual Device, then retry with --platform vega --target tv.',
-      },
-    );
-  }
-  return devices;
+  return parseVegaDeviceList(result.stdout);
 }
 
 async function resolveVegaExecutableForInventory(
@@ -87,11 +79,12 @@ function isVegaVirtualDevice(serial: string): boolean {
   return serial.toLowerCase() === VVD_SERIAL.toLowerCase();
 }
 
-function parseListedVegaSerials(rawOutput: string): string[] {
-  const serials = new Set<string>();
+/** `vega device list` prints `<serial> : <details>`; a network serial carries its own `:<port>`. */
+function parseListedVegaDevices(rawOutput: string): { serial: string; details: string }[] {
+  const devices = new Map<string, string>();
   for (const rawLine of rawOutput.split(/\r?\n/)) {
-    const serial = /^\s*([^\s:]+)\s*:\s*\S/.exec(rawLine)?.[1]?.trim();
-    if (serial) serials.add(serial);
+    const match = /^\s*(\S+)\s+:\s+(\S.*)$/.exec(rawLine);
+    if (match && !devices.has(match[1]!)) devices.set(match[1]!, match[2]!.trim());
   }
-  return [...serials];
+  return [...devices].map(([serial, details]) => ({ serial, details }));
 }

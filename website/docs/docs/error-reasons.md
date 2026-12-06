@@ -107,6 +107,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `fill_text_stdin_unparameterized_recording` | `fill --text-stdin` needs `--record-as` or `--no-record` while a recording is armed, so the stdin text stays out of the script. |
 | `android_test_ime_rebind_unconfirmed` | The test IME rebind could not be confirmed, so the focused field may have no input session. |
 | `android_fill_target_moved` | No visible node with the resolved identity covers the fill point. |
+| `vega_fill_target_moved` | The field at the fill point is not the one the selector resolved. |
 | `fill_target_missing` | Only the text arrived: one value that is no target, or a blank target before the text. |
 | `fill_text_stdin_tty` | stdin is a terminal, so the command would wait for input no one is piping. |
 | `fill_text_stdin_too_large` | The piped input passed the byte limit of 64 KiB. |
@@ -467,6 +468,29 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `vega-adapter-host-unbound` | A Vega CLI call reached the scope default: no caller composed a host-bound adapter first. |
+
+### Vega snapshot
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-app-without-window` | The app stayed an entry with no window, so the capture would show its screen as empty. |
+
+### Vega text entry
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-text-needs-vda-shell` | No `vda` shell reaches the device, and `vega device run-cmd` would put the text in a host process argument. |
+| `vega-text-entry-failed` | The device refused the text. The command's own output is not reported: it echoes the text back. |
+
+### Vega vda route
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-vda-not-found` | The host has no `vda` on the Vega CLI's path. |
+| `vega-vda-device-not-listed` | `vda devices` listed no device. |
+| `vega-vda-no-matching-hostname` | No single listed `vda` device reports the hostname the Vega CLI reports for this device. |
+| `vega-vda-hostname-unreadable` | The device's own hostname could not be read, so nothing could be matched to it. |
+| `vega-vda-lookup-failed` | A lookup threw; `error` carries its message. |
 
 ### Android adb port reverse
 
