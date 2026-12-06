@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { writeCliSession } from '../cli/auth-session.ts';
 import {
+  cloudAttachmentPath,
   cloudConnectionDir,
   prepareCloudConnection,
   readCloudConnection,
@@ -17,9 +18,11 @@ import {
   hostedDevice,
   locationOf,
   postKey,
+  proxyFrontDevice,
   stubCloudApi,
   timeOutAllocation,
   timeOutNextCreate,
+  withLeaseAllocation,
 } from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
@@ -285,4 +288,98 @@ test('an inconclusive refusal to end an observed allocation keeps its lease ID',
   expect(readCloudConnection(locationOf(env))?.id).toBe(hostedDevice.id);
   expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
   expect(fetchMock.mock.calls.at(-1)?.[0].pathname).toBe(`/v1/sessions/${hostedDevice.id}`);
+});
+
+async function bookExpiredUnboundUnfinishedProxyFront(phase: 'pending' | 'closing') {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const front = withLeaseAllocation();
+  const broker = stubCloudApi(proxyFrontDevice);
+  expect((await runCliCapture(connectArgs, { env, sendToDaemon: front })).code).toBeNull();
+  expect(
+    (
+      await runCliCapture(
+        ['open', 'com.apple.Preferences', '--session', location.session, '--json'],
+        {
+          env,
+          sendToDaemon: front,
+        },
+      )
+    ).code,
+  ).toBeNull();
+  const { accountBinding: _unbound, ...record } = readCloudConnection(location)!;
+  writeCloudConnection(location, {
+    ...record,
+    phase,
+    hostedLeaseId: 'proposed-lease-id',
+    deadlineAt: new Date(Date.now() - 1000).toISOString(),
+  });
+  broker.mockClear();
+  return { env, location, front, broker };
+}
+
+test.each([
+  { phase: 'pending' as const, force: false },
+  { phase: 'pending' as const, force: true },
+  { phase: 'closing' as const, force: false },
+  { phase: 'closing' as const, force: true },
+])(
+  'connect (force=$force) on an expired unbound $phase proxy-front booking refuses another account before any lease teardown',
+  async ({ phase, force }) => {
+    const { env, location, front, broker } = await bookExpiredUnboundUnfinishedProxyFront(phase);
+    broker.mockImplementation(async (_url: URL, init: RequestInit) => {
+      if (init.method === 'GET') return Response.json({ error: 'not_found' }, { status: 404 });
+      return new Response(null, { status: 204 });
+    });
+
+    const args = force ? [...connectArgs, '--force'] : connectArgs;
+    const refused = await runCliCapture(args, {
+      env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: 'other-account-api-key' },
+      sendToDaemon: front,
+    });
+
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stdout).error.details.reason).toBe(
+      'cloud_connection_allocation_unconfirmed',
+    );
+    expect(refused.calls).toEqual([]);
+    expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+    expect(readCloudConnection(location)?.phase).toBe(phase);
+    expect(readCloudConnection(location)?.accountBinding).toBeUndefined();
+  },
+);
+
+test('connect on an expired unbound unfinished proxy-front booking releases its lease once the owner proves allocation and refuses unpaired state', async () => {
+  const unpaired = await bookExpiredUnboundUnfinishedProxyFront('pending');
+  writeCloudConnection(unpaired.location, {
+    ...readCloudConnection(unpaired.location)!,
+    generation: 'different-generation',
+  });
+  const blocked = await runCliCapture(connectArgs, {
+    env: unpaired.env,
+    sendToDaemon: unpaired.front,
+  });
+  expect(blocked.code).toBe(1);
+  expect(JSON.parse(blocked.stdout).error.details.reason).toBe('cloud_connection_changed');
+  expect(blocked.calls).toEqual([]);
+  expect(unpaired.broker).not.toHaveBeenCalled();
+
+  const owned = await bookExpiredUnboundUnfinishedProxyFront('pending');
+  owned.broker.mockImplementation(async (url: URL, init: RequestInit) => {
+    if (init.method === 'GET' && url.pathname === '/v1/sessions') {
+      return Response.json({ id: proxyFrontDevice.id, state: 'settled' });
+    }
+    if (init.method === 'POST' && url.pathname === '/v1/sessions') {
+      return Response.json(proxyFrontDevice, { status: 201 });
+    }
+    return new Response(null, { status: 204 });
+  });
+  const replaced = await runCliCapture(connectArgs, {
+    env: owned.env,
+    sendToDaemon: owned.front,
+  });
+  expect(replaced.code, replaced.stdout).toBeNull();
+  expect(replaced.calls.map(({ command }) => command)).toContain('lease_release');
+  expect(owned.broker.mock.calls.map(([, init]) => init.method)).not.toContain('DELETE');
 });
