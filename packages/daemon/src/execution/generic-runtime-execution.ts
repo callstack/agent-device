@@ -42,6 +42,8 @@ export async function resolveGenericRuntimeExecution(
     createCommandSurface: CreateDaemonCommandSurface;
     /** The runtime host's working directory: the fallback base for a client-typed output path. */
     hostCwd: string;
+    /** This session's artifact directory; only the screenshot leaf reads it. */
+    sessionDir?: string;
   }> &
     ScreenshotRuntimeBindings,
 ): Promise<ResolvedGenericExecution> {

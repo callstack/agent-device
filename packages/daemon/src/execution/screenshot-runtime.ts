@@ -40,6 +40,7 @@ import {
   type ScreenshotRuntimeBindings,
 } from './screenshot-runtime-binding.ts';
 import { setSessionSnapshot } from './session-snapshot.ts';
+import { resolveSessionScreenshotPath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionState } from '../core/session-state.ts';
 
@@ -55,6 +56,8 @@ export async function resolveScreenshotGenericExecution(
     createCommandSurface: CreateDaemonCommandSurface;
     /** The runtime host's working directory: the fallback base for a client-typed output path. */
     hostCwd: string;
+    /** This session's artifact directory: the base of the destination-less default. */
+    sessionDir?: string;
   }> &
     ScreenshotRuntimeBindings,
 ): Promise<ResolvedGenericExecution> {
@@ -65,6 +68,15 @@ export async function resolveScreenshotGenericExecution(
   assertSupportedScreenshotCaptureBackend(req.flags);
 
   const request = readScreenshotRequest(req, params.hostCwd);
+  // The ordinary local route reads the latest capture from one stable session file.
+  // A remote request or a caller-owned destination needs its own file, so it keeps
+  // the adapter's per-capture reservation instead.
+  const defaultOutputPath =
+    req.internal?.publicNetworkOnly === true || req.meta?.clientArtifactPaths !== undefined
+      ? undefined
+      : params.sessionDir === undefined
+        ? undefined
+        : resolveSessionScreenshotPath(params.sessionDir);
   const cropOn =
     typeof req.flags?.screenshotCropOn === 'string' && req.flags.screenshotCropOn.length > 0
       ? req.flags.screenshotCropOn
@@ -103,6 +115,7 @@ export async function resolveScreenshotGenericExecution(
         dispatchContext: execution.dispatchContext,
         flags: execution.request.flags,
         outPath: request.outPath,
+        defaultOutputPath,
         runtime,
         cropOn,
         cropRun,
@@ -193,6 +206,8 @@ async function executeScreenshot(
     dispatchContext: DaemonCommandContext;
     flags: CommandFlags | undefined;
     outPath: string | undefined;
+    /** The stable session file an ordinary destination-less capture publishes to. */
+    defaultOutputPath: string | undefined;
     runtime: BoundScreenshotRuntime;
     cropOn?: string;
     cropRun?: ScreenshotCropRun;
@@ -209,7 +224,7 @@ async function executeScreenshot(
     createCommandSurface: params.createCommandSurface,
     session,
     sessionName: params.sessionName,
-    outPath: params.outPath,
+    outPath: params.outPath ?? params.defaultOutputPath,
     dispatchContext: params.dispatchContext,
     captureScreenshot: runtime.captureScreenshot,
     ...(crop ? { crop } : {}),
