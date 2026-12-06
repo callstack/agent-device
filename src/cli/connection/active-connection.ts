@@ -123,15 +123,10 @@ function admitsExpiredBooking(
   record: CloudConnectionRecord,
   teardownSession?: string,
 ): ExpiredBookingAdmission | null {
-  if (
-    teardownSession &&
-    record.session === teardownSession &&
-    record.accountBinding === undefined
-  ) {
-    return null;
-  }
   try {
-    return admitHostedCaller({ stateDir, env, booking: record }, 'clear');
+    const admission = admitHostedCaller({ stateDir, env, booking: record }, 'clear');
+    if (record.session === teardownSession && !admission.mayUseSavedCredentials) return null;
+    return admission;
   } catch {
     return null;
   }

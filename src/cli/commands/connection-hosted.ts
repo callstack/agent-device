@@ -392,7 +392,7 @@ async function cleanUncommittedGeneration(
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return;
   const outcome = await timings.measure('cleanup', async () => {
-    const plan = await verifyUncommittedGenerationCleanup(location, record, access);
+    const plan = await verifyUncommittedGenerationCleanup(location, record, access, params.host);
     if (plan.kind === 'clear-reservation') return plan;
     return await closeWithin(params, location, access, plan.proven);
   });

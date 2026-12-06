@@ -1,6 +1,7 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import {
+  observeRemoteConnectionState,
   readRemoteConnectionState,
   removeRemoteConnectionState,
   writeRemoteConnectionState,
@@ -189,18 +190,12 @@ export async function closeHostedGeneration(
     // The fence goes up before any cleanup step: no command uses the candidate state after this.
     writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
   }
-  const endBroker = () =>
-    proven
-      ? proven.active
-        ? deleteCloudSession(access, proven.id)
-        : Promise.resolve()
-      : endBrokerSession(access, record);
   const [lease, broker] = await Promise.allSettled([
     releaseLease(),
     // A confirmed end is saved at once, so a later absence of that booking counts as released.
     record.brokerReleased
       ? Promise.resolve()
-      : endBroker().then(() => {
+      : endBrokerSession(access, record, proven).then(() => {
           // The caller has left the lock: a late confirmation is logged below, never saved.
           if (abandoned.aborted) return;
           const current = readCloudConnectionQuietly(location);
@@ -277,40 +272,52 @@ function hasAttachmentEntry(location: ConnectionLocation): boolean {
   }
 }
 
-/**
- * Verifies pairing and broker ownership before an unfinished generation reaches attachment
- * teardown. An unbound booking proves its owner through the broker lookup first; a reservation
- * with no allocation ID, lease ID, saved state, or attachment clears on canonical `not_found`.
- */
+function isEmptyPendingReservation(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  stateAbsent: boolean,
+  host: HostEnvironment,
+): boolean {
+  return (
+    record.phase === 'pending' &&
+    record.id === undefined &&
+    record.hostedLeaseId === undefined &&
+    record.deadlineAt === undefined &&
+    record.assignment === undefined &&
+    record.attachmentRefresh === undefined &&
+    record.target === undefined &&
+    record.receipt === undefined &&
+    record.rollback === undefined &&
+    stateAbsent &&
+    !hasAttachmentEntry(location) &&
+    !hasHostedPluginDaemonRegistration(location, record.generation, host)
+  );
+}
+
+/** Verifies pairing and broker ownership before unfinished teardown; clears empty reservations on `not_found`. */
 export async function verifyUncommittedGenerationCleanup(
   location: ConnectionLocation,
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
+  host: HostEnvironment,
 ): Promise<
   { kind: 'close'; proven?: { id: string; active: boolean } } | { kind: 'clear-reservation' }
 > {
   assertUncommittedGenerationAccess(record, access);
-  const state = readRemoteConnectionState(location);
+  const observedState = observeRemoteConnectionState(location);
+  const state = observedState.kind === 'valid' ? observedState.state : null;
   cloudBindingForTeardown(location, state, record);
   if (record.accountBinding !== undefined || record.brokerReleased) return { kind: 'close' };
-  let found: { id: string; active: boolean } | undefined;
-  try {
-    found = await lookupCloudSession(access, record.generation);
-  } catch {
+  const found = await lookupCloudSession(access, record.generation).catch(() => {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  });
+  if (
+    !found &&
+    isEmptyPendingReservation(location, record, observedState.kind === 'absent', host)
+  ) {
+    return { kind: 'clear-reservation' };
   }
-  if (!found) {
-    if (
-      record.id === undefined &&
-      record.hostedLeaseId === undefined &&
-      state === null &&
-      !hasAttachmentEntry(location)
-    ) {
-      return { kind: 'clear-reservation' };
-    }
-    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
-  }
-  if (record.id !== undefined && record.id !== found.id) {
+  if (!found || (record.id !== undefined && record.id !== found.id)) {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
   }
   record.accountBinding = hostedCloudAccountBinding(access);
@@ -337,8 +344,10 @@ export function forgetUncommittedGeneration(
 async function endBrokerSession(
   access: HostedCloudAccess,
   record: CloudConnectionRecord,
+  proven?: { id: string; active: boolean },
 ): Promise<void> {
-  const id = record.id ?? (await lookupCloudSession(access, record.generation))?.id;
+  if (proven && !proven.active) return;
+  const id = proven?.id ?? record.id ?? (await lookupCloudSession(access, record.generation))?.id;
   if (id) await deleteCloudSession(access, id);
 }
 
@@ -767,9 +776,7 @@ export async function forgetCloudConnection(options: {
       : null;
   if (!hasFiles && !hostedState) return null;
   const [daemonStateDir] = await Promise.all([
-    usesSavedCredentials
-      ? stopHostedDaemonForForget(location, binding, host)
-      : unstoppedHostedDaemonDir(location, binding, host),
+    stopHostedDaemonForForget(location, binding, record, host, usesSavedCredentials),
     binding?.transport === 'agent-device-daemon' && usesSavedCredentials
       ? settleWithin(
           () => releaseProxyFrontTeardownLease(client, location, hostedState),
@@ -789,8 +796,21 @@ export async function forgetCloudConnection(options: {
 async function stopHostedDaemonForForget(
   location: ConnectionLocation,
   binding: CloudSessionBinding | undefined,
+  record: CloudConnectionRecord | null,
   host: HostEnvironment,
+  usesSavedCredentials: boolean,
 ): Promise<string | undefined> {
+  if (!usesSavedCredentials) {
+    const candidate =
+      binding && binding.transport !== 'agent-device-daemon'
+        ? binding
+        : record
+          ? { generation: record.generation }
+          : undefined;
+    return candidate && hasHostedPluginDaemonRegistration(location, candidate.generation, host)
+      ? hostedPluginDaemonDir(location, candidate)
+      : undefined;
+  }
   if (!binding || binding.transport === 'agent-device-daemon') return undefined;
   const stopped = await settleWithin(
     () => stopHostedPluginDaemon(location, binding.generation, host),
@@ -800,17 +820,6 @@ async function stopHostedDaemonForForget(
     () => false,
   );
   if (!stopped) return hostedPluginDaemonDir(location, binding);
-}
-
-function unstoppedHostedDaemonDir(
-  location: ConnectionLocation,
-  binding: CloudSessionBinding | undefined,
-  host: HostEnvironment,
-): string | undefined {
-  if (!binding || binding.transport === 'agent-device-daemon') return undefined;
-  return hasHostedPluginDaemonRegistration(location, binding.generation, host)
-    ? hostedPluginDaemonDir(location, binding)
-    : undefined;
 }
 
 function removeCloudState(

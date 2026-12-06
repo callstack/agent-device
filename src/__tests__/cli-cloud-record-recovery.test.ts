@@ -295,18 +295,13 @@ async function bookExpiredUnboundUnfinishedProxyFront(phase: 'pending' | 'closin
   const location = locationOf(env);
   const front = withLeaseAllocation();
   const broker = stubCloudApi(proxyFrontDevice);
-  expect((await runCliCapture(connectArgs, { env, sendToDaemon: front })).code).toBeNull();
-  expect(
-    (
-      await runCliCapture(
-        ['open', 'com.apple.Preferences', '--session', location.session, '--json'],
-        {
-          env,
-          sendToDaemon: front,
-        },
-      )
-    ).code,
-  ).toBeNull();
+  const connected = await runCliCapture(connectArgs, { env, sendToDaemon: front });
+  expect(connected.code).toBeNull();
+  const opened = await runCliCapture(
+    ['open', 'com.apple.Preferences', '--session', location.session, '--json'],
+    { env, sendToDaemon: front },
+  );
+  expect(opened.code).toBeNull();
   const { accountBinding: _unbound, ...record } = readCloudConnection(location)!;
   writeCloudConnection(location, {
     ...record,
@@ -327,10 +322,7 @@ test.each([
   'connect (force=$force) on an expired unbound $phase proxy-front booking refuses another account before any lease teardown',
   async ({ phase, force }) => {
     const { env, location, front, broker } = await bookExpiredUnboundUnfinishedProxyFront(phase);
-    broker.mockImplementation(async (_url: URL, init: RequestInit) => {
-      if (init.method === 'GET') return Response.json({ error: 'not_found' }, { status: 404 });
-      return new Response(null, { status: 204 });
-    });
+    broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
 
     const args = force ? [...connectArgs, '--force'] : connectArgs;
     const refused = await runCliCapture(args, {
@@ -366,15 +358,7 @@ test('connect on an expired unbound unfinished proxy-front booking releases its 
   expect(unpaired.broker).not.toHaveBeenCalled();
 
   const owned = await bookExpiredUnboundUnfinishedProxyFront('pending');
-  owned.broker.mockImplementation(async (url: URL, init: RequestInit) => {
-    if (init.method === 'GET' && url.pathname === '/v1/sessions') {
-      return Response.json({ id: proxyFrontDevice.id, state: 'settled' });
-    }
-    if (init.method === 'POST' && url.pathname === '/v1/sessions') {
-      return Response.json(proxyFrontDevice, { status: 201 });
-    }
-    return new Response(null, { status: 204 });
-  });
+  owned.broker.mockResolvedValueOnce(Response.json({ id: proxyFrontDevice.id, state: 'settled' }));
   const replaced = await runCliCapture(connectArgs, {
     env: owned.env,
     sendToDaemon: owned.front,
@@ -402,46 +386,37 @@ test.each([false, true])(
   },
 );
 
-test.each([
-  {
-    label: '500 lookup error',
-    setup: () => {},
-    response: () => new Response(null, { status: 500 }),
-  },
+test.each<{
+  label: string;
+  setup?: (location: ReturnType<typeof locationOf>) => void;
+  response?: () => Response;
+}>([
+  { label: '500 lookup error', response: () => new Response(null, { status: 500 }) },
   {
     label: 'non-canonical 404',
-    setup: () => {},
     response: () => Response.json({ error: 'other' }, { status: 404 }),
   },
   {
     label: 'record with allocation ID',
-    setup: (location: ReturnType<typeof locationOf>) => {
-      writeCloudConnection(location, { ...readCloudConnection(location)!, id: hostedDevice.id });
-    },
-    response: () => Response.json({ error: 'not_found' }, { status: 404 }),
+    setup: (location) =>
+      writeCloudConnection(location, { ...readCloudConnection(location)!, id: hostedDevice.id }),
   },
   {
     label: 'record with hostedLeaseId',
-    setup: (location: ReturnType<typeof locationOf>) => {
+    setup: (location) =>
       writeCloudConnection(location, {
         ...readCloudConnection(location)!,
         hostedLeaseId: 'proposed-lease-id',
-      });
-    },
-    response: () => Response.json({ error: 'not_found' }, { status: 404 }),
+      }),
   },
   {
     label: 'reservation with attachment file',
-    setup: (location: ReturnType<typeof locationOf>) => {
-      fs.writeFileSync(cloudAttachmentPath(location), '{}', { mode: 0o600 });
-    },
-    response: () => Response.json({ error: 'not_found' }, { status: 404 }),
+    setup: (location) => fs.writeFileSync(cloudAttachmentPath(location), '{}', { mode: 0o600 }),
   },
   {
     label: 'broker allocation ID mismatch',
-    setup: (location: ReturnType<typeof locationOf>) => {
-      writeCloudConnection(location, { ...readCloudConnection(location)!, id: hostedDevice.id });
-    },
+    setup: (location) =>
+      writeCloudConnection(location, { ...readCloudConnection(location)!, id: hostedDevice.id }),
     response: () => Response.json({ id: '00000000-0000-4000-8000-000000000099', state: 'running' }),
   },
 ])(
@@ -450,9 +425,11 @@ test.each([
     const env = cloudEnv();
     const location = locationOf(env);
     const reservation = writeLegacyPending(env);
-    setup(location);
+    setup?.(location);
     const broker = stubCloudApi();
-    broker.mockResolvedValueOnce(response());
+    broker.mockResolvedValueOnce(
+      response ? response() : Response.json({ error: 'not_found' }, { status: 404 }),
+    );
 
     const refused = await runCliCapture(connectArgs, { env });
     expect(refused.code).toBe(1);
@@ -477,3 +454,61 @@ test('connect ends an active broker allocation found for an ID-less legacy pendi
   expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'DELETE', 'POST']);
   expect(readCloudConnection(location)?.generation).not.toBe(reservation.generation);
 });
+
+test.each([
+  { session: 'cloud-qa', force: false },
+  { session: 'cloud-qa', force: true },
+  { session: 'Cloud-QA', force: false },
+])(
+  'connect (session=$session, force=$force) refuses an ID-less pending reservation beside a legacy-transport saved connection',
+  async ({ session, force }) => {
+    const env = { ...cloudEnv(), AGENT_DEVICE_SESSION: session };
+    const location = locationOf(env);
+    const reservation = writeLegacyPending(env);
+    const recordsDir = path.join(location.stateDir, 'remote-connections');
+    fs.mkdirSync(recordsDir, { recursive: true, mode: 0o700 });
+    const legacyStatePath = path.join(recordsDir, `${session}.json`);
+    fs.writeFileSync(
+      legacyStatePath,
+      JSON.stringify({
+        version: 1,
+        session,
+        remoteConfigPath: path.join(
+          location.stateDir,
+          'remote-connections',
+          'generated',
+          'legacy.json',
+        ),
+        remoteConfigHash: 'hash',
+        tenant: 'tenant',
+        runId: 'run-1',
+        leaseId: 'legacy-lease-id',
+        cloudSession: {
+          id: '00000000-0000-4000-8000-000000000077',
+          baseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
+          vendor: 'limrun',
+          transport: 'limrun',
+          deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+          generation: 'other-generation',
+        },
+        connectedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+      { mode: 0o600 },
+    );
+    const broker = stubCloudApi();
+    broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+
+    const args = force
+      ? [...connectArgs, '--session', session, '--force']
+      : [...connectArgs, '--session', session];
+    const refused = await runCliCapture(args, { env });
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stdout).error.details.reason).toBe(
+      'cloud_connection_allocation_unconfirmed',
+    );
+    expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+    expect(readCloudConnection(location)?.generation).toBe(reservation.generation);
+    expect(fs.existsSync(legacyStatePath)).toBe(true);
+  },
+);
