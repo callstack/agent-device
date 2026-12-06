@@ -454,7 +454,7 @@ async function resolveRunContextOrExit(
       forget: effectiveFlags.forget,
       stateDir: daemonPaths.baseDir,
       host: base.host,
-      session: effectiveFlags.session ?? flags.session,
+      session: defaults?.claimed?.session ?? effectiveFlags.session ?? flags.session,
       binding: cloudSession,
       remoteConfig: effectiveFlags.remoteConfig,
       remoteRoute: [

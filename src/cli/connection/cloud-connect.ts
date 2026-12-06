@@ -41,7 +41,11 @@ import {
   type CloudConnectionRecord,
   type ConnectionLocation,
 } from './cloud-connection-record.ts';
-import { hostedPluginDaemonDir, stopHostedPluginDaemon } from './cloud-plugin-attachment.ts';
+import {
+  hasHostedPluginDaemonRegistration,
+  hostedPluginDaemonDir,
+  stopHostedPluginDaemon,
+} from './cloud-plugin-attachment.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
 import {
@@ -701,7 +705,9 @@ export async function forgetCloudConnection(options: {
       : null;
   if (!hasFiles && !hostedState) return null;
   const [daemonStateDir] = await Promise.all([
-    stopHostedDaemonForForget(location, binding, host),
+    usesSavedCredentials
+      ? stopHostedDaemonForForget(location, binding, host)
+      : unstoppedHostedDaemonDir(location, binding, host),
     binding?.transport === 'agent-device-daemon' && usesSavedCredentials
       ? settleWithin(
           () => releaseProxyFrontTeardownLease(client, location, hostedState),
@@ -732,6 +738,17 @@ async function stopHostedDaemonForForget(
     () => false,
   );
   if (!stopped) return hostedPluginDaemonDir(location, binding);
+}
+
+function unstoppedHostedDaemonDir(
+  location: ConnectionLocation,
+  binding: CloudSessionBinding | undefined,
+  host: HostEnvironment,
+): string | undefined {
+  if (!binding || binding.transport === 'agent-device-daemon') return undefined;
+  return hasHostedPluginDaemonRegistration(location, binding.generation, host)
+    ? hostedPluginDaemonDir(location, binding)
+    : undefined;
 }
 
 function removeCloudState(

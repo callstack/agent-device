@@ -605,7 +605,11 @@ export async function cleanExpiredCloudAttachments(
       if (proxyFront && current.phase !== 'pending' && admission.mayUseSavedCredentials) {
         await releaseExpiredProxyFront(location, proxyFront).catch(() => undefined);
         removeCloudAttachment(location);
-      } else if (current.phase === 'pending' || kind === 'agent-device-daemon') {
+      } else if (
+        current.phase === 'pending' ||
+        kind === 'agent-device-daemon' ||
+        !admission.mayUseSavedCredentials
+      ) {
         removeCloudAttachment(location);
       } else {
         await retireExpiredDaemon(location, current.generation).then(

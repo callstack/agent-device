@@ -141,6 +141,44 @@ test('an expired proxy-front attachment is removed without releasing when saved 
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
 });
 
+test('an expired plugin attachment is removed directly without retiring its daemon when saved credentials are not admitted', async () => {
+  const stateDir = mkdtempForTestSync('cloud-record-plugin-expiry-');
+  const location = { stateDir, session: 'plugin-expiry-qa' };
+  writeCloudConnection(location, {
+    session: location.session,
+    generation: 'generation-1',
+    phase: 'committed',
+    origin: 'https://cloud.example',
+    fingerprint: 'fingerprint-1',
+    id: '00000000-0000-4000-8000-000000000001',
+    deadlineAt: new Date(Date.now() - 1000).toISOString(),
+  });
+  writeCloudAttachment(
+    location,
+    {
+      kind: 'plugin',
+      plugin: '@agent-device/limrun',
+      token: 'scoped-plugin-token',
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
+      data: { kind: 'limrun-instance' },
+    },
+    'generation-1',
+  );
+  const retired: string[] = [];
+  await cleanExpiredCloudAttachments(
+    location.stateDir,
+    () => ({ mayUseSavedCredentials: false }),
+    async (_location, generation) => {
+      retired.push(generation);
+    },
+    async () => {
+      throw new Error('a proxy front is not released for a plugin attachment');
+    },
+  );
+  expect(retired).toEqual([]);
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+});
+
 test('an expired proxy-front attachment is removed even when its release fails', async () => {
   const location = expiredProxyFrontLocation();
   const attempts: unknown[] = [];
