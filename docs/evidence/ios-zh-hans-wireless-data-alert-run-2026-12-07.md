@@ -18,6 +18,11 @@ device table is the only possible source. Before this branch, `alert accept` ans
 `ALERT_BUTTON_NOT_FOUND` on this prompt (the pre-fix refusal is recorded in the PR's
 RED evidence); `alert dismiss` already resolved 不允许 through #4859's row.
 
+After a delete-and-reinstall the permission is undecided again; the two probe runs
+observed different triggers — the accept run's prompt fired on the app's first
+in-app network attempt (run 2), the dismiss run's at the app's first launch (run 3).
+Each transcript records its own trigger verbatim.
+
 ## 1. The field prompt (Little Bee), answered by `alert accept`
 
 The prompt that motivated the row was live on the device: a fresh install of the
@@ -38,11 +43,11 @@ $ agent-device alert get --json
 
 A purpose-built probe (`cc.strzhao.adwireless-probe`, a 联网请求 button firing one
 `URLSession` request to `apple.com/library/test/success.json`, a status label showing
-the attempt's outcome) triggers the prompt on its first network attempt; deleting and
-reinstalling the probe resets the permission and the prompt reappears at launch.
+the attempt's outcome) makes the permission decidable on demand.
 
 ```
-$ agent-device press 214 489            # the probe's 联网请求 button
+$ agent-device press 214 489            # the probe's 联网请求 button — the app's
+                                        # first network attempt; this press fired the prompt
 $ agent-device alert get --json
 { "items": ["无线局域网与蜂窝网络", "仅限无线局域网", "不允许"],
   "message": "允许“ADWirelessProbe”使用无线数据？" }
@@ -75,8 +80,10 @@ $ agent-device press 214 489            # the button again, after the deny
 # status label afterwards: fail #1: The Internet connection appears to be offline.
 ```
 
-The deny read-back matches the prompt's own warning (关闭无线数据时，部分功能可能无法使用):
-the app's network access is cut until the permission is answered again.
+The deny read-back records the next request failing offline, matching the prompt's
+own warning (关闭无线数据时，部分功能可能无法使用). This run does not exercise the
+longer lifecycle: no further attempts and no re-prompt were recorded after it, so the
+transcript shows only this request's outcome.
 
 ## Run notes
 
