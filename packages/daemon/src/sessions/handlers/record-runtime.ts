@@ -439,10 +439,6 @@ async function stopRecording(
   authorized: DurableResourceEnvelope<'screen-recording'> | undefined,
 ): Promise<DaemonResponse> {
   let stopped: ScreenRecordingStop;
-  // A recovered recording has no touch events left to draw, so only a live stop reads the flag.
-  if (kind === 'stop-live' && params.req.flags?.hideTouches === true) {
-    session.screenRecording?.handle.skipOverlay();
-  }
   try {
     stopped =
       kind === 'stop-live'
@@ -522,6 +518,7 @@ async function finishAuthorizedLiveRecording(
   const active = binding.read();
   if (!authorized || !active || !sameRecordingFence(active.envelope, authorized))
     throw leasedOutputRefusal('Recording');
+  if (params.req.flags?.hideTouches === true) active.handle.skipOverlay();
   let committed = false;
   await finishLiveScreenRecording({
     intent: 'capture',
