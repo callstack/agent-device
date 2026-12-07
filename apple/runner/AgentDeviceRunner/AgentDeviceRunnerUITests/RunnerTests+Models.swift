@@ -83,7 +83,7 @@ enum CommandLaunchPolicy: Equatable {
   case mayLaunch
 }
 
-/// Runner command traits — see CONTEXT.md ("Runner command traits").
+/// Runner command traits.
 ///
 /// Single source of truth for how the runner classifies one request. Each fact names the one
 /// decision that reads it, so opting a command out of a decision is a declaration about that

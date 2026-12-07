@@ -65,7 +65,7 @@ struct EffectiveSnapshotCapturePlan {
 enum SnapshotCaptureTerminalPolicy {
   /// Return the best sparse payload; if the tree backend hit a real AX serialization failure
   /// on an interactive request, fail closed: invalidate the cached target and mark runnerFatal
-  /// (AX-unavailable target invalidation, CONTEXT.md).
+  /// (AX-unavailable target invalidation).
   case sparseWithFatalOnAXFailure
   /// Re-throw the tree backend's AX failure (raw diagnostics preserve errors, ADR 0004).
   case throwOnAXFailure
@@ -302,7 +302,7 @@ extension RunnerTests {
       case .failClosed:
         // Fail closed on any interactive AX serialization failure that no backend recovered:
         // invalidate the cached target so the next command reacquires it (AX-unavailable target
-        // invalidation, CONTEXT.md). A sparse `best` from a later tier (e.g. the query sweep's
+        // invalidation). A sparse `best` from a later tier (e.g. the query sweep's
         // synthetic root) must NOT suppress this — reaching the terminal already means no backend
         // produced a usable tree.
         return snapshotAccessibilityUnavailable(failure: axFailure)
