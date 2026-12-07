@@ -8,6 +8,7 @@ import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   type CloudConnectionRecord,
   type ConnectionLocation,
+  type ExpiredBookingAdmission,
   type ProxyFrontAttachment,
   CLOUD_CONNECTION_REASONS,
   cleanExpiredCloudAttachments,
@@ -27,6 +28,14 @@ type ReleaseProxyFrontLease = (
   attachment: ProxyFrontAttachment,
 ) => Promise<void>;
 
+export function pickAdmissionSession(
+  defaults: { claimed?: { session?: string } | null } | null,
+  effectiveSession: string | undefined,
+  flagSession: string | undefined,
+): string | undefined {
+  return defaults?.claimed?.session ?? effectiveSession ?? flagSession;
+}
+
 export async function resolveCloudAdmission(options: {
   /** Ends the lease of an expired proxy front, through the hosted daemon that issued it. */
   releaseProxyFrontLease?: ReleaseProxyFrontLease;
@@ -42,8 +51,15 @@ export async function resolveCloudAdmission(options: {
 }) {
   const { command, usesSessions, stateDir, session, binding } = options;
   if (!usesSessions || command === 'auth' || (command === 'disconnect' && options.forget)) return;
+  const teardownSession =
+    command === 'disconnect' || command === 'connect' ? (session ?? 'default') : undefined;
   const sweep = () =>
-    sweepAdmittedExpiredBookings(stateDir, options.host, options.releaseProxyFrontLease);
+    sweepAdmittedExpiredBookings(
+      stateDir,
+      options.host,
+      options.releaseProxyFrontLease,
+      teardownSession,
+    );
   if (command === 'connect' || command === 'connection' || command === 'disconnect') {
     await sweep();
     return;
@@ -82,10 +98,11 @@ async function sweepAdmittedExpiredBookings(
   stateDir: string,
   host: HostEnvironment,
   release: ReleaseProxyFrontLease | undefined,
+  teardownSession?: string,
 ): Promise<void> {
   await cleanExpiredCloudAttachments(
     stateDir,
-    (record) => admitsExpiredBooking(stateDir, host.env, record),
+    (record) => admitsExpiredBooking(stateDir, host.env, record, teardownSession),
     async (location, generation) => {
       const { stopHostedPluginDaemon } = await import('./cloud-plugin-attachment.ts');
       await stopHostedPluginDaemon(location, generation, host);
@@ -112,12 +129,14 @@ function admitsExpiredBooking(
   stateDir: string,
   env: HostEnvironment['env'],
   record: CloudConnectionRecord,
-): boolean {
+  teardownSession?: string,
+): ExpiredBookingAdmission | null {
   try {
-    admitHostedCaller({ stateDir, env, booking: record }, 'use');
-    return true;
+    const admission = admitHostedCaller({ stateDir, env, booking: record }, 'clear');
+    if (record.session === teardownSession && !admission.mayUseSavedCredentials) return null;
+    return admission;
   } catch {
-    return false;
+    return null;
   }
 }
 

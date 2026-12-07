@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
@@ -7,6 +8,7 @@ import {
   loginWithDeviceAuth,
   readStoredCliSession,
   resolveCliSessionAccess,
+  resolveCliSessionPath,
 } from '../auth-session.ts';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import { containsCloudCredential } from '../cloud-response.ts';
@@ -133,8 +135,12 @@ export function admitHostedCaller(
     if (purpose === 'use' || presentsCloudCredential(stateDir, env)) throw credentialMismatch();
     return { mayUseSavedCredentials: false };
   }
-  const caller = readCloudCaller(stateDir, env, booking.origin);
-  if (caller) assertCloudConnectionCaller(booking, caller);
+  const hasApiKey = Boolean(env.AGENT_DEVICE_CLOUD_API_KEY?.trim());
+  const login = hasApiKey ? null : readStoredLogin(stateDir);
+  if (login === 'unverified' && purpose === 'clear') return { mayUseSavedCredentials: false };
+  if (hasApiKey || login) {
+    assertCloudConnectionCaller(booking, readCallerIdentity(env, booking.origin, login));
+  }
   const verifiable = booking.accountBinding !== undefined;
   if (purpose === 'use' && !verifiable) throw credentialMismatch();
   return { mayUseSavedCredentials: verifiable };
@@ -154,6 +160,16 @@ export function admitPairedHostedCaller(
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   }
   admitHostedCaller({ stateDir: location.stateDir, env, booking: record }, 'use');
+}
+
+function readStoredLogin(stateDir: string): ReturnType<typeof readStoredCliSession> {
+  const stored = readStoredCliSession(stateDir);
+  if (stored !== null) return stored;
+  try {
+    return lstatIfPresent(resolveCliSessionPath(stateDir)) ? 'unverified' : null;
+  } catch {
+    return 'unverified';
+  }
 }
 
 function presentsCloudCredential(stateDir: string, env: EnvMap): boolean {

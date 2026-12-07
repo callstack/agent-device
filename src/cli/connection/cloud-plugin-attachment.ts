@@ -4,6 +4,7 @@ import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment'
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { AppError, cloudPluginRequiredError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
 import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
 import { readVersion } from '@agent-device/host-kit/version';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
@@ -72,6 +73,19 @@ export function hostedPluginDaemonDir(
   return path.join(cloudConnectionDir(location), 'daemon-' + key.slice(0, 20));
 }
 
+export function hasHostedPluginDaemonRegistration(
+  location: ConnectionLocation,
+  generation: string,
+  host: HostEnvironment,
+): boolean {
+  const paths = resolveDaemonPaths(hostedPluginDaemonDir(location, { generation }), host);
+  try {
+    return Boolean(lstatIfPresent(paths.infoPath) || lstatIfPresent(paths.lockPath));
+  } catch {
+    return true;
+  }
+}
+
 export async function stopHostedPluginDaemon(
   location: ConnectionLocation,
   generation: string | undefined,
@@ -85,10 +99,7 @@ export async function stopHostedPluginDaemon(
       await import('@agent-device/daemon-contracts/daemon-registration');
     const expected = { session: location.session, generation };
     let identity = readDaemonStopIdentity(paths.infoPath, expected);
-    if (
-      identity.ownership === 'absent' &&
-      (await import('@agent-device/host-kit/file')).lstatIfPresent(paths.lockPath)
-    ) {
+    if (identity.ownership === 'absent' && lstatIfPresent(paths.lockPath)) {
       const { recoverAbandonedDaemonRegistration } =
         await import('@agent-device/daemon-contracts/daemon-registration-owner');
       const retirement = await recoverAbandonedDaemonRegistration({ paths, observed: null });
