@@ -346,12 +346,24 @@ test('rotate fails with a migration message pointing to orientation', async () =
   assert.match(result.stderr, /rotate was renamed to orientation/);
 });
 
-test('wait with --timeout shows a text wait with a positional timeout', async () => {
-  const result = await runCliCapture(['wait', 'text', 'OTP', '--timeout', '20000']);
+test.each([['text', 'OTP'], ['role="button" label="Continue"']])(
+  'wait with --timeout explains the positional timeout after %s',
+  async (...target) => {
+    const result = await runCliCapture(['wait', ...target, '--timeout', '20000']);
+    assert.equal(result.code, 1);
+    assert.equal(result.calls.length, 0);
+    assert.match(result.stderr, /INVALID_ARGS/);
+    assert.match(result.stderr, /after the wait target/);
+    assert.match(result.stderr, /wait text OTP 20000/);
+  },
+);
+
+test('a command without a refused-flag hint keeps the generic error', async () => {
+  const result = await runCliCapture(['help', 'wait', '--timeout', '20000']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /INVALID_ARGS/);
-  assert.match(result.stderr, /wait text OTP 20000/);
+  assert.match(result.stderr, /Flag --timeout is not supported for command help\./);
+  assert.doesNotMatch(result.stderr, /after the wait target/);
 });
 
 test.each([['text', 'Refreshing content'], ['text "Refreshing content"']])(
