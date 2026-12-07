@@ -23,7 +23,7 @@ import {
 } from './live-harness.ts';
 import { assertHumanSnapshotCompaction } from './live-snapshot-compaction.ts';
 import { waitForSnapshotDiffLines } from './live-snapshot-transition.ts';
-import { waitForSurfaceChange } from './live-surface-transition.ts';
+import { waitForStillSurface, waitForSurfaceChange } from './live-surface-transition.ts';
 
 const C = PUBLIC_COMMANDS;
 
@@ -74,6 +74,7 @@ export async function assertAutomationSystem(
     assertElementText,
     assertWaitSelector,
     assertWaitText,
+    capturePng,
     runStep,
     verifyBehavior,
     verifyCommand,
@@ -171,6 +172,14 @@ export async function assertAutomationSystem(
 
   await runStep(context, 'open Android fixture modal', ['click', 'id="automation-open-sheet"']);
   await assertWaitSelector(context, 'id="automation-sheet-presented"');
+  // Android runs onShow when the dialog window is added, before its slide ends.
+  await waitForStillSurface(
+    context,
+    path.join(context.artifactDir, 'automation-sheet.png'),
+    'capture Android fixture modal at rest',
+    'Android fixture modal never stopped moving',
+    { capturePng },
+  );
   await runStep(context, 'close Android fixture modal', ['click', 'id="automation-close-sheet"']);
   await assertWaitText(context, 'Automation lab');
   const absentModal = await runStep(context, 'assert closed Android modal is absent', [
@@ -258,7 +267,7 @@ export async function assertAutomationSystem(
     { kind: 'removed', text: 'Open automation alert' },
     { kind: 'added', text: 'Open automation lab' },
   ]);
-  await assertWaitText(context, 'Settings');
+  await assertWaitSelector(context, 'id="settings-title"');
   verifyCommand(context, C.diff, 'snapshot diff reports the Automation-to-Settings transition');
   verifyCommand(context, C.back, 'Android Back returns from automation route to Settings');
   verifyBehavior(

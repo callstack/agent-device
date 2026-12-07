@@ -75,7 +75,8 @@ export function AutomationLabScreen(props: {
   const [microphonePermission, setMicrophonePermission] = useState('checking');
   const [lastPushBroadcast, setLastPushBroadcast] = useState('none');
   const [sheetVisible, setSheetVisible] = useState(false);
-  // Set by the Modal's onShow, which fires once the presentation animation has finished.
+  // Set by the Modal's onShow: on iOS once the presentation animation has finished, on Android once
+  // the dialog window is added, which can be before its slide ends.
   const [sheetPresented, setSheetPresented] = useState(false);
   const closeSheet = () => {
     setSheetVisible(false);

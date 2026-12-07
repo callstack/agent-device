@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import {
   assertElementTextAfterScrolling,
-  assertWaitText,
+  assertWaitSelector,
   snapshotNodes,
 } from './live-assertions.ts';
 import { type LiveContext, runStep, verifyBehavior } from './live-harness.ts';
@@ -30,7 +30,8 @@ const XCTEST_FALLBACK_WARNING =
  */
 export async function assertWebViewRemoteContent(context: LiveContext): Promise<void> {
   await runStep(context, 'open WebView fixture settings', ['click', 'label="Settings"']);
-  await assertWaitText(context, 'Settings');
+  // The Home tab bar already shows the Settings label, so only the screen title proves the switch.
+  await assertWaitSelector(context, 'id="settings-title"');
   await assertElementTextAfterScrolling(
     context,
     'id="open-webview-lab"',

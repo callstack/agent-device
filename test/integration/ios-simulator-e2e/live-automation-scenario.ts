@@ -86,9 +86,10 @@ export async function assertAutomationInput(context: LiveContext): Promise<void>
 
   await runStep(context, 'wait for settings tab target', ['wait', 'label="Settings"', '10000']);
   await runStep(context, 'open settings tab', ['click', 'label="Settings"']);
-  await assertWaitText(context, 'Settings');
+  // The tab label and the "Open automation lab" button satisfy text waits before navigation lands.
+  await assertWaitSelector(context, 'id="settings-title"');
   await runStep(context, 'open automation route', ['click', 'id="open-automation-lab"']);
-  await assertWaitText(context, 'Automation lab');
+  await assertWaitSelector(context, 'id="automation-title"');
   verifyCommand(context, C.click, 'selector click opens the automation route');
 
   await assertWaitSelector(context, 'id="automation-open-sheet" visible=true');
@@ -197,7 +198,7 @@ export async function assertAutomationInput(context: LiveContext): Promise<void>
   verifyCommand(context, C.alert, 'alert wait/get/dismiss/accept produce both fixture outcomes');
 
   await runStep(context, 'return from automation route', ['back']);
-  await assertWaitText(context, 'Settings');
+  await assertWaitSelector(context, 'id="settings-title"');
   verifyCommand(context, C.back, 'back returns from automation route to Settings');
 }
 

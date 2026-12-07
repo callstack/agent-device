@@ -58,8 +58,8 @@ export type ScrollSearchStep = (typeof SCROLL_SEARCH_PLAN)[number];
 
 export type ScrollSearchDevice = {
   probeVisibility: (probe: number) => Promise<CliJsonResult>;
-  /** Waits until a surface that was still moving reads quiet. */
-  settle: () => Promise<void>;
+  /** Waits until a surface that was still moving reads quiet, and reports what that wait saw. */
+  settle: () => Promise<unknown>;
   scroll: (step: ScrollSearchStep, index: number) => Promise<unknown>;
 };
 
@@ -76,9 +76,10 @@ export async function assertElementTextAfterScrolling(
         ['is', 'visible', selector],
         { allowFailure: true },
       ),
-    settle: async () => {
-      await runStep(context, `settle before re-reading ${selector}`, ['wait', 'stable']);
-    },
+    settle: async () =>
+      runStep(context, `settle before re-reading ${selector}`, ['wait', 'stable'], {
+        allowFailure: true,
+      }).then((result) => result.json ?? { status: result.status }),
     scroll: (step, index) =>
       runStep(context, `scroll ${step.direction} toward ${selector} (scroll ${index})`, [
         'scroll',
@@ -112,8 +113,7 @@ export async function searchForVisibleElement(
       if (result.status === 0 && unread !== 'moving') return true;
       if (unread === undefined || rereads === SCROLL_SEARCH_REREADS) return result.status === 0;
       if (unread === 'moving') {
-        await device.settle();
-        history.push('settled until the surface read quiet');
+        history.push(`settle: ${JSON.stringify((await device.settle()) ?? null)}`);
       }
     }
   };
