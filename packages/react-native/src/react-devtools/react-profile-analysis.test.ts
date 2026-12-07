@@ -197,7 +197,7 @@ test('a follow-up commit counts once per component however many of its instances
   );
   assert.match(
     chain?.evidence ?? '',
-    /^3 follow-up commits it triggered right after rendering, likely state set in an effect \(30ms\)$/,
+    /^3 follow-up commits it triggered right after rendering, likely state set in an effect \(27ms\)$/,
   );
 });
 
@@ -254,7 +254,7 @@ test('many commits from one updater in a short span are a render storm', () => {
   );
   const [finding] = analyzeReactProfile(raw).findings;
   assert.equal(finding?.kind, 'render-storm');
-  assert.match(finding?.evidence ?? '', /^40 commits in 0\.6s \(63\/s, 20ms rendering\)$/);
+  assert.match(finding?.evidence ?? '', /^40 commits in 0\.6s \(63\/s, 16ms rendering\)$/);
 });
 
 test('mounting hundreds of one component in a commit is an eager list, reported once per component', () => {
@@ -272,14 +272,14 @@ test('a component mounted eagerly in several commits is one finding costed acros
   const tiles = repeat(250, (i) => 10 + i);
   const elements: Record<number, [string, number?, number?]> = { 1: ['Catalog'] };
   for (const id of tiles) elements[id] = ['Tile', FUNCTION, 1];
-  const mount = (at: number, duration: number): [number, number, number[], Render[]] => [
+  const mount = (at: number, tileMs: number): [number, number, number[], Render[]] => [
     at,
-    duration,
+    5 + tiles.length * tileMs,
     [1],
-    [[1, 5, [0, null, [0], null]], ...tiles.map((id): Render => [id, 1, 1, duration / 300])],
+    [[1, 5, [0, null, [0], null]], ...tiles.map((id): Render => [id, tileMs, 1])],
   ];
   const [finding, ...rest] = analyzeReactProfile(
-    rawProfile(elements, [mount(0, 300), mount(1_000, 600)]),
+    rawProfile(elements, [mount(0, 1), mount(1_000, 2)]),
   ).findings;
 
   assert.equal(finding?.kind, 'eager-mount');
@@ -287,7 +287,7 @@ test('a component mounted eagerly in several commits is one finding costed acros
   assert.equal(Math.round(finding!.costMs), 750);
   assert.match(
     finding!.evidence,
-    /^250 instances mounted at once in commit #1, 500ms of its 600ms/,
+    /^250 instances mounted at once in commit #1, 500ms of its 505ms/,
   );
   assert.match(finding!.evidence, /; 2 such commits, 750ms in all$/);
 });
@@ -379,7 +379,7 @@ test('a finding about memo Row does not explain a slow commit spent in plain Row
   const findings = analyzeReactProfile(raw).findings;
   const slowCommit = findings.find((finding) => finding.kind === 'slow-commit');
   assert.equal(slowCommit?.costMs, 100);
-  assert.match(slowCommit!.evidence, /^commit #3 took 100ms/);
+  assert.match(slowCommit!.evidence, /^commit #3 recorded 100ms of render work/);
 });
 
 test('time inside a subtree a finding accounts for is not counted twice', () => {
@@ -422,7 +422,7 @@ test('time inside a subtree a finding accounts for is not counted twice', () => 
   );
   assert.match(
     findings.find((finding) => finding.kind === 'slow-commit')?.evidence ?? '',
-    /^commit #12 took 100ms/,
+    /^commit #12 recorded 97ms of render work/,
     'Panel accounts for 40ms including Box, which leaves most of the commit unexplained',
   );
 });
@@ -486,7 +486,7 @@ test('a slow commit nobody explains is reported with its heaviest components', (
   assert.equal(finding?.component, 'Login');
   assert.equal(
     finding?.evidence,
-    'commit #0 took 90ms rendering 3 components (3 mounted) after Login updated; most time in Text 30ms, Login 12ms, Form 8.0ms',
+    'commit #0 recorded 50ms of render work (3 profiled components) (3 mounted) after Login updated; most time in Text 30ms, Login 12ms, Form 8.0ms',
   );
 });
 
@@ -510,7 +510,7 @@ test('a slow commit names the app component whose subtree holds the time when it
   assert.equal(finding?.component, 'Feed');
   assert.match(
     finding?.evidence ?? '',
-    /rendering 3 components inside Feed after Store updated; most time in View 90ms/,
+    /of render work \(3 profiled components\) inside Feed after Store updated; most time in View 90ms/,
   );
   assert.equal(finding?.fix, 'render less under Feed per update (memoize, virtualize, or defer)');
 });
@@ -536,13 +536,47 @@ test('cheap patterns stay below the noise floor', () => {
 
 test('the summary counts commits over the frame budget and names the worst', () => {
   const raw = rawProfile({ 1: ['A'] }, [
-    [0, 10, [1], [[1, 1]]],
-    [100, 40, [1], [[1, 1]]],
-    [200, 20, [1], [[1, 1]]],
+    [0, 10, [1], [[1, 10]]],
+    [100, 40, [1], [[1, 40]]],
+    [200, 20, [1], [[1, 20]]],
   ]);
   const analysis = analyzeReactProfile(raw);
   assert.equal(analysis.slowCommitCount, 2);
-  assert.deepEqual(analysis.worstCommit, { index: 1, durationMs: 40 });
+  assert.deepEqual(analysis.worstCommit, { index: 1, durationMs: 40, workMs: 40 });
   assert.equal(analysis.renderMs, 70);
   assert.equal(analysis.wallMs, 5_000);
+});
+
+test('independent subtrees contribute their self time to the commit, including unnamed fibers', () => {
+  const raw = rawProfile(
+    { 1: ['Single'], 2: ['Panel'], 3: ['Child', FUNCTION, 2, 2], 4: ['Sibling'], 5: ['Footer'] },
+    [
+      [0, 25, [], [[1, 25]]],
+      [
+        100,
+        14,
+        [],
+        [
+          [2, 5, 'parent', 14],
+          [3, 9],
+          [4, 14],
+          [5, 14],
+          [6, 14],
+        ],
+      ],
+    ],
+  );
+  const analysis = analyzeReactProfile(raw);
+  assert.equal(analysis.renderMs, 81);
+  assert.equal(analysis.slowCommitCount, 2);
+  assert.deepEqual(analysis.worstCommit, { index: 1, durationMs: 14, workMs: 56 });
+  assert.equal(analysis.commits[1]?.durationMs, 14);
+  assert.equal(analysis.commits[1]?.workMs, 56);
+  const finding = analysis.findings.find((entry) => entry.kind === 'slow-commit');
+  assert.equal(finding?.costMs, 56);
+  assert.equal(finding?.component, '#1');
+  assert.match(
+    finding?.evidence ?? '',
+    /^commit #1 recorded 56ms of render work \(4 profiled components\)/,
+  );
 });
