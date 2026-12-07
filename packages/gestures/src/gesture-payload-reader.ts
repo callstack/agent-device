@@ -5,6 +5,7 @@ import {
   type DragGesturePayload,
   type GesturePayload,
   type PanGesturePayload,
+  type PathGesturePayload,
   type PinchGesturePayload,
   type TapGesturePayload,
 } from '@agent-device/contracts/gesture-input';
@@ -15,6 +16,7 @@ import {
   SWIPE_PRESETS,
   SWIPE_REPETITION_MAX,
   SWIPE_SERIES_MAX_SCHEDULED_DURATION_MS,
+  pathTimeline,
 } from '@agent-device/contracts/scroll-gesture';
 import {
   DEFAULT_DRAG_DESTINATION_HOLD_MS,
@@ -26,6 +28,7 @@ import {
   GESTURE_MAX_CONTACTS,
   GESTURE_TAP_MIN_CONTACTS,
   type GesturePointerCount,
+  type PointerTrajectorySample,
 } from '@agent-device/contracts/gesture-plan-types';
 
 /**
@@ -36,20 +39,41 @@ const TAP_SERIES_OVERHEAD_ALLOWANCE_MS = 500;
 
 const TAP_ONLY_FIELDS = ['points', 'count', 'pauseMs'] as const;
 
+/** Every field another gesture kind reads. A path takes its whole motion from its samples. */
+const NON_PATH_GESTURE_FIELDS = [
+  'origin',
+  'delta',
+  'pointerCount',
+  'holdMs',
+  'direction',
+  'distance',
+  'preset',
+  'scale',
+  'element',
+  'degrees',
+  'velocity',
+  ...TAP_ONLY_FIELDS,
+  'source',
+  'destination',
+  'sourceHoldMs',
+  'moveMs',
+  'destinationHoldMs',
+] as const;
+
 export function readGesturePayload(input: unknown): GesturePayload {
   const record = readRecord(input);
   const kind = readEnum(record, 'kind', GESTURE_KINDS);
+  if (kind === 'path') return readPathGesturePayload(record);
   assertNoPinchOnlyFields(kind, record);
+  assertNoPathOnlyFields(kind, record);
   if (kind === 'tap') {
     return readTapGesturePayload(record);
   }
   assertNoTapOnlyFields(kind, record);
-  if (kind !== 'pan') {
-    assertNoHoldMs(kind, record);
-  }
   if (kind === 'pan') {
     return readPanGesturePayload(record);
   }
+  assertNoHoldMs(kind, record);
   if (kind === 'drag') {
     return readDragGesturePayload(record);
   }
@@ -194,6 +218,13 @@ function assertNoPinchOnlyFields(kind: string, record: Record<string, unknown>):
   throw new AppError('INVALID_ARGS', 'element is supported only for gesture pinch');
 }
 
+function assertNoPathOnlyFields(kind: string, record: Record<string, unknown>): void {
+  if (record.samples === undefined) return;
+  throw new AppError('INVALID_ARGS', 'samples is supported only for gesture path', {
+    hint: `gesture ${kind} does not read samples.`,
+  });
+}
+
 function assertNoTapOnlyFields(kind: string, record: Record<string, unknown>): void {
   const field = TAP_ONLY_FIELDS.find((key) => record[key] !== undefined);
   if (field === undefined) return;
@@ -231,6 +262,32 @@ function readPanGesturePayload(record: Record<string, unknown>): PanGesturePaylo
     ...(durationMs === undefined ? {} : { durationMs }),
     ...(holdMs === undefined ? {} : { holdMs }),
   };
+}
+
+function readPathGesturePayload(record: Record<string, unknown>): PathGesturePayload {
+  const field = NON_PATH_GESTURE_FIELDS.find((key) => record[key] !== undefined);
+  if (field !== undefined) {
+    throw new AppError('INVALID_ARGS', `gesture path does not accept ${field}`, {
+      hint: 'A path takes its whole motion from samples and durationMs.',
+    });
+  }
+  const durationMs = readOptionalGestureDuration(record);
+  if (durationMs === undefined) {
+    throw new AppError('INVALID_ARGS', 'gesture path requires durationMs');
+  }
+  if (!Array.isArray(record.samples)) {
+    throw new AppError('INVALID_ARGS', 'gesture path requires a samples array');
+  }
+  const samples = record.samples.map((value: unknown, index) => readPathSample(value, index));
+  return { kind: 'path', durationMs, samples: pathTimeline(samples, durationMs) };
+}
+
+function readPathSample(value: unknown, index: number): PointerTrajectorySample {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AppError('INVALID_ARGS', `Expected samples[${index}] to be an object.`);
+  }
+  const sample = value as Record<string, unknown>;
+  return { offsetMs: readNumber(sample, 'offsetMs'), point: readPoint(sample, 'point') };
 }
 
 function readDragGesturePayload(record: Record<string, unknown>): DragGesturePayload {

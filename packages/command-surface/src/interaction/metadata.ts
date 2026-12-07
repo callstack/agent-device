@@ -30,6 +30,7 @@ import {
   enumField,
   integerField,
   interactionTargetFields,
+  jsonSchemaField,
   numberField,
   operatorField,
   pointArrayField,
@@ -44,6 +45,7 @@ import {
   type CommandFieldMap,
   type InferCommandInput,
   type TargetedInput,
+  pointSchema,
 } from '../command-input.ts';
 import { readCommonInput, type CommonCommandInput } from '../common-input-fields.ts';
 import { optionalBoolean, readInputRecord } from '../input-readers.ts';
@@ -83,7 +85,7 @@ const interactionCommandDescriptions = {
   is: 'Check whether a selector satisfies a UI predicate such as visible, hidden, exists, absent, editable, selected, checked, focused, or text. `absent` passes only when one readable, complete, settled, unscoped, full-depth accessibility capture has zero matches. This command checks the current condition without polling.',
   find: 'Find by text/label/value/role/id and run action; the action defaults to click. The role locator matches snapshot kind vocabulary (button, text, text-field, switch, ...); pre-reconciliation leaf spellings (statictext, edittext, textview) stay accepted on the nodes that carried them during a deprecation window. The focus and type actions aim at a text field: the match or the field holding it, even beside other fields, or else the one enabled on-screen field inside the match. Several enabled on-screen fields inside the match refuse with AMBIGUOUS_MATCH and the field candidates, and a disabled target refuses with reason target_disabled. Web text boxes are not recognized as text fields.',
   gesture:
-    'Perform a structured pan, fling, swipe, pinch, rotate, transform, tap, or drag gesture. Each gesture kind has its own inputs. A tap touches 2 to 5 points at once; count and pauseMs control repetition. A drag takes a source and a destination ref or selector and holds the source down for 800 ms by default before carrying it over, which is how a list item changes position or a drop target is hit. Settle observes the UI once after the last repetition and compares with the last observed tree.',
+    'Perform a structured pan, fling, swipe, pinch, rotate, transform, tap, drag, or path gesture. Each gesture kind has its own inputs. A tap touches 2 to 5 points at once; count and pauseMs control repetition. A drag takes a source and a destination ref or selector and holds the source down for 800 ms by default before carrying it over, which is how a list item changes position or a drop target is hit. A path moves one contact through timed samples, so it can reverse, pause, or curve; it works where drag works. Settle observes the UI once after the last repetition and compares with the last observed tree.',
 } as const;
 
 type InteractionCommandName = keyof typeof interactionCommandDescriptions;
@@ -242,7 +244,23 @@ const gestureFields = {
     'Element to pinch, as an @ref or selector; the pinch centers on it, in place of origin.',
   ),
   degrees: numberField('Rotation in degrees.'),
-  durationMs: integerField('Pan/transform duration.', { min: 16, max: 10_000 }),
+  durationMs: integerField('Pan, transform, or path duration.', { min: 16, max: 10_000 }),
+  samples: jsonSchemaField<unknown>({
+    type: 'array',
+    description:
+      'Path samples for one contact: 2 to 256 points with whole-millisecond offsetMs from touch-down. Offsets start at 0, strictly increase, and end at durationMs. A repeated point at a later offset holds the contact there.',
+    items: {
+      type: 'object',
+      properties: {
+        offsetMs: { type: 'integer', minimum: 0 },
+        point: pointSchema('Contact position at offsetMs.'),
+      },
+      required: ['offsetMs', 'point'],
+      additionalProperties: false,
+    },
+    minItems: 2,
+    maxItems: 256,
+  }),
   pointerCount: integerField('Pan touch pointer count (1 or 2).', { min: 1, max: 2 }),
   points: pointArrayField('Tap contact points, held together for holdMs.', {
     min: GESTURE_TAP_MIN_CONTACTS,

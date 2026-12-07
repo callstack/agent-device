@@ -49,6 +49,7 @@ export const GESTURE_FLAGS_BY_KIND = {
   rotate: [],
   transform: [],
   drag: [],
+  path: [],
 } as const satisfies Record<(typeof GESTURE_KINDS)[number], readonly GestureFlagKey[]>;
 
 /** The `.ad` refusal for a gesture line that carries a flag its kind does not read. */
@@ -146,6 +147,11 @@ const PUBLIC_GESTURE_SYNTAX: Record<GestureSyntaxKey, PublicGestureSyntax> = {
     max: 10,
     pairs: true,
     usage: 'gesture tap accepts 4 to 10 arguments: x1 y1 x2 y2 [x3 y3 [x4 y4 [x5 y5]]]',
+  },
+  'gesture path': {
+    max: 1,
+    min: 1,
+    usage: 'gesture path accepts 1 argument: a JSON object with durationMs and samples',
   },
   'gesture drag': {
     max: 5,
@@ -287,6 +293,21 @@ export function gesturePayloadFromPositionals(
   const kind = positionals[0];
   const args = positionals.slice(1);
   switch (kind) {
+    case 'path': {
+      assertGestureArity('gesture path', args);
+      let payload: unknown;
+      try {
+        payload = JSON.parse(args[0]!);
+      } catch {
+        throw new AppError('INVALID_ARGS', 'gesture path expects a JSON object', {
+          hint: `Example: gesture path '{"durationMs":500,"samples":[{"offsetMs":0,"point":{"x":100,"y":200}},{"offsetMs":500,"point":{"x":100,"y":400}}]}'`,
+        });
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new AppError('INVALID_ARGS', 'gesture path expects a JSON object');
+      }
+      return readGesturePayload({ ...payload, kind });
+    }
     case 'pan': {
       assertGestureArity('gesture pan', args);
       const { origin, delta } = readOriginDelta(args);
@@ -392,6 +413,8 @@ export function pinchElementFromPositionals(positionals: readonly string[]): str
 /** Serializes structured gesture input for `.ad` recordings. */
 export function gesturePayloadToPositionals(input: GesturePayload): string[] {
   switch (input.kind) {
+    case 'path':
+      return [input.kind, JSON.stringify({ durationMs: input.durationMs, samples: input.samples })];
     case 'pan':
       return compact([
         input.kind,
@@ -459,6 +482,10 @@ export function swipePayloadFromPositionals(
 /** The only public gesture interpretation point. */
 export function normalizePublicGesture(input: GesturePayload): NormalizedPublicGesture {
   switch (input.kind) {
+    case 'path':
+      return {
+        gesture: { intent: 'path', durationMs: input.durationMs, samples: input.samples },
+      };
     case 'pan':
       return {
         gesture: {

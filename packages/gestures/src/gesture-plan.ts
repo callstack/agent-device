@@ -9,6 +9,7 @@ import {
   splitViewUnavailableError,
   type SplitViewSwipePreset,
   type SwipePreset,
+  pathTimeline,
 } from '@agent-device/contracts/scroll-gesture';
 import {
   DEFAULT_DRAG_DESTINATION_HOLD_MS,
@@ -100,6 +101,18 @@ export function buildGesturePlan(
   const frame = normalizeViewport(viewport);
   const profile = gesturePlatformProfile(platform);
   switch (input.intent) {
+    case 'path': {
+      const samples = pathTimeline(input.samples, input.durationMs);
+      assertSamplesInViewport(samples, frame, { intent: 'path', pointerId: 0 });
+      return {
+        topology: 'single',
+        intent: 'pan',
+        executionProfile: 'timed-pan',
+        durationMs: input.durationMs,
+        viewport: frame,
+        pointers: [{ pointerId: 0, samples }],
+      };
+    }
     case 'fling':
       return buildFlingPlan(input, frame, platform);
     case 'pan':
