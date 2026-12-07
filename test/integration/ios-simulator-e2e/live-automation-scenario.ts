@@ -93,7 +93,9 @@ export async function assertAutomationInput(context: LiveContext): Promise<void>
 
   await assertWaitSelector(context, 'id="automation-open-sheet" visible=true');
   await runStep(context, 'open fixture sheet', ['click', 'id="automation-open-sheet"']);
-  await assertWaitText(context, 'Automation sheet');
+  // The lab's "Open automation sheet" label satisfies a text wait, and the sheet's own controls
+  // exist while it still slides in. Only the marker that onShow renders proves the presentation ended.
+  await assertWaitSelector(context, 'id="automation-sheet-presented"');
   await runStep(context, 'close fixture sheet', ['click', 'id="automation-close-sheet"']);
   await assertWaitText(context, 'Automation lab');
   const absentSheet = await runStep(context, 'assert closed fixture sheet is absent', [

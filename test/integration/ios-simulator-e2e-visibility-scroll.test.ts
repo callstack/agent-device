@@ -110,6 +110,34 @@ test('an unsettled miss waits for the surface to settle and re-reads at the same
   assert.deepEqual(log, ['probe 1', 'scroll down 0.75', 'probe 2', 'settle', 'probe 3']);
 });
 
+test('a visible read on a moving surface settles and re-reads before the search trusts it', async () => {
+  // CI shape: the read after a scroll found the target visible while its stabilization never went
+  // quiet, and the click that trusted it landed on a list that was still moving.
+  const visibleWhileMoving: CliJsonResult = {
+    json: { success: true, data: { pass: true, ...UNSETTLED } },
+    status: 0,
+    stderr: '',
+    stdout: '',
+  };
+  const probes = [result(1, { reason: 'selector_not_found' }), visibleWhileMoving, result(0)];
+  const log: string[] = [];
+
+  await searchForVisibleElement('id="target"', {
+    probeVisibility: async (probe) => {
+      log.push(`probe ${probe}`);
+      return probes.shift() ?? result(1);
+    },
+    settle: async () => {
+      log.push('settle');
+    },
+    scroll: async (step) => {
+      log.push(`scroll ${step.direction} ${step.amount}`);
+    },
+  });
+
+  assert.deepEqual(log, ['probe 1', 'scroll down 0.75', 'probe 2', 'settle', 'probe 3']);
+});
+
 test('a forward scroll that overshoots the element is recovered by scrolling back', async () => {
   // Measured on an iOS 26 simulator under host load: one `scroll down 0.75` moved content 852 pt
   // instead of its usual 439-505 pt, which carried a one-row target past the viewport.

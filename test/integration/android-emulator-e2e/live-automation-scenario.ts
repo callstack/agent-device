@@ -70,7 +70,14 @@ export async function assertAutomationSystem(
   context: LiveContext,
   steps: AutomationScenarioSteps = automationScenarioSteps,
 ): Promise<void> {
-  const { assertElementText, assertWaitText, runStep, verifyBehavior, verifyCommand } = steps;
+  const {
+    assertElementText,
+    assertWaitSelector,
+    assertWaitText,
+    runStep,
+    verifyBehavior,
+    verifyCommand,
+  } = steps;
   await assertElementText(context, 'id="automation-event-name"', 'cold.start');
   await assertElementText(
     context,
@@ -88,7 +95,9 @@ export async function assertAutomationSystem(
     'click',
     'id="automation-continue-catalog"',
   ]);
-  await assertWaitText(context, 'Catalog');
+  // Text waits match substrings of the screen being left ("Continue to catalog", the Settings tab,
+  // "Open automation lab"), so each navigation waits for the destination's own title instead.
+  await assertWaitSelector(context, 'id="catalog-title"');
   const catalogSnapshot = await runStep(context, 'capture Android catalog navigation', [
     'snapshot',
     '-i',
@@ -100,16 +109,16 @@ export async function assertAutomationSystem(
   const settingsRef = settingsTab?.ref;
   assert.ok(typeof settingsRef === 'string', JSON.stringify(catalogSnapshot.json));
   await runStep(context, 'open Settings tab', ['click', `@${settingsRef}`]);
-  await assertWaitText(context, 'Settings');
+  await assertWaitSelector(context, 'id="settings-title"');
   await runStep(context, 'open automation lab', ['click', 'id="open-automation-lab"']);
-  await assertWaitText(context, 'Automation lab');
+  await assertWaitSelector(context, 'id="automation-title"');
 
   await assertHumanSnapshotCompaction(context);
   await runStep(context, 'return to automation lab after snapshot compaction check', [
     'click',
     'id="open-automation-lab"',
   ]);
-  await assertWaitText(context, 'Automation lab');
+  await assertWaitSelector(context, 'id="automation-title"');
 
   const snapshot = await runStep(context, 'capture Android automation tree', ['snapshot', '-i']);
   const eventName = requireAndroidResourceId(snapshot, 'automation-event-name');
@@ -161,7 +170,7 @@ export async function assertAutomationSystem(
   verifyCommand(context, C.find, 'find observes the automation landmark');
 
   await runStep(context, 'open Android fixture modal', ['click', 'id="automation-open-sheet"']);
-  await assertWaitText(context, 'Automation sheet');
+  await assertWaitSelector(context, 'id="automation-sheet-presented"');
   await runStep(context, 'close Android fixture modal', ['click', 'id="automation-close-sheet"']);
   await assertWaitText(context, 'Automation lab');
   const absentModal = await runStep(context, 'assert closed Android modal is absent', [
