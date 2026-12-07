@@ -48,8 +48,8 @@ import type {
   RunnerContext,
 } from '@agent-device/contracts/interactor-types';
 import {
+  ALERT_LABEL_UNSUPPORTED_DETAILS,
   ALERT_LABEL_UNSUPPORTED_MESSAGE,
-  ALERT_REFUSAL_REASONS,
 } from '@agent-device/contracts/alert-contract';
 import { AppError } from '@agent-device/kernel/errors';
 import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
@@ -67,8 +67,7 @@ function androidHelperSessionScope(appBundleId: string | undefined): AndroidHelp
 function refuseAlertLabel(options: AlertInteractorOptions | undefined): void {
   if (options?.label === undefined) return;
   throw new AppError('UNSUPPORTED_OPERATION', ALERT_LABEL_UNSUPPORTED_MESSAGE, {
-    reason: ALERT_REFUSAL_REASONS.labelUnsupported.reason,
-    dispatched: 'no',
+    ...ALERT_LABEL_UNSUPPORTED_DETAILS,
   });
 }
 

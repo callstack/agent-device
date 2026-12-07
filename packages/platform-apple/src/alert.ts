@@ -1,5 +1,6 @@
 import {
   ALERT_ACTION_RETRY_MS,
+  ALERT_LABEL_UNSUPPORTED_DETAILS,
   ALERT_LABEL_UNSUPPORTED_MESSAGE,
   ALERT_MIN_READ_BUDGET_MS,
   ALERT_NOT_FOUND_RUNNER_CODE,
@@ -54,8 +55,7 @@ function runAppleAlert(
   if (isMacOs(device)) {
     if (options?.label !== undefined) {
       throw new AppError('UNSUPPORTED_OPERATION', ALERT_LABEL_UNSUPPORTED_MESSAGE, {
-        reason: ALERT_REFUSAL_REASONS.labelUnsupported.reason,
-        dispatched: 'no',
+        ...ALERT_LABEL_UNSUPPORTED_DETAILS,
       });
     }
     const target =

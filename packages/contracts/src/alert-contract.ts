@@ -102,6 +102,10 @@ export const ALERT_REFUSAL_REASONS = {
 /** The refusal an alert backend without label choice raises for `--label`, before it presses anything. */
 export const ALERT_LABEL_UNSUPPORTED_MESSAGE =
   'alert --label is supported only through the Apple XCTest runner';
+export const ALERT_LABEL_UNSUPPORTED_DETAILS = {
+  reason: ALERT_REFUSAL_REASONS.labelUnsupported.reason,
+  dispatched: 'no',
+} as const;
 
 /** What an `alert get` capture resolved to, typed so clients switch on states, not messages. */
 export type AlertStatusKind = 'visible' | 'none' | 'undecided';
