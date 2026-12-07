@@ -76,6 +76,9 @@ function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParse
 
 function formatAbsentSelectorMessage(selectorArgs: string[]): string {
   const raw = selectorArgs.join(' ');
+  if (/^text(?:\s|$)/.test(raw)) {
+    return `wait absent requires a selector. To wait for exact text to disappear, use a text= selector, for example wait absent 'text="Refreshing content"'. The wait text command matches a substring.`;
+  }
   return raw.length > 0
     ? `wait absent requires one valid selector; received "${raw}". Use wait absent '<selector>' [timeoutMs].`
     : 'wait absent requires <selector> [timeoutMs].';

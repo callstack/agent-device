@@ -200,8 +200,7 @@ export function finalizeParsedArgs(
     (entry) => !isFlagAcceptedForRequest(entry.key, parsed.command, flags.help),
   );
   if (disallowed.length > 0) {
-    const unsupported = disallowed.map((entry) => entry.token);
-    const message = formatUnsupportedFlagMessage(parsed.command, unsupported);
+    const message = formatUnsupportedFlagMessage(parsed.command, disallowed);
     if (strictFlags) {
       throw new AppError('INVALID_ARGS', message);
     }
@@ -515,15 +514,24 @@ function formatUnreadActionFlagMessage(
   return `${command} ${action} does not read ${tokens}. Run \`${command} ${action} --help\` for the options it reads.`;
 }
 
-function formatUnsupportedFlagMessage(command: string | null, unsupported: string[]): string {
+function formatUnsupportedFlagMessage(
+  command: string | null,
+  disallowed: ParsedFlagRecord[],
+): string {
+  const unsupported = disallowed.map(({ token }) => token);
   if (!command) {
     return unsupported.length === 1
       ? `Flag ${unsupported[0]} requires a command that supports it.`
       : `Flags ${unsupported.join(', ')} require a command that supports them.`;
   }
-  return unsupported.length === 1
-    ? `Flag ${unsupported[0]} is not supported for command ${command}.`
-    : `Flags ${unsupported.join(', ')} are not supported for command ${command}.`;
+  const message =
+    unsupported.length === 1
+      ? `Flag ${unsupported[0]} is not supported for command ${command}.`
+      : `Flags ${unsupported.join(', ')} are not supported for command ${command}.`;
+  const hints = getCommandSchema(command)?.text.refusedFlagHints;
+  if (!hints) return message;
+  const details = new Set(disallowed.map(({ key }) => hints[key]).filter(Boolean));
+  return details.size > 0 ? [message, ...details].join(' ') : message;
 }
 
 // Usage text lives in cli-help.ts, which pulls the full command schema surface.
