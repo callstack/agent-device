@@ -59,6 +59,16 @@ extension RunnerAlertLabelVocabulary {
     // Location.
     ("Allow While Using App", "使用App时允许"),
     ("Allow Once", "允许一次"),
+    // The China-only wireless-data prompt (允许“App”使用无线数据？). Its grants are full
+    // network 无线局域网与蜂窝网络 and Wi-Fi-only 仅限无线局域网. iOS words them in CoreTelephony's
+    // DataUsage~iphone table (WLAN_AND_CELLULAR, WLAN_ONLY), which the OS-string read's prompt
+    // tables leave out, and a device's runner cannot read OS string files, so the devices that
+    // show the prompt rank the grants from this table alone.
+    // The full grant ranks like Allow; the Wi-Fi-only grant stays unmapped so accept keeps
+    // ranking the fuller grant deterministically instead of refusing two equal ranks, the way a
+    // lasting grant outranks a one-time grant. The evidence doc attributes the row to the
+    // zh-Hans device run that shows it.
+    ("Allow", "无线局域网与蜂窝网络"),
     // General-purpose prompt buttons.
     ("OK", "好"),
     ("Cancel", "取消"),
