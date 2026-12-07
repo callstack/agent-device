@@ -467,6 +467,14 @@ function parseReplayScriptLine(line: string): SessionAction | null {
     return action;
   }
 
+  if (command === 'find') {
+    // #4685: a recorded `--first`/`--last` replays with the same positional choice.
+    const parsed = parseReplayCommandFlags(command, args);
+    Object.assign(action.flags, parsed.flags);
+    action.positionals = parsed.positionals;
+    return action;
+  }
+
   if (command === 'scroll' || command === 'wait') {
     // #3197: these two commands carry their own flags in the script grammar, so
     // a script can hunt for an off-screen target (`scroll down --until <selector>`)
