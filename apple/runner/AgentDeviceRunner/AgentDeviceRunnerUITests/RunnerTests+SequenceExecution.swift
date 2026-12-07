@@ -47,14 +47,14 @@ extension RunnerTests {
     // without a touch frame, as a synthesized `tap` command does.
     let firstStep = steps[0]
     var firstFrame: TouchVisualizationFrame?
-    var firstStepRefusal: RunnerCoordinateRefusal?
+    var firstStepRefusal: RunnerUnsupportedOperationRefusal?
     if let x = firstStep.x, let y = firstStep.y {
       if let synthesizedContext {
         firstFrame = touchVisualizationFrame(point: SurfacePoint(CGPoint(x: x, y: y)), context: synthesizedContext)
       } else {
         do {
           firstFrame = try resolvedTouchVisualizationFrame(app: activeApp, x: x, y: y)
-        } catch let refusal as RunnerCoordinateRefusal {
+        } catch let refusal as RunnerUnsupportedOperationRefusal where refusal.kind == .coordinate {
           if synthesizedKind(forSequenceStep: firstStep) == nil {
             firstStepRefusal = refusal
           }
@@ -238,7 +238,7 @@ extension RunnerTests {
         default:
           return try tapAt(app: activeApp, x: x, y: y)
         }
-      } catch let refusal as RunnerCoordinateRefusal {
+      } catch let refusal as RunnerUnsupportedOperationRefusal where refusal.kind == .coordinate {
         return .unsupported(message: refusal.message, hint: refusal.hint)
       }
     }

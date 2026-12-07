@@ -574,7 +574,7 @@ extension RunnerTests {
   /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
   /// simulator, its only tap route. XCTest event synthesis spends about 280 ms per tap waiting on its
   /// own round trip; this contact returns once the finger lifts. A contact that cannot be prepared,
-  /// or that never went down, sent nothing: it throws `RunnerGestureNotSent`, because
+  /// or that never went down, sent nothing: it throws a gesture-not-sent refusal, because
   /// that is a broken simulator runtime, which no XCTest gesture may hide. A contact that went down
   /// and then failed may have reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing
   /// repeats it. Nil: the deadline passed before the contact.
@@ -617,8 +617,9 @@ extension RunnerTests {
   static let simulatorHIDRefusalHint =
     "Restart the simulator. If the failure persists, rebuild the runner."
 
-  static func simulatorHIDTapRefusal(reason: String) -> RunnerGestureNotSent {
-    RunnerGestureNotSent(
+  static func simulatorHIDTapRefusal(reason: String) -> RunnerUnsupportedOperationRefusal {
+    RunnerUnsupportedOperationRefusal(
+      kind: .gestureNotSent,
       message: "simulator tap could not send a touchscreen HID contact: \(reason)",
       hint: simulatorHIDRefusalHint
     )
