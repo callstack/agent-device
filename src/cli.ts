@@ -442,9 +442,9 @@ async function resolveRunContextOrExit(
       materializes: shouldMaterializeRemoteConnection(base.command),
       command: base.command,
     });
-    const { resolveCloudAdmission } = await import('./cli/connection/active-connection.ts');
+    const cloud = await import('./cli/connection/active-connection.ts');
     const cloudSession = defaults?.cloudSession;
-    const admitConnection = await resolveCloudAdmission({
+    const admitConnection = await cloud.resolveCloudAdmission({
       releaseProxyFrontLease: (state, attachment) =>
         import('./cli/connection/proxy-front-release.ts').then((module) =>
           module.releaseExpiredProxyFrontLease(base.host, state, attachment),
@@ -454,7 +454,7 @@ async function resolveRunContextOrExit(
       forget: effectiveFlags.forget,
       stateDir: daemonPaths.baseDir,
       host: base.host,
-      session: defaults?.claimed?.session ?? effectiveFlags.session ?? flags.session,
+      session: cloud.pickAdmissionSession(defaults, effectiveFlags.session, flags.session),
       binding: cloudSession,
       remoteConfig: effectiveFlags.remoteConfig,
       remoteRoute: [

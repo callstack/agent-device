@@ -28,6 +28,14 @@ type ReleaseProxyFrontLease = (
   attachment: ProxyFrontAttachment,
 ) => Promise<void>;
 
+export function pickAdmissionSession(
+  defaults: { claimed?: { session?: string } | null } | null,
+  effectiveSession: string | undefined,
+  flagSession: string | undefined,
+): string | undefined {
+  return defaults?.claimed?.session ?? effectiveSession ?? flagSession;
+}
+
 export async function resolveCloudAdmission(options: {
   /** Ends the lease of an expired proxy front, through the hosted daemon that issued it. */
   releaseProxyFrontLease?: ReleaseProxyFrontLease;
