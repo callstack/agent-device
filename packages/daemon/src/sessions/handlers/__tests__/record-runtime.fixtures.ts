@@ -142,6 +142,7 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
   const owner = localRuntimeOwner(session.device.platform);
   let currentOutPath = '';
   let currentClientOutPath: string | undefined;
+  const skipOverlay: Mock<() => void> = vi.fn();
   const handle = {
     inspect: () => ({
       backend: 'adb screenrecord',
@@ -157,7 +158,7 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
-    skipOverlay: vi.fn(),
+    skipOverlay,
     finish: vi.fn(async (_progress?: DurableCaptureProgress) => {
       if (options.finishError) throw options.finishError;
       return {
