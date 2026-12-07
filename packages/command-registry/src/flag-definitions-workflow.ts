@@ -301,7 +301,7 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--first',
     usageDescription: 'Find: pick the first match when ambiguous',
     projectConfig: true,
-    recorded: false,
+    recorded: true,
   },
   {
     key: 'findLast',
@@ -310,7 +310,7 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--last',
     usageDescription: 'Find: pick the last match when ambiguous',
     projectConfig: true,
-    recorded: false,
+    recorded: true,
   },
   {
     key: 'out',

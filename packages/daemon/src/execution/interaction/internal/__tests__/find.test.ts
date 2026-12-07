@@ -595,7 +595,8 @@ test('handleFindCommands forwards internal interaction flags only to delegated c
 
   expect(response.ok).toBe(true);
   expect(invokeCalls[0]!.flags?.postGestureStabilization).toBe(true);
-  expect(session.actions.at(-1)?.flags).toEqual({});
+  // `--first` is part of the step (#4685); the internal stabilization flag is not.
+  expect(session.actions.at(-1)?.flags).toEqual({ findFirst: true });
 });
 
 test('handleFindCommands click omits refsGeneration — a mutating find never issues a pinnable ref (ADR 0014)', async () => {
