@@ -67,7 +67,8 @@ export type LaunchConfirmationPort = Readonly<{
   awaitAlert(): Promise<Record<string, unknown> | undefined>;
   /** One presence read after an attempted accept. */
   readAlert(): Promise<Record<string, unknown> | undefined>;
-  acceptAlert(): Promise<unknown>;
+  /** Presses the confirmation's open button, by its label when the runner named one. */
+  acceptAlert(label: string | undefined): Promise<unknown>;
   /** The installed app that owns the launch URL's scheme, when exactly one does. */
   resolveUrlOwner(): Promise<string | undefined>;
 }>;
@@ -127,8 +128,9 @@ async function acceptConfirmation(
   port: LaunchConfirmationPort,
   original: Record<string, unknown>,
 ): Promise<LaunchConfirmationAttempt> {
+  const openLabel = readOpenLabel(original);
   for (;;) {
-    const failure = await port.acceptAlert().then(
+    const failure = await port.acceptAlert(openLabel).then(
       () => undefined,
       (error: unknown) => ({ error }),
     );
@@ -195,6 +197,15 @@ function isLaunchConfirmation(alert: Record<string, unknown>): boolean {
   return alert['launchConfirmationPrompt'] === true;
 }
 
+/**
+ * The open button's label in the device's language, which the accept presses by name: an unlabeled
+ * accept ranks English labels only, so a localized confirmation would refuse it.
+ */
+function readOpenLabel(alert: Record<string, unknown>): string | undefined {
+  const label = alert['launchConfirmationOpenLabel'];
+  return typeof label === 'string' && label.trim().length > 0 ? label : undefined;
+}
+
 /** A failed step leaves the open unanswered; the failure is reported, not thrown. */
 function unreadable(step: LaunchConfirmationStep): (error: unknown) => LaunchConfirmationAttempt {
   return (error) => {
@@ -255,7 +266,8 @@ export function createLaunchConfirmationPort(
         awaitAlert({ ...target, timeoutMs: LAUNCH_CONFIRMATION_PRESENTATION_TIMEOUT_MS }),
       ),
     readAlert: async () => await alertIfPresent(readAlert(target)),
-    acceptAlert: async () => await acceptAlert(target),
+    acceptAlert: async (label) =>
+      await acceptAlert(label === undefined ? target : { ...target, label }),
     resolveUrlOwner: async () =>
       await resolveIosSimulatorDeepLinkBundleId(device, url, {
         timeoutMs: URL_OWNER_LOOKUP_TIMEOUT_MS,

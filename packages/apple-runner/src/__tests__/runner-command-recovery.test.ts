@@ -217,6 +217,32 @@ test('a journaled RUNNER_BUSY is classified exactly like a live one', async () =
   assert.equal(invalidate.mock.calls.length, 0);
 });
 
+test('a journaled alert choice refusal keeps the alert it saw, like a live one', async () => {
+  const { result } = await runRecovery({
+    script: [
+      {
+        kind: 'ok',
+        data: {
+          lifecycleState: 'failed',
+          lifecycleErrorCode: 'ALERT_BUTTON_NOT_FOUND',
+          lifecycleErrorMessage: 'alert accept recognized no button label',
+          lifecycleErrorAlertTitle: '„Runner“ möchte dir Mitteilungen senden',
+          lifecycleErrorAlertButtons: ['Nicht erlauben', 'Erlauben'],
+        },
+      },
+    ],
+  });
+
+  await assert.rejects(result, (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'alert_button_not_found');
+    assert.equal(error.details?.dispatched, 'no');
+    assert.equal(error.details?.alertTitle, '„Runner“ möchte dir Mitteilungen senden');
+    assert.deepEqual(error.details?.alertButtons, ['Nicht erlauben', 'Erlauben']);
+    return true;
+  });
+});
+
 test('a journaled RUNNER_WEDGED keeps its fatal code and stays unretriable', async () => {
   const { result } = await runRecovery({
     script: [

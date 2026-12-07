@@ -346,12 +346,26 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 `HARDWARE_CONTROL_UNAVAILABLE` before pressing anything.
 
 An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
-button to activate. Without it, the runner ranks English labels only. When no button ranks or
-carries the label, the runner returns `ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally
-or carry the label, it returns `ALERT_BUTTON_AMBIGUOUS`. Both refusals activate nothing and carry
-`alertTitle` and `alertButtons`, the labels of the alert's enabled buttons. The host publishes them
-as `details.alertTitle` and `details.alertButtons` with `details.reason` `alert_button_not_found` or
-`alert_button_ambiguous` and `details.dispatched: "no"`.
+button to activate. Without it, the runner ranks English labels only; the one other choice is the
+close element of a popover marked "dismiss popup", for `dismiss`. With `text`, the runner looks only
+at SpringBoard's own blocking system alert, never at an app's alert, and refuses a modal mirrored
+from a remote host as `ALERT_UNRESOLVED`. It matches the alert's enabled buttons before it checks
+hittability. When no button ranks or carries the label, the runner returns
+`ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally or carry the label, it returns
+`ALERT_BUTTON_AMBIGUOUS`. Both refusals activate nothing and carry `alertTitle` and `alertButtons`,
+the labels of the alert's enabled buttons. The host publishes them as `details.alertTitle` and
+`details.alertButtons` with `details.reason` `alert_button_not_found` or `alert_button_ambiguous`
+and `details.dispatched: "no"`. A lifecycle status of such a refusal carries them as
+`lifecycleErrorAlertTitle` and `lifecycleErrorAlertButtons`.
+
+Right before the tap, the runner reads the alert again. When its title, content or buttons changed,
+or the chosen button is gone, disabled or relabeled, it returns `ALERT_BUTTON_NOT_FOUND` and taps
+nothing. After a tap with `text`, only a gone alert is a success; changed content returns
+`ALERT_CONFIRMATION_UNAVAILABLE`.
+
+An `alert` `get` on SpringBoard's `Open in “<App>”?` launch confirmation returns
+`launchConfirmationPrompt: true` and `launchConfirmationOpenLabel`, the open button's label in the
+simulator's language. `open --launch-url` presses that button with `accept` and `text`.
 
 `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
 

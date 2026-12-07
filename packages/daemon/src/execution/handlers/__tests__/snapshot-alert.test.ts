@@ -117,22 +117,25 @@ test('alert refuses an unknown subaction instead of reading the alert', async ()
   expect(sessionStore.get(sessionName)?.actions).toEqual([]);
 });
 
-test('alert accept --label hands the runner the exact button label', async () => {
-  const sessionStore = makeSessionStore();
-  const sessionName = 'ios-sim';
-  sessionStore.publish(sessionName, makeSession(sessionName));
+test.each(['accept', 'dismiss'] as const)(
+  'alert %s --label hands the runner the exact button label',
+  async (action) => {
+    const sessionStore = makeSessionStore();
+    const sessionName = 'ios-sim';
+    sessionStore.publish(sessionName, makeSession(sessionName));
 
-  const response = await handleSnapshotCommands(sessionName, sessionStore, ['accept'], {
-    label: 'Nicht erlauben',
-  });
+    const response = await handleSnapshotCommands(sessionName, sessionStore, [action], {
+      label: 'Nicht erlauben',
+    });
 
-  expect(response?.ok).toBe(true);
-  expect(mockRunnerCommand.mock.calls[0]?.[1]).toMatchObject({
-    command: 'alert',
-    action: 'accept',
-    text: 'Nicht erlauben',
-  });
-});
+    expect(response?.ok).toBe(true);
+    expect(mockRunnerCommand.mock.calls[0]?.[1]).toMatchObject({
+      command: 'alert',
+      action,
+      text: 'Nicht erlauben',
+    });
+  },
+);
 
 test('alert --label refuses get, wait and a blank label before reaching the device', async () => {
   const sessionStore = makeSessionStore();

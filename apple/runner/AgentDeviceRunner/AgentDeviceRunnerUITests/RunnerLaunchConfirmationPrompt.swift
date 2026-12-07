@@ -43,11 +43,9 @@ struct RunnerLaunchConfirmationPrompt {
     recognizedWording(title: title, buttons: buttons) != nil
   }
 
-  /// The open button for `accept` and the cancel button for `dismiss`, or nil when the alert is not
-  /// the confirmation.
-  func buttonIndex(title: String, buttons: [String], action: String) -> Int? {
-    guard let wording = recognizedWording(title: title, buttons: buttons) else { return nil }
-    return buttons.map(Self.normalized).firstIndex(of: action == "accept" ? wording.open : wording.cancel)
+  /// The label of the confirmation's open button, or nil when the alert is not the confirmation.
+  func openLabel(title: String, buttons: [String]) -> String? {
+    recognizedWording(title: title, buttons: buttons)?.open
   }
 
   private func recognizedWording(title: String, buttons: [String]) -> (title: NSRegularExpression, open: String, cancel: String)? {

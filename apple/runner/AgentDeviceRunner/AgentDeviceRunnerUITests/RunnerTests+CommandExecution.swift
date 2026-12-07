@@ -630,9 +630,13 @@ extension RunnerTests {
       let deadline = alertDeadline ?? Date().addingTimeInterval(
         Self.alertCommandTimeout(timeoutMs: command.timeoutMs)
       )
-      switch resolveAlert(app: activeApp, deadline: deadline) {
+      let label = action == "accept" || action == "dismiss" ? command.text : nil
+      let resolution = label == nil
+        ? resolveAlert(app: activeApp, deadline: deadline)
+        : resolveSystemAlert(deadline: deadline)
+      switch resolution {
       case .resolved(let alert):
-        return try handleAlert(alert, action: action, label: command.text, deadline: deadline)
+        return try handleAlert(alert, action: action, label: label, deadline: deadline)
       case .absent:
         // Typed so the host retries on absence alone: a transport or runner failure carries no
         // code and must not be mistaken for "no alert yet" (ALERT_NOT_FOUND_RUNNER_CODE).

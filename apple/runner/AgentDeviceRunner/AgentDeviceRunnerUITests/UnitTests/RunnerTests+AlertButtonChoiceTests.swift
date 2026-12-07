@@ -173,109 +173,97 @@ extension RunnerTests {
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
 extension RunnerTests {
+  private var declineChoiceAnswer: String { app.staticTexts["agent-device-alert-decline-answer"].label }
+
+  /// Launches the tracking-shaped fixture alert and answers it once. The app stays up so the test
+  /// reads which button it answered; `endDeclineChoiceFixture` ends it.
+  @MainActor
+  private func answerDeclineChoiceAlert(
+    _ arguments: [String], action: String, label: String? = nil
+  ) throws -> (actionLabels: [String], response: Response) {
+    app.launchArguments = arguments
+    app.launch()
+    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    // Resolution is a pure read; a contended hosted simulator can spend far more than the 10 s
+    // command timeout on it, so it runs under the sibling fixtures' resolution allowance.
+    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
+    let actionLabels = alert.actions.map(\.label)
+    let response = try handleAlert(
+      alert, action: action, label: label,
+      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
+    )
+    return (actionLabels, response)
+  }
+
+  @MainActor
+  private func endDeclineChoiceFixture() {
+    invalidateCachedTarget(reason: "unit_test_cleanup")
+    app.terminate()
+  }
+
   /// The reporter's scenario end to end: `alert dismiss` on the App Tracking Transparency prompt,
   /// whose affirmative button is the last one. The command's own report was `dismissed` either
   /// way, so the canary — which button the app actually answered — is the assertion that matters
   /// (#3627).
   @MainActor
   func testAlertDismissAnswersTheTrackingPromptDeclineAndNeverAuthorizes() throws {
-    app.launchArguments = ["--agent-device-alert-decline-choice"]
-    app.launch()
-    defer {
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
-    // Resolution is a pure read; a contended hosted simulator can spend far more than the 10 s
-    // command timeout on it, so it runs under the sibling fixtures' resolution allowance.
-    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-    XCTAssertEqual(alert.actions.map(\.label).last, "Allow", "the fixture keeps the affirmative button last")
-
-    let response = try handleAlert(
-      alert,
-      action: "dismiss",
-      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
-    )
-
+    defer { endDeclineChoiceFixture() }
+    let (actionLabels, response) = try answerDeclineChoiceAlert(["--agent-device-alert-decline-choice"], action: "dismiss")
+    XCTAssertEqual(actionLabels.last, "Allow", "the fixture keeps the affirmative button last")
     XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Declined")
+    XCTAssertEqual(declineChoiceAnswer, "Declined")
   }
 
   /// A prompt carrying no button the decline list recognizes has no decline to name: `dismiss`
-  /// must refuse with the typed code and tap nothing, and the canary proves the prompt stayed
-  /// unanswered (#3627).
+  /// must refuse with the typed code, name the alert and its buttons, and tap nothing (#3627).
   @MainActor
   func testAlertDismissRefusesAnAffirmativeOnlyPromptWithoutActivatingIt() throws {
-    app.launchArguments = ["--agent-device-alert-decline-choice", "--agent-device-alert-affirmative-only"]
-    app.launch()
-    defer {
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-
-    let response = try handleAlert(
-      alert,
-      action: "dismiss",
-      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
+    defer { endDeclineChoiceFixture() }
+    let (_, response) = try answerDeclineChoiceAlert(
+      ["--agent-device-alert-decline-choice", "--agent-device-alert-affirmative-only"], action: "dismiss"
     )
-
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, "ALERT_BUTTON_NOT_FOUND")
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
     XCTAssertEqual(response.error?.alertTitle, "“Runner” Would Like to Track Your Activity")
     XCTAssertEqual(response.error?.alertButtons, ["Allow", "OK"])
     XCTAssertTrue(response.error?.hint?.contains("alert dismiss --label") == true, String(describing: response.error?.hint))
-    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
+    XCTAssertEqual(declineChoiceAnswer, "Unanswered")
   }
 
-  /// `--label` takes the named button whatever the action ranks: `accept` with the decline's label
+  /// A label takes the named button whatever the action ranks: `accept` with the decline's label
   /// answers the decline, which the app's own canary confirms.
   @MainActor
   func testAlertLabelActivatesTheNamedButtonWhateverItRanks() throws {
-    app.launchArguments = ["--agent-device-alert-decline-choice"]
-    app.launch()
-    defer {
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-
-    let response = try handleAlert(
-      alert,
-      action: "accept",
-      label: "Ask App Not to Track",
-      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
+    defer { endDeclineChoiceFixture() }
+    let (_, response) = try answerDeclineChoiceAlert(
+      ["--agent-device-alert-decline-choice"], action: "accept", label: "Ask App Not to Track"
     )
-
     XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Declined")
+    XCTAssertEqual(declineChoiceAnswer, "Declined")
   }
 
   /// A label no enabled button carries refuses with the alert's buttons and taps nothing.
   @MainActor
   func testAlertLabelThatNoButtonCarriesRefusesWithoutActivating() throws {
-    app.launchArguments = ["--agent-device-alert-decline-choice"]
-    app.launch()
-    defer {
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-
-    let response = try handleAlert(
-      alert,
-      action: "dismiss",
-      label: "Nicht erlauben",
-      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
+    defer { endDeclineChoiceFixture() }
+    let (_, response) = try answerDeclineChoiceAlert(
+      ["--agent-device-alert-decline-choice"], action: "dismiss", label: "Nicht erlauben"
     )
-
-    XCTAssertFalse(response.ok)
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
     XCTAssertEqual(response.error?.alertButtons, ["Ask App Not to Track", "Allow"])
-    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
+    XCTAssertEqual(declineChoiceAnswer, "Unanswered")
+  }
+
+  /// A label addresses SpringBoard's system alert only, so the app's own alert under it is no target.
+  @MainActor
+  func testAlertLabelNeverResolvesTheAppsOwnAlert() throws {
+    defer { endDeclineChoiceFixture() }
+    app.launchArguments = ["--agent-device-alert-decline-choice"]
+    app.launch()
+    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    guard case .absent = resolveSystemAlert(deadline: Date().addingTimeInterval(RunnerTests.alertResolutionAllowance)) else {
+      return XCTFail("the app's own alert is not a system alert")
+    }
+    XCTAssertEqual(declineChoiceAnswer, "Unanswered")
   }
 }
 #endif

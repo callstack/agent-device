@@ -7,6 +7,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createAndroidInteractor } from './android.ts';
 import {
   fillAndroid,
+  handleAndroidAlert,
   openAndroidApp,
   scrollAndroid,
   snapshotAndroid,
@@ -22,6 +23,7 @@ vi.mock('@agent-device/platform-android/mechanics', async (importOriginal) => {
     fillAndroid: vi.fn(),
     openAndroidApp: vi.fn(),
     typeAndroid: vi.fn(),
+    handleAndroidAlert: vi.fn(actual.handleAndroidAlert),
   };
 });
 
@@ -150,6 +152,8 @@ test('alert accept and dismiss refuse --label before reading or pressing anythin
       details: { reason: 'alert-label-unsupported', dispatched: 'no' },
     });
   }
+  // The alert leg is where every Android alert read and press starts, so it must not run at all.
+  expect(vi.mocked(handleAndroidAlert)).not.toHaveBeenCalled();
   expect(snapshotAndroidMock).not.toHaveBeenCalled();
 });
 

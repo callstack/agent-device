@@ -30,15 +30,14 @@ extension RunnerTests {
     XCTAssertFalse(RunnerLaunchConfirmationPrompt.unavailable.recognizes(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
   }
 
-  /// `accept` takes the recognized open button and `dismiss` the cancel button; an alert that is
-  /// not the confirmation names neither.
+  /// The confirmation names its open button, which `open --launch-url` presses by label; an alert
+  /// that is not the confirmation names none.
   func testLaunchConfirmationNamesItsOpenAndCancelButtons() {
     let prompt = RunnerLaunchConfirmationPrompt(wordings: Self.launchConfirmationWordings)
     let title = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
-    XCTAssertEqual(prompt.buttonIndex(title: title, buttons: ["Ouvrir", "Annuler"], action: "accept"), 0)
-    XCTAssertEqual(prompt.buttonIndex(title: title, buttons: ["Ouvrir", "Annuler"], action: "dismiss"), 1)
-    XCTAssertNil(prompt.buttonIndex(title: title, buttons: ["Annuler", "Autoriser"], action: "accept"))
-    XCTAssertNil(prompt.buttonIndex(title: "Autoriser «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", buttons: ["Annuler", "Ouvrir"], action: "accept"))
+    XCTAssertEqual(prompt.openLabel(title: title, buttons: [" Ouvrir ", "Annuler"]), "Ouvrir")
+    XCTAssertNil(prompt.openLabel(title: title, buttons: ["Annuler", "Autoriser"]))
+    XCTAssertNil(prompt.openLabel(title: "Autoriser «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", buttons: ["Annuler", "Ouvrir"]))
   }
 }
 #endif
@@ -46,17 +45,19 @@ extension RunnerTests {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
   /// The OS's own SchemeApproval strings supply the wording: a French or Japanese device reads the
-  /// confirmation, and `accept` picks its open button where the English labels cannot.
+  /// confirmation and names its open button, while unlabeled `accept` and `dismiss` still refuse it.
   func testSystemStringsRecognizeAndAnswerTheLocalizedLaunchConfirmation() {
     let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: ["fr-FR", "ja-JP", "fi-FI"])
 
     let french = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
     XCTAssertTrue(prompt.recognizes(title: french, buttons: ["Annuler", "Ouvrir"]))
-    XCTAssertEqual(prompt.buttonIndex(title: french, buttons: ["Annuler", "Ouvrir"], action: "accept"), 1)
-    XCTAssertEqual(prompt.buttonIndex(title: french, buttons: ["Annuler", "Ouvrir"], action: "dismiss"), 0)
+    XCTAssertEqual(prompt.openLabel(title: french, buttons: ["Annuler", "Ouvrir"]), "Ouvrir")
+    for action in ["accept", "dismiss"] {
+      XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Annuler", "Ouvrir"], action: action), .unrecognized, action)
+    }
 
-    XCTAssertEqual(prompt.buttonIndex(title: "“テスト”で開きますか?", buttons: ["キャンセル", "開く"], action: "accept"), 1)
-    XCTAssertEqual(prompt.buttonIndex(title: "Avataanko Testi-apissa?", buttons: ["Kumoa", "Avaa"], action: "accept"), 1)
+    XCTAssertEqual(prompt.openLabel(title: "“テスト”で開きますか?", buttons: ["キャンセル", "開く"]), "開く")
+    XCTAssertEqual(prompt.openLabel(title: "Avataanko Testi-apissa?", buttons: ["Kumoa", "Avaa"]), "Avaa")
 
     XCTAssertFalse(prompt.recognizes(title: "Öffnen in „Test“?", buttons: ["Abbrechen", "Öffnen"]), "German is not preferred")
   }
@@ -145,12 +146,12 @@ extension RunnerTests {
     func alert(owner: XCUIApplication, source: AlertSurfaceSource) -> RunnerAlert {
       RunnerAlert(root: owner, ownerApp: owner, actions: [], source: source, window: nil)
     }
-    XCTAssertTrue(marksLaunchConfirmation(alert(owner: springboard, source: .blockingSystemModal), title: title, items: items))
-    XCTAssertFalse(marksLaunchConfirmation(alert(owner: foreign, source: .appAlert), title: title, items: items))
-    XCTAssertFalse(marksLaunchConfirmation(alert(owner: foreign, source: .blockingSystemModal), title: title, items: items))
-    XCTAssertFalse(marksLaunchConfirmation(alert(owner: springboard, source: .appAlert), title: title, items: items))
-    XCTAssertFalse(
-      marksLaunchConfirmation(alert(owner: springboard, source: .blockingSystemModal), title: "Allow Test App?", items: items)
+    XCTAssertTrue(launchConfirmationOpenLabel(alert(owner: springboard, source: .blockingSystemModal), title: title, items: items) == "Open")
+    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: foreign, source: .appAlert), title: title, items: items))
+    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: foreign, source: .blockingSystemModal), title: title, items: items))
+    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: springboard, source: .appAlert), title: title, items: items))
+    XCTAssertNil(
+      launchConfirmationOpenLabel(alert(owner: springboard, source: .blockingSystemModal), title: "Allow Test App?", items: items)
     )
   }
 }

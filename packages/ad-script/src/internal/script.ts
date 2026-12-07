@@ -467,9 +467,13 @@ function parseReplayScriptLine(line: string): SessionAction | null {
     return action;
   }
 
-  if (command === 'find' || command === 'alert') {
-    // #4685: a recorded `--first`/`--last` replays with the same positional choice, and a
-    // recorded `alert --label` answers the same button.
+  if (command === 'alert') {
+    action.positionals = parseReplayAlertLabel(args, action.flags);
+    return action;
+  }
+
+  if (command === 'find') {
+    // #4685: a recorded `--first`/`--last` replays with the same positional choice.
     const parsed = parseReplayCommandFlags(command, args);
     Object.assign(action.flags, parsed.flags);
     action.positionals = parsed.positionals;
@@ -494,6 +498,23 @@ function parseReplayScriptLine(line: string): SessionAction | null {
       ? args.map((token) => stripRecordedRefGeneration(token))
       : args;
   return action;
+}
+
+/**
+ * A recorded `alert --label` answers the same button on replay. The CLI also reads `--label=<text>`,
+ * so the script grammar does too. A `--label` with no text refuses: as a positional it would read
+ * as the timeout and leave an unlabeled accept, which could press a different button.
+ */
+function parseReplayAlertLabel(args: string[], flags: SessionAction['flags']): string[] {
+  const expanded = args.flatMap((token) =>
+    token.startsWith('--label=') ? ['--label', token.slice('--label='.length)] : [token],
+  );
+  const parsed = parseReplayCommandFlags('alert', expanded);
+  if (parsed.positionals.includes('--label') || parsed.flags.label === '') {
+    throw new AppError('INVALID_ARGS', 'alert --label needs the exact text of an alert button.');
+  }
+  Object.assign(flags, parsed.flags);
+  return parsed.positionals;
 }
 
 function hasFillTargetAndText(positionals: string[]): positionals is [string, string, ...string[]] {

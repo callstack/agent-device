@@ -121,6 +121,19 @@ test('formatHumanError prints no Warning lines without a warnings channel', () =
   assert.equal(output.includes('Warning:'), false);
 });
 
+test('formatHumanError shows the alert and buttons an alert choice refusal names', () => {
+  const err = new AppError('COMMAND_FAILED', 'alert accept recognized no button label', {
+    reason: 'alert_button_not_found',
+    alertTitle: '„Runner“ möchte dir Mitteilungen senden',
+    alertButtons: ['Nicht erlauben', 'Erlauben'],
+  });
+
+  const output = renderLines(err);
+
+  assert.match(output, /^Alert: „Runner“ möchte dir Mitteilungen senden$/m);
+  assert.match(output, /^Buttons: "Nicht erlauben", "Erlauben"$/m);
+});
+
 // --- #1597: AMBIGUOUS_MATCH candidates print unconditionally, capped at 5 ---
 
 test('formatHumanError puts two or three distinguishable ambiguous candidates on the summary line', () => {

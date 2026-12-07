@@ -6,6 +6,7 @@ export const CONFIRMATION = {
   message: 'Open in “Example App”?',
   items: ['Cancel', 'Open'],
   launchConfirmationPrompt: true,
+  launchConfirmationOpenLabel: 'Open',
 };
 
 /** The runner's typed absence: `alert get` looked once and found no alert. */

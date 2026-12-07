@@ -220,13 +220,13 @@
   {
     "id": "ios-runner.reply.ALERT_BUTTON_NOT_FOUND",
     "producer": "ios-runner",
-    "trigger": "structured runner reply with code ALERT_BUTTON_NOT_FOUND: the accept/dismiss button choice found no ranked label or no button with the --label text and refused before any activation (#3627)",
+    "trigger": "structured runner reply with code ALERT_BUTTON_NOT_FOUND: the accept/dismiss button choice found no ranked label or no enabled button with the --label text, or found the alert changed before the tap, and refused before any activation (#3627)",
     "dispatched": "no"
   },
   {
     "id": "ios-runner.reply.ALERT_BUTTON_AMBIGUOUS",
     "producer": "ios-runner",
-    "trigger": "structured runner reply with code ALERT_BUTTON_AMBIGUOUS: the accept/dismiss button choice found equally ranked buttons or several buttons with the --label text and refused before any activation",
+    "trigger": "structured runner reply with code ALERT_BUTTON_AMBIGUOUS: the accept/dismiss button choice found equally ranked buttons or several enabled buttons with the --label text and refused before any activation",
     "dispatched": "no"
   },
   {

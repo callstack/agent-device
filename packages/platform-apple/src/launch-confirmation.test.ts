@@ -60,7 +60,7 @@ function port(
   readAlert: () => Promise<Record<string, unknown> | undefined>,
   legs: Readonly<{
     resolveUrlOwner?: () => Promise<string | undefined>;
-    acceptAlert?: () => Promise<unknown>;
+    acceptAlert?: (label: string | undefined) => Promise<unknown>;
     deadlineAtMs?: number;
   }> = {},
 ) {
@@ -78,21 +78,22 @@ function port(
 }
 
 test.each([
-  ['English', 'Open in “Example App”?', ['Cancel', 'Open']],
-  ['French', 'Ouvrir dans «\u00A0Modèle RN\u00A0»\u00A0?', ['Annuler', 'Ouvrir']],
-  ['Japanese', '“テスト”で開きますか?', ['キャンセル', '開く']],
+  ['English', 'Open in “Example App”?', ['Cancel', 'Open'], 'Open'],
+  ['French', 'Ouvrir dans «\u00A0Modèle RN\u00A0»\u00A0?', ['Annuler', 'Ouvrir'], 'Ouvrir'],
+  ['Japanese', '“テスト”で開きますか?', ['キャンセル', '開く'], '開く'],
 ])(
-  'accepts a %s confirmation the runner marked when the URL owner is the session app',
-  async (_language, message, items) => {
+  'accepts a %s confirmation the runner marked by pressing its open label',
+  async (_language, message, items, openLabel) => {
     const { port: device, acceptAlert } = port(async () => ({
       message,
       items,
       launchConfirmationPrompt: true,
+      launchConfirmationOpenLabel: openLabel,
     }));
 
     await expect(answerLaunchConfirmation(device)).resolves.toEqual({ outcome: 'accepted' });
     expect(device.awaitAlert).toHaveBeenCalledOnce();
-    expect(acceptAlert).toHaveBeenCalledOnce();
+    expect(acceptAlert).toHaveBeenCalledExactlyOnceWith(openLabel);
   },
 );
 

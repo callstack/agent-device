@@ -175,10 +175,10 @@ export const RUNNER_ERROR_REASONS = {
   synthesizedGestureNotDispatched: { reason: 'synthesized_gesture_not_dispatched' },
   // The gesture failed after its events reached XCTest, so it may have run.
   synthesizedGestureOutcomeUnknown: { reason: 'synthesized_gesture_outcome_unknown' },
-  // No alert button matched `alert accept|dismiss`: no English label ranked, or no enabled button
-  // carried the `--label` text. Nothing was tapped; details.alertButtons lists the labels.
+  // No alert button matched `alert accept|dismiss`: no English label ranked, no enabled button
+  // carried the `--label` text, or the alert changed before the tap. Nothing was tapped.
   alertButtonNotFound: { reason: 'alert_button_not_found', commands: ['alert'] },
-  // Several alert buttons ranked equally, or carried the `--label` text. Nothing was tapped.
+  // Several enabled alert buttons ranked equally, or carried the `--label` text. Nothing was tapped.
   alertButtonAmbiguous: { reason: 'alert_button_ambiguous', commands: ['alert'] },
   // The back swipe ran and left the app's screen unchanged.
   backSwipeNoChange: { reason: 'back_swipe_no_change', commands: ['back'] },
@@ -538,7 +538,7 @@ function readBackDismissControls(
  * The alert a refused `accept` or `dismiss` saw: its title and its enabled buttons' labels, which
  * `--label` takes verbatim. Other codes publish nothing.
  */
-function readAlertChoiceRefusal(
+export function readAlertChoiceRefusal(
   runnerErrorCode: string | undefined,
   error: RunnerResponsePayload['error'],
 ): Readonly<{ alertTitle?: string; alertButtons?: string[] }> {

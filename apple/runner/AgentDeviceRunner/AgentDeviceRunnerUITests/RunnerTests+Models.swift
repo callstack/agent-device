@@ -521,6 +521,8 @@ struct DataPayload: Codable {
   /// Set on an alert read that is SpringBoard's `Open in “<App>”?` launch confirmation, in the
   /// device's language; absent otherwise.
   var launchConfirmationPrompt: Bool?
+  /// The launch confirmation's open button label, which `open --launch-url` presses by name.
+  var launchConfirmationOpenLabel: String?
   var nodes: [PresentedNode]?
   var truncated: Bool?
   var qualityPayload: SnapshotQualityPayload? = nil
@@ -556,6 +558,9 @@ struct DataPayload: Codable {
   var lifecycleErrorCode: String?
   var lifecycleErrorMessage: String?
   var lifecycleErrorHint: String?
+  /// The alert a recorded `accept` or `dismiss` choice refusal saw, as its live reply carried it.
+  var lifecycleErrorAlertTitle: String?
+  var lifecycleErrorAlertButtons: [String]?
   var visible: Bool?
   var wasVisible: Bool?
   var dismissed: Bool?
