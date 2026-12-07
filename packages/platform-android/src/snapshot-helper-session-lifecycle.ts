@@ -326,7 +326,8 @@ function androidSnapshotHelperSessionRetryAfterMs(failureDurationMs: number): nu
  * had its whole budget. A session that timed out once times out again on the same screen, so
  * restarting it on the next attempt or command only spends its budget again before the one-shot
  * transport answers. A cancellation is the caller's deadline, not evidence about the helper, so it
- * earns no backoff.
+ * earns no backoff. A reused session that went silent stays off for good, unless its adb forward
+ * disappeared: then the transport was reset, and the session only earns the timed backoff.
  */
 export async function retireFailedAndroidSnapshotHelperSession(params: {
   deviceKey: string;
@@ -340,6 +341,10 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
   signal?: AbortSignal;
   cause: unknown;
 }): Promise<void> {
+  // Read before the stop, which removes the forward itself.
+  const transportReset =
+    params.reusedSessionTimedOut &&
+    (await isAndroidSnapshotHelperSessionForwardGone(params.deviceKey, params.signal));
   await stopAndroidSnapshotHelperSession(params.deviceKey, {
     force: true,
     signal: params.signal,
@@ -348,8 +353,15 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
   if (params.signal?.aborted) return;
   // A helper that answered and then went silent was frozen while idle (#3929: ColorOS freezes the
   // idle helper, force-stop kills it cleanly, and every restarted helper is frozen again), so this
-  // build stays one-shot until reset.
-  if (params.reusedSessionTimedOut) {
+  // build stays one-shot until reset. A frozen helper leaves its forward in place; a reset adb
+  // transport drops it, and says nothing about the helper.
+  if (transportReset) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_snapshot_helper_session_transport_reset',
+      data: { deviceKey: params.deviceKey, failedAfterMs: params.failedAfterMs },
+    });
+  } else if (params.reusedSessionTimedOut) {
     failedSessions().set(params.identity, Number.POSITIVE_INFINITY);
     emitDiagnostic({
       level: 'warn',
@@ -364,6 +376,28 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
       params.fallbackBudgetMs +
       androidSnapshotHelperSessionRetryAfterMs(params.failedAfterMs),
   );
+}
+
+/**
+ * Whether adb no longer lists the forward of this device's cached session. A list that cannot be
+ * read proves nothing, so it answers `false`.
+ */
+async function isAndroidSnapshotHelperSessionForwardGone(
+  deviceKey: string,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const session = sessions().get(deviceKey);
+  if (!session) return false;
+  try {
+    const result = await session.adb(['forward', '--list'], {
+      allowFailure: true,
+      timeoutMs: FORWARD_TIMEOUT_MS,
+      signal,
+    });
+    return result.exitCode === 0 && !result.stdout.split(/\s+/).includes(`tcp:${session.port}`);
+  } catch {
+    return false;
+  }
 }
 
 /**

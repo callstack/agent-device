@@ -200,6 +200,8 @@ export type SessionProviderOptions = {
   answeredSnapshotsBeforeStall?: number;
   /** Called when the helper receives a request it leaves unanswered. */
   onStalledSnapshot?: () => void;
+  /** Lose the adb forwards with the unanswered request, as a reset of the adb transport does. */
+  transportResetOnStall?: boolean;
   /**
    * Replace the helper's listener with one that cannot prove the session secret, as a process that
    * bound the freed socket name would: it records every byte it receives and answers like a helper.
@@ -228,8 +230,9 @@ export type FakeAndroidHelperRuntimeRelease =
 export function createSessionProvider(options: SessionProviderOptions): AndroidAdbProvider {
   bindAndroidAdbTestHost();
   let spawnedHelpers = 0;
+  const forwards = new Map<string, string>();
   return {
-    exec: createSessionExec(options),
+    exec: createSessionExec(options, forwards),
     spawn: (args) => {
       options.spawnArgs?.push(args);
       const launch = readAndroidSessionLaunch(args);
@@ -287,6 +290,7 @@ export function createSessionProvider(options: SessionProviderOptions): AndroidA
           snapshotCount += 1;
           if (snapshotCount > (options.answeredSnapshotsBeforeStall ?? 0) && stalledSnapshots > 0) {
             stalledSnapshots -= 1;
+            if (options.transportResetOnStall) forwards.clear();
             options.onStalledSnapshot?.();
             return;
           }
@@ -332,10 +336,14 @@ export function createSessionProvider(options: SessionProviderOptions): AndroidA
   };
 }
 
-function createSessionExec(options: SessionProviderOptions): AndroidAdbExecutor {
+function createSessionExec(
+  options: SessionProviderOptions,
+  forwards: Map<string, string>,
+): AndroidAdbExecutor {
   return async (args, execOptions) => {
     options.calls.push(args);
     if (args[0] === 'features') return adbFeaturesResult(options);
+    if (args[0] === 'forward' && args[1] === '--list') return adbForwardListResult(forwards);
     if (isAndroidHelperRuntimeProbe(args))
       return androidHelperRuntimeProbeResult(options.runtimeRelease);
     const forceStopsRuntime = args.join(' ').includes('am force-stop');
@@ -344,8 +352,23 @@ function createSessionExec(options: SessionProviderOptions): AndroidAdbExecutor 
       return { exitCode: 1, stdout: '', stderr: 'runtime still busy' };
     }
     await delayForceStopIfConfigured(options, execOptions?.signal, forceStopsRuntime);
+    recordAdbForward(forwards, args);
     return { exitCode: 0, stdout: '', stderr: '' };
   };
+}
+
+function adbForwardListResult(forwards: Map<string, string>): AndroidAdbExecutorResult {
+  const stdout = [...forwards]
+    .map(([local, remote]) => `emulator-5554 ${local} ${remote}\n`)
+    .join('');
+  return { exitCode: 0, stdout, stderr: '' };
+}
+
+function recordAdbForward(forwards: Map<string, string>, args: readonly string[]): void {
+  const [command, first = '', second = ''] = args;
+  if (command !== 'forward') return;
+  if (first === '--remove') forwards.delete(second);
+  else forwards.set(first, second);
 }
 
 /** Whether an adb call is the helper-process read that decides device automation ownership. */

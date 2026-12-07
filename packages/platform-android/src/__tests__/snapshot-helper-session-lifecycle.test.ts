@@ -306,6 +306,41 @@ test('a reused session whose capture times out keeps the helper build one-shot u
   assert.equal(fresh?.metadata.transport, 'persistent-session');
 });
 
+test('a reused session whose adb forward is gone after a timeout is restarted after the backoff', async () => {
+  const spawnArgs: (readonly string[])[] = [];
+  const provider = createSessionProvider({
+    calls: [],
+    spawnArgs,
+    answeredSnapshotsBeforeStall: 1,
+    stalledSnapshots: 1,
+    transportResetOnStall: true,
+  });
+  const capture = () =>
+    captureAndroidSnapshotWithHelperSession({
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      commandTimeoutMs: 400,
+    });
+  const logPath = path.join(
+    await mkdtempForTest('agent-device-android-session-reset-diag-'),
+    'diag.ndjson',
+  );
+
+  await withDiagnosticsScope({ debug: true, logPath }, async () => {
+    assert.equal((await capture())?.metadata.transport, 'persistent-session');
+    assert.equal(await capture(), undefined, 'the cut-off session falls back');
+    assert.equal(await capture(), undefined, 'the ordinary backoff still applies');
+    skewClockPastSessionBackoff();
+    assert.equal((await capture())?.metadata.transport, 'persistent-session');
+    assert.equal(spawnArgs.length, 2);
+  });
+
+  const log = await fs.readFile(logPath, 'utf8');
+  assert.match(log, /android_snapshot_helper_session_transport_reset/);
+  assert.doesNotMatch(log, /android_snapshot_helper_persistent_session_disabled/);
+});
+
 test('a first capture that times out on a fresh session only earns the ordinary backoff', async () => {
   const spawnArgs: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls: [], spawnArgs, stalledSnapshots: 1 });
