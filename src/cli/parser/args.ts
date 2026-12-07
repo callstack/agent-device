@@ -521,9 +521,14 @@ function formatUnsupportedFlagMessage(command: string | null, unsupported: strin
       ? `Flag ${unsupported[0]} requires a command that supports it.`
       : `Flags ${unsupported.join(', ')} require a command that supports them.`;
   }
-  return unsupported.length === 1
-    ? `Flag ${unsupported[0]} is not supported for command ${command}.`
-    : `Flags ${unsupported.join(', ')} are not supported for command ${command}.`;
+  const message =
+    unsupported.length === 1
+      ? `Flag ${unsupported[0]} is not supported for command ${command}.`
+      : `Flags ${unsupported.join(', ')} are not supported for command ${command}.`;
+  if (command === 'wait' && unsupported.includes('--timeout')) {
+    return `${message} For a text wait, put the timeout in milliseconds after the text, as in wait text OTP 20000.`;
+  }
+  return message;
 }
 
 // Usage text lives in cli-help.ts, which pulls the full command schema surface.

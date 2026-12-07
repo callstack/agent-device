@@ -940,11 +940,12 @@ Exact behavior: `agent-device help alert`.
 
 ```bash
 agent-device wait 1500
-agent-device wait text "Welcome back"
+agent-device wait text "Welcome back" 20000  # Wait up to 20 seconds for this substring
 agent-device wait text 0042        # Wait for the text "0042" using the default timeout
 agent-device wait @e12
 agent-device wait 'role="button" label="Continue"' 5000
 agent-device wait absent 'label="Loading..."' 5000
+agent-device wait absent 'text="Refreshing content"'  # Wait for this exact text to disappear
 agent-device alert
 agent-device alert get
 agent-device alert wait 3000
