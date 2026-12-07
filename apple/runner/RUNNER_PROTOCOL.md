@@ -358,14 +358,18 @@ the labels of the alert's enabled buttons. The host publishes them as `details.a
 and `details.dispatched: "no"`. A lifecycle status of such a refusal carries them as
 `lifecycleErrorAlertTitle` and `lifecycleErrorAlertButtons`.
 
-Right before the tap, the runner reads the alert again. When its title, content or buttons changed,
-or the chosen button is gone, disabled or relabeled, it returns `ALERT_BUTTON_NOT_FOUND` and taps
-nothing. After a tap with `text`, only a gone alert is a success; changed content returns
-`ALERT_CONFIRMATION_UNAVAILABLE`.
+At the handoff to the tap event, after the destination is prepared, the runner reads the alert
+again. When its title, content or buttons changed, when the chosen button is gone, disabled,
+relabeled, not hittable or moved, or when a `text` label no longer names exactly that one enabled
+button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with `text`, only a gone
+alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
+labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
 
 An `alert` `get` on SpringBoard's `Open in “<App>”?` launch confirmation returns
 `launchConfirmationPrompt: true` and `launchConfirmationOpenLabel`, the open button's label in the
-simulator's language. `open --launch-url` presses that button with `accept` and `text`.
+simulator's language. `open --launch-url` presses that button with `accept`, `text` and
+`launchConfirmationTitle`, the recognized title. The runner then taps only while the alert is still
+that launch confirmation with that title and open label.
 
 `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
 

@@ -228,6 +228,15 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     IOS_SIMULATOR,
     (i) => i.acceptAlert!({ appBundleId: APP, label: 'Erlauben' }),
   ],
+  'ios-simulator.alert.accept-launch-confirmation': [
+    IOS_SIMULATOR,
+    (i) =>
+      i.acceptAlert!({
+        appBundleId: APP,
+        label: 'Ouvrir',
+        launchConfirmationTitle: 'Ouvrir dans « App » ?',
+      }),
+  ],
 };
 
 type ScopedDrive = readonly [DeviceInfo, (outPath: string) => Promise<unknown>];

@@ -173,13 +173,18 @@ function formatBody(
  * pick a button from them, so the text body shows them as JSON and structured output do.
  */
 function formatAlertChoiceLines(details: NormalizedError['details']): string[] {
-  const buttons = details?.alertButtons;
-  if (!Array.isArray(buttons) || buttons.length === 0) return [];
-  const labels = buttons.filter((label): label is string => typeof label === 'string');
   const title = details?.alertTitle;
+  const buttons = details?.alertButtons;
+  const labels = Array.isArray(buttons)
+    ? buttons.filter((label): label is string => typeof label === 'string')
+    : undefined;
   return [
     ...(typeof title === 'string' ? [`Alert: ${oneLine(title)}`] : []),
-    `Buttons: ${labels.map((label) => JSON.stringify(label)).join(', ')}`,
+    ...(labels === undefined
+      ? []
+      : [
+          `Buttons: ${labels.length > 0 ? labels.map((label) => JSON.stringify(label)).join(', ') : 'none enabled'}`,
+        ]),
   ];
 }
 

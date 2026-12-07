@@ -134,6 +134,22 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
   }
 
+  /// A selection that no longer holds at the handoff to the event sends nothing.
+  @MainActor
+  func testAlertActivationSendsNothingWhenTheSelectionChangedAtHandoff() throws {
+    defer { tearDownReplacementAlert() }
+    let alert = try launchReplacementAlert()
+    let button = try XCTUnwrap(alert.actions.first { $0.label == "OK" })
+
+    XCTAssertThrowsError(
+      try activateAlertButton(
+        alert, button: button, action: "accept", frame: button.frame, deadline: .distantFuture,
+        selectionIsCurrent: { false }
+      )
+    ) { XCTAssertTrue($0 is AlertChangedBeforeTap, String(describing: $0)) }
+    XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
+  }
+
   @MainActor
   func testAlertActivationRefusesAnUnreadableHostWindowWithoutTapping() throws {
     defer { tearDownReplacementAlert() }

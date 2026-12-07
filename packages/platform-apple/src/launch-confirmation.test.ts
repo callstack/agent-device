@@ -22,6 +22,7 @@ import {
   LAUNCH_CONFIRMATION_REASONS,
   type LaunchConfirmationPort,
   type LaunchConfirmationAttempt,
+  type LaunchConfirmationIdentity,
   URL_OWNER_LOOKUP_TIMEOUT_MS,
 } from './launch-confirmation.ts';
 import { alertNotFound, CONFIRMATION } from './launch-confirmation.fixtures.ts';
@@ -60,7 +61,7 @@ function port(
   readAlert: () => Promise<Record<string, unknown> | undefined>,
   legs: Readonly<{
     resolveUrlOwner?: () => Promise<string | undefined>;
-    acceptAlert?: (label: string | undefined) => Promise<unknown>;
+    acceptAlert?: (confirmation: LaunchConfirmationIdentity | undefined) => Promise<unknown>;
     deadlineAtMs?: number;
   }> = {},
 ) {
@@ -93,7 +94,7 @@ test.each([
 
     await expect(answerLaunchConfirmation(device)).resolves.toEqual({ outcome: 'accepted' });
     expect(device.awaitAlert).toHaveBeenCalledOnce();
-    expect(acceptAlert).toHaveBeenCalledExactlyOnceWith(openLabel);
+    expect(acceptAlert).toHaveBeenCalledExactlyOnceWith({ title: message, openLabel });
   },
 );
 
@@ -540,12 +541,18 @@ test('the port reads and accepts the alert for the session app and asks the sche
   );
   await device.awaitAlert();
   await device.readAlert();
-  await device.acceptAlert();
+  await device.acceptAlert(undefined);
+  await device.acceptAlert({ title: 'Ouvrir dans « App » ?', openLabel: 'Ouvrir' });
 
   const target = { appBundleId: 'com.example.app', surface: 'app' };
   expect(awaitAlert).toHaveBeenCalledWith({ ...target, timeoutMs: 3_000 });
   expect(readAlert).toHaveBeenCalledWith(target);
   expect(acceptAlert).toHaveBeenCalledWith(target);
+  expect(acceptAlert).toHaveBeenCalledWith({
+    ...target,
+    label: 'Ouvrir',
+    launchConfirmationTitle: 'Ouvrir dans « App » ?',
+  });
   await expect(device.resolveUrlOwner()).resolves.toBe('com.example.app');
   expect(resolveIosSimulatorDeepLinkBundleId).toHaveBeenCalledWith(
     simulator,

@@ -134,6 +134,19 @@ test('formatHumanError shows the alert and buttons an alert choice refusal names
   assert.match(output, /^Buttons: "Nicht erlauben", "Erlauben"$/m);
 });
 
+test('formatHumanError shows the alert title when the refusal lists no enabled button', () => {
+  const err = new AppError('COMMAND_FAILED', 'alert accept recognized no button label', {
+    reason: 'alert_button_not_found',
+    alertTitle: 'First confirmation',
+    alertButtons: [],
+  });
+
+  const output = renderLines(err);
+
+  assert.match(output, /^Alert: First confirmation$/m);
+  assert.match(output, /^Buttons: none enabled$/m);
+});
+
 // --- #1597: AMBIGUOUS_MATCH candidates print unconditionally, capped at 5 ---
 
 test('formatHumanError puts two or three distinguishable ambiguous candidates on the summary line', () => {

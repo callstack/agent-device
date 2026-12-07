@@ -260,6 +260,8 @@ struct Command: Codable {
   let delayMs: Int?
   let textEntryMode: String?
   let action: String?
+  /// `alert` accept with `text` only: the launch confirmation's title the press is bound to.
+  let launchConfirmationTitle: String?
   let includesKeyboard: Bool?
   let displayViewport: Bool?
   let x: Double?

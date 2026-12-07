@@ -719,3 +719,16 @@ test.each(['accept', 'dismiss'] as const)(
     );
   },
 );
+
+// A named button belongs to the alert the runner saw: once it saw one it could not read, a retry
+// could find a replacement carrying the same label, so a labeled action reports it at once.
+test('a labeled accept does not retry an unreadable prompt', async () => {
+  mockRunner.mockRejectedValue(runnerUnresolved());
+
+  await assert.rejects(
+    actOnAppleAlert(IOS_SIMULATOR, runnerOptions, 'accept', { label: 'Allow' }, process.env),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.runnerErrorCode === ALERT_UNRESOLVED_RUNNER_CODE,
+  );
+  assert.equal(mockRunner.mock.calls.length, 1);
+});

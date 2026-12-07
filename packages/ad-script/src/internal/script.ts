@@ -501,16 +501,24 @@ function parseReplayScriptLine(line: string): SessionAction | null {
 }
 
 /**
- * A recorded `alert --label` answers the same button on replay. The CLI also reads `--label=<text>`,
- * so the script grammar does too. A `--label` with no text refuses: as a positional it would read
- * as the timeout and leave an unlabeled accept, which could press a different button.
+ * A recorded `alert --label <text>` answers the same button on replay. The inline `--label=<text>`
+ * spelling is refused, because the script tokenizer splits a quoted inline value at its spaces. A
+ * `--label` with no text refuses too: as a positional it would read as the timeout and leave an
+ * unlabeled accept, which could press a different button.
  */
 function parseReplayAlertLabel(args: string[], flags: SessionAction['flags']): string[] {
-  const expanded = args.flatMap((token) =>
-    token.startsWith('--label=') ? ['--label', token.slice('--label='.length)] : [token],
-  );
-  const parsed = parseReplayCommandFlags('alert', expanded);
-  if (parsed.positionals.includes('--label') || parsed.flags.label === '') {
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '--label') {
+      index += 1;
+    } else if (args[index]?.startsWith('--label=')) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'Write alert --label "<button>" with the text as its own token.',
+      );
+    }
+  }
+  const parsed = parseReplayCommandFlags('alert', args);
+  if (parsed.positionals.includes('--label') || parsed.flags.label?.trim() === '') {
     throw new AppError('INVALID_ARGS', 'alert --label needs the exact text of an alert button.');
   }
   Object.assign(flags, parsed.flags);
