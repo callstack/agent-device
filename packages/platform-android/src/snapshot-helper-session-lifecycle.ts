@@ -341,15 +341,21 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
   signal?: AbortSignal;
   cause: unknown;
 }): Promise<void> {
-  // Read before the stop, which removes the forward itself.
+  const session = sessions().get(params.deviceKey);
+  if (session) sessions().delete(params.deviceKey);
+  // Read before the stop, which removes the forward itself, after removing the session from the
+  // cache so no concurrent capture can acquire it while the probe runs.
   const transportReset =
     params.reusedSessionTimedOut &&
-    (await isAndroidSnapshotHelperSessionForwardGone(params.deviceKey, params.signal));
-  await stopAndroidSnapshotHelperSession(params.deviceKey, {
-    force: true,
-    signal: params.signal,
-    cause: params.cause,
-  });
+    session !== undefined &&
+    (await isAndroidSnapshotHelperSessionForwardGone(session, params.signal));
+  if (session) {
+    await stopTakenAndroidSnapshotHelperSession(params.deviceKey, session, {
+      force: true,
+      signal: params.signal,
+      cause: params.cause,
+    });
+  }
   if (params.signal?.aborted) return;
   // A helper that answered and then went silent was frozen while idle (#3929: ColorOS freezes the
   // idle helper, force-stop kills it cleanly, and every restarted helper is frozen again), so this
@@ -383,11 +389,9 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
  * read proves nothing, so it answers `false`.
  */
 async function isAndroidSnapshotHelperSessionForwardGone(
-  deviceKey: string,
+  session: AndroidSnapshotHelperSession,
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
-  const session = sessions().get(deviceKey);
-  if (!session) return false;
   try {
     const result = await session.adb(['forward', '--list'], {
       allowFailure: true,
@@ -597,6 +601,19 @@ export async function stopAndroidSnapshotHelperSession(
   const session = sessions().get(deviceKey);
   if (!session) return false;
   sessions().delete(deviceKey);
+  return stopTakenAndroidSnapshotHelperSession(deviceKey, session, options);
+}
+
+async function stopTakenAndroidSnapshotHelperSession(
+  deviceKey: string,
+  session: AndroidSnapshotHelperSession,
+  options: {
+    force?: boolean;
+    resetRuntime?: boolean;
+    signal?: AbortSignal;
+    cause?: unknown;
+  },
+): Promise<boolean> {
   await reportSessionExitedOnItsOwn(deviceKey, session);
   const processExit = observeAndroidSnapshotHelperProcessExit(session.process);
   const force = options.force === true || options.signal?.aborted === true;

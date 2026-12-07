@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import {
+  getLiveAndroidSnapshotHelperSession,
   resetAndroidSnapshotHelperSessions,
   resolveAndroidSnapshotHelperSessionBudgetMs,
   resolveAndroidSnapshotHelperSessionCaptureOptions,
@@ -339,6 +340,34 @@ test('a reused session whose adb forward is gone after a timeout is restarted af
   const log = await fs.readFile(logPath, 'utf8');
   assert.match(log, /android_snapshot_helper_session_transport_reset/);
   assert.doesNotMatch(log, /android_snapshot_helper_persistent_session_disabled/);
+});
+
+test('a timed-out reused session is unregistered before the forward probe runs', async () => {
+  const provider = createSessionProvider({
+    calls: [],
+    answeredSnapshotsBeforeStall: 1,
+    stalledSnapshots: 1,
+    transportResetOnStall: true,
+  });
+  const deviceKey = 'android:emulator-5554';
+  let liveDuringForwardProbe: unknown = 'not-checked';
+  const adb: AndroidAdbExecutor = async (args, options) => {
+    if (args[0] === 'forward' && args[1] === '--list') {
+      liveDuringForwardProbe = await getLiveAndroidSnapshotHelperSession(deviceKey);
+    }
+    return provider.exec(args, options);
+  };
+  const capture = () =>
+    captureAndroidSnapshotWithHelperSession({
+      adb,
+      adbProvider: provider,
+      deviceKey,
+      commandTimeoutMs: 400,
+    });
+
+  assert.equal((await capture())?.metadata.transport, 'persistent-session');
+  assert.equal(await capture(), undefined);
+  assert.equal(liveDuringForwardProbe, undefined);
 });
 
 test('a first capture that times out on a fresh session only earns the ordinary backoff', async () => {
