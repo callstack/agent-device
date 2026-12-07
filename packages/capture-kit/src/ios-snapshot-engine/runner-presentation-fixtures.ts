@@ -2,6 +2,21 @@ import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 
 export const viewport: Rect = { x: 0, y: 0, width: 402, height: 874 };
 
+export function thumbIndicatorNodes(label: string, role: string): RawSnapshotNode[] {
+  return [
+    runnerNode(0, 'Application', 'Reader', viewport),
+    {
+      ...runnerNode(1, 'ScrollView', 'Feed', { x: 0, y: 100, width: 402, height: 600 }, 0, 1),
+      role,
+    },
+    {
+      ...runnerNode(2, 'Other', label, { x: 390, y: 320, width: 8, height: 40 }, 1, 2),
+      value: '50%',
+    },
+    runnerNode(3, 'Button', 'Save', { x: 16, y: 620, width: 80, height: 44 }, 1, 2),
+  ];
+}
+
 export function runnerNodes(): RawSnapshotNode[] {
   return [
     runnerNode(0, 'Application', 'Settings', viewport),
