@@ -2661,6 +2661,7 @@ Exact behavior: `agent-device help alert`.
 ```bash
 agent-device wait 1500
 agent-device wait text "Welcome back"
+agent-device wait text 0042        # Wait for the text "0042" using the default timeout
 agent-device wait @e12
 agent-device wait 'role="button" label="Continue"' 5000
 agent-device wait absent 'label="Loading..."' 5000
@@ -4599,6 +4600,8 @@ agent-device react-devtools profile commit 6
 agent-device react-devtools profile report
 agent-device react-devtools profile commit
 ```
+
+In commit JSON, `workMs` sums each fiber’s own render time, including work spread across sibling subtrees. The summary adds these totals into `renderMs` and uses them to identify slow commits. `durationMs` records the duration of the largest updated subtree.
 
 Without an argument, `report` lists components by self time with why they rendered, and `commit` lists the commits in order.
 
