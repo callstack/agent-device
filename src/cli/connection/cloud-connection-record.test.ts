@@ -111,7 +111,7 @@ test('an expired proxy front is released with its attachment before the attachme
   const released: unknown[] = [];
   await cleanExpiredCloudAttachments(
     location.stateDir,
-    () => true,
+    () => ({ mayUseSavedCredentials: true }),
     async () => {
       throw new Error('a limrun daemon is not retired for a proxy front');
     },
@@ -124,12 +124,68 @@ test('an expired proxy front is released with its attachment before the attachme
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
 });
 
+test.each(['proxy-front', 'plugin'] as const)(
+  'an expired %s attachment is removed without provider callbacks when saved credentials are not admitted',
+  async (kind) => {
+    const location = expiredProxyFrontLocation();
+    if (kind === 'plugin') {
+      fs.rmSync(cloudAttachmentPath(location));
+      writeCloudAttachment(
+        location,
+        {
+          kind: 'plugin',
+          plugin: '@agent-device/limrun',
+          token: 'scoped-plugin-token',
+          expiresAt: new Date(Date.now() - 1000).toISOString(),
+          data: { kind: 'limrun-instance' },
+        },
+        'generation-1',
+      );
+    }
+    const callbacks: unknown[] = [];
+    await cleanExpiredCloudAttachments(
+      location.stateDir,
+      () => ({ mayUseSavedCredentials: false }),
+      async (_location, generation) => {
+        callbacks.push(generation);
+      },
+      async (_location, attachment) => {
+        callbacks.push(attachment);
+      },
+    );
+    expect(callbacks).toEqual([]);
+    expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  },
+);
+
+test('the sweep leaves an expired attachment untouched when an invalid legacy saved connection exists for the session', async () => {
+  const location = expiredProxyFrontLocation();
+  const recordsDir = path.join(location.stateDir, 'remote-connections');
+  fs.mkdirSync(recordsDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(recordsDir, `${location.session}.json`),
+    JSON.stringify({
+      version: 1,
+      session: location.session,
+      cloudSession: { transport: 'limrun', generation: 'other-generation' },
+    }),
+    { mode: 0o600 },
+  );
+  await cleanExpiredCloudAttachments(
+    location.stateDir,
+    () => ({ mayUseSavedCredentials: false }),
+    async () => undefined,
+    async () => undefined,
+  );
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+});
+
 test('an expired proxy-front attachment is removed even when its release fails', async () => {
   const location = expiredProxyFrontLocation();
   const attempts: unknown[] = [];
   await cleanExpiredCloudAttachments(
     location.stateDir,
-    () => true,
+    () => ({ mayUseSavedCredentials: true }),
     async () => undefined,
     async (_location, attachment) => {
       attempts.push(attachment);

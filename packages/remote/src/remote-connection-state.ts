@@ -274,6 +274,18 @@ export function readRemoteConnectionState(options: {
   stateDir: string;
   session: string;
 }): RemoteConnectionState | null {
+  const observed = observeRemoteConnectionState(options);
+  return observed.kind === 'valid' ? observed.state : null;
+}
+
+export function observeRemoteConnectionState(options: {
+  stateDir: string;
+  session: string;
+}):
+  | { kind: 'absent' }
+  | { kind: 'invalid' }
+  | { kind: 'unknown' }
+  | { kind: 'valid'; state: RemoteConnectionState } {
   const recordsDir = remoteConnectionRecordsDir(options.stateDir);
   const canonical = canonicalRemoteConnectionStatePath(recordsDir, options.session);
   // The older path is read first. A move links the session's own path before it retires the older
@@ -295,11 +307,12 @@ export function readRemoteConnectionState(options: {
     }
     return observedRemoteConnectionState(options.session, canonical, file.record);
   }
+  if (legacyPath !== canonical && legacy.kind === 'unknown') return { kind: 'unknown' };
   return legacy.kind === 'owned' &&
     legacy.session === options.session &&
     isMovableLegacyRecord(recordsDir, legacyPath, legacy)
     ? observedRemoteConnectionState(options.session, legacyPath, legacy.record)
-    : null;
+    : { kind: 'absent' };
 }
 
 /**
@@ -372,10 +385,12 @@ function observedRemoteConnectionState(
   session: string,
   recordPath: string,
   record: Record<string, unknown>,
-): RemoteConnectionState | null {
-  if (isRemoteConnectionState(record)) return normalizeStoredProvider(record);
+): { kind: 'invalid' } | { kind: 'valid'; state: RemoteConnectionState } {
+  if (isRemoteConnectionState(record)) {
+    return { kind: 'valid', state: normalizeStoredProvider(record) };
+  }
   warnInvalidRecord(session, recordPath);
-  return null;
+  return { kind: 'invalid' };
 }
 
 function normalizeStoredProvider(record: RemoteConnectionState): RemoteConnectionState {

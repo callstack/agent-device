@@ -13,6 +13,7 @@ import {
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import {
+  observeRemoteConnectionState,
   readRemoteConnectionState,
   type CloudSessionBinding,
   type RemoteConnectionState,
@@ -553,13 +554,15 @@ function isExpired(record: CloudConnectionRecord): boolean {
   return record.deadlineAt !== undefined && Date.parse(record.deadlineAt) <= Date.now();
 }
 
+export type ExpiredBookingAdmission = { mayUseSavedCredentials: boolean };
+
 /**
  * Clears what expired bookings left in the state directory. Only a booking that `admits` accepts
  * is touched, so a caller never tears down a booking that another identity made.
  */
 export async function cleanExpiredCloudAttachments(
   stateDir: string,
-  admits: (record: CloudConnectionRecord) => boolean,
+  admits: (record: CloudConnectionRecord) => ExpiredBookingAdmission | null,
   retireExpiredDaemon: (location: ConnectionLocation, generation: string) => Promise<void>,
   releaseExpiredProxyFront: (
     location: ConnectionLocation,
@@ -581,18 +584,32 @@ export async function cleanExpiredCloudAttachments(
     if (!location) continue;
     await tryWithConnectionLock(location, async () => {
       let current: CloudConnectionRecord | null;
+      let admission: ExpiredBookingAdmission | null;
       let kind: unknown;
       let proxyFront: ProxyFrontAttachment | undefined;
       try {
         current = readCloudConnection(location);
-        if (!current || !isExpired(current) || !admits(current)) return;
-        // Saved state of another booking is left for the explicit local recovery.
-        const state = readRemoteConnectionState(location);
-        if (state && !samePairedBooking(state.cloudSession, current)) return;
+        if (!current || !isExpired(current)) return;
+        admission = admits(current);
+        if (!admission) return;
+        // Saved state of another or invalid booking is left for explicit local recovery.
+        const observedState = observeRemoteConnectionState(location);
+        if (
+          observedState.kind === 'invalid' ||
+          observedState.kind === 'unknown' ||
+          (observedState.kind === 'valid' &&
+            !samePairedBooking(observedState.state.cloudSession, current))
+        ) {
+          return;
+        }
         kind = readExpiredAttachmentKind(location);
         proxyFront =
           kind === 'agent-device-daemon' ? readProxyFrontAttachment(location) : undefined;
       } catch {
+        return;
+      }
+      if (!admission.mayUseSavedCredentials) {
+        removeCloudAttachment(location);
         return;
       }
       if (proxyFront && current.phase !== 'pending') {
@@ -613,7 +630,13 @@ export async function cleanExpiredCloudAttachments(
 function readExpiredAttachmentKind(location: ConnectionLocation): unknown {
   try {
     return asCloudRecord(readCloudCredentialJson(cloudAttachmentPath(location)))?.kind;
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason
+    ) {
+      throw error;
+    }
     return undefined;
   }
 }
