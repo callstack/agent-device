@@ -1,6 +1,7 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import {
+  observeRemoteConnectionState,
   readRemoteConnectionState,
   removeRemoteConnectionState,
   writeRemoteConnectionState,
@@ -9,6 +10,7 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import { AppError, errorMessage } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   createCloudSession,
@@ -24,6 +26,7 @@ import type { ReceiptTiming } from './connect-timings.ts';
 import { ReadyTarget, type ConnectBudget } from './hosted-readiness.ts';
 import {
   assertCloudRecordSession,
+  cloudAttachmentPath,
   samePairedBooking,
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_DROP_CREDENTIAL_HINT,
@@ -41,7 +44,11 @@ import {
   type CloudConnectionRecord,
   type ConnectionLocation,
 } from './cloud-connection-record.ts';
-import { hostedPluginDaemonDir, stopHostedPluginDaemon } from './cloud-plugin-attachment.ts';
+import {
+  hasHostedPluginDaemonRegistration,
+  hostedPluginDaemonDir,
+  stopHostedPluginDaemon,
+} from './cloud-plugin-attachment.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
 import {
@@ -172,9 +179,13 @@ export async function closeHostedGeneration(
   access: HostedCloudAccess,
   releaseLease: () => Promise<void>,
   abandoned: AbortSignal,
+  proven?: { id: string; active: boolean },
 ): Promise<HostedGenerationClose> {
   const record = readCloudConnectionQuietly(location);
   if (!record || record.phase === 'committed') return { kind: 'released' };
+  if (record.accountBinding === undefined && !record.brokerReleased && !proven) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  }
   if (record.phase === 'pending') {
     // The fence goes up before any cleanup step: no command uses the candidate state after this.
     writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
@@ -184,7 +195,7 @@ export async function closeHostedGeneration(
     // A confirmed end is saved at once, so a later absence of that booking counts as released.
     record.brokerReleased
       ? Promise.resolve()
-      : endBrokerSession(access, record).then(() => {
+      : endBrokerSession(access, record, proven).then(() => {
           // The caller has left the lock: a late confirmation is logged below, never saved.
           if (abandoned.aborted) return;
           const current = readCloudConnectionQuietly(location);
@@ -240,7 +251,7 @@ const UNBOUND_RELEASED_HINT = `The hosted session has ended, but its record name
  * lookup proves the owner, so only a record that names its account lets that account release the
  * lease; an unbound one is left to `disconnect --forget`.
  */
-export function assertUncommittedGenerationAccess(
+function assertUncommittedGenerationAccess(
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
 ): void {
@@ -251,6 +262,70 @@ export function assertUncommittedGenerationAccess(
     });
   }
   assertCloudConnectionCaller(record, access);
+}
+
+function hasAttachmentEntry(location: ConnectionLocation): boolean {
+  try {
+    return lstatIfPresent(cloudAttachmentPath(location)) !== undefined;
+  } catch {
+    return true;
+  }
+}
+
+function isEmptyPendingReservation(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  stateAbsent: boolean,
+  host: HostEnvironment,
+): boolean {
+  const uncommitted =
+    record.phase === 'pending' || (record.phase === 'closing' && record.rollback === true);
+  return (
+    uncommitted &&
+    !record.brokerReleased &&
+    record.id === undefined &&
+    record.hostedLeaseId === undefined &&
+    record.deadlineAt === undefined &&
+    record.assignment === undefined &&
+    record.attachmentRefresh === undefined &&
+    record.target === undefined &&
+    record.receipt === undefined &&
+    stateAbsent &&
+    !hasAttachmentEntry(location) &&
+    !hasHostedPluginDaemonRegistration(location, record.generation, host)
+  );
+}
+
+/** Verifies pairing and broker ownership before unfinished teardown; clears empty reservations on `not_found`. */
+export async function verifyUncommittedGenerationCleanup(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  access: HostedCloudAccess,
+  host: HostEnvironment,
+): Promise<
+  { kind: 'close'; proven?: { id: string; active: boolean } } | { kind: 'clear-reservation' }
+> {
+  assertUncommittedGenerationAccess(record, access);
+  const observedState = observeRemoteConnectionState(location);
+  const state = observedState.kind === 'valid' ? observedState.state : null;
+  cloudBindingForTeardown(location, state, record);
+  if (record.accountBinding !== undefined || record.brokerReleased) return { kind: 'close' };
+  const found = await lookupCloudSession(access, record.generation).catch(() => {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  });
+  if (
+    !found &&
+    isEmptyPendingReservation(location, record, observedState.kind === 'absent', host)
+  ) {
+    return { kind: 'clear-reservation' };
+  }
+  if (!found || (record.id !== undefined && record.id !== found.id)) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
+  }
+  record.accountBinding = hostedCloudAccountBinding(access);
+  record.id = found.id;
+  writeCloudConnection(location, record);
+  return { kind: 'close', proven: found };
 }
 
 /**
@@ -271,8 +346,10 @@ export function forgetUncommittedGeneration(
 async function endBrokerSession(
   access: HostedCloudAccess,
   record: CloudConnectionRecord,
+  proven?: { id: string; active: boolean },
 ): Promise<void> {
-  const id = record.id ?? (await lookupCloudSession(access, record.generation))?.id;
+  if (proven && !proven.active) return;
+  const id = proven?.id ?? record.id ?? (await lookupCloudSession(access, record.generation))?.id;
   if (id) await deleteCloudSession(access, id);
 }
 
@@ -701,7 +778,7 @@ export async function forgetCloudConnection(options: {
       : null;
   if (!hasFiles && !hostedState) return null;
   const [daemonStateDir] = await Promise.all([
-    stopHostedDaemonForForget(location, binding, host),
+    stopHostedDaemonForForget(location, binding, record, host, usesSavedCredentials),
     binding?.transport === 'agent-device-daemon' && usesSavedCredentials
       ? settleWithin(
           () => releaseProxyFrontTeardownLease(client, location, hostedState),
@@ -721,8 +798,21 @@ export async function forgetCloudConnection(options: {
 async function stopHostedDaemonForForget(
   location: ConnectionLocation,
   binding: CloudSessionBinding | undefined,
+  record: CloudConnectionRecord | null,
   host: HostEnvironment,
+  usesSavedCredentials: boolean,
 ): Promise<string | undefined> {
+  if (!usesSavedCredentials) {
+    const candidate =
+      binding && binding.transport !== 'agent-device-daemon'
+        ? binding
+        : record
+          ? { generation: record.generation }
+          : undefined;
+    return candidate && hasHostedPluginDaemonRegistration(location, candidate.generation, host)
+      ? hostedPluginDaemonDir(location, candidate)
+      : undefined;
+  }
   if (!binding || binding.transport === 'agent-device-daemon') return undefined;
   const stopped = await settleWithin(
     () => stopHostedPluginDaemon(location, binding.generation, host),

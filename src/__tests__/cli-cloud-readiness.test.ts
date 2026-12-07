@@ -25,7 +25,11 @@ afterEach(() => {
 
 /** A hosted broker with one session per key that records every call and readiness receipt. */
 function stubBroker(
-  options: { session?: typeof hostedDevice; receipt?: () => Response | Promise<Response> } = {},
+  options: {
+    session?: typeof hostedDevice;
+    lookupId?: string;
+    receipt?: () => Response | Promise<Response>;
+  } = {},
 ) {
   const session = options.session ?? hostedDevice;
   const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
@@ -33,7 +37,9 @@ function stubBroker(
       return options.receipt?.() ?? new Response(null, { status: 204 });
     }
     if (init.method === 'POST') return Response.json(session, { status: 201 });
-    if (init.method === 'GET') return Response.json({ id: session.id, state: 'running' });
+    if (init.method === 'GET') {
+      return Response.json({ id: options.lookupId ?? session.id, state: 'running' });
+    }
     return new Response(null, { status: 204 });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -323,7 +329,11 @@ test.each([
   {
     shape: 'an unbound pending record',
     record: { phase: 'pending' as const, fingerprint: 'f' },
-    calls: ['DELETE /v1/sessions/00000000-0000-4000-8000-0000000000aa', 'POST /v1/sessions'],
+    calls: [
+      'GET /v1/sessions',
+      'DELETE /v1/sessions/00000000-0000-4000-8000-0000000000aa',
+      'POST /v1/sessions',
+    ],
   },
 ])('a connect after $shape without an account binding proceeds', async ({ record, calls }) => {
   const env = cloudEnv();
@@ -334,7 +344,7 @@ test.each([
     id: '00000000-0000-4000-8000-0000000000aa',
     ...record,
   });
-  const broker = stubBroker();
+  const broker = stubBroker({ lookupId: '00000000-0000-4000-8000-0000000000aa' });
 
   const connected = await runCliCapture(connectArgs, { env });
 
