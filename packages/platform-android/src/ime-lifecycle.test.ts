@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
 import { withAndroidHostAdbTransport } from './adb-executor.ts';
-import { listAndroidAdbSerialsQuick } from './ime-lifecycle.ts';
+import { listAndroidAdbSerialsQuick, observeAndroidAdbDevices } from './ime-lifecycle.ts';
 
 test('quick serial listing keeps an unbound adb host port loud', async () => {
   await assert.rejects(
@@ -19,7 +19,7 @@ test('quick serial listing routes its global devices call through the scoped tra
     async (invocation) => {
       seenArgs.push(invocation.command);
       return {
-        stdout: 'List of devices attached\nemulator-5554\tdevice\n',
+        stdout: 'List of devices attached\n\nemulator-5554\tdevice\npartial-row\n',
         stderr: '',
         exitCode: 0,
       };
@@ -39,4 +39,18 @@ test('quick serial listing treats a classified transport failure as empty invent
   );
 
   assert.deepEqual(serials, []);
+});
+
+test('strict adb inventory refuses a malformed row rather than inferring absence', async () => {
+  bindAndroidAdbHostStub();
+  const devices = await withAndroidHostAdbTransport(
+    async () => ({
+      stdout: 'List of devices attached\nemulator-5554\tdevice\npartial-row\n',
+      stderr: '',
+      exitCode: 0,
+    }),
+    async () => await observeAndroidAdbDevices(),
+  );
+
+  assert.equal(devices, undefined);
 });
