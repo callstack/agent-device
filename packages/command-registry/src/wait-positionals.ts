@@ -32,15 +32,16 @@ export function parseWaitPositionals(args: string[]): WaitParsed | null {
   if (firstArg === undefined) return null;
   const sleepMs = parseTimeout(firstArg);
   if (sleepMs !== null) return { kind: 'sleep', durationMs: sleepMs };
+  if (firstArg === 'text') return parseTextKeyword(args);
   const timeoutMs = parseTimeout(args.at(-1));
-  if (firstArg === 'text') return parseTextKeyword(args, timeoutMs);
   if (firstArg === 'stable') return parseStableKeyword(args);
   if (firstArg === 'absent') return parseAbsentKeyword(args, timeoutMs);
   if (firstArg.startsWith('@')) return { kind: 'ref', rawRef: firstArg, timeoutMs };
   return parseSelectorOrText(args, timeoutMs);
 }
 
-function parseTextKeyword(args: string[], timeoutMs: number | null): WaitParsed {
+function parseTextKeyword(args: string[]): WaitParsed {
+  const timeoutMs = args.length > 2 ? parseTimeout(args.at(-1)) : null;
   const text = timeoutMs !== null ? args.slice(1, -1).join(' ') : args.slice(1).join(' ');
   return { kind: 'text', text: text.trim(), timeoutMs };
 }
