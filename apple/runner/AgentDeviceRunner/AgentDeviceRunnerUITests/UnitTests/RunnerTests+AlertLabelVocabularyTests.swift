@@ -80,6 +80,25 @@ extension RunnerTests {
     )
   }
 
+  /// China words the wireless-data prompt (允许“App”使用无线数据？) in grants no English entry
+  /// matches, which answered ALERT_BUTTON_NOT_FOUND on accept before the built-in table carried
+  /// the full grant. The prompt is China-only and its strings ship in no simulator runtime, so
+  /// the OS-string read can never resolve it. The unmapped Wi-Fi-only grant alone must not name
+  /// accept: an unrecognized grant refuses rather than tapping a button the caller was told
+  /// nothing about (#3627).
+  func testChineseDeviceVocabularyResolvesTheWirelessDataPrompt() {
+    let labels = ["无线局域网与蜂窝网络", "仅限无线局域网", "不允许"]
+    XCTAssertEqual(
+      RunnerAlertButtonChoice.buttonIndex(for: labels, action: "accept", vocabulary: .device),
+      0,
+      "the full grant outranks the unmapped Wi-Fi-only grant"
+    )
+    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: labels, action: "dismiss", vocabulary: .device), 2)
+    XCTAssertNil(
+      RunnerAlertButtonChoice.buttonIndex(for: ["仅限无线局域网"], action: "accept", vocabulary: .device)
+    )
+  }
+
   /// The built-in table adds localized labels only: an English prompt resolves through the
   /// English lists exactly as without the vocabulary.
   func testDeviceVocabularyLeavesEnglishResolutionUnchanged() {
@@ -117,24 +136,32 @@ extension RunnerTests {
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
-  /// Every row of the built-in table is a pair this runtime's zh_CN strings ship, except the two
-  /// wordings listed here, each shown by a different build.
+  /// Every row of the built-in table is a pair this runtime's zh_CN strings ship, except the
+  /// wordings listed here, each shown by a different build or by no runtime at all.
   ///
   /// zh_CN words the App Tracking Transparency decline two ways and one build shows one of them:
   /// 要求App不跟踪 on the iOS 18.1 iPhone 12 Pro Max run, 要求App不追踪 in the iOS 27.0 and 27.1
   /// runtime images, read from TCC's `REQUEST_ACCESS_DENY_kTCCServiceUserTracking`
   /// (`docs/evidence/ios-zh-hans-att-wording-os-builds-2026-11-28.md`). They differ in one character,
   /// so normalization cannot bridge them and the table keeps a row for each. One runtime's read can
-  /// pair at most one, so both are exempted here. The Chinese prompt test holds both rows and compiles
-  /// into the nightly iOS bundle, so the exemption cannot hide a dropped row. Run 46108117499 is what
+  /// pair at most one, so both are exempted here. Run 46108117499 is what
   /// the unexempted form reached: it failed 要求App不追踪 on the pinned
   /// iOS 26.2 runtime, whose strings nothing here has read, proving only that the wording was not
-  /// that build's. Every other row stays held to this runtime's own strings, on a read asserted
+  /// that build's.
+  ///
+  /// The wireless-data row is exempted for the opposite reason: the prompt is China-only, and its
+  /// strings ship in no simulator runtime this lane can read — a grep of the iOS 26.5 (23F77) and
+  /// iOS 27.1 (24A94232) RuntimeRoots finds none of its wording anywhere under System/Library
+  /// (`docs/evidence/ios-zh-hans-wireless-data-alert-run-2026-12-07.md` records the device run
+  /// whose verbatim `alert get` labels the row pins). The Chinese prompt test holds the row and
+  /// compiles into the nightly iOS bundle, so the exemption cannot hide a dropped row. Every
+  /// other row stays held to this runtime's own strings, on a read asserted
   /// non-empty.
   func testDeviceVocabularyRowsArePairsTheOSShipsForZhHans() {
     let observedWordings: [(english: String, localized: String)] = [
       ("Ask App Not to Track", "要求App不跟踪"),
-      ("Ask App Not to Track", "要求App不追踪")
+      ("Ask App Not to Track", "要求App不追踪"),
+      ("Allow", "无线局域网与蜂窝网络")
     ]
     let osRows = RunnerAlertLabelVocabulary.fromSystemStrings(languages: ["zh-Hans"]).rows
     XCTAssertFalse(osRows.isEmpty, "the OS string read answered nothing, so the rows are unverified")
