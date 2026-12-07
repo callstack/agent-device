@@ -77,9 +77,9 @@ extension RunnerTests {
     defer { terminateCrowdedScreen() }
 
     let alert = try requireResolvedAlert(within: RunnerTests.defaultAlertCommandTimeout)
-    let button = try XCTUnwrap(try chooseAlertButton(
+    guard case .button(let button) = try chooseAlertButton(
       alert, action: "dismiss", deadline: Date().addingTimeInterval(Self.defaultAlertCommandTimeout)
-    ))
+    ) else { return XCTFail("dismiss chooses the popover close button") }
     XCTAssertEqual(button.identifier, "agent-device-close-popover")
   }
 

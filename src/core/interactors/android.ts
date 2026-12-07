@@ -42,7 +42,16 @@ import {
 import { withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
+import type {
+  AlertInteractorOptions,
+  Interactor,
+  RunnerContext,
+} from '@agent-device/contracts/interactor-types';
+import {
+  ALERT_LABEL_UNSUPPORTED_MESSAGE,
+  ALERT_REFUSAL_REASONS,
+} from '@agent-device/contracts/alert-contract';
+import { AppError } from '@agent-device/kernel/errors';
 import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
 
 /**
@@ -52,6 +61,15 @@ import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
  */
 function androidHelperSessionScope(appBundleId: string | undefined): AndroidHelperSessionScope {
   return appBundleId ? 'daemon-session' : 'command';
+}
+
+/** Android picks alert buttons by label preference only, so `--label` refuses before anything is pressed. */
+function refuseAlertLabel(options: AlertInteractorOptions | undefined): void {
+  if (options?.label === undefined) return;
+  throw new AppError('UNSUPPORTED_OPERATION', ALERT_LABEL_UNSUPPORTED_MESSAGE, {
+    reason: ALERT_REFUSAL_REASONS.labelUnsupported.reason,
+    dispatched: 'no',
+  });
 }
 
 export function createAndroidInteractor(
@@ -170,8 +188,14 @@ export function createAndroidInteractor(
     readAlert: async () => await handleAndroidAlert(device, 'get', alertOptions()),
     awaitAlert: async (options) =>
       await handleAndroidAlert(device, 'wait', alertOptions(options?.timeoutMs)),
-    acceptAlert: async () => await handleAndroidAlert(device, 'accept', alertOptions()),
-    dismissAlert: async () => await handleAndroidAlert(device, 'dismiss', alertOptions()),
+    acceptAlert: async (options) => {
+      refuseAlertLabel(options);
+      return await handleAndroidAlert(device, 'accept', alertOptions());
+    },
+    dismissAlert: async (options) => {
+      refuseAlertLabel(options);
+      return await handleAndroidAlert(device, 'dismiss', alertOptions());
+    },
   };
   if (!provider) return interactor;
   return withMethodScope(interactor, (task) =>

@@ -106,9 +106,18 @@ const FIND_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--depth', { key: 'snapshotDepth', kind: 'int' }],
 ]);
 
+/**
+ * `alert`'s button label: a recorded `alert accept --label <text>` names the button it answered,
+ * so the replayed step answers the same one instead of ranking English labels.
+ */
+const ALERT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
+  ['--label', { key: 'label', kind: 'string' }],
+]);
+
 /** How one script flag token carries its value. */
 type ScriptFlagEntry = {
   key:
+    | 'label'
     | 'until'
     | 'maxPasses'
     | 'pixels'
@@ -122,14 +131,15 @@ type ScriptFlagEntry = {
   max?: number;
 };
 
-/** The commands whose script line carries flags (`scroll`, `wait`, `find`). */
-export type ScriptFlagCommand = 'scroll' | 'wait' | 'find';
+/** The commands whose script line carries flags (`scroll`, `wait`, `find`, `alert`). */
+export type ScriptFlagCommand = 'scroll' | 'wait' | 'find' | 'alert';
 
 /** Which script flag tokens each flag-carrying command reads. */
 const SCRIPT_FLAG_MAPS: Record<ScriptFlagCommand, Map<string, ScriptFlagEntry>> = {
   scroll: SCROLL_SCRIPT_FLAG_MAP,
   wait: WAIT_SCRIPT_FLAG_MAP,
   find: FIND_SCRIPT_FLAG_MAP,
+  alert: ALERT_SCRIPT_FLAG_MAP,
 };
 
 /** The commands whose script line carries flags, derived from the parse tables. */
@@ -426,6 +436,9 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
   }
   if (action.command === 'fold' && action.flags.keyframes !== undefined) {
     parts.push('--keyframes', formatScriptArg(action.flags.keyframes));
+  }
+  if (action.command === 'alert' && typeof action.flags.label === 'string') {
+    parts.push('--label', formatScriptArg(action.flags.label));
   }
   if (action.command === 'scroll' && typeof action.flags.until === 'string') {
     parts.push('--until', formatScriptArg(action.flags.until));

@@ -138,3 +138,29 @@ test('an audit a system alert blocked keeps the runner hint and proves no effect
   assert.equal(blocked.details?.dispatched, 'no');
   assert.equal(blocked.details?.hint, hint);
 });
+
+test('an alert choice refusal publishes its typed reason, the alert title and its buttons', () => {
+  for (const [code, reason] of [
+    ['ALERT_BUTTON_NOT_FOUND', 'alert_button_not_found'],
+    ['ALERT_BUTTON_AMBIGUOUS', 'alert_button_ambiguous'],
+  ] as const) {
+    const refusal = buildRunnerResponseError({
+      ok: false,
+      error: {
+        code,
+        message: 'alert accept recognized no button label',
+        alertTitle: '„Runner“ möchte dir Mitteilungen senden',
+        alertButtons: ['Nicht erlauben', 'Erlauben', 7],
+      },
+    });
+    assert.equal(refusal.details?.reason, reason);
+    assert.equal(refusal.details?.dispatched, 'no');
+    assert.equal(refusal.details?.alertTitle, '„Runner“ möchte dir Mitteilungen senden');
+    assert.deepEqual(refusal.details?.alertButtons, ['Nicht erlauben', 'Erlauben']);
+  }
+  const other = buildRunnerResponseError({
+    ok: false,
+    error: { code: 'ALERT_UNRESOLVED', message: 'unreadable', alertButtons: ['OK'] },
+  });
+  assert.equal(other.details?.alertButtons, undefined);
+});

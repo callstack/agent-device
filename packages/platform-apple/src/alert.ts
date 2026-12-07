@@ -1,5 +1,6 @@
 import {
   ALERT_ACTION_RETRY_MS,
+  ALERT_LABEL_UNSUPPORTED_MESSAGE,
   ALERT_MIN_READ_BUDGET_MS,
   ALERT_NOT_FOUND_RUNNER_CODE,
   ALERT_POLL_INTERVAL_MS,
@@ -51,6 +52,12 @@ function runAppleAlert(
   env: Readonly<EnvMap>,
 ): (action: NativeAlertAction, timeoutMs: number) => Promise<Record<string, unknown>> {
   if (isMacOs(device)) {
+    if (options?.label !== undefined) {
+      throw new AppError('UNSUPPORTED_OPERATION', ALERT_LABEL_UNSUPPORTED_MESSAGE, {
+        reason: ALERT_REFUSAL_REASONS.labelUnsupported.reason,
+        dispatched: 'no',
+      });
+    }
     const target =
       options?.surface === 'frontmost-app'
         ? { surface: options.surface }
@@ -65,6 +72,7 @@ function runAppleAlert(
         command: 'alert',
         action,
         appBundleId: options?.appBundleId,
+        ...(options?.label === undefined ? {} : { text: options.label }),
         timeoutMs: alertRunnerBudgetMs(timeoutMs),
       },
       runnerOptions,

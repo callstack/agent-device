@@ -29,6 +29,17 @@ extension RunnerTests {
     XCTAssertFalse(prompt.recognizes(title: "Open in “Test App”? Really", buttons: ["Cancel", "Open"]))
     XCTAssertFalse(RunnerLaunchConfirmationPrompt.unavailable.recognizes(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
   }
+
+  /// `accept` takes the recognized open button and `dismiss` the cancel button; an alert that is
+  /// not the confirmation names neither.
+  func testLaunchConfirmationNamesItsOpenAndCancelButtons() {
+    let prompt = RunnerLaunchConfirmationPrompt(wordings: Self.launchConfirmationWordings)
+    let title = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
+    XCTAssertEqual(prompt.buttonIndex(title: title, buttons: ["Ouvrir", "Annuler"], action: "accept"), 0)
+    XCTAssertEqual(prompt.buttonIndex(title: title, buttons: ["Ouvrir", "Annuler"], action: "dismiss"), 1)
+    XCTAssertNil(prompt.buttonIndex(title: title, buttons: ["Annuler", "Autoriser"], action: "accept"))
+    XCTAssertNil(prompt.buttonIndex(title: "Autoriser «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", buttons: ["Annuler", "Ouvrir"], action: "accept"))
+  }
 }
 #endif
 
@@ -37,19 +48,15 @@ extension RunnerTests {
   /// The OS's own SchemeApproval strings supply the wording: a French or Japanese device reads the
   /// confirmation, and `accept` picks its open button where the English labels cannot.
   func testSystemStringsRecognizeAndAnswerTheLocalizedLaunchConfirmation() {
-    let languages = ["fr-FR", "ja-JP", "fi-FI"]
-    let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: languages)
-    let vocabulary = RunnerAlertLabelVocabulary.fromSystemStrings(languages: languages)
+    let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: ["fr-FR", "ja-JP", "fi-FI"])
 
-    XCTAssertTrue(prompt.recognizes(title: "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", buttons: ["Annuler", "Ouvrir"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: vocabulary), 1)
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "dismiss", vocabulary: vocabulary), 0)
+    let french = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
+    XCTAssertTrue(prompt.recognizes(title: french, buttons: ["Annuler", "Ouvrir"]))
+    XCTAssertEqual(prompt.buttonIndex(title: french, buttons: ["Annuler", "Ouvrir"], action: "accept"), 1)
+    XCTAssertEqual(prompt.buttonIndex(title: french, buttons: ["Annuler", "Ouvrir"], action: "dismiss"), 0)
 
-    XCTAssertTrue(prompt.recognizes(title: "“テスト”で開きますか?", buttons: ["キャンセル", "開く"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["キャンセル", "開く"], action: "accept", vocabulary: vocabulary), 1)
-
-    XCTAssertTrue(prompt.recognizes(title: "Avataanko Testi-apissa?", buttons: ["Kumoa", "Avaa"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Kumoa", "Avaa"], action: "accept", vocabulary: vocabulary), 1)
+    XCTAssertEqual(prompt.buttonIndex(title: "“テスト”で開きますか?", buttons: ["キャンセル", "開く"], action: "accept"), 1)
+    XCTAssertEqual(prompt.buttonIndex(title: "Avataanko Testi-apissa?", buttons: ["Kumoa", "Avaa"], action: "accept"), 1)
 
     XCTAssertFalse(prompt.recognizes(title: "Öffnen in „Test“?", buttons: ["Abbrechen", "Öffnen"]), "German is not preferred")
   }
@@ -57,9 +64,8 @@ extension RunnerTests {
   /// English stays recognized on an English device, and the English labels still answer it.
   func testSystemStringsStillRecognizeTheEnglishLaunchConfirmation() {
     let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: ["en-US"])
-    let vocabulary = RunnerAlertLabelVocabulary.fromSystemStrings(languages: ["en-US"])
     XCTAssertTrue(prompt.recognizes(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Cancel", "Open"], action: "accept", vocabulary: vocabulary), 1)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Cancel", "Open"], action: "accept"), .chosen(1))
   }
 }
 #endif
@@ -105,7 +111,7 @@ extension RunnerTests {
     let foundationPath = "/System/Library/Frameworks/Foundation.framework"
     let foundation = try XCTUnwrap(Bundle(identifier: "com.apple.Foundation")?.bundlePath)
     let root = String(foundation.dropLast(foundationPath.count))
-    let table = RunnerSystemPromptStrings.launchConfirmationTable
+    let table = RunnerLaunchConfirmationPrompt.schemeApprovalTable
     let bundle = try XCTUnwrap(Bundle(path: root + table.path))
     let localizations = bundle.localizations.filter {
       $0 != "en" && $0 != "Base"
@@ -128,47 +134,6 @@ extension RunnerTests {
       let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: [localization])
       XCTAssertTrue(prompt.recognizes(title: title, buttons: [cancel, open]), "\(localization): \(format)")
     }
-  }
-
-  /// Without the `SchemeApproval` table the permission prompts keep their translations; only the
-  /// launch confirmation's own labels are lost.
-  func testMissingSchemeApprovalTableKeepsThePermissionVocabulary() {
-    let permission = RunnerSystemPromptStrings(english: ["DENY": "Don’t Allow"], localized: ["fr": ["DENY": "Refuser"]])
-    let launch = RunnerSystemPromptStrings(
-      english: ["SCHEME_APPROVAL_OPEN_BUTTON": "Open", "SCHEME_APPROVAL_OTHER": "Continue"],
-      localized: ["fr": ["SCHEME_APPROVAL_OPEN_BUTTON": "Ouvrir", "SCHEME_APPROVAL_OTHER": "Poursuivre"]]
-    )
-    let missing = RunnerSystemPromptStrings.UnavailableSource(source: "CoreServices.framework")
-
-    let without = RunnerAlertLabelVocabulary.composed(
-      permission: .success([permission]), launchConfirmation: .failure(missing), languages: ["fr"]
-    )
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Refuser", "Autoriser"], action: "dismiss", vocabulary: without), 0)
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: without))
-
-    let with = RunnerAlertLabelVocabulary.composed(
-      permission: .success([permission]), launchConfirmation: .success([launch]), languages: ["fr"]
-    )
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: with), 1)
-    XCTAssertNil(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Refuser", "Poursuivre"], action: "accept", vocabulary: with),
-      "a key of the table other than its open and cancel labels adds no label"
-    )
-
-    let noPermission = RunnerAlertLabelVocabulary.composed(
-      permission: .failure(missing), launchConfirmation: .success([launch]), languages: ["fr"]
-    )
-    XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: noPermission),
-      1,
-      "the launch confirmation's labels survive an unreadable permission table"
-    )
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Refuser", "Autoriser"], action: "dismiss", vocabulary: noPermission))
-
-    let neither = RunnerAlertLabelVocabulary.composed(
-      permission: .failure(missing), launchConfirmation: .failure(missing), languages: ["fr"]
-    )
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: neither))
   }
 
   /// An app alert can carry the exact wording and buttons, and `open` accepts a marked alert, so

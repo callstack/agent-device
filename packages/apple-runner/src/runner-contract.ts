@@ -175,6 +175,11 @@ export const RUNNER_ERROR_REASONS = {
   synthesizedGestureNotDispatched: { reason: 'synthesized_gesture_not_dispatched' },
   // The gesture failed after its events reached XCTest, so it may have run.
   synthesizedGestureOutcomeUnknown: { reason: 'synthesized_gesture_outcome_unknown' },
+  // No alert button matched `alert accept|dismiss`: no English label ranked, or no enabled button
+  // carried the `--label` text. Nothing was tapped; details.alertButtons lists the labels.
+  alertButtonNotFound: { reason: 'alert_button_not_found', commands: ['alert'] },
+  // Several alert buttons ranked equally, or carried the `--label` text. Nothing was tapped.
+  alertButtonAmbiguous: { reason: 'alert_button_ambiguous', commands: ['alert'] },
   // The back swipe ran and left the app's screen unchanged.
   backSwipeNoChange: { reason: 'back_swipe_no_change', commands: ['back'] },
   // The back swipe ran, but the screen was already changing or could not be sampled afterwards.
@@ -231,9 +236,19 @@ export const RUNNER_ERROR_CODES = {
   SCROLL_KEYBOARD_OCCLUDES_SURFACE: { dispatched: 'no', diagnosticOnly: {} },
   ALERT_NOT_FOUND: { dispatched: 'no', diagnosticOnly: {} },
   // The XCUITest runner refused an `accept` or `dismiss` because no button on the alert fits the
-  // action: `dismiss` found no label on its decline list, and tapping anything else could answer an
-  // affirmative (#3627). The refusal is made in the button choice, before any activation.
-  ALERT_BUTTON_NOT_FOUND: { dispatched: 'no' },
+  // action: no English label ranks for it, or no enabled button carries the `--label` text. Tapping
+  // anything else could answer an affirmative (#3627). The refusal is made in the button choice,
+  // before any activation.
+  ALERT_BUTTON_NOT_FOUND: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.alertButtonNotFound.reason,
+  },
+  // The button choice found several buttons of equal rank, or several carrying the `--label` text,
+  // and refused before any activation.
+  ALERT_BUTTON_AMBIGUOUS: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.alertButtonAmbiguous.reason,
+  },
   // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
   // activates nothing.
   ALERT_UNRESOLVED: { dispatched: 'no' },
@@ -471,6 +486,8 @@ export type RunnerResponsePayload = {
     message?: unknown;
     hint?: unknown;
     dismissControls?: unknown;
+    alertTitle?: unknown;
+    alertButtons?: unknown;
   };
   data?: unknown;
 };
@@ -515,6 +532,30 @@ function readBackDismissControls(
     if (selector === undefined) return [];
     return [{ selector, label, ...(id === undefined ? {} : { identifier: id }) }];
   });
+}
+
+/**
+ * The alert a refused `accept` or `dismiss` saw: its title and its enabled buttons' labels, which
+ * `--label` takes verbatim. Other codes publish nothing.
+ */
+function readAlertChoiceRefusal(
+  runnerErrorCode: string | undefined,
+  error: RunnerResponsePayload['error'],
+): Readonly<{ alertTitle?: string; alertButtons?: string[] }> {
+  if (
+    runnerErrorCode !== ('ALERT_BUTTON_NOT_FOUND' satisfies RunnerTableErrorCode) &&
+    runnerErrorCode !== ('ALERT_BUTTON_AMBIGUOUS' satisfies RunnerTableErrorCode)
+  ) {
+    return {};
+  }
+  const title = error?.alertTitle;
+  const buttons = error?.alertButtons;
+  return {
+    ...(typeof title === 'string' ? { alertTitle: title } : {}),
+    ...(Array.isArray(buttons)
+      ? { alertButtons: buttons.filter((label): label is string => typeof label === 'string') }
+      : {}),
+  };
 }
 
 /** The refusal hint once dismiss controls are known; the runner's own hint otherwise. */
@@ -578,6 +619,7 @@ export function buildRunnerResponseError(
     runner: payload,
     ...classification.details,
     ...(dismissControls.length > 0 ? { dismissControls } : {}),
+    ...readAlertChoiceRefusal(runnerErrorCode, payload.error),
     xcodebuild: {
       exitCode: 1,
       stdout: '',

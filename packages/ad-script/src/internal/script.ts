@@ -467,8 +467,9 @@ function parseReplayScriptLine(line: string): SessionAction | null {
     return action;
   }
 
-  if (command === 'find') {
-    // #4685: a recorded `--first`/`--last` replays with the same positional choice.
+  if (command === 'find' || command === 'alert') {
+    // #4685: a recorded `--first`/`--last` replays with the same positional choice, and a
+    // recorded `alert --label` answers the same button.
     const parsed = parseReplayCommandFlags(command, args);
     Object.assign(action.flags, parsed.flags);
     action.positionals = parsed.positionals;

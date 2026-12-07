@@ -632,7 +632,7 @@ extension RunnerTests {
       )
       switch resolveAlert(app: activeApp, deadline: deadline) {
       case .resolved(let alert):
-        return try handleAlert(alert, action: action, deadline: deadline)
+        return try handleAlert(alert, action: action, label: command.text, deadline: deadline)
       case .absent:
         // Typed so the host retries on absence alone: a transport or runner failure carries no
         // code and must not be mistaken for "no alert yet" (ALERT_NOT_FOUND_RUNNER_CODE).

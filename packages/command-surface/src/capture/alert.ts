@@ -5,7 +5,8 @@ import {
 } from '@agent-device/contracts/alert-contract';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type { AlertCommandOptions } from '@agent-device/contracts/client';
-import { enumField, integerField } from '../command-input.ts';
+import { ALERT_FLAGS } from '@agent-device/command-registry/flag-groups';
+import { enumField, integerField, optionField } from '../command-input.ts';
 import { compactRecord } from '../input-readers.ts';
 import {
   commonInputFromFlags,
@@ -21,7 +22,7 @@ import { AppError } from '@agent-device/kernel/errors';
 const ALERT_COMMAND_NAME = 'alert';
 
 const alertCommandDescription =
-  "Inspect, wait for, accept, or dismiss a platform alert. The get action reads alert content; accept and dismiss change the active alert state. Each iOS XCTest execution activates once, then only observes. Apple XCTest and Limrun iOS choose recognized English labels by preference (Allow While Using App before Allow Once); on iOS simulators, including Limrun, the runner also recognizes the device's preferred languages' wording of those labels from the OS permission-prompt strings, on any alert; on a physical iOS device the runner cannot read the OS permission-prompt strings, so it recognizes a built-in table of the system prompts' Simplified Chinese wording; equal-ranked choices and unknown labels refuse, including a lone unknown button. Open, Done, and Confirm… accept; Keep Browsing, Deny, and Skip dismiss. On the Apple XCUITest runner, dismiss taps only a recognized decline label (Cancel, Don't Allow, Ask App Not to Track, and similar) or the close element of a popover whose accessibility marker reads exactly \"dismiss popup\"; when no button fits the action, accept and dismiss answer ALERT_BUTTON_NOT_FOUND having tapped nothing. The get action exposes labels for explicit button targeting. The timeout argument is the poll window only for wait: a wait polls its whole window, accepted up to 2147453647 ms, and a longer one is refused before anything runs with details.reason: alert-wait-window-too-long and details.maxWaitWindowMs, never shortened. On the Apple XCUITest runner, get takes the same argument as the runner's read budget (10 s by default, at least 1.5 s, at most 25 s); other backends' get ignores it. For wait, the first XCTest read uses the requested window capped at 25 s; later reads use the remaining window with the same cap, without the 1.5 s floor. Every backend's accept and dismiss run their own retry window and ignore the argument. A get the runner's watchdog (the same budget) cuts off answers runner_main_thread_timeout with dispatched: unknown, which does not mean no alert; the next get waits out RUNNER_BUSY while abandoned work drains, and still answers RUNNER_BUSY (dispatched: no) if that outlasts the bounded resends. A get result with status none reports no alert. An alert-not-found refusal means no alert was found and no button was pressed. An alert-wait-timeout means no actionable alert resolved within the wait window. A refusal with dispatched: no means no button was activated. After a press, an unconfirmed outcome leaves the resulting alert state unknown.";
+  "Inspect, wait for, accept, or dismiss a platform alert. The get action reads alert content; accept and dismiss change the active alert state. Each iOS XCTest execution activates once, then only observes. Apple XCTest and Limrun iOS choose English labels only, by preference (Allow While Using App before Allow Once), the same on simulators and physical devices. Open, Done, and Confirm… accept; Keep Browsing, Deny, and Skip dismiss. On the Apple XCUITest runner, dismiss taps only a recognized decline label (Cancel, Don't Allow, Ask App Not to Track, and similar) or the close element of a popover whose accessibility marker reads exactly \"dismiss popup\"; on an iOS simulator, accept and dismiss also answer the Open in \"<App>\"? launch confirmation in its preferred languages. When no button ranks for the action, including any non-English prompt and a lone unknown button, accept and dismiss tap nothing and answer ALERT_BUTTON_NOT_FOUND with details.reason alert_button_not_found; equally ranked buttons answer ALERT_BUTTON_AMBIGUOUS with details.reason alert_button_ambiguous. Both refusals carry details.alertTitle and details.alertButtons, the enabled buttons' labels. Pick one and run alert accept --label \"<button>\" (or alert dismiss --label): on the Apple XCUITest runner, --label activates the one enabled button of the current alert whose label is exactly that text, in any language and whatever it ranks, through the same single activation and disappearance check, and refuses with the same codes when no button or several carry it; it never matches the app underneath. Android and the macOS helper refuse --label with details.reason alert-label-unsupported. The get action exposes the same labels. The timeout argument is the poll window only for wait: a wait polls its whole window, accepted up to 2147453647 ms, and a longer one is refused before anything runs with details.reason: alert-wait-window-too-long and details.maxWaitWindowMs, never shortened. On the Apple XCUITest runner, get takes the same argument as the runner's read budget (10 s by default, at least 1.5 s, at most 25 s); other backends' get ignores it. For wait, the first XCTest read uses the requested window capped at 25 s; later reads use the remaining window with the same cap, without the 1.5 s floor. Every backend's accept and dismiss run their own retry window and ignore the argument. A get the runner's watchdog (the same budget) cuts off answers runner_main_thread_timeout with dispatched: unknown, which does not mean no alert; the next get waits out RUNNER_BUSY while abandoned work drains, and still answers RUNNER_BUSY (dispatched: no) if that outlasts the bounded resends. A get result with status none reports no alert. An alert-not-found refusal means no alert was found and no button was pressed. An alert-wait-timeout means no actionable alert resolved within the wait window. A refusal with dispatched: no means no button was activated. After a press, an unconfirmed outcome leaves the resulting alert state unknown.";
 
 const alertCommandMetadata = defineFieldCommandMetadata(
   ALERT_COMMAND_NAME,
@@ -29,17 +30,20 @@ const alertCommandMetadata = defineFieldCommandMetadata(
   {
     action: enumField(ALERT_ACTIONS),
     timeoutMs: integerField(),
+    label: optionField('label'),
   },
 );
 
 const alertCliSchema = {
   usageOverride: 'alert [get|accept|dismiss|wait] [timeout]',
   positionalArgs: ['action?', 'timeout?'],
+  allowedFlags: ALERT_FLAGS,
 } as const;
 
 export const alertCliReader: CliReader = (positionals, flags) => ({
   ...commonInputFromFlags(flags),
   ...readAlertInput(positionals),
+  ...compactRecord({ label: flags.label }),
 });
 
 export const alertDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.alert, (input) =>

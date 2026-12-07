@@ -141,6 +141,18 @@ test('alert reads ride the session-scope helper, not a per-probe cold start', as
   expect(options?.helperSessionScope).toBe('daemon-session');
 });
 
+test('alert accept and dismiss refuse --label before reading or pressing anything', async () => {
+  const interactor = createAndroidInteractor(device);
+  for (const leg of [interactor.acceptAlert, interactor.dismissAlert]) {
+    if (!leg) throw new Error('Android interactor must expose its acting alert legs');
+    await expect(leg({ label: 'Allow' })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'alert-label-unsupported', dispatched: 'no' },
+    });
+  }
+  expect(snapshotAndroidMock).not.toHaveBeenCalled();
+});
+
 test('a transient snapshot reaches the Android capture with its settle deadline', async () => {
   snapshotAndroidMock.mockResolvedValue(makeAndroidSnapshotCapture([]));
 

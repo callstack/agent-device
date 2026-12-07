@@ -224,6 +224,22 @@ test('scroll replay script keeps an amount positional beside the stop condition'
   assert.equal(parsed[0]?.flags.until, 'label=Email');
 });
 
+test('alert replay script round-trips the button label it answered', () => {
+  const actions: SessionAction[] = [
+    {
+      ts: Date.now(),
+      command: 'alert',
+      positionals: ['accept'],
+      flags: { label: 'Beim Verwenden der App erlauben' },
+    },
+  ];
+  const script = formatReplayScriptForTest(actions);
+  assert.match(script, /alert "accept" --label "Beim Verwenden der App erlauben"/);
+  const reparsed = parseReplayScriptDetailed(script).actions[0];
+  assert.deepEqual(reparsed?.positionals, ['accept']);
+  assert.deepEqual(reparsed?.flags, { label: 'Beim Verwenden der App erlauben' });
+});
+
 test('scroll replay script preserves an explicit long-search budget', () => {
   const actions: SessionAction[] = [
     {

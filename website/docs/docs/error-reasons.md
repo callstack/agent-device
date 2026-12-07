@@ -15,11 +15,14 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 
 | Reason | Meaning |
 | --- | --- |
+| `alert_button_not_found` | No alert button matched `alert accept\|dismiss`: no English label ranked, or no enabled button carried the `--label` text. Nothing was tapped; details.alertButtons lists the labels. |
+| `alert_button_ambiguous` | Several alert buttons ranked equally, or carried the `--label` text. Nothing was tapped. |
 | `alert-not-found` | No alert was visible to `alert accept` or `alert dismiss`, from the tree-based driver or the macOS helper, so nothing was pressed. Retry once the alert shows, or inspect `snapshot -i`. |
 | `alert-wait-timeout` | `alert wait` saw no actionable alert within its window. |
 | `alert_button_undecided` | The sheet's buttons name no single choice for the asked-for action. |
 | `alert_capture_undecided` | The capture is alert-shaped but resolves to no single alert. |
 | `alert-window-expired` | A press went out but the confirm window never settled whether the alert is gone. |
+| `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label; only the iOS XCTest runner can. Nothing was pressed. |
 | `alert-wait-window-too-long` | `alert wait` was given a longer window than it can honour; the command refuses it before running and never shortens it. `details.maxWaitWindowMs` names the limit. |
 
 ### `audit`
@@ -535,6 +538,8 @@ These reasons can come from more than one command.
 | `text_input_probe_unavailable` | The runner could not tell whether a coordinate `fill` point holds a text input; nothing was tapped. |
 | `synthesized_gesture_not_dispatched` | The runner refused the gesture before its events reached XCTest, so nothing was sent. |
 | `synthesized_gesture_outcome_unknown` | The gesture failed after its events reached XCTest, so it may have run. |
+| `alert_button_not_found` | No alert button matched `alert accept\|dismiss`: no English label ranked, or no enabled button carried the `--label` text. Nothing was tapped; details.alertButtons lists the labels. |
+| `alert_button_ambiguous` | Several alert buttons ranked equally, or carried the `--label` text. Nothing was tapped. |
 | `back_swipe_no_change` | The back swipe ran and left the app's screen unchanged. |
 | `back_swipe_unverified` | The back swipe ran, but the screen was already changing or could not be sampled afterwards. |
 | `back_swipe_not_dispatched` | The back swipe was refused before it reached the device. |

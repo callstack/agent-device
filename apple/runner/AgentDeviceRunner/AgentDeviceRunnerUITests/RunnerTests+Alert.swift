@@ -79,25 +79,25 @@ extension RunnerTests {
     return .resolved(RunnerAlert(root: root, ownerApp: ownerApp, actions: actions, source: source, window: nil))
   }
 
+  /// `label` is the exact label of the button `accept` or `dismiss` activates instead of the ranked
+  /// English labels.
   @MainActor
-  func handleAlert(_ alert: RunnerAlert, action: String, deadline: Date) throws -> Response {
+  func handleAlert(_ alert: RunnerAlert, action: String, label: String? = nil, deadline: Date) throws -> Response {
     if action == "accept" || action == "dismiss" {
-      let selectedButton: XCUIElement?
+      let selection: AlertButtonSelection
       do {
-        selectedButton = try chooseAlertButton(alert, action: action, deadline: deadline)
+        selection = try chooseAlertButton(alert, action: action, label: label, deadline: deadline)
       } catch ModalReadFailure.deadlineExceeded {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       } catch {
         return alertUnresolvedResponse()
       }
-      guard let button = selectedButton else {
-        // The choice refused before any activation, so this discloses dispatched: no like the
-        // runner's other pre-run refusals.
-        return Response(ok: false, error: ErrorPayload(
-          code: RunnerWireErrorCode.alertButtonNotFound,
-          message: "alert \(action) button not found",
-          hint: RunnerTests.alertNoButtonActivatedHint
-        ))
+      let button: XCUIElement
+      switch selection {
+      case .button(let chosen):
+        button = chosen
+      case .refused(let ambiguous, let labels):
+        return alertChoiceRefusal(alert, action: action, label: label, ambiguous: ambiguous, labels: labels)
       }
       guard Date() < deadline else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
@@ -315,22 +315,66 @@ extension RunnerTests {
     AlertSurface.dismissPopupMarkerPattern
   )
 
+  enum AlertButtonSelection {
+    case button(XCUIElement)
+    /// No button was activated. `labels` are the enabled buttons' labels the choice read.
+    case refused(ambiguous: Bool, labels: [String])
+  }
+
   // Internal, not private: the dismiss-popup wiring is pinned by
   // RunnerTests+AlertTests, and the label rule itself by RunnerAlertButtonChoice.
-  func chooseAlertButton(_ alert: RunnerAlert, action: String, deadline: Date) throws -> XCUIElement? {
+  func chooseAlertButton(_ alert: RunnerAlert, action: String, label: String? = nil, deadline: Date) throws -> AlertButtonSelection {
     let buttons = try readModalValue(deadline: deadline) {
       alert.actions.filter { $0.exists && $0.isEnabled }
     }
-    let labels = try readModalValue(deadline: deadline) { buttons.map(\.label) }
-    guard let index = RunnerAlertButtonChoice.buttonIndex(
-      for: labels,
-      action: action,
-      popupMarkerSurface: alert.source == .dismissPopup,
-      vocabulary: .system
-    ) else {
-      return nil
+    let labels = try readModalValue(deadline: deadline) {
+      buttons.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    return buttons[index]
+    var choice = label.map { RunnerAlertButtonChoice.choice(for: labels, label: $0) }
+      ?? RunnerAlertButtonChoice.choice(for: labels, action: action, popupMarkerSurface: alert.source == .dismissPopup)
+    if label == nil, choice == .unrecognized, let index = launchConfirmationButtonIndex(alert, labels: labels, action: action) {
+      choice = .chosen(index)
+    }
+    switch choice {
+    case .chosen(let index): return .button(buttons[index])
+    case .unrecognized: return .refused(ambiguous: false, labels: labels)
+    case .ambiguous: return .refused(ambiguous: true, labels: labels)
+    }
+  }
+
+  /// The launch confirmation's open or cancel button in the simulator's preferred languages, which
+  /// `open --launch-url` accepts through `accept`. Only SpringBoard's own modal is the confirmation.
+  private func launchConfirmationButtonIndex(_ alert: RunnerAlert, labels: [String], action: String) -> Int? {
+    guard alert.source == .blockingSystemModal, alert.ownerApp === springboard else { return nil }
+    let title = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
+    return RunnerLaunchConfirmationPrompt.system.buttonIndex(title: title, buttons: labels, action: action)
+  }
+
+  /// The choice refused before any activation, so this discloses dispatched: no like the runner's
+  /// other pre-run refusals. It names the alert and its buttons, so the caller can pick one by label.
+  func alertChoiceRefusal(
+    _ alert: RunnerAlert, action: String, label: String?, ambiguous: Bool, labels: [String]
+  ) -> Response {
+    let message: String
+    var nextStep = "Pick the intended button from details.alertButtons and run alert \(action) --label \"<button>\"."
+    if let label {
+      message = ambiguous
+        ? "alert \(action) found several enabled buttons labeled \"\(label)\""
+        : "alert \(action) found no enabled button labeled \"\(label)\""
+      nextStep = ambiguous
+        ? "Take snapshot -i and press the intended button by @ref."
+        : "Pick a label from details.alertButtons, or read the current alert with alert get."
+    } else {
+      message = ambiguous ? "alert \(action) found buttons that rank equally" : "alert \(action) recognized no button label"
+    }
+    var error = ErrorPayload(
+      code: ambiguous ? RunnerWireErrorCode.alertButtonAmbiguous : RunnerWireErrorCode.alertButtonNotFound,
+      message: message,
+      hint: "\(RunnerTests.alertNoButtonActivatedHint) \(nextStep)"
+    )
+    error.alertTitle = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
+    error.alertButtons = labels
+    return Response(ok: false, error: error)
   }
 
   /// The alert's own title: the first non-empty static text inside the alert that is neither a

@@ -345,6 +345,14 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 `lock-screen-secure`. A runtime without XCUIDevice's lock button answers
 `HARDWARE_CONTROL_UNAVAILABLE` before pressing anything.
 
+An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
+button to activate. Without it, the runner ranks English labels only. When no button ranks or
+carries the label, the runner returns `ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally
+or carry the label, it returns `ALERT_BUTTON_AMBIGUOUS`. Both refusals activate nothing and carry
+`alertTitle` and `alertButtons`, the labels of the alert's enabled buttons. The host publishes them
+as `details.alertTitle` and `details.alertButtons` with `details.reason` `alert_button_not_found` or
+`alert_button_ambiguous` and `details.dispatched: "no"`.
+
 `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
 
 Capture-plan snapshots carry `snapshotViewport`, the acquisition's declared viewport evidence.

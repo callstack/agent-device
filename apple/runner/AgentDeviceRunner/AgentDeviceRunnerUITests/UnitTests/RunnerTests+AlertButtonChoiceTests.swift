@@ -24,14 +24,14 @@ extension RunnerTests {
     XCTAssertFalse(fixtures.isEmpty)
     for fixture in fixtures {
       XCTAssertEqual(
-        RunnerAlertButtonChoice.buttonIndex(for: fixture.labels, action: fixture.action, vocabulary: .english),
+        RunnerAlertButtonChoice.choice(for: fixture.labels, action: fixture.action).index,
         fixture.expected, fixture.name
       )
       if fixture.xctestPopupMarker == true {
         XCTAssertEqual(
-          RunnerAlertButtonChoice.buttonIndex(
-            for: fixture.labels, action: fixture.action, popupMarkerSurface: true, vocabulary: .english
-          ),
+          RunnerAlertButtonChoice.choice(
+            for: fixture.labels, action: fixture.action, popupMarkerSurface: true
+          ).index,
           fixture.xctestPopupMarkerExpected, fixture.name
         )
       }
@@ -41,17 +41,17 @@ extension RunnerTests {
   func testAlertDismissPicksTheTrackingPromptDeclineLabel() {
     // The App Tracking Transparency prompt, as iOS words it in English (#3627).
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Ask App Not to Track", "Allow"], action: "dismiss", vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Ask App Not to Track", "Allow"], action: "dismiss").index,
       0
     )
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Ask App Not to Track", "Allow"], action: "accept", vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Ask App Not to Track", "Allow"], action: "accept").index,
       1
     )
     // The list entry alone decides this shape: without it neither label is a recognized decline
     // and the choice must refuse rather than guess.
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Ask App Not to Track", "Learn More"], action: "dismiss", vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Ask App Not to Track", "Learn More"], action: "dismiss").index,
       0
     )
   }
@@ -70,23 +70,44 @@ extension RunnerTests {
       ["Accept terms", "Continue"]
     ] {
       XCTAssertNil(
-        RunnerAlertButtonChoice.buttonIndex(for: labels, action: "dismiss", vocabulary: .english),
+        RunnerAlertButtonChoice.choice(for: labels, action: "dismiss").index,
         "dismiss must fail without a tap rather than guess through \(labels)"
       )
     }
   }
 
-  func testAlertDismissRefusesAPromptWhoseLabelsNeitherListRecognizes() {
-    // A localized prompt outside the vocabulary: no label is claimed by either list, no
-    // position identifies the decline, and a guess could authorize (#3627). Only the OS's own
-    // translations in `RunnerAlertLabelVocabulary` make localized labels known.
-    XCTAssertNil(
-      RunnerAlertButtonChoice.buttonIndex(
-        for: ["Demander à l’app de ne pas suivre", "Autoriser le suivi"],
-        action: "dismiss", vocabulary: .english
-      ),
-      "dismiss must fail without a tap rather than guess through a localized prompt"
-    )
+  func testAlertChoiceRefusesLocalizedPromptsAsUnrecognized() {
+    // A localized prompt: no label is claimed by either list, no position identifies the
+    // decline, and a guess could authorize (#3627). The caller names the button with --label.
+    for labels in [
+      ["Demander à l’app de ne pas suivre", "Autoriser le suivi"],
+      ["Nicht erlauben", "Erlauben"],
+      ["App-Tracking ablehnen", "Erlauben"],
+      ["无线局域网与蜂窝网络", "仅限无线局域网", "不允许"]
+    ] {
+      for action in ["accept", "dismiss"] {
+        XCTAssertEqual(RunnerAlertButtonChoice.choice(for: labels, action: action), .unrecognized, "\(action) \(labels)")
+      }
+    }
+  }
+
+  /// Equal ranks and no rank are separate refusals, so the caller can tell a tie from unknown labels.
+  func testAlertChoiceTellsAnEqualRankTieFromNoRank() {
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["OK", "OK", "Cancel"], action: "accept"), .ambiguous)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Confirm purchase", "Confirm order"], action: "accept"), .ambiguous)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Learn More", "Details"], action: "accept"), .unrecognized)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: [], action: "dismiss"), .unrecognized)
+  }
+
+  /// A label names exactly one button, in any language and whatever its rank, ignoring only
+  /// surrounding whitespace.
+  func testAlertLabelChoiceMatchesExactlyOneButton() {
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Nicht erlauben", "Erlauben"], label: "Erlauben"), .chosen(1))
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Ask App Not to Track", "Allow"], label: " Ask App Not to Track "), .chosen(0))
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Nicht erlauben", "Erlauben"], label: "erlauben"), .unrecognized)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Nicht erlauben", "Erlauben"], label: "Erlaub"), .unrecognized)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["OK", "OK"], label: "OK"), .ambiguous)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: [], label: "OK"), .unrecognized)
   }
 
   func testAlertDismissClosesOnlyAPopupMarkerSurfaceThroughItsLastElement() {
@@ -94,17 +115,17 @@ extension RunnerTests {
     // surface keeps base's close-by-last-element behavior. No consent prompt can carry it, so
     // nothing else gains a positional tap.
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Close popover"], action: "dismiss", popupMarkerSurface: true, vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Close popover"], action: "dismiss", popupMarkerSurface: true).index,
       0
     )
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(
-        for: ["Details", "Close popover"], action: "dismiss", popupMarkerSurface: true, vocabulary: .english
-      ),
+      RunnerAlertButtonChoice.choice(
+        for: ["Details", "Close popover"], action: "dismiss", popupMarkerSurface: true
+      ).index,
       1
     )
     XCTAssertNil(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Close popover"], action: "dismiss", popupMarkerSurface: false, vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Close popover"], action: "dismiss", popupMarkerSurface: false).index,
       "an unlabeled-by-the-list prompt without the marker still refuses"
     )
   }
@@ -112,7 +133,7 @@ extension RunnerTests {
   func testAlertDismissRefusesAPromptWhoseEveryButtonIsAffirmative() {
     for labels in [["Allow"], ["Allow", "OK"], ["Yes", "Continue", "Done"]] {
       XCTAssertNil(
-        RunnerAlertButtonChoice.buttonIndex(for: labels, action: "dismiss", vocabulary: .english),
+        RunnerAlertButtonChoice.choice(for: labels, action: "dismiss").index,
         "dismiss must fail without a tap rather than authorize through \(labels)"
       )
     }
@@ -122,15 +143,15 @@ extension RunnerTests {
   /// accept takes the label its own list claims even when a decline is present.
   func testAlertDismissStillPicksTheKnownCancelLabelAndAcceptStillTakesOK() {
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Cancel", "OK"], action: "dismiss", vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Cancel", "OK"], action: "dismiss").index,
       0
     )
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Don’t Allow", "Allow"], action: "dismiss", vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Don’t Allow", "Allow"], action: "dismiss").index,
       0
     )
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Cancel", "OK"], action: "accept", vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Cancel", "OK"], action: "accept").index,
       1
     )
   }
@@ -140,10 +161,10 @@ extension RunnerTests {
   func testAlertAcceptKeepsItsGuardsOnTheDeclineLabelsItMustNotTake() {
     // A lone declining button is not an acceptance, and with a choice, accept takes the first
     // label the accept list claims.
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Ask App Not to Track"], action: "accept", vocabulary: .english))
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Cancel"], action: "accept", vocabulary: .english))
+    XCTAssertNil(RunnerAlertButtonChoice.choice(for: ["Ask App Not to Track"], action: "accept").index)
+    XCTAssertNil(RunnerAlertButtonChoice.choice(for: ["Cancel"], action: "accept").index)
     XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Not now", "Confirm purchase"], action: "accept", vocabulary: .english),
+      RunnerAlertButtonChoice.choice(for: ["Not now", "Confirm purchase"], action: "accept").index,
       1
     )
   }
@@ -202,6 +223,58 @@ extension RunnerTests {
 
     XCTAssertFalse(response.ok)
     XCTAssertEqual(response.error?.code, "ALERT_BUTTON_NOT_FOUND")
+    XCTAssertEqual(response.error?.alertTitle, "“Runner” Would Like to Track Your Activity")
+    XCTAssertEqual(response.error?.alertButtons, ["Allow", "OK"])
+    XCTAssertTrue(response.error?.hint?.contains("alert dismiss --label") == true, String(describing: response.error?.hint))
+    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
+  }
+
+  /// `--label` takes the named button whatever the action ranks: `accept` with the decline's label
+  /// answers the decline, which the app's own canary confirms.
+  @MainActor
+  func testAlertLabelActivatesTheNamedButtonWhateverItRanks() throws {
+    app.launchArguments = ["--agent-device-alert-decline-choice"]
+    app.launch()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
+
+    let response = try handleAlert(
+      alert,
+      action: "accept",
+      label: "Ask App Not to Track",
+      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
+    )
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Declined")
+  }
+
+  /// A label no enabled button carries refuses with the alert's buttons and taps nothing.
+  @MainActor
+  func testAlertLabelThatNoButtonCarriesRefusesWithoutActivating() throws {
+    app.launchArguments = ["--agent-device-alert-decline-choice"]
+    app.launch()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
+
+    let response = try handleAlert(
+      alert,
+      action: "dismiss",
+      label: "Nicht erlauben",
+      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
+    )
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
+    XCTAssertEqual(response.error?.alertButtons, ["Ask App Not to Track", "Allow"])
     XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
   }
 }

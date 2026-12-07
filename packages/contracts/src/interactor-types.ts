@@ -587,4 +587,6 @@ export type AlertInteractorOptions = {
   signal?: AbortSignal;
   appBundleId?: string;
   surface?: SessionSurface;
+  /** `accept` and `dismiss` only: the exact label of the button to activate instead of a ranked one. */
+  label?: string;
 };

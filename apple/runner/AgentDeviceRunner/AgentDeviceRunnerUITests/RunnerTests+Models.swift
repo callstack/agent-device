@@ -757,11 +757,17 @@ struct ErrorPayload: Codable {
   /// Only on an iOS `BACK_SWIPE_NO_CHANGE`: the dismiss controls in the top band the caller may press
   /// instead. Absent when there are none.
   var dismissControls: [DismissControlPayload]? = nil
+  /// Only on an alert `accept` or `dismiss` choice refusal: the alert's title and its enabled
+  /// buttons' labels, so the caller can name one with `--label`.
+  var alertTitle: String? = nil
+  var alertButtons: [String]? = nil
   private enum CodingKeys: String, CodingKey {
     case code
     case message
     case hint
     case dismissControls
+    case alertTitle
+    case alertButtons
   }
 
   static func targetAppUnavailable(bundleId: String?) -> ErrorPayload {
