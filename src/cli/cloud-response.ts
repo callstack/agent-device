@@ -163,11 +163,15 @@ export function withholdRevealingProse(error: AppError, credentials: readonly st
 // A percent escape, or the start of one at the end of a field, so an escape split across fields
 // counts too; a C0 or C1 control character, which starts terminal formatting; or a format character,
 // such as a bidirectional override.
-// eslint-disable-next-line no-control-regex
-const NOT_PLAIN_TEXT = /%(?:[0-9a-f]{2}|[0-9a-f]?$)|[\u0000-\u001f\u007f-\u009f]|\p{Cf}/iu;
+const NOT_PLAIN_TEXT = /%(?:[0-9a-f]{2}|[0-9a-f]?$)|\p{Cf}/iu;
 
 function isPlainServerText(field: unknown): boolean {
-  return typeof field !== 'string' || !NOT_PLAIN_TEXT.test(field);
+  if (typeof field !== 'string') return true;
+  if (NOT_PLAIN_TEXT.test(field)) return false;
+  for (const char of field) {
+    if (isControlCharacter(char.codePointAt(0)!)) return false;
+  }
+  return true;
 }
 
 function comparable(text: string): string {
