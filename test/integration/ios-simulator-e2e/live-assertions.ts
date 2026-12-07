@@ -58,8 +58,8 @@ export type ScrollSearchStep = (typeof SCROLL_SEARCH_PLAN)[number];
 
 export type ScrollSearchDevice = {
   probeVisibility: (probe: number) => Promise<CliJsonResult>;
-  /** Waits until a surface that was still moving reads quiet, and reports what that wait saw. */
-  settle: () => Promise<unknown>;
+  /** Waits until a surface that was still moving reads quiet. A non-zero status means it never did. */
+  settle: () => Promise<CliJsonResult>;
   scroll: (step: ScrollSearchStep, index: number) => Promise<unknown>;
 };
 
@@ -76,10 +76,10 @@ export async function assertElementTextAfterScrolling(
         ['is', 'visible', selector],
         { allowFailure: true },
       ),
-    settle: async () =>
+    settle: () =>
       runStep(context, `settle before re-reading ${selector}`, ['wait', 'stable'], {
         allowFailure: true,
-      }).then((result) => result.json ?? { status: result.status }),
+      }),
     scroll: (step, index) =>
       runStep(context, `scroll ${step.direction} toward ${selector} (scroll ${index})`, [
         'scroll',
@@ -113,7 +113,13 @@ export async function searchForVisibleElement(
       if (result.status === 0 && unread !== 'moving') return true;
       if (unread === undefined || rereads === SCROLL_SEARCH_REREADS) return result.status === 0;
       if (unread === 'moving') {
-        history.push(`settle: ${JSON.stringify((await device.settle()) ?? null)}`);
+        const settled = await device.settle();
+        history.push(`settle: ${JSON.stringify(settled.json ?? { status: settled.status })}`);
+        // The read that reported motion consumed the gesture's stabilization, so a later read can
+        // pass without seeing motion. Only a settle that read quiet lets the search continue.
+        if (settled.status !== 0) {
+          assert.fail(`${selector} never read at rest after scrolling\n${history.join('\n')}`);
+        }
       }
     }
   };

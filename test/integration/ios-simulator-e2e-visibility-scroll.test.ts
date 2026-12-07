@@ -48,6 +48,7 @@ function list(options: {
     settle: async () => {
       log.push('settle');
       moving = false;
+      return result(0);
     },
     scroll: async (step) => {
       const travel = step.direction === 'down' ? (downTravel.shift() ?? 0.75) : -0.5;
@@ -129,6 +130,7 @@ test('a visible read on a moving surface settles and re-reads before the search 
     },
     settle: async () => {
       log.push('settle');
+      return result(0);
     },
     scroll: async (step) => {
       log.push(`scroll ${step.direction} ${step.amount}`);
@@ -136,6 +138,30 @@ test('a visible read on a moving surface settles and re-reads before the search 
   });
 
   assert.deepEqual(log, ['probe 1', 'scroll down 0.75', 'probe 2', 'settle', 'probe 3']);
+});
+
+test('a settle that never reads quiet fails the search before any later read', async () => {
+  const visibleWhileMoving: CliJsonResult = {
+    json: { success: true, data: { pass: true, ...UNSETTLED } },
+    status: 0,
+    stderr: '',
+    stdout: '',
+  };
+  const probes = [visibleWhileMoving, result(0)];
+  let reads = 0;
+
+  await assert.rejects(
+    searchForVisibleElement('id="target"', {
+      probeVisibility: async () => {
+        reads += 1;
+        return probes.shift() ?? result(1);
+      },
+      settle: async () => result(1, { reason: 'stable_timeout' }),
+      scroll: async () => assert.fail('a visible target needs no scroll'),
+    }),
+    /never read at rest after scrolling[\s\S]*settle: .*stable_timeout/,
+  );
+  assert.equal(reads, 1);
 });
 
 test('a forward scroll that overshoots the element is recovered by scrolling back', async () => {

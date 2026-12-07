@@ -117,20 +117,21 @@ async function pollSurface(
     fs.rmSync(outputPath, { force: true });
     try {
       await capture(outputPath, attempt, remaining);
-      if (Date.now() >= deadline) {
-        lastObservation = `capture ${attempt} resolved after the deadline`;
-      } else {
-        const observation = miss(attempt);
-        if (observation === undefined) return;
-        lastObservation = observation;
-      }
+      const observation =
+        Date.now() >= deadline ? `capture ${attempt} resolved after the deadline` : miss(attempt);
+      if (observation === undefined) return;
+      lastObservation = observation;
     } catch (error) {
-      lastObservation = `capture ${attempt} failed: ${error instanceof Error ? error.message : String(error)}`;
+      lastObservation = `capture ${attempt} failed: ${describeCaptureError(error)}`;
     }
     const pause = Math.min(SURFACE_TRANSITION_POLL_MS, deadline - Date.now());
     if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
   }
   assert.fail(`${failure} within ${SURFACE_TRANSITION_TIMEOUT_MS}ms (${lastObservation})`);
+}
+
+function describeCaptureError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function defaultCapture(
