@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseSync } from 'oxc-parser';
 import { test } from 'vitest';
+import { packageEntrySources } from '../../scripts/build-entries.ts';
 import config from '../../vitest.config.ts';
 
 const repoRoot = process.cwd();
@@ -40,9 +41,13 @@ function exportTargets(manifestPath: string): string[] {
 }
 
 test('an index.ts that only re-exports is a package export target', () => {
-  const targets = new Set(
-    tracked('package.json', 'packages/*/package.json').flatMap(exportTargets),
-  );
+  const rootManifest = JSON.parse(read('package.json')) as {
+    exports?: Parameters<typeof packageEntrySources>[0];
+  };
+  const targets = new Set([
+    ...packageEntrySources(rootManifest.exports),
+    ...tracked('packages/*/package.json').flatMap(exportTargets),
+  ]);
   const indexFiles = tracked('src/**/index.ts', 'packages/*/src/**/index.ts').filter(
     (file) => !/(^|\/)(__tests__|test-utils)\//.test(file),
   );
