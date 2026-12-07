@@ -10,11 +10,16 @@ with `AGENT_DEVICE_STATE_DIR=/tmp/ad-wireless-patch AGENT_DEVICE_IOS_TEAM_ID=Q7A
 runner that answered the prompts was built from this branch's vocabulary table.
 
 The prompt is 允许“<App>”使用无线数据？ with buttons 无线局域网与蜂窝网络 (full
-network), 仅限无线局域网 (Wi-Fi only), and 不允许. It is China-exclusive: a grep of
-the iOS 26.5 (build 23F77) and iOS 27.1 (build 24A94232) simulator RuntimeRoots'
-`System/Library` finds none of its wording in any `.strings` table, so
-`RunnerAlertLabelVocabulary.fromSystemStrings` can never supply it and the built-in
-device table is the only possible source. Before this branch, `alert accept` answered
+network), 仅限无线局域网 (Wi-Fi only), and 不允许. The iOS 26.5 (build 23F77) and iOS 27.1
+(build 24A94232) simulator RuntimeRoots word it in CoreTelephony's `DataUsage~iphone`
+table: read with `plutil -p`, `ALLOW_DATA_FOR_APP_NAME` is `允许%@使用无线数据？`,
+`WLAN_AND_CELLULAR` is `无线局域网与蜂窝网络` (`WLAN & Cellular` in `en.lproj`), and
+`WLAN_ONLY` is `仅限无线局域网` (`WLAN Only`). The two grant labels in the transcripts
+below are therefore the OS's own strings. (A byte grep of a RuntimeRoot misses them: its
+`.strings` files are binary plists.) `RunnerSystemPromptStrings.promptTables` does not list
+that table, and the OS-string read exists only in the simulator: a device's runner cannot
+read OS string files, so on the device that showed this prompt the built-in table is the only
+vocabulary that can answer it. Before this branch, `alert accept` answered
 `ALERT_BUTTON_NOT_FOUND` on this prompt (the pre-fix refusal is recorded in the PR's
 RED evidence); `alert dismiss` already resolved 不允许 through #4859's row.
 
@@ -84,6 +89,29 @@ The deny read-back records the next request failing offline, matching the prompt
 own warning (关闭无线数据时，部分功能可能无法使用). This run does not exercise the
 longer lifecycle: no further attempts and no re-prompt were recorded after it, so the
 transcript shows only this request's outcome.
+
+## 4. The raw logs
+
+The transcripts were checked against the session's raw logs: `events.ndjson` for the command
+order, `runner.log` for what the runner saw and tapped. Every command shown above appears there
+in that order, the prompts and buttons are the runner's own finds (`Find the "允许“Little Bee”使用无线数据？" Alert`,
+`Find the "允许“ADWirelessProbe”使用无线数据？" Alert`, `Find the "无线局域网与蜂窝网络" Button`,
+`Find the "仅限无线局域网" Button`), and each accept or dismiss ends in one of these lines,
+verbatim:
+
+```
+2026-12-07 22:31:26.293991+0800 AgentDeviceRunnerUITests-Runner[5702:320644] AGENT_DEVICE_RUNNER_ALERT_ACTIVATION action=accept label=无线局域网与蜂窝网络 frame=(79.0,462.3,270.0,44.0) point=(214.0,484.3)
+2026-12-07 22:33:20.002042+0800 AgentDeviceRunnerUITests-Runner[5702:320644] AGENT_DEVICE_RUNNER_ALERT_ACTIVATION action=accept label=无线局域网与蜂窝网络 frame=(79.0,462.3,270.0,44.0) point=(214.0,484.3)
+2026-12-07 22:34:30.818468+0800 AgentDeviceRunnerUITests-Runner[5728:323178] AGENT_DEVICE_RUNNER_ALERT_ACTIVATION action=dismiss label=不允许 frame=(79.0,551.0,270.0,44.0) point=(214.0,573.0)
+```
+
+The timestamps are local time (UTC+8), and the lines belong to sections 1, 2, and 3 in that
+order. The transcripts leave out what did not bear on an outcome: in section 2, two earlier
+`alert get` calls that found no alert; before each probe press, a coordinate tap at (160, 250)
+that hit no control (the probe's one button is at (214, 489)); four presses by ref or selector
+that the coverage gate refused (the first run note); and the snapshots and screenshots taken to
+read the screen. The status labels are not in the raw logs: they were read from the screen
+after each second press.
 
 ## Run notes
 

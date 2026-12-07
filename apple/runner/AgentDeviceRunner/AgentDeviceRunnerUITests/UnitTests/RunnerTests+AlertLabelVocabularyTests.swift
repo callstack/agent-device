@@ -82,10 +82,10 @@ extension RunnerTests {
 
   /// China words the wireless-data prompt (允许“App”使用无线数据？) in grants no English entry
   /// matches, which answered ALERT_BUTTON_NOT_FOUND on accept before the built-in table carried
-  /// the full grant. The prompt is China-only and its strings ship in no simulator runtime, so
-  /// the OS-string read can never resolve it. The unmapped Wi-Fi-only grant alone must not name
-  /// accept: an unrecognized grant refuses rather than tapping a button the caller was told
-  /// nothing about (#3627).
+  /// the full grant. The prompt shows on devices, where the runner cannot read OS string files
+  /// and the built-in table is the whole vocabulary. The unmapped Wi-Fi-only grant alone must
+  /// not name accept: an unrecognized grant refuses rather than tapping a button the caller was
+  /// told nothing about (#3627).
   func testChineseDeviceVocabularyResolvesTheWirelessDataPrompt() {
     let labels = ["无线局域网与蜂窝网络", "仅限无线局域网", "不允许"]
     XCTAssertEqual(
@@ -137,7 +137,7 @@ extension RunnerTests {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
   /// Every row of the built-in table is a pair this runtime's zh_CN strings ship, except the
-  /// wordings listed here, each shown by a different build or by no runtime at all.
+  /// wordings listed here, for the reasons below.
   ///
   /// zh_CN words the App Tracking Transparency decline two ways and one build shows one of them:
   /// 要求App不跟踪 on the iOS 18.1 iPhone 12 Pro Max run, 要求App不追踪 in the iOS 27.0 and 27.1
@@ -149,14 +149,14 @@ extension RunnerTests {
   /// iOS 26.2 runtime, whose strings nothing here has read, proving only that the wording was not
   /// that build's.
   ///
-  /// The wireless-data row is exempted for the opposite reason: the prompt is China-only, and its
-  /// strings ship in no simulator runtime this lane can read — a grep of the iOS 26.5 (23F77) and
-  /// iOS 27.1 (24A94232) RuntimeRoots finds none of its wording anywhere under System/Library
+  /// The wireless-data row is exempted because its halves are not one OS pair: the OS pairs
+  /// 无线局域网与蜂窝网络 with WLAN & Cellular (CoreTelephony's `DataUsage~iphone` table in the iOS
+  /// 26.5 23F77 and iOS 27.1 24A94232 images, `WLAN_AND_CELLULAR`), a table outside the read's
+  /// prompt tables, while the row anchors the label to Allow so it ranks as the full grant
   /// (`docs/evidence/ios-zh-hans-wireless-data-alert-run-2026-12-07.md` records the device run
   /// whose verbatim `alert get` labels the row pins). The Chinese prompt test holds the row and
   /// compiles into the nightly iOS bundle, so the exemption cannot hide a dropped row. Every
-  /// other row stays held to this runtime's own strings, on a read asserted
-  /// non-empty.
+  /// other row stays held to this runtime's own strings, on a read asserted non-empty.
   func testDeviceVocabularyRowsArePairsTheOSShipsForZhHans() {
     let observedWordings: [(english: String, localized: String)] = [
       ("Ask App Not to Track", "要求App不跟踪"),
