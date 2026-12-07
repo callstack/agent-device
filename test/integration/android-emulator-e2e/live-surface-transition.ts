@@ -48,11 +48,7 @@ export type SurfaceTransitionOptions = {
  * Waits until a fresh screenshot differs from the baseline surface, keeping the final observed
  * image at `outputPath`. System navigation (Home, Recents) is dispatched before the new surface
  * has drawn, so a single capture right after the command can still show the previous surface.
- * Each attempt removes and overwrites `outputPath`, so the file always holds the last observed
- * image and a failed capture cannot leave a stale one behind. The default capture is bounded by
- * the remaining deadline (capped per attempt), a capture that resolves after the deadline is
- * rejected as a late observation, and the wait fails at the deadline if navigation never
- * produced the change.
+ * The wait fails at the deadline if navigation never produced the change.
  */
 export async function waitForSurfaceChange(
   context: LiveContext,
@@ -61,6 +57,51 @@ export async function waitForSurfaceChange(
   captureStep: string,
   failure: string,
   options: SurfaceTransitionOptions = {},
+): Promise<void> {
+  await pollSurface(context, outputPath, captureStep, failure, options, (attempt) =>
+    filesDiffer(baselinePath, outputPath)
+      ? undefined
+      : `capture ${attempt} still matched ${baselinePath}`,
+  );
+}
+
+/**
+ * Waits until two consecutive screenshots are identical, keeping the last one at `outputPath`. An
+ * Android window animation moves the window surface, not the accessibility bounds, so the tree
+ * already shows a sliding dialog at rest; only pixels observe the end of the slide.
+ */
+export async function waitForStillSurface(
+  context: LiveContext,
+  outputPath: string,
+  captureStep: string,
+  failure: string,
+  options: SurfaceTransitionOptions = {},
+): Promise<void> {
+  const previousPath = `${outputPath}.previous.png`;
+  fs.rmSync(previousPath, { force: true });
+  await pollSurface(context, outputPath, captureStep, failure, options, (attempt) => {
+    if (fs.existsSync(previousPath) && !filesDiffer(previousPath, outputPath)) return undefined;
+    fs.copyFileSync(outputPath, previousPath);
+    return attempt === 1
+      ? 'capture 1 has no earlier capture to match'
+      : `capture ${attempt} still differed from capture ${attempt - 1}`;
+  });
+}
+
+/**
+ * Captures until `miss` accepts a capture by returning undefined, or fails at the deadline with the
+ * last observation. Each attempt removes and overwrites `outputPath`, so the file always holds the
+ * last observed image and a failed capture cannot leave a stale one behind. The default capture is
+ * bounded by the remaining deadline (capped per attempt), and a capture that resolves after the
+ * deadline is rejected as a late observation.
+ */
+async function pollSurface(
+  context: LiveContext,
+  outputPath: string,
+  captureStep: string,
+  failure: string,
+  options: SurfaceTransitionOptions,
+  miss: (attempt: number) => string | undefined,
 ): Promise<void> {
   const capturePng = options.capturePng ?? defaultPngCapture;
   const capture = options.capture ?? defaultCapture(capturePng, context, captureStep);
@@ -76,20 +117,21 @@ export async function waitForSurfaceChange(
     fs.rmSync(outputPath, { force: true });
     try {
       await capture(outputPath, attempt, remaining);
-      if (Date.now() >= deadline) {
-        lastObservation = `capture ${attempt} resolved after the deadline`;
-      } else if (filesDiffer(baselinePath, outputPath)) {
-        return;
-      } else {
-        lastObservation = `capture ${attempt} still matched ${baselinePath}`;
-      }
+      const observation =
+        Date.now() >= deadline ? `capture ${attempt} resolved after the deadline` : miss(attempt);
+      if (observation === undefined) return;
+      lastObservation = observation;
     } catch (error) {
-      lastObservation = `capture ${attempt} failed: ${error instanceof Error ? error.message : String(error)}`;
+      lastObservation = `capture ${attempt} failed: ${describeCaptureError(error)}`;
     }
     const pause = Math.min(SURFACE_TRANSITION_POLL_MS, deadline - Date.now());
     if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
   }
   assert.fail(`${failure} within ${SURFACE_TRANSITION_TIMEOUT_MS}ms (${lastObservation})`);
+}
+
+function describeCaptureError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function defaultCapture(
