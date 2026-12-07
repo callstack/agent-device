@@ -428,6 +428,21 @@ Use `client.interactions.gesture()` with a `kind` and the corresponding [gesture
 await client.interactions.gesture({ kind: 'pan', origin: { x: 100, y: 200 }, delta: { x: 40, y: -20 } });
 ```
 
+A `path` gesture moves one contact through timed samples, so it can reverse, pause, or curve. It works where `drag` works, such as Android touch devices and iOS/iPadOS:
+
+```ts
+await client.interactions.gesture({
+  kind: 'path',
+  durationMs: 1000,
+  samples: [
+    { offsetMs: 0, point: { x: 100, y: 160 } },
+    { offsetMs: 400, point: { x: 100, y: 300 } },
+    { offsetMs: 800, point: { x: 100, y: 160 } },
+    { offsetMs: 1000, point: { x: 100, y: 160 } },
+  ],
+});
+```
+
 If the daemon returns a missing or non-object lease, or a lease without a non-empty string for `leaseId`, `tenantId`, `runId`, or `backend`, `client.leases.allocate()` and `client.leases.heartbeat()` reject with `COMMAND_FAILED` and `details.reason: "INVALID_LEASE_RESPONSE"`.
 The original daemon response is available in `error.details.response`.
 
