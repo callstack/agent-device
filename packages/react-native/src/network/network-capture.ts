@@ -18,11 +18,7 @@ import {
   listMetroInspectorTargets,
   type MetroInspectorTarget,
 } from '../react-devtools/metro-inspector.ts';
-import {
-  networkCaptureLogPath,
-  readNetworkCaptureRecord,
-  writeNetworkCaptureRecord,
-} from './network-capture-state.ts';
+import { readNetworkCaptureRecord, writeNetworkCaptureRecord } from './network-capture-state.ts';
 
 const CAPTURE_ENTRYPOINT = 'react-native-network-capture';
 /** One short read: a native open must not wait on a dev server that does not answer. */
@@ -121,14 +117,8 @@ function spawnCaptureWorker(capturePath: string, token: string, metro: MetroSess
   if (!modulePath) {
     throw new Error('React Native network capture entrypoint not found. Rebuild the package.');
   }
-  const logFd = fs.openSync(networkCaptureLogPath(capturePath), 'a');
-  try {
-    runCmdDetached(process.execPath, detachedEntryArgs(modulePath, [capturePath, token]), {
-      cwd: metro.host.cwd,
-      env: { ...metro.host.env },
-      stdio: ['ignore', logFd, logFd],
-    });
-  } finally {
-    fs.closeSync(logFd);
-  }
+  runCmdDetached(process.execPath, detachedEntryArgs(modulePath, [capturePath, token]), {
+    cwd: metro.host.cwd,
+    env: { ...metro.host.env },
+  });
 }

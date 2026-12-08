@@ -24,7 +24,7 @@ export function writeNetworkCaptureRecord(
   fs.renameSync(temporary, capturePath);
 }
 
-/** Where the worker writes its own failures; beside the record, removed with the session dir. */
+/** Where the worker writes a failure that ended it, beside the record. */
 export function networkCaptureLogPath(capturePath: string): string {
   return capturePath.replace(/\.json$/, '.log');
 }
