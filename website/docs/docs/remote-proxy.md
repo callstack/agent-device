@@ -41,7 +41,6 @@ export AGENT_DEVICE_SESSION=checkout-agent
 agent-device connect proxy --daemon-base-url https://example.trycloudflare.com/agent-device
 agent-device devices --platform ios
 agent-device open MyApp --platform ios
-agent-device snapshot --platform ios
 agent-device close
 agent-device disconnect
 ```

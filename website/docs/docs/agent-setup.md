@@ -45,7 +45,7 @@ Run each agent-device call as its own command. When your host runs commands in a
 If `agent-device` is not on PATH but the user installed it globally in another shell, resolve the command the same way the user would from a normal terminal session and run that absolute path instead. This may require inspecting shell startup behavior or package-manager/global bin locations; do not assume the agent process `PATH` is the user's `PATH`.
 Do not silently fall back to `npx -y agent-device@latest`; ask or use an exact version.
 MCP exposes structured tools backed by the agent-device client; it does not expose generic shell execution.
-Prefer `open -> snapshot -i -> act -> re-snapshot -> verify -> close` where the target supports capture and selectors; otherwise follow target-specific help.
+Start every app task with `open <app>`, which starts the session and prints the first interactive snapshot with refs. Prefer `open -> act -> verify -> close` where the target supports capture and selectors, and run `snapshot -i` only when the last diff lacks the next target; otherwise follow target-specific help.
 Use current refs such as `@e3` for exploration and selectors for durable replay.
 Keep mutating commands against one session serial.
 Capture screenshots, logs, network, audio, perf, traces, recordings, and `.ad` replay scripts only when they add evidence.
@@ -209,7 +209,7 @@ prefix_rule(pattern=["agent-device"], decision="allow")
 
 The rule allows matching commands to run outside the sandbox without a prompt. If a login shell may pick up a different installation, run `command -v agent-device` in the terminal that uses the intended installation. Replace `"agent-device"` in the rule with that absolute path and tell Codex to invoke the same path. See [Codex rules](https://developers.openai.com/codex/exec-policy).
 
-Tell Codex to run each agent-device call as its own shell command and set the working directory separately. The rule won't take a compound command such as `cd app && agent-device snapshot -i` or `pwd; agent-device snapshot -i` outside the sandbox unless every segment has an explicit allow rule.
+Tell Codex to run each agent-device call as its own shell command and set the working directory separately. The rule won't take a compound command such as `cd app && agent-device open Settings` or `pwd; agent-device open Settings` outside the sandbox unless every segment has an explicit allow rule.
 
 If you see `daemon-connect-denied`, the host refused the client's loopback connection with a permission error (`EPERM` or `EACCES`), as the sandbox can. Other connection failures, such as `ECONNREFUSED`, a reset, or a timeout, get a different diagnostic and can mean the daemon is stopped or unresponsive.
 

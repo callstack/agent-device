@@ -49,11 +49,9 @@ Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links
 Add a contact in the built-in iOS Contacts app:
 
 ```bash
-# Start a session.
+# Start a session. `open` prints the first interactive snapshot with refs.
+# The example below shows the output; refs vary.
 agent-device open Contacts --platform ios
-
-# Inspect the screen. The example below shows the output; refs vary.
-agent-device snapshot -i
 # @e2 [button] "Add"
 
 # Use the ref and wait for the UI to settle.
@@ -72,7 +70,7 @@ agent-device screenshot ./contact-form.png
 agent-device close
 ```
 
-Refs are valid only in the latest output: after a `--settle` command, use the refs in its diff, and take a new snapshot only if the diff omits what you need. Snapshots come from the app's accessibility tree, so clear labels, roles, and test IDs make agent runs more reliable; use screenshots and video as evidence or when accessibility data is poor.
+Refs are valid only in the latest output: after a `--settle` command, use the refs in its diff, and run `snapshot -i` only if the diff omits what you need. Snapshots come from the app's accessibility tree, so clear labels, roles, and test IDs make agent runs more reliable; use screenshots and video as evidence or when accessibility data is poor.
 
 ![agent-device demo showing Codex using agent-device to create a new contact in the iOS Contacts app from a simple prompt](./website/docs/public/agent-device-contacts.gif)
 

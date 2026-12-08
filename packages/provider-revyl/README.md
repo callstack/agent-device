@@ -12,7 +12,6 @@ export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect revyl --platform ios
 agent-device install com.example.app ./build/MyApp.app
 agent-device open com.example.app
-agent-device snapshot -i
 agent-device close
 agent-device disconnect
 ```

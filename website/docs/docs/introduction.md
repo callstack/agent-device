@@ -33,7 +33,6 @@ A typical session looks like this:
 ```bash
 agent-device apps --platform ios
 agent-device open <app-or-url> --platform ios
-agent-device snapshot -i
 agent-device press @e12
 agent-device diff snapshot -i
 agent-device close

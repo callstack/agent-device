@@ -69,7 +69,6 @@ Run these commands in the same shell, so they use the `AGENT_DEVICE_SESSION` you
 
 ```bash
 agent-device open com.example.app
-agent-device snapshot -i
 agent-device click 'label="Continue"'
 agent-device close
 agent-device disconnect
@@ -146,7 +145,7 @@ env:
 steps:
 - run: npm install -g agent-device && agent-device plugins add @agent-device/revyl
 - run: agent-device connect revyl --platform android --provider-app "$APP_URL"
-- run: agent-device open com.example.app && agent-device snapshot -i
+- run: agent-device open com.example.app
 - run: agent-device disconnect
   if: always()
 ```

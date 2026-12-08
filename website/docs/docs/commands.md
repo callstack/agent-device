@@ -537,7 +537,6 @@ Set up and verify the managed web backend before you open a web session:
 agent-device web setup
 agent-device web doctor
 agent-device open "https://example.com" --platform web
-agent-device snapshot -i --platform web
 agent-device get text @e2 --platform web
 agent-device is visible 'label="Welcome"' --platform web
 agent-device find text "Welcome" exists --platform web
@@ -708,7 +707,6 @@ Exact behavior: `agent-device help tv-remote`.
 ```bash
 agent-device open YouTube --platform android --target tv
 agent-device apps --platform android --target tv
-agent-device snapshot -i --platform android --target tv
 agent-device tv-remote press down --platform android --target tv
 agent-device tv-remote press select --platform android --target tv
 agent-device tv-remote longpress select --platform android --target tv
@@ -743,7 +741,6 @@ Apple Watch simulators use the same XCUITest runner as iOS. Select one with `--p
 
 ```bash
 agent-device open com.apple.NanoSettings --platform ios --device "Apple Watch Series 11 (46mm)" --session watch
-agent-device snapshot -i --session watch
 agent-device press 'label="Smart Stack"' --session watch --settle
 agent-device scroll down --session watch
 agent-device swipe 180 124 20 124 --session watch
@@ -769,7 +766,6 @@ agent-device close --session watch --shutdown
 agent-device devices --platform macos
 agent-device open TextEdit --platform macos
 agent-device open --platform macos --surface desktop
-agent-device snapshot -i --platform apple --target desktop
 ```
 
 - `--platform macos`, or `--platform apple --target desktop`, selects the host Mac as a `desktop` target. Run `agent-device help macos` for the exact contract.
@@ -798,27 +794,23 @@ Set `AGENT_DEVICE_MACOS_APP_BACKEND=native` to run macOS app sessions without XC
 ```bash
 # One app, full interaction
 agent-device open TextEdit --platform macos
-agent-device snapshot -i
 agent-device fill @e3 "hello"
 agent-device screenshot textedit.png
 agent-device close
 
 # Desktop-global inspection first
 agent-device open --platform macos --surface desktop
-agent-device snapshot -i
 agent-device is visible 'role="window" label="Notes"'
 agent-device screenshot desktop.png
 agent-device close
 
 # Menubar / menu-extra inspection
 agent-device open --platform macos --surface menubar
-agent-device snapshot -i
 agent-device wait 'label~="Wi-Fi|Control Center|Battery"'
 agent-device close
 
 # Targeted menu bar app inspection
 agent-device open MenuBarApp --platform macos --surface menubar
-agent-device snapshot -i
 agent-device close
 ```
 
@@ -2599,7 +2591,6 @@ When the cloud control plane owns the connection profile, `connect` discovers it
 export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect
 agent-device open com.example.myapp --relaunch
-agent-device snapshot -i
 agent-device disconnect
 ```
 
@@ -2623,7 +2614,6 @@ For local profile files, create an `agent-device.remote.json`:
 ```bash
 agent-device connect --remote-config ./agent-device.remote.json
 agent-device open com.example.myapp --relaunch
-agent-device snapshot -i
 agent-device disconnect
 ```
 
@@ -2632,7 +2622,6 @@ For self-contained scripts, pass the same profile to each step:
 ```bash
 agent-device install-from-source https://example.com/builds/Demo.app.zip --remote-config ./agent-device.remote.json --platform ios
 agent-device open com.example.myapp --remote-config ./agent-device.remote.json --relaunch
-agent-device snapshot --remote-config ./agent-device.remote.json -i
 agent-device disconnect --remote-config ./agent-device.remote.json
 ```
 

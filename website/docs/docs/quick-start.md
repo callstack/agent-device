@@ -12,23 +12,20 @@ Device automation follows this pattern:
 # 1. Discover the installed app identifier when needed
 agent-device apps --platform ios # or android or harmonyos
 
-# 2. Open the app
+# 2. Open the app. This starts the session and prints the first interactive snapshot with refs
 agent-device open SampleApp --platform ios # or android or harmonyos
-
-# 3. Snapshot to get element refs
-agent-device snapshot -i
 # Output:
 # @e1 [heading] "Sample App"
 # @e2 [button] "Settings"
 # [off-screen below] 2 interactive items: "Privacy", "Battery"
 
-# 4. Interact using refs
+# 3. Interact using refs
 agent-device click @e2
 
-# 5. Snapshot again before the next interaction; if a target only appears in an off-screen summary, scroll and snapshot again first
+# 4. Snapshot again when the output lacks your next target; if a target only appears in an off-screen summary, scroll and snapshot again first
 agent-device snapshot -i
 
-# 6. Optional: see what changed since the last snapshot
+# 5. Optional: see what changed since the last snapshot
 agent-device diff snapshot
 # or, from snapshot-focused help/examples:
 agent-device snapshot --diff
@@ -54,8 +51,8 @@ agent-device shutdown --platform android --device Pixel_9_Pro_XL
 ```bash
 agent-device apps --platform android    # Discover the exact package name when unsure
 agent-device capabilities --platform android # List the commands this target supports
-agent-device open SampleApp
-agent-device snapshot -i                 # Get visible interactive elements with refs
+agent-device open SampleApp                # Start the session and print the interactive snapshot with refs
+agent-device snapshot -i                 # Read the interactive elements again when the last output lacks your target
 agent-device diff snapshot               # Show what changed since the last snapshot
 agent-device click @e2                   # Click by ref
 agent-device fill @e3 "test@example.com" # Clear then type (Android verifies and retries once if needed)
