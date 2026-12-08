@@ -69,16 +69,21 @@ function networkCaptureEntry(
 }
 
 function summaryFields(request: CapturedRequest): Partial<NetworkProviderEntry> {
-  const fields: Partial<NetworkProviderEntry> = {};
-  if (request.startedAt !== undefined) {
-    fields.timestamp = new Date(request.startedAt).toISOString();
-  }
-  if (request.method) fields.method = request.method;
-  if (request.status !== undefined) fields.status = request.status;
-  if (request.startedTimestamp !== undefined && request.endedTimestamp !== undefined) {
-    fields.durationMs = Math.max(0, Math.round(request.endedTimestamp - request.startedTimestamp));
-  }
-  return fields;
+  return {
+    ...(request.startedAt !== undefined
+      ? { timestamp: new Date(request.startedAt).toISOString() }
+      : {}),
+    ...(request.method ? { method: request.method } : {}),
+    ...(request.status !== undefined ? { status: request.status } : {}),
+    ...durationField(request),
+  };
+}
+
+function durationField(request: CapturedRequest): Partial<NetworkProviderEntry> {
+  const { startedTimestamp, endedTimestamp } = request;
+  return startedTimestamp !== undefined && endedTimestamp !== undefined
+    ? { durationMs: Math.max(0, Math.round(endedTimestamp - startedTimestamp)) }
+    : {};
 }
 
 function headerFields(request: CapturedRequest): Partial<NetworkProviderEntry> {

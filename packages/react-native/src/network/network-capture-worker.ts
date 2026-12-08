@@ -176,65 +176,117 @@ async function attachOnce(run: CaptureRun): Promise<AttachOutcome> {
 }
 
 async function captureOn(session: InspectorSession, run: CaptureRun): Promise<AttachOutcome> {
-  const { data: record, log } = run;
-  let pendingWrite: NodeJS.Timeout | undefined;
-  // A failed debounced publish (supersession or a write error) ends this attach and is rethrown.
-  let publishFailure: unknown;
-  const schedulePublish = (): void => {
-    pendingWrite ??= setTimeout(() => {
-      pendingWrite = undefined;
+  const publisher = new DebouncedPublisher(run, session);
+  forwardNetworkEvents(session, run, publisher);
+  const refusal = await enableNetwork(session, publisher);
+  if (refusal) return refusal;
+  run.data.state = 'capturing';
+  run.data.reason = undefined;
+  run.data.capturingSince ??= Date.now();
+  run.lastActivity = Date.now();
+  try {
+    await holdCapture(session, run, publisher);
+  } finally {
+    publisher.cancel();
+  }
+  return { kind: 'ended' };
+}
+
+/**
+ * Coalesces event-driven publishes. A failed publish (supersession or a write error) closes the
+ * session and is rethrown by `rethrowFailure` from the capture loop.
+ */
+class DebouncedPublisher {
+  #pending: NodeJS.Timeout | undefined;
+  #failure: { error: unknown } | undefined;
+  readonly #run: CaptureRun;
+  readonly #session: InspectorSession;
+
+  constructor(run: CaptureRun, session: InspectorSession) {
+    this.#run = run;
+    this.#session = session;
+  }
+
+  schedule(): void {
+    this.#pending ??= setTimeout(() => {
+      this.#pending = undefined;
       try {
-        run.publish();
+        this.#run.publish();
       } catch (error) {
-        publishFailure ??= error;
-        session.close();
+        this.#failure ??= { error };
+        this.#session.close();
       }
     }, WRITE_DEBOUNCE_MS);
-  };
+  }
+
+  rethrowFailure(): void {
+    if (this.#failure) throw this.#failure.error;
+  }
+
+  cancel(): void {
+    if (this.#pending) clearTimeout(this.#pending);
+  }
+}
+
+function forwardNetworkEvents(
+  session: InspectorSession,
+  run: CaptureRun,
+  publisher: DebouncedPublisher,
+): void {
   session.onEvent((event) => {
     if (!event.method.startsWith('Network.')) return;
     run.lastActivity = Date.now();
-    const finished = log.apply(event);
-    schedulePublish();
-    if (finished === undefined) return;
-    session
-      .send('Network.getResponseBody', { requestId: finished })
-      .then((result) => {
-        log.attachBody(finished, result);
-        schedulePublish();
-      })
-      .catch(() => {});
+    const finished = run.log.apply(event);
+    publisher.schedule();
+    if (finished !== undefined) void fetchBody(session, run, publisher, finished);
   });
+}
+
+async function fetchBody(
+  session: InspectorSession,
+  run: CaptureRun,
+  publisher: DebouncedPublisher,
+  requestId: string,
+): Promise<void> {
+  try {
+    run.log.attachBody(requestId, await session.send('Network.getResponseBody', { requestId }));
+    publisher.schedule();
+  } catch {}
+}
+
+/** Only the runtime's own refusal is final; a dropped or slow connection retries the attach. */
+async function enableNetwork(
+  session: InspectorSession,
+  publisher: DebouncedPublisher,
+): Promise<AttachOutcome | undefined> {
   try {
     await session.send('Network.enable');
+    return undefined;
   } catch (error) {
-    if (publishFailure !== undefined) throw publishFailure;
-    // Only the runtime's own refusal is final; a dropped or slow connection retries the attach.
-    if (error instanceof InspectorProtocolError) {
-      return { kind: 'refused', reason: 'network-domain-unavailable' };
-    }
-    return { kind: 'ended' };
+    publisher.rethrowFailure();
+    return error instanceof InspectorProtocolError
+      ? { kind: 'refused', reason: 'network-domain-unavailable' }
+      : { kind: 'ended' };
   }
-  record.state = 'capturing';
-  record.reason = undefined;
-  record.capturingSince ??= Date.now();
-  run.lastActivity = Date.now();
+}
+
+/** Publishes a heartbeat until the runtime disconnects or the inactivity backstop passes. */
+async function holdCapture(
+  session: InspectorSession,
+  run: CaptureRun,
+  publisher: DebouncedPublisher,
+): Promise<void> {
   let open = true;
   void session.closed.then(() => {
     open = false;
   });
-  try {
-    run.publish();
-    while (open && Date.now() - run.lastActivity <= INACTIVITY_TIMEOUT_MS) {
-      await settleWithin(() => session.closed, NETWORK_CAPTURE_HEARTBEAT_MS);
-      if (publishFailure !== undefined) throw publishFailure;
-      if (open) run.publish();
-    }
-  } finally {
-    if (pendingWrite) clearTimeout(pendingWrite);
+  run.publish();
+  while (open && Date.now() - run.lastActivity <= INACTIVITY_TIMEOUT_MS) {
+    await settleWithin(() => session.closed, NETWORK_CAPTURE_HEARTBEAT_MS);
+    publisher.rethrowFailure();
+    if (open) run.publish();
   }
-  if (publishFailure !== undefined) throw publishFailure;
-  return { kind: 'ended' };
+  publisher.rethrowFailure();
 }
 
 /**

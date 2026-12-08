@@ -537,6 +537,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/screenshot-diff-regions',
     '@agent-device/capture-kit/screenshot-overlay',
     '@agent-device/capture-kit/scroll-edge-state',
+    '@agent-device/capture-kit/session-network-capture',
     '@agent-device/capture-kit/snapshot-audit',
     '@agent-device/capture-kit/snapshot-baseline',
     '@agent-device/capture-kit/snapshot-chrome',
@@ -603,6 +604,7 @@ test('the real tree parses, declares, and passes R11', () => {
     'host-kit stays a private implementation package',
   );
   assert.deepEqual([...hostKitPackage.exportTargets.keys()].sort(), [
+    '@agent-device/host-kit/app-log-redaction',
     '@agent-device/host-kit/archive',
     // Test-only entry: the zip/tar archive fixture writers shared with platform tests (#3461).
     '@agent-device/host-kit/archive-fixtures',
