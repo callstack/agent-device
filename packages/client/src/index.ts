@@ -34,6 +34,9 @@ import type { AgentArtifactsResult } from '@agent-device/contracts/observability
 import type { MetroPrepareOptions } from '@agent-device/contracts/remote';
 import {
   isNonDefaultResponseLevel,
+  NETWORK_DUMP_DEFAULT_LIMIT,
+  NETWORK_DUMP_MAX_LIMIT,
+  NETWORK_INCLUDE_MODES,
   readResponseCoordinates,
   type DaemonResponseData,
   type ResponseCoordinates,
@@ -135,18 +138,26 @@ export function createAgentDeviceClient(
   const stopReactNativeNetworkCapture = (options: { session: string; stateDir?: string }) =>
     devServer.stopReactNativeNetworkCapture(withHost(options));
   /**
-   * The session's React Native capture answers `network` when it runs; a limit outside the range
-   * the daemon accepts goes to the daemon, which reports it.
+   * The session's React Native capture answers `network` when it runs. A request the daemon would
+   * reject, such as a limit outside its range, goes to the daemon, which reports it.
    */
   const readSessionReactNativeNetwork = async (
     options: NetworkOptions,
   ): Promise<devServer.ReactNativeNetworkRead> => {
-    const limit = options.limit ?? DEFAULT_NETWORK_LIMIT;
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_NETWORK_LIMIT) return { kind: 'none' };
+    const limit = options.limit ?? NETWORK_DUMP_DEFAULT_LIMIT;
+    const include = options.include ?? 'summary';
+    if (
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > NETWORK_DUMP_MAX_LIMIT ||
+      !NETWORK_INCLUDE_MODES.includes(include)
+    ) {
+      return { kind: 'none' };
+    }
     const merged = mergeClientOptions(config, options);
     return await devServer.readReactNativeNetwork(
       withHost({ ...merged, session: resolveSessionName(merged.session) }),
-      { limit, include: options.include ?? 'summary' },
+      { limit, include },
     );
   };
 
@@ -581,6 +592,7 @@ export function createAgentDeviceClient(
       logs: async (options = {}) => await executeCommand('logs', options),
       events: async (options = {}) => await executeCommand('events', options),
       network: async (options = {}) => {
+        options.signal?.throwIfAborted();
         const reactNative = await readSessionReactNativeNetwork(options);
         if (reactNative.kind === 'dump') return reactNative.dump;
         const data = await executeCommand<DaemonResponseData>('network', options);
@@ -647,17 +659,6 @@ function daemonIsLocal(config: AgentDeviceClientConfig, host: HostEnvironment): 
   return daemonBaseUrlIsLocal(config.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL);
 }
 
-/**
- * Whether `open` proved where the session's device runs. A daemon on another machine proves the device
- * is not on this one: the record is written here, so nothing here can read that device's state, and the
- * answer is `false`. On a local daemon the device's origin decides: `true` when the daemon resolved it
- * from its own inventory, `false` when it came from a provider, and `undefined` when the answer says
- * nothing, which keeps whatever an earlier open proved for the same device.
- */
-/** The limits the daemon's network handler applies; the React Native capture keeps the same ones. */
-const DEFAULT_NETWORK_LIMIT = 25;
-const MAX_NETWORK_LIMIT = 200;
-
 /** Adds why the React Native capture could not answer to the app-log reader's notes. */
 function withNetworkNote(data: DaemonResponseData, note: string): DaemonResponseData {
   const notes = Array.isArray(data.notes)
@@ -666,6 +667,13 @@ function withNetworkNote(data: DaemonResponseData, note: string): DaemonResponse
   return { ...data, notes: [...notes, note] };
 }
 
+/**
+ * Whether `open` proved where the session's device runs. A daemon on another machine proves the device
+ * is not on this one: the record is written here, so nothing here can read that device's state, and the
+ * answer is `false`. On a local daemon the device's origin decides: `true` when the daemon resolved it
+ * from its own inventory, `false` when it came from a provider, and `undefined` when the answer says
+ * nothing, which keeps whatever an earlier open proved for the same device.
+ */
 function appHostedLocally(
   config: AgentDeviceClientConfig,
   host: HostEnvironment,

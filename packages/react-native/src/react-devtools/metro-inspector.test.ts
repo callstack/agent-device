@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import type { Duplex } from 'node:stream';
 import {
   debuggerUrlOn,
+  InspectorProtocolError,
   InspectorSession,
   listMetroInspectorTargets,
   selectReactNativeTarget,
@@ -284,6 +285,22 @@ test('notifications reach event listeners and a dropped connection settles close
     await session.closed;
   } finally {
     await server.close().catch(() => {});
+  }
+});
+
+test('a frame that names a method never answers a call, and a protocol error is typed', async () => {
+  let push: (message: object) => void = () => {};
+  const server = await inspectorServer((message) => {
+    push({ id: message.id, method: 7, result: 'spoofed' });
+    return { error: { message: "'Network.enable' wasn't found" } };
+  });
+  push = server.push;
+  try {
+    const session = await InspectorSession.connect(server.url);
+    await assert.rejects(session.send('Network.enable'), InspectorProtocolError);
+    session.close();
+  } finally {
+    await server.close();
   }
 });
 

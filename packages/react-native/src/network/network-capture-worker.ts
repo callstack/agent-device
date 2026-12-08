@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   readMetroSessionAppTarget,
@@ -6,8 +7,10 @@ import {
   type MetroSessionScope,
 } from '../metro/metro-session-hints.ts';
 import { resolveMetroReloadServerUrl } from '../metro/metro-dev-server-discovery.ts';
+import { resolveMetroServerUrl } from '../metro/metro-reload-endpoints.ts';
 import {
   debuggerUrlOn,
+  InspectorProtocolError,
   InspectorSession,
   listMetroInspectorTargets,
   selectReactNativeTarget,
@@ -106,20 +109,27 @@ type AttachOutcome =
   | { kind: 'refused'; reason: NetworkCaptureReason };
 
 /**
- * The dev server `metro reload` would call for this session. An app opened with no dev server
- * running is not a development build of this project, so that answer is final.
+ * The session's dev server: its binding, else the address the app reports, else the default
+ * address. It never sweeps this machine's listening ports: `open` starts a capture for every app,
+ * and a sweep would send HTTP to ports that other tools own, such as the forwarded socket of the
+ * Android snapshot helper. The default address is safe to read, because the capture attaches only
+ * to a runtime with the session app's id.
  */
-async function resolveDevServer(input: NetworkCaptureWorkerInput): Promise<URL | undefined> {
+async function resolveDevServer(input: NetworkCaptureWorkerInput): Promise<URL> {
   const options = { ...input.scope, host: input.host };
+  const target = {
+    runtime: readMetroSessionRuntime(options),
+    app: readMetroSessionAppTarget(options),
+    host: input.host,
+  };
   try {
     const resolved = await resolveMetroReloadServerUrl({
-      runtime: readMetroSessionRuntime(options),
-      app: readMetroSessionAppTarget(options),
-      host: input.host,
+      ...target,
+      probe: { listListeningSockets: async () => [] },
     });
     return resolved.serverUrl;
   } catch {
-    return undefined;
+    return resolveMetroServerUrl(target);
   }
 }
 
@@ -132,14 +142,15 @@ async function attachOnce(
 ): Promise<AttachOutcome> {
   devServer.url ??= await resolveDevServer(input);
   const serverUrl = devServer.url;
-  if (!serverUrl) {
-    return { kind: 'refused', reason: NETWORK_CAPTURE_REASONS.devServerUnresolved.reason };
-  }
   let targets;
   try {
     targets = await listMetroInspectorTargets(serverUrl);
   } catch {
-    // The server went away or moved; look it up again on the next attempt.
+    // An app opened with no dev server answering is not a development build, so that answer is
+    // final. After an attach, the server went away or moved; look it up again on the next attempt.
+    if (record.capturingSince === undefined) {
+      return { kind: 'refused', reason: NETWORK_CAPTURE_REASONS.devServerUnresolved.reason };
+    }
     devServer.url = undefined;
     return { kind: 'not-found', reason: NETWORK_CAPTURE_REASONS.noRuntime.reason };
   }
@@ -170,14 +181,15 @@ async function captureOn(
   publish: () => void,
 ): Promise<AttachOutcome> {
   let pendingWrite: NodeJS.Timeout | undefined;
-  let superseded = false;
+  // A failed debounced publish (supersession or a write error) ends this attach and is rethrown.
+  let publishFailure: unknown;
   const schedulePublish = (): void => {
     pendingWrite ??= setTimeout(() => {
       pendingWrite = undefined;
       try {
         publish();
-      } catch {
-        superseded = true;
+      } catch (error) {
+        publishFailure ??= error;
         session.close();
       }
     }, WRITE_DEBOUNCE_MS);
@@ -197,24 +209,33 @@ async function captureOn(
   });
   try {
     await session.send('Network.enable');
-  } catch {
-    return { kind: 'refused', reason: NETWORK_CAPTURE_REASONS.networkDomainUnavailable.reason };
+  } catch (error) {
+    if (publishFailure !== undefined) throw publishFailure;
+    // Only the runtime's own refusal is final; a dropped or slow connection retries the attach.
+    if (error instanceof InspectorProtocolError) {
+      return { kind: 'refused', reason: NETWORK_CAPTURE_REASONS.networkDomainUnavailable.reason };
+    }
+    return { kind: 'ended' };
   }
   record.state = 'capturing';
   record.reason = undefined;
   record.serverUrl = serverUrl.toString();
   record.capturingSince ??= Date.now();
-  publish();
   let open = true;
   void session.closed.then(() => {
     open = false;
   });
-  while (open && !superseded && !isIdle(scope, record)) {
-    await Promise.race([session.closed, delay(CAPTURE_HEARTBEAT_MS)]);
-    if (open) publish();
+  try {
+    publish();
+    while (open && !isIdle(scope, record)) {
+      await settleWithin(() => session.closed, CAPTURE_HEARTBEAT_MS);
+      if (publishFailure !== undefined) throw publishFailure;
+      if (open) publish();
+    }
+  } finally {
+    if (pendingWrite) clearTimeout(pendingWrite);
   }
-  if (pendingWrite) clearTimeout(pendingWrite);
-  if (superseded) throw new CaptureSuperseded();
+  if (publishFailure !== undefined) throw publishFailure;
   return { kind: 'ended' };
 }
 

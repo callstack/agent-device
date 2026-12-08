@@ -1,6 +1,6 @@
 import type { MetroSessionOptions, MetroSessionOpenInput } from './metro/metro-session-hints.ts';
 import type { MetroAppTarget } from './metro/metro-dev-server-discovery.ts';
-import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
+import type { NetworkIncludeMode, SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveRuntimeTransportHints } from '@agent-device/host-kit/runtime-transport-hints';
 import type { PrepareMetroRuntimeOptions, ReloadMetroOptions } from './metro/client-metro.ts';
@@ -8,7 +8,6 @@ import type { PrepareMetroRuntimeResult, ReloadMetroResult } from '@agent-device
 import { AppError } from '@agent-device/kernel/errors';
 import type { ReactDevtoolsCommandOptions } from './react-devtools/react-devtools-connection.ts';
 import type { ReactDevtoolsOutput } from './react-devtools/react-devtools-output.ts';
-import type { NetworkIncludeMode } from '@agent-device/kernel/contracts';
 import type {
   CaptureApp as ReactNativeNetworkCaptureApp,
   ReactNativeNetworkRead,

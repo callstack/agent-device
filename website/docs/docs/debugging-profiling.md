@@ -227,10 +227,10 @@ agent-device network dump 25 --include all
 ```
 
 - For a React Native development build (React Native 0.83 or newer, loaded from a dev server), `open` starts recording the app's own requests, response headers, and response bodies. `network dump` shows them with `backend=react-native-devtools`. To read a response, open the app, do the action that sends the request, then run `agent-device network dump 5 --include body`.
-  - Requests sent before `open` are not recorded. If the recording had stopped, `network dump` starts it again and its notes ask you to repeat the action.
+  - Recording attaches shortly after `open` returns, and the first note gives its start time. Requests sent before then are not recorded. If the recording had stopped, `network dump` starts it again and its notes ask you to repeat the action.
   - The recording keeps the newest 100 requests and continues after an app relaunch or reload. `close` stops it, and so does an hour without a `network dump`.
   - Request headers list only what the app set. The native HTTP stack adds others, such as `User-Agent`, so a `curl` with the listed headers can get a different response than the app.
-  - It shares the app's debugger with React Native DevTools and `react-devtools`, which keep working. On a React Native version that allows only one debugger connection, `network dump` falls back to the app log and its notes say why.
+  - It shares the app's debugger with React Native DevTools and `react-devtools`, which keep working. When the runtime allows only one debugger connection, or refuses network inspection (React Native before 0.83, or several debugger hosts registered), `network dump` falls back to the app log and its notes say why.
 - For other app/device sessions, `network dump` parses recent HTTP(s) entries from the session app log, so results depend on what the app writes to the platform log. Web sessions read managed `agent-browser` request history.
 - On Android, results include logcat timestamps, and status and duration can be filled in from adjacent GIBSDK packet lines when the URL is logged separately. Log streaming reattaches to the app's new process after a restart.
 - On iOS simulators, logs stream from inside the simulator, and `network dump` reads recent simulator log history when the live window is sparse.

@@ -7,7 +7,7 @@ import type { CapturedRequest } from './cdp-network-log.ts';
 
 /** Why a capture holds no connection to the app's runtime. */
 export const NETWORK_CAPTURE_REASONS = {
-  // No dev server could be resolved for the session's app.
+  // No dev server answered at the session's dev-server address when the capture started.
   devServerUnresolved: { reason: 'react_native_dev_server_unresolved' },
   // The dev server lists no React Native runtime for the session's app.
   noRuntime: { reason: 'react_native_runtime_not_found' },
@@ -28,6 +28,8 @@ export type NetworkCaptureRecord = {
   version: 1;
   /** Identifies one worker run; a new start or a stop replaces it, and the old worker exits. */
   token: string;
+  /** The session that owns the record; session names that map to one file name do not share it. */
+  session: string;
   /** The worker process, once it has started. */
   pid?: number;
   appId: string;
@@ -48,7 +50,7 @@ export type NetworkCaptureRecord = {
 export const CAPTURE_HEARTBEAT_MS = 2_000;
 const CAPTURE_STALE_MS = 4 * CAPTURE_HEARTBEAT_MS;
 
-export function networkCapturePath(scope: MetroSessionScope): string {
+function networkCapturePath(scope: MetroSessionScope): string {
   return path.join(
     scope.stateDir,
     'metro-sessions',
@@ -57,7 +59,7 @@ export function networkCapturePath(scope: MetroSessionScope): string {
 }
 
 /** Touched by each dump; the worker exits after a long time without one. */
-export function networkCaptureReadMarkerPath(scope: MetroSessionScope): string {
+function networkCaptureReadMarkerPath(scope: MetroSessionScope): string {
   return path.join(
     scope.stateDir,
     'metro-sessions',
@@ -88,6 +90,7 @@ export function readNetworkCaptureRecord(
       !parsed ||
       parsed.version !== 1 ||
       typeof parsed.token !== 'string' ||
+      parsed.session !== scope.session ||
       typeof parsed.appId !== 'string' ||
       typeof parsed.heartbeatAt !== 'number' ||
       !Array.isArray(parsed.requests)

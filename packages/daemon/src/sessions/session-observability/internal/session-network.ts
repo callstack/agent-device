@@ -6,6 +6,8 @@ import {
 } from '@agent-device/contracts/network-runtime-plan';
 import {
   type DaemonFailureResponse,
+  NETWORK_DUMP_DEFAULT_LIMIT,
+  NETWORK_DUMP_MAX_LIMIT,
   NETWORK_INCLUDE_MODES,
   type NetworkIncludeMode,
   errorResponse,
@@ -112,9 +114,14 @@ function resolveNetworkAction(
 function resolveNetworkLimit(
   req: DaemonRequest,
 ): { ok: true; maxEntries: number } | DaemonFailureResponse {
-  const maxEntries = req.positionals?.[1] ? Number.parseInt(req.positionals[1], 10) : 25;
-  if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > 200) {
-    return errorResponse('INVALID_ARGS', 'network dump limit must be an integer in range 1..200');
+  const maxEntries = req.positionals?.[1]
+    ? Number.parseInt(req.positionals[1], 10)
+    : NETWORK_DUMP_DEFAULT_LIMIT;
+  if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > NETWORK_DUMP_MAX_LIMIT) {
+    return errorResponse(
+      'INVALID_ARGS',
+      `network dump limit must be an integer in range 1..${NETWORK_DUMP_MAX_LIMIT}`,
+    );
   }
   return { ok: true, maxEntries };
 }

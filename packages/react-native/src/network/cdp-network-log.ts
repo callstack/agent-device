@@ -6,10 +6,14 @@ export type CapturedRequest = {
   requestId: string;
   url: string;
   method?: string;
-  /** Unix epoch milliseconds. */
+  /** Unix epoch milliseconds, from the request's `wallTime`; only for display. */
   startedAt?: number;
-  /** Unix epoch milliseconds. */
-  endedAt?: number;
+  /**
+   * Milliseconds on the CDP `timestamp` clock, which the spec defines as monotonic. Durations
+   * subtract these two and never mix them with `startedAt`.
+   */
+  startedTimestamp?: number;
+  endedTimestamp?: number;
   status?: number;
   mimeType?: string;
   requestHeaders?: Record<string, string>;
@@ -75,10 +79,10 @@ export class NetworkRequestLog {
       request.mimeType = readString(response?.mimeType);
       request.responseHeaders = readHeaders(response?.headers);
     } else if (event.method === 'Network.loadingFinished') {
-      request.endedAt = toEpochMs(params.timestamp);
+      request.endedTimestamp = secondsToMs(params.timestamp);
       return requestId;
     } else if (event.method === 'Network.loadingFailed') {
-      request.endedAt = toEpochMs(params.timestamp);
+      request.endedTimestamp = secondsToMs(params.timestamp);
       request.failure = readString(params.errorText) ?? 'failed';
     }
     return undefined;
@@ -108,7 +112,8 @@ export class NetworkRequestLog {
       requestId,
       url,
       method: readString(request?.method),
-      startedAt: toEpochMs(params.wallTime ?? params.timestamp),
+      startedAt: secondsToMs(params.wallTime ?? params.timestamp),
+      startedTimestamp: secondsToMs(params.timestamp),
       requestHeaders: readHeaders(request?.headers),
       requestBody: clip(readString(request?.postData) || undefined),
     });
@@ -138,15 +143,18 @@ export function networkDumpEntries(
       }
       if (request.method) entry.method = request.method;
       if (request.status !== undefined) entry.status = request.status;
-      if (request.startedAt !== undefined && request.endedAt !== undefined) {
-        entry.durationMs = Math.max(0, Math.round(request.endedAt - request.startedAt));
+      if (request.startedTimestamp !== undefined && request.endedTimestamp !== undefined) {
+        entry.durationMs = Math.max(
+          0,
+          Math.round(request.endedTimestamp - request.startedTimestamp),
+        );
       }
       if (headers && request.requestHeaders) entry.requestHeaders = request.requestHeaders;
       if (headers && request.responseHeaders) entry.responseHeaders = request.responseHeaders;
       if (bodies && request.requestBody !== undefined) entry.requestBody = request.requestBody;
       if (bodies && request.responseBody !== undefined) entry.responseBody = request.responseBody;
       if (request.failure) entry.metadata = { failure: request.failure };
-      else if (request.endedAt === undefined) entry.metadata = { pending: true };
+      else if (request.endedTimestamp === undefined) entry.metadata = { pending: true };
       return entry;
     });
 }
@@ -168,8 +176,8 @@ function clip(value: string | undefined): string | undefined {
     : `${value.slice(0, NETWORK_MAX_PAYLOAD_CHARS)}...<truncated>`;
 }
 
-/** CDP timestamps from React Native are Unix seconds. */
-function toEpochMs(value: unknown): number | undefined {
+/** CDP times are seconds: `wallTime` since the Unix epoch, `timestamp` on a monotonic clock. */
+function secondsToMs(value: unknown): number | undefined {
   const seconds = readNumber(value);
   return seconds === undefined ? undefined : Math.round(seconds * 1000);
 }

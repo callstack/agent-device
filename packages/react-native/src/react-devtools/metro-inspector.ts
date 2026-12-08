@@ -329,20 +329,17 @@ export class InspectorSession {
     } catch {
       return;
     }
-    if (typeof message.id !== 'number') {
+    // A frame that names a method is a notification, never a reply, whatever id it carries.
+    if (message.method !== undefined) {
       if (typeof message.method === 'string') this.#emit(message.method, message.params);
       return;
     }
+    if (typeof message.id !== 'number') return;
     const pending = this.#pending.get(message.id);
     if (!pending) return;
     this.#pending.delete(message.id);
     if (message.error) {
-      pending.reject(
-        new AppError(
-          'COMMAND_FAILED',
-          `Debugger protocol error: ${message.error.message ?? 'unknown'}`,
-        ),
-      );
+      pending.reject(new InspectorProtocolError(message.error.message ?? 'unknown'));
     } else {
       pending.resolve(message.result);
     }
@@ -357,6 +354,13 @@ export class InspectorSession {
           : {},
     };
     for (const listener of this.#eventListeners) listener(event);
+  }
+}
+
+/** The runtime answered a request with a protocol error, such as a domain it does not have. */
+export class InspectorProtocolError extends AppError {
+  constructor(protocolMessage: string) {
+    super('COMMAND_FAILED', `Debugger protocol error: ${protocolMessage}`);
   }
 }
 

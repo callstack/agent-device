@@ -9,7 +9,7 @@ questions to the owning help topic.
 Choose the next help topic:
   Routine QA/dogfood/manual-test flow (open, snapshot -i, press/fill --settle, verify, close): help manual-qa; it has the concrete command shapes, so you should not need generic navigation help for a normal pass.
   Deep exploration of navigation/selector/ref edge cases, or a serial-command question manual-qa does not answer: help workflow (full reference, larger read).
-  Logs, network, diagnostics, traces, permission dialogs, or runtime failures: help debugging.
+  Logs, network (including the HTTP responses a development build receives), diagnostics, traces, permission dialogs, or runtime failures: help debugging.
   Component tree, props/state/hooks, slow renders, rerenders, render causes, or dropped frames in React: help react-devtools.
   JS heap growth, heap snapshots, allocation hotspots, or retained-object leaks: help cdp.
   A wrong or stale value that may come from app state or storage (AsyncStorage, MMKV, a feature flag): see Stale state below.
@@ -22,7 +22,6 @@ React Native dev loop:
     agent-device metro reload
     agent-device wait text "Home"
   Do not use agent-device reload. Use open --relaunch for native startup reset.
-  To read the HTTP responses the app itself receives, do the action after open, then run agent-device network dump 5 --include body. open starts the recording; help debugging has the details.
   Android RN/Expo/Re.Pack dev server: direct Android localhost URL opens with a port auto-configure host reachability. For app/package launches, run metro prepare when the app cannot reach the local dev server.
   Verify Metro/Re.Pack from the same host context that owns the dev server. If a sandboxed shell cannot curl localhost:8081/status but an unrestricted host shell can, the dev server is running and the sandbox probe is not authoritative.
   adb reverse only affects Android device-to-host traffic. It does not prove host-to-dev-server reachability, and it does not fix a redbox caused by a stale or wrong bundle/app state.

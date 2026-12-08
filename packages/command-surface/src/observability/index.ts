@@ -35,7 +35,7 @@ const logsCommandDescription =
 const eventsCommandDescription =
   'Read the daemon-owned session event timeline as paged JSON-friendly entries';
 const networkCommandDescription =
-  'Dump recent HTTP(s) traffic of the session app: React Native development builds report requests and bodies through the dev server debugger, other apps through the session app log';
+  'Dump recent HTTP(s) traffic of the session app: React Native development builds report requests and bodies through the dev server debugger when the runtime allows it; other apps, and runtimes that do not, report through the session app log';
 const audioCommandDescription =
   'Measure browser or host-rendered simulator/emulator audio as compact dBFS buckets. Probe actions start sampling, report its status, or stop sampling.';
 
@@ -188,7 +188,7 @@ export const networkCommandFacet = defineCommandFacet({
   effect: 'write',
   text: {
     summary: "Inspect the session app's HTTP(S) traffic",
-    searchHint: 'requests api calls',
+    searchHint: 'api calls',
   },
   metadata: networkCommandMetadata,
   run: (client, input) => client.observability.network(input),

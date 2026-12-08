@@ -99,6 +99,9 @@ const SESSION_ISOLATION_MODES = ['none', 'tenant'] as const;
 export type SessionIsolationMode = (typeof SESSION_ISOLATION_MODES)[number];
 export const NETWORK_INCLUDE_MODES = ['summary', 'headers', 'body', 'all'] as const;
 export type NetworkIncludeMode = (typeof NETWORK_INCLUDE_MODES)[number];
+/** The `network dump` limit when none is given, and the largest one the command accepts. */
+export const NETWORK_DUMP_DEFAULT_LIMIT = 25;
+export const NETWORK_DUMP_MAX_LIMIT = 200;
 
 // Agent-cost leveled response views (Phase 4). `default` == today's exact wire
 // shape (Maestro `.ad` recompare safe); `digest` is a token-cheap view; `full`

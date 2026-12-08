@@ -1,8 +1,7 @@
 import { afterEach, test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import type { MetroInspectorTarget } from '../react-devtools/metro-inspector.ts';
 import { readReactNativeNetwork } from './network-capture.ts';
 import { selectSessionRuntime } from './network-capture-worker.ts';
@@ -20,13 +19,14 @@ afterEach(() => {
 });
 
 function sessionWith(record?: Partial<NetworkCaptureRecord>) {
-  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rn-network-capture-'));
+  const stateDir = mkdtempForTestSync('rn-network-capture-');
   stateDirs.push(stateDir);
   const scope = { stateDir, session: 'default' };
   if (record) {
     writeNetworkCaptureRecord(scope, {
       version: 1,
       token: 'run-1',
+      session: 'default',
       appId: 'com.benchshop.r1',
       startedAt: Date.now() - 5_000,
       heartbeatAt: Date.now(),
@@ -56,7 +56,8 @@ test('a live capture answers with its requests and when it started recording', a
         url: 'http://127.0.0.1:8797/products/p1',
         method: 'GET',
         startedAt: capturingSince + 1_000,
-        endedAt: capturingSince + 1_004,
+        startedTimestamp: 1_000,
+        endedTimestamp: 1_004,
         status: 200,
         responseBody: '{"price":{"amount":3950,"currency":"USD"}}',
       },
@@ -123,4 +124,26 @@ test('the session device name picks one app among several devices', () => {
     })?.id,
     'a-1',
   );
+});
+
+test('a session whose name maps to the same file does not read another session record', async () => {
+  const { scope, options } = sessionWith();
+  const owner = { ...scope, session: 'bench/a' };
+  writeNetworkCaptureRecord(owner, {
+    version: 1,
+    token: 'run-1',
+    session: owner.session,
+    appId: 'com.benchshop.r1',
+    startedAt: Date.now(),
+    heartbeatAt: Date.now(),
+    capturingSince: Date.now(),
+    state: 'capturing',
+    requests: [],
+    dropped: 0,
+  });
+  assert.equal(readNetworkCaptureRecord(owner)?.token, 'run-1');
+  assert.equal(readNetworkCaptureRecord({ ...scope, session: 'bench_a' }), undefined);
+  assert.deepEqual(await readReactNativeNetwork({ ...options, session: 'bench_a' }, request), {
+    kind: 'none',
+  });
 });

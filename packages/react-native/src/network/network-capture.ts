@@ -11,6 +11,7 @@ import {
   type MetroSessionScope,
 } from '../metro/metro-session-hints.ts';
 import {
+  CAPTURE_MAX_REQUESTS,
   NETWORK_MAX_PAYLOAD_CHARS,
   networkDumpEntries,
   type ReactNativeNetworkEntry,
@@ -32,7 +33,7 @@ const CAPTURE_ENTRYPOINT = 'react-native-network-capture';
 const START_WAIT_MS = 3_000;
 const START_POLL_MS = 100;
 
-export const REACT_NATIVE_NETWORK_BACKEND = 'react-native-devtools';
+const REACT_NATIVE_NETWORK_BACKEND = 'react-native-devtools';
 
 /** `network dump` data from the React Native capture, in the provider-backed shape. */
 export type ReactNativeNetworkDump = {
@@ -145,7 +146,9 @@ function toDump(
     );
   }
   if (record.dropped > 0) {
-    notes.push(`${record.dropped} older requests were dropped; the capture keeps the newest 100.`);
+    notes.push(
+      `${record.dropped} older requests were dropped; the capture keeps the newest ${CAPTURE_MAX_REQUESTS}.`,
+    );
   }
   if (request.include === 'headers' || request.include === 'all') {
     notes.push(
@@ -195,11 +198,13 @@ function spawnCaptureWorker(
   app: CaptureApp,
   options: MetroSessionOptions,
 ): void {
+  const modulePath = resolveCaptureEntryModulePath();
   const token = randomUUID();
   const now = Date.now();
   writeNetworkCaptureRecord(scope, {
     version: 1,
     token,
+    session: scope.session,
     appId: app.appId,
     ...(app.deviceName ? { deviceName: app.deviceName } : {}),
     startedAt: now,
@@ -208,7 +213,6 @@ function spawnCaptureWorker(
     requests: [],
     dropped: 0,
   });
-  const modulePath = resolveCaptureEntryModulePath();
   const execArgs = modulePath.endsWith('.ts') ? ['--experimental-strip-types'] : [];
   const logPath = networkCaptureLogPath(scope);
   const logFd = fs.openSync(logPath, 'a');

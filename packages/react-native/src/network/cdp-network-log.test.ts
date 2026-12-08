@@ -41,6 +41,24 @@ const DETAIL_BODY = JSON.stringify({
   price: { amount: 3950, currency: 'USD' },
 });
 
+test('the duration uses the monotonic timestamp, and the shown time uses wallTime', () => {
+  const log = new NetworkRequestLog();
+  log.apply({
+    method: 'Network.requestWillBeSent',
+    params: {
+      requestId: 'r1',
+      request: { url: 'http://127.0.0.1:8797/products', method: 'GET' },
+      timestamp: 5_000.25,
+      wallTime: 1796741559.082,
+    },
+  });
+  log.apply(finished('r1', 5_000.265));
+
+  const [entry] = networkDumpEntries(log.list(), { limit: 1, include: 'summary' });
+  assert.equal(entry?.timestamp, new Date(1796741559082).toISOString());
+  assert.equal(entry?.durationMs, 15);
+});
+
 test('a finished request asks for its body, and the dump shows the decoded response', () => {
   const log = new NetworkRequestLog();
   assert.equal(log.apply(sent('r1', 'http://127.0.0.1:8797/products/p1')), undefined);
