@@ -27,6 +27,7 @@ export function daemonPlatformServicesFixture(
     deviceBootObservation: Object.freeze({
       observeBootTimeMs: observeBootTimeMsFixture,
     }),
+    observeLocalAndroidAdbSerials: observeLocalAndroidAdbSerialsFixture,
     ensureLocalDeviceReady: ensureLocalDeviceReadyFixture,
     resolveRequestedOpenSurface: resolveRequestedOpenSurfaceFixture,
     validateOpenRelaunchTarget: validateOpenRelaunchTargetFixture,
@@ -37,6 +38,7 @@ export function daemonPlatformServicesFixture(
 
 /** The canned runner-session observation: no live runner on any device. */
 const observeRunnerSessionFixture = vi.fn(async (_deviceId: string) => undefined);
+const observeLocalAndroidAdbSerialsFixture = vi.fn(async () => undefined);
 /** The canned foreground answer: nothing observable to name a sole foreground app. */
 const resolveSoleForegroundAppFixture = vi.fn(
   async (_params: Readonly<{ simulatorSetPath?: string }>) => undefined,

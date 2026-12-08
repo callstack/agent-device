@@ -4,7 +4,7 @@ After validation, a request to open or ship a PR authorizes branch creation, com
 
 ## Validate
 
-Follow [validation](testing.md).
+If the task is not delegated, run `pnpm check:affected --run --head <commit>`. Only a passed receipt with `exactCommit: true` validates that commit.
 A serialized gate stage can validate the pushed head instead.
 An authorized incomplete draft can record a blocker. A blocker is not a pass.
 Push once per review round. Each push restarts CI. Drafts skip device lanes.
@@ -64,3 +64,8 @@ Update the body after each push. Open as draft only when requested or incomplete
 - `## Validation`: the tested SHA and receipt, command results, CI obligations, and unresolved risks.
   Use evidence accessible remotely.
   For docs-only changes, explain why runtime tests do not apply.
+
+## Release and signing changes
+
+A job that holds a release secret runs only paths that `.github/CODEOWNERS` owns.
+The release owner merges their own owned-path PR with the admin bypass and records the reason.

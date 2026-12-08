@@ -17,7 +17,10 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createAppleInteractor } from '../interactor.ts';
 import { resolveIosPhysicalDeviceControl } from '../core/physical-device-control.ts';
 import { runAppleRunnerCommand } from '../core/runner-client.ts';
-import { queryAppleRunnerSelector } from '../core/runner-selector-query.ts';
+import {
+  queryAppleRunnerSelector,
+  readAppleRunnerTouchReceiver,
+} from '../core/runner-selector-query.ts';
 import { captureScreenshotViaRunner } from '../core/screenshot.ts';
 import { withAppleRunnerProvider, type RunnerCommand } from '@agent-device/apple-runner';
 import {
@@ -239,6 +242,17 @@ const SCOPED_SITES: Record<string, ScopedDrive> = {
         APP,
         {},
         'hittability',
+      ),
+  ],
+  'ios-simulator.runner-touch-receiver.point': [
+    IOS_SIMULATOR,
+    () =>
+      readAppleRunnerTouchReceiver(
+        IOS_SIMULATOR,
+        { x: 201, y: 212 },
+        { x: 24, y: 188, width: 354, height: 48 },
+        APP,
+        {},
       ),
   ],
   'macos.screenshot-runner.fullscreen': [

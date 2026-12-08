@@ -75,6 +75,13 @@ export function AutomationLabScreen(props: {
   const [microphonePermission, setMicrophonePermission] = useState('checking');
   const [lastPushBroadcast, setLastPushBroadcast] = useState('none');
   const [sheetVisible, setSheetVisible] = useState(false);
+  // Set by the Modal's onShow: on iOS once the presentation animation has finished, on Android once
+  // the dialog window is added, which can be before its slide ends.
+  const [sheetPresented, setSheetPresented] = useState(false);
+  const closeSheet = () => {
+    setSheetVisible(false);
+    setSheetPresented(false);
+  };
   const [keychainAuthStatus, setKeychainAuthStatus] = useState('checking');
   const [applePayResult, setApplePayResult] = useState(initialApplePayResult);
   const [flattenedInput, setFlattenedInput] = useState('');
@@ -368,7 +375,8 @@ export function AutomationLabScreen(props: {
 
       <Modal
         animationType="slide"
-        onRequestClose={() => setSheetVisible(false)}
+        onRequestClose={closeSheet}
+        onShow={() => setSheetPresented(true)}
         presentationStyle="pageSheet"
         visible={sheetVisible}
       >
@@ -379,9 +387,14 @@ export function AutomationLabScreen(props: {
           <Text style={styles.value}>A deterministic modal presentation for open/close flows.</Text>
           <ActionButton
             label="Close automation sheet"
-            onPress={() => setSheetVisible(false)}
+            onPress={closeSheet}
             testID="automation-close-sheet"
           />
+          {sheetPresented ? (
+            <Text style={styles.value} testID="automation-sheet-presented">
+              Sheet presented
+            </Text>
+          ) : null}
         </View>
       </Modal>
     </ScrollView>

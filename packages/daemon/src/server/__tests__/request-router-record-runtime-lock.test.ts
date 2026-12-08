@@ -173,6 +173,7 @@ function recordingHandle(outPath: string): ScreenRecordingLiveHandle {
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
+    skipOverlay: () => {},
     finish: async () => ({
       status: 'completed',
       result: {

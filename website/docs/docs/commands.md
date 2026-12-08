@@ -57,6 +57,7 @@ agent-device back
 agent-device orientation landscape-left
 agent-device hardware-button volume-up
 agent-device lock-screen lock
+agent-device lock-screen status
 agent-device fold half-open
 agent-device telephony sms 5551234 "Your code is 1234"
 agent-device device status --platform android --serial emulator-5554
@@ -240,9 +241,9 @@ Exact behavior: `agent-device help close`.
 - Android React Native: `open --relaunch` needs an installed package name, not an APK path. For Metro-served JS changes, run `metro reload` instead.
 - `--metro-host`, `--metro-port`, `--bundle-url`, and `--launch-url` apply to the app that `open` opens. A later `open` without these flags applies them again only when it opens the same app. It opens another app, such as a system app, without them. An `open` that passes these flags for another app also removes the earlier hints from the app an earlier `open` applied them to.
 - ADB-backed Android: `open settings --relaunch` restarts the app that the intent opened. It fails when the intent matches more than one activity.
-- ADB-backed Android: `close` fails with `android-app-close-timeout` when the app does not leave the foreground or its processes do not exit in time. It fails with `android-process-probe-unavailable` when it cannot list the app's processes; if that happens before the stop, the app keeps running.
+- ADB-backed Android: `close` fails with `android-app-close-timeout` when the app does not leave the foreground or its processes do not exit in time. It fails with `android-process-probe-unavailable` when it cannot list the app's processes; if that happens before the stop, the app keeps running. If `adb devices` returns a valid list that omits the session’s serial, plain `close` can still end that local session and release its claim. An empty list counts if ADB returned it successfully.
 - On HarmonyOS, `open` reads the foreground app after the launch dispatch, for up to 5 seconds. When the opened app never holds the foreground, the open succeeds and `warnings` name it `open-not-foreground` with the app that holds the foreground, or the fact that no mission is foreground. A lock screen is a typical cause: unlock the device, then run the open again. When no read of the mission list succeeds in that budget, the warning names `open-foreground-probe-unreadable` instead and claims nothing about the app: check the device connection. With `--foreground`, an unconfirmed open fails with `details.reason: open-not-foreground` or `open-foreground-probe-unreadable`, matching the same two cases.
-- If `close` cannot confirm its cleanup, it keeps the session and its device claim. Run `close` again with the same options to release the device, without `--save-script` if the first attempt saved the script. The same applies when `open --relaunch` cannot confirm its effects.
+- If a session holds a device claim and `close` cannot confirm its remaining cleanup, it keeps the session and its claim. Run `close` again with the same options to release the device, without `--save-script` if the first attempt saved the script. The same applies when `open --relaunch` cannot confirm its effects.
 
 iOS Simulator launch prompt:
 
@@ -363,10 +364,10 @@ Exact behavior: `agent-device help hardware-button`.
 
 <!-- generated:command lock-screen -->
 
-Lock or unlock the device screen.
+Lock, unlock, or read the lock state of the device screen.
 
 ```bash
-agent-device lock-screen <lock|unlock>
+agent-device lock-screen <lock|unlock|status>
 ```
 
 Supported targets: [Lock screen](/docs/capabilities#system-and-hardware).
@@ -389,6 +390,7 @@ Exact behavior: `agent-device help lock-screen`.
 - `hardware-button` presses a key once and reports the press, not what the OS did with it. Android presses every key. A physical iPhone or iPad presses volume only, iOS simulators refuse every key, and TV targets point you to `tv-remote`.
 - On Android, `power` toggles the screen. After a press that turns the screen off, later commands can hit a locked screen; use `hardware-button wake`, or `lock-screen unlock` to dismiss the lock screen too.
 - `lock-screen` returns once the device reports the lock state, in `state`. `lock` leaves a locked screen alone. Android verifies with the keyguard state that `dumpsys window` reports. On a device with a PIN, pattern, or password and "Power button instantly locks" off, the keyguard appears only after "Lock after screen timeout", so `lock` waits that long too: at least 5 s, which Android applies even to a shorter setting, and at most one minute. iOS simulators verify with SpringBoard's lock state and, for `lock`, a lock screen surface. On iOS, a dark screen is woken with the lock button first: `unlock` then swipes up and needs the screen on, and `lock` presses again if the screen woke unlocked. `unlock` lands on the app that was in front, not on the Home Screen. On Android it always sends the wake event, which leaves a screen that is on unchanged.
+- `lock-screen status` reports `state: locked` or `state: unlocked` and changes nothing. It reads the same state that `lock` and `unlock` verify against: the keyguard state from `dumpsys window` on Android, and SpringBoard's lock state on iOS simulators, which `notifyutil` reads inside the simulator without the XCUITest runner. On iOS, a dark screen that is not locked is `unlocked`. A state the device does not report is an error, never `unlocked`: on Android, `lock-screen-state-unreadable`.
 - The session app is not activated, so check the result with `screenshot`. On iOS, an app-scoped command such as `snapshot` brings the session app back to the front, which can dismiss the lock screen.
 - `lock-screen unlock` never enters a credential. A PIN, pattern, password, or passcode lock fails with `lock-screen-secure`; on Android nothing is sent (`dispatched: no`). `lock-screen-unverified` means the device still reports the previous state. On Android, `lock` on a screen lock set to None fails with `lock-screen-disabled` and sends nothing (`dispatched: no`), because there is no lock screen to show. `lock-screen-state-unreadable` means `dumpsys` reported no keyguard state or no lock type for the foreground user, and nothing was sent.
 
@@ -938,10 +940,13 @@ Exact behavior: `agent-device help alert`.
 
 ```bash
 agent-device wait 1500
-agent-device wait text "Welcome back"
+agent-device wait stable 500 2000  # Quiet window and timeout are nonnegative milliseconds
+agent-device wait text "Welcome back" 20000  # Wait up to 20 seconds for this substring
+agent-device wait text 0042        # Wait for the text "0042" using the default timeout
 agent-device wait @e12
 agent-device wait 'role="button" label="Continue"' 5000
 agent-device wait absent 'label="Loading..."' 5000
+agent-device wait absent 'text="Refreshing content"'  # Wait for this exact text to disappear
 agent-device alert
 agent-device alert get
 agent-device alert wait 3000
@@ -964,7 +969,7 @@ Handle system alerts:
 - `accept` and `dismiss` are sent once and never replayed, even if the response is lost. A closed alert does not prove that a permission was granted, so verify the app outcome.
 - `accept` picks the lasting grant, such as `Allow While Using App` over `Allow Once`, or "Allow all" on Android's partial-media sheet. On iOS, `dismiss` presses only a recognized decline button, such as `Cancel` or `Don't Allow`. iOS simulators also recognize these labels in the device's preferred languages; on physical iOS devices, tvOS, and visionOS the runner cannot read the OS strings, so it recognizes the system prompts' Simplified Chinese wording from a built-in table, at the rank of the English label each entry translates; wording the table does not cover stays unknown.
 - On iOS and Android, an unrecognized or ambiguous button fails with `ALERT_BUTTON_NOT_FOUND` or `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
-- `ALERT_UNRESOLVED` means the runner found an alert it cannot act on. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` on the visible button.
+- With `alert`, `ALERT_UNRESOLVED` means the runner could not finish reading the prompt or found one without actionable controls. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` if the visible button has a ref. On iOS, the same error can stop a coordinate press before it taps when the check for a blocking system prompt is inconclusive. Inspect the screen with `screenshot` before retrying.
 - `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
 - An `alert get` that fails with `runner_main_thread_timeout` does not mean there is no alert. Run `alert get` again.
 - A screen with no alert answers `alert get --json` with `status`: `none`, on every platform that serves `alert`. Branch on `status`, not on the message.
@@ -1092,7 +1097,9 @@ agent-device diff screenshot --baseline before.png --out diff.png --json
 
 `diff screenshot` ranks the changed regions and writes the tinted diff PNG. Before you retry a coordinate press that produced no change, see [Screenshots](#media-and-logs).
 
-On iOS, a press on a control nested inside a larger touch control, such as a swipe action beside its row, refuses with `target_not_hittable` when the platform reports the control as not hittable. Reveal the control, for example by swiping its row, and take a new `snapshot -i`.
+On an iPhone or iPad, simulator or physical, a ref or selector press first checks what a touch at its point would reach. When another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. This catches covers that `snapshot -i` does not show, such as an overlay that fades out on its own. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, and presses in an app whose window is smaller than the screen.
+
+On iOS, a press on a control nested inside a larger touch control, such as a swipe action beside its row, refuses with `target_not_hittable` when a touch at its point would reach another element. Reveal the control, for example by swiping its row, and take a new `snapshot -i`.
 
 A comma-separated ref plan, such as `press @e13,@e14`, presses 2 to 16 refs as one command. Run `snapshot -i` first and copy the refs exactly. A refusal after the first press reports `details.dispatchedSteps`; plan again from a new `snapshot -i`. While script recording is armed, a plan needs `--no-record`. See `agent-device help press`.
 
@@ -1143,7 +1150,6 @@ Exact behavior: `agent-device help type`.
 
 - `fill` replaces the field value. `type` appends to the focused field: use `fill @ref "text"` to target a field, or `press @ref` then `type "text"`.
 - Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
-- On an iOS simulator, `fill` sets a readable text field's whole value in one accessibility change, then reads it back. The app gets one text change and no key events, so key-based filters such as `maxLength` do not apply. To type key by key instead, add `--delay-ms`. A secure or masked field, text with a newline, a web view, an input the runner cannot bind to the focused field, and a physical device get key-by-key typing. If the simulator's accessibility runtime is unusable, `fill` refuses with `UNSUPPORTED_OPERATION` and types nothing.
 - `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 - `--text-stdin` and `--record-as` keep the text out of agent-device's own output and scripts. On iOS, XCTest's own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).
 - On iOS, a masked field that shows as many bullets as its placeholder can look empty after a failed clear, so `fill` can type next to the old text. Check the field after you fill a secure field.
@@ -1231,10 +1237,10 @@ Exact behavior: `agent-device help swipe`.
 
 <!-- generated:command gesture -->
 
-Run pan, fling, swipe, pinch, rotate, transform, tap, or drag gestures.
+Run pan, fling, swipe, pinch, rotate, transform, tap, drag, or path.
 
 ```bash
-agent-device gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag> ...
+agent-device gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag|path> ...
 ```
 
 **`gesture pan`**
@@ -1278,6 +1284,10 @@ Reads no options.
 
 Reads no options.
 
+**`gesture path`**
+
+Reads no options.
+
 Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`.
 
 Supported targets: [Gesture plans and swipes](/docs/capabilities#interact-with-the-app).
@@ -1291,6 +1301,7 @@ Exact behavior: `agent-device help gesture`.
 - `swipe` is a quick throw. `gesture pan` is a deliberate timed drag with one pointer, or two with `--pointer-count 2`. `gesture fling` is a fast directional throw. To update old scripts, see [Rewrite old gesture commands](/docs/migrating-gestures).
 - `gesture pan --hold-ms <ms>` holds one pointer before it moves, for drag handles that expose no element and so no ref, such as reorder grips.
 - `gesture drag source destination` holds one pointer from a selector or ref to another. It refuses coordinates; for a coordinate drag, use `gesture pan <x> <y> <dx> <dy> [ms] --hold-ms <ms>`. It and `--hold-ms` work on Android touch devices and iOS/iPadOS only.
+- `gesture path '<json>'` moves one contact through 2 to 256 timed samples, so it can reverse, pause, or curve. The JSON object has `durationMs` and `samples`, each `{ "offsetMs": <ms>, "point": { "x": <x>, "y": <y> } }`. Offsets start at 0, strictly increase, and end at `durationMs`; a repeated point at a later offset holds the contact. It works where `gesture drag` works, and a recording replays every sample.
 - `gesture pinch`, `gesture rotate`, `gesture transform`, and two-finger `gesture pan` work in Android, iOS, and iPadOS app sessions. iOS sessions through a WebDriver provider refuse them. A path that does not fit the viewport fails instead of being clamped. Use `orientation` to rotate the device.
 - `swipe` and `gesture` coordinates use the units `snapshot` reports: points on Apple platforms and physical pixels on Android (dp when the Node.js client sets `coordinateUnit: 'dp'`), not screenshot pixels. A gesture that leaves the viewport fails with `GESTURE_TRAJECTORY_OUT_OF_BOUNDS`, and the message names the viewport size and the first point outside it. A `gesture pinch`, `rotate`, `transform`, or two-finger `pan` that cannot keep its fingers far enough apart in the viewport fails the same way, and its message names only the viewport.
 - `gesture tap` touches 2 to 5 points at once in Android and iOS/iPadOS app sessions. WebDriver providers refuse it unless they declare `tapGesture` support. Three or more fingers can trigger iOS system gestures such as undo, so verify app state afterwards. Use `press` for one finger.
@@ -2344,7 +2355,7 @@ Exact behavior: `agent-device help diff`.
 Start or stop screen recording.
 
 ```bash
-agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop | record contact-sheet <video.mp4> [--out <sheet.png>]
+agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
 ```
 
 **`record start`**
@@ -2353,12 +2364,14 @@ agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--qu
 | --- | --- |
 | `--fps <n>` | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30 |
 | `--quality <medium\|high>` | Record: output quality preset; Android maps this to screenrecord bitrate, Limrun sessions map medium to recorder quality 5 and high to 8; Apple export always preserves the captured resolution, so it has no effect there. Legacy numeric values 5-7 map to medium; 8-10 map to high |
-| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw benchmark videos |
+| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 | `--scope <app\|device\|system>` | Record: app requires an active app session; device/system records the whole screen |
 
 **`record stop`**
 
-Reads no options.
+| Option | What it does |
+| --- | --- |
+| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 
 **`record contact-sheet`**
 

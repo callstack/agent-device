@@ -1,7 +1,7 @@
 import { buildCoordinateTapTextInputEvidence } from './coordinate-tap-text-input-evidence.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { bindInteractionSession } from './interaction-session.ts';
-import { publicPlatformString } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, publicPlatformString } from '@agent-device/kernel/device';
 import { AppError as KernelAppError } from '@agent-device/kernel/errors';
 import type {
   AgentDeviceBackend,
@@ -14,7 +14,7 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { DaemonCommandContext } from '../../../core/context.ts';
 import { createDaemonRuntimePolicy } from '../../runtime-policy.ts';
 import { recordCaptureProof } from '../../../core/capture-disclosure.ts';
-import { probeIosTargetHittability } from '../../hittable-target-probe.ts';
+import { probeIosTouchReceiver } from '../../touch-receiver-probe.ts';
 import { confirmIosOffscreenTargetVisible } from '../../offscreen-target-probe.ts';
 import { runtimeExecutionFromContext } from '../../../core/snapshot-runtime-capture-input.ts';
 import { createDaemonRuntimeSessionStore } from '../../../core/runtime-session.ts';
@@ -103,7 +103,7 @@ export async function createInteractionRuntimeForRoute(
     // the verdict it may overturn come from one admission (ADR 0019 §2). A session whose owner did
     // not advertise the read keeps the bulk-tree verdict unchanged.
     confirmOffscreenTargetVisible: readOffscreenTargetRescue(params, session),
-    probeTargetHittability: readTargetHittabilityProbe(params, session),
+    probeTouchReceiver: readTouchReceiverProbe(params, session),
     pairedGestureViewport: params.pairedGestureViewport,
     touchExecutor: params.touchExecutor,
     gestures: params.gestures,
@@ -142,23 +142,23 @@ function readOffscreenTargetRescue(
 }
 
 /**
- * The pre-dispatch hittability probe over the same conditional live selector read as the rescue
- * above, installed under the same admission. Only the local Apple owner on iOS-family leaves
- * declares the read, so no other platform or provider-owned device holds the hook.
+ * The pre-dispatch touch receiver read over the same conditional live read as the rescue above,
+ * installed under the same admission and only for an iPhone or iPad. Only the local Apple owner on
+ * iOS-family leaves declares the read, so no other platform or provider-owned device holds the hook.
  */
-function readTargetHittabilityProbe(
+function readTouchReceiverProbe(
   params: InteractionRouteInput & {
     touchExecutor?: BoundTouchExecutor;
     gestures?: BoundGestureExecutor;
   },
-  session: Parameters<typeof probeIosTargetHittability>[0]['session'],
-): InteractionRuntimeInput['probeTargetHittability'] {
+  session: Parameters<typeof probeIosTouchReceiver>[0]['session'],
+): InteractionRuntimeInput['probeTouchReceiver'] {
   const querySelector = params.touchExecutor?.querySelector ?? params.gestures?.querySelector;
-  if (!querySelector) return undefined;
-  return async (node, signal) =>
-    await probeIosTargetHittability({
+  if (!querySelector || !isHandheldAppleDevice(session.device)) return undefined;
+  return async (target, signal) =>
+    await probeIosTouchReceiver({
       session,
-      node,
+      target,
       signal,
       querySelector,
       execution: runtimeExecutionFromContext(
@@ -241,10 +241,10 @@ function createInteractionBackend(params: InteractionRuntimeInput): AgentDeviceB
             await params.confirmOffscreenTargetVisible!(node, rootViewport),
         }
       : {}),
-    ...(params.probeTargetHittability
+    ...(params.probeTouchReceiver
       ? {
-          probeTargetHittability: async (context, node) =>
-            await params.probeTargetHittability!(node, context.signal),
+          probeTouchReceiver: async (context, target) =>
+            await params.probeTouchReceiver!(target, context.signal),
         }
       : {}),
     ...touchBackendMembers(

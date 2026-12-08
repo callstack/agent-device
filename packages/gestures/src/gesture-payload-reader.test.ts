@@ -282,3 +282,74 @@ test('pan refuses a two-pointer hold and out-of-range holdMs', () => {
     { code: 'INVALID_ARGS' },
   );
 });
+
+const PATH = {
+  kind: 'path',
+  durationMs: 1000,
+  samples: [
+    { offsetMs: 0, point: { x: 100, y: 160 } },
+    { offsetMs: 400, point: { x: 100, y: 300 } },
+    { offsetMs: 800, point: { x: 100, y: 160 } },
+    { offsetMs: 1000, point: { x: 100, y: 160 } },
+  ],
+};
+
+test('a path keeps its samples, including a reversal and a final hold', () => {
+  assert.deepEqual(readGesturePayload(PATH), PATH);
+});
+
+test.each([
+  ['a field another kind reads', { ...PATH, origin: { x: 1, y: 2 } }, /does not accept origin/],
+  ['no durationMs', { ...PATH, durationMs: undefined }, /requires durationMs/],
+  ['one sample', { ...PATH, samples: PATH.samples.slice(0, 1) }, /2 to 256 samples/],
+  [
+    '257 samples',
+    {
+      ...PATH,
+      durationMs: 256,
+      samples: Array.from({ length: 257 }, (_, offsetMs) => ({ offsetMs, point: { x: 1, y: 1 } })),
+    },
+    /2 to 256 samples/,
+  ],
+  [
+    'a first offset after touch-down',
+    { ...PATH, samples: [{ ...PATH.samples[0]!, offsetMs: 10 }, ...PATH.samples.slice(1)] },
+    /whole milliseconds that start at 0 and strictly increase/,
+  ],
+  [
+    'a repeated offset',
+    { ...PATH, samples: [PATH.samples[0]!, PATH.samples[0]!, ...PATH.samples.slice(1)] },
+    /whole milliseconds that start at 0 and strictly increase/,
+  ],
+  ['a last offset before durationMs', { ...PATH, durationMs: 1200 }, /must equal durationMs/],
+  [
+    'a fractional offset',
+    {
+      ...PATH,
+      samples: [
+        PATH.samples[0]!,
+        { ...PATH.samples[1]!, offsetMs: 400.5 },
+        ...PATH.samples.slice(2),
+      ],
+    },
+    /whole milliseconds/,
+  ],
+  [
+    'a non-finite point',
+    { ...PATH, samples: [PATH.samples[0]!, { offsetMs: 1000, point: { x: Number.NaN, y: 1 } }] },
+    /finite number/,
+  ],
+])('a path with %s is refused', (_name, input, message) => {
+  assert.throws(
+    () => readGesturePayload(input),
+    (error: unknown) => error instanceof AppError && message.test(error.message),
+  );
+});
+
+test.each(['pan', 'fling', 'pinch', 'drag', 'tap'])('gesture %s refuses path samples', (kind) => {
+  assert.throws(
+    () => readGesturePayload({ kind, samples: PATH.samples }),
+    (error: unknown) =>
+      error instanceof AppError && error.message === 'samples is supported only for gesture path',
+  );
+});

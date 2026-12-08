@@ -2,6 +2,7 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { getRequestSignal } from '@agent-device/host-kit/request';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import type { LeaseLifecycleProvider, TargetShutdownResult } from '@agent-device/contracts/device';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
@@ -365,6 +366,7 @@ export async function handleSessionCloseCommands(
       clearRuntimeHints: admission.clearRuntimeHints,
       repairArmed: repair.repairArmed,
       platformResourceCleanup,
+      observeLocalAndroidAdbSerials: params.platformServices.observeLocalAndroidAdbSerials,
     }),
   );
   if (closed.kind === 'response') return closed.response;
@@ -423,6 +425,7 @@ async function runCloseTeardownAndRelease(params: {
   clearRuntimeHints?: RuntimeHintClearOperation;
   repairArmed: boolean;
   platformResourceCleanup: PlatformResourceCleanup;
+  observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
 }): Promise<SessionCloseFinalization> {
   const {
     req,
@@ -437,7 +440,7 @@ async function runCloseTeardownAndRelease(params: {
   const { address: sessionName } = ref;
   const cleanupFailures: SessionCleanupFailure[] = [];
   const {
-    platformCloseError,
+    platformCloseError: appStopError,
     retainExecutionHost,
     saveScriptOutcome,
     shutdownPrepared,
@@ -456,7 +459,12 @@ async function runCloseTeardownAndRelease(params: {
     finalizeOrdinaryCloseScript,
     platformResourceCleanup: params.platformResourceCleanup,
   });
-  let session = sessionStore.requireCurrent(ref);
+  const mayRetireAfterAppStopError =
+    cleanupFailures.length === 0 && (await isAndroidCloseSerialAbsent(appStopError, params));
+  const platformCloseError = mayRetireAfterAppStopError ? undefined : appStopError;
+  let session = sessionStore.resolveCurrent(ref);
+  if (!session && appStopError) throw appStopError;
+  session ??= sessionStore.requireCurrent(ref);
   // Each cleanup report is built where the session's fate is decided, so its diagnostic and hint
   // describe what actually happened to the session. It is built even when a platform-close error
   // takes precedence, so that error never hides the cleanup failures.
@@ -502,6 +510,50 @@ async function runCloseTeardownAndRelease(params: {
     shutdownResult: leaseRelease.shutdownResult ?? shutdownResult,
     remoteScript: saveScriptOutcome.remote,
   };
+}
+
+async function isAndroidCloseSerialAbsent(
+  error: unknown,
+  {
+    req,
+    ref,
+    sessionStore,
+    lifecycle,
+    observeLocalAndroidAdbSerials,
+  }: {
+    req: DaemonRequest;
+    ref: SessionRef;
+    sessionStore: SessionStore;
+    lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+    observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
+  },
+): Promise<boolean> {
+  if (
+    !(error instanceof AppError) ||
+    error.details?.reason !== 'android-process-probe-unavailable' ||
+    lifecycle.owner.kind !== 'local-family' ||
+    lifecycle.owner.family !== 'android' ||
+    req.positionals?.length ||
+    req.flags?.shutdown ||
+    req.flags?.saveScript ||
+    req.internal?.killApp
+  ) {
+    return false;
+  }
+  const signal = getRequestSignal(req.meta?.requestId);
+  const serials = await observeLocalAndroidAdbSerials(signal).catch(() => undefined);
+  const serial = sessionStore.resolveCurrent(ref)?.device.id;
+  if (signal?.aborted || !serial || !adbInventoryOmitsSerial(serials, serial)) return false;
+  emitDiagnostic({
+    level: 'warn',
+    phase: 'android_app_stop_skipped_device_absent',
+    data: { serial },
+  });
+  return true;
+}
+
+function adbInventoryOmitsSerial(serials: readonly string[] | undefined, serial: string): boolean {
+  return serials !== undefined && !serials.includes(serial);
 }
 
 function buildCloseSuccessResponse(params: {

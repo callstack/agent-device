@@ -19,12 +19,13 @@ export const ANDROID_TEST_IME_SETTINGS_KEYS = {
 };
 
 export async function readAndroidDefaultInputMethod(adb: AndroidAdbExecutor): Promise<string> {
-  const result = await runAdbShell(
-    adb,
-    ['settings', 'get', SETTINGS_NAMESPACE, DEFAULT_INPUT_METHOD_KEY],
-    { allowFailure: true, timeoutMs: 5_000 },
-  );
-  return normalizeSettingsValue(result.exitCode === 0 ? result.stdout : '');
+  return (await readAndroidDefaultInputMethodSetting(adb)) ?? '';
+}
+
+export async function readAndroidDefaultInputMethodSetting(
+  adb: AndroidAdbExecutor,
+): Promise<string | undefined> {
+  return await readSecureSetting(adb, DEFAULT_INPUT_METHOD_KEY);
 }
 
 export async function readPersistedPreviousIme(

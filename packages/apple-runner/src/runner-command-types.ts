@@ -1,7 +1,7 @@
 // The wire shapes of the commands the host sends the XCTest runner. Types only, so a module that
 // reads them loads nothing; runner-contract.ts re-exports them beside the behavior that builds them.
 import type { DeviceRotation } from '@agent-device/contracts/device';
-import type { SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
+import type { Rect, SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
 import type { ClickButton } from '@agent-device/contracts/click-button';
 import type {
   CoordinateTapTextInputEvidence,
@@ -31,6 +31,8 @@ export type RunnerCommand = {
     | 'findText'
     | 'querySelector'
     | 'readText'
+    // Hit-tests the screen at `x`/`y` and reads the receiving element up to `targetRect`. A read.
+    | 'touchReceiver'
     | 'snapshot'
     | 'accessibilityAudit'
     | 'screenshot'
@@ -77,6 +79,8 @@ export type RunnerCommand = {
   selectorValue?: string;
   /** `querySelector` only: answer the lean per-element hittability read instead of a node. */
   hittabilityProbe?: boolean;
+  /** `touchReceiver` only: the frame of the element the press means to reach. */
+  targetRect?: Rect;
   allowNonHittableCoordinateFallback?: boolean;
   delayMs?: number;
   textEntryMode?: 'append' | 'replace';

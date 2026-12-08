@@ -18,8 +18,7 @@
 //   - No wall clock, no timers, no real I/O: the microtask queue only ever holds
 //     continuations the scheduler itself resolved.
 //
-// See docs/agents/testing.md ("Concurrency torture lane") for the seed-replay
-// flag and how failures are reproduced.
+// Set TORTURE_SEED to replay a failure.
 
 /** A lock key the harness serializes on, mirroring `RequestExecutionLockKey`. */
 export type LockKey = `session:${string}` | `device:${string}`;

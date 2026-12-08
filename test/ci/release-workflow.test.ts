@@ -10,12 +10,14 @@ type Job = {
   'cache-mode'?: string;
   'runs-on'?: string;
   environment?: string;
+  needs?: string | string[];
   env?: Record<string, string>;
   permissions?: Record<string, string>;
   steps?: Array<{
     id?: string;
     name?: string;
     if?: string;
+    run?: string;
     uses?: string;
     with?: Record<string, string>;
   }>;
@@ -49,27 +51,178 @@ const secretsOf = (job: Job) => [
 
 test('the publisher authenticates through OIDC alone', () => {
   expect(source).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
-  // No secret reaches the publisher. The build reads only the Android helper keystore, and only
-  // in the protected `release` environment that PR dry runs never enter. The site's deploy hook
-  // is read only by the redeploy job after a stable release.
+  // No secret reaches the publisher. Only the helper signer reads the keystore, and only in the
+  // protected `release` environment that PR dry runs never enter. The site's deploy hook is read
+  // only by the redeploy job after a stable release.
   expect(secretsOf(workflow.jobs.publish ?? {})).toEqual([]);
-  expect(workflow.jobs.build?.environment).toBe(
+  expect(workflow.jobs['sign-helpers']?.environment).toBe(
     "${{ needs.plan.outputs.mode != 'dry-run' && 'release' || '' }}",
-  );
-  expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe(
-    "${{ needs.plan.outputs.mode != 'dry-run' && '1' || '' }}",
   );
   const withSecrets = Object.entries(workflow.jobs)
     .map(([name, job]) => [name, secretsOf(job)] as const)
     .filter(([, names]) => names.length > 0);
   expect(withSecrets).toEqual([
-    ['build', ['ANDROID_HELPER_KEYSTORE_BASE64', 'ANDROID_HELPER_KEYSTORE_PASSWORD']],
+    ['sign-helpers', ['ANDROID_HELPER_KEYSTORE_BASE64', 'ANDROID_HELPER_KEYSTORE_PASSWORD']],
     ['redeploy-site', ['VERCEL_SITE_DEPLOY_HOOK']],
+    ['mark-released', ['RELEASE_PUSH_DEPLOY_KEY']],
   ]);
   const setupNode = workflow.jobs.publish?.steps?.find((step) =>
     step.uses?.startsWith('actions/setup-node@'),
   );
   expect(setupNode?.with).not.toHaveProperty('registry-url');
+});
+
+test('the Android signing rehearsal validates version changes without release credentials', () => {
+  const declaration = fs.readFileSync(
+    path.join(repoRoot, '.github/workflows/android-helper-signing-rehearsal.yml'),
+    'utf8',
+  );
+  const rehearsal = parse(declaration) as {
+    on: { pull_request: { paths: string[] } };
+    permissions: unknown;
+    jobs: Record<string, Job>;
+  };
+  expect(Object.keys(rehearsal.on)).toEqual(['pull_request']);
+  expect(rehearsal.on.pull_request.paths).toContain('package.json');
+  expect(rehearsal.permissions).toEqual({});
+  for (const job of Object.values(rehearsal.jobs)) {
+    expect(job.environment).toBeUndefined();
+    expect(job.permissions?.contents).toBe('read');
+    expect(Object.values(job.permissions ?? {}).every((level) => level === 'read')).toBe(true);
+    expect(secretsOf(job)).toEqual([]);
+  }
+
+  for (const name of ['package-helpers']) {
+    const download = rehearsal.jobs[name]?.steps?.find((step) =>
+      step.uses?.startsWith('actions/download-artifact@'),
+    );
+    expect(download?.with?.['artifact-ids']).toBeDefined();
+    expect(download?.with?.['merge-multiple']).toBe(true);
+  }
+  expect(rehearsal.jobs['sign-helpers']?.needs).toBe('compile-helpers');
+  expect(rehearsal.jobs['package-helpers']?.needs).toEqual(['compile-helpers', 'sign-helpers']);
+});
+
+// The deploy key bypasses the branch ruleset on main, so its job runs no repository code: it
+// checks out main, validates the patch from the unprivileged job, and pushes.
+test('the release push key reaches only a job that runs no repository code', () => {
+  const job = workflow.jobs['mark-released'];
+  expect(job?.environment).toBe('release');
+  expect(job?.needs).toEqual(['plan', 'prepare-next-version']);
+  const steps = job?.steps ?? [];
+  expect(steps.filter((step) => step.uses?.startsWith('./'))).toEqual([]);
+  expect(JSON.stringify(steps)).not.toMatch(/pnpm|scripts\//);
+  // An ID download without merge-multiple nests the file under the artifact name.
+  const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
+  expect(download?.with?.['merge-multiple']).toBe(true);
+  expect(secretsOf(workflow.jobs['prepare-next-version'] ?? {})).toEqual([]);
+});
+
+const readWorkflow = (file: string) =>
+  parse(fs.readFileSync(path.join(repoRoot, '.github/workflows', file), 'utf8')) as {
+    jobs: Record<string, Job>;
+  };
+
+// Planned-source code runs in the compile and package jobs, which hold no secret or environment.
+// Each signer runs only the workflow commit's sparse checkout. It fetches the compiler's artifact
+// packed, by ID, and never through actions/download-artifact, which extracts without a path
+// containment check. Planned-source code can change APK bytes but cannot read the key.
+test.each([
+  ['release.yml', 'sign-helpers', ['compile-helpers', 'build'], true],
+  [
+    'release-android-snapshot-helper.yml',
+    'sign-helper',
+    ['compile-helper', 'publish-android-snapshot-helper'],
+    true,
+  ],
+  [
+    'android-helper-signing-rehearsal.yml',
+    'sign-helpers',
+    ['compile-helpers', 'package-helpers'],
+    false,
+  ],
+])(
+  '%s: %s is the only signer and runs workflow-commit code',
+  (file, signerName, unkeyed, holdsKeystore) => {
+    const { jobs } = readWorkflow(file);
+    for (const name of unkeyed) {
+      expect(jobs[name]?.environment).toBeUndefined();
+      expect(secretsOf(jobs[name] ?? {})).toEqual([]);
+    }
+    const keyed = Object.entries(jobs)
+      .filter(([, job]) =>
+        secretsOf(job).some((secret) => secret?.startsWith('ANDROID_HELPER_KEYSTORE')),
+      )
+      .map(([name]) => name);
+    expect(keyed).toEqual(holdsKeystore ? [signerName] : []);
+    const steps = jobs[signerName]?.steps ?? [];
+    const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0]?.with?.ref).toMatch(/^\$\{\{ (github|job)\.workflow_sha \}\}$/);
+    const sparse = String(checkouts[0]?.with?.['sparse-checkout'] ?? '')
+      .trim()
+      .split('\n');
+    for (const step of steps.filter((entry) => entry.uses?.startsWith('./'))) {
+      expect(sparse).toContain(`${step.uses?.slice(2)}/action.yml`);
+    }
+    for (const step of steps) {
+      expect(step.uses ?? '').not.toMatch(/^actions\/(cache|download-artifact)@/);
+      expect(step.run ?? '').not.toMatch(/\bpnpm\b|\bnpm (ci|install)\b/);
+      if (step.uses?.startsWith('actions/setup-node@')) {
+        expect(step.with?.['package-manager-cache']).toBe(false);
+        expect(step.with?.cache).toBeUndefined();
+      }
+    }
+    const fetch = steps.find((step) => step.name === 'Fetch unsigned helpers');
+    expect(fetch?.run).toContain('/zip');
+  },
+);
+
+// A called workflow's jobs can never get more than its caller grants. GitHub rejects the whole run
+// at startup when a nested job asks for more, so a dry run shows no job at all.
+const LEVELS = ['none', 'read', 'write'];
+test.each(
+  Object.entries(workflow.jobs)
+    .filter(([, job]) => job.uses?.startsWith('./.github/workflows/'))
+    .map(([name, job]) => [name, job] as const),
+)('%s grants every permission its called workflow needs', (_name, caller) => {
+  const called = readWorkflow(caller.uses!.slice('./.github/workflows/'.length)) as ReturnType<
+    typeof readWorkflow
+  > & { permissions?: Record<string, string> };
+  const granted = caller.permissions ?? {};
+  const requests = [
+    called.permissions ?? {},
+    ...Object.values(called.jobs).map((job) => job.permissions ?? {}),
+  ];
+  for (const request of requests) {
+    for (const [scope, level] of Object.entries(request)) {
+      expect(LEVELS.indexOf(granted[scope] ?? 'none'), scope).toBeGreaterThanOrEqual(
+        LEVELS.indexOf(level),
+      );
+    }
+  }
+});
+
+test('the release build packages the signer output by artifact ID', () => {
+  const buildDownload = workflow.jobs.build?.steps?.find((step) =>
+    step.uses?.startsWith('actions/download-artifact@'),
+  );
+  expect(buildDownload?.with?.['artifact-ids']).toBe(
+    '${{ needs.sign-helpers.outputs.artifact_id }}',
+  );
+  expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe('1');
+});
+
+test.each([
+  ['release.yml', 'compile-helpers'],
+  ['release-android-snapshot-helper.yml', 'compile-helper'],
+])('%s: %s runs release source without an Actions cache token', (file, name) => {
+  expect(readWorkflow(file).jobs[name]?.['cache-mode']).toBe('none');
+});
+
+test('release publication follows the build directly', () => {
+  expect(workflow.jobs.build?.needs).toEqual(['plan', 'sign-helpers']);
+  expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
 });
 
 test('the release build uses a GitHub-hosted runner and restores no dependency cache', () => {
@@ -101,9 +254,6 @@ test('the version stamping entrypoint is pinned to the workflow commit', () => {
     (step) => step.with?.path === '.release-tools',
   );
   expect(entrypoint?.with?.ref).toBe('${{ github.workflow_sha }}');
-  expect(
-    workflow.jobs.build?.steps?.find((step) => step.name === 'Setup Android helper signing')?.uses,
-  ).toBe('./.release-tools/.github/actions/setup-android-helper-signing');
 });
 
 test('both nightly schedules keep separate concurrency groups for cron and manual selection', () => {

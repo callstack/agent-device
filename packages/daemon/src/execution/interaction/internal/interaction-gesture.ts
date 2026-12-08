@@ -466,7 +466,7 @@ function resolveExecutionProfile(
 ): GestureExecutionProfile | undefined {
   if (gesture.intent === 'fling') return 'endpoint-hold';
   if (gesture.intent === 'pan') return gesture.executionProfile ?? 'timed-pan';
-  if (gesture.intent === 'drag') return 'timed-pan';
+  if (gesture.intent === 'drag' || gesture.intent === 'path') return 'timed-pan';
   return undefined;
 }
 

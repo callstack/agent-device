@@ -196,6 +196,7 @@ function makeIosSimulatorRecordingSession(
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
+    skipOverlay: () => {},
     finish,
     forceCleanup,
     [Symbol.asyncDispose]: async () => {},

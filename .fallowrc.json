@@ -4,6 +4,7 @@
     "tsdown.config.ts",
     "tools/depgraph-view/app.js",
     "scripts/check-provider-plugin.mjs",
+    "scripts/check-unsigned-android-helper.mjs",
     "scripts/check-affected/command.ts",
     "packages/provider-testmu/test/package-smoke.mjs",
     "packages/provider-testmu/tsdown.config.ts",

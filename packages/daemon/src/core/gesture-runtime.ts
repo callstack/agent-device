@@ -162,6 +162,7 @@ function gestureViewportScope(input: GestureCommandInput): GestureViewportScope 
   if (input.intent === 'fling' && 'preset' in input && input.preset === 'split-view-exit') {
     return 'display';
   }
+  if (input.intent === 'path') return 'including-keyboard';
   if (
     input.intent === 'pan' &&
     (input.pointerCount ?? 1) === 1 &&

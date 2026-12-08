@@ -43,10 +43,10 @@ extension RunnerTests {
 #endif
     do {
 #if !os(macOS)
-      let systemResolution = resolveBlockingSystemModal(deadline: deadline)
-      switch systemResolution {
+      switch resolveBlockingSystemModal(deadline: deadline) {
       case .absent: break
-      case .resolved, .unresolved, .notActionable: return systemResolution
+      case .unresolved: return .unresolved
+      case .resolved(let alert): return .resolved(alert)
       }
 #endif
       let state = try readModalValue(deadline: deadline) { activeApp.state }

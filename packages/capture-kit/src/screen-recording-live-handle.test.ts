@@ -156,3 +156,19 @@ function completed() {
     },
   };
 }
+
+test('a stop that skips the overlay finishes with the start choice left as it was', async () => {
+  const finish = vi.fn(async () => completed());
+  const handle = createScreenRecordingLiveHandle(
+    { ...snapshot(), showTouches: true },
+    { finish, forceCleanup: async () => ({ status: 'cleaned' }) },
+  );
+
+  handle.skipOverlay();
+  await handle.finish();
+
+  expect(finish).toHaveBeenCalledWith(
+    expect.objectContaining({ showTouches: true, overlaySkipped: true }),
+    undefined,
+  );
+});

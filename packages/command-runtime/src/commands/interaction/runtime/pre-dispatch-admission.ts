@@ -8,15 +8,20 @@
  * step 4) and a mutating `find`'s carried node (#1654) own what they resolved, and a second look
  * would replace their evidence with another observation, so those targets bypass admission.
  *
- * A target nested in a larger touch control gets one native hittability read first
- * (`refuseUnhittableTarget` below): a control the platform reports as not hittable refuses here, since
- * a tap at its centre would land on another element.
+ * Once the target is at rest, a backend with a live hit test reads what receives a touch at the tap
+ * point (`refuseUnreachedTarget` below). Another receiver refuses here, since the tap would land on
+ * it, and so does a read that cannot tell.
  */
 import type {
   InteractionRequestTarget,
   ResolvedInteractionTarget,
 } from '@agent-device/contracts/interaction';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
+import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
+import {
+  SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
+  type SnapshotCoveringNode,
+} from '@agent-device/kernel/snapshot';
 import {
   AppError,
   createRequestCanceledError,
@@ -37,10 +42,11 @@ import {
   type MovingTargetObservation,
 } from './moving-target-gate.ts';
 import type { ResolveInteractionTargetParams } from './interaction-resolution-request.ts';
+import { buildCoveredInteractionError } from './target-visibility-stages.ts';
 
 /**
  * `allowNonHittableCoordinateFallback` is the Maestro replay policy: replay taps resolved bounds even
- * when the platform says the element is not hittable, so it keeps the hittability read out.
+ * when the platform says the element is not hittable, so it keeps the touch receiver read out.
  */
 type AdmissionOptions = CommandContext & {
   target: InteractionRequestTarget;
@@ -58,7 +64,6 @@ export async function admitResolvedTarget(
   if (!node?.rect) return resolved;
   if (params.expectedResolvedTarget || params.preresolvedTarget) return resolved;
   const budget = requestBudget(runtime, options);
-  await refuseUnhittableTarget(runtime, options, resolved, budget.read);
   const screening = await budget.read(() =>
     screenMotion(runtime, options, node, resolved.preAction),
   );
@@ -66,6 +71,7 @@ export async function admitResolvedTarget(
     screening.kind === 'pass'
       ? resolved
       : await awaitRest(runtime, options, params, resolved, screening.wait, budget);
+  await refuseUnreachedTarget(runtime, options, params.action, admitted, budget.read);
   assertWithinBudget(budget);
   return admitted;
 }
@@ -90,9 +96,8 @@ type AdmissionBudget = Readonly<{
 
 function requestBudget(runtime: AgentDeviceRuntime, options: CommandContext): AdmissionBudget {
   const signal = options.signal ?? runtime.signal;
-  // The first read that runs until the deadline arms its timer, so an idle press builds none. The
-  // timer arms only within its 32-bit range; a later, infinite or absent deadline is still held by
-  // the clock checks.
+  // The first read that runs until the deadline arms its timer. The timer arms only within its
+  // 32-bit range; a later, infinite or absent deadline is still held by the clock checks.
   let deadlineSignals:
     | Readonly<{ read: AbortSignal | undefined; deadline: AbortSignal | undefined }>
     | undefined;
@@ -222,60 +227,110 @@ async function awaitRest(
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
- * Whether the resolved target is worth a native hittability read: a touch control nested inside a
- * larger touch control of the tree that measured it, the shape of a swipe action beside its row.
- * Every other press pays nothing.
+ * Refuses before any dispatch unless the touch at the admitted point reaches the target. A nested
+ * control, the shape of a swipe action beside its row, refuses as not hittable, since revealing
+ * it is the recovery. `read` carries the admission budget.
  */
-function needsHittabilityRead(resolved: ResolvedElementTarget): boolean {
-  const nodes = resolved.preAction?.nodes;
-  return Boolean(resolved.node && nodes && isNestedTouchControl(nodes, resolved.node));
-}
-
-/**
- * Asks the backend whether the gated target is hittable, and refuses before any dispatch when the
- * platform says it is not. Every other verdict, and a backend without the probe, admits the target
- * unchanged. `read` carries the admission budget, so cancellation and the request deadline end the
- * look the way they end every other admission wait.
- */
-async function refuseUnhittableTarget(
+async function refuseUnreachedTarget(
   runtime: AgentDeviceRuntime,
   options: AdmissionOptions,
-  resolved: ResolvedElementTarget,
+  action: ResolveInteractionTargetParams['action'],
+  resolved: ResolvedInteractionTarget,
   read: <T>(
     read: (signal: AbortSignal | undefined) => Promise<T>,
     until?: 'deadline',
   ) => Promise<T>,
 ): Promise<void> {
-  const node = resolved.node;
-  const probe = runtime.backend.probeTargetHittability;
-  if (options.allowNonHittableCoordinateFallback === true) return;
-  if (!node || !probe || !needsHittabilityRead(resolved)) return;
+  const probe = runtime.backend.probeTouchReceiver;
+  if (options.allowNonHittableCoordinateFallback === true || !probe) return;
+  if (resolved.kind === 'point') return;
+  const { node, point } = resolved;
+  const rect = node?.rect;
+  if (!node || !rect || !point) return;
   const verdict = await read(
     (signal) =>
-      probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), node),
+      probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
+        node: { ...node, rect },
+        point,
+      }),
     'deadline',
   );
-  if (verdict === 'notHittable') throw notHittableRefusal(resolved, node);
+  switch (verdict.kind) {
+    case 'target':
+    case 'inapplicable':
+      return;
+    case 'other': {
+      const nodes = resolved.preAction?.nodes;
+      if (!nodes || !isNestedTouchControl(nodes, node)) {
+        throw coveredRefusal(resolved, node, action, verdict.receiver);
+      }
+      throw targetRefusal(
+        resolved,
+        node,
+        INTERACTION_ERROR_REASONS.targetNotHittable.reason,
+        'is not hittable: a tap would land on another element.',
+        'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
+      );
+    }
+    case 'unknown':
+      throw targetRefusal(
+        resolved,
+        node,
+        INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
+        'could not be confirmed as the element a tap would reach.',
+        'Take a fresh snapshot -i and retry. If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.',
+      );
+  }
 }
 
-function notHittableRefusal(
-  resolved: ResolvedElementTarget,
-  node: NonNullable<ResolvedElementTarget['node']>,
-): AppError {
+function targetSubject(resolved: ResolvedElementTarget) {
   const selector = resolved.target.kind === 'selector' ? resolved.target.selector : undefined;
   const ref = resolved.target.kind === 'ref' ? resolved.target.ref : undefined;
+  return { selector, ref };
+}
+
+function coveredRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+  action: ResolveInteractionTargetParams['action'],
+  receiver: TouchReceiverElement,
+): AppError {
+  const { selector, ref } = targetSubject(resolved);
+  const name = receiver.label?.trim() || receiver.identifier?.trim();
+  const coveredBy: SnapshotCoveringNode = {
+    kind: 'element',
+    ...(name ? { label: name.slice(0, SNAPSHOT_COVERING_LABEL_MAX_LENGTH) } : {}),
+    rect: receiver.rect,
+  };
+  return buildCoveredInteractionError({
+    label: selector !== undefined ? `Selector ${selector}` : `Ref ${ref ?? `@${node.ref}`}`,
+    node: {
+      ...node,
+      ref: node.ref ?? ref?.replace(/^@/, '') ?? '',
+      interactionBlocked: 'covered',
+      coveredBy,
+    },
+    action,
+    ...(selector !== undefined ? { selector } : {}),
+  });
+}
+
+function targetRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+  reason: string,
+  message: string,
+  hint: string,
+): AppError {
+  const { selector, ref } = targetSubject(resolved);
   const name = node.label?.trim() || node.identifier?.trim() || selector || ref;
   return discloseDispatch(
-    new AppError(
-      'COMMAND_FAILED',
-      `"${name}" is not hittable: a tap would land on another element.`,
-      {
-        reason: INTERACTION_ERROR_REASONS.targetNotHittable.reason,
-        ...(selector !== undefined ? { selector } : { ref }),
-        ...(node.rect ? { rect: node.rect } : {}),
-        hint: 'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
-      },
-    ),
+    new AppError('COMMAND_FAILED', `"${name}" ${message}`, {
+      reason,
+      ...(selector !== undefined ? { selector } : { ref }),
+      ...(node.rect ? { rect: node.rect } : {}),
+      hint,
+    }),
     'no',
   );
 }

@@ -33,8 +33,8 @@ export async function invalidateIosAppResolutionCache<T>(
 
 type IosAppResolutionOptions = Readonly<{
   /**
-   * On a simulator or device, answer only with an app installed on it now. A dotted target is then
-   * matched against the installed bundle ids before display names, so `Booking.com` resolves
+   * On a simulator or device, answer only with an app installed on it now. An exact bundle id is
+   * matched against the installed apps before display names, so `Booking.com` resolves
    * instead of passing through; no earlier resolution is reused, and a target nothing installed
    * matches is refused rather than returned as a literal id. The macOS host ignores it and resolves
    * through `resolveMacOsApp`.
@@ -69,8 +69,8 @@ export async function resolveIosApp(
 }
 
 /**
- * The installed app a target names: an alias or a dotted target by its bundle id first, and any
- * target but an alias by its display name.
+ * The installed app a target names: an exact bundle id before any display name, and an alias
+ * by its resolved bundle id.
  */
 function matchInstalledIosApp(
   list: readonly IosAppInfo[],
@@ -79,7 +79,7 @@ function matchInstalledIosApp(
   alias: string,
 ): string {
   const isAlias = alias !== trimmed;
-  if ((isAlias || trimmed.includes('.')) && list.some((entry) => entry.bundleId === alias)) {
+  if (list.some((entry) => entry.bundleId === alias)) {
     return alias;
   }
   if (isAlias) throw buildAppNotInstalledError(app);

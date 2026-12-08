@@ -180,3 +180,14 @@ test('a held pan needs the target-authored-drag tier; an unheld one stays on pla
   assert.equal(resolveGestureRuntimePlan({ ...pan, holdMs: 0 }).tier, 'plan');
   assert.equal(resolveGestureRuntimePlan(pan).tier, 'plan');
 });
+
+test('a path needs the target-authored-drag tier, which keeps its intermediate samples', () => {
+  const samples = [
+    { offsetMs: 0, point: { x: 10, y: 20 } },
+    { offsetMs: 100, point: { x: 10, y: 120 } },
+  ] as const;
+  assert.equal(
+    resolveGestureRuntimePlan({ intent: 'path', durationMs: 100, samples }).tier,
+    'target-authored-drag',
+  );
+});

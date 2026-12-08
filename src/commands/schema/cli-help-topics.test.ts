@@ -15,7 +15,7 @@ test('commands topic includes concise command catalog entries', async () => {
   assert.match(usageText, /trigger-app-event\s{2,}Invoke an app-defined automation event/);
   assert.match(
     usageText,
-    /gesture <pan\|fling\|swipe\|pinch\|rotate\|transform\|tap\|drag> \.\.\./,
+    /gesture <pan\|fling\|swipe\|pinch\|rotate\|transform\|tap\|drag\|path> \.\.\./,
   );
   assert.doesNotMatch(usageText, /prepare ios-runner --platform ios\|macos/);
   assert.doesNotMatch(usageText, /metro prepare --public-base-url <url>/);

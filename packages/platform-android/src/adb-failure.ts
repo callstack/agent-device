@@ -42,6 +42,8 @@ const ANDROID_ADB_DEVICE_OFFLINE_FAILURE = {
   retriable: true,
 } as const satisfies AndroidAdbFailureClassification;
 
+const INSTALL_UPDATE_INCOMPATIBLE = /install_failed_update_incompatible/i;
+
 const ANDROID_ADB_FAILURE_MATCHERS: readonly AndroidAdbFailureMatcher[] = [
   [
     /device unauthorized|device still authorizing/,
@@ -110,7 +112,7 @@ const ANDROID_ADB_FAILURE_MATCHERS: readonly AndroidAdbFailureMatcher[] = [
     { matchStdout: true },
   ],
   [
-    /install_failed_update_incompatible/,
+    INSTALL_UPDATE_INCOMPATIBLE,
     {
       reason: 'install_update_incompatible',
       hint: 'The installed app has an incompatible signature — uninstall the existing app first, then retry the install.',
@@ -163,6 +165,17 @@ function classifyHostRefusal(
     options?.hostRefusal?.test(head),
   );
   return row && { ...row[1], hostRefusal: true };
+}
+
+/** An install can report a package failure alongside an earlier-matching transport diagnostic. */
+export function hasAndroidAdbInstallSignatureMismatch(result: {
+  stdout: string;
+  stderr: string;
+}): boolean {
+  return (
+    INSTALL_UPDATE_INCOMPATIBLE.test(result.stdout) ||
+    INSTALL_UPDATE_INCOMPATIBLE.test(result.stderr)
+  );
 }
 
 export function classifyAndroidAdbFailure(

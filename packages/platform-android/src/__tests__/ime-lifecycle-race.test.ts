@@ -59,7 +59,12 @@ vi.mock('../ime-helper.ts', async (importOriginal) => {
   });
   return {
     ...actual,
-    ensureAndroidImeHelper: vi.fn(async () => undefined),
+    ensureAndroidImeHelper: vi.fn(async () => ({
+      packageName: artifact().manifest.packageName,
+      versionCode: artifact().manifest.versionCode,
+      installed: false,
+      reason: 'current' as const,
+    })),
     // Both the bundled resolver and the provider-aware selector answer with this fixture.
     resolveAndroidImeHelperArtifact: vi.fn(async () => artifact()),
     selectAndroidImeHelperArtifact: vi.fn(async () => artifact()),

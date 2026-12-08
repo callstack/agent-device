@@ -93,21 +93,43 @@ const WAIT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--scope', { key: 'snapshotScope', kind: 'string' }],
 ]);
 
+/**
+ * `find`'s flags. `--first`/`--last` resolved an ambiguous match at record time, so the
+ * replayed step must carry the same positional choice, or it refuses with AMBIGUOUS_MATCH
+ * where the recording did not. `--raw`/`--depth` are the capture flags `find` accepts,
+ * and they are recorded too.
+ */
+const FIND_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
+  ['--first', { key: 'findFirst', kind: 'boolean' }],
+  ['--last', { key: 'findLast', kind: 'boolean' }],
+  ['--raw', { key: 'snapshotRaw', kind: 'boolean' }],
+  ['--depth', { key: 'snapshotDepth', kind: 'int' }],
+]);
+
 /** How one script flag token carries its value. */
 type ScriptFlagEntry = {
-  key: 'until' | 'maxPasses' | 'pixels' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
+  key:
+    | 'until'
+    | 'maxPasses'
+    | 'pixels'
+    | 'snapshotRaw'
+    | 'snapshotDepth'
+    | 'snapshotScope'
+    | 'findFirst'
+    | 'findLast';
   kind: 'boolean' | 'int' | 'string';
   min?: number;
   max?: number;
 };
 
-/** The commands whose script line carries flags (`scroll`, `wait`). */
-export type ScriptFlagCommand = 'scroll' | 'wait';
+/** The commands whose script line carries flags (`scroll`, `wait`, `find`). */
+export type ScriptFlagCommand = 'scroll' | 'wait' | 'find';
 
 /** Which script flag tokens each flag-carrying command reads. */
 const SCRIPT_FLAG_MAPS: Record<ScriptFlagCommand, Map<string, ScriptFlagEntry>> = {
   scroll: SCROLL_SCRIPT_FLAG_MAP,
   wait: WAIT_SCRIPT_FLAG_MAP,
+  find: FIND_SCRIPT_FLAG_MAP,
 };
 
 /** The commands whose script line carries flags, derived from the parse tables. */
@@ -417,6 +439,9 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
   if (action.command === 'wait') {
     appendWaitSnapshotScriptFlags(parts, action.flags);
   }
+  if (action.command === 'find') {
+    appendFindScriptFlags(parts, action.flags);
+  }
   appendScriptSeriesFlags(parts, action);
 }
 
@@ -434,6 +459,15 @@ function appendWaitSnapshotScriptFlags(
   if (typeof flags.snapshotScope === 'string') {
     parts.push('--scope', formatScriptArg(flags.snapshotScope));
   }
+}
+
+/** `find`'s recorded flags, written back in the spelling `FIND_SCRIPT_FLAG_MAP` reads. */
+function appendFindScriptFlags(parts: string[], flags: SessionAction['flags'] | undefined): void {
+  if (!flags) return;
+  if (flags.findFirst === true) parts.push('--first');
+  if (flags.findLast === true) parts.push('--last');
+  if (flags.snapshotRaw === true) parts.push('--raw');
+  if (typeof flags.snapshotDepth === 'number') parts.push('--depth', String(flags.snapshotDepth));
 }
 
 // fallow-ignore-next-line complexity

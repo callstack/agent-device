@@ -146,6 +146,7 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
+    skipOverlay: vi.fn(),
     finish: vi.fn(async () => {
       if (options.finishError) throw options.finishError;
       return {

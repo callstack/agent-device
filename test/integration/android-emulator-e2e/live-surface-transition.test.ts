@@ -5,7 +5,11 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 import type { LiveContext } from './live-harness.ts';
-import { type SurfaceCapture, waitForSurfaceChange } from './live-surface-transition.ts';
+import {
+  type SurfaceCapture,
+  waitForStillSurface,
+  waitForSurfaceChange,
+} from './live-surface-transition.ts';
 
 const CONTEXT = {} as LiveContext;
 
@@ -194,4 +198,44 @@ test('a capture that resolves after the deadline is rejected as a late observati
   });
   // The final observed image is still kept, even when it arrives late.
   expect(fs.readFileSync(outputPath).equals(HOME_SURFACE)).toBe(true);
+});
+
+test('a sliding surface is still only once two consecutive captures match', async () => {
+  const frame = (name: string) => Buffer.concat([PNG_SIGNATURE, Buffer.from(name)]);
+  const { attempts, capture } = scriptedCapture([
+    frame('slide-start'),
+    frame('slide-middle'),
+    frame('rest'),
+    frame('rest'),
+  ]);
+  const result = await settle(
+    waitForStillSurface(CONTEXT, outputPath, 'capture surface', 'surface never stopped', {
+      capture,
+    }),
+  );
+
+  expect(result.status).toBe('fulfilled');
+  expect(attempts()).toBe(4);
+  expect(fs.readFileSync(outputPath).equals(frame('rest'))).toBe(true);
+});
+
+test('a surface that keeps moving fails at the deadline naming the last differing pair', async () => {
+  let frames = 0;
+  const result = await settle(
+    waitForStillSurface(CONTEXT, outputPath, 'capture surface', 'surface never stopped', {
+      capture: async (output) => {
+        frames += 1;
+        fs.writeFileSync(output, Buffer.concat([PNG_SIGNATURE, Buffer.from(`frame-${frames}`)]));
+      },
+    }),
+  );
+
+  expect(result).toMatchObject({
+    status: 'rejected',
+    reason: {
+      message: expect.stringMatching(
+        /surface never stopped within 30000ms.*capture \d+ still differed from capture \d+/s,
+      ),
+    },
+  });
 });

@@ -165,6 +165,8 @@ wait text "Ready" 2000
 wait 'id="done"' 4000
 wait id="save" enabled=true 25000
 wait text Sign in 2000
+wait text 0042
+wait text 0042 2500
 `);
 
     expect(parseYamlDocs(result.yaml)).toEqual([
@@ -177,6 +179,8 @@ wait text Sign in 2000
         { extendedWaitUntil: { visible: { id: 'done' }, timeout: 4000 } },
         { extendedWaitUntil: { visible: { id: 'save', enabled: true }, timeout: 25000 } },
         { extendedWaitUntil: { visible: 'Sign in', timeout: 2000 } },
+        { extendedWaitUntil: { visible: '0042', timeout: 17000 } },
+        { extendedWaitUntil: { visible: '0042', timeout: 2500 } },
       ],
     ]);
     const stableWarning =

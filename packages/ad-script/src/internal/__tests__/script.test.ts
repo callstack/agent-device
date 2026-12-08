@@ -960,6 +960,16 @@ test('a recorded gesture tap round-trips its contacts and series flags', () => {
   assert.deepEqual(parsed?.flags, { holdMs: 40, count: 3, pauseMs: 100 });
 });
 
+test('a recorded gesture path keeps its JSON argument through the script line', () => {
+  const json =
+    '{"durationMs":500,"samples":[{"offsetMs":0,"point":{"x":1,"y":2}},{"offsetMs":500,"point":{"x":1,"y":4}}]}';
+  const line = formatReplayScriptForTest([
+    { ts: 0, command: 'gesture', positionals: ['path', json], flags: {} },
+  ]);
+  const [parsed] = parseReplayScriptDetailed(line).actions;
+  assert.deepEqual(parsed?.positionals, ['path', json]);
+});
+
 test('an .ad gesture tap with an odd coordinate count is refused before replay', () => {
   assert.throws(() => parseReplayScriptDetailed('gesture tap 80 300 200\n'), {
     code: 'INVALID_ARGS',

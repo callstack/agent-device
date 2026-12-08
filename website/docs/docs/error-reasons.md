@@ -177,7 +177,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | --- | --- |
 | `lock-screen-secure` | The lock needs a PIN, pattern, password, or passcode, so unlock typed nothing and left it locked. |
 | `lock-screen-unverified` | The lock or unlock was sent, but the device still reports the previous lock state. |
-| `lock-screen-state-unreadable` | dumpsys reported no keyguard state, or no lock type for the foreground user, so nothing was sent. |
+| `lock-screen-state-unreadable` | dumpsys reported no keyguard state, or no lock type for the foreground user, so nothing was sent. `status` reports it when there is no keyguard state. |
 | `lock-screen-disabled` | The screen lock is set to None, so there is no lock screen to show; nothing was sent. |
 
 ### `logs`
@@ -788,7 +788,8 @@ These reasons can come from more than one command.
 | `ref_unlabeled` | The `@ref` names a node with no label to wait on or scope by. |
 | `target_bounds_invalid` | The target has no usable center to touch. |
 | `target_covered` | Another visible element covers the target; `details.coveredBy` names it when known. |
-| `target_not_hittable` | The platform reports the target as not hittable, so nothing was pressed. |
+| `target_not_hittable` | A touch at the nested target's point reaches another element, so nothing was pressed. |
+| `target_receiver_unconfirmed` | The touch receiver at the tap point could not be confirmed, so nothing was pressed. |
 | `target_disabled` | `find focus` or `find type` resolved to a disabled text field. |
 | `target_still_moving` | The target did not come to rest before the press; wait for the screen, then retry. |
 | `covered_by_interactive_descendants` | Every tappable region of the target belongs to one of its interactive children. |

@@ -151,7 +151,7 @@ test('derived selection unions source ownership with test imports', () => {
       [
         'packages/selectors/src/internal/parse.ts',
         'packages/daemon/src/core/__tests__/ref-frame.test.ts',
-        'docs/agents/testing.md',
+        'docs/agents/review.md',
       ],
       repoRoot,
     ).filter((id) => id === 'selectors' || id === 'daemon-ref-frame'),

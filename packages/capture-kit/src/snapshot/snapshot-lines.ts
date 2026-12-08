@@ -145,8 +145,9 @@ export function displayLabel(node: SnapshotNode, type: string): string {
     return '';
   }
   const value = node.value?.trim();
-  if (isEditableRole(type)) {
-    if (value) return value;
+  if (isEditableRole(node, type)) {
+    // A secure field's value is the secret, or its masked length: the label stands in for it.
+    if (value && node.password !== true) return value;
     if (label) return label;
   } else if (label) {
     return label;
@@ -178,8 +179,37 @@ export function stateMarkers(node: SnapshotNode): string[] {
   return markers;
 }
 
-function isEditableRole(type: string): boolean {
-  return type === 'text-field' || type === 'text-view' || type === 'search';
+/**
+ * A labeled node prints its label, so a non-editable node's `value` (a slider's percentage, a picker
+ * wheel's selection) would otherwise never reach the text line. It rides along as metadata only when
+ * nothing else in the line carries it: editable nodes print the value as their label, an unlabeled
+ * node falls back to its value, a checkable control prints its state, and a secure field's value is
+ * never printed. Shared with the diff key so a value-only change reads as a changed pair, not as
+ * `+0 -0`.
+ */
+export function valueMarker(node: SnapshotNode, type: string): string | undefined {
+  if (isEditableRole(node, type) || node.checked !== undefined) return undefined;
+  const label = node.label?.trim();
+  if (!label || shouldSuppressScrollContainerLabel(type, label)) return undefined;
+  const value = collapseControlCharacters(node.value ?? '');
+  if (!value || value === collapseControlCharacters(label)) return undefined;
+  return `value:"${escapePreviewText(buildTextPreview(value))}"`;
+}
+
+/**
+ * The one predicate for "this node's value is its text": `displayLabel` prints the value first for
+ * these nodes and `valueMarker` skips them, so the two cannot drift. Secure fields count, by role
+ * or by the producer's `password` / `editable` facts, whatever display role their type maps to.
+ */
+function isEditableRole(node: SnapshotNode, type: string): boolean {
+  return (
+    type === 'text-field' ||
+    type === 'text-view' ||
+    type === 'search' ||
+    type === 'securetextfield' ||
+    node.editable === true ||
+    node.password === true
+  );
 }
 
 function shouldSuppressScrollContainerLabel(type: string, label: string): boolean {
@@ -216,13 +246,15 @@ function buildLineMetadata(
   textSurface: { text: string; isLargeSurface: boolean; shouldSummarize: boolean },
 ): string[] {
   const metadata = [...stateMarkers(node), ...(node.presentationHints ?? [])];
+  const value = valueMarker(node, type);
+  if (value) metadata.push(value);
   if (!options.summarizeTextSurfaces) {
     return uniqueMetadata(metadata);
   }
   if (node.focused === true) metadata.push('focused');
-  if (isEditableRole(type)) metadata.push('editable');
+  if (isEditableRole(node, type)) metadata.push('editable');
   const placeholder = collapseControlCharacters(node.placeholder ?? '');
-  if (isEditableRole(type) && !trimText(node.label) && !trimText(node.value) && placeholder) {
+  if (isEditableRole(node, type) && !trimText(node.label) && !trimText(node.value) && placeholder) {
     metadata.push(`placeholder:"${escapePreviewText(placeholder)}"`);
   }
   if (looksScrollable(node, type)) metadata.push('scrollable');

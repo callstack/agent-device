@@ -7,7 +7,6 @@ on:
       - 'website/**'
       - 'README.md'
       - 'AGENTS.md'
-      - 'CONTEXT.md'
       - 'CONTRIBUTING.md'
       - 'LICENSE'
       - 'SECURITY.md'

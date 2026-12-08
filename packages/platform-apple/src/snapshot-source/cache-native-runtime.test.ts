@@ -103,7 +103,7 @@ const recoveryFixture = JSON.parse(readFileSync(recoveryFixturePath, 'utf8')) as
 // -Werror appended, so a warning fails here instead of nowhere.
 describe.skipIf(process.platform !== 'darwin')('bridge warning gate', () => {
   // The compile runs in beforeAll, not in the test body: it is a real clang invocation (see the
-  // unit slow-test budget in docs/agents/testing.md), and this file's other describe blocks
+  // unit slow-test budget in scripts/vitest-slow-test-reporter.ts), and this file's other describe blocks
   // already keep their compiles out of test-case wall time the same way.
   let compiled: { exitCode: number; stderr: string };
   beforeAll(async () => {

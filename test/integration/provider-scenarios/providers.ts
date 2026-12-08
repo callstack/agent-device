@@ -7,6 +7,7 @@ import type {
   AppleToolProvider,
   AppleToolSubcommandExecutor,
 } from '@agent-device/platform-apple/tool-provider';
+import { isDeepStrictEqual } from 'node:util';
 import { type ExecOptions, type ExecResult } from '@agent-device/host-kit/command';
 import type { ProviderScenarioTranscript } from './transcript.ts';
 
@@ -25,13 +26,37 @@ export function createAppleRunnerProviderFromTranscript(
   commandPrefix: 'ios.runner' | 'macos.runner' | 'tvos.runner',
 ): AppleRunnerProvider {
   return {
-    runCommand: async (device, command) =>
-      transcript.next(`${commandPrefix}.${command.command}`, stripRunnerCommandId(command), {
+    runCommand: async (device, command) => {
+      if (command.command === 'touchReceiver')
+        return touchReceiverReachesTarget(transcript, command);
+      return transcript.next(`${commandPrefix}.${command.command}`, stripRunnerCommandId(command), {
         deviceId: device.id,
         platform: device.platform,
-      }) as Record<string, unknown>,
+      }) as Record<string, unknown>;
+    },
     // A scripted runner has no startup: the transcript answers every command directly.
     hasLiveSession: () => true,
+  };
+}
+
+// Scenarios are not about the pre-press hit test, so it reaches the target: the node at
+// `targetRect` in the latest snapshot the transcript served.
+function touchReceiverReachesTarget(
+  transcript: ProviderScenarioTranscript,
+  command: { targetRect?: unknown },
+): Record<string, unknown> {
+  const snapshot = [...transcript.calls]
+    .reverse()
+    .find((call) => call.command.endsWith('.snapshot'));
+  const nodes = (snapshot?.result as { nodes?: unknown } | undefined)?.nodes;
+  const target = (Array.isArray(nodes) ? nodes : []).find((node: { rect?: unknown }) =>
+    isDeepStrictEqual(node.rect, command.targetRect),
+  ) as { identifier?: string; label?: string } | undefined;
+  return {
+    receiverRead: 'measured',
+    receiverChain: [
+      { identifier: target?.identifier, label: target?.label, rect: command.targetRect },
+    ],
   };
 }
 

@@ -4,7 +4,7 @@ import type { KeyboardReturnKey } from './keyboard.ts';
 import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
-import type { DeviceRotation } from './device-rotation.ts';
+import type { DeviceRotation, LockScreenState } from './device-rotation.ts';
 import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 import type { ScrollDirection } from './scroll-gesture.ts';
 import type { ScrollExecutionOptions } from './scroll-command.ts';
@@ -113,8 +113,7 @@ export type PressPointOptions = Readonly<{
 /**
  * The channel the XCTest runner actually entered text through — the Swift
  * `TextEntryResult.textEntryRoute` (RunnerTests+TextTyping.swift,
- * RunnerTests+SynthesizedTextEntry.swift,
- * RunnerTests+AccessibilityValueFill.swift). Closed set, because the runner is
+ * RunnerTests+SynthesizedTextEntry.swift). Closed set, because the runner is
  * its only producer and the boundary that narrows it
  * (readTypeTextBackendResult, packages/platform-apple/src/interactions.ts) drops a
  * route it cannot name — so a Swift-side addition would silently vanish. The
@@ -127,7 +126,6 @@ export const TEXT_ENTRY_ROUTES = [
   'synthesized-first-responder-replacement',
   'xctest-application-fallback',
   'watch-input-sheet',
-  'accessibility-value',
 ] as const;
 
 export type TextEntryRoute = (typeof TEXT_ENTRY_ROUTES)[number];
@@ -479,6 +477,12 @@ export type Interactor = {
    * asks for a PIN, pattern, password, or passcode is refused with `lock-screen-secure`.
    */
   unlockScreen?(): Promise<void>;
+  /**
+   * Optional (parity with `lockScreen`): reads whether the device shows its lock screen, through
+   * the same state the owner's `lockScreen` and `unlockScreen` verify against, and changes nothing.
+   * A state the owner cannot read throws; it is never guessed as unlocked.
+   */
+  lockScreenStatus?(): Promise<LockScreenState>;
   /**
    * Optional (parity with `home`): presses the physical volume-up key once, a control phone
    * owners with a volume button carry. An owner without it leaves it undefined; its fact refuses

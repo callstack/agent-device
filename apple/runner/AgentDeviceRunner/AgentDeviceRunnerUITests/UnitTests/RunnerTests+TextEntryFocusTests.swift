@@ -87,6 +87,28 @@ extension RunnerTests {
     }
   }
 
+#if targetEnvironment(simulator)
+  /// A HID clear whose field loses focus after a refused pass stops with the old text in place, so
+  /// the fill refuses and types nothing after it.
+  @MainActor
+  func testSimulatorClearThatLosesFocusRefusesWithoutTyping() throws {
+    let field = try launchTextEntryWitness(
+      prefilled: true,
+      extra: ["--agent-device-text-entry-witness-refuse-selection", "--agent-device-text-entry-witness-resign-on-refusal"]
+    )
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+
+    let response = try executeWitnessEntry(field, text: "hello")
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+    let value = try XCTUnwrap(field.value as? String)
+    XCTAssertFalse(value.isEmpty)
+    XCTAssertTrue("seedvalue".hasPrefix(value), value)
+  }
+#endif
+
   @MainActor
   func testFocusedClearDoesNotContinueIntoAReplacementInput() throws {
     let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-populated-successor"])

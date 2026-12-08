@@ -116,5 +116,48 @@ NSString *RunnerTouchscreenSelection(
   return failure;
 }
 
+NSString *RunnerKeyboardSelection(
+  NSArray<NSDictionary<NSString *, id> *> *services,
+  uint64_t *sender,
+  NSString **selection
+) {
+  RunnerHIDFunctions functions = {
+    .copyServices = RunnerTestingCopyServices,
+    .copyServiceProperty = RunnerTestingCopyServiceProperty,
+    .getServiceRegistryID = RunnerTestingGetServiceRegistryID,
+  };
+  NSString *described = nil;
+  NSString *failure = RunnerSelectKeyboardSender(&functions, (__bridge CFTypeRef)services, sender, &described);
+  if (selection != NULL) *selection = described;
+  return failure;
+}
+
+static NSInteger RunnerTestingCreatedKeyEvents;
+
+static RunnerHIDEventRef RunnerTestingCreateKeyboard(
+  CFAllocatorRef allocator, uint64_t timestamp, uint32_t usagePage, uint32_t usage, Boolean down, uint32_t options
+) {
+  if (RunnerTestingFailingFrame >= 0 && RunnerTestingCreatedKeyEvents++ >= RunnerTestingFailingFrame) return NULL;
+  return CFBridgingRetain([@{ @"usage": @(usage), @"down": @(down) } mutableCopy]);
+}
+
+static void RunnerTestingSetKeySender(RunnerHIDEventRef event, uint64_t sender) {
+  ((__bridge NSMutableDictionary *)event)[@"sender"] = @(sender);
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerDeleteKeyDispatches(
+  NSInteger failingEvent,
+  NSString **failure
+) {
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingEvent);
+  functions.createKeyboardEvent = RunnerTestingCreateKeyboard;
+  functions.setSenderID = RunnerTestingSetKeySender;
+  RunnerTestingCreatedKeyEvents = 0;
+  NSString *result = RunnerDispatchKeyEvents(
+    &functions, NULL, 42, RunnerDeleteKeyEvents, sizeof(RunnerDeleteKeyEvents) / sizeof(RunnerDeleteKeyEvents[0]));
+  if (failure != NULL) *failure = result;
+  return [RunnerTestingDispatched copy];
+}
+
 #endif
 #endif

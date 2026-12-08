@@ -343,6 +343,7 @@ await client.command.hardwareButton({ button: 'volume-down' });
 await client.command.hardwareButton({ button: 'power', platform: 'android' });
 await client.command.lockScreen({ action: 'lock' });
 await client.command.lockScreen({ action: 'unlock' });
+const { state } = await client.command.lockScreen({ action: 'status' });
 await client.command.fold({ pose: 'open' });
 await client.command.telephony({ action: 'call', number: '5551234' });
 await client.command.telephony({ action: 'sms', number: '5551234', text: 'Your code is 1234' });
@@ -360,7 +361,7 @@ await client.command.fold({
 
 `hardwareButton` presses one phone hardware key once: `button` is `'volume-up'`, `'volume-down'`, `'power'`, `'mute'`, `'sleep'`, `'wake'`, `'media-play-pause'`, `'media-next'`, `'media-previous'`, `'media-rewind'`, or `'media-fast-forward'`. It takes no hold duration and activates no app; the result reports the dispatched press, not the OS reaction. Android presses all eleven on phones and tablets; a physical iPhone or iPad presses volume only; iOS Simulators, Android TV, and tvOS refuse (use `tvRemote` on TV targets). `sleep` and `wake` are the explicit Android events that turn the screen off or on; `power` toggles it.
 
-`lockScreen` shows the lock screen (`action: 'lock'`) or dismisses it back to the app that was in front (`action: 'unlock'`), and resolves with `{ action: 'lock-screen', state: 'locked' | 'unlocked', message }` once the device reports that state. `lock` leaves a locked screen alone, and no app is activated. Android phones and tablets and iPhone and iPad simulators support it. `unlock` never enters a credential: a PIN, pattern, password, or passcode lock fails with `UNSUPPORTED_OPERATION` and `details.reason: 'lock-screen-secure'`.
+`lockScreen` shows the lock screen (`action: 'lock'`) or dismisses it back to the app that was in front (`action: 'unlock'`), and resolves with `{ action: 'lock-screen', state: 'locked' | 'unlocked', message }` once the device reports that state. `lock` leaves a locked screen alone, and no app is activated. `action: 'status'` resolves with the same shape and changes nothing: `state` is the lock state the device reports. Android phones and tablets and iPhone and iPad simulators support it. `unlock` never enters a credential: a PIN, pattern, password, or passcode lock fails with `UNSUPPORTED_OPERATION` and `details.reason: 'lock-screen-secure'`.
 
 `press`, `click`, and `longpress` do not wait for a missing target to appear. When a screen is still loading, wait for its landmark before interacting:
 
@@ -428,6 +429,21 @@ Use `client.interactions.gesture()` with a `kind` and the corresponding [gesture
 
 ```ts
 await client.interactions.gesture({ kind: 'pan', origin: { x: 100, y: 200 }, delta: { x: 40, y: -20 } });
+```
+
+A `path` gesture moves one contact through timed samples, so it can reverse, pause, or curve. It works where `drag` works, such as Android touch devices and iOS/iPadOS:
+
+```ts
+await client.interactions.gesture({
+  kind: 'path',
+  durationMs: 1000,
+  samples: [
+    { offsetMs: 0, point: { x: 100, y: 160 } },
+    { offsetMs: 400, point: { x: 100, y: 300 } },
+    { offsetMs: 800, point: { x: 100, y: 160 } },
+    { offsetMs: 1000, point: { x: 100, y: 160 } },
+  ],
+});
 ```
 
 If the daemon returns a missing or non-object lease, or a lease without a non-empty string for `leaseId`, `tenantId`, `runId`, or `backend`, `client.leases.allocate()` and `client.leases.heartbeat()` reject with `COMMAND_FAILED` and `details.reason: "INVALID_LEASE_RESPONSE"`.

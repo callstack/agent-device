@@ -40,9 +40,7 @@ const screenshotCommandDescription =
  * `path` field the way the common table reads `target` through `deviceTarget`,
  * and declared `alias` so model-facing schemas keep advertising one key.
  */
-const screenshotPathField = stringField(
-  "Output path. Omit it to write the session's stable screenshot file.",
-);
+const screenshotPathField = stringField('Output path.');
 
 function readScreenshotOutputPath(record: Record<string, unknown>): string | undefined {
   const path = readOptionalString(record, 'path');
