@@ -53,6 +53,12 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `fill_text_stdin_in_batch` | A batch step asked `fill` to read its text from stdin, which a step does not have. Run that fill on its own with `--text-stdin`. |
 | `bounded_composite_resource_unsupported` | The composite refused this step before dispatch because it must run as its own command, such as a recording, trace, log, audio or perf capture. `details.shape` names the refused operation or option, and `details.standaloneCommandName` the public command to run instead. Earlier steps may have run. |
 
+### `click`
+
+| Reason | Meaning |
+| --- | --- |
+| `android-double-tap-helper-unsupported` | The selected helper artifact predates the `doubleTap` plan, so no tap was sent. Recovery: run a release whose helper is API 3 or newer, or refresh the provider's supplied helper artifact. |
+
 ### `clipboard`
 
 | Reason | Meaning |
@@ -243,6 +249,7 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | --- | --- |
 | `sequence-recording-unsupported` | A multi-ref press sequence cannot be recorded; record one press per key, or pass `--no-record`. |
 | `sequence-replay-guard-unsupported` | A multi-ref press sequence cannot carry a replay target guard; re-record one press per key. |
+| `android-double-tap-helper-unsupported` | The selected helper artifact predates the `doubleTap` plan, so no tap was sent. Recovery: run a release whose helper is API 3 or newer, or refresh the provider's supplied helper artifact. |
 
 ### `proxy`
 
