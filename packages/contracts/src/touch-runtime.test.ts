@@ -35,6 +35,7 @@ test('builds exact touch facts and carries the hover refusal hint', () => {
     fillPoint: available,
     fillRef: available,
     tapElementSelector: unavailable,
+    readTouchReceiver: unavailable,
   });
 });
 
@@ -61,6 +62,7 @@ test("an operation the owner never names reports the owner's own denial verbatim
     fillPoint: available,
     fillRef: denial,
     tapElementSelector: denial,
+    readTouchReceiver: denial,
   });
 });
 

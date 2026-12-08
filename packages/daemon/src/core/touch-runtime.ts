@@ -16,6 +16,7 @@ import type {
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import type { PressPointOptions } from '@agent-device/contracts/interactor-types';
 import type { BackendFillOptions } from '@agent-device/contracts/backend';
+import type { TouchRuntimeOperations } from '@agent-device/contracts/touch-runtime';
 import { resolveClickButton } from '@agent-device/contracts/click-button';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
@@ -196,6 +197,11 @@ export type BoundTouchExecutor = Readonly<{
    * guard refuses on the capture's verdict unchanged.
    */
   querySelector?: QuerySelectorRuntimeOperations['querySelector'];
+  /**
+   * The owner's CONDITIONAL pre-dispatch hit test (ADR 0039). Present only when a captured tap bind
+   * admitted it.
+   */
+  readTouchReceiver?: TouchRuntimeOperations['readTouchReceiver'];
 }>;
 
 export function createBoundTouchExecutor(
@@ -212,7 +218,14 @@ export function createBoundTouchExecutor(
   // declares it CONDITIONAL and only when the exact owner advertised it. The freeze keeps the
   // executor's shape identical to the builders' own.
   const querySelector = bound.captured ? bound.runtime.operations.querySelector : undefined;
-  return querySelector ? Object.freeze({ ...base, querySelector }) : base;
+  const readTouchReceiver =
+    bound.kind === 'tap' && bound.captured ? bound.runtime.operations.readTouchReceiver : undefined;
+  if (!querySelector && !readTouchReceiver) return base;
+  return Object.freeze({
+    ...base,
+    ...(querySelector ? { querySelector } : {}),
+    ...(readTouchReceiver ? { readTouchReceiver } : {}),
+  });
 }
 
 function createBaseTouchExecutor(

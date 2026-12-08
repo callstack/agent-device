@@ -27,6 +27,7 @@ import { applyWatchOsOperationFacts } from './os/watchos/facts.ts';
 import { bindAppleAppStateRuntime } from './app-state-runtime.ts';
 import { bindAppleFindTextRuntime } from './runtime-snapshot.ts';
 import { bindAppleQuerySelectorRuntime } from './runtime-selector-query.ts';
+import { bindAppleTouchReceiverRuntime } from './runtime-touch-receiver.ts';
 import { bindElementTextRuntime } from '@agent-device/contracts/element-text-runtime';
 import {
   captureSnapshotSignal,
@@ -211,6 +212,7 @@ export function createAppleRunnerRuntime(options: {
       };
       const params = { ...request, device: options.device };
       const query = bindAppleQuerySelectorRuntime(params);
+      const touchReceiver = bindAppleTouchReceiverRuntime(params);
       return {
         ...bindAppleAppStateRuntime(host, params),
         ...bindAppleFindTextRuntime(host, { ...params, appBackend: 'xctest' }),
@@ -220,6 +222,12 @@ export function createAppleRunnerRuntime(options: {
             runCommand,
             { deviceId: options.device.id, requestId: input.execution?.requestId },
             () => query.querySelector(input),
+          ),
+        readTouchReceiver: (input: Parameters<typeof touchReceiver.readTouchReceiver>[0]) =>
+          withAppleRunnerProvider(
+            runCommand,
+            { deviceId: options.device.id, requestId: input.execution?.requestId },
+            () => touchReceiver.readTouchReceiver(input),
           ),
         ...bindBridgeSnapshot(request.signal, request.snapshot),
       };

@@ -1,6 +1,7 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import type { Point } from '@agent-device/kernel/snapshot';
+import type { TouchReceiverTarget, TouchReceiverVerdict } from './backend.ts';
 import type { ElementTextTarget } from './element-text-target.ts';
 import {
   localInteractorSource,
@@ -52,6 +53,10 @@ export type FillRefInput = TouchExecutionInput &
 export type TapElementSelectorInput = TouchExecutionInput &
   Readonly<{ selector: ElementSelectorTapOptions }>;
 
+/** The live read of what receives a touch at `target.point`, before a press (ADR 0039). */
+export type ReadTouchReceiverInput = TouchExecutionInput &
+  Readonly<{ target: TouchReceiverTarget; signal?: AbortSignal }>;
+
 export type TouchRuntimeOperations = Readonly<{
   tapPoint(input: TapPointInput): Promise<Record<string, unknown> | void>;
   tapRef(input: TapRefInput): Promise<Record<string, unknown> | void>;
@@ -61,6 +66,11 @@ export type TouchRuntimeOperations = Readonly<{
   fillPoint(input: FillPointInput): Promise<FillBackendResult | Record<string, unknown> | void>;
   fillRef(input: FillRefInput): Promise<FillBackendResult | Record<string, unknown> | void>;
   tapElementSelector(input: TapElementSelectorInput): Promise<Record<string, unknown> | void>;
+  /**
+   * The owner reads its own hit test and classifies it against the target node. It rejects when the
+   * read cannot run. No interactor method backs it, so an owner that declares it binds it itself.
+   */
+  readTouchReceiver(input: ReadTouchReceiverInput): Promise<TouchReceiverVerdict>;
 }>;
 
 export type TouchRuntimeOperationFacts = Readonly<{
@@ -72,6 +82,7 @@ export type TouchRuntimeOperationFacts = Readonly<{
   fillPoint: RuntimeOperationFact;
   fillRef: RuntimeOperationFact;
   tapElementSelector: RuntimeOperationFact;
+  readTouchReceiver: RuntimeOperationFact;
 }>;
 
 export const HOVER_UNAVAILABLE_HINT =
@@ -98,6 +109,7 @@ export type TouchRuntimeOperationFactsInput = Readonly<{
   fill: RuntimeOperationFact;
   fillRef?: RuntimeOperationFact;
   tapElementSelector?: RuntimeOperationFact;
+  readTouchReceiver?: RuntimeOperationFact;
 }>;
 
 export function touchRuntimeOperationFacts(
@@ -114,6 +126,7 @@ export function touchRuntimeOperationFacts(
     fillPoint: input.fill,
     fillRef: declared(input.fillRef),
     tapElementSelector: declared(input.tapElementSelector),
+    readTouchReceiver: declared(input.readTouchReceiver),
   });
 }
 

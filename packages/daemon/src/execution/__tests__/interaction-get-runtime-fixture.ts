@@ -23,6 +23,7 @@ import {
   type TapElementSelectorInput,
   type TapPointInput,
   type TapRefInput,
+  type TouchRuntimeOperations,
   HOVER_UNAVAILABLE_HINT,
 } from '@agent-device/contracts/touch-runtime';
 import type {
@@ -106,6 +107,14 @@ export const mockQuerySelector = vi.fn(
 );
 
 /**
+ * The CONDITIONAL pre-dispatch hit test (ADR 0039). Off by default so only the tests that pin its
+ * wiring flip it; when advertised, the binding answers through this mock.
+ */
+export const mockReadTouchReceiver = vi.fn<TouchRuntimeOperations['readTouchReceiver']>(
+  async () => ({ kind: 'target' }),
+);
+
+/**
  * Flip to model an exact owner cell: no live element read (web, HarmonyOS, provider), no capture
  * at all (the watchOS sentinel, an inactive provider), which refuses admission outright, or no
  * touch (a device kind whose family cannot drive a point focus).
@@ -118,6 +127,8 @@ export const elementReadFixtureState = {
   tapElementSelectorAvailable: true,
   /** Off by default: only the tests pinning the #1542 rescue wiring advertise the live read. */
   querySelectorAvailable: false,
+  /** Off by default: only the tests pinning the touch receiver wiring advertise the hit test. */
+  readTouchReceiverAvailable: false,
 };
 
 export function resetGetRuntimeFixture(): void {
@@ -161,8 +172,11 @@ export function resetGetRuntimeFixture(): void {
   elementReadFixtureState.typeTextAvailable = true;
   elementReadFixtureState.tapElementSelectorAvailable = true;
   elementReadFixtureState.querySelectorAvailable = false;
+  elementReadFixtureState.readTouchReceiverAvailable = false;
   mockQuerySelector.mockReset();
   mockQuerySelector.mockResolvedValue({ found: false });
+  mockReadTouchReceiver.mockReset();
+  mockReadTouchReceiver.mockResolvedValue({ kind: 'target' });
 }
 
 const available = Object.freeze({ available: true } as const);
@@ -207,6 +221,7 @@ function fixtureTouchFacts(device: DeviceInfo) {
       ? available
       : unavailable,
     querySelector: elementReadFixtureState.querySelectorAvailable ? available : unavailable,
+    readTouchReceiver: elementReadFixtureState.readTouchReceiverAvailable ? available : unavailable,
   };
 }
 
@@ -250,6 +265,9 @@ const mockBindElementReadRuntime: BindDeviceRuntime = vi.fn(async (device: Devic
         : {}),
       ...(elementReadFixtureState.querySelectorAvailable
         ? { querySelector: mockQuerySelector }
+        : {}),
+      ...(elementReadFixtureState.readTouchReceiverAvailable
+        ? { readTouchReceiver: mockReadTouchReceiver }
         : {}),
     }),
     [Symbol.asyncDispose]: async () => undefined,
