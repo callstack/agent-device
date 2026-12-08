@@ -438,12 +438,19 @@ test('a directory artifact expires after download header setup throws', async ()
     artifactTracking.trackDownloadableArtifact({
       artifactPath: source,
       artifactType: 'trace-log',
-      fileName: 'trace-💥',
+      fileName: 'trace',
     }),
   );
   const expire = timer.mock.calls[0]![0];
   timer.mockRestore();
   const streams = vi.spyOn(fs, 'createReadStream');
+  const originalSetHeader = http.ServerResponse.prototype.setHeader;
+  const headers = vi
+    .spyOn(http.ServerResponse.prototype, 'setHeader')
+    .mockImplementation(function (this: http.ServerResponse, name, value) {
+      if (name === 'content-disposition') throw new TypeError('header setup failed');
+      return originalSetHeader.call(this, name, value);
+    });
   const controller = new AbortController();
   try {
     const response = await fetch(`http://127.0.0.1:${port}/artifacts/${artifactId}`, {
@@ -474,6 +481,7 @@ test('a directory artifact expires after download header setup throws', async ()
       await closed;
     }
     streams.mockRestore();
+    headers.mockRestore();
     await closeLoopbackServer(server);
     runtime.dispose();
   }
