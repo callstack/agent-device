@@ -26,6 +26,8 @@ test('runtime observations use the forwarded runner with request and application
           text: 'Continue',
           appBundleId: 'com.example.app',
           state: 'runningForeground',
+          receiverRead: 'measured',
+          receiverChain: [{ label: 'Continue', rect: { x: 1, y: 2, width: 30, height: 40 } }],
         };
       },
     },
@@ -109,7 +111,7 @@ test('runtime observations use the forwarded runner with request and application
       appBundleId: 'com.example.app',
       execution,
     }),
-  ).toEqual({ kind: 'unknown' });
+  ).toEqual({ kind: 'target' });
   expect(commands.at(-1)).toMatchObject({
     command: 'touchReceiver',
     x: 16,

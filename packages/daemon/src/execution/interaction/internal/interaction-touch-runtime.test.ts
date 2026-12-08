@@ -13,6 +13,8 @@ import {
   mockTapPoint,
   resetGetRuntimeFixture,
 } from '../../__tests__/interaction-get-runtime-fixture.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { TVOS_SIMULATOR } from '@agent-device/test-kit';
 import { makeSession } from './__tests__/interaction-touch-fixtures.ts';
 
 // What the shared runtime dispatch hands the command surface: the tapped point and the recorded
@@ -61,9 +63,10 @@ test('press @ref taps the resolved point once and records the ref', async () => 
 
 const RESCUE_ROUTE_SESSION = 'rescue-route';
 
-function offscreenRefSessionStore() {
+function offscreenRefSessionStore(device?: DeviceInfo) {
   const sessionStore = makeSessionStore();
   const session = makeSession(RESCUE_ROUTE_SESSION);
+  if (device) session.device = device;
   session.snapshot = {
     nodes: attachRefs([
       {
@@ -160,6 +163,17 @@ test('press @ref hands the command surface a touch receiver hook over the owner 
 test('press @ref hands the command surface no touch receiver hook when only querySelector is advertised', async () => {
   const sessionStore = offscreenRefSessionStore();
   elementReadFixtureState.querySelectorAvailable = true;
+
+  const response = await runInteraction(sessionStore, RESCUE_ROUTE_SESSION, 'press', ['@e2']);
+
+  expect(response?.ok).toBe(true);
+  expect(touchSurfaceConfigs.at(-1)?.backend.probeTouchReceiver).toBeUndefined();
+  expect(mockReadTouchReceiver).not.toHaveBeenCalled();
+});
+
+test('press @ref hands the command surface no touch receiver hook off an iPhone or iPad, even when the owner advertises readTouchReceiver', async () => {
+  const sessionStore = offscreenRefSessionStore(TVOS_SIMULATOR);
+  elementReadFixtureState.readTouchReceiverAvailable = true;
 
   const response = await runInteraction(sessionStore, RESCUE_ROUTE_SESSION, 'press', ['@e2']);
 
