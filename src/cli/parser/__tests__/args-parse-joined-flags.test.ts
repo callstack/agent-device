@@ -33,8 +33,33 @@ test('a joined token with a bare word that no flag consumes is not split', () =>
   assertWhitespaceError(['snapshot', '--platform ios extra']);
 });
 
-test('a joined token with an invalid flag value is not split', () => {
-  assertWhitespaceError(['snapshot', '--platform symbian']);
+test('a joined token with an inline-value piece splits', () => {
+  const parsed = parseArgs(['snapshot', `--udid ${UDID} --platform=ios`], { strictFlags: true });
+  assert.equal(parsed.flags.platform, 'ios');
+  assert.equal(parsed.flags.udid, UDID);
+});
+
+test('a joined token whose first piece has an unknown inline flag names the whitespace cause', () => {
+  assertWhitespaceError(['snapshot', '--nope=1 --platform ios']);
+});
+
+test('a joined token with an invalid value for a known flag reports that value error', () => {
+  assert.throws(
+    () => parseArgs(['snapshot', `--udid ${UDID} --platform symbian`], { strictFlags: true }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message.startsWith('Invalid platform.') &&
+      !error.message.includes('contains spaces'),
+  );
+});
+
+test('a spaced flag value and a spaced positional parse as before', () => {
+  const opened = parseArgs(['open', 'Expo Go', '--device', 'iPhone 17 Pro'], { strictFlags: true });
+  assert.deepEqual(opened.positionals, ['Expo Go']);
+  assert.equal(opened.flags.device, 'iPhone 17 Pro');
+  const filled = parseArgs(['fill', '@e1', 'two words'], { strictFlags: true });
+  assert.deepEqual(filled.positionals, ['@e1', 'two words']);
 });
 
 function assertWhitespaceError(argv: string[]): void {
@@ -43,6 +68,7 @@ function assertWhitespaceError(argv: string[]): void {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
+      error.message.startsWith('Unknown flag.') &&
       error.message.includes('contains spaces') &&
       error.message.includes('zsh does not split'),
   );

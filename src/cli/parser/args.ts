@@ -24,6 +24,7 @@ import {
   formatUnknownCommandMessage,
   formatUnknownFlagMessage,
   hasSingleCommandSuggestion,
+  JOINED_FLAG_TOKEN_MESSAGE,
   UNKNOWN_COMMAND_POINTER,
 } from './command-suggestions.ts';
 
@@ -87,7 +88,7 @@ export function parseRawArgs(inputArgv: string[]): RawParsedArgs {
     }
     const isLongFlag = arg.startsWith('--');
     const isShortFlag = arg.startsWith('-') && arg.length > 1;
-    if (!isLongFlag && !isShortFlag) {
+    if ((!isLongFlag && !isShortFlag) || isNegativeNumericPositional(command, positionals, arg)) {
       if (!command) {
         rawCommand = arg;
         command = normalizeCommandAlias(arg);
@@ -105,18 +106,9 @@ export function parseRawArgs(inputArgv: string[]): RawParsedArgs {
       continue;
     }
     if (!definition) {
-      if (shouldTreatUnknownDashTokenAsPositional(command, positionals, arg)) {
-        if (!command) command = arg;
-        else positionals.push(arg);
-        continue;
-      }
-      const joinedFlags = splitJoinedFlagToken(arg, command);
-      if (joinedFlags) {
-        argv.splice(i, 1, ...joinedFlags);
-        i -= 1;
-        continue;
-      }
-      throw new AppError('INVALID_ARGS', formatUnknownFlagMessage(token, command));
+      argv.splice(i, 1, ...splitJoinedFlagTokenOrThrow(arg, token, command));
+      i -= 1;
+      continue;
     }
 
     const parsed = parseFlagValue(definition, token, inlineValue, argv[i + 1]);
@@ -270,22 +262,27 @@ function assertNoConflictingBackModeFlags(parsed: RawParsedArgs): void {
 
 // A shell that does not word-split unquoted variables (zsh) passes
 // `F="--platform ios --udid X"; agent-device snapshot $F` as one argv token.
-// Split it only when every piece parses as a flag this command accepts.
-function splitJoinedFlagToken(arg: string, command: string | null): string[] | undefined {
-  if (!/\s/.test(arg)) return undefined;
+// Returns its pieces when every piece parses as a flag this command accepts;
+// otherwise throws the unknown-flag error, or the value error of a known piece.
+function splitJoinedFlagTokenOrThrow(arg: string, token: string, command: string | null): string[] {
+  const unknownFlag = new AppError(
+    'INVALID_ARGS',
+    /\s/.test(arg) ? JOINED_FLAG_TOKEN_MESSAGE : formatUnknownFlagMessage(token, command),
+  );
+  if (!/\s/.test(arg)) throw unknownFlag;
   const pieces = arg.trim().split(/\s+/);
   for (let j = 0; j < pieces.length; j += 1) {
     const piece = pieces[j]!;
-    if (!piece.startsWith('-')) return undefined;
-    const [token, inlineValue] = piece.startsWith('--') ? splitLongFlag(piece) : [piece, undefined];
-    const definition = resolveFlagDefinition(token, command);
-    if (!definition) return undefined;
-    if (command !== null && !isFlagSupportedForCommand(definition.key, command)) return undefined;
-    try {
-      if (parseFlagValue(definition, token, inlineValue, pieces[j + 1]).consumeNext) j += 1;
-    } catch {
-      return undefined;
+    const [pieceToken, inlineValue] = piece.startsWith('--')
+      ? splitLongFlag(piece)
+      : [piece, undefined];
+    const definition = piece.startsWith('-')
+      ? resolveFlagDefinition(pieceToken, command)
+      : undefined;
+    if (!definition || (command !== null && !isFlagSupportedForCommand(definition.key, command))) {
+      throw unknownFlag;
     }
+    if (parseFlagValue(definition, pieceToken, inlineValue, pieces[j + 1]).consumeNext) j += 1;
   }
   return pieces;
 }
@@ -424,7 +421,7 @@ function shouldConsumeOptionalPathValue(value: string): boolean {
   return false;
 }
 
-function shouldTreatUnknownDashTokenAsPositional(
+function isNegativeNumericPositional(
   command: string | null,
   positionals: string[],
   arg: string,
