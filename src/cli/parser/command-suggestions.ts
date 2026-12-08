@@ -301,6 +301,9 @@ export function formatUnknownFlagMessage(token: string, command: string | null):
   if (normalized === RETIRED_SCREENSHOT_MAX_SIZE.cliToken) {
     return `Unknown flag. ${RETIRED_SCREENSHOT_MAX_SIZE.migration.screenshot}. ${RETIRED_SCREENSHOT_MAX_SIZE.migration.record}.`;
   }
+  if (/\s/.test(token)) {
+    return 'Unknown flag. This one argument contains spaces: pass each flag and each value as a separate word. zsh does not split unquoted variables, so write the flags inline or use an array ("${flags[@]}").';
+  }
   const suggestion = suggestFlagFor(token, command);
   if (suggestion) return `Unknown flag. Did you mean ${suggestion}?`;
   return 'Unknown flag.';
