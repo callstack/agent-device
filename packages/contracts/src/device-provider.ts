@@ -36,6 +36,39 @@ export type LeaseLifecycleContext = {
    * fits its remote phases within it is never abandoned by a client first.
    */
   deadline?: number;
+  /**
+   * The daemon's output port for this lease (ADR 0040 `OutputRegistry`), bound to the lease's tenant. A
+   * producer reserves a daemon destination before it writes, then commits it to make the file downloadable.
+   * Absent when the caller has no daemon to hold outputs.
+   */
+  outputs?: ProducerOutputs;
+};
+
+/** The output kinds a provider can reserve. */
+export type ProducerOutputKind = 'network-har';
+
+export type ProducerOutputs = {
+  /** Mints a daemon destination for one output. Nothing is downloadable until the reservation commits. */
+  reserve(kind: ProducerOutputKind, fileName: string): OutputReservation;
+};
+
+export type OutputReservation = {
+  /** The private path the producer writes. Each commit takes the file away from it. */
+  readonly sink: { kind: 'file'; destination: string };
+  /**
+   * Makes what the producer wrote downloadable by the reserving tenant and retires the output this
+   * reservation committed before. Rejects when no regular file is at the destination.
+   */
+  commit(): Promise<CommittedOutput>;
+  /** Removes an uncommitted write. Outputs already committed keep their retention. */
+  discard(): Promise<void>;
+};
+
+export type CommittedOutput = {
+  /** The daemon artifact id a client downloads through `/artifacts/<id>`. */
+  artifactId: string;
+  /** Where the committed file is on the daemon host. */
+  path: string;
 };
 
 export type LeaseLifecycleProvider = {

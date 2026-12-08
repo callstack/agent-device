@@ -309,7 +309,12 @@ test('a capture end that spends its tunnel budget is still joined in time', asyn
       await new Promise<void>((resolve) => {
         setTimeout(resolve, 20_000);
       });
-      return { phase: 'written', harPath: '/tmp/late.har', failures: { count: 0, truncated: 0 } };
+      return {
+        phase: 'written',
+        harPath: '/tmp/late.har',
+        artifactId: 'late-har',
+        failures: { count: 0, truncated: 0 },
+      };
     },
   };
   const owner = ownerWithRentedInstance(

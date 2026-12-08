@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { ComposeDaemonRuntimeDeps } from './daemon-runtime-deps.ts';
 import { recoverAppLogResourcesAfterDaemonLock } from '@agent-device/capture-kit/app-log-resource-recovery';
 import { resolveSessionRequestLogPath } from '@agent-device/daemon-contracts/session-artifact-paths';
@@ -22,6 +23,7 @@ import {
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
+import { createLeaseProducerOutputs } from '../../resources/producer-outputs.ts';
 import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import {
   loadDaemonPolicy,
@@ -343,6 +345,8 @@ async function startDaemonRuntimeOnHost(
     screenRecordingAdmissionLedger,
     daemonPolicy,
     trackDownloadableArtifact,
+    // Provider outputs sit under the daemon's own state dir, which only its user can read.
+    producerOutputs: (lease) => createLeaseProducerOutputs(path.join(baseDir, 'outputs'), lease),
     // The facts the deps declare at the top level, offered to the router from that one place.
     deviceRuntimeGateway,
     claimRecoveryGateway: deps.claimRecoveryGateway,

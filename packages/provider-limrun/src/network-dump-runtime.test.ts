@@ -5,7 +5,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createLimrunRuntime } from './runtime.ts';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
 import { unusedLimrunRuntimeHost } from './runtime.fixtures.ts';
-import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
+import { recordedProducerOutputs } from './producer-outputs.fixtures.ts';
 
 const state = vi.hoisted(() => ({
   onInspectionEvent: undefined as ((event: unknown) => void) | undefined,
@@ -63,7 +63,6 @@ test('network dump serves the live capture of its lease until the lease is relea
     {
       apiKey: 'lim_test_key',
       runtimeInstance: 'test-instance',
-      networkHarDir: mkdtempForTestSync('limrun-har-dump-'),
     },
     { ...stub, android: { ...stub.android, createInteractor: () => ({}) as Interactor } },
     { includePlatformModule: true },
@@ -96,7 +95,10 @@ test('network dump serves the live capture of its lease until the lease is relea
     // Before a capture is asked for, the dump reads the session app log.
     expect(await dumpSource(device)).toBe('app-log');
 
-    await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
+    await runtime.leaseLifecycle.allocate?.(lease, {
+      flags: { providerNetworkLogs: true },
+      outputs: recordedProducerOutputs(),
+    });
     state.onInspectionEvent?.({
       type: 'complete',
       sequence: 1,

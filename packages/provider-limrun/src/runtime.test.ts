@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { test, vi } from 'vitest';
 import type { AppsFilter, DeviceLease } from '@agent-device/contracts/device';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
@@ -10,7 +9,7 @@ import type { PlatformRequestScope } from '@agent-device/contracts/platform-runt
 import { createLimrunRuntime } from './runtime.ts';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
 import { unusedLimrunRuntimeHost } from './runtime.fixtures.ts';
-import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
+import { recordedProducerOutputs } from './producer-outputs.fixtures.ts';
 import type {
   LimrunAdbExecutor,
   LimrunAdbProvider,
@@ -338,10 +337,8 @@ test('two allocations that ask for traffic logs open one destination tunnel', as
   const { captures, captureCloses } = limrunActivity();
   const { promise: tunnelGate, resolve: reportTunnel } = Promise.withResolvers<void>();
   state.tunnelGate = tunnelGate;
-  const runtime = createLimrunRuntime(
-    { apiKey: 'lim_test_key', networkHarDir: mkdtempForTestSync('limrun-har-') },
-    testDependencies(),
-  );
+  const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
+  const outputs = recordedProducerOutputs();
   const lease = androidLease('lease-capture-race');
   try {
     await runtime.leaseLifecycle.allocate?.(lease);
@@ -349,11 +346,13 @@ test('two allocations that ask for traffic logs open one destination tunnel', as
     const first = refusalOf(
       runtime.leaseLifecycle.allocate?.(lease, {
         flags: { providerNetworkLogs: true },
+        outputs,
       }),
     );
     const second = refusalOf(
       runtime.leaseLifecycle.allocate?.(lease, {
         flags: { providerNetworkLogs: true },
+        outputs,
       }),
     );
     await waitForNewOpen(captures, () => state.captureStarts);
@@ -366,6 +365,7 @@ test('two allocations that ask for traffic logs open one destination tunnel', as
     // The second allocation joined the start in flight rather than opening a tunnel whose `already_active`
     // refusal would be reported over the capture that is working.
     assert.equal(state.captureStarts - captures, 1);
+    assert.equal(outputs.reservedNames.length, 1);
   } finally {
     // Opened before teardown for the same reason as the create gate above.
     reportTunnel();
@@ -379,18 +379,15 @@ test('a release that arrives while a tunnel is opening ends the tunnel that answ
   const { captures, captureCloses, deletes } = limrunActivity();
   const { promise: tunnelGate, resolve: reportTunnel } = Promise.withResolvers<void>();
   state.tunnelGate = tunnelGate;
-  const harDir = mkdtempForTestSync('limrun-har-');
-  const runtime = createLimrunRuntime(
-    { apiKey: 'lim_test_key', networkHarDir: harDir },
-    testDependencies(),
-  );
+  const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
+  const outputs = recordedProducerOutputs();
   const lease = androidLease('lease-capture-teardown');
   try {
     await runtime.leaseLifecycle.allocate?.(lease);
 
     // The capture's destination tunnel is still being opened when the release arrives.
     const capturing = refusalOf(
-      runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } }),
+      runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true }, outputs }),
     );
     await waitForNewOpen(captures, () => state.captureStarts);
     const released = runtime.leaseLifecycle.release?.(lease);
@@ -399,11 +396,13 @@ test('a release that arrives while a tunnel is opening ends the tunnel that answ
     const record = (await released) as Record<string, unknown>;
     assert.equal(record.limrunInstanceId, 'android-instance-1');
     assert.deepEqual(deletedInstances(deletes), ['android-instance-1']);
-    // The release wrote the capture's record as well, so `artifacts` can still name the HAR.
-    assert.equal(
-      (record.cloudArtifacts as { cloudArtifacts: { url?: string }[] }).cloudArtifacts[0]?.url,
-      path.join(harDir, `${lease.leaseId}.har`),
-    );
+    // The release wrote and committed the capture's record as well, so `artifacts` can still name the HAR.
+    const artifact = (
+      record.cloudArtifacts as { cloudArtifacts: { url?: string; artifactId?: string }[] }
+    ).cloudArtifacts[0];
+    assert.ok(outputs.committed[0], 'the release commits the HAR');
+    assert.equal(artifact?.url, outputs.committed[0].path);
+    assert.equal(artifact?.artifactId, outputs.committed[0].artifactId);
     const error = await capturing;
     assert.ok(
       error instanceof AppError && error.details?.reason === 'limrun_lease_released_mid_allocation',
@@ -645,19 +644,16 @@ test('the platform module surfaces an aborted request inside the app-state reade
 
 test('a network capture writes a private HAR with its failures on artifacts and at release', async () => {
   const captureCloses = state.captureTunnelClose.mock.calls.length;
-  const harDir = mkdtempForTestSync('limrun-har-');
-  const runtime = createLimrunRuntime(
-    { apiKey: 'lim_test_key', networkHarDir: harDir },
-    testDependencies(),
-  );
+  const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
+  const outputs = recordedProducerOutputs();
   const lease = androidLease('lease-capture');
-  const harPath = path.join(harDir, `${lease.leaseId}.har`);
-  // A HAR left by an earlier capture becomes private when it is rewritten.
-  fs.writeFileSync(harPath, '', { mode: 0o644 });
   try {
     // A repeat allocation of the live lease starts the capture it newly asks for.
     await runtime.leaseLifecycle.allocate?.(lease);
-    await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
+    await runtime.leaseLifecycle.allocate?.(lease, {
+      flags: { providerNetworkLogs: true },
+      outputs,
+    });
     for (let index = 0; index < 499; index += 1) {
       state.onInspectionEvent?.(completedRequest(`https://api.example.com/${index}`));
     }
@@ -668,11 +664,16 @@ test('a network capture writes a private HAR with its failures on artifacts and 
     state.onInspectionEvent?.(completedRequest('https://api.example.com/last'));
 
     const listed = await runtime.cloudArtifacts?.listCloudArtifacts?.({ leaseId: lease.leaseId });
-    assert.equal(listed?.cloudArtifacts[0]?.url, harPath);
-    const har = JSON.parse(fs.readFileSync(harPath, 'utf8'));
+    const snapshot = outputs.committed[0];
+    assert.ok(snapshot, 'the artifacts read commits the live snapshot');
+    assert.equal(listed?.cloudArtifacts[0]?.url, snapshot.path);
+    assert.equal(listed?.cloudArtifacts[0]?.artifactId, snapshot.artifactId);
+    assert.deepEqual(outputs.reservedNames, [`network-${lease.leaseId}.har`]);
+    const har = JSON.parse(fs.readFileSync(snapshot.path, 'utf8'));
+    assert.equal(har.log.version, '1.2');
     assert.equal(har.log.entries.length, 500);
     assert.equal(har.log.entries.at(-2).response.status, 0);
-    assert.equal(fs.statSync(harPath).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(snapshot.path).mode & 0o777, 0o600);
     assert.deepEqual(listed?.cloudArtifacts[0]?.metadata, {
       failures: {
         count: 1,
@@ -683,9 +684,16 @@ test('a network capture writes a private HAR with its failures on artifacts and 
     });
 
     const released = (await runtime.leaseLifecycle.release?.(lease)) as {
-      cloudArtifacts?: { cloudArtifacts: { url?: string }[]; message?: string };
+      cloudArtifacts?: {
+        cloudArtifacts: { url?: string; artifactId?: string }[];
+        message?: string;
+      };
     };
-    assert.equal(released.cloudArtifacts?.cloudArtifacts[0]?.url, harPath);
+    // The release reuses the capture's reservation for the final HAR.
+    const final = outputs.committed[1];
+    assert.ok(final, 'the release commits the final HAR');
+    assert.equal(released.cloudArtifacts?.cloudArtifacts[0]?.artifactId, final.artifactId);
+    assert.equal(outputs.reservedNames.length, 1);
     assert.equal(state.captureTunnelClose.mock.calls.length - captureCloses, 1);
     assert.match(
       String(released.cloudArtifacts?.message),
@@ -694,25 +702,28 @@ test('a network capture writes a private HAR with its failures on artifacts and 
     const afterClose = await runtime.cloudArtifacts?.listCloudArtifacts?.({
       leaseId: lease.leaseId,
     });
-    assert.equal(afterClose?.cloudArtifacts[0]?.url, harPath);
+    assert.equal(afterClose?.cloudArtifacts[0]?.artifactId, final.artifactId);
+    assert.equal(outputs.committed.length, 2);
   } finally {
     await runtime.shutdown();
   }
 });
 
 test('released captures past the record limit forget the oldest released lease first', async () => {
-  const runtime = createLimrunRuntime(
-    { apiKey: 'lim_test_key', networkHarDir: mkdtempForTestSync('limrun-har-') },
-    testDependencies(),
-  );
+  const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
+  const outputs = recordedProducerOutputs();
   const live = androidLease('lease-live-unavailable');
   try {
     await runtime.leaseLifecycle.allocate?.(live, {
       flags: { providerNetworkLogs: true, providerNetworkHosts: 'not a host' },
+      outputs,
     });
     for (let index = 0; index < 33; index += 1) {
       const lease = androidLease(`lease-released-${index}`);
-      await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
+      await runtime.leaseLifecycle.allocate?.(lease, {
+        flags: { providerNetworkLogs: true },
+        outputs,
+      });
       await runtime.leaseLifecycle.release?.(lease);
     }
     const list = async (leaseId: string) =>
@@ -733,7 +744,7 @@ test('a network capture that cannot start is an unavailable artifact with its ty
     await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
     const listed = await runtime.cloudArtifacts?.listCloudArtifacts?.({ leaseId: lease.leaseId });
     assert.equal(listed?.status, 'unavailable');
-    assert.deepEqual(listed?.cloudArtifacts[0]?.metadata, { reason: 'capture-dir-unset' });
+    assert.deepEqual(listed?.cloudArtifacts[0]?.metadata, { reason: 'outputs-unavailable' });
   } finally {
     await runtime.shutdown();
   }

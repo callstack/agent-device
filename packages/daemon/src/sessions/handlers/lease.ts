@@ -13,6 +13,7 @@ import type {
   DevicePin,
   LeaseLifecycleContext,
   LeaseLifecycleProvider,
+  ProducerOutputs,
 } from '@agent-device/contracts/device';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type {
@@ -79,12 +80,18 @@ type LeaseHandlerArgs = {
   sessionName: string;
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
+} & LeaseProviderPorts;
+
+/** The provider runtimes and daemon ports the lease commands reach a lease's provider through. */
+export type LeaseProviderPorts = {
   providerRuntimeIds?: readonly string[];
   failedPlugins?: readonly PluginInventoryEntry[];
   providerCredentials?: DaemonProviderCredentials;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   cloudArtifactProvider?: CloudArtifactProvider;
   endSessionsForLease?: (leaseId: string, reason?: LeaseEndReason) => Promise<void>;
+  /** The daemon output port a lease's provider writes downloadable files through. */
+  producerOutputs?: (lease: DeviceLease) => ProducerOutputs;
 };
 
 export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<DaemonResponse | null> {
@@ -145,6 +152,7 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
             ...leaseLifecycleContext(req, args.host),
             signal: getRequestSignal(requestId),
             deadline: Date.now() + LEASE_ALLOCATION_BUDGET_MS,
+            ...(args.producerOutputs ? { outputs: args.producerOutputs(lease) } : {}),
           });
           recordProviderSession(leaseRegistry, lease, providerData);
         } catch (error) {

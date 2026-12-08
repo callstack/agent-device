@@ -5,6 +5,7 @@ import { LimrunCaptureLifecycle, type LimrunCaptureHost } from './capture-lifecy
 import type { LimrunLeaseOwner } from './lease-ownership.ts';
 import type { NetworkCapture } from './network-har.ts';
 import { watchUnhandledRejections } from './lifecycle.fixtures.ts';
+import { recordedProducerOutputs } from './producer-outputs.fixtures.ts';
 
 /** Longer than the lifecycle's budget for a destination tunnel that is still being opened. */
 const CAPTURE_OPEN_WAIT_MS = 25_000;
@@ -18,7 +19,7 @@ test('a repeat allocation stops waiting on a destination tunnel that never answe
   const lifecycle = new LimrunCaptureLifecycle(captureHost());
   const owner = ownerWithCapture();
   let joined = false;
-  const joining = lifecycle.start(owner, undefined).then(() => {
+  const joining = lifecycle.start(owner, undefined, recordedProducerOutputs()).then(() => {
     joined = true;
   });
   try {
@@ -84,7 +85,7 @@ test('a capture that answers late and then refuses is not loosed on the process'
     // The tunnel arrives late and refuses to be read: the end of it fails with nobody left above it.
     reportOpened({
       phase: 'capturing',
-      harPath: '/tmp/sm4-late-capture.har',
+      output: recordedProducerOutputs().reserve('network-har', 'late.har'),
       capture: {
         entries: () => [],
         failures: async () => {
@@ -115,7 +116,7 @@ test('a refused capture record carries the close failure beside the write error'
   const owner = ownerWithCapture();
   owner.capture = {
     phase: 'capturing',
-    harPath: '/tmp/sm4-refused-capture.har',
+    output: recordedProducerOutputs().reserve('network-har', 'refused.har'),
     capture: {
       entries: () => [],
       failures: async () => {
@@ -149,26 +150,25 @@ test("a released lease's record competes for the limit even while its lease is s
   const lifecycle = new LimrunCaptureLifecycle(captureHost([stillHeld]));
   await lifecycle.end(
     Object.assign(ownerWithCapture(stillHeld.lease.leaseId), {
-      capture: { phase: 'unavailable', reason: 'capture-dir-unset' },
+      capture: { phase: 'unavailable', reason: 'outputs-unavailable' },
     }),
   );
   // Past the limit, with the held lease's record the oldest of them.
   for (let index = 0; index < 33; index += 1) {
     const released = ownerWithCapture(`lease-released-${String(index)}`);
-    released.capture = { phase: 'unavailable', reason: 'capture-dir-unset' };
+    released.capture = { phase: 'unavailable', reason: 'outputs-unavailable' };
     await lifecycle.end(released);
   }
 
   // The newest record still answers, and the record of the lease that holds no capture is the one that went.
   expect(await lifecycle.list('lease-released-32', undefined)).toMatchObject({
-    reason: 'capture-dir-unset',
+    reason: 'outputs-unavailable',
   });
   expect(await lifecycle.list(stillHeld.lease.leaseId, undefined)).toBeUndefined();
 });
 
 function captureHost(held: readonly LimrunLeaseOwner[] = []): LimrunCaptureHost {
   return {
-    harDir: undefined,
     liveSessionOf: () => undefined,
     heldOwners: () => held,
   };

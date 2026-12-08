@@ -1,15 +1,23 @@
-import { createTestHostEnvironment } from '@agent-device/test-kit';
+import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { CloudArtifactsQuery } from '@agent-device/contracts/observability';
-import type { DeviceLease } from '@agent-device/contracts/device';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  DeviceLease,
+  LeaseLifecycleContext,
+  ProducerOutputs,
+} from '@agent-device/contracts/device';
+import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { clearRequestCanceled, markRequestCanceled } from '@agent-device/host-kit/request';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { handleLeaseCommands } from '../lease.ts';
 import { LeaseRegistry } from '../../../resources/lease-registry.ts';
+import { createLeaseProducerOutputs } from '../../../resources/producer-outputs.ts';
 
 const CLOUD_PROVIDER = 'fake-cloud';
 
@@ -218,10 +226,59 @@ type World = {
   sessionStore: ReturnType<typeof makeSessionStore>;
   providerCalls: CloudArtifactsQuery[];
   lifecycle: {
-    allocate: (lease: DeviceLease) => Promise<Record<string, unknown>>;
+    allocate: (
+      lease: DeviceLease,
+      context?: LeaseLifecycleContext,
+    ) => Promise<Record<string, unknown>>;
     release: (lease: DeviceLease) => Promise<Record<string, unknown>>;
   };
 };
+
+test('an allocated lease commits provider outputs that only its tenant lists', async () => {
+  const runtime = createRuntimeStateHandle();
+  const outputsDir = path.join(mkdtempForTestSync('lease-producer-outputs-'), 'outputs');
+  const world = createWorld();
+  let reservedFor: DeviceLease | undefined;
+  world.lifecycle.allocate = async (lease, context) => {
+    reservedFor = lease;
+    const output = context?.outputs?.reserve('network-har', `network-${lease.leaseId}.har`);
+    assert.ok(output, 'expected the allocation to be handed the daemon output port');
+    fs.writeFileSync(output.sink.destination, '{"log":{"version":"1.2","entries":[]}}');
+    await output.commit();
+    return { providerSessionId: `session-${lease.tenantId}` };
+  };
+  try {
+    const lease = await runtime.run(
+      async () =>
+        await allocateLease(world, 'tenant-a', 'run-a', (allocated) =>
+          createLeaseProducerOutputs(outputsDir, allocated),
+        ),
+    );
+    assert.equal(reservedFor?.leaseId, lease.leaseId);
+
+    const daemonArtifacts = async (tenantId: string) => {
+      const response = await runtime.run(
+        async () =>
+          await handleLeaseCommands({
+            host: createTestHostEnvironment(),
+            req: leaseRequest('artifacts', { tenantId, runId: 'run-a' }),
+            sessionName: 'artifact-test',
+            sessionStore: world.sessionStore,
+            leaseRegistry: world.leaseRegistry,
+          }),
+      );
+      assert.equal(response?.ok, true);
+      return response?.ok ? (response.data as { artifacts: { filename: string }[] }).artifacts : [];
+    };
+    assert.deepEqual(
+      (await daemonArtifacts('tenant-a')).map(({ filename }) => filename),
+      [`network-${lease.leaseId}.har`],
+    );
+    assert.deepEqual(await daemonArtifacts('tenant-b'), []);
+  } finally {
+    runtime.dispose();
+  }
+});
 
 function createWorld(
   options: {
@@ -245,7 +302,12 @@ function createWorld(
   };
 }
 
-async function allocateLease(world: World, tenantId: string, runId: string): Promise<DeviceLease> {
+async function allocateLease(
+  world: World,
+  tenantId: string,
+  runId: string,
+  producerOutputs?: (lease: DeviceLease) => ProducerOutputs,
+): Promise<DeviceLease> {
   const response = await handleLeaseCommands({
     host: createTestHostEnvironment(),
     req: leaseRequest('lease_allocate', {
@@ -259,6 +321,7 @@ async function allocateLease(world: World, tenantId: string, runId: string): Pro
     leaseRegistry: world.leaseRegistry,
     providerRuntimeIds: [CLOUD_PROVIDER],
     leaseLifecycleProvider: world.lifecycle,
+    producerOutputs,
   });
   assert.equal(response?.ok, true);
   if (!response?.ok) throw new Error('lease allocation failed');

@@ -193,9 +193,9 @@ To drive Limrun only through MCP, see [Use a provider only through MCP](/docs/de
 
 ## Capture session network traffic
 
-Use `--provider-network-logs` when you debug an app's network requests on a remote Limrun device. The device's traffic is captured while the session runs. `agent-device artifacts` and `close` write it as a HAR 1.2 file and print its path, and `network dump` reads it while the capture runs.
+Use `--provider-network-logs` when you debug an app's network requests on a remote Limrun device. The device's traffic is captured while the session runs. `agent-device artifacts` and `close` write it as a HAR 1.2 file and print its path and its download id, and `network dump` reads it while the capture runs.
 
-While the capture runs, `network dump` lists the latest captured requests, newest first. It redacts credentials, hides the whole query of each absolute URL, and cuts each field to 2048 characters. The headers of one request or response share one 2048-character budget. It does not read the app log, so requests to hosts outside `--provider-network-hosts` are missing. Without the capture, `network dump` reads the session app log.
+While the capture runs, `network dump` lists the latest captured requests, newest first. It redacts credentials, hides the whole query of each absolute URL, and cuts each field to 2048 characters. The headers of one request or response share one 2048-character budget. It writes no file. `--include headers` and `--include body` add the redacted headers and bodies. It does not read the app log, so requests to hosts outside `--provider-network-hosts` are missing. Without the capture, `network dump` reads the session app log.
 
 Before you turn it on, know what the capture changes:
 
@@ -211,15 +211,15 @@ export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect limrun --platform ios --provider-network-logs \
   --provider-network-hosts "api.example.com,*.cdn.example.com,localhost:8081"
 agent-device open com.example.app
-agent-device artifacts      # writes the HAR and prints its path
+agent-device artifacts      # writes the HAR and prints its path and id
 jq -r '.log.entries[] | "\(.response.status) \(.request.method) \(.request.url)"' <har-path>
-agent-device close          # writes the HAR again and prints its path
+agent-device close          # writes the final HAR and prints its path and id
 agent-device disconnect
 ```
 
 `--provider-network-hosts` takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. Keep `localhost:8081`, or your Metro port, in the list when the app loads its bundle from a local Metro server. Without `--provider-network-hosts`, the capture covers every `.com`, `.org`, `.app`, `.net`, `.io`, and `.dev` host plus `localhost:8081`. System traffic then fills most of the file.
 
-The file is `<state-dir>/network-har/<lease-id>.har`, and only your user can read it. It stays until you delete it. If the capture can't start, for example because a `--provider-network-hosts` entry is not a valid host, `artifacts` reports the network artifact as `unavailable` with the reason.
+Each write is a new file under `<state-dir>/outputs/`, and only your user can read it. The daemon keeps it as a downloadable artifact named `network-<lease-id>.har`. A remote or proxy client downloads it by the printed id through `/artifacts/<id>`, and a proxy client's `agent-device artifacts` lists it after `close`. The daemon deletes the file after a download, 15 minutes after the write, or when the next write of the same capture replaces it. Copy the file if you need to keep it. If the capture can't start, for example because a `--provider-network-hosts` entry is not a valid host, `artifacts` reports the network artifact as `unavailable` with the reason.
 
 A request that can't reach its host appears in the HAR with status `0`. When the capture has failures, `artifacts` and `close` print a summary after the HAR path:
 

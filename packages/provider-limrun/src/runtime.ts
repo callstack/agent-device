@@ -89,8 +89,6 @@ export type LimrunRuntimeOptions = {
   keepAlive?: boolean;
   runtimeInstance?: string;
   instances?: LimrunInstanceAccess;
-  /** Where `--provider-network-logs` writes each lease's HAR file. Without it the capture is unavailable. */
-  networkHarDir?: string;
 };
 
 export type LimrunRuntime = ProviderDeviceRuntime & {
@@ -219,7 +217,6 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       const { LimrunCaptureLifecycle } = await import('./capture-lifecycle.ts');
       // Two allocations can be inside this load at once, and the settled records have to be one lifecycle's.
       this.capturesInstance ??= new LimrunCaptureLifecycle({
-        harDir: this.options.networkHarDir,
         liveSessionOf: (owner) => this.liveSession(owner),
         heldOwners: () => this.leases.values(),
       });
@@ -415,7 +412,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     // has is that teardown's to end.
     if (context?.flags?.providerNetworkLogs === true && owner.capture?.phase !== 'capturing') {
       const captures = await this.captures();
-      await captures.start(owner, context.flags.providerNetworkHosts);
+      await captures.start(owner, context.flags.providerNetworkHosts, context.outputs);
     }
     // A release or shutdown that took the lease while this call waited owns the instance the create made, and
     // answers for it. This caller is refused for that teardown, with what it came to, rather than being handed
