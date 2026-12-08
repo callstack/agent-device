@@ -1,5 +1,8 @@
 import type { MetroSessionOptions, MetroSessionOpenInput } from './metro/metro-session-hints.ts';
-import type { MetroAppTarget } from './metro/metro-dev-server-discovery.ts';
+import type {
+  MetroAppTarget,
+  ResolvedMetroReloadServer,
+} from './metro/metro-dev-server-discovery.ts';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveRuntimeTransportHints } from '@agent-device/host-kit/runtime-transport-hints';
@@ -73,6 +76,18 @@ export async function runReactDevtools(
       hint: 'Use react-devtools tree, find, inspect, errors, or profile.',
     });
   return output;
+}
+
+/**
+ * The dev server a read-only attach should call, and how it was found. It reads the session's binding
+ * and the address its app reports, and never sweeps this machine's ports.
+ */
+export async function resolveMetroAttachServer(
+  scope: { stateDir: string; session: string },
+  host: HostEnvironment,
+): Promise<ResolvedMetroReloadServer> {
+  const session = await import('./metro/metro-session-hints.ts');
+  return await session.resolveSessionMetroAttachServerUrl(scope, host);
 }
 
 export async function recordPreparedMetroSession(

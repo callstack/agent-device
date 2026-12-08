@@ -3,6 +3,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import { isRemoteBridgeBackend } from './remote-bridge.ts';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { CliFlags } from '@agent-device/contracts/command';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import { resolveMetroAttachServer } from '@agent-device/react-native';
 import { writeStderr, writeStdout } from '../process-exit.ts';
 
 const AGENT_CDP_VERSION = '1.6.1';
@@ -21,6 +23,8 @@ type AgentCdpCommandOptions = {
     | 'tenant'
   >;
   runtime?: SessionRuntimeHints;
+  /** The session whose dev server `target list` looks up, and the machine its app reports from. */
+  appServer?: { stateDir: string; session: string; host: HostEnvironment };
   cwd: string;
   env: NodeJS.ProcessEnv;
 };
@@ -79,11 +83,35 @@ export function buildAgentCdpPassthroughArgs(
   return [...args, '--url', cdpUrl];
 }
 
+/**
+ * Points `target list` at the dev server the session is bound to or its app reports, so an app served
+ * from a non-default port needs no `--url`. With neither, the tool keeps its own default scan, which
+ * also covers Chrome and Node targets.
+ */
+async function withAppReportedDevServer(
+  args: string[],
+  options: Pick<AgentCdpCommandOptions, 'appServer'>,
+): Promise<string[]> {
+  if (args[0] !== 'target' || args[1] !== 'list' || hasExplicitUrl(args)) return args;
+  const { appServer } = options;
+  if (!appServer) return args;
+  const resolved = await resolveMetroAttachServer(
+    { stateDir: appServer.stateDir, session: appServer.session },
+    appServer.host,
+  ).catch(() => undefined);
+  return resolved && resolved.resolvedBy !== 'default'
+    ? [...args, '--url', normalizeCdpBaseUrl(resolved.serverUrl.toString())]
+    : args;
+}
+
 export async function runAgentCdpCommand(
   args: string[],
   options: AgentCdpCommandOptions,
 ): Promise<number> {
-  const passthroughArgs = buildAgentCdpPassthroughArgs(args, options);
+  const passthroughArgs = await withAppReportedDevServer(
+    buildAgentCdpPassthroughArgs(args, options),
+    options,
+  );
   const result = await runCmdStreaming('npm', buildAgentCdpNpmExecArgs(passthroughArgs), {
     cwd: options.cwd,
     env: options.env,

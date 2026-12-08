@@ -1,7 +1,14 @@
 import { afterEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { mkdtempForTestSync, writeMetroSessionFixture } from '@agent-device/test-kit';
+import {
+  createTestHostEnvironment,
+  mkdtempForTestSync,
+  writeMetroSessionFixture,
+} from '@agent-device/test-kit';
 import { runReactDevtoolsCommand } from './react-devtools.ts';
 
 afterEach(() => {
@@ -14,6 +21,7 @@ function harness() {
   const options: Parameters<typeof runReactDevtoolsCommand>[1] = {
     stateDir: mkdtempForTestSync('react-devtools-cli-'),
     session: 'qa',
+    host: createTestHostEnvironment(),
   };
   vi.stubGlobal('fetch', async (url: URL) => {
     requested.push(String(url));
@@ -67,4 +75,41 @@ test('a port that is not a whole number is refused before connecting', async () 
   const { run, requested } = harness();
   await assert.rejects(run('start', '--metro-port', '8081oops'), /Invalid Metro port: 8081oops/);
   assert.deepEqual(requested, []);
+});
+
+test('the address the session app reports picks the dev server when nothing is bound', async () => {
+  const { run, requested, stateDir, options } = harness();
+  writeMetroSessionFixture({
+    stateDir,
+    session: 'qa',
+    hints: {
+      app: {
+        platform: 'ios',
+        deviceKind: 'simulator',
+        deviceId: 'UDID-1',
+        appId: 'com.example.app',
+        hostedLocally: true,
+      },
+    },
+  });
+  const home = mkdtempForTestSync('react-devtools-home-');
+  const preferences = path.join(
+    home,
+    'Library/Developer/CoreSimulator/Devices/UDID-1/data/Library/Preferences',
+  );
+  fs.mkdirSync(preferences, { recursive: true });
+  fs.writeFileSync(path.join(preferences, 'com.example.app.plist'), 'binary plist');
+  options.host = createTestHostEnvironment({ env: { HOME: home } });
+  vi.stubGlobal('fetch', async (url: URL) => {
+    requested.push(String(url));
+    return String(url).endsWith('/status')
+      ? new Response('packager-status:running')
+      : new Response('[]', { status: 200 });
+  });
+  // The converter is the simulator host's; the test answers what it prints for this plist.
+  await withCommandExecutorOverride(
+    async () => ({ stdout: '{"RCT_jsLocation":"127.0.0.1:8096"}', stderr: '', exitCode: 0 }),
+    async () => await assert.rejects(run('start'), /No React Native runtime/),
+  );
+  assert.deepEqual(requested, ['http://127.0.0.1:8096/status', 'http://127.0.0.1:8096/json/list']);
 });

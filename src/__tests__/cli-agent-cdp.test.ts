@@ -7,7 +7,12 @@ vi.mock('@agent-device/host-kit/command', () => ({
 }));
 
 import { runCmdStreaming } from '@agent-device/host-kit/command';
-import { withCapturedOutput } from '@agent-device/test-kit';
+import {
+  createTestHostEnvironment,
+  mkdtempForTestSync,
+  withCapturedOutput,
+  writeMetroSessionFixture,
+} from '@agent-device/test-kit';
 import {
   AGENT_CDP_PACKAGE,
   buildAgentCdpNpmExecArgs,
@@ -186,6 +191,28 @@ test('cdp passes injected remote target url to npm exec', async () => {
     '--url',
     'http://127.0.0.1:8081',
   ]);
+});
+
+test('cdp target list follows the session binding, and keeps the tool scan when nothing is bound', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-cdp-binding-');
+  const appServer = { stateDir, session: 'qa', host: createTestHostEnvironment() };
+  const run = async () => {
+    vi.mocked(runCmdStreaming).mockResolvedValueOnce({ exitCode: 0, stdout: '', stderr: '' });
+    await runAgentCdpCommand(['target', 'list'], {
+      cwd: process.cwd(),
+      env: process.env,
+      appServer,
+    });
+    return vi.mocked(runCmdStreaming).mock.calls.at(-1)?.[1]?.slice(6);
+  };
+
+  assert.deepEqual(await run(), ['target', 'list']);
+  writeMetroSessionFixture({
+    stateDir,
+    session: 'qa',
+    hints: { controlBaseUrl: 'http://127.0.0.1:8096/' },
+  });
+  assert.deepEqual(await run(), ['target', 'list', '--url', 'http://127.0.0.1:8096']);
 });
 
 test('cdp escapes control characters in the child output it forwards', async () => {
