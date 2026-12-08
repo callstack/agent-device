@@ -102,6 +102,13 @@ describe('small-target', () => {
     ]);
     expect(inText.findings).toEqual([]);
 
+    // #3531: a heading-flagged text container publishes kind `heading`; its inline link is inline.
+    const inHeading = audit([
+      node(0, { type: 'StaticText', label: 'Read the terms', heading: true, hittable: false }),
+      node(1, { parentIndex: 0, type: 'Link', label: 'terms', rect: tiny }),
+    ]);
+    expect(inHeading.findings).toEqual([]);
+
     const besideText = audit([
       node(0, { type: 'Other', hittable: false }),
       node(1, { parentIndex: 0, type: 'StaticText', label: 'Read the' }),

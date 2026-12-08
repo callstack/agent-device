@@ -110,7 +110,7 @@ function resolveTargetFromSnapshot(params: {
       ? buildIosInteractiveSnapshotPresentation(params.snapshot.nodes)
       : undefined;
   const interactiveSnapshot = presentation
-    ? { ...params.snapshot, nodes: attachRefs(presentation.nodes) }
+    ? { ...params.snapshot, nodes: attachRefs(presentation.nodes, 'dense', 'apple') }
     : params.snapshot;
   const resolution = resolveMaestroTargetFromSnapshot(
     params.snapshot,

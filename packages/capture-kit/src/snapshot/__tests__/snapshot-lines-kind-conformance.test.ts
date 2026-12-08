@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'vitest';
+import type { SnapshotBackend, SnapshotProvenance } from '@agent-device/contracts/snapshot';
+import {
+  snapshotProducerFacts,
+  type SnapshotProducerIdentity,
+} from '@agent-device/contracts/snapshot-producers';
 import { formatSnapshotLine } from '../snapshot-lines.ts';
-import { attachRefs, type RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { buildSnapshotDiff } from '../snapshot-diff.ts';
+import { buildSnapshotState } from '../../snapshot-state.ts';
+import {
+  annotateIosTabOwnership,
+  attachRefs,
+  type RawSnapshotNode,
+  type SnapshotRoleDialect,
+} from '@agent-device/kernel/snapshot';
 
 /**
  * #2656: `kind` on a structured snapshot node must be the exact role the text presenter prints for
- * that node, on every platform vocabulary, computed by the one function (`formatRole`) both paths
- * call. This feeds one iOS and one Android fixture tree through the production `attachRefs`
+ * that node, on every platform vocabulary: the presenter prints the kind construction published.
+ * This feeds one iOS and one Android fixture tree through the production `attachRefs`
  * construction path and the production text line formatter, then asserts the two never disagree.
  */
 
@@ -44,3 +58,75 @@ test('kind equals the presenter role for every node of an iOS fixture tree', () 
 test('kind equals the presenter role for every node of an Android fixture tree', () => {
   assertKindMatchesPresentedRole(ANDROID_FIXTURE, ['group', 'button', 'text', 'text-field']);
 });
+
+type RoleGoldenCase = {
+  id: string;
+  dialect: SnapshotRoleDialect | null;
+  producer: SnapshotProducerIdentity;
+  nodes: RawSnapshotNode[];
+  expectedKinds: string[];
+};
+
+const ROLE_GOLDEN_CASES = (
+  JSON.parse(
+    fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '../../../../../contracts/fixtures/snapshot-role-vocabulary.json',
+      ),
+      'utf8',
+    ),
+  ) as { cases: RoleGoldenCase[] }
+).cases;
+
+const BACKEND_BY_DIALECT = {
+  apple: 'xctest',
+  android: 'android',
+  macos: 'macos-helper',
+  web: 'web',
+  linux: 'linux-atspi',
+  harmonyos: 'harmonyos-arkui',
+} as const satisfies Record<SnapshotRoleDialect, SnapshotBackend>;
+
+/**
+ * #3531: the role goldens through snapshot-state construction (raw, so no node is pruned), the
+ * text presenter and the diff comparison. An Apple tree first takes the acquisition-time tab
+ * ownership the iOS engine proves before projection.
+ */
+test.each(ROLE_GOLDEN_CASES)(
+  '$id: kind, the line role and the diff line agree with the golden',
+  (testCase) => {
+    const backend = testCase.dialect === null ? undefined : BACKEND_BY_DIALECT[testCase.dialect];
+    const channels: readonly string[] | undefined = snapshotProducerFacts(
+      testCase.producer,
+    )?.channels;
+    if (backend !== undefined) {
+      assert.ok(channels?.includes(backend), `${testCase.producer} arrives on ${backend}`);
+    }
+    const provenance =
+      backend === undefined ? {} : ({ backend, producer: testCase.producer } as SnapshotProvenance);
+    const acquired =
+      testCase.dialect === 'apple' ? annotateIosTabOwnership(testCase.nodes) : testCase.nodes;
+    const { nodes } = buildSnapshotState(
+      { nodes: acquired, ...provenance },
+      { snapshotRaw: true, snapshotDepth: undefined, snapshotInteractiveOnly: undefined },
+    );
+    assert.deepEqual(
+      nodes.map((node) => node.kind),
+      testCase.expectedKinds,
+    );
+    const diffLines = buildSnapshotDiff([], nodes, { flatten: true }).lines;
+    for (const [position, node] of nodes.entries()) {
+      const lineRole = /^@?\S*\s*\[([^\]]+)\]/.exec(formatSnapshotLine(node, 0, false))?.[1];
+      assert.equal(lineRole, node.kind, `line role for ${node.type}`);
+      assert.match(
+        diffLines[position]?.text ?? '',
+        new RegExp(`\\[${escapeRegExp(node.kind!)}\\]`),
+      );
+    }
+  },
+);
+
+function escapeRegExp(text: string): string {
+  return text.replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`);
+}

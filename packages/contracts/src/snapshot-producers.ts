@@ -1,4 +1,4 @@
-import type { SnapshotRefMinting } from '@agent-device/kernel/snapshot';
+import type { SnapshotRefMinting, SnapshotRoleDialect } from '@agent-device/kernel/snapshot';
 
 /*
  * Snapshot provenance: what each producer is, and the stamp that writes a capture's provenance pair.
@@ -33,22 +33,30 @@ export type ThirdPartySnapshotProducer = string & { readonly __thirdPartySnapsho
 export type SnapshotProducerIdentity = SnapshotProducer | ThirdPartySnapshotProducer;
 
 /**
- * The closed backend vocabulary. A registry row may name only these channels, so a typo in a row
- * fails to compile instead of becoming a new backend.
+ * The closed backend vocabulary, each with the role dialect its trees are spelled in. A registry
+ * row may name only these channels, so a typo in a row fails to compile instead of becoming a new
+ * backend. `xctest` serves iOS and macOS runners alike; both publish XCUIElementType names.
  */
 const SNAPSHOT_BACKENDS = {
-  xctest: true,
-  android: true,
-  'harmonyos-arkui': true,
-  'macos-helper': true,
-  'linux-atspi': true,
-  web: true,
-} as const;
+  xctest: 'apple',
+  android: 'android',
+  'harmonyos-arkui': 'harmonyos',
+  'macos-helper': 'macos',
+  'linux-atspi': 'linux',
+  web: 'web',
+} as const satisfies Record<string, SnapshotRoleDialect>;
 
 export type SnapshotBackend = keyof typeof SNAPSHOT_BACKENDS;
 
 export function isSnapshotBackend(value: unknown): value is SnapshotBackend {
   return typeof value === 'string' && Object.hasOwn(SNAPSHOT_BACKENDS, value);
+}
+
+/** The role dialect of a capture's backend; absent when the capture names no backend. */
+export function snapshotRoleDialect(
+  backend: SnapshotBackend | undefined,
+): SnapshotRoleDialect | undefined {
+  return backend === undefined ? undefined : SNAPSHOT_BACKENDS[backend];
 }
 
 export type SnapshotProducerFacts = Readonly<{

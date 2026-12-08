@@ -4,14 +4,14 @@ import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import { findBestMatchesByLocator } from './find.ts';
 import { parseSelectorChain } from './parse.ts';
 import { resolveSelectorChain } from './resolve.ts';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 
 function makeNode(ref: string, label?: string, identifier?: string): SnapshotNode {
   return {
     index: Number(ref.replace('e', '')) || 0,
     ref,
     type: 'android.widget.TextView',
-    kind: formatRole('android.widget.TextView'),
+    kind: resolveSnapshotRole({ type: 'android.widget.TextView' }),
     label,
     identifier,
     rect: { x: 0, y: 0, width: 100, height: 20 },
@@ -38,7 +38,7 @@ function makeTypedNode(ref: string, type: string): SnapshotNode {
     index: Number(ref.replace('e', '')) || 0,
     ref,
     type,
-    kind: formatRole(type),
+    kind: resolveSnapshotRole({ type: type }),
     rect: { x: 0, y: 0, width: 100, height: 20 },
   };
 }

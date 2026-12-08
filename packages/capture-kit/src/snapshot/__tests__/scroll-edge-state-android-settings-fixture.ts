@@ -1,4 +1,4 @@
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
 
 /**
@@ -28,7 +28,14 @@ function node(
   rect: Rect,
   overrides: Partial<SnapshotNode> = {},
 ): SnapshotNode {
-  return { ref: `e${index + 1}`, index, type, kind: formatRole(type), rect, ...overrides };
+  return {
+    ref: `e${index + 1}`,
+    index,
+    type,
+    kind: resolveSnapshotRole({ type: type }),
+    rect,
+    ...overrides,
+  };
 }
 
 export function settingsHomeTree(state: SettingsHomeState): SnapshotNode[] {

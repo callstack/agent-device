@@ -1,0 +1,1065 @@
+{
+  "version": 1,
+  "description": "Hand-authored snapshot role goldens (#3531). Each case is one acquisition tree with its producer dialect, the exact published kind per node, the iOS tab ownership each structural classifier must acquire, and role= selector matches over canonical and historical spellings. legacySpellings pins the pre-#3531 type-only spelling released through v0.21.27.",
+  "legacySpellings": [
+    { "type": "XCUIElementTypeSecureTextField", "spelling": "securetextfield" },
+    { "type": "SecureTextField", "spelling": "securetextfield" },
+    { "type": "android.widget.RadioButton", "spelling": "radiobutton" },
+    { "type": "androidx.appcompat.widget.SwitchCompat", "spelling": "switchcompat" },
+    { "type": "android.widget.SeekBar", "spelling": "seekbar" },
+    { "type": "com.facebook.react.views.textinput.ReactEditText", "spelling": "reactedittext" },
+    {
+      "type": "com.google.android.material.textfield.TextInputEditText",
+      "spelling": "textinputedittext"
+    },
+    { "type": "com.google.android.material.button.MaterialButton", "spelling": "materialbutton" },
+    {
+      "type": "com.google.android.material.bottomnavigation.BottomNavigationItemView",
+      "spelling": "bottomnavigationitemview"
+    },
+    {
+      "type": "com.google.android.material.tabs.TabLayout$TabView",
+      "spelling": "tablayout$tabview"
+    },
+    { "type": "android.widget.TextView", "spelling": "text" },
+    { "type": "TextView", "spelling": "text-view" },
+    { "type": "XCUIElementTypeTextView", "spelling": "text-view" },
+    { "type": "android.widget.CheckedTextView", "spelling": "text" },
+    { "type": "android.widget.FrameLayout", "spelling": "group" },
+    { "type": "android.widget.HorizontalScrollView", "spelling": "horizontalscrollview" },
+    { "type": "XCUIElementTypeStaticText", "spelling": "text" },
+    { "type": "XCUIElementTypeStatusBar", "spelling": "statusbar" },
+    { "type": "StaticText", "spelling": "text" },
+    { "type": "textbox", "spelling": "text-field" },
+    { "type": "generic", "spelling": "generic" },
+    { "type": "listitem", "spelling": "listitem" },
+    { "type": "AXStaticText", "spelling": "axstatictext" },
+    { "type": "AXFloatingWindow", "spelling": "axfloatingwindow" },
+    { "type": "org.example.Widget", "spelling": "org.example.widget" },
+    { "type": "com.example.RichEditor", "spelling": "richeditor" },
+    { "type": "Element(58)", "spelling": "element(58)" },
+    { "type": "", "spelling": "element" },
+    { "type": "Other", "spelling": "other" }
+  ],
+  "cases": [
+    {
+      "id": "issue-table-apple-secure-text-field",
+      "dialect": "apple",
+      "producer": "apple-runner",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "SecureTextField",
+          "label": "Password",
+          "password": true,
+          "editable": true
+        },
+        { "index": 1, "type": "XCUIElementTypeSecureTextField", "label": "PIN" },
+        { "index": 2, "type": "TextField", "label": "Email" },
+        {
+          "index": 3,
+          "type": "SecureTextField",
+          "label": "Disabled",
+          "enabled": false,
+          "editable": false
+        }
+      ],
+      "expectedKinds": ["text-field", "text-field", "text-field", "text-field"],
+      "selectorCases": [
+        { "selector": "role=text-field", "indexes": [0, 1, 2, 3] },
+        { "selector": "role=securetextfield", "indexes": [0, 1, 3] },
+        { "selector": "role=textfield", "indexes": [2] },
+        { "selector": "role=password", "indexes": [] }
+      ]
+    },
+    {
+      "id": "issue-table-android-controls",
+      "dialect": "android",
+      "producer": "android-uiautomator",
+      "nodes": [
+        { "index": 0, "type": "android.widget.RadioButton", "label": "Small", "checked": true },
+        {
+          "index": 1,
+          "type": "androidx.appcompat.widget.SwitchCompat",
+          "label": "Wi-Fi",
+          "checked": false
+        },
+        { "index": 2, "type": "SwitchCompat", "label": "Bluetooth" },
+        { "index": 3, "type": "android.widget.SeekBar", "label": "Volume" },
+        { "index": 4, "type": "com.facebook.react.views.textinput.ReactEditText", "label": "Name" },
+        {
+          "index": 5,
+          "type": "com.google.android.material.textfield.TextInputEditText",
+          "label": "Email"
+        },
+        {
+          "index": 6,
+          "type": "com.google.android.material.button.MaterialButton",
+          "label": "Save"
+        },
+        {
+          "index": 7,
+          "type": "com.google.android.material.bottomnavigation.BottomNavigationItemView",
+          "label": "Home",
+          "selected": true
+        },
+        {
+          "index": 8,
+          "type": "com.google.android.material.tabs.TabLayout$TabView",
+          "label": "Recent"
+        },
+        { "index": 9, "type": "android.widget.EditText", "label": "Promo" }
+      ],
+      "expectedKinds": [
+        "radio",
+        "switch",
+        "switch",
+        "slider",
+        "text-field",
+        "text-field",
+        "button",
+        "tab",
+        "tab",
+        "text-field"
+      ],
+      "selectorCases": [
+        { "selector": "role=radio", "indexes": [0] },
+        { "selector": "role=radiobutton", "indexes": [0] },
+        { "selector": "role=switch", "indexes": [1, 2] },
+        { "selector": "role=switchcompat", "indexes": [1, 2] },
+        { "selector": "role=slider", "indexes": [3] },
+        { "selector": "role=seekbar", "indexes": [3] },
+        { "selector": "role=text-field", "indexes": [4, 5, 9] },
+        { "selector": "role=textinputedittext", "indexes": [5] },
+        { "selector": "role=reactedittext", "indexes": [4] },
+        { "selector": "role=edittext", "indexes": [9] },
+        { "selector": "role=button", "indexes": [6] },
+        { "selector": "role=materialbutton", "indexes": [6] },
+        { "selector": "role=tab", "indexes": [7, 8] },
+        { "selector": "role=bottomnavigationitemview", "indexes": [7] },
+        { "selector": "role=tab label=Recent", "indexes": [8] }
+      ]
+    },
+    {
+      "id": "android-class-vocabulary",
+      "dialect": "android",
+      "producer": "android-uiautomator",
+      "nodes": [
+        { "index": 0, "type": "android.widget.FrameLayout" },
+        { "index": 1, "type": "android.widget.LinearLayout", "parentIndex": 0 },
+        { "index": 2, "type": "android.view.ViewGroup", "parentIndex": 1 },
+        { "index": 3, "type": "android.view.View", "parentIndex": 1 },
+        { "index": 4, "type": "android.widget.RelativeLayout", "parentIndex": 1 },
+        { "index": 5, "type": "androidx.compose.ui.platform.ComposeView", "parentIndex": 1 },
+        {
+          "index": 6,
+          "type": "androidx.compose.ui.viewinterop.ViewFactoryHolder",
+          "parentIndex": 1
+        },
+        { "index": 7, "type": "androidx.cardview.widget.CardView", "parentIndex": 1 },
+        { "index": 8, "type": "android.widget.ImageButton", "label": "Back", "parentIndex": 1 },
+        { "index": 9, "type": "android.widget.ImageView", "parentIndex": 1 },
+        { "index": 10, "type": "android.widget.ScrollView", "parentIndex": 1 },
+        { "index": 11, "type": "android.widget.HorizontalScrollView", "parentIndex": 1 },
+        { "index": 12, "type": "androidx.core.widget.NestedScrollView", "parentIndex": 1 },
+        { "index": 13, "type": "android.widget.ListView", "parentIndex": 1 },
+        { "index": 14, "type": "android.widget.GridView", "parentIndex": 1 },
+        { "index": 15, "type": "androidx.recyclerview.widget.RecyclerView", "parentIndex": 1 },
+        { "index": 16, "type": "android.widget.CheckBox", "label": "Agree" },
+        {
+          "index": 17,
+          "type": "com.google.android.material.checkbox.MaterialCheckBox",
+          "label": "Remember"
+        },
+        {
+          "index": 18,
+          "type": "com.google.android.material.switchmaterial.SwitchMaterial",
+          "label": "Sync"
+        },
+        { "index": 19, "type": "android.widget.ToggleButton", "label": "Mute" },
+        {
+          "index": 20,
+          "type": "androidx.appcompat.widget.AppCompatSeekBar",
+          "label": "Brightness"
+        },
+        { "index": 21, "type": "androidx.appcompat.widget.AppCompatButton", "label": "OK" },
+        { "index": 22, "type": "androidx.appcompat.widget.AppCompatEditText", "label": "City" },
+        { "index": 23, "type": "android.widget.AutoCompleteTextView", "label": "Country" },
+        { "index": 24, "type": "android.widget.MultiAutoCompleteTextView", "label": "Tags" },
+        { "index": 25, "type": "android.widget.Spinner", "label": "Size" },
+        { "index": 26, "type": "android.widget.NumberPicker", "label": "Quantity" },
+        { "index": 27, "type": "android.widget.SearchView", "label": "Search" },
+        { "index": 28, "type": "android.widget.ProgressBar" },
+        {
+          "index": 29,
+          "type": "com.google.android.material.bottomnavigation.BottomNavigationView"
+        },
+        { "index": 30, "type": "com.google.android.material.tabs.TabLayout" },
+        { "index": 31, "type": "android.widget.TabWidget" },
+        { "index": 32, "type": "android.widget.TabHost" },
+        { "index": 33, "type": "android.app.AlertDialog" },
+        { "index": 34, "type": "android.app.Dialog" },
+        { "index": 35, "type": "com.google.android.material.bottomsheet.BottomSheetDialog" },
+        { "index": 36, "type": "android.inputmethodservice.SoftInputWindow" },
+        { "index": 37, "type": "android.inputmethodservice.Keyboard$Key", "label": "q" },
+        {
+          "index": 38,
+          "type": "android.speech.SpeechRecognizer.VoiceDictationButton",
+          "label": "Voice input"
+        },
+        { "index": 39, "type": "android.webkit.WebView" },
+        { "index": 40, "type": "androidx.viewpager.widget.ViewPager" },
+        { "index": 41, "type": "android.widget.Switch", "label": "Airplane" }
+      ],
+      "expectedKinds": [
+        "group",
+        "group",
+        "group",
+        "group",
+        "group",
+        "group",
+        "group",
+        "group",
+        "button",
+        "image",
+        "scroll-area",
+        "scroll-area",
+        "scroll-area",
+        "list",
+        "list",
+        "list",
+        "checkbox",
+        "checkbox",
+        "switch",
+        "switch",
+        "slider",
+        "button",
+        "text-field",
+        "text-field",
+        "text-field",
+        "combobox",
+        "spinbutton",
+        "search",
+        "progress-indicator",
+        "tab-bar",
+        "tab-bar",
+        "tab-bar",
+        "tab-bar",
+        "alert",
+        "dialog",
+        "dialog",
+        "keyboard",
+        "key",
+        "button",
+        "webview",
+        "viewpager",
+        "switch"
+      ],
+      "selectorCases": [
+        { "selector": "role=linearlayout", "indexes": [1] },
+        { "selector": "role=framelayout", "indexes": [0] },
+        { "selector": "role=horizontalscrollview", "indexes": [11] },
+        { "selector": "role=scroll-area", "indexes": [10, 11, 12] },
+        { "selector": "role=viewpager", "indexes": [40] }
+      ]
+    },
+    {
+      "id": "android-text-view-producer-context",
+      "dialect": "android",
+      "producer": "appium-source",
+      "nodes": [
+        { "index": 0, "type": "TextView", "label": "Order total" },
+        { "index": 1, "type": "android.widget.TextView", "label": "Subtotal" },
+        {
+          "index": 2,
+          "type": "android.widget.CheckedTextView",
+          "label": "Express",
+          "checked": true
+        },
+        { "index": 3, "type": "android.widget.TextView", "label": "Notes", "editable": true },
+        { "index": 4, "type": "android.widget.TextView", "label": "Settings", "heading": true },
+        {
+          "index": 5,
+          "type": "android.widget.TextView",
+          "label": "Terms",
+          "roleDescription": "Link"
+        }
+      ],
+      "expectedKinds": ["text", "text", "text", "text-field", "heading", "link"],
+      "selectorCases": [
+        { "selector": "role=text", "indexes": [0, 1, 2, 3, 4, 5] },
+        { "selector": "role=textview", "indexes": [0, 1, 3, 4, 5] },
+        { "selector": "role=text-view", "indexes": [0] },
+        { "selector": "role=heading", "indexes": [4] },
+        { "selector": "role=link", "indexes": [5] }
+      ]
+    },
+    {
+      "id": "apple-text-view-producer-context",
+      "dialect": "apple",
+      "producer": "simulator-ax-bridge",
+      "nodes": [
+        { "index": 0, "type": "TextView", "label": "Bio", "editable": true },
+        { "index": 1, "type": "XCUIElementTypeTextView", "label": "Notes" },
+        { "index": 2, "type": "TextView", "label": "Terms", "editable": false }
+      ],
+      "expectedKinds": ["text-view", "text-view", "text-view"],
+      "selectorCases": [
+        { "selector": "role=text-view", "indexes": [0, 1, 2] },
+        { "selector": "role=textview", "indexes": [0, 1, 2] },
+        { "selector": "role=text", "indexes": [] }
+      ]
+    },
+    {
+      "id": "unknown-producer-keeps-released-text-view-split",
+      "dialect": null,
+      "producer": "fixture",
+      "nodes": [
+        { "index": 0, "type": "TextView", "label": "Bio" },
+        { "index": 1, "type": "android.widget.TextView", "label": "Total" }
+      ],
+      "expectedKinds": ["text-view", "text"]
+    },
+    {
+      "id": "unknown-classes-keep-escape-spelling",
+      "dialect": "android",
+      "producer": "android-uiautomator",
+      "nodes": [
+        { "index": 0, "type": "com.example.RichEditor", "label": "Body" },
+        { "index": 1, "type": "com.example.MyButtonish", "label": "Go" },
+        { "index": 2, "type": "Element(5)" },
+        { "index": 3, "type": "com.example.RichEditor", "label": "Draft", "editable": true },
+        { "index": 4, "type": "com.example.RichEditor", "label": "Locked", "editable": false },
+        { "index": 5, "type": "com.example.RichEditor", "label": "Read only", "checked": true }
+      ],
+      "expectedKinds": [
+        "richeditor",
+        "mybuttonish",
+        "element(5)",
+        "text-field",
+        "richeditor",
+        "richeditor"
+      ],
+      "selectorCases": [
+        { "selector": "role=richeditor", "indexes": [0, 3, 4, 5] },
+        { "selector": "role=button", "indexes": [] },
+        { "selector": "role=text-field", "indexes": [3] }
+      ]
+    },
+    {
+      "id": "editable-precedence",
+      "dialect": "web",
+      "producer": "agent-browser",
+      "nodes": [
+        { "index": 0, "type": "searchbox", "label": "Search", "editable": true },
+        { "index": 1, "type": "combobox", "label": "Country", "editable": true },
+        { "index": 2, "type": "textbox", "label": "Name", "editable": false },
+        { "index": 3, "type": "textbox", "label": "Code", "enabled": false },
+        { "index": 4, "type": "generic", "label": "Editor", "editable": true, "heading": true },
+        { "index": 5, "type": "textarea", "label": "Message", "editable": true },
+        { "index": 6, "type": "button", "label": "Edit", "editable": true }
+      ],
+      "expectedKinds": [
+        "search",
+        "combobox",
+        "text-field",
+        "text-field",
+        "text-field",
+        "text-view",
+        "text-field"
+      ]
+    },
+    {
+      "id": "heading-precedence",
+      "dialect": "apple",
+      "producer": "simulator-ax-bridge",
+      "nodes": [
+        { "index": 0, "type": "StaticText", "label": "Settings", "heading": true },
+        { "index": 1, "type": "StaticText", "label": "Body", "heading": false },
+        { "index": 2, "type": "StaticText", "label": "Caption" },
+        { "index": 3, "type": "Other", "label": "Section", "roleDescription": "Header" },
+        { "index": 4, "type": "Other", "label": "Account", "roleDescription": " heading " },
+        { "index": 5, "type": "Button", "label": "More", "heading": true }
+      ],
+      "expectedKinds": ["heading", "text", "text", "heading", "heading", "heading"],
+      "selectorCases": [
+        { "selector": "role=heading", "indexes": [0, 3, 4, 5] },
+        { "selector": "role=text", "indexes": [0, 1, 2] },
+        { "selector": "role=statictext", "indexes": [0, 1, 2] },
+        { "selector": "role=button", "indexes": [5] },
+        { "selector": "role=other", "indexes": [3, 4] }
+      ]
+    },
+    {
+      "id": "role-description-allowlist",
+      "dialect": "apple",
+      "producer": "simulator-ax-bridge",
+      "nodes": [
+        { "index": 0, "type": "Button", "label": "Inbox", "roleDescription": "Tab" },
+        { "index": 1, "type": "Other", "label": "Sections", "roleDescription": "Tab  List" },
+        { "index": 2, "type": "Other", "label": "Dark mode", "roleDescription": "switch" },
+        { "index": 3, "type": "Other", "label": "Docs", "roleDescription": "Link" },
+        { "index": 4, "type": "Other", "label": "Size", "roleDescription": "Combo Box" },
+        { "index": 5, "type": "Other", "label": "Upload", "roleDescription": "Progress Bar" },
+        { "index": 6, "type": "Other", "label": "Plan", "roleDescription": "Radio Button" },
+        { "index": 7, "type": "Other", "label": "Plans", "roleDescription": "Radio Group" },
+        { "index": 8, "type": "Other", "label": "Count", "roleDescription": "Spin Button" },
+        { "index": 9, "type": "Other", "label": "Edit", "roleDescription": "Menu" },
+        { "index": 10, "type": "Other", "label": "Top", "roleDescription": "Menu Bar" },
+        { "index": 11, "type": "Other", "label": "Copy", "roleDescription": "Menu Item" },
+        { "index": 12, "type": "Other", "label": "Scroller", "roleDescription": "Scroll Bar" },
+        { "index": 13, "type": "Other", "label": "Countdown", "roleDescription": "Timer" },
+        { "index": 14, "type": "Other", "label": "Tools", "roleDescription": "Tool Bar" },
+        { "index": 15, "type": "Other", "label": "Oops", "roleDescription": "Alert" },
+        { "index": 16, "type": "Other", "label": "Agree", "roleDescription": "Checkbox" },
+        { "index": 17, "type": "Button", "label": "Accueil", "roleDescription": "Onglet" },
+        { "index": 18, "type": "Button", "label": "Tabs", "roleDescription": "Tabs" },
+        { "index": 19, "type": "Button", "label": "Toggle", "checked": true },
+        { "index": 20, "type": "Other", "label": "Theme", "roleDescription": "Toggle Switch" }
+      ],
+      "expectedKinds": [
+        "tab",
+        "tab-bar",
+        "switch",
+        "link",
+        "combobox",
+        "progress-indicator",
+        "radio",
+        "radiogroup",
+        "spinbutton",
+        "menu",
+        "menu-bar",
+        "menu-item",
+        "scrollbar",
+        "timer",
+        "toolbar",
+        "alert",
+        "checkbox",
+        "button",
+        "button",
+        "button",
+        "other"
+      ],
+      "selectorCases": [
+        { "selector": "role=tab", "indexes": [0] },
+        { "selector": "role=button label=Inbox", "indexes": [0] },
+        { "selector": "role=button", "indexes": [0, 17, 18, 19] },
+        { "selector": "role=switch", "indexes": [2] }
+      ]
+    },
+    {
+      "id": "react-native-value-semantics",
+      "dialect": "apple",
+      "producer": "simulator-ax-bridge",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "checkbox, checked",
+          "iosValueSemantics": {
+            "source": "react-native-ios-value-heuristic",
+            "encoding": "en",
+            "role": "checkbox",
+            "checked": true
+          },
+          "checked": true
+        },
+        {
+          "index": 1,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "tab list",
+          "iosValueSemantics": {
+            "source": "react-native-ios-value-heuristic",
+            "encoding": "en",
+            "role": "tablist"
+          }
+        },
+        {
+          "index": 2,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "radio group",
+          "iosValueSemantics": {
+            "source": "react-native-ios-value-heuristic",
+            "encoding": "en",
+            "role": "radiogroup"
+          }
+        },
+        {
+          "index": 3,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "mixed",
+          "iosValueSemantics": {
+            "source": "react-native-ios-value-heuristic",
+            "encoding": "en",
+            "checked": "mixed"
+          }
+        },
+        {
+          "index": 4,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "switch",
+          "iosValueSemantics": {
+            "source": "react-native-ios-value-heuristic",
+            "encoding": "en",
+            "role": "switch"
+          },
+          "roleDescription": "Tab"
+        },
+        {
+          "index": 5,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "tab",
+          "iosValueSemantics": {
+            "source": "react-native-ios-value-heuristic",
+            "encoding": "en",
+            "role": "tab"
+          },
+          "heading": true
+        },
+        {
+          "index": 6,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "progress bar",
+          "iosValueSemantics": {
+            "source": "react-native-ios-value-heuristic",
+            "encoding": "en",
+            "role": "progressbar",
+            "busy": true
+          }
+        },
+        {
+          "index": 7,
+          "type": "Other",
+          "role": "RCTViewComponentView",
+          "value": "Kontrollkästchen, aktiviert"
+        },
+        {
+          "index": 8,
+          "type": "StaticText",
+          "label": "checkbox, checked",
+          "value": "checkbox, checked"
+        }
+      ],
+      "expectedKinds": [
+        "checkbox",
+        "tab-bar",
+        "radiogroup",
+        "other",
+        "switch",
+        "heading",
+        "progress-indicator",
+        "other",
+        "text"
+      ],
+      "selectorCases": [
+        { "selector": "role=checkbox", "indexes": [0] },
+        { "selector": "role=other", "indexes": [0, 1, 2, 3, 4, 5, 6, 7] },
+        { "selector": "role=tab", "indexes": [] }
+      ]
+    },
+    {
+      "id": "ios-tab-through-structural-wrapper",
+      "dialect": "apple",
+      "producer": "simulator-ax-bridge",
+      "nodes": [
+        { "index": 0, "type": "TabBar" },
+        { "index": 1, "type": "Other", "parentIndex": 0 },
+        { "index": 2, "type": "Button", "parentIndex": 1, "label": "Home" }
+      ],
+      "expectedKinds": ["tab-bar", "other", "tab"],
+      "expectedTabOwners": [null, null, "tab-bar"],
+      "selectorCases": [
+        { "selector": "role=tab label=Home", "indexes": [2] },
+        { "selector": "role=button label=Home", "indexes": [2] }
+      ],
+      "scoped": { "scope": "Home", "expectedKinds": ["tab"], "expectedTabOwners": ["tab-bar"] }
+    },
+    {
+      "id": "ios-tab-items-and-their-closest-negatives",
+      "dialect": "apple",
+      "producer": "apple-runner",
+      "nodes": [
+        { "index": 0, "type": "Application", "label": "Store" },
+        { "index": 1, "type": "TabBar", "parentIndex": 0 },
+        { "index": 2, "type": "Button", "label": "Home", "selected": true, "parentIndex": 1 },
+        { "index": 3, "type": "Group", "parentIndex": 1 },
+        { "index": 4, "type": "Other", "parentIndex": 3 },
+        { "index": 5, "type": "Button", "label": "Search", "selected": false, "parentIndex": 4 },
+        { "index": 6, "type": "Button", "label": "Clear badge", "parentIndex": 5 },
+        { "index": 7, "type": "StaticText", "label": "Search", "parentIndex": 5 },
+        { "index": 8, "type": "Image", "label": "magnifyingglass", "parentIndex": 5 },
+        { "index": 9, "type": "Cell", "label": "Promo", "parentIndex": 1 },
+        { "index": 10, "type": "Button", "label": "Promo action", "parentIndex": 9 },
+        { "index": 11, "type": "Toolbar", "parentIndex": 0 },
+        { "index": 12, "type": "Button", "label": "Share", "parentIndex": 11 },
+        { "index": 13, "type": "SegmentedControl", "parentIndex": 0 },
+        { "index": 14, "type": "Button", "label": "Day", "parentIndex": 13 },
+        { "index": 15, "type": "Other", "parentIndex": 13 },
+        { "index": 16, "type": "Button", "label": "Week", "parentIndex": 15 },
+        { "index": 17, "type": "Button", "label": "Checkout", "parentIndex": 0 },
+        { "index": 18, "type": "ScrollView", "parentIndex": 1 },
+        { "index": 19, "type": "Button", "label": "Carousel", "parentIndex": 18 }
+      ],
+      "expectedKinds": [
+        "application",
+        "tab-bar",
+        "tab",
+        "group",
+        "other",
+        "tab",
+        "button",
+        "text",
+        "image",
+        "cell",
+        "button",
+        "toolbar",
+        "button",
+        "segmented-control",
+        "tab",
+        "other",
+        "tab",
+        "button",
+        "scroll-area",
+        "button"
+      ],
+      "expectedTabOwners": [
+        null,
+        null,
+        "tab-bar",
+        null,
+        null,
+        "tab-bar",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        "segmented-control",
+        null,
+        "segmented-control",
+        null,
+        null,
+        null
+      ],
+      "selectorCases": [
+        { "selector": "role=tab", "indexes": [2, 5, 14, 16] },
+        { "selector": "role=button", "indexes": [2, 5, 6, 10, 12, 14, 16, 17, 19] },
+        { "selector": "role=tab label=Search", "indexes": [5] },
+        { "selector": "role=tab label=\"Clear badge\"", "indexes": [] }
+      ],
+      "scoped": {
+        "scope": "Week",
+        "expectedKinds": ["tab"],
+        "expectedTabOwners": ["segmented-control"]
+      }
+    },
+    {
+      "id": "ios-tab-class-and-carried-ownership",
+      "dialect": "apple",
+      "producer": "simulator-ax-bridge",
+      "nodes": [
+        { "index": 0, "type": "Button", "role": "_UITabButton", "label": "Home" },
+        {
+          "index": 1,
+          "type": "Button",
+          "label": "Library",
+          "roleContext": { "tabOwner": "tab-bar" }
+        },
+        {
+          "index": 2,
+          "type": "Button",
+          "label": "Month",
+          "roleContext": { "tabOwner": "segmented-control" }
+        },
+        {
+          "index": 3,
+          "type": "StaticText",
+          "label": "Library",
+          "roleContext": { "tabOwner": "tab-bar" }
+        },
+        { "index": 4, "type": "Button", "label": "Plain" },
+        { "index": 5, "type": "Button", "role": "_UITabButtonish", "label": "Lookalike" },
+        { "index": 6, "type": "Button", "label": "Bogus", "roleContext": { "tabOwner": "toolbar" } }
+      ],
+      "expectedKinds": ["tab", "tab", "tab", "text", "button", "button", "button"],
+      "selectorCases": [
+        { "selector": "role=tab", "indexes": [0, 1, 2] },
+        { "selector": "role=button", "indexes": [0, 1, 2, 4, 5, 6] }
+      ]
+    },
+    {
+      "id": "ios-tab-ancestry-that-proves-nothing",
+      "dialect": "apple",
+      "producer": "simulator-ax-bridge",
+      "nodes": [
+        { "index": 0, "type": "Other", "parentIndex": 1 },
+        { "index": 1, "type": "Other", "parentIndex": 0 },
+        { "index": 2, "type": "Button", "label": "Cycle", "parentIndex": 1 },
+        { "index": 3, "type": "Button", "label": "Orphan", "parentIndex": 42 },
+        { "index": 4, "type": "Button", "label": "Root" }
+      ],
+      "expectedKinds": ["other", "other", "button", "button", "button"],
+      "expectedTabOwners": [null, null, null, null, null]
+    },
+    {
+      "id": "apple-type-vocabulary",
+      "dialect": "apple",
+      "producer": "apple-runner",
+      "nodes": [
+        { "index": 0, "type": "Application" },
+        { "index": 1, "type": "Window" },
+        { "index": 2, "type": "Cell" },
+        { "index": 3, "type": "CollectionView" },
+        { "index": 4, "type": "Image" },
+        { "index": 5, "type": "Key", "label": "q" },
+        { "index": 6, "type": "Keyboard" },
+        { "index": 7, "type": "Link" },
+        { "index": 8, "type": "NavigationBar" },
+        { "index": 9, "type": "ScrollView" },
+        { "index": 10, "type": "SearchField" },
+        { "index": 11, "type": "StaticText" },
+        { "index": 12, "type": "Tab" },
+        { "index": 13, "type": "Table" },
+        { "index": 14, "type": "Toolbar" },
+        { "index": 15, "type": "ToolBar" },
+        { "index": 16, "type": "WebView" },
+        { "index": 17, "type": "RCTParagraphComponentView", "label": "Hello" },
+        { "index": 18, "type": "ActivityIndicator" },
+        { "index": 19, "type": "CheckBox" },
+        { "index": 20, "type": "Dialog" },
+        { "index": 21, "type": "Alert" },
+        { "index": 22, "type": "Group" },
+        { "index": 23, "type": "Sheet" },
+        { "index": 24, "type": "Slider" },
+        { "index": 25, "type": "SegmentedControl" },
+        { "index": 26, "type": "Stepper" },
+        { "index": 27, "type": "Picker" },
+        { "index": 28, "type": "ProgressIndicator" },
+        { "index": 29, "type": "Menu" },
+        { "index": 30, "type": "MenuBar" },
+        { "index": 31, "type": "MenuBarItem" },
+        { "index": 32, "type": "MenuItem" },
+        { "index": 33, "type": "TextArea" },
+        { "index": 34, "type": "List" },
+        { "index": 35, "type": "Element(58)" },
+        { "index": 36, "type": "Container" },
+        { "index": 37, "type": "Label" },
+        { "index": 38, "type": "DesktopSurface" },
+        { "index": 39, "type": "XCUIElementTypeStatusBar" },
+        { "index": 40, "type": "Switch" },
+        { "index": 41, "type": "Text" },
+        { "index": 42, "type": "Other" },
+        { "index": 43, "type": "XCUIElementTypeButton" }
+      ],
+      "expectedKinds": [
+        "application",
+        "window",
+        "cell",
+        "collection",
+        "image",
+        "key",
+        "keyboard",
+        "link",
+        "navigation-bar",
+        "scroll-area",
+        "search",
+        "text",
+        "tab",
+        "table",
+        "toolbar",
+        "toolbar",
+        "webview",
+        "text",
+        "activity-indicator",
+        "checkbox",
+        "dialog",
+        "alert",
+        "group",
+        "sheet",
+        "slider",
+        "segmented-control",
+        "spinbutton",
+        "picker",
+        "progress-indicator",
+        "menu",
+        "menu-bar",
+        "menu-item",
+        "menu-item",
+        "text-view",
+        "list",
+        "element(58)",
+        "group",
+        "text",
+        "desktopsurface",
+        "status",
+        "switch",
+        "text",
+        "other",
+        "button"
+      ],
+      "selectorCases": [
+        { "selector": "role=statusbar", "indexes": [39] },
+        { "selector": "role=status", "indexes": [39] },
+        { "selector": "role=stepper", "indexes": [26] },
+        { "selector": "role=spinbutton", "indexes": [26] },
+        { "selector": "role=menubaritem", "indexes": [31] }
+      ]
+    },
+    {
+      "id": "macos-ax-vocabulary",
+      "dialect": "macos",
+      "producer": "macos-helper",
+      "nodes": [
+        { "index": 0, "type": "Application", "role": "AXApplication" },
+        { "index": 1, "type": "Window", "role": "AXWindow", "subrole": "AXStandardWindow" },
+        {
+          "index": 2,
+          "type": "AXFloatingWindow",
+          "role": "AXWindow",
+          "subrole": "AXFloatingWindow"
+        },
+        {
+          "index": 3,
+          "type": "AXSystemFloatingWindow",
+          "role": "AXWindow",
+          "subrole": "AXSystemFloatingWindow"
+        },
+        { "index": 4, "type": "AXUnknown", "role": "AXWindow", "subrole": "AXUnknown" },
+        { "index": 5, "type": "AXSystemDialog", "role": "AXWindow", "subrole": "AXSystemDialog" },
+        { "index": 6, "type": "StaticText", "role": "AXStaticText" },
+        { "index": 7, "type": "AXWebArea", "role": "AXWebArea" },
+        { "index": 8, "type": "AXList", "role": "AXList" },
+        { "index": 9, "type": "AXTable", "role": "AXTable" },
+        { "index": 10, "type": "AXOutline", "role": "AXOutline" },
+        { "index": 11, "type": "AXScrollBar", "role": "AXScrollBar" },
+        { "index": 12, "type": "AXSplitGroup", "role": "AXSplitGroup" },
+        { "index": 13, "type": "AXToolbar", "role": "AXToolbar" },
+        { "index": 14, "type": "AXSortButton", "role": "AXCell", "subrole": "AXSortButton" },
+        { "index": 15, "type": "Sheet", "role": "AXSheet" },
+        { "index": 16, "type": "MenuBarItem", "role": "AXMenuBarItem" },
+        { "index": 17, "type": "TextArea", "role": "AXTextArea" },
+        { "index": 18, "type": "AXCustomThing", "role": "AXCustomThing" },
+        { "index": 19, "type": "Group", "role": "AXGroup" },
+        { "index": 20, "type": "ScrollArea", "role": "AXScrollArea" }
+      ],
+      "expectedKinds": [
+        "application",
+        "window",
+        "window",
+        "window",
+        "window",
+        "dialog",
+        "text",
+        "document",
+        "list",
+        "table",
+        "tree",
+        "scrollbar",
+        "group",
+        "toolbar",
+        "cell",
+        "sheet",
+        "menu-item",
+        "text-view",
+        "axcustomthing",
+        "group",
+        "scroll-area"
+      ],
+      "selectorCases": [
+        { "selector": "role=window", "indexes": [1, 2, 3, 4] },
+        { "selector": "role=floatingwindow", "indexes": [2] },
+        { "selector": "role=axfloatingwindow", "indexes": [2] },
+        { "selector": "role=cell", "indexes": [14] }
+      ]
+    },
+    {
+      "id": "web-role-vocabulary",
+      "dialect": "web",
+      "producer": "agent-browser",
+      "nodes": [
+        { "index": 0, "type": "document", "role": "document" },
+        { "index": 1, "type": "button", "role": "button", "label": "Go" },
+        { "index": 2, "type": "textbox", "role": "textbox", "label": "Name" },
+        { "index": 3, "type": "checkbox", "role": "checkbox", "label": "Agree" },
+        { "index": 4, "type": "combobox", "role": "combobox", "label": "Size" },
+        { "index": 5, "type": "option", "role": "option", "label": "Large" },
+        { "index": 6, "type": "heading", "role": "heading", "label": "Title" },
+        { "index": 7, "type": "link", "role": "link", "label": "Docs" },
+        { "index": 8, "type": "generic", "role": "generic", "label": "Wrapper" },
+        { "index": 9, "type": "form", "role": "form" },
+        { "index": 10, "type": "paragraph", "role": "paragraph" },
+        { "index": 11, "type": "status", "role": "status" },
+        { "index": 12, "type": "list", "role": "list" },
+        { "index": 13, "type": "listitem", "role": "listitem" },
+        { "index": 14, "type": "table", "role": "table" },
+        { "index": 15, "type": "row", "role": "row" },
+        { "index": 16, "type": "cell", "role": "cell" },
+        { "index": 17, "type": "alert", "role": "alert" },
+        { "index": 18, "type": "note", "role": "note" },
+        { "index": 19, "type": "StaticText", "role": "StaticText", "label": "Hello" },
+        { "index": 20, "type": "LabelText", "role": "LabelText", "label": "Name" },
+        { "index": 21, "type": "MenuListPopup", "role": "MenuListPopup" },
+        { "index": 22, "type": "radio", "role": "radio", "label": "Small" },
+        { "index": 23, "type": "slider", "role": "slider", "label": "Volume" },
+        { "index": 24, "type": "searchbox", "role": "searchbox", "label": "Find" },
+        { "index": 25, "type": "spinbutton", "role": "spinbutton", "label": "Qty" },
+        { "index": 26, "type": "tab", "role": "tab", "label": "One" },
+        { "index": 27, "type": "tablist", "role": "tablist" },
+        { "index": 28, "type": "progressbar", "role": "progressbar" },
+        { "index": 29, "type": "img", "role": "img", "label": "Logo" },
+        { "index": 30, "type": "menubar", "role": "menubar" },
+        { "index": 31, "type": "menuitem", "role": "menuitem", "label": "Open" },
+        { "index": 32, "type": "scrollbar", "role": "scrollbar" },
+        { "index": 33, "type": "treeitem", "role": "treeitem", "label": "src" },
+        { "index": 34, "type": "toolbar", "role": "toolbar" },
+        { "index": 35, "type": "separator", "role": "separator" },
+        { "index": 36, "type": "tooltip", "role": "tooltip" },
+        { "index": 37, "type": "timer", "role": "timer" },
+        { "index": 38, "type": "radiogroup", "role": "radiogroup" },
+        { "index": 39, "type": "switch", "role": "switch", "label": "Dark" },
+        { "index": 40, "type": "dialog", "role": "dialog" },
+        { "index": 41, "type": "navigation", "role": "navigation" },
+        { "index": 42, "type": "search", "role": "search" },
+        { "index": 43, "type": "tree", "role": "tree" },
+        { "index": 44, "type": "textarea", "role": "textarea", "label": "Bio" },
+        { "index": 45, "type": "image", "role": "image", "label": "Hero" }
+      ],
+      "expectedKinds": [
+        "document",
+        "button",
+        "text-field",
+        "checkbox",
+        "combobox",
+        "option",
+        "heading",
+        "link",
+        "group",
+        "form",
+        "paragraph",
+        "status",
+        "list",
+        "list-item",
+        "table",
+        "row",
+        "cell",
+        "alert",
+        "note",
+        "text",
+        "labeltext",
+        "menu",
+        "radio",
+        "slider",
+        "search",
+        "spinbutton",
+        "tab",
+        "tab-bar",
+        "progress-indicator",
+        "image",
+        "menu-bar",
+        "menu-item",
+        "scrollbar",
+        "tree-item",
+        "toolbar",
+        "separator",
+        "tooltip",
+        "timer",
+        "radiogroup",
+        "switch",
+        "dialog",
+        "navigation",
+        "search",
+        "tree",
+        "text-view",
+        "image"
+      ],
+      "selectorCases": [
+        { "selector": "role=generic", "indexes": [8] },
+        { "selector": "role=group", "indexes": [8] },
+        { "selector": "role=listitem", "indexes": [13] },
+        { "selector": "role=list-item", "indexes": [13] },
+        { "selector": "role=text-field", "indexes": [2] },
+        { "selector": "role=textbox", "indexes": [2] }
+      ]
+    },
+    {
+      "id": "harmonyos-vocabulary",
+      "dialect": "harmonyos",
+      "producer": "harmonyos-uitest",
+      "nodes": [
+        { "index": 0, "type": "Application" },
+        { "index": 1, "type": "Column", "parentIndex": 0 },
+        { "index": 2, "type": "Row", "parentIndex": 1 },
+        { "index": 3, "type": "Text", "label": "Hello", "parentIndex": 2 },
+        { "index": 4, "type": "Button", "label": "OK", "parentIndex": 2 }
+      ],
+      "expectedKinds": ["application", "group", "group", "text", "button"],
+      "selectorCases": [
+        { "selector": "role=row", "indexes": [2] },
+        { "selector": "role=group", "indexes": [1, 2] }
+      ]
+    },
+    {
+      "id": "linux-atspi-vocabulary",
+      "dialect": "linux",
+      "producer": "linux-atspi",
+      "nodes": [
+        { "index": 0, "type": "RadioButton", "label": "A" },
+        { "index": 1, "type": "ListItem" },
+        { "index": 2, "type": "ComboBox" },
+        { "index": 3, "type": "Tab" },
+        { "index": 4, "type": "TabList" },
+        { "index": 5, "type": "ScrollBar" },
+        { "index": 6, "type": "Separator" },
+        { "index": 7, "type": "Tooltip" },
+        { "index": 8, "type": "ProgressBar" },
+        { "index": 9, "type": "Audio" },
+        { "index": 10, "type": "Video" },
+        { "index": 11, "type": "Footnote" },
+        { "index": 12, "type": "TitleBar" },
+        { "index": 13, "type": "DateEditor" },
+        { "index": 14, "type": "Row" },
+        { "index": 15, "type": "StatusBar" },
+        { "index": 16, "type": "CustomWidget" },
+        { "index": 17, "type": "Tree" },
+        { "index": 18, "type": "TreeItem" },
+        { "index": 19, "type": "Timer" },
+        { "index": 20, "type": "Heading" },
+        { "index": 21, "type": "ScrollArea" }
+      ],
+      "expectedKinds": [
+        "radio",
+        "list-item",
+        "combobox",
+        "tab",
+        "tab-bar",
+        "scrollbar",
+        "separator",
+        "tooltip",
+        "progress-indicator",
+        "audio",
+        "video",
+        "footnote",
+        "title-bar",
+        "date-editor",
+        "row",
+        "status",
+        "customwidget",
+        "tree",
+        "tree-item",
+        "timer",
+        "heading",
+        "scroll-area"
+      ]
+    }
+  ]
+}

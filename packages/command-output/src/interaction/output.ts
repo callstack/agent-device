@@ -1,7 +1,7 @@
 import type { CommandName } from '@agent-device/command-surface';
 import type { CommandRequestResult } from '@agent-device/contracts/client';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { displayLabel, formatRole } from '@agent-device/capture-kit/snapshot-lines';
+import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import { readCommandMessage } from '@agent-device/kernel/success-text';
 import {
   messageCliOutput,
@@ -66,7 +66,7 @@ function formatFindMatchLine(view: FindMatchView, refsGeneration: unknown): stri
     view.ref === undefined
       ? FIND_NO_REF_ADDRESS
       : (pinnedRefText(view.ref, refsGeneration) ?? view.ref);
-  const role = formatRole(view.node?.type ?? 'Element');
+  const role = view.node ? snapshotNodeKind(view.node) : 'element';
   const label = view.node ? displayLabel(view.node, role) : '';
   return `= ${ref} [${role}]${label ? ` "${label}"` : ''}`;
 }

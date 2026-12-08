@@ -1,3 +1,17 @@
+import {
+  resolveSnapshotRole,
+  type SnapshotRoleContext,
+  type SnapshotRoleDialect,
+} from './snapshot-role.ts';
+
+export {
+  annotateIosTabOwnership,
+  legacySnapshotRoleSpelling,
+  resolveSnapshotRole,
+  type SnapshotRoleContext,
+  type SnapshotRoleDialect,
+} from './snapshot-role.ts';
+
 /**
  * Structured quality verdict computed once by a platform snapshot capture/presentation plan.
  * The daemon renders it; it never re-derives degradation from node shapes.
@@ -308,6 +322,8 @@ export type RawSnapshotNode = {
   value?: string;
   /** Derived RN evidence; value and native type/role remain verbatim. Explicit facts take precedence. */
   iosValueSemantics?: IosValueSemantics;
+  /** Role facts proven on the complete acquisition before projection could remove their evidence. */
+  roleContext?: SnapshotRoleContext;
   /**
    * Android content description when it is not already the `label`. An Android node is
    * labelled by its text and falls back to the content description only when it has none,
@@ -515,9 +531,10 @@ export type SnapshotNode = RawSnapshotNode & {
    */
   ref?: string;
   /**
-   * Normalized role, from the same table the text presenter reads (`formatRole` below). `type`
-   * stays the raw platform class; `kind` is the presenter's own answer, published so a `--json`
-   * consumer gets the presented role without re-deriving it from `type` (#2656). `attachRefs` is
+   * Canonical role from `resolveSnapshotRole` (./snapshot-role.ts), which reads the node's typed
+   * facts, declared semantics, native class and carried role context (#3531). `type` stays the raw
+   * platform class; `kind` is the presenter's own answer, published so a `--json` consumer gets the
+   * presented role without re-deriving it (#2656). It is a category, never proof of a state. `attachRefs` is
    * the one production construction path and always sets it; optional here only so the many
    * hand-built `SnapshotNode` fixtures across the daemon/selector test suites that predate #2656 and
    * never route through `attachRefs` do not all need updating for a field their assertions never
@@ -537,84 +554,11 @@ export type SnapshotNode = RawSnapshotNode & {
 export type SnapshotAddressableNode = SnapshotNode & { ref: string };
 
 /**
- * Platform role vocabulary → the text presenter's normalized label. Owned here (rather than
- * capture-kit) so `attachRefs` can publish the same `kind` on every node without capture-kit
- * depending on kernel in the wrong direction; capture-kit's snapshot-lines module re-exports
- * `formatRole` for its existing callers.
+ * The kind a consumer presents for a node: the `kind` construction published, else (a hand-built
+ * node that never went through {@link attachRefs}) the same resolver without producer context.
  */
-const ROLE_LABELS: Record<string, string> = {
-  application: 'application',
-  navigationbar: 'navigation-bar',
-  tabbar: 'tab-bar',
-  button: 'button',
-  imagebutton: 'button',
-  link: 'link',
-  cell: 'cell',
-  statictext: 'text',
-  checkedtextview: 'text',
-  textbox: 'text-field',
-  textfield: 'text-field',
-  edittext: 'text-field',
-  textarea: 'text-view',
-  switch: 'switch',
-  slider: 'slider',
-  image: 'image',
-  imageview: 'image',
-  webview: 'webview',
-  framelayout: 'group',
-  linearlayout: 'group',
-  relativelayout: 'group',
-  constraintlayout: 'group',
-  viewgroup: 'group',
-  view: 'group',
-  listview: 'list',
-  recyclerview: 'list',
-  collectionview: 'collection',
-  searchfield: 'search',
-  heading: 'heading',
-  activityindicator: 'activity-indicator',
-  progressindicator: 'progress-indicator',
-  segmentedcontrol: 'segmented-control',
-  group: 'group',
-  window: 'window',
-  checkbox: 'checkbox',
-  radio: 'radio',
-  menuitem: 'menu-item',
-  toolbar: 'toolbar',
-  scrollarea: 'scroll-area',
-  scrollview: 'scroll-area',
-  nestedscrollview: 'scroll-area',
-  table: 'table',
-};
-
-function lookupRoleLabel(normalized: string): string | undefined {
-  return Object.prototype.hasOwnProperty.call(ROLE_LABELS, normalized)
-    ? ROLE_LABELS[normalized]
-    : undefined;
-}
-
-export function formatRole(type: string): string {
-  const raw = type;
-  let normalized = type.replaceAll(/XCUIElementType/gi, '').toLowerCase();
-  const isAndroidClass =
-    raw.includes('.') &&
-    (raw.startsWith('android.') || raw.startsWith('androidx.') || raw.startsWith('com.'));
-  if (normalized.includes('.')) {
-    normalized = normalized
-      .replace(/^android\.widget\./, '')
-      .replace(/^android\.view\./, '')
-      .replace(/^android\.webkit\./, '')
-      .replace(/^androidx\./, '')
-      .replace(/^com\.google\.android\./, '')
-      .replace(/^com\.android\./, '');
-    if (isAndroidClass && normalized.includes('.')) {
-      normalized = normalized.slice(normalized.lastIndexOf('.') + 1);
-    }
-  }
-  if (normalized === 'textview') {
-    return isAndroidClass ? 'text' : 'text-view';
-  }
-  return lookupRoleLabel(normalized) || normalized || 'element';
+export function snapshotNodeKind(node: RawSnapshotNode & { kind?: string }): string {
+  return node.kind ?? resolveSnapshotRole(node);
 }
 
 /**
@@ -746,11 +690,12 @@ export type SnapshotRefMinting = 'dense' | 'backend-issued';
 export function attachRefs(
   nodes: RawSnapshotNode[],
   minting: SnapshotRefMinting = 'dense',
+  dialect?: SnapshotRoleDialect,
 ): SnapshotNode[] {
   return nodes.map((node, idx) => ({
     ...node,
     ...(node.ref === undefined && minting !== 'dense' ? {} : { ref: node.ref ?? `e${idx + 1}` }),
-    kind: formatRole(node.type ?? 'Element'),
+    kind: resolveSnapshotRole(node, dialect),
   }));
 }
 

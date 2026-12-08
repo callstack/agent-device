@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import type { RawSnapshotNode, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
 import { buildSnapshotNodeMap } from './snapshot-model.ts';
 import {
@@ -12,7 +12,11 @@ import {
 } from './snapshot-visibility.ts';
 
 function node(input: RawSnapshotNode): SnapshotNode {
-  return { ...input, ref: `@e${input.index}`, kind: formatRole(input.type ?? 'Element') };
+  return {
+    ...input,
+    ref: `@e${input.index}`,
+    kind: resolveSnapshotRole({ type: input.type ?? 'Element' }),
+  };
 }
 
 test('findNearestScrollableAncestor resolves the enclosing scroll container', () => {

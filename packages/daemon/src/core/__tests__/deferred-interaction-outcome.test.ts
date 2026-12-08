@@ -334,31 +334,39 @@ test('the first capture after an open does not take a busy indicator for the fir
   assert.equal(result?.snapshot.postGestureOutcome?.kind, 'loading');
 });
 
-test('the first capture after an open does not take a lone status line for the first screen', async () => {
-  vi.useFakeTimers();
-  const session = makeSession('ios');
-  markPostOpenStabilization(session, 'observable');
-  // A cold Expo bundle: one progress line, mirrored by React Native's accessibility element.
-  const statusLine = (label: string) => ({
-    type: 'StaticText',
-    label,
-    rect: { x: 10, y: 70, width: 382, height: 14 },
-  });
-  const banner = makeSnapshotState([
-    APP_ROOT,
-    { index: 1, parentIndex: 0, ...statusLine('Bundling 91%…') },
-    { index: 2, parentIndex: 1, ...statusLine('Bundling 91%…') },
-  ]);
-  const home = homeScreenSnapshot();
-  const { capture } = scriptedCapture([banner, banner, banner, home, home]);
+test.each([
+  ['a lone status line', {}],
+  // #3531: a heading-flagged splash title publishes kind `heading` and is still one text.
+  ['a lone heading', { heading: true }],
+])(
+  'the first capture after an open does not take %s for the first screen',
+  async (_name, flags) => {
+    vi.useFakeTimers();
+    const session = makeSession('ios');
+    markPostOpenStabilization(session, 'observable');
+    // A cold Expo bundle: one progress line, mirrored by React Native's accessibility element.
+    const statusLine = (label: string) => ({
+      type: 'StaticText',
+      label,
+      rect: { x: 10, y: 70, width: 382, height: 14 },
+      ...flags,
+    });
+    const banner = makeSnapshotState([
+      APP_ROOT,
+      { index: 1, parentIndex: 0, ...statusLine('Bundling 91%…') },
+      { index: 2, parentIndex: 1, ...statusLine('Bundling 91%…') },
+    ]);
+    const home = homeScreenSnapshot();
+    const { capture } = scriptedCapture([banner, banner, banner, home, home]);
 
-  const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
-  await vi.advanceTimersByTimeAsync(2_000);
-  const result = await pendingResult;
+    const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
+    await vi.advanceTimersByTimeAsync(2_000);
+    const result = await pendingResult;
 
-  assert.equal(result?.snapshot, home);
-  assert.equal(result?.snapshot.postGestureOutcome, undefined);
-});
+    assert.equal(result?.snapshot, home);
+    assert.equal(result?.snapshot.postGestureOutcome, undefined);
+  },
+);
 
 test('the first capture after an open settles a screen of two texts on its first quiet pair', async () => {
   vi.useFakeTimers();
