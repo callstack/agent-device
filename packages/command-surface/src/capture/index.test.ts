@@ -201,6 +201,8 @@ describe('capture command interface', () => {
   test.each([
     { durations: ['5s'] },
     { durations: ['500', '2s'] },
+    { durations: ['-500'] },
+    { durations: ['500', '-2000'] },
     { durations: ['500', '2000', '999'] },
     { durations: ['   '] },
   ])('refuses malformed wait stable arguments $durations', ({ durations }) => {

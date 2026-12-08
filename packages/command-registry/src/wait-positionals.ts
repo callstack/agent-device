@@ -49,12 +49,12 @@ function parseTextKeyword(args: string[]): WaitParsed {
 
 function parseStableKeyword(args: string[]): WaitParsed {
   const durations = args.slice(1).map((arg) => parseTimeout(arg.trim()));
-  if (durations.length > 2 || durations.includes(null)) {
+  if (durations.length > 2 || durations.some((duration) => duration === null || duration < 0)) {
     return {
       kind: 'invalid',
       reason: 'invalid-stable-arguments',
       message:
-        'Use wait stable [quietMs] [timeoutMs] with up to two numeric durations in milliseconds, for example wait stable 500 2000.',
+        'Use wait stable [quietMs] [timeoutMs] with up to two nonnegative numeric durations in milliseconds, for example wait stable 500 2000.',
     };
   }
   const [quietMs = null, timeoutMs = null] = durations;
