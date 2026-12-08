@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import type { CliJsonResult } from './cli-json.ts';
-import { createLiveDeviceContext, createLiveDeviceHarness } from './live-device-e2e/runtime.ts';
+import { WAIT_REASONS } from '@agent-device/contracts/wait';
+import { AppError } from '@agent-device/kernel/errors';
+import { cliJsonFailureResult, type CliJsonResult } from './cli-json.ts';
+import {
+  ABSORBED_MISS_MARKER,
+  createLiveDeviceContext,
+  createLiveDeviceHarness,
+} from './live-device-e2e/runtime.ts';
 
 function fixture(options: { captureThrows?: boolean; deviceEvidence?: string } = {}) {
   const context = createLiveDeviceContext<string>({
@@ -187,6 +193,8 @@ test('a successful scenario has no diagnostic capture', async () => {
 function reissueFixture(options: {
   /** Statuses served per issue of the step; the last one repeats. */
   statuses: number[];
+  /** The failed response served for a non-zero status. */
+  failure?: CliJsonResult;
 }) {
   const context = createLiveDeviceContext<string>({
     artifactRoot: mkdtempForTestSync('step-reissue-'),
@@ -206,21 +214,44 @@ function reissueFixture(options: {
       }
       issues += 1;
       const status = options.statuses[Math.min(issues, options.statuses.length) - 1]!;
-      return status === 0
-        ? { status: 0, stdout: '', stderr: '', json: { success: true } }
-        : {
-            status: 1,
-            stdout: '',
-            stderr: '',
-            json: { error: { code: 'COMMAND_FAILED', details: { reason: 'wait_stub' } } },
-          };
+      if (status === 0) return { status: 0, stdout: '', stderr: '', json: { success: true } };
+      return (
+        options.failure ?? {
+          status: 1,
+          stdout: '',
+          stderr: '',
+          json: { error: { code: 'COMMAND_FAILED', details: { reason: 'wait_stub' } } },
+        }
+      );
     },
     writeCoverageReport: () => {},
   });
   return { context, harness, calls };
 }
 
-test('an observation-prevented miss re-issues the step once and the step passes', async () => {
+/** Captures the absorbed-miss lines the harness writes to stderr during one test. */
+function captureAbsorbedMissLines(t: TestContext): unknown[] {
+  const payloads: unknown[] = [];
+  t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
+    for (const line of String(chunk).split('\n')) {
+      if (line.startsWith(`${ABSORBED_MISS_MARKER} `)) {
+        payloads.push(JSON.parse(line.slice(ABSORBED_MISS_MARKER.length + 1)));
+      }
+    }
+    return true;
+  });
+  return payloads;
+}
+
+const RUNNER_RESTART_MISS = cliJsonFailureResult(
+  new AppError('COMMAND_FAILED', 'runner restart consumed the wait', {
+    reason: WAIT_REASONS.runnerRestartExhausted.reason,
+    retriable: true,
+  }),
+);
+
+test('an observation-prevented miss re-issues the step once and the step passes', async (t) => {
+  const absorbed = captureAbsorbedMissLines(t);
   let classified = 0;
   const { context, harness, calls } = reissueFixture({ statuses: [1, 0] });
   const result = await harness.runStep(context, 'wait for text', ['wait', 'text', 'Home'], {
@@ -241,6 +272,42 @@ test('an observation-prevented miss re-issues the step once and the step passes'
       ['wait for text (re-issue after observation-prevented miss)', 0, true],
     ],
   );
+  // A miss without a retriable verdict still reports every key, so counts group on a fixed shape.
+  assert.deepEqual(absorbed, [
+    { reason: 'wait_stub', retriable: null, scenario: 'bootstrap', step: 'wait for text' },
+  ]);
+});
+
+test('a re-issue that turns the step green reports the absorbed miss by its typed reason', async (t) => {
+  const absorbed = captureAbsorbedMissLines(t);
+  const { context, harness } = reissueFixture({ statuses: [1, 0], failure: RUNNER_RESTART_MISS });
+  context.currentScenario = 'navigation';
+  await harness.runStep(context, 'wait for text', ['wait', 'text', 'Home'], {
+    reattemptInfrastructureMiss: () => true,
+  });
+  assert.deepEqual(absorbed, [
+    {
+      reason: WAIT_REASONS.runnerRestartExhausted.reason,
+      retriable: true,
+      scenario: 'navigation',
+      step: 'wait for text',
+    },
+  ]);
+});
+
+test('no absorbed miss is reported when the step passes first time or the re-issue fails', async (t) => {
+  const absorbed = captureAbsorbedMissLines(t);
+  const passed = reissueFixture({ statuses: [0], failure: RUNNER_RESTART_MISS });
+  await passed.harness.runStep(passed.context, 'wait for text', ['wait', 'text', 'Home'], {
+    reattemptInfrastructureMiss: () => true,
+  });
+  const failed = reissueFixture({ statuses: [1, 1], failure: RUNNER_RESTART_MISS });
+  await assert.rejects(
+    failed.harness.runStep(failed.context, 'wait for text', ['wait', 'text', 'Home'], {
+      reattemptInfrastructureMiss: () => true,
+    }),
+  );
+  assert.deepEqual(absorbed, []);
 });
 
 test('a re-issued miss writes no failure evidence; the final issue owns it', async () => {
