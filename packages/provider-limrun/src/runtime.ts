@@ -66,6 +66,7 @@ import type {
   LimrunTeardownRoute,
 } from './lease-ownership.ts';
 import type { LimrunCaptureLifecycle } from './capture-lifecycle.ts';
+import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-har';
 import type { LimrunDisposalHost } from './lease-release.ts';
 
 /** Why the Limrun runtime refuses a lease request. */
@@ -238,6 +239,15 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     const parsed = parseLimrunDeviceId(device.id);
     const owner = parsed && this.leases.get(parsed.leaseId);
     return owner?.platform === parsed?.platform && owner?.state.phase === 'releasing';
+  }
+
+  /** The requests the device lease's live capture holds, read only while that lease is live and capturing. */
+  liveNetworkCaptureEntries(device: DeviceInfo): readonly DestinationTunnelHAREntry[] | undefined {
+    const parsed = parseLimrunDeviceId(device.id);
+    const owner = parsed && this.leases.get(parsed.leaseId);
+    if (owner?.platform !== parsed?.platform || !this.liveSession(owner)) return undefined;
+    const capture = owner?.capture;
+    return capture?.phase === 'capturing' ? capture.capture.entries() : undefined;
   }
 
   getIosRunner(device: DeviceInfo) {
@@ -900,6 +910,7 @@ async function loadLimrunPlatformRuntime(
     ownsDevice: (device) => runtime.ownsDevice(device),
     hasLiveSession: (device) => runtime.hasLiveSession(device),
     hasPendingRelease: (device) => runtime.hasPendingRelease(device),
+    liveNetworkCaptureEntries: (device) => runtime.liveNetworkCaptureEntries(device),
     getInteractor: (device, runner) => runtime.getInteractor(device, runner),
     getIosRunner: (device) => runtime.getIosRunner(device),
     getDeviceSession: (device) => runtime.getDeviceSession(device),

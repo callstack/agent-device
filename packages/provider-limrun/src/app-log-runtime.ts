@@ -2,6 +2,7 @@ import { createLimrunAndroidPerfOperations } from './android-perf-runtime.ts';
 import type { LimrunAndroidPerfOperations } from './android-perf-runtime.ts';
 import type { LimrunIosRunner } from './runtime-dependencies.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-har';
 import type { AppsFilter, ProviderPortReverseOptions } from '@agent-device/contracts/device';
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import { bindLimrunInteractionOperations } from './interaction-operations.ts';
@@ -75,6 +76,10 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     openCurrent(device: DeviceInfo): Promise<LimrunAppLogReader | undefined>;
     hasLiveSession(device: DeviceInfo): boolean;
     hasPendingRelease?(device: DeviceInfo): boolean;
+    /** The entries of the device lease's live `--provider-network-logs` capture, or nothing when none is live. */
+    liveNetworkCaptureEntries?(
+      device: DeviceInfo,
+    ): readonly DestinationTunnelHAREntry[] | undefined;
     reconnect(
       descriptor: LimrunAppLogDescriptor,
       signal?: AbortSignal,
@@ -195,6 +200,12 @@ function bindLimrunAppLogs(
   });
   const operations = {
     ...appLogs,
+    networkDump: async (input) => {
+      const captured = options.liveNetworkCaptureEntries?.(device);
+      if (captured === undefined) return await appLogs.networkDump(input);
+      const { limrunTunnelNetworkDump } = await import('./network-dump.ts');
+      return limrunTunnelNetworkDump(captured, input);
+    },
     ensureReady: async () => ({ ...device, booted: true }),
     bootTarget: async () => ({ ...device, booted: true }),
     shutdownTarget: async (input) => {
