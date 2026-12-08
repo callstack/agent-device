@@ -70,6 +70,7 @@ agent-device connect aws-device-farm \
   --provider-session-name "$GITHUB_JOB"
 
 agent-device open com.example.app
+agent-device snapshot -i
 agent-device close
 agent-device artifacts --json
 agent-device disconnect

@@ -135,6 +135,7 @@ agent-device connect testmu \
   --provider-build "$GITHUB_RUN_ID"
 
 agent-device open com.example.app
+agent-device snapshot -i
 agent-device click 'label="Continue"'
 agent-device close
 agent-device artifacts --json

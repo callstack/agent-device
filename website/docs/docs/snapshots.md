@@ -3,7 +3,7 @@ title: Snapshots
 ---
 
 Take a snapshot to read the UI as a structured tree and get refs (`@e1`, `@e2`, …) for the elements on
-the current screen. A session starts with `open <app>`, which prints the first interactive snapshot; use `snapshot` later, when the last output lacks the element you need.
+the current screen. A session starts with `open <app> --foreground`, which returns the first interactive snapshot. If that capture fails, run `snapshot -i` in the same session. Use `snapshot` later, when the last output lacks the element you need.
 
 ```bash
 agent-device snapshot                    # Full accessibility tree

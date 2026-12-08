@@ -52,7 +52,7 @@ You work in two passes:
 Pass `--save-script` to `open`. When you `close` the session, the script is written:
 
 ```bash
-agent-device open Settings --platform ios --session e2e --save-script
+agent-device open Settings --platform ios --session e2e --save-script --foreground
 agent-device click @e13 --session e2e
 agent-device close --session e2e
 ```

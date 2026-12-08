@@ -162,10 +162,10 @@ export const jobs = [
     prompt:
       'Implement the onboarding screen, run it on the iOS simulator and Android emulator, and attach screenshots.',
     transcript: [
-      { kind: 'cmd', text: 'agent-device open MyApp --platform ios' },
+      { kind: 'cmd', text: 'agent-device open MyApp --platform ios --foreground' },
       { kind: 'cmd', text: 'agent-device screenshot ./onboarding-ios.png' },
       { kind: 'cmd', text: 'agent-device close' },
-      { kind: 'cmd', text: 'agent-device open MyApp --platform android' },
+      { kind: 'cmd', text: 'agent-device open MyApp --platform android --foreground' },
       { kind: 'cmd', text: 'agent-device screenshot ./onboarding-android.png' },
       { kind: 'cmd', text: 'agent-device close' },
     ] as Line[],
@@ -180,7 +180,7 @@ export const jobs = [
     transcript: [
       {
         kind: 'cmd',
-        text: 'agent-device open Contacts --platform ios --save-script ./contacts.ad',
+        text: 'agent-device open Contacts --platform ios --save-script ./contacts.ad --foreground',
       },
       { kind: 'out', text: '@e2 [button] "Add"' },
       { kind: 'cmd', text: 'agent-device record start ./recording.mp4' },

@@ -100,6 +100,7 @@ Use `--platform android` for an Android emulator. For the devices, app installat
 
 ```bash
 eas simulator:exec npx agent-device@latest open com.example.app --platform ios
+eas simulator:exec npx agent-device@latest snapshot -i
 ```
 
 Expo Simulators is a limited-access preview. For session setup, see Expo's [agent-device guide](https://docs.expo.dev/agents/agent-device/) and [Drive the device](https://docs.expo.dev/preview/simulators/how-to/drive-the-device/).
