@@ -196,7 +196,9 @@ export type SessionProviderOptions = {
    * helper that hung, so a helper started after it answers.
    */
   stalledSnapshots?: number;
-  /** How many snapshot requests the first helper answers before `stalledSnapshots` applies. */
+  /** How many helpers, from the first spawned, apply `stalledSnapshots`. Defaults to one. */
+  stallingHelpers?: number;
+  /** How many snapshot requests a stalling helper answers before `stalledSnapshots` applies. */
   answeredSnapshotsBeforeStall?: number;
   /** Called when the helper receives a request it leaves unanswered. */
   onStalledSnapshot?: () => void;
@@ -237,7 +239,8 @@ export function createSessionProvider(options: SessionProviderOptions): AndroidA
       const process = new FakeAndroidProcess();
       options.processes?.push(process);
       spawnedHelpers += 1;
-      let stalledSnapshots = spawnedHelpers === 1 ? (options.stalledSnapshots ?? 0) : 0;
+      let stalledSnapshots =
+        spawnedHelpers <= (options.stallingHelpers ?? 1) ? (options.stalledSnapshots ?? 0) : 0;
       let snapshotCount = 0;
       const sockets = new Set<net.Socket>();
       const server = net.createServer((socket) => {

@@ -22,6 +22,7 @@ import {
 import {
   acquireAndroidSnapshotHelperSession,
   getLiveAndroidSnapshotHelperSession,
+  recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
   type AndroidSnapshotHelperSessionAcquisition,
@@ -52,6 +53,7 @@ export async function captureFromAndroidSnapshotHelperSession(
       commands: session.commands,
     });
     session.capturedCount += 1;
+    if (reused) recordAndroidSnapshotHelperReusedCapture(session.identity);
     return {
       xml: output.xml,
       metadata: {

@@ -111,12 +111,16 @@ const sessions = (): Map<string, AndroidSnapshotHelperSession> =>
   runtimeSlot(sessionsSlot, () => new Map<string, AndroidSnapshotHelperSession>());
 /**
  * Capture identity → when this process may start that helper again after a failed start or a failed
- * session capture. Every entry here is timed, except a build whose live session went silent, which
- * stays one-shot until reset.
+ * session capture. Every entry here is timed, except a build whose reused session went silent twice,
+ * which stays one-shot until reset.
  */
 const failedSessionsSlot = Symbol('androidSnapshotHelperFailedSessions');
 const failedSessions = (): Map<string, number> =>
   runtimeSlot(failedSessionsSlot, () => new Map<string, number>());
+/** Capture identities whose reused session went silent and has not answered a reused capture since. */
+const silentReusedSessionsSlot = Symbol('androidSnapshotHelperSilentReusedSessions');
+const silentReusedSessions = (): Set<string> =>
+  runtimeSlot(silentReusedSessionsSlot, () => new Set<string>());
 
 /**
  * Device key → the operations holding the device and the session generation that was live when the
@@ -326,7 +330,8 @@ function androidSnapshotHelperSessionRetryAfterMs(failureDurationMs: number): nu
  * had its whole budget. A session that timed out once times out again on the same screen, so
  * restarting it on the next attempt or command only spends its budget again before the one-shot
  * transport answers. A cancellation is the caller's deadline, not evidence about the helper, so it
- * earns no backoff.
+ * earns no backoff. A reused session that went silent is noted, and one that goes silent again
+ * before any reused capture answered keeps the build one-shot until reset.
  */
 export async function retireFailedAndroidSnapshotHelperSession(params: {
   deviceKey: string;
@@ -346,10 +351,11 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
     cause: params.cause,
   });
   if (params.signal?.aborted) return;
-  // A helper that answered and then went silent was frozen while idle (#3929: ColorOS freezes the
-  // idle helper, force-stop kills it cleanly, and every restarted helper is frozen again), so this
-  // build stays one-shot until reset.
-  if (params.reusedSessionTimedOut) {
+  // A helper that answered and then went silent may have been frozen while idle (#3929: ColorOS
+  // freezes the idle helper, force-stop kills it cleanly, and every restarted helper is frozen
+  // again). One silence can also be a hiccup of the adb transport, so only a second one keeps this
+  // build one-shot until reset.
+  if (params.reusedSessionTimedOut && silentReusedSessions().has(params.identity)) {
     failedSessions().set(params.identity, Number.POSITIVE_INFINITY);
     emitDiagnostic({
       level: 'warn',
@@ -358,12 +364,18 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
     });
     return;
   }
+  if (params.reusedSessionTimedOut) silentReusedSessions().add(params.identity);
   failedSessions().set(
     params.identity,
     Date.now() +
       params.fallbackBudgetMs +
       androidSnapshotHelperSessionRetryAfterMs(params.failedAfterMs),
   );
+}
+
+/** A reused session that answers shows its helper is not frozen, so an earlier silence is dropped. */
+export function recordAndroidSnapshotHelperReusedCapture(identity: string): void {
+  silentReusedSessions().delete(identity);
 }
 
 /**
@@ -712,6 +724,7 @@ export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
     // retirement, or a failed start is still standing.
     sessions().clear();
     failedSessions().clear();
+    silentReusedSessions().clear();
     operationHolds().clear();
     resetAndroidSnapshotHelperRetirements();
     resetAndroidAdbShellProtocolProbes();
