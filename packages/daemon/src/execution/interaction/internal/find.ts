@@ -153,7 +153,7 @@ export async function handleFindCommands(params: FindRouteInput): Promise<Daemon
   const boundSelector = await admitAndBindSnapshotCapture({
     command: 'find',
     device,
-    session,
+    sessionAddress: sessionRef.address,
     plan: resolveSelectorCaptureRuntimePlan({
       hasActiveApp: session.appBundleId !== undefined,
       intent: findRuntimeIntent(action),

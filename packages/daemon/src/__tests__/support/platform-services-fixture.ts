@@ -41,7 +41,7 @@ const observeRunnerSessionFixture = vi.fn(async (_deviceId: string) => undefined
 const observeLocalAndroidAdbSerialsFixture = vi.fn(async () => undefined);
 /** The canned foreground answer: nothing observable to name a sole foreground app. */
 const resolveSoleForegroundAppFixture = vi.fn(
-  async (_params: Readonly<{ simulatorSetPath?: string }>) => undefined,
+  async (_params: Readonly<{ deviceId: string; simulatorSetPath?: string }>) => undefined,
 );
 
 /**

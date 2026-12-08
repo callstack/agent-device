@@ -3,8 +3,8 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { DaemonPlatformServices } from './platform-services.ts';
 
 /**
- * Enriches the generic "Run open first" SESSION_NOT_FOUND hint with the exact
- * runnable command when the observation port reports an unambiguous environment.
+ * Enriches the "Run open first" SESSION_NOT_FOUND hint with the exact runnable
+ * command when the target simulator runs exactly one app.
  */
 // Wire-level details are redacted before send (packages/kernel/src/redaction.ts),
 // which silently truncates any string field over 400 chars — a truncated
@@ -17,31 +17,50 @@ const MAX_HINT_LENGTH = 350;
 export async function buildIosOpenCommandHint(
   device: DeviceInfo,
   platformServices: DaemonPlatformServices,
+  sessionAddress: string | undefined,
 ): Promise<string | undefined> {
   if (!isIosFamily(device) || device.kind !== 'simulator') return undefined;
 
   const resolved = await platformServices.appleSessionObservation.resolveSoleForegroundApp({
+    deviceId: device.id,
     simulatorSetPath: device.simulatorSetPath,
   });
   if (!resolved) return undefined;
 
-  const command = buildOpenCommand(resolved.device, resolved.app.bundleId);
+  const command = buildIosOpenCommand(resolved.device, resolved.app.bundleId, sessionAddress);
   const hint =
-    `One booted device found ("${resolved.device.name}", udid ${resolved.device.id}) with ` +
-    `${resolved.app.bundleId} running. Run: ${command}`;
+    `${resolved.app.bundleId} is the only app running on "${resolved.device.name}". ` +
+    `Run: ${command}`;
   return hint.length <= MAX_HINT_LENGTH ? hint : undefined;
 }
 
-// Always pins --udid: the sole-booted-device check only proves there is one
-// booted simulator within `device`'s own simulator set, not that a fresh CLI
-// invocation (no --ios-simulator-device-set) would land on it too — a custom
-// device set (the bench-clone case) is otherwise invisible to the default
-// set. --ios-simulator-device-set is echoed back whenever the detected
-// device carries one, so the printed command is the actual command that was
-// live-validated, not a shorter one that happens to work by coincidence.
-function buildOpenCommand(device: DeviceInfo, bundleId: string): string {
+/**
+ * The refusal message for an iOS capture without an app session: it carries the open command for
+ * the target device, or names only the step when that command would pass the wire bound.
+ */
+export function formatIosOpenFirstMessage(
+  command: string,
+  device: DeviceInfo,
+  sessionAddress: string | undefined,
+): string {
+  const message = `iOS ${command} requires an active app session on the target device. Run open first`;
+  const withCommand = `${message}: ${buildIosOpenCommand(device, '<app>', sessionAddress)}`;
+  return withCommand.length <= MAX_HINT_LENGTH ? withCommand : `${message}.`;
+}
+
+// Always pins --udid, so the printed command reaches the capture's target device even when
+// several simulators are booted. --ios-simulator-device-set is echoed back whenever the device
+// carries one: a custom device set (the bench-clone case) is otherwise invisible to a fresh CLI
+// invocation. `sessionAddress` is the SessionRef address, never SessionState.name: an implicit
+// cwd-scoped session is named `default` but addressed as `cwd:<hash>:default`.
+function buildIosOpenCommand(
+  device: DeviceInfo,
+  app: string,
+  sessionAddress: string | undefined,
+): string {
   const deviceSetFlag = device.simulatorSetPath
     ? ` --ios-simulator-device-set ${shellQuoteIfNeeded(device.simulatorSetPath)}`
     : '';
-  return `agent-device open ${bundleId} --platform ios --udid ${device.id}${deviceSetFlag}`;
+  const sessionFlag = sessionAddress ? ` --session ${shellQuoteIfNeeded(sessionAddress)}` : '';
+  return `agent-device open ${app} --platform ios --udid ${device.id}${deviceSetFlag}${sessionFlag}`;
 }
