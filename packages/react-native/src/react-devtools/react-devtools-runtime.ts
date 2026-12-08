@@ -352,14 +352,15 @@ export const REACT_DEVTOOLS_RUNTIME_SOURCE = String.raw`
   }
 
   /**
-   * The backend sends values two levels deep and leaves a placeholder for each deeper object, which
-   * the DevTools frontend fetches when the user expands it. Fetches each placeholder object or array
-   * once, in order and up to EXPANDED_VALUES, so a nested value such as a parsed response prints its
-   * fields. A hydrated-path answer is only valid right after the full inspection of the same element.
+   * The backend cuts values off a few levels deep and leaves a placeholder for each deeper object,
+   * which the DevTools frontend fetches when the user expands it. Fetches each placeholder object or
+   * array once, up to EXPANDED_VALUES, so a nested value such as a parsed response prints its fields.
+   * State and hooks go first: they hold what a screen received, and props often hold navigation
+   * helpers. A hydrated-path answer is only valid right after the full inspection of the element.
    */
   function expandPlaceholders(ri, id, value) {
     var budget = EXPANDED_VALUES;
-    ['props', 'state', 'hooks'].forEach(function (section) {
+    ['state', 'hooks', 'props'].forEach(function (section) {
       var record = value && value[section];
       if (!record || !Array.isArray(record.cleaned)) return;
       record.cleaned.slice().forEach(function (path) {
