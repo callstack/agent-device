@@ -133,8 +133,34 @@ Every node in `snapshot --json` output carries `kind`, next to `type` when the p
 - `type` is the raw platform class, verbatim: `Button` / `StaticText` from XCUI, `android.widget.Button`
   from the Android hierarchy. It differs by platform for the same UI role.
 - `kind` is the platform-neutral role shown in brackets in text output (`button`, `text-field`,
-  `text`, `switch`, `link`, …). It is the same on every platform and backend, in both `snapshot`
-  and `snapshot -i`, so text and JSON output always agree on a node's role.
+  `text`, `switch`, `link`, `tab`, …). It is the same on every platform and backend, in both
+  `snapshot` and `snapshot -i`, so text and JSON output always agree on a node's role.
+
+`kind` is resolved from the node's evidence, strongest first:
+
+1. `editable: true` makes the node a text input. A text input class keeps its kind (`text-field`,
+   `text-view`, `search`, `combobox`); any other class becomes `text-field`.
+2. `heading: true` makes the node a `heading`.
+3. A recognized `iosValueSemantics.role`, then a recognized `roleDescription` (`Tab`, `Tab List`,
+   `Radio Group`, `Link`, `Menu`, …), names the role the app declared.
+4. The native class, read in the backend's own vocabulary. On iOS, a `Button` inside a `TabBar` or a
+   `SegmentedControl` is a `tab`, also when a scoped snapshot leaves the owning bar out.
+5. A class with no known role keeps its own lowercase spelling.
+
+The kinds are `activity-indicator`, `alert`, `application`, `audio`, `button`, `cell`, `checkbox`,
+`collection`, `combobox`, `date-editor`, `dialog`, `document`, `footnote`, `form`, `group`,
+`heading`, `image`, `key`, `keyboard`, `link`, `list`, `list-item`, `menu`, `menu-bar`,
+`menu-item`, `navigation-bar`, `note`, `option`, `paragraph`, `picker`, `progress-indicator`,
+`radio`, `radiogroup`, `row`, `scroll-area`, `scrollbar`, `search`, `segmented-control`,
+`separator`, `sheet`, `slider`, `spinbutton`, `status`, `switch`, `tab`, `tab-bar`, `table`,
+`text`, `text-field`, `text-view`, `timer`, `title-bar`, `toolbar`, `tooltip`, `tree`,
+`tree-item`, `video`, `webview`, and `window`.
+
+An iOS tab item carries `roleContext: { "tabOwner": "tab-bar" }` (or `"segmented-control"`): the
+control that owns it, recorded before scoping so the item keeps `kind: "tab"` without its bar.
+
+`kind` is the role only. State stays in its own fields (`selected`, `checked`, `enabled`, `focused`),
+so a selected tab is `kind: "tab"` with `selected: true`.
 
 ```json
 { "ref": "e4", "type": "android.widget.Button", "kind": "button", "label": "Send code" }
@@ -180,10 +206,11 @@ as an Android replacement surface — and those refusals say only that the targe
 
 `role=` selectors (and `find role=...`) match the `kind` vocabulary: a node whose `kind` is `text`
 or `text-field` always matches `role=text` / `role=text-field`, the bracketed word a snapshot
-shows for that node. The raw leaf classes — `role=statictext`, `role=edittext`, `role=textview`,
-`role=searchfield`, and the rest of the leaf vocabulary — also match as deprecated aliases, each only
-on nodes that carried that class (so `role=linearlayout` never matches a `FrameLayout` row the way a
-shared `group` alias would). Use the `kind` spelling in your selectors.
+shows for that node. Two older spellings also match as deprecated aliases, each only on the node
+that carried it: the raw leaf class (`role=statictext`, `role=edittext`, `role=searchfield`, …) and
+the bracketed word snapshots showed before evidence-based `kind` (`role=button` on an iOS tab item
+that now shows `tab`, `role=text` on a heading that now shows `heading`). So `role=linearlayout` never matches a `FrameLayout` row the way a
+shared `group` alias would. Use the `kind` spelling in your selectors.
 
 ## Scope a snapshot
 
@@ -351,7 +378,7 @@ cannot be distinguished from an RN control. Bare words on anonymous nodes, other
 and native-control values stay uninterpreted.
 
 `iosValueSemantics.role` carries the interpreted role while `type` and native `role` retain
-their original evidence. Boolean checked state fills a missing `checked` field; an explicit
+their original evidence. A recognized `iosValueSemantics.role` sets the node's `kind`. Boolean checked state fills a missing `checked` field; an explicit
 native fact always wins. `iosValueSemantics.checked: "mixed"` never becomes `checked: false`.
 Read explicit expansion and busy evidence from `iosValueSemantics.expanded` and `.busy`;
 an absent expansion field means unknown, not collapsed. There is no general `expanded`
@@ -463,7 +490,7 @@ same native facts.
   publish this fact leaves it absent.
 - `roleDescription` is the localized role description an app sets beside the native class, verbatim
   (React Native writes `Tab`, `Tab List`, `Radio Group`, `Link`, `Menu`), when the class alone would
-  not say what the control is. The `type` stays the class; a consumer maps the description to a role.
+  not say what the control is. The `type` stays the class; `kind` uses a recognized description.
 - `value` contains an Android text field's content, including custom controls that report they are
   editable. Static labels carry text in `label` and have no `value`. Saved selectors and replay
   scripts that use `value=` for static labels no longer match; change them to `label=`.
