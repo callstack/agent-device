@@ -133,6 +133,64 @@ test('classifyTouchReceiverReading: a control with another identifier ends the w
   );
 });
 
+// The payloads below were measured on an iPad Pro 13-inch (M5) simulator, iOS 27, with the #5378
+// fixture: a container that owns the touch through its own gesture recognizer and is one
+// accessibility element, and a child that covers the container and carries its own identifier.
+// Fixture `elem-full-deco` gives the child nothing to do; UIKit delivers the touch to the container,
+// which a raw coordinate tap at the target's center confirms. Fixture `elem-full-pressable` gives
+// the child its own gesture recognizer; UIKit delivers the touch to the child, and the same tap
+// confirms the child. Both children answer the hit test with an identifier and no label, at the
+// container's own rect, so the two readings carry the same shape and differ only in their text.
+// A press on either container refuses as covered, and no reading of these two chains tells the
+// harmless child of the first fixture from the control of the second. #5378.
+const MEASURED_SCREEN = { x: 0, y: 0, width: 1032, height: 1376 };
+
+function measuredRecordedShape(params: {
+  childIdentifier: string;
+  targetIdentifier: string;
+  targetLabel: string;
+  rect: { x: number; y: number; width: number; height: number };
+}) {
+  const { childIdentifier, targetIdentifier, targetLabel, rect } = params;
+  return {
+    child: { identifier: childIdentifier, rect },
+    target: { identifier: targetIdentifier, label: targetLabel, rect },
+    reading: measured(
+      { identifier: childIdentifier, rect },
+      { identifier: targetIdentifier, label: targetLabel, rect },
+      { rect: MEASURED_SCREEN },
+    ),
+  };
+}
+
+test('classifyTouchReceiverReading: the recorded child with nothing to do ends the walk', () => {
+  const { child, target, reading } = measuredRecordedShape({
+    childIdentifier: 'elem-full-deco-child',
+    targetIdentifier: 'elem-full-deco-container',
+    targetLabel: 'elem-full-deco container',
+    rect: { x: 24, y: 186, width: 320, height: 88 },
+  });
+
+  assert.deepEqual(classifyTouchReceiverReading(reading, target), {
+    kind: 'other',
+    receiver: child,
+  });
+});
+
+test('classifyTouchReceiverReading: the recorded child that owns the touch ends the walk', () => {
+  const { child, target, reading } = measuredRecordedShape({
+    childIdentifier: 'elem-full-pressable-child',
+    targetIdentifier: 'elem-full-pressable-container',
+    targetLabel: 'elem-full-pressable container',
+    rect: { x: 24, y: 914, width: 320, height: 88 },
+  });
+
+  assert.deepEqual(classifyTouchReceiverReading(reading, target), {
+    kind: 'other',
+    receiver: child,
+  });
+});
+
 test('classifyTouchReceiverReading: a windowed app is inapplicable, a failed read unknown', () => {
   assert.deepEqual(classifyTouchReceiverReading({ kind: 'windowed' }, INCREMENT), {
     kind: 'inapplicable',

@@ -193,6 +193,25 @@ describe('capture command interface', () => {
     });
   });
 
+  test('preserves a quiet window supplied without a timeout', () => {
+    const input = waitCliReader(['stable', '500'], flags());
+    expect(waitDaemonWriter(input).positionals).toEqual(['stable', '500']);
+  });
+
+  test.each([
+    { durations: ['5s'] },
+    { durations: ['500', '2s'] },
+    { durations: ['-500'] },
+    { durations: ['500', '-2000'] },
+    { durations: ['500', '2000', '999'] },
+    { durations: ['   '] },
+  ])('refuses malformed wait stable arguments $durations', ({ durations }) => {
+    expectInvalidArgs(
+      () => waitCliReader(['stable', ...durations], flags()),
+      'wait stable [quietMs] [timeoutMs]',
+    );
+  });
+
   test('rejects wait stable combined with another target', () => {
     expectInvalidArgs(() => waitDaemonWriter({ stable: true, text: 'Ready' }), 'exactly one');
   });

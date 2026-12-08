@@ -940,6 +940,7 @@ Exact behavior: `agent-device help alert`.
 
 ```bash
 agent-device wait 1500
+agent-device wait stable 500 2000  # Quiet window and timeout are nonnegative milliseconds
 agent-device wait text "Welcome back" 20000  # Wait up to 20 seconds for this substring
 agent-device wait text 0042        # Wait for the text "0042" using the default timeout
 agent-device wait @e12
