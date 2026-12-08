@@ -19,6 +19,11 @@ import type {
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
 import {
+  buildSnapshotNodeMap,
+  findNearestScrollableAncestor,
+} from '@agent-device/contracts/snapshot';
+import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
   type SnapshotCoveringNode,
 } from '@agent-device/kernel/snapshot';
@@ -274,15 +279,45 @@ async function refuseUnreachedTarget(
         'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
       );
     }
-    case 'unknown':
+    case 'unknown': {
+      const recovery = unnamedTargetAtScrollEdge(resolved)
+        ? 'If the target is clipped, scroll it fully into view, then take a fresh snapshot -i and retry.'
+        : 'Take a fresh snapshot -i and retry.';
       throw targetRefusal(
         resolved,
         node,
         INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
         'could not be confirmed as the element a tap would reach.',
-        'Take a fresh snapshot -i and retry. If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.',
+        `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
       );
+    }
   }
+}
+
+function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
+  const { node, preAction } = resolved;
+  if (!node || node.label?.trim() || node.identifier?.trim() || !preAction) return false;
+  const rect = node.rect;
+  if (!isPositiveFiniteRect(rect)) return false;
+  const viewport = findNearestScrollableAncestor(node, buildSnapshotNodeMap(preAction.nodes))?.rect;
+  if (!isPositiveFiniteRect(viewport) || !intersectRects(rect, viewport)) return false;
+  return (
+    touchesScrollEdge(rect.x, rect.width, viewport.x, viewport.width) ||
+    touchesScrollEdge(rect.y, rect.height, viewport.y, viewport.height)
+  );
+}
+
+function touchesScrollEdge(
+  start: number,
+  size: number,
+  viewportStart: number,
+  viewportSize: number,
+): boolean {
+  return (
+    size < viewportSize &&
+    (Math.round(start) === Math.round(viewportStart) ||
+      Math.round(start + size) === Math.round(viewportStart + viewportSize))
+  );
 }
 
 function targetSubject(resolved: ResolvedElementTarget) {
