@@ -284,3 +284,24 @@ test('the touch receiver read refuses an aborted signal without asking the runne
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(readAppleRunnerTouchReceiver).not.toHaveBeenCalled();
 });
+
+test('the touch receiver read hands the runner a signal that the request or the read can abort', async () => {
+  for (const abortRequest of [true, false]) {
+    const request = new AbortController();
+    const read = new AbortController();
+    let runnerSignal: AbortSignal | undefined;
+    readAppleRunnerTouchReceiver.mockImplementation(async (...args: unknown[]) => {
+      runnerSignal = (args[4] as { signal?: AbortSignal }).signal;
+      return { receiverRead: 'failed' };
+    });
+
+    await bind(request.signal).readTouchReceiver({
+      target: { node: TARGET_NODE, point: { x: 201, y: 232 } },
+      appBundleId: APP,
+      signal: read.signal,
+    });
+    expect(runnerSignal?.aborted).toBe(false);
+    (abortRequest ? request : read).abort();
+    expect(runnerSignal?.aborted).toBe(true);
+  }
+});

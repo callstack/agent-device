@@ -14,7 +14,7 @@ import {
   resetGetRuntimeFixture,
 } from '../../__tests__/interaction-get-runtime-fixture.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { TVOS_SIMULATOR } from '@agent-device/test-kit';
+import { IOS_DEVICE, IPADOS_SIMULATOR, TVOS_SIMULATOR } from '@agent-device/test-kit';
 import { makeSession } from './__tests__/interaction-touch-fixtures.ts';
 
 // What the shared runtime dispatch hands the command surface: the tapped point and the recorded
@@ -180,4 +180,21 @@ test('press @ref hands the command surface no touch receiver hook off an iPhone 
   expect(response?.ok).toBe(true);
   expect(touchSurfaceConfigs.at(-1)?.backend.probeTouchReceiver).toBeUndefined();
   expect(mockReadTouchReceiver).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['a physical iPhone', IOS_DEVICE],
+  ['an iPad', IPADOS_SIMULATOR],
+])('press @ref hands the command surface a touch receiver hook on %s', async (_name, device) => {
+  const sessionStore = offscreenRefSessionStore(device);
+  elementReadFixtureState.readTouchReceiverAvailable = true;
+  mockReadTouchReceiver.mockResolvedValue({ kind: 'target' });
+
+  const response = await runInteraction(sessionStore, RESCUE_ROUTE_SESSION, 'press', ['@e2']);
+
+  expect(response?.ok).toBe(true);
+  const probe = touchSurfaceConfigs.at(-1)?.backend.probeTouchReceiver;
+  expect(probe).toBeDefined();
+  await expect(probe!({}, TOUCH_RECEIVER_TARGET)).resolves.toEqual({ kind: 'target' });
+  expect(mockReadTouchReceiver).toHaveBeenCalledTimes(1);
 });
