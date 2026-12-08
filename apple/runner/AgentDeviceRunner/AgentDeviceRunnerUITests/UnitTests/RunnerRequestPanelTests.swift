@@ -573,7 +573,7 @@ extension RunnerTests {
       let failureCountBefore = currentXCTestFailureCount()
 
       XCTAssertThrowsError(try resolvedTouchVisualizationFrame(app: app, x: 20, y: 30)) {
-        XCTAssertTrue($0 is RunnerCoordinateRefusal, "\($0)")
+        XCTAssertEqual(($0 as? RunnerUnsupportedOperationRefusal)?.kind, .coordinate, "\($0)")
       }
 
       XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))

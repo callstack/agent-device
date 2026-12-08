@@ -591,8 +591,8 @@ extension RunnerTests {
     defer { XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore)) }
     for (name, gesture) in refusals {
       XCTAssertThrowsError(try gesture(), name) { error in
-        XCTAssertTrue(error is RunnerCoordinateRefusal, "\(name): \(error)")
-        XCTAssertNotNil((error as? RunnerCoordinateRefusal)?.hint, name)
+        XCTAssertEqual((error as? RunnerUnsupportedOperationRefusal)?.kind, .coordinate, "\(name): \(error)")
+        XCTAssertNotNil((error as? RunnerUnsupportedOperationRefusal)?.hint, name)
       }
     }
     XCTAssertEqual(RunnerCoordinatePressCounter.presses, 0)
@@ -1026,8 +1026,9 @@ extension RunnerTests {
     line: UInt = #line
   ) {
     XCTAssertThrowsError(try tap(), file: file, line: line) { error in
+      XCTAssertEqual((error as? RunnerUnsupportedOperationRefusal)?.kind, .gestureNotSent, file: file, line: line)
       XCTAssertEqual(
-        (error as? RunnerGestureNotSent)?.message,
+        (error as? RunnerUnsupportedOperationRefusal)?.message,
         Self.simulatorHIDTapRefusal(reason: "the display size could not be read").message,
         file: file,
         line: line

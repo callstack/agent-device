@@ -44,7 +44,7 @@ extension RunnerTests {
       ("deadline", { nil }, .unsupported(message: "synthesized gesture deadline expired before dispatch", hint: nil)),
       ("unsupported", { .unsupported(message: "forced", hint: "forced hint") }, .unsupported(message: "forced", hint: "forced hint")),
       ("notDispatched", { .notDispatched(message: "forced", hint: "forced hint") }, .notDispatched(message: "forced", hint: "forced hint")),
-      ("notSent", { throw RunnerGestureNotSent(message: "forced", hint: "forced hint") }, .unsupported(message: "forced", hint: "forced hint")),
+      ("notSent", { throw RunnerUnsupportedOperationRefusal(kind: .gestureNotSent, message: "forced", hint: "forced hint") }, .unsupported(message: "forced", hint: "forced hint")),
     ]
     for refusal in refusals {
       guard case .refused(_, let outcome) = try performSynthesizedGesture(refusal.synthesize) else {
