@@ -1,7 +1,11 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
 import { dumpAppleNetworkTraffic } from './runtime.ts';
 
 const simulator: DeviceInfo = {
@@ -105,6 +109,57 @@ test('preserves the simulator no-HTTP explanation after recovery returns app lin
   expect(result.notes).toEqual([
     expect.stringContaining('none looked like HTTP traffic'),
     expect.stringContaining('No HTTP(s) entries were found in recent iOS simulator app logs'),
+  ]);
+});
+
+test.each([
+  ['routes an empty dump of a React Native app to react-devtools', ['hermesvm.framework'], true],
+  ['keeps the plain explanation for an app without React Native', ['Other.framework'], false],
+])('%s', async (_label, frameworks, reactNative) => {
+  const appPath = await mkdtemp(path.join(tmpdir(), 'ad-net-app-'));
+  for (const name of frameworks)
+    await mkdir(path.join(appPath, 'Frameworks', name), { recursive: true });
+  const runSimctl = vi.fn(async (request: { args: readonly string[] }) =>
+    request.args.includes('get_app_container')
+      ? { stdout: `${appPath}\n`, stderr: '', exitCode: 0 }
+      : { stdout: '', stderr: '', exitCode: 0 },
+  );
+  try {
+    const result = await dumpAppleNetworkTraffic(
+      host({ runSimctl }),
+      simulator,
+      input({ appLogSnapshot: { state: 'active', startedAt: 1_000 } }),
+      new AbortController().signal,
+    );
+
+    if (result.source !== 'app-log') throw new Error('expected app-log result');
+    const routed = result.notes.some((note) => note.includes('react-devtools inspect'));
+    expect(routed).toBe(reactNative);
+    expect(runSimctl).toHaveBeenCalledWith(
+      expect.objectContaining({ args: ['get_app_container', 'sim-1', 'com.example.app', 'app'] }),
+      expect.any(AbortSignal),
+    );
+  } finally {
+    await rm(appPath, { recursive: true, force: true });
+  }
+});
+
+test('a simulator log history that times out degrades the dump instead of failing it', async () => {
+  const runSimctl = vi.fn(async () => {
+    throw new AppError('COMMAND_FAILED', 'xcrun timed out after 4000ms', { timeoutMs: 4_000 });
+  });
+  const result = await dumpAppleNetworkTraffic(
+    host({ runSimctl }),
+    simulator,
+    input({ appLogSnapshot: { state: 'active', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toEqual([]);
+  expect(result.notes).toEqual([
+    expect.stringContaining('did not answer within 4 s'),
+    expect.stringContaining('No HTTP(s) entries were found'),
   ]);
 });
 
