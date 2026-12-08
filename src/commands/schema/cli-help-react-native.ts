@@ -73,7 +73,7 @@ Wrong or stale value:
     agent-device react-devtools inspect @c12
   Add --metro-port <port> when Metro does not run on 8081.
   On iOS, network dump reads the app log, which holds no response bodies unless the app logs them. An empty dump does not prove a request was not made.
-  Read JS globals with help cdp (runtime eval).
+  Read JS values with help cdp (runtime eval).
   Fallback for debuggable builds on a local simulator or emulator, not a remote lease: read the AsyncStorage 1.x/2.x files.
     iOS: Library/Application Support/<bundle-id>/RCTAsyncLocalStorage_V1 in xcrun simctl get_app_container <udid> <bundle-id> data
     Android: databases/RKStorage through adb shell run-as <package>

@@ -315,7 +315,11 @@ test('inspection expands a cut-off object once so a nested response value prints
       return {
         type: 'hydrated-path',
         path,
-        value: { data: { amount: 3950, currency: 'USD' }, cleaned: [], unserializable: [] },
+        value: {
+          data: { amount: 3950, currency: 'USD', format: { type: 'function' } },
+          cleaned: [['hooks', 0, 'value', 'price', 'format']],
+          unserializable: [],
+        },
       };
     },
   });
@@ -327,10 +331,14 @@ test('inspection expands a cut-off object once so a nested response value prints
   const hooks = inspected.elements['3']?.hooks;
   assert.deepEqual(hooks?.data[0]?.value, {
     id: 'p1',
-    price: { amount: 3950, currency: 'USD' },
+    price: { amount: 3950, currency: 'USD', format: { type: 'function' } },
     onPress: { type: 'function' },
   });
-  assert.deepEqual(hooks?.cleaned, [[0, 'value', 'onPress']]);
+  // The expanded value's own cut-off paths keep their position, minus the section name.
+  assert.deepEqual(JSON.parse(JSON.stringify(hooks?.cleaned)), [
+    [0, 'value', 'onPress'],
+    [0, 'value', 'price', 'format'],
+  ]);
   // The function placeholder is not fetched: only objects and arrays expand. The path arrays come
   // from the app's realm, so they are compared as JSON.
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [

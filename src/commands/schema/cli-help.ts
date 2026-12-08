@@ -263,7 +263,7 @@ Focus and visual truth:
     summary: 'React Native components, props/state/hooks, and render profiling',
     body: `agent-device help react-devtools
 
-Use this for React Native internals the accessibility tree cannot show: the component tree, a component's props, state, hooks, and owners (the value a screen received, such as a parsed API response), errors and warnings components logged while rendering, and render performance (slow renders, rerenders and their causes, commits over a 16 ms frame).
+Use this for React Native internals the accessibility tree cannot show: the component tree, a component's props and state (including the value a screen received, such as a parsed API response), hooks, and owners, errors and warnings components logged while rendering, and render performance (slow renders, rerenders and their causes, commits over a 16 ms frame).
 
 Components:
   agent-device react-devtools tree [@ref|Name] [--depth 8] [--limit 60]

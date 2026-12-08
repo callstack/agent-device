@@ -357,10 +357,11 @@ export const REACT_DEVTOOLS_RUNTIME_SOURCE = String.raw`
    * array once, up to EXPANDED_VALUES, so a nested value such as a parsed response prints its fields.
    * State and hooks go first: they hold what a screen received, and props often hold navigation
    * helpers. A hydrated-path answer is only valid right after the full inspection of the element.
+   * The backend roots every path at the element, so the section name leads each cleaned path.
    */
   function expandPlaceholders(ri, id, value) {
     var budget = EXPANDED_VALUES;
-    ['state', 'hooks', 'props'].forEach(function (section) {
+    ['state', 'hooks', 'props', 'context'].forEach(function (section) {
       var record = value && value[section];
       if (!record || !Array.isArray(record.cleaned)) return;
       record.cleaned.slice().forEach(function (path) {

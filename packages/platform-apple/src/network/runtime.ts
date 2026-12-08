@@ -1,20 +1,15 @@
 import type { NetworkDump } from '@agent-device/contracts/network-traffic';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import type {
-  HostCommandResult,
-  ScopedSimctlArgs,
-} from '@agent-device/contracts/platform-runtime-host';
+import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import {
   mergeNetworkScans,
   readRecentNetworkTrafficFromText,
   type NetworkScan,
 } from '@agent-device/capture-kit';
-import path from 'node:path';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
-import { hostFileStat } from '@agent-device/host-kit/host-file';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
-import { readSimctlContainerPath, scopeSimctlArgsForDevice } from '../core/simctl.ts';
+import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
 import { backendForAppleDevice } from '../logs/backend.ts';
 
 export async function dumpAppleNetworkTraffic(
@@ -40,11 +35,7 @@ export async function dumpAppleNetworkTraffic(
   }
   appendLifecycleNote(notes, device, input);
   appendUnnamedRequestNote(notes, scan.dump);
-  if (scan.dump.entries.length === 0) {
-    notes.push(noEntriesNote(device));
-    if (await bundlesReactNative(host, device, input, signal))
-      notes.push(REACT_NATIVE_NO_ENTRIES_NOTE);
-  }
+  if (scan.dump.entries.length === 0) notes.push(noEntriesNote(device));
   return Object.freeze({
     source: 'app-log',
     backend,
@@ -116,8 +107,16 @@ async function recoverSimulatorTraffic(
       ? ['--start', `@${Math.floor(startedAt / 1000)}`]
       : ['--last', '5m']),
   ]);
-  const result = await readSimctl(host, args, 4_000, signal);
-  if (!result) return 'timed-out';
+  let result: HostCommandResult;
+  try {
+    result = await host.appleTools.run(
+      { tool: 'simctl', args, allowFailure: true, timeoutMs: 4_000 },
+      signal,
+    );
+  } catch (error) {
+    if (isCommandTimeoutError(error)) return 'timed-out';
+    throw error;
+  }
   if (result.exitCode !== 0 || !result.stdout.trim()) return undefined;
   const lines = result.stdout
     .split('\n')
@@ -140,27 +139,6 @@ async function recoverSimulatorTraffic(
 
 const RECOVERY_TIMED_OUT_NOTE =
   'The iOS simulator log history (simctl log show) did not answer within 4 s, so this dump covers only the live session app log.';
-
-/**
- * A best-effort simctl read: undefined when it ran out of time, so a slow host degrades the dump
- * to what it already has instead of failing it.
- */
-async function readSimctl(
-  host: PlatformRuntimeHost,
-  args: ScopedSimctlArgs,
-  timeoutMs: number,
-  signal: AbortSignal,
-): Promise<HostCommandResult | undefined> {
-  try {
-    return await host.appleTools.run(
-      { tool: 'simctl', args, allowFailure: true, timeoutMs },
-      signal,
-    );
-  } catch (error) {
-    if (isCommandTimeoutError(error)) return undefined;
-    throw error;
-  }
-}
 
 function buildPredicate(appBundleId: string): string {
   const value = appBundleId.replaceAll('\\', String.raw`\\`).replaceAll('"', String.raw`\"`);
@@ -214,48 +192,15 @@ function appendLifecycleNote(notes: string[], device: DeviceInfo, input: Network
   }
 }
 
-const REACT_NATIVE_NO_ENTRIES_NOTE =
-  'This app bundles React Native, and the app log holds no response bodies. To read the value a screen received, run react-devtools find <Screen>, then react-devtools inspect @c<id>: its props and state hold the parsed response (help react-devtools).';
-
-/** React Native ships its JavaScript engine (Hermes) or React itself as an embedded framework. */
-const REACT_NATIVE_FRAMEWORKS = ['hermesvm.framework', 'hermes.framework', 'React.framework'];
-
-/**
- * Whether the session app on a local iOS simulator embeds a React Native runtime, read from the
- * installed bundle. An app this cannot read counts as not React Native.
- */
-async function bundlesReactNative(
-  host: PlatformRuntimeHost,
-  device: DeviceInfo,
-  input: NetworkDumpInput,
-  signal: AbortSignal,
-): Promise<boolean> {
-  if (!isIosFamily(device) || device.kind !== 'simulator' || !input.appBundleId) return false;
-  const container = await readSimctl(
-    host,
-    scopeSimctlArgsForDevice(device, ['get_app_container', device.id, input.appBundleId, 'app']),
-    2_000,
-    signal,
-  );
-  const appPath = container?.exitCode === 0 ? readSimctlContainerPath(container.stdout) : undefined;
-  if (!appPath) return false;
-  const found = await Promise.all(
-    REACT_NATIVE_FRAMEWORKS.map((name) =>
-      hostFileStat(path.join(appPath, 'Frameworks', name)).then(
-        (stat) => stat.isDirectory(),
-        () => false,
-      ),
-    ),
-  );
-  return found.includes(true);
-}
+const READ_RESPONSE_VALUE_HINT =
+  'The app log holds no response bodies. For a React Native app, read the value a screen received with react-devtools find <Screen>, then react-devtools inspect @c<id> (help react-devtools).';
 
 function noEntriesNote(device: DeviceInfo): string {
   if (isIosFamily(device) && device.kind === 'simulator') {
-    return 'No HTTP(s) entries were found in recent iOS simulator app logs. If the app only emits non-HTTP diagnostics, inspect logs path or add app-side URLSession/network logging for per-request timing and payload details.';
+    return `No HTTP(s) entries were found in recent iOS simulator app logs. If the app only emits non-HTTP diagnostics, inspect logs path or add app-side URLSession/network logging for per-request timing and payload details. ${READ_RESPONSE_VALUE_HINT}`;
   }
   if (isIosFamily(device)) {
-    return 'No HTTP(s) entries were found in recent iOS device app logs. iOS network dump only sees what the app emits into Unified Logging for this process.';
+    return `No HTTP(s) entries were found in recent iOS device app logs. iOS network dump only sees what the app emits into Unified Logging for this process. ${READ_RESPONSE_VALUE_HINT}`;
   }
   return 'No HTTP(s) entries were found in recent session app logs.';
 }
