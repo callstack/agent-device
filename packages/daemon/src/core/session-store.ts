@@ -1,5 +1,6 @@
 import {
   resolveSessionDir,
+  resolveSessionNetworkCapturePath,
   resolveSessionAppLogPath,
   resolveSessionAppLogPidPath,
 } from '@agent-device/daemon-contracts/session-artifact-paths';
@@ -176,7 +177,26 @@ export class SessionStore {
       });
     }
     this.runtimeHints.delete(ref.address);
+    this.removeNetworkCapture(ref.address);
     return this.sessions.delete(ref.address);
+  }
+
+  /**
+   * Every session end comes through `retire`, so the network capture published for the session ends
+   * here: its worker exits once the record is gone.
+   */
+  private removeNetworkCapture(address: string): void {
+    try {
+      fs.rmSync(resolveSessionNetworkCapturePath(this.resolveSessionDir(address)), {
+        force: true,
+      });
+    } catch (error) {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'session_network_capture_remove_failed',
+        data: { session: address, error: String(error) },
+      });
+    }
   }
 
   listRetainedExecutionHosts(leaseId: string): RetainedExecutionHost[] {

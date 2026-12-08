@@ -193,15 +193,6 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
 
-### `network`
-
-| Reason | Meaning |
-| --- | --- |
-| `react_native_dev_server_unresolved` | No dev server answered at the session's dev-server address when the capture started. |
-| `react_native_runtime_not_found` | The dev server lists no React Native runtime for the session's app. |
-| `react_native_single_debugger` | The runtime serves one debugger at a time; holding it would detach the developer's debugger. |
-| `react_native_network_domain_unavailable` | The runtime refused `Network.enable`: React Native before 0.83, or several hosts registered. |
-
 ### `open`
 
 | Reason | Meaning |

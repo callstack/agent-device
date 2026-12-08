@@ -1,11 +1,10 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
-  CAPTURE_MAX_REQUESTS,
-  NETWORK_MAX_PAYLOAD_CHARS,
-  NetworkRequestLog,
-  networkDumpEntries,
-} from './cdp-network-log.ts';
+  NETWORK_CAPTURE_MAX_PAYLOAD_CHARS,
+  NETWORK_CAPTURE_MAX_REQUESTS,
+} from '@agent-device/contracts/session-network-capture';
+import { NetworkRequestLog } from './cdp-network-log.ts';
 
 // Event shapes as React Native 0.86 sends them over the dev server's inspector proxy.
 function sent(requestId: string, url: string, seconds = 1796741559.082, extra = {}) {
@@ -41,7 +40,33 @@ const DETAIL_BODY = JSON.stringify({
   price: { amount: 3950, currency: 'USD' },
 });
 
-test('the duration uses the monotonic timestamp, and the shown time uses wallTime', () => {
+test('a finished request asks for its body, and the log keeps the decoded response', () => {
+  const log = new NetworkRequestLog();
+  assert.equal(log.apply(sent('r1', 'http://127.0.0.1:8797/products/p1')), undefined);
+  log.apply({ method: 'Network.requestWillBeSentExtraInfo', params: { requestId: 'r1' } });
+  assert.equal(log.apply(received('r1')), undefined);
+  assert.equal(log.apply(finished('r1')), 'r1');
+  log.attachBody('r1', { body: Buffer.from(DETAIL_BODY).toString('base64'), base64Encoded: true });
+
+  assert.deepEqual(log.list(), [
+    {
+      requestId: 'r1',
+      url: 'http://127.0.0.1:8797/products/p1',
+      method: 'GET',
+      startedAt: 1796741559082,
+      startedTimestamp: 1796741559082,
+      endedTimestamp: 1796741559089,
+      status: 200,
+      mimeType: 'application/json',
+      requestHeaders: undefined,
+      responseHeaders: { 'Content-Type': 'application/json' },
+      requestBody: undefined,
+      responseBody: DETAIL_BODY,
+    },
+  ]);
+});
+
+test('the duration clock is the monotonic timestamp, and the shown time is wallTime', () => {
   const log = new NetworkRequestLog();
   log.apply({
     method: 'Network.requestWillBeSent',
@@ -53,70 +78,43 @@ test('the duration uses the monotonic timestamp, and the shown time uses wallTim
     },
   });
   log.apply(finished('r1', 5_000.265));
-
-  const [entry] = networkDumpEntries(log.list(), { limit: 1, include: 'summary' });
-  assert.equal(entry?.timestamp, new Date(1796741559082).toISOString());
-  assert.equal(entry?.durationMs, 15);
+  const [request] = log.list();
+  assert.equal(request?.startedAt, 1796741559082);
+  assert.equal((request?.endedTimestamp ?? 0) - (request?.startedTimestamp ?? 0), 15);
 });
 
-test('a finished request asks for its body, and the dump shows the decoded response', () => {
-  const log = new NetworkRequestLog();
-  assert.equal(log.apply(sent('r1', 'http://127.0.0.1:8797/products/p1')), undefined);
-  log.apply({ method: 'Network.requestWillBeSentExtraInfo', params: { requestId: 'r1' } });
-  assert.equal(log.apply(received('r1')), undefined);
-  assert.equal(log.apply(finished('r1')), 'r1');
-  log.attachBody('r1', { body: Buffer.from(DETAIL_BODY).toString('base64'), base64Encoded: true });
-
-  assert.deepEqual(networkDumpEntries(log.list(), { limit: 25, include: 'body' }), [
-    {
-      url: 'http://127.0.0.1:8797/products/p1',
-      method: 'GET',
-      timestamp: new Date(1796741559082).toISOString(),
-      status: 200,
-      durationMs: 7,
-      responseBody: DETAIL_BODY,
-    },
-  ]);
-});
-
-test('include picks headers, bodies, or both, and summary shows neither', () => {
-  const log = new NetworkRequestLog();
+test('redaction covers the URL, header values, and bodies before the log keeps them', () => {
+  const log = new NetworkRequestLog((text) => text.replaceAll(/tok-\w+/g, '[REDACTED]'));
   log.apply(
-    sent('r1', 'http://api.test/cart', 1, {
+    sent('r1', 'http://api.test/session?token=tok-abc', 1, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      postData: '{"id":"p1"}',
+      headers: { Authorization: 'Bearer tok-abc' },
+      postData: '{"refresh":"tok-def"}',
     }),
   );
-  log.apply(received('r1'));
-  log.apply(finished('r1', 1.5));
-  log.attachBody('r1', { body: '{"ok":true}', base64Encoded: false });
-  const [summary] = networkDumpEntries(log.list(), { limit: 1, include: 'summary' });
-  const [headers] = networkDumpEntries(log.list(), { limit: 1, include: 'headers' });
-  const [all] = networkDumpEntries(log.list(), { limit: 1, include: 'all' });
-  assert.equal(summary?.requestHeaders, undefined);
-  assert.equal(summary?.responseBody, undefined);
-  assert.deepEqual(headers?.requestHeaders, { 'Content-Type': 'application/json' });
-  assert.equal(headers?.requestBody, undefined);
-  assert.equal(all?.requestBody, '{"id":"p1"}');
-  assert.equal(all?.responseBody, '{"ok":true}');
-  assert.deepEqual(all?.responseHeaders, { 'Content-Type': 'application/json' });
+  log.apply({
+    method: 'Network.responseReceived',
+    params: {
+      requestId: 'r1',
+      response: { status: 200, mimeType: 'application/json', headers: { 'Set-Cookie': 'tok-ghi' } },
+    },
+  });
+  log.apply(finished('r1', 2));
+  log.attachBody('r1', { body: '{"access":"tok-jkl"}', base64Encoded: false });
+  assert.doesNotMatch(JSON.stringify(log.list()), /tok-/);
 });
 
-test('the newest requests come first, and the log keeps only the newest ones', () => {
+test('the log keeps only the newest requests and counts the dropped ones', () => {
   const log = new NetworkRequestLog();
-  for (let index = 0; index < CAPTURE_MAX_REQUESTS + 3; index += 1) {
+  for (let index = 0; index < NETWORK_CAPTURE_MAX_REQUESTS + 3; index += 1) {
     log.apply(sent(`r${index}`, `http://api.test/${index}`));
   }
   assert.equal(log.dropped, 3);
-  assert.equal(log.list().length, CAPTURE_MAX_REQUESTS);
-  assert.deepEqual(
-    networkDumpEntries(log.list(), { limit: 2, include: 'summary' }).map((entry) => entry.url),
-    [`http://api.test/${CAPTURE_MAX_REQUESTS + 2}`, `http://api.test/${CAPTURE_MAX_REQUESTS + 1}`],
-  );
+  assert.equal(log.list().length, NETWORK_CAPTURE_MAX_REQUESTS);
+  assert.equal(log.list()[0]?.url, 'http://api.test/3');
 });
 
-test('binary bodies are described, long bodies are cut, and failures are labelled', () => {
+test('binary bodies are described, long bodies are cut, and failures are kept', () => {
   const log = new NetworkRequestLog();
   log.apply(sent('img', 'http://api.test/photo.png'));
   log.apply(received('img', 200, 'image/png'));
@@ -125,20 +123,23 @@ test('binary bodies are described, long bodies are cut, and failures are labelle
   log.apply(sent('big', 'http://api.test/list'));
   log.apply(received('big'));
   log.apply(finished('big'));
-  log.attachBody('big', { body: 'x'.repeat(NETWORK_MAX_PAYLOAD_CHARS + 10), base64Encoded: false });
+  log.attachBody('big', {
+    body: 'x'.repeat(NETWORK_CAPTURE_MAX_PAYLOAD_CHARS + 10),
+    base64Encoded: false,
+  });
   log.apply(sent('down', 'http://api.test/down'));
   log.apply({
     method: 'Network.loadingFailed',
     params: { requestId: 'down', timestamp: 1796741560, errorText: 'net::ERR_FAILED' },
   });
-  log.apply(sent('slow', 'http://api.test/slow'));
 
-  const [slow, down, big, img] = networkDumpEntries(log.list(), { limit: 4, include: 'body' });
+  const [img, big, down] = log.list();
   assert.equal(img?.responseBody, '<image/png body, 3 bytes>');
-  assert.equal(big?.responseBody?.endsWith('...<truncated>'), true);
-  assert.equal(big?.responseBody?.length, NETWORK_MAX_PAYLOAD_CHARS + '...<truncated>'.length);
-  assert.deepEqual(down?.metadata, { failure: 'net::ERR_FAILED' });
-  assert.deepEqual(slow?.metadata, { pending: true });
+  assert.equal(
+    big?.responseBody?.length,
+    NETWORK_CAPTURE_MAX_PAYLOAD_CHARS + '...<truncated>'.length,
+  );
+  assert.equal(down?.failure, 'net::ERR_FAILED');
 });
 
 test('a redirect hop replaces the earlier hop of the same request', () => {

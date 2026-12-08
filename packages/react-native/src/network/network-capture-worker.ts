@@ -1,13 +1,16 @@
+import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { settleWithin } from '@agent-device/host-kit/settle-within';
-import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
-  readMetroSessionAppTarget,
-  readMetroSessionRuntime,
-  type MetroSessionScope,
-} from '../metro/metro-session-hints.ts';
-import { resolveMetroReloadServerUrl } from '../metro/metro-dev-server-discovery.ts';
-import { resolveMetroServerUrl } from '../metro/metro-reload-endpoints.ts';
+  appLogRedactionPatterns,
+  redactAppLogText,
+} from '@agent-device/host-kit/app-log-redaction';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
+import {
+  NETWORK_CAPTURE_HEARTBEAT_MS,
+  type NetworkCaptureEndReason,
+  type SessionNetworkCapture,
+} from '@agent-device/contracts/session-network-capture';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   debuggerUrlOn,
   InspectorProtocolError,
@@ -17,169 +20,134 @@ import {
   type MetroInspectorTarget,
 } from '../react-devtools/metro-inspector.ts';
 import { NetworkRequestLog } from './cdp-network-log.ts';
-import {
-  CAPTURE_HEARTBEAT_MS,
-  NETWORK_CAPTURE_REASONS,
-  readNetworkCaptureLastRead,
-  readNetworkCaptureRecord,
-  writeNetworkCaptureRecord,
-  type NetworkCaptureReason,
-  type NetworkCaptureRecord,
-} from './network-capture-state.ts';
+import { readNetworkCaptureRecord, writeNetworkCaptureRecord } from './network-capture-state.ts';
 
-/** How long a capture looks for a runtime that never showed up before it gives up. */
+/** How long a capture looks for a runtime that never showed up before it gives up and leaves. */
 const SEARCH_TIMEOUT_MS = 60_000;
-/** A capture nobody read for this long ends; the next dump or open starts a new one. */
-const IDLE_TIMEOUT_MS = 60 * 60_000;
+/**
+ * A backstop for a session whose end never removed the record, such as after a daemon crash: the
+ * worker exits after this long without network activity.
+ */
+const INACTIVITY_TIMEOUT_MS = 60 * 60_000;
 const WRITE_DEBOUNCE_MS = 100;
 
 export type NetworkCaptureWorkerInput = {
-  scope: MetroSessionScope;
+  capturePath: string;
   token: string;
   host: HostEnvironment;
 };
 
 class CaptureSuperseded extends Error {}
 
+type CaptureRun = {
+  record: SessionNetworkCapture;
+  log: NetworkRequestLog;
+  publish: () => void;
+  remove: () => void;
+  lastActivity: number;
+};
+
 /**
  * Holds the CDP `Network` domain enabled on the session app's React Native runtime and publishes
  * what it reports. React Native records nothing while no debugger has `Network` enabled, so only a
  * connection held from before a request can show it. The worker reconnects after an app relaunch
- * and exits when a stop or a new start replaces its record, when its runtime never appears, or
- * when nobody reads the capture for a long time.
+ * and exits when its record is removed (the session ended) or replaced (a new start), when its
+ * runtime never appears, or after the inactivity backstop.
  */
 export async function runNetworkCaptureWorker(input: NetworkCaptureWorkerInput): Promise<void> {
-  const initial = readNetworkCaptureRecord(input.scope);
+  const initial = readNetworkCaptureRecord(input.capturePath);
   if (!initial || initial.token !== input.token) return;
-  const record: NetworkCaptureRecord = { ...initial, pid: process.pid };
-  const log = new NetworkRequestLog(record.requests, record.dropped);
-  const publish = (): void => {
-    const current = readNetworkCaptureRecord(input.scope);
-    if (!current || current.token !== input.token) throw new CaptureSuperseded();
-    writeNetworkCaptureRecord(input.scope, {
-      ...record,
-      heartbeatAt: Date.now(),
-      requests: log.list(),
-      dropped: log.dropped,
-    });
+  const patterns = appLogRedactionPatterns(input.host.env);
+  const log = new NetworkRequestLog((text) => redactAppLogText(text, patterns));
+  const record: SessionNetworkCapture = { ...initial };
+  const run: CaptureRun = {
+    record,
+    log,
+    lastActivity: Date.now(),
+    remove: () => {
+      if (readNetworkCaptureRecord(input.capturePath)?.token === input.token) {
+        fs.rmSync(input.capturePath, { force: true });
+      }
+    },
+    publish: () => {
+      const current = readNetworkCaptureRecord(input.capturePath);
+      if (!current || current.token !== input.token) throw new CaptureSuperseded();
+      writeNetworkCaptureRecord(input.capturePath, {
+        ...record,
+        heartbeatAt: Date.now(),
+        requests: log.list(),
+        dropped: log.dropped,
+      });
+    },
   };
   try {
-    publish();
-    await captureUntilDone(input, record, log, publish);
+    run.publish();
+    await captureUntilDone(run);
   } catch (error) {
     if (!(error instanceof CaptureSuperseded)) throw error;
   }
 }
 
-async function captureUntilDone(
-  input: NetworkCaptureWorkerInput,
-  record: NetworkCaptureRecord,
-  log: NetworkRequestLog,
-  publish: () => void,
-): Promise<void> {
-  const devServer = { url: undefined as URL | undefined };
-  while (!isIdle(input.scope, record)) {
-    const attempt = await attachOnce(input, devServer, record, log, publish);
+async function captureUntilDone(run: CaptureRun): Promise<void> {
+  const { record } = run;
+  while (Date.now() - run.lastActivity <= INACTIVITY_TIMEOUT_MS) {
+    const attempt = await attachOnce(run);
     if (attempt.kind === 'refused') {
       record.state = 'unavailable';
       record.reason = attempt.reason;
-      publish();
+      run.publish();
       return;
     }
-    if (attempt.kind === 'not-found') {
-      record.reason = attempt.reason;
-      if (
-        record.capturingSince === undefined &&
-        Date.now() - record.startedAt > SEARCH_TIMEOUT_MS
-      ) {
-        record.state = 'unavailable';
-        publish();
-        return;
-      }
+    if (
+      attempt.kind === 'not-found' &&
+      record.capturingSince === undefined &&
+      Date.now() - record.startedAt > SEARCH_TIMEOUT_MS
+    ) {
+      // No React Native runtime for this app, such as a native app opened while a dev server runs:
+      // the session keeps no trace of the capture.
+      run.remove();
+      return;
     }
     record.state = 'searching';
-    publish();
-    await delay(CAPTURE_HEARTBEAT_MS);
+    run.publish();
+    await delay(NETWORK_CAPTURE_HEARTBEAT_MS);
   }
 }
 
 type AttachOutcome =
   | { kind: 'ended' }
-  | { kind: 'not-found'; reason: NetworkCaptureReason }
-  | { kind: 'refused'; reason: NetworkCaptureReason };
+  | { kind: 'not-found' }
+  | { kind: 'refused'; reason: NetworkCaptureEndReason };
 
-/**
- * The session's dev server: its binding, else the address the app reports, else the default
- * address. It never sweeps this machine's listening ports: `open` starts a capture for every app,
- * and a sweep would send HTTP to ports that other tools own, such as the forwarded socket of the
- * Android snapshot helper. The default address is safe to read, because the capture attaches only
- * to a runtime with the session app's id.
- */
-async function resolveDevServer(input: NetworkCaptureWorkerInput): Promise<URL> {
-  const options = { ...input.scope, host: input.host };
-  const target = {
-    runtime: readMetroSessionRuntime(options),
-    app: readMetroSessionAppTarget(options),
-    host: input.host,
-  };
-  try {
-    const resolved = await resolveMetroReloadServerUrl({
-      ...target,
-      probe: { listListeningSockets: async () => [] },
-    });
-    return resolved.serverUrl;
-  } catch {
-    return resolveMetroServerUrl(target);
-  }
-}
-
-async function attachOnce(
-  input: NetworkCaptureWorkerInput,
-  devServer: { url: URL | undefined },
-  record: NetworkCaptureRecord,
-  log: NetworkRequestLog,
-  publish: () => void,
-): Promise<AttachOutcome> {
-  devServer.url ??= await resolveDevServer(input);
-  const serverUrl = devServer.url;
+async function attachOnce(run: CaptureRun): Promise<AttachOutcome> {
+  const serverUrl = new URL(run.record.serverUrl);
   let targets;
   try {
     targets = await listMetroInspectorTargets(serverUrl);
   } catch {
-    // An app opened with no dev server answering is not a development build, so that answer is
-    // final. After an attach, the server went away or moved; look it up again on the next attempt.
-    if (record.capturingSince === undefined) {
-      return { kind: 'refused', reason: NETWORK_CAPTURE_REASONS.devServerUnresolved.reason };
-    }
-    devServer.url = undefined;
-    return { kind: 'not-found', reason: NETWORK_CAPTURE_REASONS.noRuntime.reason };
+    // The dev server restarts or moves away; keep looking at the address the session uses.
+    return { kind: 'not-found' };
   }
-  const target = selectSessionRuntime(targets, record);
-  if (!target) return { kind: 'not-found', reason: NETWORK_CAPTURE_REASONS.noRuntime.reason };
+  const target = selectSessionRuntime(targets, run.record);
+  if (!target) return { kind: 'not-found' };
   if (target.reactNative?.capabilities?.supportsMultipleDebuggers !== true) {
-    return { kind: 'refused', reason: NETWORK_CAPTURE_REASONS.singleDebugger.reason };
+    return { kind: 'refused', reason: 'single-debugger' };
   }
   let session: InspectorSession;
   try {
     session = await InspectorSession.connect(debuggerUrlOn(serverUrl, target));
   } catch {
-    return { kind: 'not-found', reason: NETWORK_CAPTURE_REASONS.noRuntime.reason };
+    return { kind: 'not-found' };
   }
   try {
-    return await captureOn(session, serverUrl, record, log, input.scope, publish);
+    return await captureOn(session, run);
   } finally {
     session.close();
   }
 }
 
-async function captureOn(
-  session: InspectorSession,
-  serverUrl: URL,
-  record: NetworkCaptureRecord,
-  log: NetworkRequestLog,
-  scope: MetroSessionScope,
-  publish: () => void,
-): Promise<AttachOutcome> {
+async function captureOn(session: InspectorSession, run: CaptureRun): Promise<AttachOutcome> {
+  const { record, log } = run;
   let pendingWrite: NodeJS.Timeout | undefined;
   // A failed debounced publish (supersession or a write error) ends this attach and is rethrown.
   let publishFailure: unknown;
@@ -187,7 +155,7 @@ async function captureOn(
     pendingWrite ??= setTimeout(() => {
       pendingWrite = undefined;
       try {
-        publish();
+        run.publish();
       } catch (error) {
         publishFailure ??= error;
         session.close();
@@ -196,6 +164,7 @@ async function captureOn(
   };
   session.onEvent((event) => {
     if (!event.method.startsWith('Network.')) return;
+    run.lastActivity = Date.now();
     const finished = log.apply(event);
     schedulePublish();
     if (finished === undefined) return;
@@ -213,24 +182,24 @@ async function captureOn(
     if (publishFailure !== undefined) throw publishFailure;
     // Only the runtime's own refusal is final; a dropped or slow connection retries the attach.
     if (error instanceof InspectorProtocolError) {
-      return { kind: 'refused', reason: NETWORK_CAPTURE_REASONS.networkDomainUnavailable.reason };
+      return { kind: 'refused', reason: 'network-domain-unavailable' };
     }
     return { kind: 'ended' };
   }
   record.state = 'capturing';
   record.reason = undefined;
-  record.serverUrl = serverUrl.toString();
   record.capturingSince ??= Date.now();
+  run.lastActivity = Date.now();
   let open = true;
   void session.closed.then(() => {
     open = false;
   });
   try {
-    publish();
-    while (open && !isIdle(scope, record)) {
-      await settleWithin(() => session.closed, CAPTURE_HEARTBEAT_MS);
+    run.publish();
+    while (open && Date.now() - run.lastActivity <= INACTIVITY_TIMEOUT_MS) {
+      await settleWithin(() => session.closed, NETWORK_CAPTURE_HEARTBEAT_MS);
       if (publishFailure !== undefined) throw publishFailure;
-      if (open) publish();
+      if (open) run.publish();
     }
   } finally {
     if (pendingWrite) clearTimeout(pendingWrite);
@@ -246,7 +215,7 @@ async function captureOn(
  */
 export function selectSessionRuntime(
   targets: MetroInspectorTarget[],
-  record: Pick<NetworkCaptureRecord, 'appId' | 'deviceName'>,
+  record: Pick<SessionNetworkCapture, 'appId' | 'deviceName'>,
 ): MetroInspectorTarget | undefined {
   const filters = record.deviceName
     ? [{ appId: record.appId, device: record.deviceName }, { appId: record.appId }]
@@ -257,9 +226,4 @@ export function selectSessionRuntime(
     } catch {}
   }
   return undefined;
-}
-
-function isIdle(scope: MetroSessionScope, record: NetworkCaptureRecord): boolean {
-  const lastRead = readNetworkCaptureLastRead(scope) ?? 0;
-  return Date.now() - Math.max(record.startedAt, lastRead) > IDLE_TIMEOUT_MS;
 }

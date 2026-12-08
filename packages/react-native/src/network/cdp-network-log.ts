@@ -1,61 +1,25 @@
-import type { NetworkIncludeMode } from '@agent-device/kernel/contracts';
+import {
+  NETWORK_CAPTURE_MAX_PAYLOAD_CHARS,
+  NETWORK_CAPTURE_MAX_REQUESTS,
+  type CapturedRequest,
+} from '@agent-device/contracts/session-network-capture';
 import type { InspectorEvent } from '../react-devtools/metro-inspector.ts';
-
-/** One HTTP request the app's runtime reported through the CDP `Network` domain. */
-export type CapturedRequest = {
-  requestId: string;
-  url: string;
-  method?: string;
-  /** Unix epoch milliseconds, from the request's `wallTime`; only for display. */
-  startedAt?: number;
-  /**
-   * Milliseconds on the CDP `timestamp` clock, which the spec defines as monotonic. Durations
-   * subtract these two and never mix them with `startedAt`.
-   */
-  startedTimestamp?: number;
-  endedTimestamp?: number;
-  status?: number;
-  mimeType?: string;
-  requestHeaders?: Record<string, string>;
-  responseHeaders?: Record<string, string>;
-  requestBody?: string;
-  responseBody?: string;
-  /** The runtime's failure text, such as `net::ERR_FAILED`. */
-  failure?: string;
-};
-
-/** The entry shape `network dump` prints for a provider-backed source. */
-export type ReactNativeNetworkEntry = {
-  timestamp?: string;
-  method?: string;
-  url: string;
-  status?: number;
-  durationMs?: number;
-  requestHeaders?: Record<string, string>;
-  responseHeaders?: Record<string, string>;
-  requestBody?: string;
-  responseBody?: string;
-  metadata?: Record<string, unknown>;
-};
-
-export const CAPTURE_MAX_REQUESTS = 100;
-/** The same per-field cap the app-log reader applies, so both sources print the same way. */
-export const NETWORK_MAX_PAYLOAD_CHARS = 2048;
 
 const TEXT_MIME_PATTERN =
   /^(text\/|application\/(json|xml|javascript|x-www-form-urlencoded))|\+json|\+xml/i;
 
 /**
  * The bounded request log a capture keeps. It applies `Network` events in arrival order and keeps
- * the newest CAPTURE_MAX_REQUESTS requests.
+ * the newest NETWORK_CAPTURE_MAX_REQUESTS requests. `redact` runs over every URL, header value
+ * and body before the log keeps it, as the app-log writer does before it writes a line.
  */
 export class NetworkRequestLog {
   #requests = new Map<string, CapturedRequest>();
   #dropped = 0;
+  readonly #redact: (text: string) => string;
 
-  constructor(initial: readonly CapturedRequest[] = [], dropped = 0) {
-    for (const request of initial) this.#requests.set(request.requestId, { ...request });
-    this.#dropped = dropped;
+  constructor(redact: (text: string) => string = (text) => text) {
+    this.#redact = redact;
   }
 
   get dropped(): number {
@@ -77,7 +41,7 @@ export class NetworkRequestLog {
       const response = readRecord(params.response);
       request.status = readNumber(response?.status);
       request.mimeType = readString(response?.mimeType);
-      request.responseHeaders = readHeaders(response?.headers);
+      request.responseHeaders = this.#headers(response?.headers);
     } else if (event.method === 'Network.loadingFinished') {
       request.endedTimestamp = secondsToMs(params.timestamp);
       return requestId;
@@ -94,7 +58,9 @@ export class NetworkRequestLog {
     const record = readRecord(result);
     const body = readString(record?.body);
     if (!request || body === undefined) return;
-    request.responseBody = decodeBody(body, record?.base64Encoded === true, request.mimeType);
+    request.responseBody = clip(
+      this.#redact(decodeBody(body, record?.base64Encoded === true, request.mimeType)),
+    );
   }
 
   /** Requests in the order the app sent them. */
@@ -110,70 +76,51 @@ export class NetworkRequestLog {
     this.#requests.delete(requestId);
     this.#requests.set(requestId, {
       requestId,
-      url,
+      url: this.#redact(url),
       method: readString(request?.method),
       startedAt: secondsToMs(params.wallTime ?? params.timestamp),
       startedTimestamp: secondsToMs(params.timestamp),
-      requestHeaders: readHeaders(request?.headers),
-      requestBody: clip(readString(request?.postData) || undefined),
+      requestHeaders: this.#headers(request?.headers),
+      requestBody: clip(this.#optionalRedact(readString(request?.postData) || undefined)),
     });
-    while (this.#requests.size > CAPTURE_MAX_REQUESTS) {
+    while (this.#requests.size > NETWORK_CAPTURE_MAX_REQUESTS) {
       const oldest = this.#requests.keys().next().value;
       if (oldest === undefined) break;
       this.#requests.delete(oldest);
       this.#dropped += 1;
     }
   }
-}
 
-/** The newest `limit` requests, newest first, with the fields `include` asks for. */
-export function networkDumpEntries(
-  requests: readonly CapturedRequest[],
-  options: { limit: number; include: NetworkIncludeMode },
-): ReactNativeNetworkEntry[] {
-  const headers = options.include === 'headers' || options.include === 'all';
-  const bodies = options.include === 'body' || options.include === 'all';
-  return requests
-    .slice(-options.limit)
-    .reverse()
-    .map((request) => {
-      const entry: ReactNativeNetworkEntry = { url: request.url };
-      if (request.startedAt !== undefined) {
-        entry.timestamp = new Date(request.startedAt).toISOString();
-      }
-      if (request.method) entry.method = request.method;
-      if (request.status !== undefined) entry.status = request.status;
-      if (request.startedTimestamp !== undefined && request.endedTimestamp !== undefined) {
-        entry.durationMs = Math.max(
-          0,
-          Math.round(request.endedTimestamp - request.startedTimestamp),
-        );
-      }
-      if (headers && request.requestHeaders) entry.requestHeaders = request.requestHeaders;
-      if (headers && request.responseHeaders) entry.responseHeaders = request.responseHeaders;
-      if (bodies && request.requestBody !== undefined) entry.requestBody = request.requestBody;
-      if (bodies && request.responseBody !== undefined) entry.responseBody = request.responseBody;
-      if (request.failure) entry.metadata = { failure: request.failure };
-      else if (request.endedTimestamp === undefined) entry.metadata = { pending: true };
-      return entry;
-    });
+  #optionalRedact(value: string | undefined): string | undefined {
+    return value === undefined ? undefined : this.#redact(value);
+  }
+
+  #headers(value: unknown): Record<string, string> | undefined {
+    const headers = readHeaders(value);
+    if (!headers) return undefined;
+    return Object.fromEntries(
+      Object.entries(headers).map(([name, headerValue]) => [name, this.#redact(headerValue)]),
+    );
+  }
 }
 
 function decodeBody(body: string, base64Encoded: boolean, mimeType: string | undefined): string {
-  if (!base64Encoded) return clip(body) ?? '';
+  if (!base64Encoded) return body;
   const bytes = Buffer.from(body, 'base64');
   // RN sends every body base64-encoded; only a textual MIME type is worth printing as text.
   if (mimeType && !TEXT_MIME_PATTERN.test(mimeType)) {
     return `<${mimeType} body, ${bytes.length} bytes>`;
   }
-  return clip(bytes.toString('utf8')) ?? '';
+  return bytes.toString('utf8');
 }
 
+function clip(value: string): string;
+function clip(value: string | undefined): string | undefined;
 function clip(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
-  return value.length <= NETWORK_MAX_PAYLOAD_CHARS
+  return value.length <= NETWORK_CAPTURE_MAX_PAYLOAD_CHARS
     ? value
-    : `${value.slice(0, NETWORK_MAX_PAYLOAD_CHARS)}...<truncated>`;
+    : `${value.slice(0, NETWORK_CAPTURE_MAX_PAYLOAD_CHARS)}...<truncated>`;
 }
 
 /** CDP times are seconds: `wallTime` since the Unix epoch, `timestamp` on a monotonic clock. */

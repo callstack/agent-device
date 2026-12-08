@@ -1,3 +1,9 @@
+import fs from 'node:fs';
+import {
+  readSessionNetworkCapture,
+  REACT_NATIVE_NETWORK_BACKEND,
+} from '@agent-device/capture-kit/session-network-capture';
+import { resolveSessionNetworkCapturePath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import {
@@ -49,32 +55,73 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
   }
 
   try {
-    const bindDevice = requireNetworkBindDevice(params.bindDevice);
-    const admission = await bindDevice(session.device, networkAdmissionUse);
-    const networkFact = admission.facts.networkDump;
-    if (!networkFact.available) return unsupportedOperationResponse('network', networkFact);
-
     const request = resolveNetworkRequest(params.req);
     if (!request.ok) return request;
-    const plan = resolveNetworkRuntimePlan({
-      action: request.action,
-      include: request.include,
-    });
-    const runtime = await bindDevice(session.device, plan.use);
-    const appLog = session.appLog?.handle.inspect();
-    const result = await runtime.operations.networkDump({
-      sessionId: params.sessionName,
-      appBundleId: session.appBundleId,
-      ...(appLog ? { appLogSnapshot: { state: appLog.state, startedAt: appLog.startedAt } } : {}),
-      maxEntries: request.maxEntries,
-      include: plan.include,
-      maxPayloadChars: NETWORK_MAX_PAYLOAD_CHARS,
-      maxScanLines: NETWORK_MAX_SCAN_LINES,
-    });
-    return networkDumpResponse(result, request, Boolean(session.appLog), appLog?.state);
+    const capture = readSessionNetworkCapture(
+      readCaptureFile(params.sessionStore.resolveSessionDir(params.sessionName)),
+      { limit: request.maxEntries, include: request.include },
+    );
+    if (capture.kind === 'dump') {
+      return networkDumpResponse(
+        {
+          source: 'provider',
+          backend: REACT_NATIVE_NETWORK_BACKEND,
+          entries: capture.entries,
+          notes: capture.notes,
+        },
+        request,
+        true,
+        'active',
+      );
+    }
+    const response = await dumpAppLogTraffic(params, session, request);
+    return capture.kind === 'fallback' ? withNote(response, capture.note) : response;
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
   }
+}
+
+/** The capture a client-host worker publishes beside the session; absent for most sessions. */
+function readCaptureFile(sessionDir: string): string | undefined {
+  try {
+    return fs.readFileSync(resolveSessionNetworkCapturePath(sessionDir), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+function withNote(response: DaemonResponse, note: string): DaemonResponse {
+  if (!response.ok) return response;
+  const notes = Array.isArray(response.data?.notes) ? response.data.notes : [];
+  return { ...response, data: { ...response.data, notes: [...notes, note] } };
+}
+
+async function dumpAppLogTraffic(
+  params: NetworkHandlerParams,
+  session: NonNullable<ReturnType<SessionStore['get']>>,
+  request: NetworkRequest,
+): Promise<DaemonResponse> {
+  const bindDevice = requireNetworkBindDevice(params.bindDevice);
+  const admission = await bindDevice(session.device, networkAdmissionUse);
+  const networkFact = admission.facts.networkDump;
+  if (!networkFact.available) return unsupportedOperationResponse('network', networkFact);
+
+  const plan = resolveNetworkRuntimePlan({
+    action: request.action,
+    include: request.include,
+  });
+  const runtime = await bindDevice(session.device, plan.use);
+  const appLog = session.appLog?.handle.inspect();
+  const result = await runtime.operations.networkDump({
+    sessionId: params.sessionName,
+    appBundleId: session.appBundleId,
+    ...(appLog ? { appLogSnapshot: { state: appLog.state, startedAt: appLog.startedAt } } : {}),
+    maxEntries: request.maxEntries,
+    include: plan.include,
+    maxPayloadChars: NETWORK_MAX_PAYLOAD_CHARS,
+    maxScanLines: NETWORK_MAX_SCAN_LINES,
+  });
+  return networkDumpResponse(result, request, Boolean(session.appLog), appLog?.state);
 }
 
 function requireNetworkBindDevice(bindDevice: BindDeviceRuntime | undefined): BindDeviceRuntime {

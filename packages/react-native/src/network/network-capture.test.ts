@@ -1,102 +1,91 @@
 import { afterEach, test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { mkdtempForTestSync } from '@agent-device/test-kit';
+import os from 'node:os';
+import path from 'node:path';
+import { resolveSessionNetworkCapturePath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import type { MetroInspectorTarget } from '../react-devtools/metro-inspector.ts';
-import { readReactNativeNetwork } from './network-capture.ts';
+import { startReactNativeNetworkCapture } from './network-capture.ts';
 import { selectSessionRuntime } from './network-capture-worker.ts';
-import {
-  NETWORK_CAPTURE_REASONS,
-  readNetworkCaptureRecord,
-  writeNetworkCaptureRecord,
-  type NetworkCaptureRecord,
-} from './network-capture-state.ts';
+import { readNetworkCaptureRecord } from './network-capture-state.ts';
 
-const stateDirs: string[] = [];
+const dirs: string[] = [];
 
 afterEach(() => {
-  for (const dir of stateDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function sessionWith(record?: Partial<NetworkCaptureRecord>) {
-  const stateDir = mkdtempForTestSync('rn-network-capture-');
-  stateDirs.push(stateDir);
-  const scope = { stateDir, session: 'default' };
-  if (record) {
-    writeNetworkCaptureRecord(scope, {
-      version: 1,
-      token: 'run-1',
+function session() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rn-network-capture-'));
+  dirs.push(root);
+  const sessionStateDir = path.join(root, 'sessions', 'cwd_1_ios');
+  const input = {
+    sessionStateDir,
+    appId: 'com.benchshop.r1',
+    deviceName: 'iPhone 17',
+    metro: {
+      stateDir: root,
       session: 'default',
-      appId: 'com.benchshop.r1',
-      startedAt: Date.now() - 5_000,
-      heartbeatAt: Date.now(),
-      state: 'capturing',
-      requests: [],
-      dropped: 0,
-      ...record,
-    });
-  }
-  return { scope, options: { stateDir, session: 'default', host: { env: {}, cwd: stateDir } } };
+      host: { env: { HOME: root }, cwd: root },
+    },
+  };
+  return { input, capturePath: resolveSessionNetworkCapturePath(sessionStateDir) };
 }
 
-const request = { limit: 25, include: 'body' } as const;
+function recorder() {
+  const spawned: string[] = [];
+  return { spawned, spawn: (_path: string, token: string) => void spawned.push(token) };
+}
 
-test('a session without a capture keeps the app-log reader', async () => {
-  const { options } = sessionWith();
-  assert.deepEqual(await readReactNativeNetwork(options, request), { kind: 'none' });
-});
-
-test('a live capture answers with its requests and when it started recording', async () => {
-  const capturingSince = Date.parse('2026-12-08T15:10:02.173Z');
-  const { options } = sessionWith({
-    capturingSince,
-    requests: [
-      {
-        requestId: 'r1',
-        url: 'http://127.0.0.1:8797/products/p1',
-        method: 'GET',
-        startedAt: capturingSince + 1_000,
-        startedTimestamp: 1_000,
-        endedTimestamp: 1_004,
-        status: 200,
-        responseBody: '{"price":{"amount":3950,"currency":"USD"}}',
-      },
-    ],
+test('an open whose dev server does not answer starts nothing and writes no record', async () => {
+  const { input, capturePath } = session();
+  const { spawned, spawn } = recorder();
+  await startReactNativeNetworkCapture(input, {
+    listTargets: async () => {
+      throw new Error('ECONNREFUSED');
+    },
+    spawn,
   });
-  const read = await readReactNativeNetwork(options, request);
-  assert.ok(read.kind === 'dump');
-  assert.equal(read.dump.backend, 'react-native-devtools');
-  assert.equal(read.dump.entries[0]?.responseBody, '{"price":{"amount":3950,"currency":"USD"}}');
-  assert.equal(read.dump.entries[0]?.durationMs, 4);
-  assert.match(read.dump.notes[0] ?? '', /recorded since 2026-12-08T15:10:02\.173Z/);
+  assert.deepEqual(spawned, []);
+  assert.equal(fs.existsSync(capturePath), false);
 });
 
-test('a capture that lost its runtime still answers, and says it is disconnected', async () => {
-  const { options } = sessionWith({ capturingSince: Date.now() - 1_000, state: 'searching' });
-  const read = await readReactNativeNetwork(options, request);
-  assert.ok(read.kind === 'dump');
-  assert.ok(read.dump.notes.some((note) => note.includes('disconnected')));
+test('an answering dev server starts one worker, and a second open of the app keeps it', async () => {
+  const { input, capturePath } = session();
+  const { spawned, spawn } = recorder();
+  const listTargets = async () => [];
+  await startReactNativeNetworkCapture(input, { listTargets, spawn });
+  await startReactNativeNetworkCapture(input, { listTargets, spawn });
+  assert.equal(spawned.length, 1);
+  const record = readNetworkCaptureRecord(capturePath);
+  assert.equal(record?.token, spawned[0]);
+  assert.equal(record?.appId, 'com.benchshop.r1');
+  assert.equal(record?.serverUrl, 'http://localhost:8081/');
+  assert.equal(record?.state, 'searching');
 });
 
-test('a runtime that allows one debugger falls back with a note naming the reason', async () => {
-  const { options } = sessionWith({
-    state: 'unavailable',
-    reason: NETWORK_CAPTURE_REASONS.singleDebugger.reason,
-    heartbeatAt: 0,
+test('opening another app replaces the record, so the earlier worker exits', async () => {
+  const { input, capturePath } = session();
+  const { spawned, spawn } = recorder();
+  const listTargets = async () => [];
+  await startReactNativeNetworkCapture(input, { listTargets, spawn });
+  await startReactNativeNetworkCapture(
+    { ...input, appId: 'com.example.other' },
+    { listTargets, spawn },
+  );
+  assert.equal(spawned.length, 2);
+  assert.equal(readNetworkCaptureRecord(capturePath)?.token, spawned[1]);
+});
+
+test('a spawn failure leaves no record behind', async () => {
+  const { input, capturePath } = session();
+  await startReactNativeNetworkCapture(input, {
+    listTargets: async () => [],
+    spawn: () => {
+      throw new Error('entrypoint not found');
+    },
   });
-  const read = await readReactNativeNetwork(options, request);
-  assert.ok(read.kind === 'unavailable');
-  assert.equal(read.reason, 'react_native_single_debugger');
-});
-
-test('an app with no React Native runtime falls back silently and is not searched again', async () => {
-  const { scope, options } = sessionWith({
-    state: 'unavailable',
-    reason: NETWORK_CAPTURE_REASONS.noRuntime.reason,
-    heartbeatAt: 0,
-  });
-  assert.deepEqual(await readReactNativeNetwork(options, request), { kind: 'none' });
-  assert.equal(readNetworkCaptureRecord(scope)?.token, 'run-1');
+  assert.equal(fs.existsSync(capturePath), false);
 });
 
 function runtime(id: string, deviceName: string): MetroInspectorTarget {
@@ -124,26 +113,4 @@ test('the session device name picks one app among several devices', () => {
     })?.id,
     'a-1',
   );
-});
-
-test('a session whose name maps to the same file does not read another session record', async () => {
-  const { scope, options } = sessionWith();
-  const owner = { ...scope, session: 'bench/a' };
-  writeNetworkCaptureRecord(owner, {
-    version: 1,
-    token: 'run-1',
-    session: owner.session,
-    appId: 'com.benchshop.r1',
-    startedAt: Date.now(),
-    heartbeatAt: Date.now(),
-    capturingSince: Date.now(),
-    state: 'capturing',
-    requests: [],
-    dropped: 0,
-  });
-  assert.equal(readNetworkCaptureRecord(owner)?.token, 'run-1');
-  assert.equal(readNetworkCaptureRecord({ ...scope, session: 'bench_a' }), undefined);
-  assert.deepEqual(await readReactNativeNetwork({ ...options, session: 'bench_a' }, request), {
-    kind: 'none',
-  });
 });

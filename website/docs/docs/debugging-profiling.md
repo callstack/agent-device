@@ -227,8 +227,10 @@ agent-device network dump 25 --include all
 ```
 
 - For a React Native development build (React Native 0.83 or newer, loaded from a dev server), `open` starts recording the app's own requests, response headers, and response bodies. `network dump` shows them with `backend=react-native-devtools`. To read a response, open the app, do the action that sends the request, then run `agent-device network dump 5 --include body`.
-  - Recording attaches shortly after `open` returns, and the first note gives its start time. Requests sent before then are not recorded. If the recording had stopped, `network dump` starts it again and its notes ask you to repeat the action.
-  - The recording keeps the newest 100 requests and continues after an app relaunch or reload. `close` stops it, and so does an hour without a `network dump`.
+  - Recording starts only when the app's dev server answers at `open`, and only when the daemon runs on the same machine as the command. An `open` step inside `batch` or a replay script does not start it.
+  - Recording attaches shortly after `open` returns, and the first note gives its start time. Requests sent before then are not recorded.
+  - The recording keeps the newest 100 requests and continues after an app relaunch or reload. It ends when the session ends, by `close` or any other way. If it ended early, the notes say so; run `open` for the app again to restart it.
+  - `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` applies to recorded URLs, headers, and bodies before they are written to the session's state.
   - Request headers list only what the app set. The native HTTP stack adds others, such as `User-Agent`, so a `curl` with the listed headers can get a different response than the app.
   - It shares the app's debugger with React Native DevTools and `react-devtools`, which keep working. When the runtime allows only one debugger connection, or refuses network inspection (React Native before 0.83, or several debugger hosts registered), `network dump` falls back to the app log and its notes say why.
 - For other app/device sessions, `network dump` parses recent HTTP(s) entries from the session app log, so results depend on what the app writes to the platform log. Web sessions read managed `agent-browser` request history.

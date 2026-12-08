@@ -15,6 +15,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./session-network-capture": {
+      "types": "./src/session-network-capture.ts",
+      "default": "./src/session-network-capture.ts"
+    },
     "./android-replacement-surface-occlusion": {
       "types": "./src/snapshot/android-replacement-surface-occlusion.ts",
       "default": "./src/snapshot/android-replacement-surface-occlusion.ts"

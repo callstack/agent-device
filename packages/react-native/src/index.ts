@@ -1,6 +1,6 @@
 import type { MetroSessionOptions, MetroSessionOpenInput } from './metro/metro-session-hints.ts';
 import type { MetroAppTarget } from './metro/metro-dev-server-discovery.ts';
-import type { NetworkIncludeMode, SessionRuntimeHints } from '@agent-device/kernel/contracts';
+import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveRuntimeTransportHints } from '@agent-device/host-kit/runtime-transport-hints';
 import type { PrepareMetroRuntimeOptions, ReloadMetroOptions } from './metro/client-metro.ts';
@@ -8,14 +8,8 @@ import type { PrepareMetroRuntimeResult, ReloadMetroResult } from '@agent-device
 import { AppError } from '@agent-device/kernel/errors';
 import type { ReactDevtoolsCommandOptions } from './react-devtools/react-devtools-connection.ts';
 import type { ReactDevtoolsOutput } from './react-devtools/react-devtools-output.ts';
-import type {
-  CaptureApp as ReactNativeNetworkCaptureApp,
-  ReactNativeNetworkRead,
-} from './network/network-capture.ts';
-export type {
-  CaptureApp as ReactNativeNetworkCaptureApp,
-  ReactNativeNetworkRead,
-} from './network/network-capture.ts';
+import type { NetworkCaptureDeps, StartNetworkCaptureInput } from './network/network-capture.ts';
+export type { NetworkCaptureDeps, StartNetworkCaptureInput } from './network/network-capture.ts';
 
 export type { PrepareMetroRuntimeOptions, ReloadMetroOptions } from './metro/client-metro.ts';
 export type { PrepareMetroRuntimeResult, ReloadMetroResult } from '@agent-device/contracts/remote';
@@ -114,24 +108,11 @@ export async function readMetroSessionAppTarget(
 }
 
 export async function startReactNativeNetworkCapture(
-  options: MetroSessionOptions,
-  app: ReactNativeNetworkCaptureApp,
+  input: StartNetworkCaptureInput,
+  deps?: NetworkCaptureDeps,
 ): Promise<void> {
   const capture = await import('./network/network-capture.ts');
-  capture.startReactNativeNetworkCapture(options, app);
-}
-
-export async function stopReactNativeNetworkCapture(options: MetroSessionOptions): Promise<void> {
-  const capture = await import('./network/network-capture.ts');
-  capture.stopReactNativeNetworkCapture(options);
-}
-
-export async function readReactNativeNetwork(
-  options: MetroSessionOptions,
-  request: { limit: number; include: NetworkIncludeMode },
-): Promise<ReactNativeNetworkRead> {
-  const capture = await import('./network/network-capture.ts');
-  return await capture.readReactNativeNetwork(options, request);
+  await capture.startReactNativeNetworkCapture(input, deps);
 }
 
 export async function clearMetroSessionHintsQuietly(options: MetroSessionOptions): Promise<void> {

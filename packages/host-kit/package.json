@@ -16,6 +16,10 @@
     "yauzl": "^3.4.0"
   },
   "exports": {
+    "./app-log-redaction": {
+      "types": "./src/app-log-redaction.ts",
+      "default": "./src/app-log-redaction.ts"
+    },
     "./archive": {
       "types": "./src/archive.ts",
       "default": "./src/archive.ts"

@@ -26,7 +26,7 @@ export type MetroSessionOptions = {
   host: HostEnvironment;
 };
 
-export function resolveMetroSessionScope(options: MetroSessionOptions): MetroSessionScope {
+function resolveMetroSessionScope(options: MetroSessionOptions): MetroSessionScope {
   const { host } = options;
   return {
     stateDir: resolveDaemonPaths(options.stateDir ?? host.env.AGENT_DEVICE_STATE_DIR, {

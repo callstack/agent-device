@@ -87,9 +87,9 @@ Network:
   Use network dump for the recent HTTP traffic of the session app.
     agent-device network dump --include headers
     agent-device network dump 20 --include all
-  React Native development builds (React Native 0.83 or newer, loaded from a dev server): open starts to record the app's own requests and response bodies through the dev server debugger, and network dump shows them with backend=react-native-devtools. Recording attaches shortly after open returns, and its note gives the start time; requests sent before then are not recorded. To read a response, do the action that sends the request after open, then run:
+  React Native development builds (React Native 0.83 or newer, loaded from a dev server, with a daemon on the same machine): a top-level open (not an open step inside batch or replay) starts to record the app's own requests and response bodies through the dev server debugger, and network dump shows them with backend=react-native-devtools. Recording attaches shortly after open returns, and its note gives the start time; requests sent before then are not recorded. To read a response, do the action that sends the request after open, then run:
     agent-device network dump 5 --include body
-  The recording keeps the newest 100 requests and continues after an app relaunch or reload. Request headers list only what the app set; the native HTTP stack adds others, such as User-Agent.
+  The recording keeps the newest 100 requests, continues after an app relaunch or reload, and ends with the session. Request headers list only what the app set; the native HTTP stack adds others, such as User-Agent.
   When the runtime accepts only one debugger or refuses network inspection, network dump reads the app log instead, and a note says why.
   Other apps: network dump parses requests from the session app log. On iOS, an app that logs no request lines shows no entries.
   Use this instead of logs path when the question is request/response metadata.

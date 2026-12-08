@@ -1,13 +1,13 @@
 import { captureHostEnvironment } from '@agent-device/host-kit/process';
 import { runNetworkCaptureWorker } from './network-capture-worker.ts';
 
-const [stateDir, session, token] = process.argv.slice(2);
-if (!stateDir || !session || !token) {
-  console.error('usage: react-native-network-capture <stateDir> <session> <token>');
+const [capturePath, token] = process.argv.slice(2);
+if (!capturePath || !token) {
+  console.error('usage: react-native-network-capture <capturePath> <token>');
   process.exitCode = 1;
 } else {
   void runNetworkCaptureWorker({
-    scope: { stateDir, session },
+    capturePath,
     token,
     host: captureHostEnvironment(process),
   }).catch((error) => {

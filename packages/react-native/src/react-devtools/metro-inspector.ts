@@ -31,11 +31,14 @@ export function targetAppId(target: MetroInspectorTarget): string {
   return target.appId ?? target.description ?? target.title;
 }
 
-export async function listMetroInspectorTargets(serverUrl: URL): Promise<MetroInspectorTarget[]> {
+export async function listMetroInspectorTargets(
+  serverUrl: URL,
+  timeoutMs = TARGET_LIST_TIMEOUT_MS,
+): Promise<MetroInspectorTarget[]> {
   const listUrl = new URL('json/list', withTrailingSlash(serverUrl));
   let response: Response;
   try {
-    response = await fetch(listUrl, { signal: AbortSignal.timeout(TARGET_LIST_TIMEOUT_MS) });
+    response = await fetch(listUrl, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     throw new AppError(
       'COMMAND_FAILED',

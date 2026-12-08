@@ -2,7 +2,6 @@ import type { CompanionTunnelScope } from '@agent-device/contracts/remote';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   ENV_COMPANION_TUNNEL_BEARER_TOKEN,
   ENV_COMPANION_TUNNEL_LAUNCH_URL,
@@ -16,6 +15,7 @@ import {
   ENV_COMPANION_TUNNEL_UNREGISTER_PATH,
 } from './client-companion-tunnel-contract.ts';
 import { normalizeBaseUrl } from '../metro/base-url.ts';
+import { detachedEntryArgs, resolveDetachedEntryModulePath } from '../detached-entry.ts';
 import { runCmdDetached } from '@agent-device/host-kit/command';
 import { acquireProcessLock, withProcessLock } from '@agent-device/host-kit/file';
 import {
@@ -394,17 +394,7 @@ function buildCompanionEnv(
 }
 
 function resolveCompanionEntryModulePath(definition: CompanionTunnelDefinition): string {
-  const currentModulePath = fileURLToPath(import.meta.url);
-  const extension = path.extname(currentModulePath) || '.js';
-  const entryPaths = [
-    path.join(path.dirname(currentModulePath), `${COMPANION_TUNNEL_ENTRYPOINT}${extension}`),
-    path.join(
-      path.dirname(currentModulePath),
-      'internal',
-      `${COMPANION_TUNNEL_ENTRYPOINT}${extension}`,
-    ),
-  ];
-  const entryPath = entryPaths.find((candidate) => fs.existsSync(candidate));
+  const entryPath = resolveDetachedEntryModulePath(import.meta.url, COMPANION_TUNNEL_ENTRYPOINT);
   if (!entryPath) {
     throw new Error(
       `${definition.displayName} entrypoint not found. Rebuild the package to include the companion worker entry.`,
@@ -418,16 +408,19 @@ function spawnCompanionProcess(
   logPath: string,
 ): CompanionTunnelState {
   const modulePath = resolveCompanionEntryModulePath(options.definition);
-  const execArgs = modulePath.endsWith('.ts') ? ['--experimental-strip-types'] : [];
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const logFd = fs.openSync(logPath, 'a');
   let pid = 0;
   try {
-    pid = runCmdDetached(process.execPath, [...execArgs, modulePath, options.definition.runArg], {
-      cwd: options.cwd,
-      env: buildCompanionEnv(options, options.env),
-      stdio: ['ignore', logFd, logFd],
-    });
+    pid = runCmdDetached(
+      process.execPath,
+      detachedEntryArgs(modulePath, [options.definition.runArg]),
+      {
+        cwd: options.cwd,
+        env: buildCompanionEnv(options, options.env),
+        stdio: ['ignore', logFd, logFd],
+      },
+    );
   } finally {
     fs.closeSync(logFd);
   }

@@ -324,6 +324,10 @@
       "types": "./src/navigation.ts",
       "default": "./src/navigation.ts"
     },
+    "./session-network-capture": {
+      "types": "./src/session-network-capture.ts",
+      "default": "./src/session-network-capture.ts"
+    },
     "./network-runtime": {
       "types": "./src/network-runtime.ts",
       "default": "./src/network-runtime.ts"
