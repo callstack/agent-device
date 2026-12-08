@@ -23,7 +23,8 @@ import {
 // unambiguous environment; that live-probe logic is covered by
 // ios-app-session-hint.test.ts. Stubbed here so this suite stays hermetic and
 // fast — defaults to "no enrichment", matching the current-behavior fallback.
-vi.mock('../../core/ios-app-session-hint.ts', () => ({
+vi.mock('../../core/ios-app-session-hint.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../core/ios-app-session-hint.ts')>()),
   buildIosOpenCommandHint: vi.fn(async () => undefined),
 }));
 
@@ -96,7 +97,10 @@ test('snapshot on iOS rejects sessions without a tracked app', async () => {
   expect(response?.ok).toBe(false);
   if (response?.ok === false) {
     expect(response.error.code).toBe('SESSION_NOT_FOUND');
-    expect(response.error.message).toMatch(/iOS snapshot requires an active app session/i);
+    expect(response.error.message).toBe(
+      'iOS snapshot requires an active app session on the target device. Run open first: ' +
+        `agent-device open <app> --platform ios --udid ${iosSimulatorDevice.id} --session ${sessionName}`,
+    );
     expect(response.error.details?.reason).toBe('ios_app_session_required');
     expect(response.error.details?.hint).toBeUndefined();
   }
@@ -106,8 +110,8 @@ test('snapshot on iOS rejects sessions without a tracked app', async () => {
 
 test('snapshot on iOS without a tracked app carries the detected open command as its hint', async () => {
   mockBuildIosOpenCommandHint.mockResolvedValue(
-    'One booted device found ("My iPhone Simulator", udid sim-1) with xyz.blueskyweb.app ' +
-      'running. Run: agent-device open xyz.blueskyweb.app --platform ios --udid sim-1',
+    'xyz.blueskyweb.app is the only app running on "My iPhone Simulator". ' +
+      'Run: agent-device open xyz.blueskyweb.app --platform ios --udid sim-1',
   );
   const sessionStore = makeSessionStore();
   const sessionName = 'ios-sim-no-app-hinted';
@@ -127,11 +131,15 @@ test('snapshot on iOS without a tracked app carries the detected open command as
   if (response?.ok === false) {
     expect(response.error.code).toBe('SESSION_NOT_FOUND');
     expect(response.error.details?.hint).toBe(
-      'One booted device found ("My iPhone Simulator", udid sim-1) with xyz.blueskyweb.app ' +
-        'running. Run: agent-device open xyz.blueskyweb.app --platform ios --udid sim-1',
+      'xyz.blueskyweb.app is the only app running on "My iPhone Simulator". ' +
+        'Run: agent-device open xyz.blueskyweb.app --platform ios --udid sim-1',
     );
   }
-  expect(mockBuildIosOpenCommandHint).toHaveBeenCalledWith(iosSimulatorDevice, platformServices);
+  expect(mockBuildIosOpenCommandHint).toHaveBeenCalledWith(
+    iosSimulatorDevice,
+    platformServices,
+    sessionName,
+  );
 });
 
 // #1658: the app-session requirement is the local XCUITest runner's, not the

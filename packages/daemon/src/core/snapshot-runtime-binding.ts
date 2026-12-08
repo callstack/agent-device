@@ -14,7 +14,7 @@ import type {
   SnapshotResult,
   SnapshotRuntimeOperations,
 } from '@agent-device/contracts/snapshot-runtime';
-import { buildIosOpenCommandHint } from './ios-app-session-hint.ts';
+import { buildIosOpenCommand, buildIosOpenCommandHint } from './ios-app-session-hint.ts';
 import { buildRuntimeCaptureInput } from './snapshot-runtime-capture-input.ts';
 import {
   ensureBoundDeviceReady,
@@ -517,10 +517,15 @@ async function snapshotPlanUnavailableResponse(
   if (params.operation === 'captureSnapshotWithCustomActions') {
     return snapshotCustomActionsUnavailableResponse(params);
   }
-  const openCommandHint = await buildIosOpenCommandHint(params.device, params.platformServices);
+  const sessionName = params.session?.name;
+  const openCommandHint = await buildIosOpenCommandHint(
+    params.device,
+    params.platformServices,
+    sessionName,
+  );
   return errorResponse(
     'SESSION_NOT_FOUND',
-    `iOS ${params.command} requires an active app session on the target device. Run open first (for example: open --session ${params.session?.name ?? 'sim'} --platform ios --device "<name>" <app>).`,
+    `iOS ${params.command} requires an active app session on the target device. Run open first: ${buildIosOpenCommand(params.device, '<app>', sessionName)}`,
     {
       reason: SNAPSHOT_SESSION_REASONS.iosAppSessionRequired.reason,
       ...(openCommandHint ? { hint: openCommandHint } : {}),
