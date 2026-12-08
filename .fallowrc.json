@@ -34,6 +34,7 @@
     "packages/proxy/tsdown.config.ts",
     "src/bin.ts",
     "packages/react-native/src/companion/companion-tunnel.ts",
+    "packages/react-native/src/network/react-native-network-capture.ts",
     "src/daemon.ts",
     "packages/capture-kit/src/png-worker.ts",
     "packages/maestro/src/daemon-port/run-script-child.ts",
