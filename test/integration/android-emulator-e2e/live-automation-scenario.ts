@@ -24,7 +24,11 @@ import {
 } from './live-harness.ts';
 import { assertHumanSnapshotCompaction } from './live-snapshot-compaction.ts';
 import { waitForSnapshotDiffLines } from './live-snapshot-transition.ts';
-import { waitForForegroundLeaves, waitForStillSurface, waitForSurfaceChange } from './live-surface-transition.ts';
+import {
+  waitForForegroundLeaves,
+  waitForStillSurface,
+  waitForSurfaceChange,
+} from './live-surface-transition.ts';
 
 const C = PUBLIC_COMMANDS;
 
