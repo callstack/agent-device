@@ -1,4 +1,5 @@
 import { runCmd, runCmdSync, type ExecResult } from '@agent-device/host-kit/command';
+import { normalizeError, type AppError } from '@agent-device/kernel/errors';
 
 const CLI_TIMEOUT_MS = 120_000;
 
@@ -25,6 +26,15 @@ export function runSourceCliJsonSync(args: string[], options?: CliJsonOptions): 
     },
   );
   return cliJsonResult(result);
+}
+
+/**
+ * A failed step result as `--json` prints it: the CLI's normalized error inside its failure
+ * envelope, round-tripped through JSON so fixtures carry only what reaches the wire.
+ */
+export function cliJsonFailureResult(error: AppError): CliJsonResult {
+  const stdout = JSON.stringify({ success: false, error: normalizeError(error) });
+  return { status: 1, json: JSON.parse(stdout), stdout, stderr: '' };
 }
 
 export async function runBuiltCliJson(
