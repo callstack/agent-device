@@ -2456,7 +2456,7 @@ Exact behavior: `agent-device help events`.
 
 <!-- generated:command network -->
 
-Inspect HTTP(S) traffic from session logs.
+Inspect the session app's HTTP(S) traffic.
 
 ```bash
 agent-device network dump [limit] [summary|headers|body|all] [--include summary|headers|body|all] | network log [limit] [summary|headers|body|all] [--include summary|headers|body|all]
@@ -2487,7 +2487,8 @@ agent-device network dump 25 --include all
 - `open` prints `Session state: <path>`; see [Sessions](/docs/sessions#find-a-sessions-logs-and-artifacts) for the files it holds.
 - `events` reads the session timeline, which leaves out typed content. Events are best effort and can be dropped under load. A cursor older than the kept window fails with `EVENT_LOG_CURSOR_EXPIRED` and `details.earliestCursor`.
 - `network dump` reads recent HTTP(S) entries from `app.log`, or from the browser's request history on web. Prefer `--include` over the positional detail level. Web does not expose bodies.
-- On iOS, `network dump` can miss requests that the app does not log, so a missing endpoint is not proof. See [Network inspection](/docs/debugging-profiling#network-inspection).
+- On a React Native development build, `network dump` shows the requests and response bodies the app sent since `open`. See [Network inspection](/docs/debugging-profiling#network-inspection).
+- On iOS, the app-log reader can miss requests that the app does not log, so a missing endpoint is not proof.
 
 **Audio probes:** `audio probe` samples HTML media elements on the web and host system audio on macOS, where it needs Screen Recording permission. See [Debugging and profiling](/docs/debugging-profiling#audio-probes).
 

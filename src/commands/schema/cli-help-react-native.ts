@@ -22,6 +22,7 @@ React Native dev loop:
     agent-device metro reload
     agent-device wait text "Home"
   Do not use agent-device reload. Use open --relaunch for native startup reset.
+  To read the HTTP responses the app itself receives, do the action after open, then run agent-device network dump 5 --include body. open starts the recording; help debugging has the details.
   Android RN/Expo/Re.Pack dev server: direct Android localhost URL opens with a port auto-configure host reachability. For app/package launches, run metro prepare when the app cannot reach the local dev server.
   Verify Metro/Re.Pack from the same host context that owns the dev server. If a sandboxed shell cannot curl localhost:8081/status but an unrestricted host shell can, the dev server is running and the sandbox probe is not authoritative.
   adb reverse only affects Android device-to-host traffic. It does not prove host-to-dev-server reachability, and it does not fix a redbox caused by a stale or wrong bundle/app state.

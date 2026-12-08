@@ -13,7 +13,14 @@ export type MetroInspectorTarget = {
   deviceName?: string;
   webSocketDebuggerUrl: string;
   /** Present on React Native runtimes; absent on auxiliary targets such as legacy Hermes pages. */
-  reactNative?: { logicalDeviceId?: string };
+  reactNative?: {
+    logicalDeviceId?: string;
+    /**
+     * `supportsMultipleDebuggers` says the runtime serves several debugger connections at once.
+     * Without it, each new connection replaces the one already attached.
+     */
+    capabilities?: { supportsMultipleDebuggers?: boolean };
+  };
 };
 
 /**
@@ -194,20 +201,29 @@ const WebSocketWithHeaders = WebSocket as unknown as new (
 
 type PendingCall = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
+/** A protocol notification the runtime pushed without a request, such as a `Network` event. */
+export type InspectorEvent = { method: string; params: Record<string, unknown> };
+
 /** Minimal Chrome DevTools Protocol client over the dev server's inspector proxy. */
 export class InspectorSession {
   #nextId = 1;
   #pending = new Map<number, PendingCall>();
+  #eventListeners = new Set<(event: InspectorEvent) => void>();
   readonly #socket: WebSocket;
+  /** Settles when the dev server or the app ends the connection, such as on an app relaunch. */
+  readonly closed: Promise<void>;
 
   private constructor(socket: WebSocket) {
     this.#socket = socket;
     socket.addEventListener('message', (event) => this.#onMessage(String(event.data)));
-    socket.addEventListener('close', () => {
-      for (const { reject } of this.#pending.values()) {
-        reject(debuggerConnectionClosed());
-      }
-      this.#pending.clear();
+    this.closed = new Promise((resolve) => {
+      socket.addEventListener('close', () => {
+        for (const { reject } of this.#pending.values()) {
+          reject(debuggerConnectionClosed());
+        }
+        this.#pending.clear();
+        resolve();
+      });
     });
   }
 
@@ -268,6 +284,15 @@ export class InspectorSession {
     this.#socket.close();
   }
 
+  /** Receives every notification the runtime sends on this connection. */
+  onEvent(listener: (event: InspectorEvent) => void): void {
+    this.#eventListeners.add(listener);
+  }
+
+  send(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    return this.#send(method, params);
+  }
+
   #send(method: string, params: Record<string, unknown>): Promise<unknown> {
     if (this.#socket.readyState !== WebSocket.OPEN)
       return Promise.reject(debuggerConnectionClosed());
@@ -292,13 +317,22 @@ export class InspectorSession {
   }
 
   #onMessage(raw: string): void {
-    let message: { id?: number; result?: unknown; error?: { message?: string } };
+    let message: {
+      id?: number;
+      method?: unknown;
+      params?: unknown;
+      result?: unknown;
+      error?: { message?: string };
+    };
     try {
       message = JSON.parse(raw);
     } catch {
       return;
     }
-    if (typeof message.id !== 'number') return;
+    if (typeof message.id !== 'number') {
+      if (typeof message.method === 'string') this.#emit(message.method, message.params);
+      return;
+    }
     const pending = this.#pending.get(message.id);
     if (!pending) return;
     this.#pending.delete(message.id);
@@ -312,6 +346,17 @@ export class InspectorSession {
     } else {
       pending.resolve(message.result);
     }
+  }
+
+  #emit(method: string, params: unknown): void {
+    const event: InspectorEvent = {
+      method,
+      params:
+        params && typeof params === 'object' && !Array.isArray(params)
+          ? (params as Record<string, unknown>)
+          : {},
+    };
+    for (const listener of this.#eventListeners) listener(event);
   }
 }
 

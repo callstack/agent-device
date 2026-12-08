@@ -84,9 +84,13 @@ Logs:
   --launch-console is only for local or Limrun iOS simulator app launches, not URL opens.
 
 Network:
-  Use network dump for recent session HTTP traffic parsed from app logs.
+  Use network dump for the recent HTTP traffic of the session app.
     agent-device network dump --include headers
     agent-device network dump 20 --include all
+  React Native development builds (React Native 0.83 or newer, loaded from a dev server): open starts to record the app's own requests and response bodies through the dev server debugger, and network dump shows them with backend=react-native-devtools. Requests sent before open are not recorded. To read a response, open the app, do the action that sends the request, then run:
+    agent-device network dump 5 --include body
+  The recording keeps the newest 100 requests and continues after an app relaunch or reload. Request headers list only what the app set; the native HTTP stack adds others, such as User-Agent.
+  Other apps: network dump parses requests from the session app log. On iOS, an app that logs no request lines shows no entries.
   Use this instead of logs path when the question is request/response metadata.
   network log is a supported alias, but network dump --include headers is the clearest plan form. Do not write network log headers.
 

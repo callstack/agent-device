@@ -34,7 +34,8 @@ const logsCommandDescription =
   'Session app log info, start/stop streaming, diagnostics, and markers. On iOS physical devices, starting the stream relaunches the session app and reports relaunched: true, and stopping the stream ends the app.';
 const eventsCommandDescription =
   'Read the daemon-owned session event timeline as paged JSON-friendly entries';
-const networkCommandDescription = 'Dump recent HTTP(s) traffic parsed from the session app log';
+const networkCommandDescription =
+  'Dump recent HTTP(s) traffic of the session app: React Native development builds report requests and bodies through the dev server debugger, other apps through the session app log';
 const audioCommandDescription =
   'Measure browser or host-rendered simulator/emulator audio as compact dBFS buckets. Probe actions start sampling, report its status, or stop sampling.';
 
@@ -186,7 +187,7 @@ export const networkCommandFacet = defineCommandFacet({
   name: NETWORK_COMMAND_NAME,
   effect: 'write',
   text: {
-    summary: 'Inspect HTTP(S) traffic from session logs',
+    summary: "Inspect the session app's HTTP(S) traffic",
     searchHint: 'requests api calls',
   },
   metadata: networkCommandMetadata,

@@ -22,6 +22,7 @@ import type {
   DeviceSelectionMetadata,
   FlingOptions,
   MaterializationReleaseOptions,
+  NetworkOptions,
   PanOptions,
   PinchOptions,
   RotateGestureOptions,
@@ -34,6 +35,7 @@ import type { MetroPrepareOptions } from '@agent-device/contracts/remote';
 import {
   isNonDefaultResponseLevel,
   readResponseCoordinates,
+  type DaemonResponseData,
   type ResponseCoordinates,
   type ResponseLevel,
 } from '@agent-device/kernel/contracts';
@@ -126,6 +128,27 @@ export function createAgentDeviceClient(
     devServer.readMetroSessionRuntime(withHost(options));
   const readMetroSessionAppTarget = (options: { session: string; stateDir?: string }) =>
     devServer.readMetroSessionAppTarget(withHost(options));
+  const startReactNativeNetworkCapture = (
+    options: { session: string; stateDir?: string },
+    app: devServer.ReactNativeNetworkCaptureApp,
+  ) => devServer.startReactNativeNetworkCapture(withHost(options), app);
+  const stopReactNativeNetworkCapture = (options: { session: string; stateDir?: string }) =>
+    devServer.stopReactNativeNetworkCapture(withHost(options));
+  /**
+   * The session's React Native capture answers `network` when it runs; a limit outside the range
+   * the daemon accepts goes to the daemon, which reports it.
+   */
+  const readSessionReactNativeNetwork = async (
+    options: NetworkOptions,
+  ): Promise<devServer.ReactNativeNetworkRead> => {
+    const limit = options.limit ?? DEFAULT_NETWORK_LIMIT;
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_NETWORK_LIMIT) return { kind: 'none' };
+    const merged = mergeClientOptions(config, options);
+    return await devServer.readReactNativeNetwork(
+      withHost({ ...merged, session: resolveSessionName(merged.session) }),
+      { limit, include: options.include ?? 'summary' },
+    );
+  };
 
   // A non-default responseLevel (digest/full) makes the daemon return a leveled
   // shape; the per-command client normalizers assume the default shape, so the
@@ -300,7 +323,9 @@ export function createAgentDeviceClient(
           };
         } finally {
           // Close is teardown intent: drop the dev-server binding even if the daemon call fails.
-          await clearMetroSessionHintsQuietly({ ...mergeClientOptions(config, options), session });
+          const metroSession = { ...mergeClientOptions(config, options), session };
+          await stopReactNativeNetworkCapture(metroSession);
+          await clearMetroSessionHintsQuietly(metroSession);
         }
       },
       saveScript: async (
@@ -361,19 +386,24 @@ export function createAgentDeviceClient(
         const appBundleId = readOptionalString(data, 'appBundleId');
         const appId = appBundleId;
         const selection = normalizeDeviceSelection(data.selection);
-        await recordOpenedMetroSession(
-          { ...mergeClientOptions(config, options), session },
-          {
-            explicitRuntime: options.runtime !== undefined,
-            runtime: mergeClientOptions(config, options).runtime,
-            sessionReused: data.sessionReused === true,
-            app: metroAppTargetFromOpen(
-              device,
-              appBundleId,
-              appHostedLocally(config, host, selection),
-            ),
-          },
+        const metroApp = metroAppTargetFromOpen(
+          device,
+          appBundleId,
+          appHostedLocally(config, host, selection),
         );
+        const metroSession = { ...mergeClientOptions(config, options), session };
+        await recordOpenedMetroSession(metroSession, {
+          explicitRuntime: options.runtime !== undefined,
+          runtime: mergeClientOptions(config, options).runtime,
+          sessionReused: data.sessionReused === true,
+          app: metroApp,
+        });
+        if (metroApp?.appId) {
+          await startReactNativeNetworkCapture(metroSession, {
+            appId: metroApp.appId,
+            ...(device ? { deviceName: device.name } : {}),
+          });
+        }
         return {
           session,
           ...readScriptDeliveryDisclosure(data),
@@ -550,7 +580,12 @@ export function createAgentDeviceClient(
       perf: async (options) => await executeCommand('perf', options),
       logs: async (options = {}) => await executeCommand('logs', options),
       events: async (options = {}) => await executeCommand('events', options),
-      network: async (options = {}) => await executeCommand('network', options),
+      network: async (options = {}) => {
+        const reactNative = await readSessionReactNativeNetwork(options);
+        if (reactNative.kind === 'dump') return reactNative.dump;
+        const data = await executeCommand<DaemonResponseData>('network', options);
+        return reactNative.kind === 'unavailable' ? withNetworkNote(data, reactNative.note) : data;
+      },
       audio: async (options = {}) => await executeCommand('audio', options),
     },
     debug: {
@@ -619,6 +654,18 @@ function daemonIsLocal(config: AgentDeviceClientConfig, host: HostEnvironment): 
  * from its own inventory, `false` when it came from a provider, and `undefined` when the answer says
  * nothing, which keeps whatever an earlier open proved for the same device.
  */
+/** The limits the daemon's network handler applies; the React Native capture keeps the same ones. */
+const DEFAULT_NETWORK_LIMIT = 25;
+const MAX_NETWORK_LIMIT = 200;
+
+/** Adds why the React Native capture could not answer to the app-log reader's notes. */
+function withNetworkNote(data: DaemonResponseData, note: string): DaemonResponseData {
+  const notes = Array.isArray(data.notes)
+    ? data.notes.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+  return { ...data, notes: [...notes, note] };
+}
+
 function appHostedLocally(
   config: AgentDeviceClientConfig,
   host: HostEnvironment,

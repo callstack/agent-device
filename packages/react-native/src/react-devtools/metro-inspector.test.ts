@@ -204,6 +204,10 @@ async function inspectorServer(
     url: `ws://127.0.0.1:${address.port}/inspector/debug?page=1`,
     port: address.port,
     origins,
+    /** Sends a notification, as the runtime does for `Network` events. */
+    push: (message: object) => {
+      for (const socket of sockets) socket.write(textFrame(JSON.stringify(message)));
+    },
     close: async () => {
       for (const socket of sockets) socket.destroy();
       server.close();
@@ -260,6 +264,24 @@ test('a dropped connection rejects the pending evaluation', async () => {
     drop = () => void server.close();
     await assert.rejects(session.evaluate('wait()'), /closed the debugger connection/);
     await assert.rejects(session.evaluate('afterClose()'), /closed the debugger connection/);
+  } finally {
+    await server.close().catch(() => {});
+  }
+});
+
+test('notifications reach event listeners and a dropped connection settles closed', async () => {
+  const server = await inspectorServer(() => ({ result: {} }));
+  try {
+    const session = await InspectorSession.connect(server.url);
+    const received = new Promise((resolve) => session.onEvent(resolve));
+    assert.deepEqual(await session.send('Network.enable'), {});
+    server.push({ method: 'Network.loadingFinished', params: { requestId: 'r1' } });
+    assert.deepEqual(await received, {
+      method: 'Network.loadingFinished',
+      params: { requestId: 'r1' },
+    });
+    await server.close();
+    await session.closed;
   } finally {
     await server.close().catch(() => {});
   }
