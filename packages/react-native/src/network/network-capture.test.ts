@@ -1,8 +1,8 @@
 import { afterEach, test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { resolveSessionNetworkCapturePath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import type { MetroInspectorTarget } from '../react-devtools/metro-inspector.ts';
 import { startReactNativeNetworkCapture } from './network-capture.ts';
@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 function session() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rn-network-capture-'));
+  const root = mkdtempForTestSync('rn-network-capture-');
   dirs.push(root);
   const sessionStateDir = path.join(root, 'sessions', 'cwd_1_ios');
   const input = {
