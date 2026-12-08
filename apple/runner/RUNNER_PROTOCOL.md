@@ -178,7 +178,7 @@ two pushed screens changes nothing else. A read that shows the
 titles from before the tap, or a read that fails, starts the hold again. The hold does not extend
 the reads: a change first read too late for the final read to complete the hold answers
 `BACK_SWIPE_UNVERIFIED`. Limit: a bar that retitles itself more slowly than the hold, such as a
-1 Hz countdown, still reads as a pop after a tap that navigated nowhere.
+1 Hz countdown, may be mistaken for a pop after a tap that navigated nowhere.
 Frames are left out after the tap, because a tap that navigates nowhere can still move the button
 (a large-title collapse, a bar button that appears). A pop that keeps the same `BackButton` labels,
 bar count and bar titles answers `BACK_SWIPE_UNVERIFIED`; so can a pop on a back button whose title

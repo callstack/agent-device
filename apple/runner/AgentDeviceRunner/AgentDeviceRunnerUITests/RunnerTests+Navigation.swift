@@ -967,7 +967,7 @@ extension RunnerTests {
 
   /// How long the changed bar titles of a retitle must read the same before they show a labeled back
   /// button's pop. A bar that retitles itself faster, such as a countdown each 0.2 s, never holds; one
-  /// that retitles more slowly, such as a countdown each second, still reads as a pop.
+  /// that retitles more slowly, such as a countdown each second, may be mistaken for a pop.
   static let navigationBarBackTitleHoldMs = 300.0
 
   /// The reads after the tap, as far as a retitle needs them: the changed bar titles a labeled back
