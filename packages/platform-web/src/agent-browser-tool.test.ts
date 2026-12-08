@@ -247,6 +247,7 @@ test('attach-only setup skips Chrome and requires a CDP target until upgraded to
   const localHost = { ...host, env: { ...host.env, AGENT_BROWSER_CDP: '' } };
   const calls: string[][] = [];
   let installs = 0;
+  let versionExitCode = 0;
   try {
     await withNodeRuntime({ version: '24.13.0', platform: 'linux' }, async () => {
       await withCommandExecutorOverride(
@@ -256,6 +257,13 @@ test('attach-only setup skips Chrome and requires a CDP target until upgraded to
             writeFakeManagedAgentBrowserPackage(stateDir);
           } else {
             calls.push(args.slice(1));
+            if (args[1] === '--version') {
+              return {
+                stdout: '',
+                stderr: versionExitCode === 0 ? '' : 'backend unavailable',
+                exitCode: versionExitCode,
+              };
+            }
           }
           return { stdout: '', stderr: '', exitCode: 0 };
         },
@@ -268,7 +276,22 @@ test('attach-only setup skips Chrome and requires a CDP target until upgraded to
           assert.equal(manifest.browserMode, 'attach-only');
           assert.ok(!JSON.stringify(manifest).includes(host.env.AGENT_BROWSER_CDP));
           await setupManagedAgentBrowser({ stateDir, host });
-          await doctorManagedAgentBrowser({ stateDir, host });
+          const doctor = await doctorManagedAgentBrowser({ stateDir, host });
+          assert.equal(doctor.exitCode, 0);
+
+          versionExitCode = 1;
+          const failedDoctor = await doctorManagedAgentBrowser({ stateDir, host });
+          assert.equal(failedDoctor.exitCode, 1);
+          assert.equal(failedDoctor.stderr, 'backend unavailable');
+          versionExitCode = 0;
+
+          await assert.rejects(
+            doctorManagedAgentBrowser({ stateDir, host: localHost }),
+            (error: unknown) =>
+              error instanceof AppError &&
+              error.code === 'TOOL_MISSING' &&
+              String(error.details?.hint).includes('AGENT_BROWSER_CDP'),
+          );
           await runManagedAgentBrowser(['snapshot'], { stateDir, host, timeoutMs: 1_000 });
           await assert.rejects(
             runManagedAgentBrowser(['open', 'about:blank'], {
@@ -281,7 +304,7 @@ test('attach-only setup skips Chrome and requires a CDP target until upgraded to
               error.code === 'TOOL_MISSING' &&
               String(error.details?.hint).includes('AGENT_BROWSER_CDP'),
           );
-          assert.deepEqual(calls, [['--version'], ['--version'], ['snapshot']]);
+          assert.deepEqual(calls, [['--version'], ['--version'], ['--version'], ['snapshot']]);
 
           calls.length = 0;
           await setupManagedAgentBrowser({ stateDir, host: localHost });
