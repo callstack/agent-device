@@ -8,7 +8,11 @@ import type {
 import { readSessionNetworkCapture } from './session-network-capture.ts';
 
 function entries(requests: CapturedRequest[], limit: number, include: 'summary' | 'headers') {
-  const read = readSessionNetworkCapture(capture({ requests }), { limit, include }, NOW);
+  const read = readSessionNetworkCapture(
+    capture({ requests }),
+    { limit, include, appId: APP },
+    NOW,
+  );
   assert.ok(read.kind === 'dump');
   return read.entries;
 }
@@ -53,13 +57,23 @@ const detail: CapturedRequest = {
   responseBody: '{"price":{"amount":3950,"currency":"USD"}}',
 };
 
-const request = { limit: 25, include: 'body' } as const;
+const APP = 'com.benchshop.r1';
+const request = { limit: 25, include: 'body', appId: APP } as const;
 
 test('a session without a capture keeps the app-log reader', () => {
   assert.deepEqual(readSessionNetworkCapture({}, request, NOW), { kind: 'none' });
   assert.deepEqual(readSessionNetworkCapture({ control: CONTROL, data: 'x' }, request, NOW), {
     kind: 'none',
   });
+});
+
+test('a capture of another app than the session drives now is ignored', () => {
+  const read = readSessionNetworkCapture(
+    capture({ requests: [detail] }),
+    { ...request, appId: 'com.apple.Preferences' },
+    NOW,
+  );
+  assert.deepEqual(read, { kind: 'none' });
 });
 
 test('data without a control record of the same run is ignored, as after a session end', () => {
@@ -119,7 +133,7 @@ test('pending and failed requests are labelled', () => {
 test('a disconnected runtime still answers and says so; header dumps say what the stack adds', () => {
   const read = readSessionNetworkCapture(
     capture({ state: 'searching', dropped: 2 }),
-    { limit: 5, include: 'all' },
+    { limit: 5, include: 'all', appId: APP },
     NOW,
   );
   assert.ok(read.kind === 'dump');

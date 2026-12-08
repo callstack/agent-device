@@ -4,7 +4,9 @@ import {
   appLogRedactionPatterns,
   redactAppLogText,
 } from '@agent-device/host-kit/app-log-redaction';
+import { isProcessAlive } from '@agent-device/host-kit/process';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
+import { readDaemonRecord } from '@agent-device/daemon-contracts/daemon-resolution';
 import {
   NETWORK_CAPTURE_HEARTBEAT_MS,
   type NetworkCaptureEndReason,
@@ -31,11 +33,6 @@ import {
 
 /** How long a capture looks for a runtime that never showed up before it gives up and leaves. */
 const SEARCH_TIMEOUT_MS = 60_000;
-/**
- * A backstop for a session whose end never removed the control record, such as a daemon crash: the
- * worker exits after this long without network activity.
- */
-const INACTIVITY_TIMEOUT_MS = 60 * 60_000;
 const WRITE_DEBOUNCE_MS = 100;
 
 export type NetworkCaptureWorkerInput = {
@@ -53,7 +50,6 @@ type CaptureRun = {
   /** Writes the data file while the control record still names this run; throws otherwise. */
   publish: () => void;
   removeData: () => void;
-  lastActivity: number;
 };
 
 /**
@@ -85,6 +81,7 @@ function createRun(
   control: SessionNetworkCaptureControl,
   log: NetworkRequestLog,
 ): CaptureRun {
+  const owner = sessionDaemon(paths);
   const data: SessionNetworkCaptureData = {
     version: 1,
     token: control.token,
@@ -97,14 +94,15 @@ function createRun(
     control,
     data,
     log,
-    lastActivity: Date.now(),
     removeData: () => {
       if (readNetworkCaptureData(paths)?.token === control.token) {
         fs.rmSync(paths.data, { force: true });
       }
     },
     publish: () => {
-      if (readNetworkCaptureControl(paths)?.token !== control.token) throw new CaptureSuperseded();
+      if (readNetworkCaptureControl(paths)?.token !== control.token || !owner.alive()) {
+        throw new CaptureSuperseded();
+      }
       // A session end between that check and this write leaves a data file with no control record;
       // readers ignore it, and the next heartbeat removes it.
       writeNetworkCaptureFile(paths.data, {
@@ -119,7 +117,7 @@ function createRun(
 
 async function captureUntilDone(run: CaptureRun): Promise<void> {
   const { data: record } = run;
-  while (Date.now() - run.lastActivity <= INACTIVITY_TIMEOUT_MS) {
+  for (;;) {
     const attempt = await attachOnce(run);
     if (attempt.kind === 'refused') {
       record.state = 'unavailable';
@@ -183,7 +181,6 @@ async function captureOn(session: InspectorSession, run: CaptureRun): Promise<At
   run.data.state = 'capturing';
   run.data.reason = undefined;
   run.data.capturingSince ??= Date.now();
-  run.lastActivity = Date.now();
   try {
     await holdCapture(session, run, publisher);
   } finally {
@@ -235,7 +232,6 @@ function forwardNetworkEvents(
 ): void {
   session.onEvent((event) => {
     if (!event.method.startsWith('Network.')) return;
-    run.lastActivity = Date.now();
     const finished = run.log.apply(event);
     publisher.schedule();
     if (finished !== undefined) void fetchBody(session, run, publisher, finished);
@@ -270,7 +266,7 @@ async function enableNetwork(
   }
 }
 
-/** Publishes a heartbeat until the runtime disconnects or the inactivity backstop passes. */
+/** Publishes a heartbeat until the runtime disconnects. */
 async function holdCapture(
   session: InspectorSession,
   run: CaptureRun,
@@ -281,7 +277,7 @@ async function holdCapture(
     open = false;
   });
   run.publish();
-  while (open && Date.now() - run.lastActivity <= INACTIVITY_TIMEOUT_MS) {
+  while (open) {
     await settleWithin(() => session.closed, NETWORK_CAPTURE_HEARTBEAT_MS);
     publisher.rethrowFailure();
     if (open) run.publish();
@@ -290,21 +286,39 @@ async function holdCapture(
 }
 
 /**
- * The session app's runtime. The dev server names an iOS device by the name the session device
- * has, so that name tells apart one app running on several devices; where the dev server names the
- * device otherwise, the app id alone has to be unique.
+ * The daemon that owns the session. A daemon that exits or is replaced ends its sessions without
+ * `retire` removing the control record, so the worker also ends when the daemon it started under
+ * is gone. A record it cannot read leaves the worker running.
+ */
+function sessionDaemon(paths: NetworkCapturePaths): { alive: () => boolean } {
+  const pidOf = (read: ReturnType<typeof readDaemonRecord>): number | undefined =>
+    read.status === 'present' && typeof read.record.pid === 'number' ? read.record.pid : undefined;
+  const pid = pidOf(readDaemonRecord(paths.daemonInfo));
+  return {
+    alive: () => {
+      if (pid === undefined) return true;
+      const current = readDaemonRecord(paths.daemonInfo);
+      if (current.status === 'unreadable') return true;
+      return pidOf(current) === pid && isProcessAlive(pid);
+    },
+  };
+}
+
+/**
+ * The session app's runtime. A record with a device name, which the dev server reports for an iOS
+ * device, attaches only to that device's runtime, so another device's runtime of the same app never
+ * fills this session's capture. Without one, the app id alone has to be unique.
  */
 export function selectSessionRuntime(
   targets: MetroInspectorTarget[],
   record: Pick<SessionNetworkCaptureControl, 'appId' | 'deviceName'>,
 ): MetroInspectorTarget | undefined {
-  const filters = record.deviceName
-    ? [{ appId: record.appId, device: record.deviceName }, { appId: record.appId }]
-    : [{ appId: record.appId }];
-  for (const filter of filters) {
-    try {
-      return selectReactNativeTarget(targets, filter);
-    } catch {}
+  try {
+    return selectReactNativeTarget(targets, {
+      appId: record.appId,
+      ...(record.deviceName ? { device: record.deviceName } : {}),
+    });
+  } catch {
+    return undefined;
   }
-  return undefined;
 }

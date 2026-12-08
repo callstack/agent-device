@@ -20,19 +20,22 @@ export type SessionNetworkCaptureRead =
 
 /**
  * Reads a published capture: the worker's data counts only while the control record names the same
- * token, so data a worker wrote after its session ended is ignored. A live capture that attached
+ * token, so data a worker wrote after its session ended is ignored, and only while the control
+ * record names the app the session drives now. A live capture that attached
  * answers. A capture that found a React Native runtime it cannot use, or that ended, leaves a note
  * beside the app-log answer. Anything else, a native app included, says nothing.
  */
 export function readSessionNetworkCapture(
   files: { control?: string; data?: string },
-  request: { limit: number; include: NetworkIncludeMode },
+  request: { limit: number; include: NetworkIncludeMode; appId: string | undefined },
   now = Date.now(),
 ): SessionNetworkCaptureRead {
   const control =
     files.control === undefined ? undefined : parseSessionNetworkCaptureControl(files.control);
   const data = files.data === undefined ? undefined : parseSessionNetworkCaptureData(files.data);
-  if (!control || !data || data.token !== control.token) return { kind: 'none' };
+  if (!control || !data || data.token !== control.token || control.appId !== request.appId) {
+    return { kind: 'none' };
+  }
   if (data.state === 'unavailable') {
     const note = unavailableNote(data);
     return note ? { kind: 'fallback', note } : { kind: 'none' };

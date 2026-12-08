@@ -18,7 +18,7 @@ export class NetworkRequestLog {
   #dropped = 0;
   readonly #redact: (text: string) => string;
 
-  constructor(redact: (text: string) => string = (text) => text) {
+  constructor(redact: (text: string) => string) {
     this.#redact = redact;
   }
 
@@ -99,7 +99,7 @@ export class NetworkRequestLog {
     const headers = readHeaders(value);
     if (!headers) return undefined;
     return Object.fromEntries(
-      Object.entries(headers).map(([name, headerValue]) => [name, this.#redact(headerValue)]),
+      Object.entries(headers).map(([name, headerValue]) => [name, clip(this.#redact(headerValue))]),
     );
   }
 }
@@ -108,8 +108,8 @@ function decodeBody(body: string, base64Encoded: boolean, mimeType: string | und
   if (!base64Encoded) return body;
   const bytes = Buffer.from(body, 'base64');
   // RN sends every body base64-encoded; only a textual MIME type is worth printing as text.
-  if (mimeType && !TEXT_MIME_PATTERN.test(mimeType)) {
-    return `<${mimeType} body, ${bytes.length} bytes>`;
+  if (!mimeType || !TEXT_MIME_PATTERN.test(mimeType)) {
+    return `<${mimeType || 'binary'} body, ${bytes.length} bytes>`;
   }
   return bytes.toString('utf8');
 }

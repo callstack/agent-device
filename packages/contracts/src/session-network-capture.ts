@@ -66,11 +66,17 @@ export const NETWORK_CAPTURE_MAX_REQUESTS = 100;
 /** The same per-field cap the app-log reader applies, so both sources print the same way. */
 export const NETWORK_CAPTURE_MAX_PAYLOAD_CHARS = 2048;
 
+/**
+ * How old a heartbeat may be before the worker counts as gone. It covers the longest attach step,
+ * a pending `Network.enable` included, during which the worker publishes nothing.
+ */
+export const NETWORK_CAPTURE_STALE_MS = 45_000;
+
 export function isSessionNetworkCaptureLive(
   data: SessionNetworkCaptureData,
   now = Date.now(),
 ): boolean {
-  return now - data.heartbeatAt <= 4 * NETWORK_CAPTURE_HEARTBEAT_MS;
+  return now - data.heartbeatAt <= NETWORK_CAPTURE_STALE_MS;
 }
 
 export function parseSessionNetworkCaptureControl(
@@ -91,9 +97,20 @@ export function parseSessionNetworkCaptureData(raw: string): SessionNetworkCaptu
   return parsed &&
     typeof parsed.token === 'string' &&
     typeof parsed.heartbeatAt === 'number' &&
-    Array.isArray(parsed.requests)
+    typeof parsed.state === 'string' &&
+    typeof parsed.dropped === 'number' &&
+    Array.isArray(parsed.requests) &&
+    parsed.requests.every(isCapturedRequest)
     ? (parsed as SessionNetworkCaptureData)
     : undefined;
+}
+
+function isCapturedRequest(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { url?: unknown }).url === 'string'
+  );
 }
 
 function parseRecord(raw: string): Record<string, unknown> | undefined {

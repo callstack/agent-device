@@ -2487,7 +2487,7 @@ agent-device network dump 25 --include all
 - `open` prints `Session state: <path>`; see [Sessions](/docs/sessions#find-a-sessions-logs-and-artifacts) for the files it holds.
 - `events` reads the session timeline, which leaves out typed content. Events are best effort and can be dropped under load. A cursor older than the kept window fails with `EVENT_LOG_CURSOR_EXPIRED` and `details.earliestCursor`.
 - `network dump` reads recent HTTP(S) entries from `app.log`, or from the browser's request history on web. Prefer `--include` over the positional detail level. Web does not expose bodies.
-- On a React Native 0.83 or newer development build loaded from a dev server, `network dump` shows the requests the app sent since `open`, and `--include body` or `--include all` adds the response bodies. Other builds use the app log. See [Network inspection](/docs/debugging-profiling#network-inspection).
+- On a React Native 0.83 or newer development build loaded from a dev server, `network dump` shows the newest 100 requests the app sent since `open`, and `--include body` or `--include all` adds the response bodies. Other builds use the app log; when the app's runtime cannot be captured, a note says why. See [Network inspection](/docs/debugging-profiling#network-inspection).
 - On iOS, the app-log reader can miss requests that the app does not log, so a missing endpoint is not proof.
 
 **Audio probes:** `audio probe` samples HTML media elements on the web and host system audio on macOS, where it needs Screen Recording permission. See [Debugging and profiling](/docs/debugging-profiling#audio-probes).

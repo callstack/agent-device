@@ -69,7 +69,7 @@ test('an answering dev server starts one worker, and a second open of the app ke
   assert.equal(fs.existsSync(paths.data), false);
 });
 
-test('opening another app replaces the record, so the earlier worker exits', async () => {
+test('opening another app replaces the control record with a new run', async () => {
   const { input, paths } = session();
   const { spawned, spawn } = recorder();
   const listTargets = async () => [];
@@ -126,18 +126,24 @@ function runtime(id: string, deviceName: string): MetroInspectorTarget {
   };
 }
 
-test('the session device name picks one app among several devices', () => {
+test('the session device name picks one app among several devices and never another device', () => {
   const targets = [runtime('a-1', 'iPhone 17'), runtime('b-1', 'r4-netcdp')];
   assert.equal(
     selectSessionRuntime(targets, { appId: 'com.benchshop.r1', deviceName: 'r4-netcdp' })?.id,
     'b-1',
   );
+  // The session's own device has no runtime yet: another device's runtime is not taken instead.
+  assert.equal(
+    selectSessionRuntime([runtime('a-1', 'iPhone 17')], {
+      appId: 'com.benchshop.r1',
+      deviceName: 'r4-netcdp',
+    }),
+    undefined,
+  );
+  // Without a device name (Android reports a model), the app id alone has to be unique.
   assert.equal(selectSessionRuntime(targets, { appId: 'com.benchshop.r1' }), undefined);
   assert.equal(
-    selectSessionRuntime([runtime('a-1', 'sdk_gphone64_arm64')], {
-      appId: 'com.benchshop.r1',
-      deviceName: 'Pixel 9',
-    })?.id,
+    selectSessionRuntime([runtime('a-1', 'sdk_gphone64_arm64')], { appId: 'com.benchshop.r1' })?.id,
     'a-1',
   );
 });

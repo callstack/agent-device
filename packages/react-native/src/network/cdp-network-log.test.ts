@@ -6,6 +6,8 @@ import {
 } from '@agent-device/contracts/session-network-capture';
 import { NetworkRequestLog } from './cdp-network-log.ts';
 
+const keep = (text: string) => text;
+
 // Event shapes as React Native 0.86 sends them over the dev server's inspector proxy.
 function sent(requestId: string, url: string, seconds = 1796741559.082, extra = {}) {
   return {
@@ -41,7 +43,7 @@ const DETAIL_BODY = JSON.stringify({
 });
 
 test('a finished request asks for its body, and the log keeps the decoded response', () => {
-  const log = new NetworkRequestLog();
+  const log = new NetworkRequestLog(keep);
   assert.equal(log.apply(sent('r1', 'http://127.0.0.1:8797/products/p1')), undefined);
   log.apply({ method: 'Network.requestWillBeSentExtraInfo', params: { requestId: 'r1' } });
   assert.equal(log.apply(received('r1')), undefined);
@@ -67,7 +69,7 @@ test('a finished request asks for its body, and the log keeps the decoded respon
 });
 
 test('the duration clock is the monotonic timestamp, and the shown time is wallTime', () => {
-  const log = new NetworkRequestLog();
+  const log = new NetworkRequestLog(keep);
   log.apply({
     method: 'Network.requestWillBeSent',
     params: {
@@ -105,7 +107,7 @@ test('redaction covers the URL, header values, and bodies before the log keeps t
 });
 
 test('the log keeps only the newest requests and counts the dropped ones', () => {
-  const log = new NetworkRequestLog();
+  const log = new NetworkRequestLog(keep);
   for (let index = 0; index < NETWORK_CAPTURE_MAX_REQUESTS + 3; index += 1) {
     log.apply(sent(`r${index}`, `http://api.test/${index}`));
   }
@@ -115,7 +117,7 @@ test('the log keeps only the newest requests and counts the dropped ones', () =>
 });
 
 test('binary bodies are described, long bodies are cut, and failures are kept', () => {
-  const log = new NetworkRequestLog();
+  const log = new NetworkRequestLog(keep);
   log.apply(sent('img', 'http://api.test/photo.png'));
   log.apply(received('img', 200, 'image/png'));
   log.apply(finished('img'));
@@ -142,8 +144,28 @@ test('binary bodies are described, long bodies are cut, and failures are kept', 
   assert.equal(down?.failure, 'net::ERR_FAILED');
 });
 
+test('a header value over the cap is cut, and a base64 body without a MIME type is binary', () => {
+  const log = new NetworkRequestLog(keep);
+  log.apply(sent('r1', 'http://api.test/blob'));
+  log.apply({
+    method: 'Network.responseReceived',
+    params: {
+      requestId: 'r1',
+      response: {
+        status: 200,
+        headers: { 'X-Trace': 'a'.repeat(NETWORK_CAPTURE_MAX_PAYLOAD_CHARS + 1) },
+      },
+    },
+  });
+  log.apply(finished('r1'));
+  log.attachBody('r1', { body: Buffer.from([1, 2]).toString('base64'), base64Encoded: true });
+  const [request] = log.list();
+  assert.ok(request?.responseHeaders?.['X-Trace']?.endsWith('...<truncated>'));
+  assert.equal(request?.responseBody, '<binary body, 2 bytes>');
+});
+
 test('a redirect hop replaces the earlier hop of the same request', () => {
-  const log = new NetworkRequestLog();
+  const log = new NetworkRequestLog(keep);
   log.apply(sent('r1', 'http://api.test/old'));
   log.apply(sent('r1', 'http://api.test/new'));
   assert.deepEqual(

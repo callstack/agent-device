@@ -1,7 +1,7 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
-// Why the app-log output refuses to open or read a session's `app.log`.
+// Why a writer of captured app traffic refuses the redaction patterns it was given.
 const APP_LOG_OUTPUT_REASONS = {
   // A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed.
   redactPatternInvalid: { reason: 'app_log_redact_pattern_invalid' },

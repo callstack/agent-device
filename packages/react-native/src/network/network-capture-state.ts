@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { publishFileSync } from '@agent-device/host-kit/file';
 import {
   resolveSessionNetworkCaptureDataPath,
   resolveSessionNetworkCapturePath,
@@ -12,7 +13,12 @@ import {
 } from '@agent-device/contracts/session-network-capture';
 
 /** The files of one session's capture, in the daemon session's state dir. */
-export type NetworkCapturePaths = { control: string; data: string; log: string };
+export type NetworkCapturePaths = {
+  control: string;
+  data: string;
+  log: string;
+  daemonInfo: string;
+};
 
 export function networkCapturePaths(sessionStateDir: string): NetworkCapturePaths {
   return {
@@ -20,6 +26,8 @@ export function networkCapturePaths(sessionStateDir: string): NetworkCapturePath
     data: resolveSessionNetworkCaptureDataPath(sessionStateDir),
     // Written only when the worker fails, beside its records.
     log: path.join(sessionStateDir, 'network-capture.log'),
+    // Session dirs sit in `<state dir>/sessions/`, beside the daemon's own record.
+    daemonInfo: path.join(sessionStateDir, '..', '..', 'daemon.json'),
   };
 }
 
@@ -37,15 +45,21 @@ export function readNetworkCaptureData(
   return raw === undefined ? undefined : parseSessionNetworkCaptureData(raw);
 }
 
-/** Replaces a record atomically, so a reader never sees a partial file. */
+/**
+ * Replaces a record atomically, so a reader never sees a partial file. Captured headers and bodies
+ * are readable only by the user who runs the capture.
+ */
 export function writeNetworkCaptureFile(
   filePath: string,
   record: SessionNetworkCaptureControl | SessionNetworkCaptureData,
 ): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const temporary = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(record), 'utf8');
-  fs.renameSync(temporary, filePath);
+  publishFileSync({
+    destination: filePath,
+    contents: JSON.stringify(record),
+    mode: 0o600,
+    exactMode: true,
+  });
 }
 
 function readOptionalFile(filePath: string): string | undefined {

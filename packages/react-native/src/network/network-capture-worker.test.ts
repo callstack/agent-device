@@ -64,9 +64,12 @@ function sendDetailRequest(push: (message: object) => void): void {
   push({ method: 'Network.loadingFinished', params: { requestId: 'r1', timestamp: 1.004 } });
 }
 
-function startWorker(port: number) {
+function startWorker(port: number, daemonPid?: number) {
   const root = mkdtempForTestSync('rn-network-worker-');
   cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
+  if (daemonPid !== undefined) {
+    fs.writeFileSync(path.join(root, 'daemon.json'), JSON.stringify({ pid: daemonPid }));
+  }
   const sessionStateDir = path.join(root, 'sessions', 'cwd_1_ios');
   const paths = networkCapturePaths(sessionStateDir);
   writeNetworkCaptureFile(paths.control, {
@@ -82,7 +85,7 @@ function startWorker(port: number) {
     token: 'run-1',
     host: { env: {}, cwd: root },
   });
-  return { paths, worker };
+  return { paths, worker, root };
 }
 
 async function waitFor<T>(read: () => T | undefined): Promise<T> {
@@ -107,6 +110,16 @@ test('a capture publishes the request and its body, and ends with its control re
   fs.rmSync(paths.control);
   await worker;
   assert.equal(fs.existsSync(paths.data), false);
+}, 10_000);
+
+test('a capture ends when the daemon that owns its session is replaced', async () => {
+  // Nothing listens on port 9, so the worker keeps searching while its daemon lives.
+  const { paths, worker, root } = startWorker(9, process.pid);
+  await waitFor(() => readNetworkCaptureData(paths));
+  fs.writeFileSync(path.join(root, 'daemon.json'), JSON.stringify({ pid: 2 ** 22 + 1 }));
+  await worker;
+  assert.equal(fs.existsSync(paths.data), false);
+  assert.equal(fs.existsSync(paths.control), true);
 }, 10_000);
 
 test('a runtime that serves one debugger is left alone and named', async () => {

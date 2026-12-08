@@ -67,7 +67,7 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
     if (!request.ok) return request;
     const capture = readSessionNetworkCapture(
       readCaptureFiles(params.sessionStore.resolveSessionDir(params.sessionName)),
-      { limit: request.maxEntries, include: request.include },
+      { limit: request.maxEntries, include: request.include, appId: session.appBundleId },
     );
     if (capture.kind === 'dump') {
       return networkDumpResponse(

@@ -95,7 +95,7 @@ export function createAgentDeviceClient(
     host?: HostEnvironment;
     /** The operator-configured device selector enforced on every request. */
     devicePin?: DevicePin;
-    /** Starts the React Native network capture after an open; tests replace the worker spawn. */
+    /** Starts the React Native network capture after an open; tests replace the whole start. */
     startReactNativeNetworkCapture?: (input: devServer.StartNetworkCaptureInput) => Promise<void>;
   } = {},
 ): AgentDeviceClient {
@@ -383,7 +383,8 @@ export function createAgentDeviceClient(
           await startNetworkCapture({
             sessionStateDir,
             appId: metroApp.appId,
-            ...(device ? { deviceName: device.name } : {}),
+            // The dev server reports an iOS device by its name; other platforms report a model.
+            ...(metroApp.platform === 'ios' && device ? { deviceName: device.name } : {}),
             metro: withHost(metroSession),
           });
         }

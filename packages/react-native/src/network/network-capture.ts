@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import { runCmdDetached } from '@agent-device/host-kit/command';
 import {
   isSessionNetworkCaptureLive,
-  NETWORK_CAPTURE_HEARTBEAT_MS,
+  NETWORK_CAPTURE_STALE_MS,
 } from '@agent-device/contracts/session-network-capture';
+import { appLogRedactionPatterns } from '@agent-device/host-kit/app-log-redaction';
 import { detachedEntryArgs, resolveDetachedEntryModulePath } from '../detached-entry.ts';
 import { resolveMetroReloadServerUrl } from '../metro/metro-dev-server-discovery.ts';
 import { resolveMetroServerUrl } from '../metro/metro-reload-endpoints.ts';
@@ -48,16 +49,19 @@ export type NetworkCaptureDeps = {
  * Starts holding the CDP `Network` domain on the session app's React Native runtime, in a detached
  * worker. React Native records requests only while a debugger has `Network` enabled, so `open`
  * starts this before the agent drives the app. Nothing starts unless the session's dev server
- * answers, and a live capture of the same app is kept.
+ * answers and the redaction patterns compile, and a live capture of the same app on the same dev
+ * server is kept.
  */
 export async function startReactNativeNetworkCapture(
   input: StartNetworkCaptureInput,
   deps: NetworkCaptureDeps = {},
 ): Promise<void> {
   try {
+    // The worker redacts with these patterns; a pattern that does not compile starts nothing.
+    appLogRedactionPatterns(input.metro.host.env);
     const paths = networkCapturePaths(input.sessionStateDir);
-    if (isCapturingApp(paths, input.appId)) return;
     const serverUrl = await resolveDevServer(input.metro);
+    if (isCapturingApp(paths, input.appId, serverUrl)) return;
     const listTargets =
       deps.listTargets ??
       ((url: URL) => listMetroInspectorTargets(url, DEV_SERVER_PROBE_TIMEOUT_MS));
@@ -81,13 +85,15 @@ export async function startReactNativeNetworkCapture(
   } catch {}
 }
 
-/** A worker for this app runs, or was started too recently to have published yet. */
-function isCapturingApp(paths: NetworkCapturePaths, appId: string): boolean {
+/** A worker for this app and dev server runs, or was started too recently to have published. */
+function isCapturingApp(paths: NetworkCapturePaths, appId: string, serverUrl: URL): boolean {
   const control = readNetworkCaptureControl(paths);
-  if (!control || control.appId !== appId) return false;
+  if (!control || control.appId !== appId || control.serverUrl !== serverUrl.toString()) {
+    return false;
+  }
   const data = readNetworkCaptureData(paths);
   if (!data || data.token !== control.token) {
-    return Date.now() - control.startedAt <= 4 * NETWORK_CAPTURE_HEARTBEAT_MS;
+    return Date.now() - control.startedAt <= NETWORK_CAPTURE_STALE_MS;
   }
   return isSessionNetworkCaptureLive(data) && data.state !== 'unavailable';
 }
