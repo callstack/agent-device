@@ -6,7 +6,16 @@ vi.mock('@agent-device/host-kit/command', () => ({
   runCmdStreaming: vi.fn(),
 }));
 
+vi.mock('@agent-device/react-native', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/react-native')>();
+  return {
+    ...actual,
+    resolveMetroAttachServer: vi.fn(actual.resolveMetroAttachServer),
+  };
+});
+
 import { runCmdStreaming } from '@agent-device/host-kit/command';
+import { resolveMetroAttachServer } from '@agent-device/react-native';
 import {
   createTestHostEnvironment,
   mkdtempForTestSync,
@@ -193,7 +202,7 @@ test('cdp passes injected remote target url to npm exec', async () => {
   ]);
 });
 
-test('cdp target list follows the session binding, and keeps the tool scan when nothing is bound', async () => {
+test('cdp target list adds --url only for the address the app reports', async () => {
   const stateDir = mkdtempForTestSync('agent-device-cdp-binding-');
   const appServer = { stateDir, session: 'qa', host: createTestHostEnvironment() };
   const run = async () => {
@@ -207,10 +216,15 @@ test('cdp target list follows the session binding, and keeps the tool scan when 
   };
 
   assert.deepEqual(await run(), ['target', 'list']);
-  writeMetroSessionFixture({
-    stateDir,
-    session: 'qa',
-    hints: { controlBaseUrl: 'http://127.0.0.1:8096/' },
+  // A binding can be an address only the device dials, such as an emulator's 10.0.2.2.
+  for (const controlBaseUrl of ['http://10.0.2.2:8081/', 'http://127.0.0.1:8096/']) {
+    writeMetroSessionFixture({ stateDir, session: 'qa', hints: { controlBaseUrl } });
+    assert.deepEqual(await run(), ['target', 'list']);
+  }
+
+  vi.mocked(resolveMetroAttachServer).mockResolvedValueOnce({
+    serverUrl: new URL('http://127.0.0.1:8096'),
+    resolvedBy: 'app-reported',
   });
   assert.deepEqual(await run(), ['target', 'list', '--url', 'http://127.0.0.1:8096']);
 });

@@ -81,7 +81,7 @@ In commit JSON, `workMs` sums each fiber's own render time, including work sprea
 
 Without an argument, `report` lists components by self time with why they rendered, and `commit` lists the commits in order.
 
-Profiling works with development builds of React Native 0.74 and later, including Expo, and is verified on Android emulators and iOS simulators. It connects to the app through the Metro dev server, so the app, Metro config, and Babel config need no changes. If several apps use the same dev server, pass `--app <bundle-id>`. If one app runs on several devices connected to the same dev server, pass `--metro-device <name>` with a device name the error lists. The dev server is the one the session is bound to. Without a binding, it is the address an iOS simulator app reports itself, such as an app served from a non-default port, then `localhost:8081`. If the dev server is none of those, pass `--metro-port` and `--metro-host`.
+Profiling works with development builds of React Native 0.74 and later, including Expo, and is verified on Android emulators and iOS simulators. It connects to the app through the Metro dev server, so the app, Metro config, and Babel config need no changes. If several apps use the same dev server, pass `--app <bundle-id>`. If one app runs on several devices connected to the same dev server, pass `--metro-device <name>` with a device name the error lists. The dev server is the one the session is bound to. Without a binding, it is the address an iOS simulator app opened with plain `open` on a local device reports itself, such as an app served from a non-default port, then `localhost:8081`. If the dev server is none of those, pass `--metro-port` and `--metro-host`.
 
 Development builds render slower than release builds. Compare profiles of the same interaction before and after a change rather than reading the numbers as absolute.
 
@@ -109,7 +109,7 @@ agent-device cdp memory snapshot retainers --snapshot ms_3 --id <node-id> --dept
 
 - `cdp` runs a pinned CDP helper through npm. The first run may download the package; later runs reuse the npm cache.
 - Every argument after `cdp` is passed to the CDP helper. Put `agent-device` global flags before `cdp` when you need the outer CLI to consume them.
-- When the session is bound to a dev server, or its iOS simulator app reports one, `target list` without `--url` looks there instead of scanning the default ports.
+- When an iOS simulator app opened with plain `open` on a local device reports its dev server, `target list` without `--url` looks there instead of scanning the default ports. `cdp` takes `--url` only; `--metro-host` and `--metro-port` do not apply.
 - In remote bridge sessions, run `connect` first and omit `--url` for `target list` or `target select`; `agent-device` derives the Metro CDP URL from the prepared remote runtime.
 - Start with `memory usage sample --gc` for a quick JS heap growth signal. Use snapshot diff and `leak-triplet` for proof that objects stayed retained after cleanup.
 - `cdp` has no single leak-report command. Build one from `memory usage diff`, `memory snapshot diff`, `memory snapshot leak-triplet`, and `memory snapshot retainers`.

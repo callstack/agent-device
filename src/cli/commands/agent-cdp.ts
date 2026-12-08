@@ -84,8 +84,8 @@ export function buildAgentCdpPassthroughArgs(
 }
 
 /**
- * Points `target list` at the dev server the session is bound to or its app reports, so an app served
- * from a non-default port needs no `--url`. With neither, the tool keeps its own default scan, which
+ * Points `target list` at the dev server the session's app reports, so an app served from a
+ * non-default port needs no `--url`. Without that report, the tool keeps its own default scan, which
  * also covers Chrome and Node targets.
  */
 async function withAppReportedDevServer(
@@ -99,7 +99,9 @@ async function withAppReportedDevServer(
     { stateDir: appServer.stateDir, session: appServer.session },
     appServer.host,
   ).catch(() => undefined);
-  return resolved && resolved.resolvedBy !== 'default'
+  // Only the app's own address is host-reachable by construction. A binding can name an address the
+  // device dials, such as an emulator's 10.0.2.2, which this machine cannot reach.
+  return resolved?.resolvedBy === 'app-reported'
     ? [...args, '--url', normalizeCdpBaseUrl(resolved.serverUrl.toString())]
     : args;
 }

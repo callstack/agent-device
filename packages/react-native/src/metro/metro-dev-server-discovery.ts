@@ -174,7 +174,7 @@ async function resolveAppReportedServer(
     // The app cannot be wrong about the server it loads from, but its stored address can outlive that
     // server, and something else can take the host or port since. One bounded `/status` read settles
     // both questions, wherever the address points: a LAN host left by `open --metro-host` is a host
-    // this reload is about to call anyway.
+    // the caller is about to call anyway.
     return { serverUrl: reported, resolvedBy: 'app-reported' };
   }
   return undefined;
@@ -191,8 +191,9 @@ export function canDiscoverForApp(app: MetroAppTarget | undefined): boolean {
 }
 
 /**
- * Confirms an app-reported address against the project it must serve, when the caller names projects. A server that does not answer,
- * or one that names a project unrelated to this session, is refused. A server that answers and reports
+ * Confirms an app-reported address against the project it must serve, when the caller names
+ * projects. A server that does not answer, or one that names a project unrelated to this session, is
+ * refused. A server that answers and reports
  * no root at all is accepted: the app named this address itself, and older dev servers send no root
  * header. The read is bounded and makes no assumptions about where the address points, so an address
  * that leaves this machine is confirmed the same way as one that stays on it.
