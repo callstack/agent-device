@@ -1,5 +1,6 @@
 import {
   resolveSessionDir,
+  resolveSessionNetworkCaptureDataPath,
   resolveSessionNetworkCapturePath,
   resolveSessionAppLogPath,
   resolveSessionAppLogPidPath,
@@ -183,13 +184,13 @@ export class SessionStore {
 
   /**
    * Every session end comes through `retire`, so the network capture published for the session ends
-   * here: its worker exits once the record is gone.
+   * here: its worker exits once the control record is gone.
    */
   private removeNetworkCapture(address: string): void {
     try {
-      fs.rmSync(resolveSessionNetworkCapturePath(this.resolveSessionDir(address)), {
-        force: true,
-      });
+      const sessionDir = this.resolveSessionDir(address);
+      fs.rmSync(resolveSessionNetworkCapturePath(sessionDir), { force: true });
+      fs.rmSync(resolveSessionNetworkCaptureDataPath(sessionDir), { force: true });
     } catch (error) {
       emitDiagnostic({
         level: 'warn',

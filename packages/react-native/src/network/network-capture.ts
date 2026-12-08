@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { runCmdDetached } from '@agent-device/host-kit/command';
-import { resolveSessionNetworkCapturePath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import {
   isSessionNetworkCaptureLive,
-  type SessionNetworkCapture,
+  NETWORK_CAPTURE_HEARTBEAT_MS,
 } from '@agent-device/contracts/session-network-capture';
 import { detachedEntryArgs, resolveDetachedEntryModulePath } from '../detached-entry.ts';
 import { resolveMetroReloadServerUrl } from '../metro/metro-dev-server-discovery.ts';
@@ -18,7 +17,13 @@ import {
   listMetroInspectorTargets,
   type MetroInspectorTarget,
 } from '../react-devtools/metro-inspector.ts';
-import { readNetworkCaptureRecord, writeNetworkCaptureRecord } from './network-capture-state.ts';
+import {
+  networkCapturePaths,
+  readNetworkCaptureControl,
+  readNetworkCaptureData,
+  writeNetworkCaptureFile,
+  type NetworkCapturePaths,
+} from './network-capture-state.ts';
 
 const CAPTURE_ENTRYPOINT = 'react-native-network-capture';
 /** One short read: a native open must not wait on a dev server that does not answer. */
@@ -36,7 +41,7 @@ export type StartNetworkCaptureInput = {
 
 export type NetworkCaptureDeps = {
   listTargets?: (serverUrl: URL) => Promise<MetroInspectorTarget[]>;
-  spawn?: (capturePath: string, token: string, metro: MetroSessionOptions) => void;
+  spawn?: (sessionStateDir: string, token: string, metro: MetroSessionOptions) => void;
 };
 
 /**
@@ -50,16 +55,8 @@ export async function startReactNativeNetworkCapture(
   deps: NetworkCaptureDeps = {},
 ): Promise<void> {
   try {
-    const capturePath = resolveSessionNetworkCapturePath(input.sessionStateDir);
-    const current = readNetworkCaptureRecord(capturePath);
-    if (
-      current &&
-      isSessionNetworkCaptureLive(current) &&
-      current.appId === input.appId &&
-      current.state !== 'unavailable'
-    ) {
-      return;
-    }
+    const paths = networkCapturePaths(input.sessionStateDir);
+    if (isCapturingApp(paths, input.appId)) return;
     const serverUrl = await resolveDevServer(input.metro);
     const listTargets =
       deps.listTargets ??
@@ -67,26 +64,32 @@ export async function startReactNativeNetworkCapture(
     await listTargets(serverUrl);
     const token = randomUUID();
     const now = Date.now();
-    const record: SessionNetworkCapture = {
+    // A worker of an earlier start sees the new token and exits.
+    writeNetworkCaptureFile(paths.control, {
       version: 1,
       token,
       appId: input.appId,
       ...(input.deviceName ? { deviceName: input.deviceName } : {}),
       serverUrl: serverUrl.toString(),
       startedAt: now,
-      heartbeatAt: now,
-      state: 'searching',
-      requests: [],
-      dropped: 0,
-    };
-    // A worker of an earlier start sees the new token and exits.
-    writeNetworkCaptureRecord(capturePath, record);
+    });
     try {
-      (deps.spawn ?? spawnCaptureWorker)(capturePath, token, input.metro);
+      (deps.spawn ?? spawnCaptureWorker)(input.sessionStateDir, token, input.metro);
     } catch {
-      fs.rmSync(capturePath, { force: true });
+      fs.rmSync(paths.control, { force: true });
     }
   } catch {}
+}
+
+/** A worker for this app runs, or was started too recently to have published yet. */
+function isCapturingApp(paths: NetworkCapturePaths, appId: string): boolean {
+  const control = readNetworkCaptureControl(paths);
+  if (!control || control.appId !== appId) return false;
+  const data = readNetworkCaptureData(paths);
+  if (!data || data.token !== control.token) {
+    return Date.now() - control.startedAt <= 4 * NETWORK_CAPTURE_HEARTBEAT_MS;
+  }
+  return isSessionNetworkCaptureLive(data) && data.state !== 'unavailable';
 }
 
 /**
@@ -112,12 +115,16 @@ async function resolveDevServer(metro: MetroSessionOptions): Promise<URL> {
   }
 }
 
-function spawnCaptureWorker(capturePath: string, token: string, metro: MetroSessionOptions): void {
+function spawnCaptureWorker(
+  sessionStateDir: string,
+  token: string,
+  metro: MetroSessionOptions,
+): void {
   const modulePath = resolveDetachedEntryModulePath(import.meta.url, CAPTURE_ENTRYPOINT);
   if (!modulePath) {
     throw new Error('React Native network capture entrypoint not found. Rebuild the package.');
   }
-  runCmdDetached(process.execPath, detachedEntryArgs(modulePath, [capturePath, token]), {
+  runCmdDetached(process.execPath, detachedEntryArgs(modulePath, [sessionStateDir, token]), {
     cwd: metro.host.cwd,
     env: { ...metro.host.env },
   });

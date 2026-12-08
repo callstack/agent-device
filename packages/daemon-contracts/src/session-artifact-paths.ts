@@ -10,11 +10,16 @@ export function resolveSessionRunnerLogPath(sessionDir: string): string {
 }
 
 /**
- * Path to the network capture a client-host worker publishes for one session. The daemon removes it
- * when the session ends, and the worker exits when it is gone.
+ * Path to the control record of one session's network capture. The client start writes it, the
+ * daemon removes it when the session ends, and the capture worker exits when it is gone.
  */
 export function resolveSessionNetworkCapturePath(sessionDir: string): string {
   return path.join(sessionDir, 'network-capture.json');
+}
+
+/** Path to the requests the capture worker publishes beside its control record. */
+export function resolveSessionNetworkCaptureDataPath(sessionDir: string): string {
+  return path.join(sessionDir, 'network-capture-data.json');
 }
 
 /** Root for daemon-owned replay test invocations in one session. */

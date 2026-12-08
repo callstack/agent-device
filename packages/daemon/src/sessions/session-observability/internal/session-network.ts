@@ -3,7 +3,10 @@ import {
   readSessionNetworkCapture,
   REACT_NATIVE_NETWORK_BACKEND,
 } from '@agent-device/capture-kit/session-network-capture';
-import { resolveSessionNetworkCapturePath } from '@agent-device/daemon-contracts/session-artifact-paths';
+import {
+  resolveSessionNetworkCaptureDataPath,
+  resolveSessionNetworkCapturePath,
+} from '@agent-device/daemon-contracts/session-artifact-paths';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import {
@@ -55,10 +58,15 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
   }
 
   try {
+    const bindDevice = requireNetworkBindDevice(params.bindDevice);
+    const admission = await bindDevice(session.device, networkAdmissionUse);
+    const networkFact = admission.facts.networkDump;
+    if (!networkFact.available) return unsupportedOperationResponse('network', networkFact);
+
     const request = resolveNetworkRequest(params.req);
     if (!request.ok) return request;
     const capture = readSessionNetworkCapture(
-      readCaptureFile(params.sessionStore.resolveSessionDir(params.sessionName)),
+      readCaptureFiles(params.sessionStore.resolveSessionDir(params.sessionName)),
       { limit: request.maxEntries, include: request.include },
     );
     if (capture.kind === 'dump') {
@@ -74,7 +82,7 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
         'active',
       );
     }
-    const response = await dumpAppLogTraffic(params, session, request);
+    const response = await dumpAppLogTraffic(params, bindDevice, session, request);
     return capture.kind === 'fallback' ? withNote(response, capture.note) : response;
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
@@ -82,9 +90,15 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
 }
 
 /** The capture a client-host worker publishes beside the session; absent for most sessions. */
-function readCaptureFile(sessionDir: string): string | undefined {
+function readCaptureFiles(sessionDir: string): { control?: string; data?: string } {
+  const control = readOptionalFile(resolveSessionNetworkCapturePath(sessionDir));
+  if (control === undefined) return {};
+  return { control, data: readOptionalFile(resolveSessionNetworkCaptureDataPath(sessionDir)) };
+}
+
+function readOptionalFile(filePath: string): string | undefined {
   try {
-    return fs.readFileSync(resolveSessionNetworkCapturePath(sessionDir), 'utf8');
+    return fs.readFileSync(filePath, 'utf8');
   } catch {
     return undefined;
   }
@@ -98,14 +112,10 @@ function withNote(response: DaemonResponse, note: string): DaemonResponse {
 
 async function dumpAppLogTraffic(
   params: NetworkHandlerParams,
+  bindDevice: BindDeviceRuntime,
   session: NonNullable<ReturnType<SessionStore['get']>>,
   request: NetworkRequest,
 ): Promise<DaemonResponse> {
-  const bindDevice = requireNetworkBindDevice(params.bindDevice);
-  const admission = await bindDevice(session.device, networkAdmissionUse);
-  const networkFact = admission.facts.networkDump;
-  if (!networkFact.available) return unsupportedOperationResponse('network', networkFact);
-
   const plan = resolveNetworkRuntimePlan({
     action: request.action,
     include: request.include,

@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import { resolveSessionNetworkCapturePath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import type { MetroInspectorTarget } from '../react-devtools/metro-inspector.ts';
 import { startReactNativeNetworkCapture } from './network-capture.ts';
-import { selectSessionRuntime } from './network-capture-worker.ts';
-import { readNetworkCaptureRecord } from './network-capture-state.ts';
+import { runNetworkCaptureWorker, selectSessionRuntime } from './network-capture-worker.ts';
+import {
+  networkCapturePaths,
+  readNetworkCaptureControl,
+  readNetworkCaptureData,
+  writeNetworkCaptureFile,
+} from './network-capture-state.ts';
 
 const dirs: string[] = [];
 
@@ -29,7 +33,8 @@ function session() {
       host: { env: { HOME: root }, cwd: root },
     },
   };
-  return { input, capturePath: resolveSessionNetworkCapturePath(sessionStateDir) };
+  const paths = networkCapturePaths(sessionStateDir);
+  return { input, paths, capturePath: paths.control };
 }
 
 function recorder() {
@@ -51,21 +56,21 @@ test('an open whose dev server does not answer starts nothing and writes no reco
 });
 
 test('an answering dev server starts one worker, and a second open of the app keeps it', async () => {
-  const { input, capturePath } = session();
+  const { input, paths } = session();
   const { spawned, spawn } = recorder();
   const listTargets = async () => [];
   await startReactNativeNetworkCapture(input, { listTargets, spawn });
   await startReactNativeNetworkCapture(input, { listTargets, spawn });
   assert.equal(spawned.length, 1);
-  const record = readNetworkCaptureRecord(capturePath);
+  const record = readNetworkCaptureControl(paths);
   assert.equal(record?.token, spawned[0]);
   assert.equal(record?.appId, 'com.benchshop.r1');
   assert.equal(record?.serverUrl, 'http://localhost:8081/');
-  assert.equal(record?.state, 'searching');
+  assert.equal(fs.existsSync(paths.data), false);
 });
 
 test('opening another app replaces the record, so the earlier worker exits', async () => {
-  const { input, capturePath } = session();
+  const { input, paths } = session();
   const { spawned, spawn } = recorder();
   const listTargets = async () => [];
   await startReactNativeNetworkCapture(input, { listTargets, spawn });
@@ -74,7 +79,7 @@ test('opening another app replaces the record, so the earlier worker exits', asy
     { listTargets, spawn },
   );
   assert.equal(spawned.length, 2);
-  assert.equal(readNetworkCaptureRecord(capturePath)?.token, spawned[1]);
+  assert.equal(readNetworkCaptureControl(paths)?.token, spawned[1]);
 });
 
 test('a spawn failure leaves no record behind', async () => {
@@ -87,6 +92,28 @@ test('a spawn failure leaves no record behind', async () => {
   });
   assert.equal(fs.existsSync(capturePath), false);
 });
+
+test('a worker whose control record is removed deletes its data and exits', async () => {
+  const { input, paths } = session();
+  writeNetworkCaptureFile(paths.control, {
+    version: 1,
+    token: 'run-1',
+    appId: 'com.benchshop.r1',
+    // Nothing listens here, so the worker keeps searching until the session ends.
+    serverUrl: 'http://127.0.0.1:9/',
+    startedAt: Date.now(),
+  });
+  const worker = runNetworkCaptureWorker({
+    sessionStateDir: input.sessionStateDir,
+    token: 'run-1',
+    host: input.metro.host,
+  });
+  while (!readNetworkCaptureData(paths)) await new Promise((resolve) => setTimeout(resolve, 10));
+  fs.rmSync(paths.control);
+  await worker;
+  assert.equal(fs.existsSync(paths.data), false);
+  assert.equal(fs.existsSync(paths.control), false);
+}, 10_000);
 
 function runtime(id: string, deviceName: string): MetroInspectorTarget {
   return {

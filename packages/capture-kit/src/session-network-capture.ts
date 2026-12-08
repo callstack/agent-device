@@ -3,9 +3,10 @@ import type { NetworkProviderEntry } from '@agent-device/contracts/network-runti
 import {
   isSessionNetworkCaptureLive,
   NETWORK_CAPTURE_MAX_REQUESTS,
-  parseSessionNetworkCapture,
+  parseSessionNetworkCaptureControl,
+  parseSessionNetworkCaptureData,
   type CapturedRequest,
-  type SessionNetworkCapture,
+  type SessionNetworkCaptureData,
 } from '@agent-device/contracts/session-network-capture';
 
 export const REACT_NATIVE_NETWORK_BACKEND = 'react-native-devtools';
@@ -18,23 +19,26 @@ export type SessionNetworkCaptureRead =
   | { kind: 'none' };
 
 /**
- * Reads a published capture. A live capture that attached answers. A capture that found a React
- * Native runtime it cannot use, or that ended, leaves a note beside the app-log answer. Anything
- * else, a native app included, says nothing.
+ * Reads a published capture: the worker's data counts only while the control record names the same
+ * token, so data a worker wrote after its session ended is ignored. A live capture that attached
+ * answers. A capture that found a React Native runtime it cannot use, or that ended, leaves a note
+ * beside the app-log answer. Anything else, a native app included, says nothing.
  */
 export function readSessionNetworkCapture(
-  raw: string | undefined,
+  files: { control?: string; data?: string },
   request: { limit: number; include: NetworkIncludeMode },
   now = Date.now(),
 ): SessionNetworkCaptureRead {
-  const capture = raw === undefined ? undefined : parseSessionNetworkCapture(raw);
-  if (!capture) return { kind: 'none' };
-  if (capture.state === 'unavailable') {
-    const note = unavailableNote(capture);
+  const control =
+    files.control === undefined ? undefined : parseSessionNetworkCaptureControl(files.control);
+  const data = files.data === undefined ? undefined : parseSessionNetworkCaptureData(files.data);
+  if (!control || !data || data.token !== control.token) return { kind: 'none' };
+  if (data.state === 'unavailable') {
+    const note = unavailableNote(data);
     return note ? { kind: 'fallback', note } : { kind: 'none' };
   }
-  if (capture.capturingSince === undefined) return { kind: 'none' };
-  if (!isSessionNetworkCaptureLive(capture, now)) {
+  if (data.capturingSince === undefined) return { kind: 'none' };
+  if (!isSessionNetworkCaptureLive(data, now)) {
     return {
       kind: 'fallback',
       note: 'The React Native network capture of this session ended. Run open for the app again to restart it.',
@@ -42,49 +46,62 @@ export function readSessionNetworkCapture(
   }
   return {
     kind: 'dump',
-    entries: networkCaptureEntries(capture.requests, request),
-    notes: captureNotes(capture, request.include),
+    entries: data.requests
+      .slice(-request.limit)
+      .reverse()
+      .map((captured) => networkCaptureEntry(captured, request.include)),
+    notes: captureNotes(data, request.include),
   };
 }
 
-/** The newest `limit` requests, newest first, with the fields `include` asks for. */
-function networkCaptureEntries(
-  requests: readonly CapturedRequest[],
-  options: { limit: number; include: NetworkIncludeMode },
-): NetworkProviderEntry[] {
-  const headers = options.include === 'headers' || options.include === 'all';
-  const bodies = options.include === 'body' || options.include === 'all';
-  return requests
-    .slice(-options.limit)
-    .reverse()
-    .map((request) => ({
-      url: request.url,
-      ...(request.startedAt !== undefined
-        ? { timestamp: new Date(request.startedAt).toISOString() }
-        : {}),
-      ...(request.method ? { method: request.method } : {}),
-      ...(request.status !== undefined ? { status: request.status } : {}),
-      ...(request.startedTimestamp !== undefined && request.endedTimestamp !== undefined
-        ? {
-            durationMs: Math.max(0, Math.round(request.endedTimestamp - request.startedTimestamp)),
-          }
-        : {}),
-      ...(headers && request.requestHeaders ? { requestHeaders: request.requestHeaders } : {}),
-      ...(headers && request.responseHeaders ? { responseHeaders: request.responseHeaders } : {}),
-      ...(bodies && request.requestBody !== undefined ? { requestBody: request.requestBody } : {}),
-      ...(bodies && request.responseBody !== undefined
-        ? { responseBody: request.responseBody }
-        : {}),
-      ...(request.failure
-        ? { metadata: { failure: request.failure } }
-        : request.endedTimestamp === undefined
-          ? { metadata: { pending: true } }
-          : {}),
-    }));
+/** One request with the fields `include` asks for. */
+function networkCaptureEntry(
+  request: CapturedRequest,
+  include: NetworkIncludeMode,
+): NetworkProviderEntry {
+  return {
+    url: request.url,
+    ...summaryFields(request),
+    ...(include === 'headers' || include === 'all' ? headerFields(request) : {}),
+    ...(include === 'body' || include === 'all' ? bodyFields(request) : {}),
+    ...progressFields(request),
+  };
 }
 
-function captureNotes(capture: SessionNetworkCapture, include: NetworkIncludeMode): string[] {
-  const since = new Date(capture.capturingSince ?? capture.startedAt).toISOString();
+function summaryFields(request: CapturedRequest): Partial<NetworkProviderEntry> {
+  const fields: Partial<NetworkProviderEntry> = {};
+  if (request.startedAt !== undefined) {
+    fields.timestamp = new Date(request.startedAt).toISOString();
+  }
+  if (request.method) fields.method = request.method;
+  if (request.status !== undefined) fields.status = request.status;
+  if (request.startedTimestamp !== undefined && request.endedTimestamp !== undefined) {
+    fields.durationMs = Math.max(0, Math.round(request.endedTimestamp - request.startedTimestamp));
+  }
+  return fields;
+}
+
+function headerFields(request: CapturedRequest): Partial<NetworkProviderEntry> {
+  return {
+    ...(request.requestHeaders ? { requestHeaders: request.requestHeaders } : {}),
+    ...(request.responseHeaders ? { responseHeaders: request.responseHeaders } : {}),
+  };
+}
+
+function bodyFields(request: CapturedRequest): Partial<NetworkProviderEntry> {
+  return {
+    ...(request.requestBody !== undefined ? { requestBody: request.requestBody } : {}),
+    ...(request.responseBody !== undefined ? { responseBody: request.responseBody } : {}),
+  };
+}
+
+function progressFields(request: CapturedRequest): Partial<NetworkProviderEntry> {
+  if (request.failure) return { metadata: { failure: request.failure } };
+  return request.endedTimestamp === undefined ? { metadata: { pending: true } } : {};
+}
+
+function captureNotes(capture: SessionNetworkCaptureData, include: NetworkIncludeMode): string[] {
+  const since = new Date(capture.capturingSince ?? capture.heartbeatAt).toISOString();
   const notes = [
     `Requests come from the app's React Native runtime through the dev server debugger, recorded since ${since}. Requests sent before then were not recorded.`,
   ];
@@ -107,7 +124,7 @@ function captureNotes(capture: SessionNetworkCapture, include: NetworkIncludeMod
 }
 
 /** A runtime that showed up but cannot be captured gets a note; no runtime at all gets none. */
-function unavailableNote(capture: SessionNetworkCapture): string | undefined {
+function unavailableNote(capture: SessionNetworkCaptureData): string | undefined {
   switch (capture.reason) {
     case 'single-debugger':
       return "The app's React Native runtime accepts one debugger connection at a time, so network dump does not hold one. React Native 0.83 or newer shows the app's own requests here.";

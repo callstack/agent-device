@@ -2,7 +2,8 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import type {
   CapturedRequest,
-  SessionNetworkCapture,
+  SessionNetworkCaptureControl,
+  SessionNetworkCaptureData,
 } from '@agent-device/contracts/session-network-capture';
 import { readSessionNetworkCapture } from './session-network-capture.ts';
 
@@ -15,20 +16,28 @@ function entries(requests: CapturedRequest[], limit: number, include: 'summary' 
 const NOW = Date.parse('2026-12-08T15:12:00.000Z');
 const SINCE = Date.parse('2026-12-08T15:10:02.173Z');
 
-function capture(overrides: Partial<SessionNetworkCapture> = {}): string {
-  return JSON.stringify({
-    version: 1,
-    token: 'run-1',
-    appId: 'com.benchshop.r1',
-    serverUrl: 'http://localhost:8081/',
-    startedAt: SINCE - 2_000,
-    heartbeatAt: NOW - 1_000,
-    state: 'capturing',
-    capturingSince: SINCE,
-    requests: [],
-    dropped: 0,
-    ...overrides,
-  } satisfies SessionNetworkCapture);
+const CONTROL = JSON.stringify({
+  version: 1,
+  token: 'run-1',
+  appId: 'com.benchshop.r1',
+  serverUrl: 'http://localhost:8081/',
+  startedAt: SINCE - 2_000,
+} satisfies SessionNetworkCaptureControl);
+
+function capture(overrides: Partial<SessionNetworkCaptureData> = {}) {
+  return {
+    control: CONTROL,
+    data: JSON.stringify({
+      version: 1,
+      token: 'run-1',
+      heartbeatAt: NOW - 1_000,
+      state: 'capturing',
+      capturingSince: SINCE,
+      requests: [],
+      dropped: 0,
+      ...overrides,
+    } satisfies SessionNetworkCaptureData),
+  };
 }
 
 const detail: CapturedRequest = {
@@ -47,8 +56,19 @@ const detail: CapturedRequest = {
 const request = { limit: 25, include: 'body' } as const;
 
 test('a session without a capture keeps the app-log reader', () => {
-  assert.deepEqual(readSessionNetworkCapture(undefined, request, NOW), { kind: 'none' });
-  assert.deepEqual(readSessionNetworkCapture('not json', request, NOW), { kind: 'none' });
+  assert.deepEqual(readSessionNetworkCapture({}, request, NOW), { kind: 'none' });
+  assert.deepEqual(readSessionNetworkCapture({ control: CONTROL, data: 'x' }, request, NOW), {
+    kind: 'none',
+  });
+});
+
+test('data without a control record of the same run is ignored, as after a session end', () => {
+  const live = capture({ requests: [detail] });
+  assert.deepEqual(readSessionNetworkCapture({ data: live.data }, request, NOW), { kind: 'none' });
+  const replaced = CONTROL.replace('run-1', 'run-2');
+  assert.deepEqual(readSessionNetworkCapture({ ...live, control: replaced }, request, NOW), {
+    kind: 'none',
+  });
 });
 
 test('a live capture answers with its requests and when it started recording', () => {
