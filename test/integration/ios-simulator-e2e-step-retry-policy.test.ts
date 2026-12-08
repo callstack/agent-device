@@ -4,6 +4,7 @@ import test from 'node:test';
 import { WAIT_REASONS } from '@agent-device/contracts/wait';
 import { AppError } from '@agent-device/kernel/errors';
 import { cliJsonFailureResult, type CliJsonResult } from './cli-json.ts';
+import { iosStepOptions } from './ios-simulator-e2e/live-harness.ts';
 import {
   isObservationPreventedStepMiss,
   isReissuableObservationMiss,
@@ -33,9 +34,9 @@ const OBSERVATION_PREVENTED_REASONS = [
 
 const RUNNER_RESTART_MISS = waitFailure(WAIT_REASONS.runnerRestartExhausted.reason, true);
 
-test('the wire fixture carries the recorded runner-restart envelope', () => {
-  // Run 37356199982 recorded this shape: the verdict at the top level, the reason in details.
-  // If normalization moves either signal, the predicate tests below would pass on a stale shape.
+test('the normalized fixture carries the runner-restart envelope the lane relies on', () => {
+  // The predicate reads the verdict at the top level and the reason in details, as run
+  // 37356199982 recorded. If CLI normalization moves either signal, this fails first.
   assert.equal(RUNNER_RESTART_MISS.json.success, false);
   assert.equal(RUNNER_RESTART_MISS.json.error.code, 'COMMAND_FAILED');
   assert.equal(RUNNER_RESTART_MISS.json.error.retriable, true);
@@ -118,4 +119,18 @@ for (const args of NON_READ_STEPS) {
 test('a declared read still needs the observation-prevented miss to re-issue', () => {
   const targetAbsent = waitFailure(WAIT_REASONS.targetAbsent.reason, true);
   assert.equal(isReissuableObservationMiss(['wait', 'text', 'Home', '3000'], targetAbsent), false);
+});
+
+test('the iOS lane runStep scopes its default re-issue to declared reads', () => {
+  const policyFor = (args: readonly string[]) =>
+    iosStepOptions(args, {}).reattemptInfrastructureMiss;
+  assert.equal(policyFor(['wait', 'text', 'Home', '3000'])?.(RUNNER_RESTART_MISS), true);
+  assert.equal(policyFor(['replay', 'fixture.ad'])?.(RUNNER_RESTART_MISS), false);
+});
+
+test('a caller-owned re-issue policy replaces the iOS lane default', () => {
+  const options = iosStepOptions(['wait', 'text', 'Home', '3000'], {
+    reattemptInfrastructureMiss: undefined,
+  });
+  assert.equal(options.reattemptInfrastructureMiss, undefined);
 });

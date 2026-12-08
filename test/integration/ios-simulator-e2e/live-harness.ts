@@ -68,18 +68,23 @@ const harness = createLiveDeviceHarness<LiveContext, IosSimulatorBehaviorId>({
   writeCoverageReport,
 });
 
-// Repeat at most one typed observation failure of a declared read. Scenario-owned retry loops
-// disable this policy.
+type StepOptions = NonNullable<Parameters<typeof harness.runStep>[3]>;
+
+/** Repeats at most one typed observation failure of a declared read. Caller options override it. */
+export function iosStepOptions(args: readonly string[], options: StepOptions): StepOptions {
+  return {
+    reattemptInfrastructureMiss: (result) => isReissuableObservationMiss(args, result),
+    ...options,
+  };
+}
+
 export function runStep(
   context: LiveContext,
   step: string,
   args: string[],
-  options: Parameters<typeof harness.runStep>[3] = {},
+  options: StepOptions = {},
 ): Promise<CliJsonResult> {
-  return harness.runStep(context, step, args, {
-    reattemptInfrastructureMiss: (result) => isReissuableObservationMiss(args, result),
-    ...options,
-  });
+  return harness.runStep(context, step, args, iosStepOptions(args, options));
 }
 
 export const { runScenario, sessionExists, verifyBehavior, verifyCommand } = harness;

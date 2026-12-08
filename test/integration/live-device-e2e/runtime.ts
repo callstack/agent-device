@@ -117,8 +117,8 @@ function willReissueMiss(
 function reportAbsorbedMiss(scenario: string, step: string, miss: CliJsonResult): void {
   const error = miss.json?.error;
   const payload = {
-    reason: error?.details?.reason,
-    retriable: error?.retriable,
+    reason: error?.details?.reason ?? null,
+    retriable: error?.retriable ?? null,
     scenario,
     step,
   };

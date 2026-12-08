@@ -229,29 +229,6 @@ function reissueFixture(options: {
   return { context, harness, calls };
 }
 
-test('an observation-prevented miss re-issues the step once and the step passes', async () => {
-  let classified = 0;
-  const { context, harness, calls } = reissueFixture({ statuses: [1, 0] });
-  const result = await harness.runStep(context, 'wait for text', ['wait', 'text', 'Home'], {
-    reattemptInfrastructureMiss: () => {
-      classified += 1;
-      return true;
-    },
-  });
-  assert.equal(result.status, 0);
-  assert.equal(classified, 1);
-  assert.equal(calls.filter((args) => args[0] === 'wait').length, 2);
-  assert.deepEqual(
-    context.stepHistory
-      .filter((record) => record.commandName === 'wait')
-      .map((record) => [record.step, record.status, record.accepted]),
-    [
-      ['wait for text', 1, false],
-      ['wait for text (re-issue after observation-prevented miss)', 0, true],
-    ],
-  );
-});
-
 /** Captures the absorbed-miss lines the harness writes to stderr during one test. */
 function captureAbsorbedMissLines(t: TestContext): unknown[] {
   const payloads: unknown[] = [];
@@ -272,6 +249,34 @@ const RUNNER_RESTART_MISS = cliJsonFailureResult(
     retriable: true,
   }),
 );
+
+test('an observation-prevented miss re-issues the step once and the step passes', async (t) => {
+  const absorbed = captureAbsorbedMissLines(t);
+  let classified = 0;
+  const { context, harness, calls } = reissueFixture({ statuses: [1, 0] });
+  const result = await harness.runStep(context, 'wait for text', ['wait', 'text', 'Home'], {
+    reattemptInfrastructureMiss: () => {
+      classified += 1;
+      return true;
+    },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(classified, 1);
+  assert.equal(calls.filter((args) => args[0] === 'wait').length, 2);
+  assert.deepEqual(
+    context.stepHistory
+      .filter((record) => record.commandName === 'wait')
+      .map((record) => [record.step, record.status, record.accepted]),
+    [
+      ['wait for text', 1, false],
+      ['wait for text (re-issue after observation-prevented miss)', 0, true],
+    ],
+  );
+  // A miss without a retriable verdict still reports every key, so counts group on a fixed shape.
+  assert.deepEqual(absorbed, [
+    { reason: 'wait_stub', retriable: null, scenario: 'bootstrap', step: 'wait for text' },
+  ]);
+});
 
 test('a re-issue that turns the step green reports the absorbed miss by its typed reason', async (t) => {
   const absorbed = captureAbsorbedMissLines(t);

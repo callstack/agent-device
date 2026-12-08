@@ -34,7 +34,7 @@ export function runSourceCliJsonSync(args: string[], options?: CliJsonOptions): 
  */
 export function cliJsonFailureResult(error: AppError): CliJsonResult {
   const stdout = JSON.stringify({ success: false, error: normalizeError(error) });
-  return { status: 1, json: JSON.parse(stdout), stdout, stderr: '' };
+  return cliJsonResult({ exitCode: 1, stdout, stderr: '' });
 }
 
 export async function runBuiltCliJson(
