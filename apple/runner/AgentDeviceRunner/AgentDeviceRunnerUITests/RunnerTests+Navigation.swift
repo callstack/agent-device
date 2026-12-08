@@ -294,45 +294,6 @@ extension RunnerTests {
     }
   }
 
-  /// The number of navigation bars, the labels of the system back buttons in tree order, and the
-  /// frames of those buttons. The buttons' labels and frames must agree for a still bar before the tap.
-  /// Bar titles are part of the state only for a back button with no label, such as the iPhone Duo's
-  /// floating one, which shows no pop on its own: the state then holds each bar's title (its
-  /// identifier, which UIKit sets to the title, or its label when the identifier is empty), the titles
-  /// must agree before the tap, and a title change after it shows a pop. For a labeled button titles
-  /// are left out, because a bar can retitle itself, such as a countdown, without any navigation. The
-  /// state read decides this itself, so the state before the tap and each one after it follow one rule.
-  /// Limit: on the Duo no structural signal shows every pop (closed, the button and one bar stay after
-  /// a pop). So under an unlabeled button a bar that retitles itself can be misread as a pop: one that
-  /// retitles more slowly than the still check samples passes it, and after the tap a single changed
-  /// read counts as a pop for the whole confirmation window.
-  struct NavigationBarBackState: Equatable {
-    var barCount: Int
-    let backButtonLabels: [String]
-    let backButtonFrames: [CGRect]
-    var barTitles: [String] = []
-
-    var hasUnlabeledBackButton: Bool { backButtonLabels.contains(where: \.isEmpty) }
-
-    func hasSameButtons(as other: NavigationBarBackState) -> Bool {
-      backButtonLabels == other.backButtonLabels && backButtonFrames == other.backButtonFrames
-    }
-
-    /// Whether a pop can show in a later read of this rule: every back button has a label, or a bar
-    /// has a title. Without it a tap could not be confirmed, so it is not sent.
-    var canShowAPop: Bool { !hasUnlabeledBackButton || barTitles.contains { !$0.isEmpty } }
-  }
-
-  /// Whether the bar after the tap shows a pop: the bar count, the back button count, a back
-  /// button label, or, for a back button with no label, a bar title changed. Frames are left out: a
-  /// tap that navigates nowhere can still move the button, such as by a large-title collapse or a bar button that appears. A pop that keeps the
-  /// same back button labels and bar count answers unverified, except under an unlabeled button,
-  /// where a title change shows it.
-  static func navigationBarBackPopped(from before: NavigationBarBackState, to after: NavigationBarBackState) -> Bool {
-    after.barCount != before.barCount || after.backButtonLabels != before.backButtonLabels
-      || after.barTitles != before.barTitles
-  }
-
   /// The pause between two reads of the bar, and how long reads may start, both before the tap
   /// while the bar settles and after it while the pop is confirmed. Only a bar that never holds
   /// still, or a tap that did not navigate, spends the whole budget.
@@ -461,18 +422,6 @@ extension RunnerTests {
       let origin = geometry.screenPoint(from: SurfacePoint<WindowContentSpace>(frame.origin)).point
       return CGRect(origin: origin, size: frame.size) == button
     }
-  }
-
-  /// What showed a pop after the tap: the back buttons alone, or the state with the bars read.
-  enum NavigationBarBackPopEvidence: String {
-    case backButtons = "buttons"
-    case bars
-  }
-
-  /// What one read after the tap found.
-  enum NavigationBarBackPopRead {
-    case popped(NavigationBarBackPopEvidence)
-    case notPopped
   }
 
   enum NavigationBarBackConfirmation {
@@ -709,12 +658,6 @@ extension RunnerTests {
     }
   }
 
-  struct NavigationBarSnapshot {
-    let frame: CGRect
-    /// The bar's identifier, which UIKit sets to the title, or its label when the identifier is empty.
-    let title: String
-  }
-
   /// One snapshot per bar. Nil when the read budget ran out before one or one failed.
   func barSnapshots(_ bars: [XCUIElement], deadlineMs: Double) -> [NavigationBarSnapshot]? {
     var snapshots: [NavigationBarSnapshot] = []
@@ -724,14 +667,6 @@ extension RunnerTests {
         NavigationBarSnapshot(frame: snapshot.frame, title: snapshot.identifier.isEmpty ? snapshot.label : snapshot.identifier))
     }
     return snapshots
-  }
-
-  /// `state` with the bars read: their count, and their titles when a back button has no label.
-  static func addingBars(_ bars: [NavigationBarSnapshot], to state: NavigationBarBackState) -> NavigationBarBackState {
-    var state = state
-    state.barCount = bars.count
-    if state.hasUnlabeledBackButton { state.barTitles = bars.map(\.title) }
-    return state
   }
 
   /// A dismiss control's label or identifier, compared as `selectorText`. These words only leave a
@@ -970,6 +905,71 @@ extension RunnerTests {
     message: "in-app back control is not available",
     hint: "Press the app's visible back control by its ref."
   )
+
+  /// The number of navigation bars, the labels of the system back buttons in tree order, and the
+  /// frames of those buttons. The buttons' labels and frames must agree for a still bar before the tap.
+  /// Bar titles are part of the state only for a back button with no label, such as the iPhone Duo's
+  /// floating one, which shows no pop on its own: the state then holds each bar's title (its
+  /// identifier, which UIKit sets to the title, or its label when the identifier is empty), the titles
+  /// must agree before the tap, and a title change after it shows a pop. For a labeled button titles
+  /// are left out, because a bar can retitle itself, such as a countdown, without any navigation. The
+  /// state read decides this itself, so the state before the tap and each one after it follow one rule.
+  /// Limit: on the Duo no structural signal shows every pop (closed, the button and one bar stay after
+  /// a pop). So under an unlabeled button a bar that retitles itself can be misread as a pop: one that
+  /// retitles more slowly than the still check samples passes it, and after the tap a single changed
+  /// read counts as a pop for the whole confirmation window.
+  struct NavigationBarBackState: Equatable {
+    var barCount: Int
+    let backButtonLabels: [String]
+    let backButtonFrames: [CGRect]
+    var barTitles: [String] = []
+
+    var hasUnlabeledBackButton: Bool { backButtonLabels.contains(where: \.isEmpty) }
+
+    func hasSameButtons(as other: NavigationBarBackState) -> Bool {
+      backButtonLabels == other.backButtonLabels && backButtonFrames == other.backButtonFrames
+    }
+
+    /// Whether a pop can show in a later read of this rule: every back button has a label, or a bar
+    /// has a title. Without it a tap could not be confirmed, so it is not sent.
+    var canShowAPop: Bool { !hasUnlabeledBackButton || barTitles.contains { !$0.isEmpty } }
+  }
+
+  /// Whether the bar after the tap shows a pop: the bar count, the back button count, a back
+  /// button label, or, for a back button with no label, a bar title changed. Frames are left out: a
+  /// tap that navigates nowhere can still move the button, such as by a large-title collapse or a bar button that appears. A pop that keeps the
+  /// same back button labels and bar count answers unverified, except under an unlabeled button,
+  /// where a title change shows it.
+  static func navigationBarBackPopped(from before: NavigationBarBackState, to after: NavigationBarBackState) -> Bool {
+    after.barCount != before.barCount || after.backButtonLabels != before.backButtonLabels
+      || after.barTitles != before.barTitles
+  }
+
+  /// What showed a pop after the tap: the back buttons alone, or the state with the bars read.
+  enum NavigationBarBackPopEvidence: String {
+    case backButtons = "buttons"
+    case bars
+  }
+
+  /// What one read after the tap found.
+  enum NavigationBarBackPopRead {
+    case popped(NavigationBarBackPopEvidence)
+    case notPopped
+  }
+
+  struct NavigationBarSnapshot {
+    let frame: CGRect
+    /// The bar's identifier, which UIKit sets to the title, or its label when the identifier is empty.
+    let title: String
+  }
+
+  /// `state` with the bars read: their count, and their titles when a back button has no label.
+  static func addingBars(_ bars: [NavigationBarSnapshot], to state: NavigationBarBackState) -> NavigationBarBackState {
+    var state = state
+    state.barCount = bars.count
+    if state.hasUnlabeledBackButton { state.barTitles = bars.map(\.title) }
+    return state
+  }
 
 #if os(iOS)
   /// The last settle sample: the baseline the swipe's change is measured from. `stableSinceMs` is

@@ -944,33 +944,6 @@ extension RunnerTests {
     XCTAssertTrue(Self.navigationBarBackState(state, holdsButton: snapshotButton, geometry: fullScreen))
   }
 
-  /// After the tap, only a change of the bar count, the back button count, a back button label, or,
-  /// for a back button with no label, a bar title shows a pop. A back button that only moved, such as by a large-title collapse, shows none, but
-  /// it is never a still bar before the tap.
-  func testNavigationBarBackPoppedOnlyOnABarBackButtonOrUnlabeledBarTitleChange() {
-    let button = CGRect(x: 8, y: 54, width: 44, height: 44)
-    let detail = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button])
-
-    let moved = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button.offsetBy(dx: 0, dy: 30)])
-    XCTAssertFalse(Self.navigationBarBackPopped(from: detail, to: moved))
-    XCTAssertNotEqual(moved, detail)
-    let relabeled = NavigationBarBackState(barCount: 1, backButtonLabels: ["Settings"], backButtonFrames: [button])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: detail, to: relabeled))
-    let atRoot = NavigationBarBackState(barCount: 1, backButtonLabels: [], backButtonFrames: [])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: detail, to: atRoot))
-    let barGone = NavigationBarBackState(barCount: 0, backButtonLabels: [], backButtonFrames: [])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: atRoot, to: barGone))
-
-    // A back button with no label shows a pop only through the bar title.
-    let unlabeled = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["About"])
-    let unlabeledPopped = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["General"])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: unlabeled, to: unlabeledPopped))
-    XCTAssertTrue(unlabeled.canShowAPop)
-    // Without a bar title an unlabeled button could never confirm its pop, so it is not tapped.
-    XCTAssertFalse(NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: [""]).canShowAPop)
-    XCTAssertTrue(NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button]).canShowAPop)
-  }
-
   /// The candidates are some of the back buttons in tree order, so they can keep the labels before the
   /// tap only when those labels are a subsequence of every back button's labels.
   func testBackButtonLabelsCanHoldOnlyASubsequence() {
@@ -1077,6 +1050,33 @@ extension RunnerTests {
       [], "a Close in a second window shares the selector")
   }
 #endif
+
+  /// After the tap, only a change of the bar count, the back button count, a back button label, or,
+  /// for a back button with no label, a bar title shows a pop. A back button that only moved, such as by a large-title collapse, shows none, but
+  /// it is never a still bar before the tap.
+  func testNavigationBarBackPoppedOnlyOnABarBackButtonOrUnlabeledBarTitleChange() {
+    let button = CGRect(x: 8, y: 54, width: 44, height: 44)
+    let detail = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button])
+
+    let moved = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button.offsetBy(dx: 0, dy: 30)])
+    XCTAssertFalse(Self.navigationBarBackPopped(from: detail, to: moved))
+    XCTAssertNotEqual(moved, detail)
+    let relabeled = NavigationBarBackState(barCount: 1, backButtonLabels: ["Settings"], backButtonFrames: [button])
+    XCTAssertTrue(Self.navigationBarBackPopped(from: detail, to: relabeled))
+    let atRoot = NavigationBarBackState(barCount: 1, backButtonLabels: [], backButtonFrames: [])
+    XCTAssertTrue(Self.navigationBarBackPopped(from: detail, to: atRoot))
+    let barGone = NavigationBarBackState(barCount: 0, backButtonLabels: [], backButtonFrames: [])
+    XCTAssertTrue(Self.navigationBarBackPopped(from: atRoot, to: barGone))
+
+    // A back button with no label shows a pop only through the bar title.
+    let unlabeled = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["About"])
+    let unlabeledPopped = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["General"])
+    XCTAssertTrue(Self.navigationBarBackPopped(from: unlabeled, to: unlabeledPopped))
+    XCTAssertTrue(unlabeled.canShowAPop)
+    // Without a bar title an unlabeled button could never confirm its pop, so it is not tapped.
+    XCTAssertFalse(NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: [""]).canShowAPop)
+    XCTAssertTrue(NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button]).canShowAPop)
+  }
 
   /// A still screen settles before the budget runs out at any capture time: the settle loop's
   /// timeline, replayed with fixed captures, reaches the required still span first. On a simulator
