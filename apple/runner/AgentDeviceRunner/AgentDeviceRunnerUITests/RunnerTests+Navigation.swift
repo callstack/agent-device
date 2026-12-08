@@ -442,9 +442,10 @@ extension RunnerTests {
   /// unless one of them confirmed or hung, one final read starts after it with no deadline: a read
   /// of a bar that vanishes mid-pop can spend the whole budget in XCTest's retries. A read in
   /// flight ends at XCTest's own query timeout, which is a hung query. A read that fails proves
-  /// nothing, so it never confirms. A retitle confirms once its titles hold for
-  /// `navigationBarBackTitleHoldMs`; the hold does not extend the reads, so one first seen too close
-  /// to the deadline for the final read to complete it answers unchanged.
+  /// nothing, so it never confirms, and a retitle seen after it starts the title hold again. A
+  /// retitle confirms once its titles hold for `navigationBarBackTitleHoldMs`; the hold does not
+  /// extend the reads, so one first seen too close to the deadline for the final read to complete it
+  /// answers unchanged.
   @MainActor
   private func navigationBarBackConfirmation(
     app: XCUIApplication,
@@ -465,7 +466,7 @@ extension RunnerTests {
           return .changed(evidence)
         }
       case .hung: return .hung
-      case .unreadable: break
+      case .unreadable: titleHold.readFailed()
       }
       if isFinalRead { return .unchanged }
       sleepFor(min(Self.navigationBarBackReadInterval, max(0, deadlineMs - currentUptimeMs()) / 1000))
@@ -997,6 +998,11 @@ extension RunnerTests {
         }
         return nowMs - sinceMs >= holdMs ? .bars : nil
       }
+    }
+
+    /// A read that failed showed nothing of the titles, so the next retitle starts the hold again.
+    mutating func readFailed() {
+      titles = nil
     }
   }
 

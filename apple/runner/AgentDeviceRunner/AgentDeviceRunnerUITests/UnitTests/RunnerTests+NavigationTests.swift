@@ -1202,6 +1202,17 @@ extension RunnerTests {
     XCTAssertEqual(reverted.popEvidence(after: .retitled(["Detail"]), atMs: 2 * holdMs, holdMs: holdMs), .bars)
   }
 
+  /// A read that failed proves nothing about the titles, so the same retitle read on each side of it
+  /// shows no pop until it has held again from the read after it.
+  func testAFailedReadStartsTheTitleHoldAgain() {
+    let holdMs = Self.navigationBarBackTitleHoldMs
+    var hold = NavigationBarBackTitleHold()
+    XCTAssertNil(hold.popEvidence(after: .retitled(["Detail"]), atMs: 0, holdMs: holdMs))
+    hold.readFailed()
+    XCTAssertNil(hold.popEvidence(after: .retitled(["Detail"]), atMs: holdMs, holdMs: holdMs))
+    XCTAssertEqual(hold.popEvidence(after: .retitled(["Detail"]), atMs: 2 * holdMs, holdMs: holdMs), .bars)
+  }
+
   /// A still screen settles before the budget runs out at any capture time: the settle loop's
   /// timeline, replayed with fixed captures, reaches the required still span first. On a simulator
   /// the base budget holds; a 1 s capture extends it.
