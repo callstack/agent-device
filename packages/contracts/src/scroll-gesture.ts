@@ -642,6 +642,7 @@ export function pathTimeline(
   }
   const [first, second, ...rest] = samples;
   return [first!, second!, ...rest];
+}
 
 // How an Apple XCTest runner scroll reply becomes the scroll result every caller publishes. The
 // bundled Apple owner and the macOS leaf both send scroll commands to the one runner, so the wire
