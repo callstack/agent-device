@@ -102,10 +102,46 @@ test('snapshot on iOS rejects sessions without a tracked app', async () => {
         `agent-device open <app> --platform ios --udid ${iosSimulatorDevice.id} --session ${sessionName}`,
     );
     expect(response.error.details?.reason).toBe('ios_app_session_required');
-    expect(response.error.details?.hint).toBeUndefined();
+    expect(response.error.details?.hint).toBe(
+      'Replace <app> with the bundle id or name of the app under test.',
+    );
   }
   expect(legacyDispatchCapture).not.toHaveBeenCalled();
   expect(runtime.bindCount()).toBe(0);
+});
+
+test('snapshot on iOS in an implicit session prints the session address, not its name', async () => {
+  const sessionStore = makeSessionStore();
+  const address = 'cwd:e2e3a40da9fc92e9:default';
+  sessionStore.publish(address, makeSession('default', iosSimulatorDevice));
+  const runtime = countingSnapshotRuntime();
+
+  const response = await handleSnapshotCommands({
+    createCommandSurface: forwardingCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: snapshotRequest(address, 'snapshot'),
+    sessionName: address,
+    logPath: '/tmp/daemon.log',
+    sessionStore,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+  });
+
+  expect(response?.ok).toBe(false);
+  if (response?.ok === false) {
+    expect(response.error.message).toBe(
+      'iOS snapshot requires an active app session on the target device. Run open first: ' +
+        `agent-device open <app> --platform ios --udid ${iosSimulatorDevice.id} --session ${address}`,
+    );
+    expect(response.error.details?.hint).toBe(
+      'Replace <app> with the bundle id or name of the app under test.',
+    );
+  }
+  expect(mockBuildIosOpenCommandHint).toHaveBeenCalledWith(
+    iosSimulatorDevice,
+    expect.anything(),
+    address,
+  );
 });
 
 test('snapshot on iOS without a tracked app carries the detected open command as its hint', async () => {

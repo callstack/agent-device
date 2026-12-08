@@ -17,7 +17,7 @@ const MAX_HINT_LENGTH = 350;
 export async function buildIosOpenCommandHint(
   device: DeviceInfo,
   platformServices: DaemonPlatformServices,
-  sessionName: string | undefined,
+  sessionAddress: string | undefined,
 ): Promise<string | undefined> {
   if (!isIosFamily(device) || device.kind !== 'simulator') return undefined;
 
@@ -27,25 +27,40 @@ export async function buildIosOpenCommandHint(
   });
   if (!resolved) return undefined;
 
-  const command = buildIosOpenCommand(resolved.device, resolved.app.bundleId, sessionName);
+  const command = buildIosOpenCommand(resolved.device, resolved.app.bundleId, sessionAddress);
   const hint =
     `${resolved.app.bundleId} is the only app running on "${resolved.device.name}". ` +
     `Run: ${command}`;
   return hint.length <= MAX_HINT_LENGTH ? hint : undefined;
 }
 
-// Always pins --udid, so the printed command reaches the snapshot's target device even when
+/**
+ * The refusal message for an iOS capture without an app session: it carries the open command for
+ * the target device, or names only the step when that command would pass the wire bound.
+ */
+export function formatIosOpenFirstMessage(
+  command: string,
+  device: DeviceInfo,
+  sessionAddress: string | undefined,
+): string {
+  const message = `iOS ${command} requires an active app session on the target device. Run open first`;
+  const withCommand = `${message}: ${buildIosOpenCommand(device, '<app>', sessionAddress)}`;
+  return withCommand.length <= MAX_HINT_LENGTH ? withCommand : `${message}.`;
+}
+
+// Always pins --udid, so the printed command reaches the capture's target device even when
 // several simulators are booted. --ios-simulator-device-set is echoed back whenever the device
 // carries one: a custom device set (the bench-clone case) is otherwise invisible to a fresh CLI
-// invocation.
-export function buildIosOpenCommand(
+// invocation. `sessionAddress` is the SessionRef address, never SessionState.name: an implicit
+// cwd-scoped session is named `default` but addressed as `cwd:<hash>:default`.
+function buildIosOpenCommand(
   device: DeviceInfo,
   app: string,
-  sessionName: string | undefined,
+  sessionAddress: string | undefined,
 ): string {
   const deviceSetFlag = device.simulatorSetPath
     ? ` --ios-simulator-device-set ${shellQuoteIfNeeded(device.simulatorSetPath)}`
     : '';
-  const sessionFlag = sessionName ? ` --session ${shellQuoteIfNeeded(sessionName)}` : '';
+  const sessionFlag = sessionAddress ? ` --session ${shellQuoteIfNeeded(sessionAddress)}` : '';
   return `agent-device open ${app} --platform ios --udid ${device.id}${deviceSetFlag}${sessionFlag}`;
 }

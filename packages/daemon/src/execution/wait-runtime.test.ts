@@ -332,6 +332,7 @@ test('an observing wait binds through the shared selector entry', async () => {
     platformServices: daemonPlatformServicesFixture(),
     command: 'wait',
     session: undefined,
+    sessionAddress: undefined,
     device: harness.device,
     inspectFacts: harness.inspectFacts,
     bindDevice: harness.bindDevice,

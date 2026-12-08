@@ -36,15 +36,23 @@ test('the sole running app on the target simulator gets the exact runnable open 
   });
 });
 
-test('an existing session name is carried into the printed open command', async () => {
+test('the session address is carried into the printed open command', async () => {
   resolveSoleForegroundApp.mockResolvedValue({
     device: IOS_SIMULATOR,
     app: { bundleId: 'xyz.blueskyweb.app' },
   });
 
-  const hint = await buildIosOpenCommandHint(IOS_SIMULATOR, platformServices, 'sim');
+  const hint = await buildIosOpenCommandHint(
+    IOS_SIMULATOR,
+    platformServices,
+    'cwd:e2e3a40da9fc92e9:default',
+  );
 
-  expect(hint).toMatch(/--udid \S+ --session sim$/);
+  expect(hint).toBe(
+    `xyz.blueskyweb.app is the only app running on "${IOS_SIMULATOR.name}". ` +
+      `Run: agent-device open xyz.blueskyweb.app --platform ios --udid ${IOS_SIMULATOR.id} ` +
+      '--session cwd:e2e3a40da9fc92e9:default',
+  );
 });
 
 test('a custom simulator set is echoed back so the printed command is the one that was run', async () => {

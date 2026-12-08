@@ -14,7 +14,7 @@ import type {
   SnapshotResult,
   SnapshotRuntimeOperations,
 } from '@agent-device/contracts/snapshot-runtime';
-import { buildIosOpenCommand, buildIosOpenCommandHint } from './ios-app-session-hint.ts';
+import { buildIosOpenCommandHint, formatIosOpenFirstMessage } from './ios-app-session-hint.ts';
 import { buildRuntimeCaptureInput } from './snapshot-runtime-capture-input.ts';
 import {
   ensureBoundDeviceReady,
@@ -128,7 +128,8 @@ export async function admitAndBindSnapshotCapture(
   params: Readonly<{
     command: string;
     device: SessionState['device'];
-    session: SessionState | undefined;
+    /** The SessionRef address of the request's session, used in printed recovery commands. */
+    sessionAddress: string | undefined;
     plan: SnapshotRuntimePlan | SelectorCaptureRuntimePlan;
     inspectFacts?: InspectDeviceRuntimeFacts;
     platformServices: DaemonPlatformServices;
@@ -136,7 +137,7 @@ export async function admitAndBindSnapshotCapture(
     readinessScope?: PlatformRequestScope;
   }>,
 ): Promise<AdmittedSnapshotCapture> {
-  const { command, device, session, plan } = params;
+  const { command, device, sessionAddress, plan } = params;
   const admission = await admitRuntimePlan({ device, plan, inspectFacts: params.inspectFacts });
   if (!admission.admitted) {
     return {
@@ -144,7 +145,7 @@ export async function admitAndBindSnapshotCapture(
       response: await snapshotPlanUnavailableResponse({
         operation: admission.operation,
         fact: admission.fact,
-        session,
+        sessionAddress,
         device,
         command,
         platformServices: params.platformServices,
@@ -211,7 +212,7 @@ export async function resolveBoundSnapshotCaptureRuntime(
   const bound = await admitAndBindSnapshotCapture({
     command,
     device,
-    session,
+    sessionAddress: ref?.address,
     plan: resolveSnapshotRuntimePlan({
       customActions: req.flags?.snapshotCustomActions === true,
       audit: command === 'audit',
@@ -496,7 +497,7 @@ function selectKeyboardRoutesServed(
 type SnapshotPlanUnavailableParams = {
   operation: (SnapshotRuntimePlan | SelectorCaptureRuntimePlan)['use']['required'][number];
   fact: RuntimeOperationFact;
-  session: SessionState | undefined;
+  sessionAddress: string | undefined;
   device: SessionState['device'];
   command: string;
   platformServices: DaemonPlatformServices;
@@ -517,18 +518,17 @@ async function snapshotPlanUnavailableResponse(
   if (params.operation === 'captureSnapshotWithCustomActions') {
     return snapshotCustomActionsUnavailableResponse(params);
   }
-  const sessionName = params.session?.name;
   const openCommandHint = await buildIosOpenCommandHint(
     params.device,
     params.platformServices,
-    sessionName,
+    params.sessionAddress,
   );
   return errorResponse(
     'SESSION_NOT_FOUND',
-    `iOS ${params.command} requires an active app session on the target device. Run open first: ${buildIosOpenCommand(params.device, '<app>', sessionName)}`,
+    formatIosOpenFirstMessage(params.command, params.device, params.sessionAddress),
     {
       reason: SNAPSHOT_SESSION_REASONS.iosAppSessionRequired.reason,
-      ...(openCommandHint ? { hint: openCommandHint } : {}),
+      hint: openCommandHint ?? 'Replace <app> with the bundle id or name of the app under test.',
     },
   );
 }
