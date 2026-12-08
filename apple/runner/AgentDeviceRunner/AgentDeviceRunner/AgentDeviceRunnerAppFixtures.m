@@ -1252,6 +1252,53 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       ]];
       [self updateTapWitnessStatus];
     }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-dense-text-views"]) {
+      // A chat screen's shape: one control that is not a text input, over rows of selectable text.
+      // React Native's selectable `Text` is a `UITextView`, so each row is a candidate a coordinate
+      // tap's text-input lookup has to answer for (#5429).
+      UIButton *press = [UIButton buttonWithType:UIButtonTypeSystem];
+      press.accessibilityIdentifier = @"agent-device-dense-text-entry-press";
+      [press setTitle:@"Send" forState:UIControlStateNormal];
+      press.translatesAutoresizingMaskIntoConstraints = NO;
+      [self.view addSubview:press];
+      [NSLayoutConstraint activateConstraints:@[
+        [press.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [press.topAnchor constraintEqualToAnchor:textField.bottomAnchor constant:24],
+        [press.widthAnchor constraintEqualToConstant:200],
+        [press.heightAnchor constraintEqualToConstant:AgentDeviceTextEntryFieldHeight],
+      ]];
+
+      UIScrollView *chat = [[UIScrollView alloc] init];
+      chat.accessibilityIdentifier = @"agent-device-dense-text-entry-chat";
+      chat.translatesAutoresizingMaskIntoConstraints = NO;
+      [self.view addSubview:chat];
+      UIStackView *rows = [[UIStackView alloc] init];
+      rows.axis = UILayoutConstraintAxisVertical;
+      rows.translatesAutoresizingMaskIntoConstraints = NO;
+      [chat addSubview:rows];
+      for (NSUInteger row = 0; row < 60; row++) {
+        UITextView *message = [[UITextView alloc] init];
+        message.editable = NO;
+        message.selectable = YES;
+        message.scrollEnabled = NO;
+        message.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        message.text = [NSString stringWithFormat:@"Message %lu: the quick brown fox jumps over the lazy dog", (unsigned long)row];
+        message.accessibilityIdentifier = [NSString stringWithFormat:@"agent-device-dense-text-entry-row-%lu", (unsigned long)row];
+        [rows addArrangedSubview:message];
+        [message.heightAnchor constraintGreaterThanOrEqualToConstant:28].active = YES;
+      }
+      [NSLayoutConstraint activateConstraints:@[
+        [chat.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [chat.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [chat.topAnchor constraintEqualToAnchor:press.bottomAnchor constant:8],
+        [chat.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [rows.leadingAnchor constraintEqualToAnchor:chat.contentLayoutGuide.leadingAnchor],
+        [rows.trailingAnchor constraintEqualToAnchor:chat.contentLayoutGuide.trailingAnchor],
+        [rows.topAnchor constraintEqualToAnchor:chat.contentLayoutGuide.topAnchor],
+        [rows.bottomAnchor constraintEqualToAnchor:chat.contentLayoutGuide.bottomAnchor],
+        [rows.widthAnchor constraintEqualToAnchor:chat.frameLayoutGuide.widthAnchor],
+      ]];
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-replace-on-request"]) {
       // Above the title, so the software keyboard never covers it.
       UIButton *replace = [UIButton buttonWithType:UIButtonTypeSystem];
