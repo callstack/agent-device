@@ -11,7 +11,8 @@ import {
 export type WaitInvalidReason =
   | 'unknown-selector-key'
   | 'selector-shaped-text'
-  | 'absent-selector-required';
+  | 'absent-selector-required'
+  | 'invalid-stable-arguments';
 
 export type WaitParsed =
   | { kind: 'sleep'; durationMs: number }
@@ -33,8 +34,8 @@ export function parseWaitPositionals(args: string[]): WaitParsed | null {
   const sleepMs = parseTimeout(firstArg);
   if (sleepMs !== null) return { kind: 'sleep', durationMs: sleepMs };
   if (firstArg === 'text') return parseTextKeyword(args);
-  const timeoutMs = parseTimeout(args.at(-1));
   if (firstArg === 'stable') return parseStableKeyword(args);
+  const timeoutMs = parseTimeout(args.at(-1));
   if (firstArg === 'absent') return parseAbsentKeyword(args, timeoutMs);
   if (firstArg.startsWith('@')) return { kind: 'ref', rawRef: firstArg, timeoutMs };
   return parseSelectorOrText(args, timeoutMs);
@@ -47,10 +48,17 @@ function parseTextKeyword(args: string[]): WaitParsed {
 }
 
 function parseStableKeyword(args: string[]): WaitParsed {
-  const rest = args.slice(1);
-  const stableTimeoutMs = rest.length > 1 ? parseTimeout(rest[1]) : null;
-  const quietMs = rest.length > 0 ? parseTimeout(rest[0]) : null;
-  return { kind: 'stable', quietMs, timeoutMs: stableTimeoutMs };
+  const durations = args.slice(1).map((arg) => parseTimeout(arg.trim()));
+  if (durations.length > 2 || durations.includes(null)) {
+    return {
+      kind: 'invalid',
+      reason: 'invalid-stable-arguments',
+      message:
+        'Use wait stable [quietMs] [timeoutMs] with up to two numeric durations in milliseconds, for example wait stable 500 2000.',
+    };
+  }
+  const [quietMs = null, timeoutMs = null] = durations;
+  return { kind: 'stable', quietMs, timeoutMs };
 }
 
 function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParsed {
