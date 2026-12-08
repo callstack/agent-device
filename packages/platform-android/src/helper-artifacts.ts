@@ -33,9 +33,32 @@ export type AndroidSnapshotHelperManifest = {
   instrumentationRunner: string;
   minSdk: number;
   targetSdk?: number;
+  /**
+   * The helper API version the packaged APK reports, mirroring `HELPER_API_VERSION` in the helper's
+   * `HelperProtocol`. A manifest written before the field existed carries none; such a helper is the
+   * newest version that still lacks every capability introduced with it.
+   */
+  helperApiVersion?: number;
   outputFormat: 'uiautomator-xml';
   statusProtocol: 'android-snapshot-helper-v1';
 };
+
+/**
+ * The helper API version whose wire can plan the `doubleTap` touch kind. A manifest without
+ * `helperApiVersion` predates the capability, so a provider artifact built before it cannot plan one
+ * and must be refused before any tap is sent.
+ */
+export const ANDROID_HELPER_DOUBLE_TAP_API_VERSION = 3;
+/** The newest helper API version that a manifest without the field can describe. */
+const LEGACY_ANDROID_HELPER_API_VERSION = 2;
+
+/** Whether the artifact's helper can plan a double tap. */
+export function androidHelperPlansDoubleTap(manifest: AndroidSnapshotHelperManifest): boolean {
+  return (
+    (manifest.helperApiVersion ?? LEGACY_ANDROID_HELPER_API_VERSION) >=
+    ANDROID_HELPER_DOUBLE_TAP_API_VERSION
+  );
+}
 
 export type AndroidSnapshotHelperArtifact = {
   apkPath: string;

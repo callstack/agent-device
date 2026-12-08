@@ -84,6 +84,17 @@ if [ ! -f "$APK_PATH" ]; then
 fi
 
 SHA256="$(shasum -a 256 "$APK_PATH" | awk '{print $1}')"
+
+# The manifest declares the helper's wire capabilities through the version its source reports, so a
+# provider artifact can be told apart from one that predates a capability (such as `doubleTap`).
+HELPER_API_VERSION="$(sed -n 's/.*static final String HELPER_API_VERSION = "\([0-9][0-9]*\)".*/\1/p' \
+  "$PROJECT_DIR/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/HelperProtocol.java")"
+case "$HELPER_API_VERSION" in
+  '' | *[!0-9]*)
+    echo "Could not read HELPER_API_VERSION from HelperProtocol.java" >&2
+    exit 1
+    ;;
+esac
 printf '%s  %s\n' "$SHA256" "$APK_BASENAME" > "$CHECKSUM_PATH"
 
 case "$HELPER" in
@@ -94,9 +105,9 @@ case "$HELPER" in
       APK_URL=""
     fi
 
-    node - "$VERSION" "$RELEASE_TAG" "$APK_BASENAME" "$APK_URL" "$SHA256" "$CHECKSUM_BASENAME" "$PACKAGE_NAME" "$VERSION_CODE" "$MIN_SDK" "$TARGET_SDK" > "$MANIFEST_PATH" <<'NODE'
-const [version, releaseTag, assetName, apkUrl, sha256, checksumName, packageName, versionCode, minSdk, targetSdk] = process.argv.slice(2);
-console.log(JSON.stringify({ name: 'android-snapshot-helper', version, releaseTag, assetName, apkUrl: apkUrl || null, sha256, checksumName, packageName, versionCode: Number(versionCode), instrumentationRunner: `${packageName}/.SnapshotInstrumentation`, minSdk: Number(minSdk), targetSdk: Number(targetSdk), outputFormat: 'uiautomator-xml', statusProtocol: 'android-snapshot-helper-v1' }, null, 2));
+    node - "$VERSION" "$RELEASE_TAG" "$APK_BASENAME" "$APK_URL" "$SHA256" "$CHECKSUM_BASENAME" "$PACKAGE_NAME" "$VERSION_CODE" "$MIN_SDK" "$TARGET_SDK" "$HELPER_API_VERSION" > "$MANIFEST_PATH" <<'NODE'
+const [version, releaseTag, assetName, apkUrl, sha256, checksumName, packageName, versionCode, minSdk, targetSdk, helperApiVersion] = process.argv.slice(2);
+console.log(JSON.stringify({ name: 'android-snapshot-helper', version, releaseTag, assetName, apkUrl: apkUrl || null, sha256, checksumName, packageName, versionCode: Number(versionCode), instrumentationRunner: `${packageName}/.SnapshotInstrumentation`, minSdk: Number(minSdk), targetSdk: Number(targetSdk), helperApiVersion: Number(helperApiVersion), outputFormat: 'uiautomator-xml', statusProtocol: 'android-snapshot-helper-v1' }, null, 2));
 NODE
     ;;
   ime)

@@ -1,8 +1,12 @@
 import type { PointerTrajectory, TapPointerId } from '@agent-device/contracts/gesture-plan-types';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { Rect } from '@agent-device/kernel/snapshot';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { attachAdbFailureHint } from './adb-failure.ts';
+import {
+  ANDROID_HELPER_DOUBLE_TAP_API_VERSION,
+  androidHelperPlansDoubleTap,
+} from './helper-artifacts.ts';
 import { execFailureDetails } from '@agent-device/host-kit/command';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 
@@ -30,6 +34,7 @@ import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capt
 import {
   ANDROID_SNAPSHOT_HELPER_PROTOCOL,
   type AndroidHelperSessionOptions,
+  type AndroidSnapshotHelperManifest,
 } from './snapshot-helper-types.ts';
 
 export const ANDROID_TOUCH_PLAN_PROTOCOL = 'android-touch-plan-v1';
@@ -38,6 +43,15 @@ export const ANDROID_TOUCH_HELPER_GESTURE_PHASE = 'android_touch_helper_gesture'
 const HELPER_GESTURE_TIMEOUT_MS = 45_000;
 const HELPER_GESTURE_TIMEOUT_OVERHEAD_MS = 15_000;
 const HELPER_VIEWPORT_TIMEOUT_MS = 45_000;
+/** Why a touch helper request refuses before it dispatches anything. */
+const ANDROID_TOUCH_HELPER_REASONS = {
+  // The selected helper artifact predates the `doubleTap` plan, so no tap was sent. Recovery: run a
+  // release whose helper is API 3 or newer, or refresh the provider's supplied helper artifact.
+  doubleTapUnsupported: {
+    reason: 'android-double-tap-helper-unsupported',
+    commands: ['press', 'click'],
+  },
+} as const satisfies ReasonTable<'press'>;
 const HELPER_NO_FINAL_RESULT = 'ANDROID_TOUCH_HELPER_NO_FINAL_RESULT';
 const HELPER_REPORTED_FAILURE = 'ANDROID_TOUCH_HELPER_REPORTED_FAILURE';
 
@@ -52,18 +66,61 @@ type AndroidTouchHelperGestureRequest = {
   pointers: AndroidPlannedPointerTrajectory[];
 };
 
+type AndroidTouchHelperDoubleTapRequest = { kind: 'doubleTap'; x: number; y: number };
+
 export async function executeAndroidTouchHelperPlan(
   device: DeviceInfo,
   plan: AndroidLoweredTouchPlan,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  return await executeAndroidTouchHelperRequest(
+    device,
+    normalizeAndroidTouchHelperGestureRequest(plan),
+    signal,
+  );
+}
+
+export async function executeAndroidTouchHelperDoubleTap(
+  device: DeviceInfo,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  await executeAndroidTouchHelperRequest(device, { kind: 'doubleTap', x, y }, signal);
+}
+
+function androidDoubleTapUnsupported(
+  device: DeviceInfo,
+  manifest: AndroidSnapshotHelperManifest,
+): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    `The Android helper selected for ${device.name} cannot plan a double tap`,
+    {
+      reason: ANDROID_TOUCH_HELPER_REASONS.doubleTapUnsupported.reason,
+      dispatched: 'no',
+      helperVersion: manifest.version,
+      helperApiVersion: manifest.helperApiVersion ?? null,
+      requiredHelperApiVersion: ANDROID_HELPER_DOUBLE_TAP_API_VERSION,
+      hint: 'The release ships the bundled helper; a provider-supplied snapshotHelperArtifact must be rebuilt for helper API 3 or newer to plan a double tap.',
+    },
+  );
+}
+
+async function executeAndroidTouchHelperRequest(
+  device: DeviceInfo,
+  request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
   const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
     await import('./automation-helper-artifact.ts');
   const prepared = await prepareAndroidAutomationHelper(device, signal);
-  const request = normalizeAndroidTouchHelperGestureRequest(plan);
+  if (request.kind === 'doubleTap' && !androidHelperPlansDoubleTap(prepared.artifact.manifest)) {
+    throw androidDoubleTapUnsupported(device, prepared.artifact.manifest);
+  }
   const timeoutMs = Math.max(
     HELPER_GESTURE_TIMEOUT_MS,
-    request.durationMs + HELPER_GESTURE_TIMEOUT_OVERHEAD_MS,
+    ('durationMs' in request ? request.durationMs : 0) + HELPER_GESTURE_TIMEOUT_OVERHEAD_MS,
   );
   const payloadBase64 = Buffer.from(
     JSON.stringify({ protocol: ANDROID_TOUCH_PLAN_PROTOCOL, ...request }),
