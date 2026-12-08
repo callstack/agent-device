@@ -172,7 +172,7 @@ labels before the tap are not a subsequence of every `BackButton` label in tree 
 keep them, so the read answers `ok` without a bar query, and a bar read that would fail or hang
 cannot turn that answer into `BACK_SWIPE_UNVERIFIED`.
 When only the bar titles changed under a labeled button, the read answers `ok` (`poppedBy=bars`)
-only once every read has shown the same changed titles for `navigationBarBackTitleHoldMs` (0.3 s).
+only once the reads have shown the same changed titles for `navigationBarBackTitleHoldMs` (0.3 s).
 Under `backButtonDisplayMode = .minimal` on iOS 27, every back button reads "Back", so a pop between
 two pushed screens changes nothing else. A read that shows the
 titles from before the tap starts the hold again. The hold does not extend the reads: a change first
