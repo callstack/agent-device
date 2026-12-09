@@ -3,14 +3,19 @@ import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contract
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import {
+  APP_LOG_REDACTION_REASONS,
   mergeNetworkScans,
   readRecentNetworkTrafficFromText,
+  redactCompleteAppLogText,
+  resolveAppLogRedactionPatterns,
   type NetworkScan,
 } from '@agent-device/capture-kit';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
-import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
+import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
+import { readSimctlContainerPath, scopeSimctlArgsForDevice } from '../core/simctl.ts';
 import { backendForAppleDevice } from '../logs/backend.ts';
+import { buildSimulatorAppHistoryPredicate } from '../logs/log-predicate.ts';
 
 export async function dumpAppleNetworkTraffic(
   host: PlatformRuntimeHost,
@@ -30,8 +35,13 @@ export async function dumpAppleNetworkTraffic(
   const notes: string[] = [];
   if (canRecoverSimulator(device, input, scan.dump)) {
     const recovery = await recoverSimulatorTraffic(host, device, input, recent.path, signal);
-    if (recovery === 'timed-out') notes.push(RECOVERY_TIMED_OUT_NOTE);
-    else if (recovery) scan = mergeRecoveredTraffic(notes, scan, recovery, input.maxEntries);
+    if (recovery?.status === 'recovered') {
+      scan = mergeRecoveredTraffic(notes, scan, recovery, input.maxEntries);
+    } else if (recovery?.status === 'timed-out') {
+      notes.push(RECOVERY_TIMED_OUT_NOTE);
+    } else if (recovery?.status === 'unredactable') {
+      notes.push(UNREDACTABLE_RECOVERY_NOTE);
+    }
   }
   appendLifecycleNote(notes, device, input);
   appendUnnamedRequestNote(notes, scan.dump);
@@ -52,7 +62,7 @@ export async function dumpAppleNetworkTraffic(
 function mergeRecoveredTraffic(
   notes: string[],
   scan: NetworkScan,
-  recovery: { scan: NetworkScan; lineCount: number },
+  recovery: Extract<SimulatorRecovery, { status: 'recovered' }>,
   maxEntries: number,
 ): NetworkScan {
   const recovered = recovery.scan.dump.entries.length;
@@ -72,6 +82,14 @@ function mergeRecoveredTraffic(
   return mergeNetworkScans(recovery.scan, scan, maxEntries);
 }
 
+const UNREDACTABLE_RECOVERY_NOTE =
+  'Skipped iOS simulator log history because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so recovered lines could not be redacted. Fix the pattern to scan history.';
+
+type SimulatorRecovery =
+  | Readonly<{ status: 'recovered'; scan: NetworkScan; lineCount: number }>
+  | Readonly<{ status: 'timed-out' }>
+  | Readonly<{ status: 'unredactable' }>;
+
 function canRecoverSimulator(
   device: DeviceInfo,
   input: NetworkDumpInput,
@@ -85,13 +103,17 @@ function canRecoverSimulator(
   );
 }
 
+const COMPACT_LOG_HEADER = 'Timestamp               Ty Process[PID:TID]';
+
 async function recoverSimulatorTraffic(
   host: PlatformRuntimeHost,
   device: DeviceInfo,
   input: NetworkDumpInput,
   appLogPath: string,
   signal: AbortSignal,
-): Promise<{ scan: NetworkScan; lineCount: number } | 'timed-out' | undefined> {
+): Promise<SimulatorRecovery | undefined> {
+  const appBundleId = input.appBundleId as string;
+  const appPath = await resolveSimulatorAppPath(host, device, appBundleId, signal);
   const startedAt = input.appLogSnapshot?.startedAt;
   const args = scopeSimctlArgsForDevice(device, [
     'spawn',
@@ -102,7 +124,7 @@ async function recoverSimulatorTraffic(
     'compact',
     '--info',
     '--predicate',
-    buildPredicate(input.appBundleId as string),
+    buildSimulatorAppHistoryPredicate(appBundleId, appPath),
     ...(typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt > 0
       ? ['--start', `@${Math.floor(startedAt / 1000)}`]
       : ['--last', '5m']),
@@ -114,40 +136,92 @@ async function recoverSimulatorTraffic(
       signal,
     );
   } catch (error) {
-    if (isCommandTimeoutError(error)) return 'timed-out';
+    if (isCommandTimeoutError(error)) return Object.freeze({ status: 'timed-out' });
     throw error;
   }
-  if (result.exitCode !== 0 || !result.stdout.trim()) return undefined;
-  const lines = result.stdout
+  if (result.exitCode !== 0) return undefined;
+  const kept = result.stdout
+    .split('\n')
+    .filter((line) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER));
+  if (kept.length === 0) return undefined;
+  const redacted = redactHistory(host, kept, result.stdout.endsWith('\n'));
+  if (redacted === undefined) return Object.freeze({ status: 'unredactable' });
+  const lines = redacted
     .split('\n')
     .map((line) => line.trimEnd())
-    .filter(
-      (line) =>
-        line.trim() && !line.trim().startsWith('Timestamp               Ty Process[PID:TID]'),
-    );
+    .filter((line) => line.trim());
   if (lines.length === 0) return undefined;
-  return {
+  return Object.freeze({
+    status: 'recovered',
     scan: readRecentNetworkTrafficFromText(`${lines.join('\n')}\n`, {
       ...input,
       path: `${appLogPath} (simctl log show recovery)`,
       exists: true,
       backend: 'ios-simulator',
+      joinCfNetworkOutcomes: true,
     }),
     lineCount: lines.length,
-  };
+  });
 }
 
 const RECOVERY_TIMED_OUT_NOTE =
   'The iOS simulator log history (simctl log show) did not answer within 4 s, so this dump covers only the live session app log.';
 
-function buildPredicate(appBundleId: string): string {
-  const value = appBundleId.replaceAll('\\', String.raw`\\`).replaceAll('"', String.raw`\"`);
-  return [
-    `subsystem == "${value}"`,
-    `subsystem CONTAINS "${value}"`,
-    `processImagePath ENDSWITH[c] "/${value}"`,
-    `senderImagePath ENDSWITH[c] "/${value}"`,
-  ].join(' OR ');
+/**
+ * The install path of the selected app. A lookup that times out or cannot start leaves recovery on
+ * the bundle id scope, which is narrower and still safe; only a canceled request stops it.
+ */
+async function resolveSimulatorAppPath(
+  host: PlatformRuntimeHost,
+  device: DeviceInfo,
+  appBundleId: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  try {
+    const container = await host.appleTools.run(
+      {
+        tool: 'simctl',
+        args: scopeSimctlArgsForDevice(device, [
+          'get_app_container',
+          device.id,
+          appBundleId,
+          'app',
+        ]),
+        allowFailure: true,
+        timeoutMs: 4_000,
+      },
+      signal,
+    );
+    return container.exitCode === 0 ? readSimctlContainerPath(container.stdout) : undefined;
+  } catch (error) {
+    if (signal.aborted || isRequestCanceledError(error) || !(error instanceof AppError))
+      throw error;
+    return undefined;
+  }
+}
+
+/**
+ * Redacts history as the live app log is redacted: each complete line with its newline, then the
+ * final fragment. `undefined` means a configured pattern does not compile, so no history can be
+ * returned without risking what the pattern protects.
+ */
+function redactHistory(
+  host: PlatformRuntimeHost,
+  lines: readonly string[],
+  endsWithNewline: boolean,
+): string | undefined {
+  try {
+    const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
+    return redactCompleteAppLogText(`${lines.join('\n')}${endsWithNewline ? '\n' : ''}`, patterns);
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === APP_LOG_REDACTION_REASONS.redactPatternInvalid.reason
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /**
