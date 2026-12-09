@@ -4,13 +4,15 @@ import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contract
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import {
-  APP_LOG_REDACTION_REASONS,
   mergeNetworkScans,
   readRecentNetworkTrafficFromText,
-  redactCompleteAppLogText,
-  resolveAppLogRedactionPatterns,
   type NetworkScan,
 } from '@agent-device/capture-kit';
+import {
+  APP_LOG_REDACTION_REASONS,
+  redactCompleteAppLogText,
+  resolveAppLogRedactionPatterns,
+} from '@agent-device/capture-kit/app-log-files';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';

@@ -23,12 +23,6 @@ export {
   createPidScopedAppLogRuntimeOwner,
   resolveFirstNumericAppLogPid,
 } from './app-log-pid-runtime.ts';
-export {
-  APP_LOG_REDACTION_REASONS,
-  redactAppLogText,
-  redactCompleteAppLogText,
-  resolveAppLogRedactionPatterns,
-} from './app-log-redaction.ts';
 export { appLogCommandSucceeded, bestEffortAppLogCheck } from './app-log-probe.ts';
 export {
   appLogSessionArtifactsMatch,

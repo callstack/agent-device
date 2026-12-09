@@ -1,9 +1,10 @@
 import {
   ensureAppLogPath,
+  redactAppLogText,
+  resolveAppLogRedactionPatterns,
   resolveAppLogRotationConfig,
   rotateAppLogIfNeeded,
 } from '@agent-device/capture-kit/app-log-files';
-import { redactAppLogText, resolveAppLogRedactionPatterns } from '@agent-device/capture-kit';
 import type { AppLogOutputSink } from '@agent-device/contracts/app-log-runtime';
 import fs from 'node:fs';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
