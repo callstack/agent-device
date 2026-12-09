@@ -483,6 +483,7 @@ test.each([
 test.each([
   { created: true, needs: undefined, reason: 'device-spec-unsupported', released: true },
   { created: false, needs: undefined, reason: 'device-spec-unsupported', released: false },
+  { created: undefined, needs: undefined, reason: 'device-spec-unsupported', released: false },
   { created: false, needs: ['push'], reason: 'CONNECTION_DEVICE_CONFLICT', released: false },
 ])(
   'proxy open refuses missing or mismatched feature confirmation: $reason, created=$created',

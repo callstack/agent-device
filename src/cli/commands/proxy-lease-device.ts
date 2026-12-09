@@ -184,13 +184,14 @@ async function assertConfirmedLeaseSpec(
     reused,
     { session: state.session, leaseId: lease.leaseId },
   );
-  if (error) throw await releaseRefusedLease(ledger, lease, error);
+  if (error) {
+    throw lease.created === true ? await releaseRefusedLease(ledger, lease, error) : error;
+  }
   if (allocated && keys.length > 0 && (!leased || !leaseHonoursSpec(lease, spec))) {
     throw await refuseUnhonouredSpecLease(ledger, state, lease, keys);
   }
 }
 
-/** A refused allocation is discarded unless the daemon explicitly reported reuse. */
 function leaseHonoursSpec(lease: Lease, spec: LeaseDeviceSpec): boolean {
   if (!lease.device) return false;
   if (spec.deviceBaseline !== undefined && lease.device.baseline?.name !== spec.deviceBaseline) {

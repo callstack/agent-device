@@ -3,6 +3,7 @@ import {
   isInactiveLeaseError,
   LEASE_DEVICE_SPEC_KEYS,
   CONNECTION_SCOPE_REASONS,
+  deviceSpecUnsupportedError,
   LEASE_REASONS,
   readLeaseAllocateProviderFlags,
   requireLeaseDeviceSpec,
@@ -232,6 +233,13 @@ async function materializeLeaseForCommand(options: {
     flags: nextFlags,
     leaseBackend: preliminaryLeaseBackend,
   });
+  if (!resolvedLeaseState.allocateBySpec && nextFlags.deviceNeeds?.length) {
+    throw deviceSpecUnsupportedError(
+      ['deviceNeeds'],
+      '--device-needs requires a CLI proxy connection that allocates by device spec.',
+      { session: state.session },
+    );
+  }
   nextState = resolvedLeaseState.state;
   const leaseBackend =
     nextState.leaseBackend ??
@@ -402,7 +410,7 @@ function requireRequestedLeaseBackend(flags: CliFlags, command: string): LeaseBa
   );
 }
 
-/** Omitted creation evidence permits discard, but not rollback after binding. */
+/** Legacy allocations enter the ledger for the device-key fallback but cannot be rolled back. */
 async function allocateOrReuseLease(
   client: AgentDeviceClient,
   state: RemoteConnectionState,

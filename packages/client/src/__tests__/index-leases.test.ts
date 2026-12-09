@@ -114,6 +114,7 @@ test('lease allocation sends the iOS simulator mode and feature names and return
 test.each([
   { reused: false, device: undefined, reason: 'device-spec-unsupported', released: true },
   { reused: true, device: undefined, reason: 'device-spec-unsupported', released: false },
+  { reused: undefined, device: undefined, reason: 'device-spec-unsupported', released: false },
   {
     reused: true,
     device: { model: 'iPhone', osVersion: '26', physical: false, needs: ['push'] },
@@ -134,7 +135,7 @@ test.each([
       return {
         ok: true,
         data: {
-          reused,
+          ...(reused === undefined ? {} : { reused }),
           lease: {
             leaseId: 'lease-needs',
             tenantId: req.meta?.tenantId,

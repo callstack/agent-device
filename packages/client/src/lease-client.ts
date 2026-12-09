@@ -34,7 +34,7 @@ export function createLeaseClient(
         leaseId: lease.leaseId,
       });
       if (failure) {
-        if (!reused) await discardUnconfirmedLease(execute, options, lease, failure);
+        if (data.reused === false) await discardUnconfirmedLease(execute, options, lease, failure);
         throw failure;
       }
       return { ...lease, ...(typeof data.reused === 'boolean' ? { created: !reused } : {}) };
