@@ -26,6 +26,19 @@ test('marker and clear operations keep app-log file ownership in the daemon', ()
   expect(fs.existsSync(`${outPath}.1`)).toBe(false);
 });
 
+test('mark redacts the marker text with the configured app-log redaction patterns', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'before token=abc123 after', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+`,
+  });
+
+  const written = fs.readFileSync(outPath, 'utf8');
+  expect(written).toContain('before [REDACTED] after');
+  expect(written).not.toContain('abc123');
+});
+
 test.each(['metadata', 'mark', 'clear'] as const)(
   'rejects a final app.log symlink before %s touches its target',
   (operation) => {

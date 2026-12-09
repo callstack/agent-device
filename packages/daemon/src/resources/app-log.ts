@@ -1,4 +1,8 @@
-import { ensureAppLogPath } from '@agent-device/capture-kit/app-log-files';
+import {
+  ensureAppLogPath,
+  redactAppLogText,
+  resolveAppLogRedactionPatterns,
+} from '@agent-device/capture-kit/app-log-files';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -28,7 +32,9 @@ export function getAppLogPathMetadata(outPath: string): {
 
 export function appendAppLogMarker(outPath: string, marker: string, env: NodeJS.ProcessEnv): void {
   ensureAppLogPath(outPath, env);
-  const line = `[agent-device][mark][${new Date().toISOString()}] ${marker.trim() || 'marker'}\n`;
+  const patterns = resolveAppLogRedactionPatterns(env);
+  const text = redactAppLogText(marker.trim() || 'marker', patterns);
+  const line = `[agent-device][mark][${new Date().toISOString()}] ${text}\n`;
   const descriptor = openVerifiedFileForAppend(outPath);
   try {
     fs.writeFileSync(descriptor, line, 'utf8');
