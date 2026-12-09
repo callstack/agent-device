@@ -3,6 +3,8 @@ import type { NetworkProviderEntry } from '@agent-device/contracts/network-runti
 import { projectNetworkProviderEntry, redactNetworkLogText } from './network-redaction.ts';
 
 const MAX_PAYLOAD_CHARS = 64;
+/** Longer than any bound a key pattern could put on a quoted key. */
+const LONG_KEY_PAD = 'k'.repeat(200);
 
 test.each([
   [
@@ -132,6 +134,26 @@ test.each([
     'wss://user:pass@example.test/socket',
     'wss://REDACTED:REDACTED@example.test/socket',
   ],
+  [
+    'a quoted key longer than the key bound, secret word last',
+    `{"${LONG_KEY_PAD}_password":"S3CRET","n":`,
+    `{"${LONG_KEY_PAD}_password":"[REDACTED]","n":`,
+  ],
+  [
+    'a quoted key longer than the key bound, secret word first',
+    `{'password_${LONG_KEY_PAD}': 'S3CRET', 'n':`,
+    `{'password_${LONG_KEY_PAD}': '[REDACTED]', 'n':`,
+  ],
+  [
+    'a JSON key spelled with a unicode escape',
+    String.raw`{"pass\u0077ord":"S3CRET","x":`,
+    String.raw`{"pass\u0077ord":"[REDACTED]","x":`,
+  ],
+  [
+    'a JSON key holding an escaped quote',
+    String.raw`{"x\"token":"S3CRET","x":`,
+    String.raw`{"x\"token":"[REDACTED]","x":`,
+  ],
 ])('redacts %s in text that does not parse as JSON', (_name, text, expected) => {
   expect(redactNetworkLogText(text)).toBe(expected);
 });
@@ -163,6 +185,12 @@ test('a header whose name is a secret word the kernel also names is redacted', (
 
 const ADVERSARIAL_PAYLOAD_CHARS = 64 * 1024;
 const ADVERSARIAL_BUDGET_MS = 1_000;
+/** The largest payload cap the daemon accepts for `network dump`. */
+const LARGEST_PAYLOAD_CHARS = 16_384;
+/** Enough hostile entries that a quadratic key read overruns the budget. */
+const HOSTILE_ENTRIES = 4;
+/** The longest payload the projection parses as JSON; a longer one is redacted as text. */
+const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 test(
   'redaction cost stays linear on a 64 KiB run of word boundaries',
@@ -309,6 +337,8 @@ test.each([
     'password={x}S3CRET next=1',
     'password=[REDACTED] next=1',
   ],
+  ['a mismatched closing bracket', 'password={x] hunter2', 'password=[REDACTED]'],
+  ['a JSON value closed by the wrong bracket', '{"token":["a"} S3CRET', '{"token":[REDACTED]'],
 ])('redacts the whole bracketed value after %s', (_name, text, expected) => {
   expect(redactNetworkLogText(text)).toBe(expected);
 });
@@ -351,3 +381,30 @@ test('metadata keeps every field, each cut to the cap', () => {
     ).metadata,
   ).toEqual({ error: cutBody(error), code: 'dial_failed', host: 'api.example.test' });
 });
+
+test('a JSON body too long to parse still hides the value of an escaped secret key', () => {
+  const pad = 'x'.repeat(MAX_PARSED_PAYLOAD_CHARS);
+  expect(projectBody(String.raw`{"pass\u0077ord":"S3CRET","pad":"${pad}"}`)).toBe(
+    cutBody(String.raw`{"pass\u0077ord":"[REDACTED]","pad":"${pad}`),
+  );
+});
+
+test(
+  'redaction cost stays linear on quoted keys of every length at the largest cap',
+  () => {
+    // Every escaped quote could start a key that runs to the end of the text; reading each one to its end
+    // would be quadratic in the cap.
+    const escapedQuotes = `"${String.raw`\"`.repeat(LARGEST_PAYLOAD_CHARS / 2)}`;
+    const escapedKeyEnds = `"${String.raw`\":`.repeat(LARGEST_PAYLOAD_CHARS / 3)}`;
+    const longKeys = `{${`"${'k'.repeat(LARGEST_PAYLOAD_CHARS / 8)}":1,`.repeat(8)}`;
+    for (let index = 0; index < HOSTILE_ENTRIES; index += 1) {
+      for (const body of [escapedQuotes, escapedKeyEnds, longKeys]) {
+        projectNetworkProviderEntry(
+          { requestBody: body, responseBody: body },
+          { include: 'body', maxPayloadChars: LARGEST_PAYLOAD_CHARS },
+        );
+      }
+    }
+  },
+  ADVERSARIAL_BUDGET_MS,
+);

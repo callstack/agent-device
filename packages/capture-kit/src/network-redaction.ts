@@ -16,11 +16,14 @@ const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i')
 const URL_LIKE = /\b(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
 /** A value in double or single quotes, which may hold escapes or lack its closing quote. */
 const QUOTED_VALUE = String.raw`"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?`;
-/** A quoted key and its value, read even when the text around it does not parse. */
-const QUOTED_FIELD = new RegExp(
-  String.raw`(["'])((?:(?!\1)[^\\\n]|\\.){1,128})\1(\s*:\s*)(${QUOTED_VALUE}|[^\s"',}\]]+)`,
-  'g',
-);
+/**
+ * The closing quote of a quoted key and its colon, read even when the text around it does not parse. The key
+ * is read back from its closing quote, so a key of any length is found and each character is read once.
+ */
+const QUOTED_KEY_END = /(["'])\s*:\s*/g;
+const QUOTED_FIELD_VALUE = new RegExp(String.raw`${QUOTED_VALUE}|[^\s"',}\]]+`, 'y');
+/** A JSON escape in a key, so a key such as `pass\u0077ord` is read as the word it spells. */
+const KEY_ESCAPE = /\\(?:u([0-9a-fA-F]{4})|([\s\S]))/g;
 const BEARER_TOKEN = /\b(Bearer\s+)[^\s",;]+/gi;
 /** An authorization value runs to the end of its line, whatever its scheme and however it is quoted. */
 const AUTHORIZATION_VALUE = /(authorization\s*[:=](?!\s*\[REDACTED\])\s*)[^\r\n]+/gi;
@@ -56,16 +59,48 @@ export function redactNetworkLogText(text: string): string {
 function redactSecretQuotedFields(text: string): string {
   let output = '';
   let cursor = 0;
-  QUOTED_FIELD.lastIndex = 0;
-  for (let match = QUOTED_FIELD.exec(text); match; match = QUOTED_FIELD.exec(text)) {
-    const [field, , key = '', , value = ''] = match;
-    if (!SECRET_KEY.test(key)) continue;
-    const valueStart = match.index + field.length - value.length;
+  for (const match of text.matchAll(QUOTED_KEY_END)) {
+    if (match.index < cursor || isEscaped(text, match.index)) continue;
+    const key = quotedKeyBefore(text, match.index);
+    if (key === undefined || !SECRET_KEY.test(decodeKeyEscapes(key))) continue;
+    const valueStart = match.index + match[0].length;
+    QUOTED_FIELD_VALUE.lastIndex = valueStart;
+    const value = QUOTED_FIELD_VALUE.exec(text)?.[0];
+    if (value === undefined) continue;
     output += `${text.slice(cursor, valueStart)}${redactedValue(value)}`;
     cursor = valueEnd(text, valueStart, value);
-    QUOTED_FIELD.lastIndex = cursor;
   }
   return `${output}${text.slice(cursor)}`;
+}
+
+/**
+ * The key a closing quote ends: the text back to its unescaped opening quote on the same line. The read
+ * stops at the nearest unescaped quote of the same kind, and every closing quote is one, so no character is
+ * read for two keys.
+ */
+function quotedKeyBefore(text: string, close: number): string | undefined {
+  const quote = text[close];
+  for (let index = close - 1; index >= 0; index -= 1) {
+    const char = text[index];
+    if (char === '\n') return undefined;
+    if (char === quote && !isEscaped(text, index)) {
+      return index + 1 < close ? text.slice(index + 1, close) : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Whether an odd run of backslashes comes right before the character. */
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let at = index - 1; at >= 0 && text[at] === '\\'; at -= 1) backslashes += 1;
+  return backslashes % 2 === 1;
+}
+
+function decodeKeyEscapes(key: string): string {
+  return key.replaceAll(KEY_ESCAPE, (_escape, hex: string | undefined, char: string | undefined) =>
+    hex === undefined ? (char ?? '') : String.fromCodePoint(Number.parseInt(hex, 16)),
+  );
 }
 
 /** Replaces the value after each secret unquoted key, keeping the value's quotes. */
@@ -101,17 +136,18 @@ function valueEnd(text: string, start: number, matched: string): number {
     : matchedEnd;
 }
 
+/** A closer that does not match the innermost opener ends nothing, so the value runs on past it. */
 function bracketedEnd(text: string, start: number): number {
-  let depth = 0;
+  const closers: string[] = [];
   for (let index = start; index < text.length; index += 1) {
     const char = text[index];
     if (char === '"' || char === "'") {
       index = quotedEnd(text, index) - 1;
     } else if (char === '{' || char === '[') {
-      depth += 1;
-    } else if (char === '}' || char === ']') {
-      depth -= 1;
-      if (depth === 0) return index + 1;
+      closers.push(char === '{' ? '}' : ']');
+    } else if (char === closers.at(-1)) {
+      closers.pop();
+      if (closers.length === 0) return index + 1;
     }
   }
   return text.length;
