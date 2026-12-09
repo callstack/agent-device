@@ -7,6 +7,8 @@ const SENSITIVE_ASSIGNMENT_RE =
 const URL_RE = /https?:\/\/[^\s"'<>]+/gi;
 const REDACTED_STRING_MAX_LENGTH = 400;
 const REDACTED_STDERR_MAX_LENGTH = 8192;
+/** Tool-authored recovery prose keeps the head of the final hint inside a bounded diagnostic. */
+const REDACTED_HINT_MAX_LENGTH = 8192;
 const TRUNCATION_SUFFIX = '...<truncated>';
 
 export function redactDiagnosticData<T>(input: T): T {
@@ -97,8 +99,11 @@ function boundRedactedString(value: string, keyHint?: string): string {
     const headLength = Math.ceil(retainedLength / 2);
     return `${value.slice(0, headLength)}${marker}${value.slice(-(retainedLength - headLength))}`;
   }
-  if (value.length <= REDACTED_STRING_MAX_LENGTH) return value;
-  return `${value.slice(0, REDACTED_STRING_MAX_LENGTH - TRUNCATION_SUFFIX.length)}${TRUNCATION_SUFFIX}`;
+  // `hint` is tool-authored recovery prose: the 400-character payload cap would hide the step the
+  // caller must take next, so it keeps a larger budget instead of passing through unbounded.
+  const maxLength = keyHint === 'hint' ? REDACTED_HINT_MAX_LENGTH : REDACTED_STRING_MAX_LENGTH;
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, maxLength - TRUNCATION_SUFFIX.length)}${TRUNCATION_SUFFIX}`;
 }
 
 function redactUrls(value: string): string {
