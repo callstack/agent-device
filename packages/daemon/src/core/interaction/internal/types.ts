@@ -115,6 +115,7 @@ export type InteractionRuntimeInput = {
   contextFromFlags: BoundContextFromFlags;
   captureSnapshot: InteractionCaptureOperation;
   runtimeSessions: CommandSessionStore;
+  currentAndroidTraversalTime?: import('@agent-device/contracts/backend').AgentDeviceBackend['currentAndroidTraversalTime'];
   expireRefFrame: () => void;
   coordinateTapTextInputEvidence?: (
     point: Point,
