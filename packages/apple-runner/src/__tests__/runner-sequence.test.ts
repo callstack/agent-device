@@ -109,7 +109,10 @@ test('every synthesized tap after the first continues the series, across chunks'
   );
   assert.deepEqual(
     requests.map((request) => request.steps?.map((step) => step.continuesSeries === true)),
-    [[false, ...Array<boolean>(19).fill(true)], [true, true]],
+    [
+      [false, ...Array<boolean>(19).fill(true)],
+      [true, true],
+    ],
   );
 });
 

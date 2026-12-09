@@ -10,8 +10,16 @@ import ObjectiveC.runtime
 private final class InterruptedTapSimulatorTouch: NSObject {
   var swipes = 0
 
-  @objc(dispatchTapAtPoint:screenSize:touchDown:)
-  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+  @objc(dispatchTapAtPoint:screenSize:continuesSeries:deadline:missedDeadline:touchDown:)
+  func dispatchTap(
+    at point: CGPoint,
+    screenSize: CGSize,
+    continuesSeries: Bool,
+    deadline: Date?,
+    missedDeadline: UnsafeMutablePointer<ObjCBool>,
+    touchDown: UnsafeMutablePointer<ObjCBool>
+  ) -> NSString? {
+    missedDeadline.pointee = false
     touchDown.pointee = true
     return "contact interrupted by the test"
   }

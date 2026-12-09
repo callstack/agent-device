@@ -39,11 +39,14 @@ extension RunnerTests {
   func testSeriesTapGoesDownNoSoonerThanTheGapAfterThePreviousLift() {
     // A touch-down a few milliseconds after the previous lift reaches the app with that lift and is
     // dropped, so a press series leaves the gap between its taps.
-    XCTAssertGreaterThanOrEqual(RunnerBackToBackTapContactGapMs(true), 50)
+    let gap = RunnerBackToBackTapContactGapMs(true)
+    XCTAssertGreaterThanOrEqual(gap, 50)
   }
 
   func testIndependentTapGoesDownWithoutWaitingForThePreviousTap() {
-    XCTAssertLessThan(RunnerBackToBackTapContactGapMs(false), 25)
+    let gap = RunnerBackToBackTapContactGapMs(false)
+    XCTAssertGreaterThanOrEqual(gap, 0)
+    XCTAssertLessThan(gap, 50, "an independent tap does not wait for the series gap")
   }
 
   func testSeriesTapThatWouldGoDownPastItsDeadlineSendsNothing() {

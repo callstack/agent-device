@@ -91,7 +91,9 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
 }
 
 // Runs one plain tap contact, then a second tap contact, and returns the second tap's dispatched
-// events. `deadlineMs`, when positive, sets the second tap's deadline that long after the first lift.
+// events. `firstLiftTicks` is when the first tap's touch-up was dispatched, or 0 when the first tap
+// did not dispatch both events. `deadlineMs`, when positive, sets the second tap's deadline that
+// long after the first lift.
 static NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTestingSecondTapDispatches(
   BOOL continuesSeries,
   double deadlineMs,
@@ -100,13 +102,14 @@ static NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTestingSecondTapDi
   BOOL *touchDown
 ) {
   BOOL firstTouchDown = NO;
-  RunnerTapContactDispatches(-1, NULL, &firstTouchDown);
-  *firstLiftTicks = *RunnerLastTapEndTicks();
+  NSArray<NSDictionary<NSString *, NSNumber *> *> *first = RunnerTapContactDispatches(-1, NULL, &firstTouchDown);
+  *firstLiftTicks = first.count == 2 ? [first.lastObject[@"dispatchedTicks"] unsignedLongLongValue] : 0;
   uint64_t deadlineTicks = deadlineMs > 0 ? *firstLiftTicks + RunnerTicksForMs(deadlineMs) : 0;
   *touchDown = NO;
   RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(-1);
   RunnerDispatchTapContact(
-    &functions, NULL, 1, CGPointMake(50, 50), CGSizeMake(100, 100), continuesSeries, deadlineTicks,
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100),
+    continuesSeries, deadlineTicks,
     missedDeadline, touchDown);
   return [RunnerTestingDispatched copy];
 }
@@ -116,7 +119,7 @@ double RunnerBackToBackTapContactGapMs(BOOL continuesSeries) {
   BOOL missedDeadline = NO;
   BOOL touchDown = NO;
   NSArray *second = RunnerTestingSecondTapDispatches(continuesSeries, 0, &firstLift, &missedDeadline, &touchDown);
-  if (second.count != 2 || firstLift == 0) return -1;
+  if (firstLift == 0 || second.count != 2) return -1;
   uint64_t down = [second.firstObject[@"dispatchedTicks"] unsignedLongLongValue];
   return (double)(down - firstLift) / RunnerTicksForMs(1);
 }
