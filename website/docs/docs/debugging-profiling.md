@@ -144,7 +144,7 @@ Error (COMMAND_FAILED): tap @e12: runner did not answer within 10s. May have rea
 
 When agent-device knows whether the action reached the device, the summary says so. `May have reached the device` means the action can already have run, so check the screen before you retry it. `Not dispatched` means a retry is safe. A summary with neither does not prove that the action did not run. `Next` is the step to take. The `Log` line names the failing request's diagnostics file.
 
-Use `--json` to inspect `error.details.stderr` when it is present. Diagnostic stderr is secret-redacted and retains up to 8,192 characters; longer output keeps its beginning and end with a truncation marker between them. Other diagnostic strings remain limited to 400 characters. Compact retry summaries may retain less output.
+Use `--json` to inspect `error.details.stderr` when it is present. Diagnostic stderr is secret-redacted and retains up to 8,192 characters; longer output keeps its beginning and end with a truncation marker between them. Recovery hints (`error.hint`) are secret-redacted too and keep up to 8,192 characters, with a truncation marker beyond that. Other diagnostic strings remain limited to 400 characters. Compact retry summaries may retain less output.
 
 When a command fails against a remote daemon, the `Log:` path is always on your machine:
 agent-device downloads the failing request's record over the same base URL and token into

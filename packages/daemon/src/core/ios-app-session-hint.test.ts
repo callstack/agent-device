@@ -77,10 +77,9 @@ test('a custom simulator set is echoed back so the printed command is the one th
 });
 
 test('a hint that would exceed the wire-redaction truncation length falls back to undefined', async () => {
-  // A truncated mid-command hint (see redactDiagnosticData in
-  // packages/kernel/src/redaction.ts, which silently truncates any details
-  // string over 400 chars) is worse than the generic default — it looks
-  // actionable but isn't copy-paste-safe.
+  // A long mid-command hint is worse than the generic default — it looks
+  // actionable but is hard to scan and copy. The hint budget is 8,192
+  // characters, so this bound is a brevity choice, not a cap workaround.
   const soleBootedDevice = {
     ...IOS_SIMULATOR,
     id: 'booted-1',

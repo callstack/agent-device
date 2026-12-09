@@ -159,8 +159,8 @@ function buildOpenSessionRecoveryHint(
 /**
  * A device-in-use hint is read by an agent that may share the host with other agents, so the moves
  * that leave the holding session alone come before any that reuse or close it. Diagnostic
- * redaction caps a hint at 400 characters, so the text stays within that with the longest
- * bounded session address.
+ * redaction keeps a hint up to 8,192 characters, but the text stays compact on purpose: it has to
+ * stay readable with the longest bounded session address.
  */
 const HOLDER_MAY_BE_FOREIGN = 'The holding session may belong to another agent or user. ';
 const CHOOSE_ANOTHER_DEVICE =
