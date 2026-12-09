@@ -105,6 +105,11 @@ function redactUrls(value: string): string {
   return value.replace(URL_RE, (url) => redactUrl(url) ?? url);
 }
 
+/** Masks credentials that are recognizable by shape alone: bearer tokens and agent-device `adc_` tokens. */
+export function redactSecretTokens(text: string): string {
+  return text.replace(SECRET_TOKEN_RE, '[REDACTED]');
+}
+
 function isDocumentedTokenPlaceholder(value: string): boolean {
   return /^adc_(?:agent|live|refresh|cli)_\.\.\.$/i.test(value);
 }
@@ -127,7 +132,8 @@ function isSafeSetupUrlAssignment(options: {
   }
 }
 
-function redactUrl(value: string): string | null {
+/** The URL with its whole query and its user info masked, or null when it does not parse. */
+export function redactUrl(value: string): string | null {
   try {
     const parsed = new URL(value);
     if (parsed.search) parsed.search = '?REDACTED';

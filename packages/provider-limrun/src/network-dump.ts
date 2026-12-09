@@ -4,11 +4,14 @@ import type {
   NetworkDumpResult,
   NetworkProviderEntry,
 } from '@agent-device/contracts/network-runtime';
-import { projectNetworkProviderEntry } from '@agent-device/capture-kit/network-redaction';
+import {
+  foldNetworkHeaders,
+  projectNetworkProviderEntry,
+} from '@agent-device/capture-kit/network-redaction';
 
 const LIMRUN_TUNNEL_NETWORK_BACKEND = 'limrun-tunnel';
 
-type HarHeaders = DestinationTunnelHAREntry['request']['headers'];
+type DumpProjection = Pick<NetworkDumpInput, 'include' | 'maxPayloadChars'>;
 
 /**
  * What `network dump` answers while a lease's `--provider-network-logs` capture is live: the tunnel requests
@@ -23,7 +26,7 @@ export function limrunTunnelNetworkDump(
   return {
     source: 'provider',
     backend: LIMRUN_TUNNEL_NETWORK_BACKEND,
-    entries: recent.map((entry) => projectNetworkProviderEntry(providerEntry(entry), input)),
+    entries: recent.map((entry) => projectNetworkProviderEntry(providerEntry(entry, input), input)),
     notes:
       recent.length === 0
         ? ['No requests have passed through the Limrun network capture yet.']
@@ -31,7 +34,11 @@ export function limrunTunnelNetworkDump(
   };
 }
 
-function providerEntry(entry: DestinationTunnelHAREntry): NetworkProviderEntry {
+/** Headers are read only when the dump shows them. */
+function providerEntry(
+  entry: DestinationTunnelHAREntry,
+  { include, maxPayloadChars }: DumpProjection,
+): NetworkProviderEntry {
   const { request, response, _limrun: limrun } = entry;
   const requestBody = harBody(request.postData?.text, limrun.requestBodyEncoding);
   const responseBody = harBody(response.content.text, response.content.encoding);
@@ -47,8 +54,12 @@ function providerEntry(entry: DestinationTunnelHAREntry): NetworkProviderEntry {
     url: request.url,
     status: response.status,
     ...(entry.time < 0 ? {} : { durationMs: Math.round(entry.time) }),
-    requestHeaders: headerRecord(request.headers),
-    responseHeaders: headerRecord(response.headers),
+    ...(include === 'headers' || include === 'all'
+      ? {
+          requestHeaders: foldNetworkHeaders(request.headers, maxPayloadChars),
+          responseHeaders: foldNetworkHeaders(response.headers, maxPayloadChars),
+        }
+      : {}),
     ...(requestBody === undefined ? {} : { requestBody }),
     ...(responseBody === undefined ? {} : { responseBody }),
     ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
@@ -63,19 +74,6 @@ function byStartTime(
     .map((entry) => ({ entry, started: Date.parse(entry.startedDateTime) || 0 }))
     .sort((left, right) => left.started - right.started)
     .map(({ entry }) => entry);
-}
-
-/**
- * Repeated header names are joined in arrival order, as HTTP folds them. The peer names the headers, so they
- * are collected in a map: a name such as `__proto__` stays a header rather than reaching an object's prototype.
- */
-function headerRecord(headers: HarHeaders): Record<string, string> {
-  const folded = new Map<string, string>();
-  for (const { name, value } of headers) {
-    const earlier = folded.get(name);
-    folded.set(name, earlier === undefined ? value : `${earlier}, ${value}`);
-  }
-  return Object.fromEntries(folded);
 }
 
 /** A base64 body is not readable text, so the dump names its size instead of printing it. */

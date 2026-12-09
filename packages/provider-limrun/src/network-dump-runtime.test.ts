@@ -130,7 +130,7 @@ test('network dump serves the live capture of its lease until the lease is relea
         _limrun: { tunnelId: 't1', selectorId: 's1' },
       },
     });
-    expect(await dumpSource(device)).toEqual(['https://api.example.com/items?token=[REDACTED]']);
+    expect(await dumpSource(device)).toEqual(['https://api.example.com/items?REDACTED']);
 
     await runtime.leaseLifecycle.release?.(lease);
     // A released lease binds recovery operations only, so no dump reads a capture that has ended.

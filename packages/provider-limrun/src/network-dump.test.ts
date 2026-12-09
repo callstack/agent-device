@@ -17,14 +17,14 @@ test('lists the newest tunnel requests first, bounded by maxEntries', () => {
       {
         timestamp: '2026-12-08T10:00:03.000Z',
         method: 'POST',
-        url: 'https://api.example.test/items/3?token=[REDACTED]',
+        url: 'https://api.example.test/items/3?REDACTED',
         status: 201,
         durationMs: 13,
       },
       {
         timestamp: '2026-12-08T10:00:02.000Z',
         method: 'POST',
-        url: 'https://api.example.test/items/2?token=[REDACTED]',
+        url: 'https://api.example.test/items/2?REDACTED',
         status: 201,
         durationMs: 13,
       },
@@ -146,9 +146,10 @@ test('a body the capture cut is marked as cut', () => {
   expect(entry?.metadata).toEqual({ requestBodyTruncated: true, responseBodyTruncated: true });
 });
 
-test('bodies and header values are clipped to the payload cap', () => {
+test('a body is clipped to the payload cap, and a header to what its name leaves of it', () => {
   const long = 'v'.repeat(MAX_PAYLOAD_CHARS + 1);
   const clipped = `${long.slice(0, MAX_PAYLOAD_CHARS)}...<truncated>`;
+  const headerRoom = MAX_PAYLOAD_CHARS - JSON.stringify('X-Long').length;
   const entry = harEntry(1, {
     request: {
       ...harEntry(1).request,
@@ -161,6 +162,26 @@ test('bodies and header values are clipped to the payload cap', () => {
     include: 'all',
     maxPayloadChars: MAX_PAYLOAD_CHARS,
   }).entries;
-  expect(projected?.requestHeaders).toEqual({ 'X-Long': clipped });
+  expect(projected?.requestHeaders).toEqual({
+    'X-Long': `${long.slice(0, headerRoom)}...<truncated>`,
+  });
   expect(projected?.requestBody).toBe(clipped);
+});
+
+test.each(['summary', 'body'] as const)('a %s dump does not read the headers', (include) => {
+  const entry = harEntry(1);
+  for (const side of [entry.request, entry.response]) {
+    Object.defineProperty(side, 'headers', {
+      get: () => {
+        throw new Error('headers were read');
+      },
+    });
+  }
+  expect(() =>
+    limrunTunnelNetworkDump([entry], {
+      maxEntries: 1,
+      include,
+      maxPayloadChars: MAX_PAYLOAD_CHARS,
+    }),
+  ).not.toThrow();
 });

@@ -683,7 +683,7 @@ test.each([
   if (result?.source === 'provider') {
     expect(result.entries).toEqual([
       expect.objectContaining({
-        url: 'https://api.example.test/items/1?token=[REDACTED]',
+        url: 'https://api.example.test/items/1?REDACTED',
         requestHeaders: expect.objectContaining({ Authorization: '[REDACTED]' }),
       }),
     ]);

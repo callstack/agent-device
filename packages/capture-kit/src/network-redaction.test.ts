@@ -1,6 +1,10 @@
 import { expect, test } from 'vitest';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
-import { projectNetworkProviderEntry, redactNetworkLogText } from './network-redaction.ts';
+import {
+  foldNetworkHeaders,
+  projectNetworkProviderEntry,
+  redactNetworkLogText,
+} from './network-redaction.ts';
 
 const MAX_PAYLOAD_CHARS = 64;
 /** Longer than any bound a key pattern could put on a quoted key. */
@@ -13,7 +17,7 @@ test.each([
     'GET /login?password=[REDACTED]&page=1',
   ],
   ['a JSON secret field', '{"token":"abc123","name":"ok"}', '{"token":"[REDACTED]","name":"ok"}'],
-  ['a bearer token', 'auth Bearer abc.def', 'auth Bearer [REDACTED]'],
+  ['a bearer token', 'auth Bearer abc.def', 'auth [REDACTED]'],
   [
     'a JWT',
     'jwt eyJhbGciOiJIUzI1NiJ9xx.eyJzdWIiOiIxMjM0NTY3ODkw.SflKxwRJSMeKKF2QT4fwpM',
@@ -22,13 +26,13 @@ test.each([
   [
     'a secret URL parameter',
     'see https://api.example.test/v1?api_key=k1&q=x',
-    'see https://api.example.test/v1?api_key=[REDACTED]&q=x',
+    'see https://api.example.test/v1?REDACTED',
   ],
   ['URL credentials', 'https://user:pass@example.test/', 'https://REDACTED:REDACTED@example.test/'],
   [
-    'text with no credential',
-    'GET https://example.test/items?q=1',
-    'GET https://example.test/items?q=1',
+    'a URL with no query or user info',
+    'GET https://example.test/items',
+    'GET https://example.test/items',
   ],
 ])('redacts %s', (_name, text, expected) => {
   expect(redactNetworkLogText(text)).toBe(expected);
@@ -53,10 +57,10 @@ test('a summary projection keeps the request identity and drops headers and bodi
   ).toEqual({
     timestamp: entry.timestamp,
     method: 'POST',
-    url: 'https://api.example.test/login?token=[REDACTED]&q=1',
+    url: 'https://api.example.test/login?REDACTED',
     status: 200,
     durationMs: 12,
-    metadata: { error: 'dial https://api.example.test/?secret=[REDACTED] failed' },
+    metadata: { error: 'dial https://api.example.test/?REDACTED failed' },
   });
 });
 
@@ -71,7 +75,7 @@ test('a headers projection redacts secret header names and secret header values'
   });
   expect(projected.responseHeaders).toEqual({
     'Set-Cookie': '[REDACTED]',
-    'X-Trace': 'Bearer [REDACTED]',
+    'X-Trace': '[REDACTED]',
   });
   expect(projected).not.toHaveProperty('requestBody');
   expect(projected).not.toHaveProperty('responseBody');
@@ -122,12 +126,12 @@ test.each([
   [
     'an API key query parameter',
     'https://maps.example.test/?key=k1&q=x',
-    'https://maps.example.test/?key=[REDACTED]&q=x',
+    'https://maps.example.test/?REDACTED',
   ],
   [
     'a signed URL signature',
     'https://bucket.example.test/o?X-Amz-Signature=abc&sig=def',
-    'https://bucket.example.test/o?X-Amz-Signature=[REDACTED]&sig=[REDACTED]',
+    'https://bucket.example.test/o?REDACTED',
   ],
   [
     'websocket user info',
@@ -367,7 +371,7 @@ test.each([
     JSON.stringify({ sessions: { [JWT]: true } }),
     cutBody('{"sessions":{"[REDACTED]":true}}'),
   ],
-  ['a bearer token', JSON.stringify({ 'Bearer S3CRET': 1 }), '{"Bearer [REDACTED]":1}'],
+  ['a bearer token', JSON.stringify({ 'Bearer S3CRET': 1 }), '{"[REDACTED]":1}'],
 ])('a JSON key holding %s is redacted', (_name, body, expected) => {
   expect(projectBody(body)).toBe(expected);
 });
@@ -385,7 +389,7 @@ test('metadata keeps every field, each cut to the cap', () => {
 test('a JSON body too long to parse still hides the value of an escaped secret key', () => {
   const pad = 'x'.repeat(MAX_PARSED_PAYLOAD_CHARS);
   expect(projectBody(String.raw`{"pass\u0077ord":"S3CRET","pad":"${pad}"}`)).toBe(
-    cutBody(String.raw`{"pass\u0077ord":"[REDACTED]","pad":"${pad}`),
+    cutBody(`{"password":"[REDACTED]","pad":"${pad}`),
   );
 });
 
@@ -408,3 +412,145 @@ test(
   },
   ADVERSARIAL_BUDGET_MS,
 );
+
+test.each([
+  ['in a body', 'refresh with adc_refresh_A1b2C3 now', 'refresh with [REDACTED] now'],
+  ['in a URL path', 'GET /v1/adc_live_A1b2C3/items', 'GET /v1/[REDACTED]/items'],
+  ['in an error', 'agent adc_agent_A1b2C3 was refused', 'agent [REDACTED] was refused'],
+  ['for the CLI', 'cli=adc_cli_A1b2C3', 'cli=[REDACTED]'],
+])('a standalone agent-device token is redacted by its shape %s', (_name, text, expected) => {
+  expect(redactNetworkLogText(text)).toBe(expected);
+});
+
+test.each([
+  [
+    'an OAuth callback code',
+    'Location: https://app.example.test/callback?code=C0DE&state=s1',
+    'Location: https://app.example.test/callback?REDACTED',
+  ],
+  [
+    'a URL inside a body',
+    '{"next":"https://api.example.test/page?cursor=c1"}',
+    '{"next":"https://api.example.test/page?REDACTED"}',
+  ],
+  [
+    'user info with a closing parenthesis in the password',
+    'see https://ada:pa)ss@api.example.test/ ok',
+    'see https://REDACTED:REDACTED@api.example.test/ ok',
+  ],
+])('an absolute URL hides its whole query and user info: %s', (_name, text, expected) => {
+  expect(redactNetworkLogText(text)).toBe(expected);
+});
+
+test('a URL whose authority the cap cuts is hidden, since its user info may lie past the cut', () => {
+  const url = `https://${'a'.repeat(MAX_PAYLOAD_CHARS * 16)}:S3CRET@api.example.test/`;
+  expect(
+    projectNetworkProviderEntry({ url }, { include: 'summary', maxPayloadChars: MAX_PAYLOAD_CHARS })
+      .url,
+  ).toBe('https://[REDACTED]...<truncated>');
+});
+
+test('a URL that does not parse and names user info is hidden', () => {
+  expect(redactNetworkLogText('see https://ada:S3CRET@host%zz/ ok')).toBe(
+    'see https://[REDACTED] ok',
+  );
+});
+
+test.each([
+  ['an apostrophe', "password=it's-S3CRET&next=1", 'password=[REDACTED]&next=1'],
+  ['a comma', 'password=a,S3CRET&next=1', 'password=[REDACTED]&next=1'],
+  ['a semicolon', 'token=a;S3CRET&next=1', 'token=[REDACTED]&next=1'],
+])('a form value holding %s is redacted up to the next ampersand', (_name, text, expected) => {
+  expect(redactNetworkLogText(text)).toBe(expected);
+});
+
+test.each([
+  ['an assignment', 'password=[REDACTED]S3CRET rest', 'password=[REDACTED] rest'],
+  ['an authorization value', 'Authorization: [REDACTED]S3CRET', 'Authorization: [REDACTED]'],
+])(
+  'a value that only starts with the redaction marker is redacted in %s',
+  (_name, text, expected) => {
+    expect(redactNetworkLogText(text)).toBe(expected);
+  },
+);
+
+/** Wide enough to show a long key and the value after it. */
+const CUT_JSON_CAP = 1024;
+/** A JSON body the capture cut, so it cannot parse: the head the cap can show, then the cut. */
+const cutJson = (head: string) => `${head}${'x'.repeat(CUT_JSON_CAP * 32)}`;
+const projectCutJson = (requestBody: string) =>
+  projectNetworkProviderEntry({ requestBody }, { include: 'body', maxPayloadChars: CUT_JSON_CAP })
+    .requestBody;
+const cutAtCap = (shown: string) => `${shown.slice(0, CUT_JSON_CAP)}...<truncated>`;
+const LONG_JSON_KEY = 'k'.repeat(CUT_JSON_CAP / 2);
+
+test.each([
+  [
+    'a key spelled with escapes',
+    cutJson(String.raw`{"pass\u0077ord":"S3CRET","pad":"`),
+    cutAtCap(`{"password":"[REDACTED]","pad":"${'x'.repeat(CUT_JSON_CAP)}`),
+  ],
+  [
+    'a key longer than any key pattern bound',
+    cutJson(`{"${LONG_JSON_KEY}_password":"S3CRET","pad":"`),
+    cutAtCap(`{"${LONG_JSON_KEY}_password":"[REDACTED]","pad":"${'x'.repeat(CUT_JSON_CAP)}`),
+  ],
+  [
+    'a secret object that runs past the cut',
+    cutJson('{"n":1,"tokens":{"access":"S3CRET","pad":"'),
+    '{"n":1,"tokens":"[REDACTED]"...<truncated>',
+  ],
+  ['a key the cut ends', `{"n":1,"pass${'x'.repeat(CUT_JSON_CAP * 32)}`, '{"n":1,...<truncated>'],
+])('a JSON body that does not parse hides %s', (_name, body, expected) => {
+  expect(projectCutJson(body)).toBe(expected);
+});
+
+test('a body that only looks like JSON at its start is redacted as text', () => {
+  expect(projectBody('[INFO] login password=S3CRET ok')).toBe(
+    '[INFO] login password=[REDACTED] ok',
+  );
+});
+
+test('the included headers of one side share one output budget, names and values together', () => {
+  const requestHeaders = Object.fromEntries(
+    Array.from({ length: 40 }, (_, index) => [`X-H-${index}`, 'v'.repeat(MAX_PAYLOAD_CHARS)]),
+  );
+  const projected = projectNetworkProviderEntry(
+    { requestHeaders, responseHeaders: { 'X-R': 'ok' } },
+    { include: 'headers', maxPayloadChars: MAX_PAYLOAD_CHARS },
+  );
+  // The name spends its quoted length, and the value is cut to what is left.
+  const valueRoom = MAX_PAYLOAD_CHARS - JSON.stringify('X-H-0').length;
+  expect(projected.requestHeaders).toEqual({
+    'X-H-0': `${'v'.repeat(valueRoom)}...<truncated>`,
+  });
+  expect(projected.responseHeaders).toEqual({ 'X-R': 'ok' });
+});
+
+test('folding stops once the headers read reach what the cap and its redaction margin can use', () => {
+  const headerChars = 100;
+  const headers = Array.from({ length: 1_000 }, (_, index) => ({
+    name: `X-H-${index}`,
+    value: 'v'.repeat(headerChars),
+  }));
+  const folded = foldNetworkHeaders(headers, MAX_PAYLOAD_CHARS);
+  expect(Object.keys(folded)).toEqual(['X-H-0', 'X-H-1', 'X-H-2', 'X-H-3', 'X-H-4', 'X-H-5']);
+});
+
+test('folding joins repeated names in arrival order and keeps prototype names as plain headers', () => {
+  expect(
+    Object.entries(
+      foldNetworkHeaders(
+        [
+          { name: 'Accept', value: 'a' },
+          { name: '__proto__', value: 'p' },
+          { name: 'Accept', value: 'b' },
+        ],
+        MAX_PAYLOAD_CHARS,
+      ),
+    ),
+  ).toEqual([
+    ['Accept', 'a, b'],
+    ['__proto__', 'p'],
+  ]);
+});

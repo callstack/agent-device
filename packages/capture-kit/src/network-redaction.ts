@@ -1,5 +1,6 @@
 import type { NetworkIncludeMode } from '@agent-device/kernel/contracts';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
+import { redactSecretTokens, redactUrl } from '@agent-device/kernel/redaction';
 
 const REDACTED = '[REDACTED]';
 const TRUNCATION_SUFFIX = '...<truncated>';
@@ -13,7 +14,9 @@ const REDACTION_MARGIN_CHARS = 512;
 const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_]?key|access[-_]?key|private[-_]?key|user[-_]?code|device[-_]?code`;
 /** A field name that holds a secret: one containing a secret word, or the bare `key` and `sig` of signed URLs. */
 const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i');
-const URL_LIKE = /\b(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
+/** An absolute URL, with every character an authority may legally hold, so user info is read whole. */
+const URL_LIKE = /\b(?:https?|wss?):\/\/[^\s"'<>]+/gi;
+const AUTHORITY_END = /[/?#]/;
 /** A value in double or single quotes, which may hold escapes or lack its closing quote. */
 const QUOTED_VALUE = String.raw`"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?`;
 /**
@@ -26,13 +29,17 @@ const QUOTED_FIELD_VALUE = new RegExp(String.raw`${QUOTED_VALUE}|[^\s"',}\]]+`, 
 const KEY_ESCAPE = /\\(?:u([0-9a-fA-F]{4})|([\s\S]))/g;
 const BEARER_TOKEN = /\b(Bearer\s+)[^\s",;]+/gi;
 /** An authorization value runs to the end of its line, whatever its scheme and however it is quoted. */
-const AUTHORIZATION_VALUE = /(authorization\s*[:=](?!\s*\[REDACTED\])\s*)[^\r\n]+/gi;
+const AUTHORIZATION_VALUE = /(authorization\s*[:=]\s*)[^\r\n]+/gi;
 /**
  * A whole unquoted key and its separator. It starts only where a key starts, so a run of secret words is read
  * once, and the value after a key that is not secret is left to be scanned for keys of its own.
  */
-const ASSIGNMENT_KEY = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)\s*[:=](?!\s*\[REDACTED\])\s*/g;
-const ASSIGNMENT_VALUE = new RegExp(String.raw`${QUOTED_VALUE}|[^\s,;&"']+`, 'y');
+const ASSIGNMENT_KEY = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)\s*[:=]\s*/g;
+/**
+ * A quoted value, or an unquoted one that runs to the next ampersand or space, so a form value holding an
+ * apostrophe, a comma or a semicolon is hidden whole.
+ */
+const ASSIGNMENT_VALUE = new RegExp(String.raw`${QUOTED_VALUE}|[^\s&]+`, 'y');
 /** Starts only where a run of token characters starts, so a long run is read once rather than once per boundary. */
 const JWT_LIKE =
   /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g;
@@ -44,12 +51,14 @@ const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 /**
  * Redacts the credentials a network log line can carry: secret assignments and authorization values,
- * quoted secret fields, bearer tokens, JWT-like values, secret URL parameters, and URL user info.
+ * quoted secret fields, bearer, `adc_` and JWT-like tokens, and the query and user info of absolute URLs.
+ * `cut` says the text is the head of a longer value, so a URL that reaches its end may continue past it.
  */
-export function redactNetworkLogText(text: string): string {
-  const fieldsRedacted = redactSecretQuotedFields(
-    text.replaceAll(URL_LIKE, (url) => redactNetworkUrl(url) ?? url),
-  )
+export function redactNetworkLogText(text: string, cut = false): string {
+  const urlsRedacted = text.replaceAll(URL_LIKE, (url: string, offset: number) =>
+    redactNetworkUrl(url, cut && offset + url.length === text.length),
+  );
+  const fieldsRedacted = redactSecretQuotedFields(redactSecretTokens(urlsRedacted))
     .replaceAll(BEARER_TOKEN, `$1${REDACTED}`)
     .replaceAll(AUTHORIZATION_VALUE, `$1${REDACTED}`);
   return redactSecretAssignments(fieldsRedacted).replaceAll(JWT_LIKE, REDACTED);
@@ -162,22 +171,18 @@ function quotedEnd(text: string, start: number): number {
   return text.length;
 }
 
-/** The URL with secret query parameters and user info redacted, or nothing when it does not parse. */
-function redactNetworkUrl(url: string): string | undefined {
-  const parsed = URL.parse(url);
-  if (!parsed) return undefined;
-  let redacted = false;
-  for (const key of new Set(parsed.searchParams.keys())) {
-    if (!SECRET_KEY.test(key)) continue;
-    parsed.searchParams.set(key, REDACTED);
-    redacted = true;
-  }
-  if (parsed.username || parsed.password) {
-    parsed.username = 'REDACTED';
-    parsed.password = 'REDACTED';
-    redacted = true;
-  }
-  return redacted ? parsed.toString().replaceAll(encodeURIComponent(REDACTED), REDACTED) : url;
+/**
+ * The URL with its whole query and user info hidden by the kernel's rule. An authority the text cuts, or one
+ * that does not parse and names user info, cannot be shown credential-free, so it is hidden.
+ */
+function redactNetworkUrl(url: string, mayContinue: boolean): string {
+  const scheme = url.slice(0, url.indexOf('://') + 3);
+  const rest = url.slice(scheme.length);
+  if (mayContinue && !AUTHORITY_END.test(rest)) return `${scheme}${REDACTED}`;
+  const redacted = redactUrl(url);
+  if (redacted !== null) return redacted;
+  const authority = rest.split(AUTHORITY_END, 1)[0] ?? '';
+  return authority.includes('@') ? `${scheme}${REDACTED}` : url;
 }
 
 export type NetworkProviderEntryProjection = Readonly<{
@@ -198,16 +203,11 @@ export function projectNetworkProviderEntry(
   const bodies = include === 'body' || include === 'all';
   const text = (value: string) => capRedacted(value, maxPayloadChars, redactNetworkLogText);
   const payload = (value: string) =>
-    capRedacted(value, maxPayloadChars, (head) =>
-      redactNetworkPayload(value, head, maxPayloadChars),
+    capRedacted(value, maxPayloadChars, (head, cut) =>
+      redactNetworkPayload(value, head, maxPayloadChars, cut),
     );
   const headerMap = (value: Readonly<Record<string, string>>) =>
-    Object.fromEntries(
-      Object.entries(value).map(([name, headerValue]) => [
-        name,
-        SECRET_KEY.test(name) ? REDACTED : text(headerValue),
-      ]),
-    );
+    redactHeadersWithinBudget(value, maxPayloadChars);
   const headerField = (value: Readonly<Record<string, string>> | undefined) =>
     headers ? mapDefined(value, headerMap) : undefined;
   const bodyField = (value: string | undefined) =>
@@ -232,6 +232,52 @@ export function projectNetworkProviderEntry(
   });
 }
 
+/**
+ * One side's headers, redacted under one output budget of `max` serialized characters that names and values
+ * draw down together. A value is cut to what is left, and the headers after the budget is spent are dropped.
+ */
+function redactHeadersWithinBudget(
+  headers: Readonly<Record<string, string>>,
+  max: number,
+): Record<string, string> {
+  const budget: OutputBudget = { remaining: max };
+  const shown = new Map<string, string>();
+  for (const [name, value] of Object.entries(headers)) {
+    if (budget.remaining <= 0) break;
+    const shownName = drawDown(budget, capRedacted(name, max, redactNetworkLogText));
+    const room = Math.max(Math.min(max, budget.remaining), 0);
+    shown.set(
+      shownName,
+      drawDown(
+        budget,
+        SECRET_KEY.test(name) ? REDACTED : capRedacted(value, room, redactNetworkLogText),
+      ),
+    );
+  }
+  return Object.fromEntries(shown);
+}
+
+/**
+ * Folds repeated header names in arrival order, as HTTP does. It stops once the names and values read reach
+ * what a projection capped at `maxPayloadChars` can redact and show, so a response with many long headers
+ * costs no more than the cap. The peer names the headers, so they are collected in a map: a name such as
+ * `__proto__` stays a header rather than reaching an object's prototype.
+ */
+export function foldNetworkHeaders(
+  headers: Iterable<Readonly<{ name: string; value: string }>>,
+  maxPayloadChars: number,
+): Record<string, string> {
+  const folded = new Map<string, string>();
+  let remaining = maxPayloadChars + REDACTION_MARGIN_CHARS;
+  for (const { name, value } of headers) {
+    if (remaining <= 0) break;
+    remaining -= name.length + value.length;
+    const earlier = folded.get(name);
+    folded.set(name, earlier === undefined ? value : `${earlier}, ${value}`);
+  }
+  return Object.fromEntries(folded);
+}
+
 function mapDefined<T, R>(value: T | undefined, map: (value: T) => R): R | undefined {
   return value === undefined ? undefined : map(value);
 }
@@ -245,9 +291,13 @@ function definedFields(fields: NetworkProviderEntry): NetworkProviderEntry {
  * Redacts the head of a value that reaches past the cap and cuts the result to the cap. Only that head is
  * ever read, and the suffix marks any value the cap shortened.
  */
-function capRedacted(value: string, max: number, redact: (head: string) => string): string {
+function capRedacted(
+  value: string,
+  max: number,
+  redact: (head: string, cut: boolean) => string,
+): string {
   const head = value.slice(0, max + REDACTION_MARGIN_CHARS);
-  const redacted = redact(head);
+  const redacted = redact(head, head.length < value.length);
   return value.length > max || redacted.length > max
     ? `${redacted.slice(0, max)}${TRUNCATION_SUFFIX}`
     : redacted;
@@ -255,17 +305,161 @@ function capRedacted(value: string, max: number, redact: (head: string) => strin
 
 /**
  * A payload that parses as JSON is redacted field by field, so a secret key hides its whole value however
- * long the payload is. Any other payload is redacted as text from its head.
+ * long the payload is. A JSON payload that does not parse, such as one the capture cut, is read as a JSON
+ * prefix. Any other payload is redacted as text from its head.
  */
-function redactNetworkPayload(whole: string, head: string, max: number): string {
-  if (whole.length > MAX_PARSED_PAYLOAD_CHARS) return redactNetworkLogText(head);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(whole.startsWith(BYTE_ORDER_MARK) ? whole.slice(1) : whole);
-  } catch {
-    return redactNetworkLogText(head);
+function redactNetworkPayload(whole: string, head: string, max: number, cut: boolean): string {
+  if (whole.length <= MAX_PARSED_PAYLOAD_CHARS) {
+    try {
+      const parsed: unknown = JSON.parse(
+        whole.startsWith(BYTE_ORDER_MARK) ? whole.slice(1) : whole,
+      );
+      return JSON.stringify(redactStructured(parsed, max, 0, { remaining: max }));
+    } catch {
+      // Not whole JSON: read it as a prefix below.
+    }
   }
-  return JSON.stringify(redactStructured(parsed, max, 0, { remaining: max }));
+  return redactJsonPrefix(head, max) ?? redactNetworkLogText(head, cut);
+}
+
+/** Why a JSON prefix read stopped: the head ended, or the text is not JSON. */
+class JsonPrefixStop extends Error {
+  readonly reason: 'cut' | 'invalid';
+
+  constructor(reason: 'cut' | 'invalid') {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+type JsonPrefixRead = { readonly text: string; at: number; out: string; readonly max: number };
+
+const JSON_LITERAL = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+const JSON_WHITESPACE = new Set([' ', '\t', '\n', '\r']);
+
+/**
+ * The redacted JSON a head of a JSON payload holds, read token by token: whole keys are decoded and tested,
+ * a secret key's value is hidden even when the head ends inside it, and a key the head cuts is dropped.
+ * Undefined when the head is not JSON, so it is redacted as text instead.
+ */
+function redactJsonPrefix(head: string, max: number): string | undefined {
+  const read: JsonPrefixRead = {
+    text: head,
+    at: head.startsWith(BYTE_ORDER_MARK) ? 1 : 0,
+    out: '',
+    max,
+  };
+  skipJsonWhitespace(read);
+  const first = head[read.at];
+  if (first !== '{' && first !== '[') return undefined;
+  try {
+    readJsonValue(read, 0, true);
+  } catch (error) {
+    if (!(error instanceof JsonPrefixStop)) throw error;
+    if (error.reason === 'invalid') return undefined;
+  }
+  return read.out;
+}
+
+function readJsonValue(read: JsonPrefixRead, depth: number, emit: boolean): void {
+  skipJsonWhitespace(read);
+  const char = read.text[read.at];
+  if (char === undefined) throw new JsonPrefixStop('cut');
+  if (depth >= MAX_JSON_DEPTH) {
+    if (emit) read.out += JSON.stringify(TRUNCATION_SUFFIX);
+    throw new JsonPrefixStop('cut');
+  }
+  if (char === '{' || char === '[') {
+    readJsonContainer(read, depth, emit, char === '{');
+    return;
+  }
+  if (char === '"') {
+    const value = readJsonString(read, emit);
+    if (emit) read.out += JSON.stringify(capRedacted(value, read.max, redactNetworkLogText));
+    return;
+  }
+  JSON_LITERAL.lastIndex = read.at;
+  const literal = JSON_LITERAL.exec(read.text)?.[0];
+  if (literal === undefined) throw new JsonPrefixStop('invalid');
+  read.at += literal.length;
+  // A literal that reaches the end of the head may be a number the cut shortened.
+  if (read.at === read.text.length) throw new JsonPrefixStop('cut');
+  if (emit) read.out += literal;
+}
+
+function readJsonContainer(
+  read: JsonPrefixRead,
+  depth: number,
+  emit: boolean,
+  object: boolean,
+): void {
+  const closer = object ? '}' : ']';
+  if (emit) read.out += object ? '{' : '[';
+  read.at += 1;
+  skipJsonWhitespace(read);
+  if (read.text[read.at] === closer) {
+    read.at += 1;
+    if (emit) read.out += closer;
+    return;
+  }
+  for (;;) {
+    if (object) readJsonField(read, depth, emit);
+    else readJsonValue(read, depth + 1, emit);
+    skipJsonWhitespace(read);
+    const next = read.text[read.at];
+    if (next === undefined) throw new JsonPrefixStop('cut');
+    read.at += 1;
+    if (next === closer) {
+      if (emit) read.out += closer;
+      return;
+    }
+    if (next !== ',') throw new JsonPrefixStop('invalid');
+    if (emit) read.out += ',';
+  }
+}
+
+function readJsonField(read: JsonPrefixRead, depth: number, emit: boolean): void {
+  skipJsonWhitespace(read);
+  const quote = read.text[read.at];
+  if (quote === undefined) throw new JsonPrefixStop('cut');
+  if (quote !== '"') throw new JsonPrefixStop('invalid');
+  const key = readJsonString(read, false);
+  skipJsonWhitespace(read);
+  const colon = read.text[read.at];
+  if (colon === undefined) throw new JsonPrefixStop('cut');
+  if (colon !== ':') throw new JsonPrefixStop('invalid');
+  read.at += 1;
+  if (emit) read.out += `${JSON.stringify(capRedacted(key, read.max, redactNetworkLogText))}:`;
+  if (!SECRET_KEY.test(key)) {
+    readJsonValue(read, depth + 1, emit);
+    return;
+  }
+  if (emit) read.out += JSON.stringify(REDACTED);
+  readJsonValue(read, depth + 1, false);
+}
+
+/** A whole string token, decoded. A string the head cuts is shown redacted when `emitCut` asks for it. */
+function readJsonString(read: JsonPrefixRead, emitCut: boolean): string {
+  const start = read.at;
+  for (let index = start + 1; index < read.text.length; index += 1) {
+    const char = read.text[index];
+    if (char === '\\') {
+      index += 1;
+    } else if (char === '"') {
+      read.at = index + 1;
+      try {
+        return JSON.parse(read.text.slice(start, read.at)) as string;
+      } catch {
+        throw new JsonPrefixStop('invalid');
+      }
+    }
+  }
+  if (emitCut) read.out += `"${redactNetworkLogText(read.text.slice(start + 1), true)}`;
+  throw new JsonPrefixStop('cut');
+}
+
+function skipJsonWhitespace(read: JsonPrefixRead): void {
+  while (JSON_WHITESPACE.has(read.text[read.at] ?? '')) read.at += 1;
 }
 
 /**
