@@ -87,6 +87,20 @@ export async function createInteractionRuntimeForRoute(
         setSessionSnapshot(current!, record.snapshot);
       },
     }),
+    currentAndroidTraversalTime: (observation) => {
+      const snapshot = params.consumedCapture?.state;
+      if (
+        snapshot?.producer !== 'android-uiautomator' ||
+        !snapshot.freshTraversal ||
+        snapshot.systemSurface ||
+        snapshot.postGestureOutcome ||
+        snapshot.nodes !== observation.nodes ||
+        isOutdatedObservation(snapshot) ||
+        snapshot !== params.sessionStore.requireCurrent(ref).snapshot
+      )
+        return undefined;
+      return snapshot.createdAt;
+    },
     // Exclusion evidence comes only from the observation that measured the tap point, and only
     // while that observation is still the session's current one.
     coordinateTapTextInputEvidence: (point, pointObservation) => {
@@ -234,6 +248,7 @@ function createInteractionBackend(params: InteractionRuntimeInput): AgentDeviceB
         boundCapture: params.boundCapture,
       }),
     }),
+    currentAndroidTraversalTime: params.currentAndroidTraversalTime,
     ...gestureBackendMembers(params, gestureContext),
     ...(params.confirmOffscreenTargetVisible
       ? {
