@@ -82,9 +82,14 @@ export async function runReplayTestAttempt(
     target,
   });
   const appendTimingEvent = createAttemptTraceAppender(tracePath, emitDiagnostic);
+  const timeout =
+    timeoutMs === undefined
+      ? undefined
+      : { durationMs: timeoutMs, deadlineAtMs: Date.now() + timeoutMs };
   const cancellation = bindAttemptCancellation({
     attemptId: requestId,
     parentAttemptId: parentRequestId,
+    deadlineAtMs: timeout?.deadlineAtMs,
   });
   async function replay(): Promise<ReplayTestAttemptOutcome> {
     return await runReplay({
@@ -108,19 +113,21 @@ export async function runReplayTestAttempt(
     });
 
   try {
-    outcome =
-      typeof timeoutMs === 'number'
-        ? await Promise.race([
-            replayPromise,
-            new Promise<ReplayTestAttemptOutcome>((resolve) => {
-              timeoutHandle = setTimeout(() => {
+    outcome = timeout
+      ? await Promise.race([
+          replayPromise,
+          new Promise<ReplayTestAttemptOutcome>((resolve) => {
+            timeoutHandle = setTimeout(
+              () => {
                 timedOut = true;
                 cancellation.cancel();
-                resolve(createReplayTestTimeoutOutcome(timeoutMs, [...artifactPaths]));
-              }, timeoutMs);
-            }),
-          ])
-        : await replayPromise;
+                resolve(createReplayTestTimeoutOutcome(timeout.durationMs, [...artifactPaths]));
+              },
+              Math.max(0, timeout.deadlineAtMs - Date.now()),
+            );
+          }),
+        ])
+      : await replayPromise;
     appendTimingEvent({
       type: 'replay_test_attempt_stop',
       ts: new Date().toISOString(),
