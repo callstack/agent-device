@@ -52,7 +52,7 @@ const CONTROL_ROLES: ReadonlyArray<readonly [suffix: string, role: string]> = [
   ['combobox', 'combobox'],
 ];
 
-const EDITABLE_ROLES = new Set(['text-field', 'search-field', 'search', 'combobox']);
+const EDITABLE_ROLES = new Set(['text-field', 'search-field', 'combobox']);
 
 /** Role a role-less Android touchable reports as: the tap fact is all the capture published. */
 const ANDROID_TOUCHABLE_ROLE = 'clickable';

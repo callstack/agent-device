@@ -145,10 +145,9 @@ Every node in `snapshot --json` output carries `kind`, next to `type` when the p
    `Radio Group`, `Link`, `Menu`, …), names the role the app declared.
 4. The native class, read in the backend's own vocabulary. On iOS, a `Button` inside a `TabBar` or a
    `SegmentedControl` is a `tab`, also when a scoped snapshot leaves the owning bar out.
-5. A class with no known role keeps its own lowercase spelling, such as `other` for an iOS `Other`
-   container. A node with no `type` is `element`. `role=` matches these spellings too.
+5. A class with no known role keeps its own lowercase spelling.
 
-The recognized kinds are `activity-indicator`, `alert`, `application`, `audio`, `button`, `cell`, `checkbox`,
+The kinds are `activity-indicator`, `alert`, `application`, `audio`, `button`, `cell`, `checkbox`,
 `collection`, `combobox`, `date-editor`, `dialog`, `document`, `footnote`, `form`, `group`,
 `heading`, `image`, `key`, `keyboard`, `link`, `list`, `list-item`, `menu`, `menu-bar`,
 `menu-item`, `navigation-bar`, `note`, `option`, `paragraph`, `picker`, `progress-indicator`,

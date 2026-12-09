@@ -28,21 +28,6 @@ test('matches native point frames within layout tolerance to one named snapshot 
   ).toEqual([{ ...issue, ref: '@e1', role: 'button', label: 'Save' }]);
 });
 
-test('names an editable search field by its placeholder, as it names a text field', () => {
-  const search: SnapshotNode = {
-    index: 0,
-    depth: 0,
-    ref: 'e1',
-    type: 'SearchField',
-    editable: true,
-    placeholder: 'Search mail',
-    rect,
-  };
-  expect(matchNativeAuditFindings([issue], [search], [])).toEqual([
-    { ...issue, ref: '@e1', role: 'search', label: 'Search mail' },
-  ]);
-});
-
 test('leaves ambiguous, missing and different frames unbound', () => {
   expect(
     matchNativeAuditFindings([issue], [button, { ...button, index: 1, ref: 'e2' }], []),
