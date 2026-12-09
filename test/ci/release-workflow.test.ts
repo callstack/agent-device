@@ -213,6 +213,17 @@ test('the release build packages the signer output by artifact ID', () => {
   expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe('1');
 });
 
+// A rerun can be dispatched from any branch, so both source checkouts follow the requested tag.
+test('the snapshot helper rerun builds and packages the requested tag', () => {
+  const { jobs } = readWorkflow('release-android-snapshot-helper.yml');
+  const sourceRef = (name: string) =>
+    jobs[name]?.steps?.find((step) => step.name === 'Checkout')?.with?.ref;
+  expect(sourceRef('compile-helper')).toBe('refs/tags/${{ inputs.release_tag }}');
+  expect(sourceRef('publish-android-snapshot-helper')).toBe(
+    '${{ needs.compile-helper.outputs.commit }}',
+  );
+});
+
 // A called workflow's jobs get no environment secret unless the caller passes secrets, so the stable
 // release publishes the snapshot helper that its own signer signed instead of signing it again.
 test.each([

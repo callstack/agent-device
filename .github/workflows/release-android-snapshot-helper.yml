@@ -27,12 +27,19 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.source.outputs.commit }}
     steps:
+      # The requested tag, not the dispatch ref: a run dispatched from main must not publish main's
+      # helper on an older release.
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ github.ref }}
+          ref: refs/tags/${{ inputs.release_tag }}
           persist-credentials: false
+
+      - name: Record source commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Checkout release validator
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -170,7 +177,7 @@ jobs:
       - name: Checkout
         uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ needs.compile-helper.outputs.commit }}
           persist-credentials: false
 
       - name: Checkout publish action
