@@ -88,6 +88,29 @@ extension RunnerTests {
   }
 
 #if targetEnvironment(simulator)
+  @MainActor
+  func testSimulatorFillWhoseTouchLeavesTheNeighbourFocusedDoesNotEdit() throws {
+    let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-moves-on-focus"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let neighbour = app.textFields["agent-device-text-entry-neighbour"]
+    neighbour.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: neighbour))
+    var contacts = 0
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _ in
+      contacts += 1
+      return RunnerSimulatorTouchDouble()
+    }
+    defer { restore() }
+
+    let response = try executeWitnessEntry(field, text: "replacement")
+
+    XCTAssertEqual(response.error?.code, TextEntryFailure.notFocused.wireCode)
+    XCTAssertEqual(contacts, 1)
+    XCTAssertEqual(try textEntryWitnessCounts().taps, 0)
+    XCTAssertEqual(field.value as? String, "stale")
+    XCTAssertEqual(neighbour.value as? String, "neighbour")
+  }
+
   /// A HID clear whose field loses focus after a refused pass stops with the old text in place, so
   /// the fill refuses and types nothing after it.
   @MainActor
