@@ -45,7 +45,10 @@ Run each agent-device call as its own command. When your host runs commands in a
 If `agent-device` is not on PATH but the user installed it globally in another shell, resolve the command the same way the user would from a normal terminal session and run that absolute path instead. This may require inspecting shell startup behavior or package-manager/global bin locations; do not assume the agent process `PATH` is the user's `PATH`.
 Do not silently fall back to `npx -y agent-device@latest`; ask or use an exact version.
 MCP exposes structured tools backed by the agent-device client; it does not expose generic shell execution.
-Start every app task with `open <app> --foreground`, which starts the session and returns the first interactive snapshot with refs. Prefer `open --foreground -> act --settle -> verify -> close` where the target supports capture and selectors, and run `snapshot -i` only when the last diff lacks the next target or `open` reports `initialSnapshotError`; otherwise follow target-specific help. See `agent-device help workflow`.
+Start every app task with `open <app> --foreground`. It starts the session and prints the first interactive snapshot with @refs.
+Act on those refs with `--settle`, verify, then `close`.
+Run `snapshot -i` only when the latest output lacks the next target.
+When the target does not support capture or selectors, follow target-specific help.
 Use current refs such as `@e3` for exploration and selectors for durable replay.
 Keep mutating commands against one session serial.
 Capture screenshots, logs, network, audio, perf, traces, recordings, and `.ad` replay scripts only when they add evidence.

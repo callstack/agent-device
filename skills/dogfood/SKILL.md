@@ -22,7 +22,7 @@ Read current CLI guidance:
 agent-device help dogfood
 ```
 
-Loop: open app with `--foreground` (returns the first interactive snapshot; on `initialSnapshotError`, run `snapshot -i`) -> screenshot -> explore flows -> capture evidence per issue -> close (`close --shutdown` if your session booted a local simulator or emulator, unless the user asks to keep it running).
+Loop: open app with `--foreground` (prints the first interactive snapshot) -> screenshot -> explore flows -> capture evidence per issue -> close (`close --shutdown` if your session booted a local simulator or emulator, unless the user asks to keep it running).
 
 On the first screen, and after a screen changes meaningfully, run `agent-device audit` when the target supports snapshots. Report its findings as accessibility findings.
 

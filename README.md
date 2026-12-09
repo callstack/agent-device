@@ -49,7 +49,7 @@ Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links
 Add a contact in the built-in iOS Contacts app:
 
 ```bash
-# Start a session. `--foreground` returns the first interactive snapshot with refs.
+# Start a session and print the first interactive snapshot with refs.
 # The example below shows the output; refs vary.
 agent-device open Contacts --platform ios --foreground
 # @e2 [button] "Add"

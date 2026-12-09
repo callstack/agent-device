@@ -140,7 +140,7 @@ physical device identifier:
 agent-device open com.callstack.agentdevicelab --platform ios --udid "<physical udid>" --session test-app-physical --foreground
 ```
 
-If the first capture fails, run `agent-device snapshot -i` with the same `--session`. The snapshot should show the `Agent Device Tester` home screen, for example the
+The `open` output should show the `Agent Device Tester` home screen, for example the
 `Agent Device Tester` heading and tab bar. An already installed
 `com.callstack.agentdevicelab` is not enough evidence by itself: confirm Metro
 is running for the development build and verify the visible app surface before

@@ -52,7 +52,8 @@ export LIM_IOS_INSTANCE_TOKEN=...
 export AGENT_DEVICE_SESSION=preview-ios
 
 agent-device connect limrun --platform ios
-agent-device open com.example.app --foreground
+agent-device open com.example.app
+agent-device snapshot -i
 agent-device disconnect
 ```
 
@@ -85,7 +86,8 @@ export AGENT_DEVICE_SESSION=checkout-android
 
 agent-device connect limrun --platform android
 agent-device install com.example.app ./app.apk
-agent-device open com.example.app --relaunch --foreground
+agent-device open com.example.app --relaunch
+agent-device snapshot -i
 agent-device click 'label="Continue"'
 agent-device close
 agent-device disconnect
@@ -99,7 +101,8 @@ export AGENT_DEVICE_SESSION=checkout-ios
 
 agent-device connect limrun --platform ios
 agent-device install com.example.app ./MyApp.app
-agent-device open com.example.app --foreground
+agent-device open com.example.app
+agent-device snapshot -i
 agent-device screenshot ./screen.png
 agent-device record start ./session.mp4
 agent-device click 'label="Continue"'
@@ -108,7 +111,7 @@ agent-device close
 agent-device disconnect
 ```
 
-Use a selector from the tree that `open --foreground` returns in place of `Continue`. If that capture fails, run `snapshot -i` in the same session.
+Use a selector from your app's snapshot in place of `Continue`.
 
 On Android, agent-device connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server.
 
@@ -139,7 +142,8 @@ export LIMRUN_IOS_MODEL=watch
 export AGENT_DEVICE_SESSION=watch
 agent-device connect limrun --platform ios
 agent-device boot
-agent-device open com.apple.NanoSettings --foreground
+agent-device open com.apple.NanoSettings
+agent-device snapshot -i
 agent-device scroll down
 agent-device screenshot ./watch.png
 agent-device close --shutdown

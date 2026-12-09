@@ -2594,7 +2594,8 @@ When the cloud control plane owns the connection profile, `connect` discovers it
 ```bash
 export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect
-agent-device open com.example.myapp --relaunch --foreground
+agent-device open com.example.myapp --relaunch
+agent-device snapshot -i
 agent-device disconnect
 ```
 
@@ -2617,7 +2618,8 @@ For local profile files, create an `agent-device.remote.json`:
 
 ```bash
 agent-device connect --remote-config ./agent-device.remote.json
-agent-device open com.example.myapp --relaunch --foreground
+agent-device open com.example.myapp --relaunch
+agent-device snapshot -i
 agent-device disconnect
 ```
 
@@ -2625,7 +2627,8 @@ For self-contained scripts, pass the same profile to each step:
 
 ```bash
 agent-device install-from-source https://example.com/builds/Demo.app.zip --remote-config ./agent-device.remote.json --platform ios
-agent-device open com.example.myapp --remote-config ./agent-device.remote.json --relaunch --foreground
+agent-device open com.example.myapp --remote-config ./agent-device.remote.json --relaunch
+agent-device snapshot --remote-config ./agent-device.remote.json -i
 agent-device disconnect --remote-config ./agent-device.remote.json
 ```
 

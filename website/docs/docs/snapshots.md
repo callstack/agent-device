@@ -3,7 +3,7 @@ title: Snapshots
 ---
 
 Take a snapshot to read the UI as a structured tree and get refs (`@e1`, `@e2`, …) for the elements on
-the current screen. A session starts with `open <app> --foreground`, which returns the first interactive snapshot. If that capture fails, run `snapshot -i` in the same session. Use `snapshot` later, when the last output lacks the element you need.
+the current screen. A session starts with `open <app> --foreground`, which prints the first interactive snapshot with @refs. If `open` reports `initialSnapshotError`, run `snapshot -i` in the same session. Run `snapshot -i` again only when the latest output lacks the next target.
 
 ```bash
 agent-device snapshot                    # Full accessibility tree
@@ -78,7 +78,7 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 
 - iOS and Android produce the same kind of snapshot: visible elements first, refs you can act on
   now, and hints that point to hidden list content.
-- Use `snapshot -i` by default in agent loops.
+- Use `snapshot -i` when the latest output lacks the next target.
 - On tvOS, regular snapshots can mark the outer tile as focused when duplicate accessibility
   wrappers collapse. Use `snapshot --raw` to see which wrapper the app reports as focused.
 - On Android, `snapshot -i` also keeps the title and message of a standard alert dialog, so you can see what its buttons confirm.
