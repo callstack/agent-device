@@ -124,6 +124,7 @@ test.each([
   { timeoutMs: 5_000, parentBudgetMs: undefined, expectedMs: 5_000 },
   { timeoutMs: 5_000, parentBudgetMs: 8_000, expectedMs: 5_000 },
   { timeoutMs: 5_000, parentBudgetMs: 2_000, expectedMs: 2_000 },
+  { timeoutMs: undefined, parentBudgetMs: 2_000, expectedMs: 2_000 },
   { timeoutMs: undefined, parentBudgetMs: undefined, expectedMs: undefined },
 ])(
   'nested open sees the attempt and parent budgets: $timeoutMs / $parentBudgetMs',
