@@ -25,6 +25,11 @@ FOUNDATION_EXPORT NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapCont
   BOOL *touchDown
 );
 
+/// Runs two `RunnerDispatchTapContact` taps back to back and returns the milliseconds from the
+/// first tap's touch-up dispatch to the second tap's touch-down dispatch, or -1 when either tap
+/// did not dispatch both events.
+FOUNDATION_EXPORT double RunnerBackToBackTapContactGapMs(void);
+
 /// Runs the touchscreen sender selection over fake HID services. Each service is a dictionary of
 /// its properties (`PrimaryUsagePage`, `PrimaryUsage`, `Transport`, `displayUUID`) plus
 /// `registryID`; an absent key is a missing property. Returns the failure, or nil with `sender` set

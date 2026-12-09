@@ -36,6 +36,12 @@ extension RunnerTests {
     XCTAssertEqual(events.last?["restamped"]?.boolValue, true, "stamped at dispatch")
   }
 
+  func testBackToBackTapContactsAreSeparateTouches() {
+    // A touch-down a few milliseconds after the previous lift reaches the app with that lift and is
+    // dropped, so back-to-back taps must leave the contact gap between them.
+    XCTAssertGreaterThanOrEqual(RunnerBackToBackTapContactGapMs(), 50)
+  }
+
   func testEdgeContactLiftsWithoutUsingTheReservedCancel() {
     var failure: NSString?
     var touchDown: ObjCBool = false
