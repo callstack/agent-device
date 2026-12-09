@@ -128,7 +128,7 @@ const readWorkflow = (file: string) =>
 // packed, by ID, and never through actions/download-artifact, which extracts without a path
 // containment check. Planned-source code can change APK bytes but cannot read the key.
 test.each([
-  ['release.yml', 'sign-helpers', ['compile-helpers', 'build'], true],
+  ['release.yml', 'sign-helpers', ['compile-helpers', 'build', 'android-snapshot-helper'], true],
   [
     'release-android-snapshot-helper.yml',
     'sign-helper',
@@ -211,6 +211,22 @@ test('the release build packages the signer output by artifact ID', () => {
     '${{ needs.sign-helpers.outputs.artifact_id }}',
   );
   expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe('1');
+});
+
+// A called workflow's jobs get no environment secret unless the caller passes secrets, so the stable
+// release publishes the snapshot helper that its own signer signed instead of signing it again.
+test.each([
+  ['release.yml', 'android-snapshot-helper', 'sign-helpers'],
+  ['release-android-snapshot-helper.yml', 'publish-android-snapshot-helper', 'sign-helper'],
+])('%s: %s publishes the %s output', (file, publisherName, signerName) => {
+  const publisher = readWorkflow(file).jobs[publisherName];
+  expect(publisher?.uses).toBeUndefined();
+  expect(publisher?.needs).toContain(signerName);
+  const publish = publisher?.steps?.find((step) =>
+    step.uses?.endsWith('/.github/actions/publish-android-snapshot-helper'),
+  );
+  expect(publish?.with?.['artifact-id']).toBe(`\${{ needs.${signerName}.outputs.artifact_id }}`);
+  expect(publish?.with?.certificate).toBe(`\${{ needs.${signerName}.outputs.certificate }}`);
 });
 
 test.each([
