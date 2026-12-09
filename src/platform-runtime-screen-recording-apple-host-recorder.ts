@@ -21,14 +21,18 @@ const IDENTITY_TIMEOUT_MS = 2_000;
 const UNPUBLISHED_STOP_GRACE_MS = 5_000;
 
 // A host recorder keeps the command it was started with, except that `xcrun simctl` execs `simctl`.
+// Some Xcode installs provide simctl as a bash launcher that execs the same binary, so the persisted
+// command may carry the launcher's absolute path instead of the `xcrun simctl` prefix.
 const appleHostRecorderCommandMatches: ManagedProcessCommandMatcher = (persisted, observed) => {
   if (persisted === observed) return true;
-  const xcrunArgs = /^(?:\S*\/)?xcrun simctl (.+)$/.exec(persisted)?.[1];
+  const launcherArgs = /^(?:(?:\S*\/)?xcrun simctl|\/bin\/bash \/.+?\/simctl) (.+)$/.exec(
+    persisted,
+  )?.[1];
   const simctlArgs = /^(?:\S*\/)?simctl (.+)$/.exec(observed)?.[1];
   return (
-    xcrunArgs !== undefined &&
-    xcrunArgs === simctlArgs &&
-    /^(?:--set .+ )?io \S+ recordVideo .+$/.test(xcrunArgs)
+    launcherArgs !== undefined &&
+    launcherArgs === simctlArgs &&
+    /^(?:--set .+ )?io \S+ recordVideo .+$/.test(launcherArgs)
   );
 };
 

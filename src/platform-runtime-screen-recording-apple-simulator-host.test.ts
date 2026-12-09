@@ -323,6 +323,79 @@ test('stops a locally launched simulator recorder after xcrun execs the simctl b
   expect(running.kill).toHaveBeenCalledWith('SIGINT');
 });
 
+test('stops a recorder Xcode runs through its simctl bash launcher', async () => {
+  const root = mkdtempForTestSync('agent-device-recording-bash-launcher-');
+  const outputPath = path.join(root, 'capture.mp4');
+  fs.writeFileSync(outputPath, 'recording');
+  const launcherCommand = `/bin/bash /Applications/Xcode.app/Contents/Developer/usr/bin/simctl io ${simulator.id} recordVideo ${outputPath}`;
+  const running = background(52, launcherCommand);
+  const process = await withTransport(
+    running.process,
+    async () => await startAppleSimulatorRecording(simulator, outputPath),
+  );
+  processes.commands.set(
+    52,
+    `/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl io ${simulator.id} recordVideo ${outputPath}`,
+  );
+
+  const marker = process.markers?.[0];
+  if (!marker) throw new Error('missing simulator recording marker');
+  await expect(
+    createAppleScreenRecordingHost(createLiveTestHostEnvironment()).inspectProcess(marker),
+  ).resolves.toBe('owned-alive');
+  await expect(process.terminate()).resolves.toBeUndefined();
+  expect(running.kill).toHaveBeenCalledWith('SIGINT');
+});
+
+test('keeps ownership when the recording path contains a simctl token', async () => {
+  const root = mkdtempForTestSync('agent-device-recording-simctl-path-');
+  const outputPath = path.join(root, 'simctl capture.mp4');
+  fs.writeFileSync(outputPath, 'recording');
+  const launcherCommand = `/bin/bash /Applications/Xcode.app/Contents/Developer/usr/bin/simctl io ${simulator.id} recordVideo ${outputPath}`;
+  const running = background(54, launcherCommand);
+  const process = await withTransport(
+    running.process,
+    async () => await startAppleSimulatorRecording(simulator, outputPath),
+  );
+  processes.commands.set(
+    54,
+    `/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl io ${simulator.id} recordVideo ${outputPath}`,
+  );
+
+  const marker = process.markers?.[0];
+  if (!marker) throw new Error('missing simulator recording marker');
+  await expect(
+    createAppleScreenRecordingHost(createLiveTestHostEnvironment()).inspectProcess(marker),
+  ).resolves.toBe('owned-alive');
+  await expect(process.terminate()).resolves.toBeUndefined();
+  expect(running.kill).toHaveBeenCalledWith('SIGINT');
+});
+
+test('does not stop a bash-launched recorder whose device changed after capture', async () => {
+  const root = mkdtempForTestSync('agent-device-recording-bash-mismatch-');
+  const outputPath = path.join(root, 'capture.mp4');
+  fs.writeFileSync(outputPath, 'recording');
+  const launcherCommand = `/bin/bash /Applications/Xcode.app/Contents/Developer/usr/bin/simctl io ${simulator.id} recordVideo ${outputPath}`;
+  const running = background(53, launcherCommand);
+  const process = await withTransport(
+    running.process,
+    async () => await startAppleSimulatorRecording(simulator, outputPath),
+  );
+  processes.commands.set(
+    53,
+    `/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl io another-simulator recordVideo ${outputPath}`,
+  );
+
+  const marker = process.markers?.[0];
+  if (!marker) throw new Error('missing simulator recording marker');
+  await expect(
+    createAppleScreenRecordingHost(createLiveTestHostEnvironment()).inspectProcess(marker),
+  ).resolves.toBe('ownership-lost');
+  await expect(process.terminate()).rejects.toThrow('process ownership changed');
+  expect(running.kill).not.toHaveBeenCalled();
+  running.resolveWait({ stdout: '', stderr: '', exitCode: 0 });
+});
+
 test.each([
   [
     'device',
