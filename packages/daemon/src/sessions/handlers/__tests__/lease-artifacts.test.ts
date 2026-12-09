@@ -2,7 +2,10 @@ import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/tes
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { CloudArtifactsQuery } from '@agent-device/contracts/observability';
+import type {
+  CloudArtifactsQuery,
+  DaemonArtifactInventoryEntry,
+} from '@agent-device/contracts/observability';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -268,7 +271,9 @@ test('an allocated lease commits provider outputs that only its tenant lists', a
           }),
       );
       assert.equal(response?.ok, true);
-      return response?.ok ? (response.data as { artifacts: { filename: string }[] }).artifacts : [];
+      return response?.ok
+        ? (response.data?.artifacts as unknown as DaemonArtifactInventoryEntry[])
+        : [];
     };
     assert.deepEqual(
       (await daemonArtifacts('tenant-a')).map(({ filename }) => filename),

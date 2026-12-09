@@ -9,7 +9,20 @@ import type {
   ProducerOutputs,
 } from '@agent-device/contracts/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { cleanupDownloadableArtifact, trackDownloadableArtifact } from './artifact-tracking.ts';
+import {
+  cleanupDownloadableArtifact,
+  isDownloadableArtifactAvailable,
+  trackDownloadableArtifact,
+} from './artifact-tracking.ts';
+
+/**
+ * How many of one reservation's commits stay downloadable, by kind. A network HAR is committed on every
+ * `artifacts` read and on close, so an id a read returned must survive a release or another read that commits
+ * right after it. The bound keeps a polling client from filling the disk with snapshots.
+ */
+export const RETAINED_COMMITS: Readonly<Record<ProducerOutputKind, number>> = {
+  'network-har': 3,
+};
 
 /**
  * The output port one lease's producer writes through (ADR 0040 `OutputRegistry`, narrowed to provider
@@ -35,7 +48,7 @@ function reserveOutput(
   // `mode` applies only to a directory this call creates.
   fs.chmodSync(outputsDir, 0o700);
   const destination = path.join(outputsDir, `${crypto.randomUUID()}.partial`);
-  let committedId: string | undefined;
+  const committedIds: string[] = [];
   return {
     sink: { kind: 'file', destination },
     commit: async (): Promise<CommittedOutput> => {
@@ -53,10 +66,16 @@ function reserveOutput(
         artifactType: kind,
         fileName,
       });
-      // The tracker defers this cleanup until downloads of the superseded snapshot settle.
-      if (committedId !== undefined) cleanupDownloadableArtifact(committedId);
-      committedId = artifactId;
-      return { artifactId, path: committedPath };
+      committedIds.push(artifactId);
+      // The tracker defers each cleanup until downloads of that snapshot settle.
+      for (const retired of committedIds.splice(0, committedIds.length - RETAINED_COMMITS[kind])) {
+        cleanupDownloadableArtifact(retired);
+      }
+      return {
+        artifactId,
+        path: committedPath,
+        available: () => isDownloadableArtifactAvailable(artifactId),
+      };
     },
     discard: async () => {
       await fs.promises.rm(destination, { force: true });

@@ -5,7 +5,7 @@ import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-h
 import type { DestinationTunnelInspectionEvent } from '@limrun/api/destination-tunnel-inspection';
 import type { DestinationTcpTunnel } from '@limrun/api/destination-tunnel-dialer';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
-import type { OutputReservation } from '@agent-device/contracts/device';
+import type { CommittedOutput, OutputReservation } from '@agent-device/contracts/device';
 import fs from 'node:fs';
 import { LIMRUN_PROVIDER } from './device.ts';
 
@@ -185,19 +185,28 @@ function defaultPort(url: URL | null): number | undefined {
   return url.protocol === 'https:' ? 443 : url.protocol === 'http:' ? 80 : undefined;
 }
 
+/**
+ * - `har-expired`: the HAR was written, but its download id ended: it was downloaded, newer snapshots
+ *   retired it, or the daemon's retention passed.
+ */
+export type LimrunNetworkUnavailableReason =
+  | 'outputs-unavailable'
+  | 'tunnel-in-use'
+  | 'tunnel-start-failed'
+  | 'har-write-failed'
+  | 'har-expired';
+
 /** What one lease's capture came to once it was written or refused. */
 export type SettledNetworkCapture = (
   | Readonly<{
       phase: 'written';
-      /** The committed HAR on the daemon host. */
-      harPath: string;
-      /** The daemon artifact id a remote or proxy client downloads the HAR by. */
-      artifactId: string;
+      /** The committed HAR: its host path and the daemon artifact id a remote or proxy client downloads it by. */
+      output: CommittedOutput;
       failures: LimrunNetworkFailures;
     }>
   | Readonly<{
       phase: 'unavailable';
-      reason: 'outputs-unavailable' | 'tunnel-in-use' | 'tunnel-start-failed' | 'har-write-failed';
+      reason: LimrunNetworkUnavailableReason;
       message?: string;
     }>
 ) &
@@ -241,13 +250,7 @@ async function commitCaptureSnapshot(
   const failures = await capture.capture.failures();
   try {
     await writeLimrunHar(capture.output.sink.destination, capture.capture.entries());
-    const committed = await capture.output.commit();
-    return {
-      phase: 'written',
-      harPath: committed.path,
-      artifactId: committed.artifactId,
-      failures,
-    };
+    return { phase: 'written', output: await capture.output.commit(), failures };
   } catch (error) {
     await capture.output.discard().catch(() => undefined);
     return {
@@ -273,21 +276,12 @@ export function networkArtifacts(capture: SettledNetworkCapture): CloudArtifacts
 }
 
 function captureRecordArtifacts(capture: SettledNetworkCapture): CloudArtifactsResult {
-  if (capture.phase === 'unavailable') {
-    return {
-      provider: LIMRUN_PROVIDER,
-      status: 'unavailable',
-      message: `Network capture unavailable (${capture.reason})${capture.message ? `: ${capture.message}` : ''}`,
-      cloudArtifacts: [
-        {
-          provider: LIMRUN_PROVIDER,
-          kind: 'network',
-          name: NETWORK_ARTIFACT_NAME,
-          availability: 'unavailable',
-          metadata: { reason: capture.reason },
-        },
-      ],
-    };
+  if (capture.phase === 'unavailable') return unavailableArtifacts(capture.reason, capture.message);
+  if (!capture.output.available()) {
+    return unavailableArtifacts(
+      'har-expired',
+      'the HAR was downloaded, replaced by newer snapshots, or passed its retention',
+    );
   }
   const { count, last, lastDialFailure, truncated } = capture.failures;
   const summary = [
@@ -307,12 +301,32 @@ function captureRecordArtifacts(capture: SettledNetworkCapture): CloudArtifactsR
         provider: LIMRUN_PROVIDER,
         kind: 'network',
         name: NETWORK_ARTIFACT_NAME,
-        url: capture.harPath,
-        artifactId: capture.artifactId,
+        url: capture.output.path,
+        artifactId: capture.output.artifactId,
         extension: 'har',
         contentType: 'application/json',
         availability: 'ready',
         metadata: { failures: capture.failures },
+      },
+    ],
+  };
+}
+
+function unavailableArtifacts(
+  reason: LimrunNetworkUnavailableReason,
+  message: string | undefined,
+): CloudArtifactsResult {
+  return {
+    provider: LIMRUN_PROVIDER,
+    status: 'unavailable',
+    message: `Network capture unavailable (${reason})${message ? `: ${message}` : ''}`,
+    cloudArtifacts: [
+      {
+        provider: LIMRUN_PROVIDER,
+        kind: 'network',
+        name: NETWORK_ARTIFACT_NAME,
+        availability: 'unavailable',
+        metadata: { reason },
       },
     ],
   };

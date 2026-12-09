@@ -311,8 +311,7 @@ test('a capture end that spends its tunnel budget is still joined in time', asyn
       });
       return {
         phase: 'written',
-        harPath: '/tmp/late.har',
-        artifactId: 'late-har',
+        output: { path: '/tmp/late.har', artifactId: 'late-har', available: () => true },
         failures: { count: 0, truncated: 0 },
       };
     },

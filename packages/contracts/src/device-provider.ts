@@ -56,8 +56,9 @@ export type OutputReservation = {
   /** The private path the producer writes. Each commit takes the file away from it. */
   readonly sink: { kind: 'file'; destination: string };
   /**
-   * Makes what the producer wrote downloadable by the reserving tenant and retires the output this
-   * reservation committed before. Rejects when no regular file is at the destination.
+   * Makes what the producer wrote downloadable by the reserving tenant. The kind's retention rule decides
+   * how many of this reservation's commits stay downloadable; older ones are retired. Rejects when no
+   * regular file is at the destination.
    */
   commit(): Promise<CommittedOutput>;
   /** Removes an uncommitted write. Outputs already committed keep their retention. */
@@ -69,6 +70,8 @@ export type CommittedOutput = {
   artifactId: string;
   /** Where the committed file is on the daemon host. */
   path: string;
+  /** False once the output was downloaded, expired, or retired, so its id no longer downloads. */
+  available(): boolean;
 };
 
 export type LeaseLifecycleProvider = {

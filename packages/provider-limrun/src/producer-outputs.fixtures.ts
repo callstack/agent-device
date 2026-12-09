@@ -8,6 +8,8 @@ export type RecordedProducerOutputs = ProducerOutputs & {
   readonly committed: CommittedOutput[];
   /** The file names reservations asked for, in reservation order. */
   readonly reservedNames: string[];
+  /** Ends one committed output, as a download, the daemon's retention, or a newer commit does. */
+  expire(artifactId: string): void;
 };
 
 /**
@@ -18,9 +20,13 @@ export function recordedProducerOutputs(): RecordedProducerOutputs {
   const dir = mkdtempForTestSync('limrun-outputs-');
   const committed: CommittedOutput[] = [];
   const reservedNames: string[] = [];
+  const expired = new Set<string>();
   return {
     committed,
     reservedNames,
+    expire: (artifactId) => {
+      expired.add(artifactId);
+    },
     reserve: (_kind, fileName) => {
       reservedNames.push(fileName);
       const destination = path.join(dir, `reservation-${reservedNames.length}.partial`);
@@ -33,7 +39,11 @@ export function recordedProducerOutputs(): RecordedProducerOutputs {
           const artifactId = `output-${committed.length + 1}`;
           const committedPath = path.join(dir, `${artifactId}${path.extname(fileName)}`);
           fs.renameSync(destination, committedPath);
-          const output = { artifactId, path: committedPath };
+          const output = {
+            artifactId,
+            path: committedPath,
+            available: () => !expired.has(artifactId),
+          };
           committed.push(output);
           return output;
         },
