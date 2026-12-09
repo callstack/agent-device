@@ -2,18 +2,14 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { buildSimctlArgsForDevice } from '../core/simctl.ts';
 import type { ScopedSimctlCommand } from '../core/tool-provider.ts';
 
-function bundleIdClauses(appBundleId: string): string[] {
+export function buildAppleLogPredicate(appBundleId: string, executableName?: string): string {
   const escapedBundleId = escapePredicateString(appBundleId);
-  return [
+  const clauses = [
     `subsystem == "${escapedBundleId}"`,
     `subsystem CONTAINS "${escapedBundleId}"`,
     `processImagePath ENDSWITH[c] "/${escapedBundleId}"`,
     `senderImagePath ENDSWITH[c] "/${escapedBundleId}"`,
   ];
-}
-
-export function buildAppleLogPredicate(appBundleId: string, executableName?: string): string {
-  const clauses = bundleIdClauses(appBundleId);
   if (executableName) {
     const escapedExecutable = escapePredicateString(executableName);
     clauses.push(
@@ -28,17 +24,14 @@ export function buildAppleLogPredicate(appBundleId: string, executableName?: str
 }
 
 /**
- * Scopes history to one installed simulator app. Another installed app can share this app's
- * executable name, so the name selects no process; the install path does. Only the process image
- * is matched: embedded frameworks are often byte-identical across apps, and Unified Logging
- * resolves such an image to the first install that holds it.
+ * Scopes history to the processes of one installed simulator app. The install path is the only
+ * clause: a bundle id or an executable name is shared by other apps (`com.example.shop` also
+ * prefixes `com.example.shop.beta` in a `subsystem CONTAINS` match), and a sender image is shared
+ * by identical embedded frameworks, which Unified Logging resolves to the first install that holds
+ * them.
  */
-export function buildSimulatorAppHistoryPredicate(appBundleId: string, appPath?: string): string {
-  const clauses = bundleIdClauses(appBundleId);
-  if (appPath) {
-    clauses.push(`processImagePath BEGINSWITH "${escapePredicateString(`${appPath}/`)}"`);
-  }
-  return clauses.join(' OR ');
+export function buildSimulatorAppHistoryPredicate(appPath: string): string {
+  return `processImagePath BEGINSWITH "${escapePredicateString(`${appPath}/`)}"`;
 }
 
 export function buildIosSimulatorLogStreamArgs(

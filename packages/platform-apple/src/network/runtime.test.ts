@@ -82,6 +82,7 @@ test.each([
         ],
         allowFailure: true,
         timeoutMs: 4_000,
+        maxStdoutChars: 2_048_000,
       },
       expect.any(AbortSignal),
     );
@@ -160,7 +161,7 @@ const LOG_HEADER = 'Timestamp               Ty Process[PID:TID]';
 
 /** Runs one recovery and returns the log show predicate it sent. */
 async function recoveryPredicate(
-  options: Omit<Parameters<typeof host>[0], 'runSimctl' | 'text'>,
+  options: Omit<Parameters<typeof host>[0], 'runSimctl' | 'text'> & { appBundleId?: string },
   stdout = '',
 ) {
   const predicates: string[] = [];
@@ -174,7 +175,10 @@ async function recoveryPredicate(
       },
     }),
     simulator,
-    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    input({
+      appLogSnapshot: { state: 'ended', startedAt: 1_000 },
+      ...(options.appBundleId ? { appBundleId: options.appBundleId } : {}),
+    }),
     new AbortController().signal,
   );
   expect(predicates).toHaveLength(1);
@@ -212,7 +216,7 @@ test('simulator recovery scopes the log show to the app install path and parses 
     },
   ]);
   expect(logShowPredicates).toEqual([
-    'subsystem == "com.example.app" OR subsystem CONTAINS "com.example.app" OR processImagePath ENDSWITH[c] "/com.example.app" OR senderImagePath ENDSWITH[c] "/com.example.app" OR processImagePath BEGINSWITH "/containers/Bundle/AAAA/Shop.app/"',
+    'processImagePath BEGINSWITH "/containers/Bundle/AAAA/Shop.app/"',
   ]);
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toEqual([
@@ -226,19 +230,22 @@ test('simulator recovery scopes the log show to the app install path and parses 
   expect(result.notes.join(' ')).not.toContain('none looked like HTTP traffic');
 });
 
-test('two installed apps that share an executable name get predicates that name only their own install', async () => {
-  const first = await recoveryPredicate({ appContainer: '/containers/Bundle/AAAA/Runner.app' });
-  const second = await recoveryPredicate({ appContainer: '/containers/Bundle/BBBB/Runner.app' });
+test('apps that share an executable name or overlap in bundle id and subsystem get only their own install', async () => {
+  const shop = await recoveryPredicate({
+    appBundleId: 'com.example.shop',
+    appContainer: '/containers/Bundle/AAAA/Runner.app',
+  });
+  const beta = await recoveryPredicate({
+    appBundleId: 'com.example.shop.beta',
+    appContainer: '/containers/Bundle/BBBB/Runner.app',
+  });
 
-  expect(first).toContain('processImagePath BEGINSWITH "/containers/Bundle/AAAA/Runner.app/"');
-  expect(first).not.toContain('BBBB');
-  expect(second).toContain('processImagePath BEGINSWITH "/containers/Bundle/BBBB/Runner.app/"');
-  expect(second).not.toContain('AAAA');
-  // The name alone selects no process, and a sender image is shared by identical embedded frameworks.
-  for (const predicate of [first, second]) {
-    expect(predicate).not.toContain('process ==');
-    expect(predicate).not.toContain('"/Runner');
-    expect(predicate).not.toContain('senderImagePath BEGINSWITH');
+  expect(shop).toBe('processImagePath BEGINSWITH "/containers/Bundle/AAAA/Runner.app/"');
+  expect(beta).toBe('processImagePath BEGINSWITH "/containers/Bundle/BBBB/Runner.app/"');
+  // `subsystem CONTAINS "com.example.shop"` would admit the beta app's lines, and a name clause
+  // would admit any other Runner; neither is part of the predicate.
+  for (const predicate of [shop, beta]) {
+    expect(predicate).not.toMatch(/subsystem|process ==|senderImagePath|ENDSWITH|\bOR\b/);
   }
 });
 
@@ -248,11 +255,72 @@ test.each([
   ['a failed lookup', { stdout: '', stderr: 'not installed', exitCode: 1 }],
   ['a timed-out lookup', new AppError('COMMAND_FAILED', 'simctl timed out', { timeoutMs: 4_000 })],
   ['a lookup that cannot start', new AppError('COMMAND_FAILED', 'spawn simctl ENOENT', {})],
-])('simulator recovery keeps the bundle id scope after %s', async (_label, lookup) => {
-  const predicate = await recoveryPredicate({ containerLookup: lookup });
+])(
+  'simulator recovery skips history after %s instead of widening its scope',
+  async (_label, lookup) => {
+    const logShow = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    const result = await dumpAppleNetworkTraffic(
+      host({ text: '', containerLookup: lookup, runSimctl: logShow }),
+      simulator,
+      input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+      new AbortController().signal,
+    );
 
-  expect(predicate).toContain('subsystem == "com.example.app"');
-  expect(predicate).not.toContain('BEGINSWITH');
+    expect(logShow).not.toHaveBeenCalled();
+    if (result.source !== 'app-log') throw new Error('expected app-log result');
+    expect(result.notes).toContainEqual(expect.stringContaining('install path of the app'));
+  },
+);
+
+test.each(['-h', '--help', '-x'])(
+  'an app id that starts with a dash never reaches simctl: %s',
+  async (appBundleId) => {
+    const containerRequests: unknown[] = [];
+    const logShow = vi.fn();
+
+    await expect(
+      dumpAppleNetworkTraffic(
+        host({ text: '', containerRequests, runSimctl: logShow }),
+        simulator,
+        input({ appBundleId, appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { reason: 'network-history-app-id-invalid' },
+    });
+    expect(containerRequests).toEqual([]);
+    expect(logShow).not.toHaveBeenCalled();
+  },
+);
+
+test('history output is capped by the scan budget and its truncated first line is never parsed', async () => {
+  const maxScanLines = 100;
+  const cap = maxScanLines * 512;
+  const requests: { maxStdoutChars?: number }[] = [];
+  const complete = EXECUTABLE_PROCESS_LINES[1] as string;
+  const partialTail =
+    '[C7 AAAA IPv4#a:80 tcp, url: http://partial.example.test/cut, definite] start';
+  const pad = 'y'.repeat(cap - (partialTail.length + complete.length + 2));
+  const stdout = `${pad}${partialTail}\n${complete}\n`;
+  expect(stdout.length).toBe(cap);
+
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      runSimctl: async (request) => {
+        requests.push(request);
+        return { stdout, stderr: '', exitCode: 0 };
+      },
+    }),
+    simulator,
+    input({ maxScanLines, appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  expect(requests).toEqual([expect.objectContaining({ maxStdoutChars: cap })]);
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual(['http://127.0.0.1:8797/products']);
 });
 
 test('a canceled request is not swallowed by the app lookup', async () => {

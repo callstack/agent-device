@@ -3,6 +3,7 @@ import {
   coerceExecResult,
   requireExecSuccess,
   runCmd,
+  runCmdStreaming,
   whichCmd,
   type ExecOptions,
   type ExecResult,
@@ -77,6 +78,30 @@ function isSimctlScreenshotArgs(args: ScopedSimctlArgs): boolean {
   return unscoped[0] === 'io' && unscoped[2] === 'screenshot';
 }
 
+/**
+ * Streams stdout through a tail, so a long history read never holds more than `maxChars` of it. A
+ * result of exactly that length was cut at its start, and its first line may be partial.
+ */
+async function runCmdKeepingStdoutTail(
+  commandArgs: readonly string[],
+  options: AppleToolExecOptions,
+  maxChars: number,
+): Promise<ExecResult> {
+  let stdout = '';
+  let stderr = '';
+  const result = await runCmdStreaming('xcrun', commandArgs, {
+    ...options,
+    captureOutput: false,
+    onStdoutChunk: (chunk) => {
+      stdout = (stdout + chunk).slice(-maxChars);
+    },
+    onStderrChunk: (chunk) => {
+      stderr += chunk;
+    },
+  });
+  return { ...result, stdout, stderr };
+}
+
 /** Stamp `simulator-screenshot-timeout`, preserving exec's own timeout evidence. */
 async function runLocalSimctlCommand(
   args: ScopedSimctlArgs,
@@ -84,7 +109,9 @@ async function runLocalSimctlCommand(
 ): Promise<ExecResult> {
   const commandArgs = [...simctlCommand(args)];
   if (options?.allowFailure || !isSimctlScreenshotArgs(args)) {
-    return await runCmd('xcrun', commandArgs, options);
+    return options?.maxStdoutChars === undefined
+      ? await runCmd('xcrun', commandArgs, options)
+      : await runCmdKeepingStdoutTail(commandArgs, options, options.maxStdoutChars);
   }
   const result = await runCmd('xcrun', commandArgs, { ...options, allowFailure: true });
   const header = SIMCTL_ERROR_HEADER.exec(result.stderr);

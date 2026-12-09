@@ -17,17 +17,11 @@ test('Apple app-log predicate covers bundle and executable provenance', () => {
   assert.doesNotMatch(predicate, /eventMessage/);
 });
 
-test('simulator history names the app by install path and never by executable name', () => {
-  const predicate = buildSimulatorAppHistoryPredicate('com.example.app', '/Bundle/"A"/Runner.app');
+test('simulator history is the install path alone, escaped, with no bundle id or name clause', () => {
+  const predicate = buildSimulatorAppHistoryPredicate('/Bundle/"A"/Runner.app');
 
-  assert.match(predicate, /subsystem == "com\.example\.app"/);
-  assert.match(predicate, /processImagePath BEGINSWITH "\/Bundle\/\\"A\\"\/Runner\.app\/"/);
-  assert.doesNotMatch(predicate, /process ==|senderImagePath BEGINSWITH|ENDSWITH\[c\] "\/Runner/);
-  assert.equal(
-    buildSimulatorAppHistoryPredicate('com.example.app'),
-    buildSimulatorAppHistoryPredicate('com.example.app', undefined),
-  );
-  assert.doesNotMatch(buildSimulatorAppHistoryPredicate('com.example.app'), /BEGINSWITH/);
+  assert.equal(predicate, String.raw`processImagePath BEGINSWITH "/Bundle/\"A\"/Runner.app/"`);
+  assert.doesNotMatch(predicate, /subsystem|process ==|senderImagePath|ENDSWITH|OR/);
 });
 
 test('Apple app-log arguments preserve simulator-set and CoreDevice launch semantics', () => {

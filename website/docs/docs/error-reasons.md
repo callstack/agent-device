@@ -193,6 +193,12 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
 
+### `network`
+
+| Reason | Meaning |
+| --- | --- |
+| `network-history-app-id-invalid` | An app id that starts with `-` would reach simctl as an option, so history refuses to look it up. |
+
 ### `open`
 
 | Reason | Meaning |

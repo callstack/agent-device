@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'vitest';
+import { withCommandHost } from '@agent-device/host-kit/command';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
   createLocalAppleToolProvider,
   readApplePlistJson,
@@ -226,4 +230,30 @@ test('local Apple tool provider exposes macOS host operations as semantic method
       undefined,
     ],
   ]);
+});
+
+test('local simctl keeps only the newest maxStdoutChars of stdout and all of stderr', async () => {
+  const bin = mkdtempForTestSync('agent-device-fake-xcrun-');
+  try {
+    fs.writeFileSync(
+      path.join(bin, 'xcrun'),
+      '#!/bin/sh\nfor n in $(seq 1 200); do echo "line-$n"; done\necho "warned" >&2\nexit 3\n',
+      { mode: 0o755 },
+    );
+    const host = { env: { PATH: `${bin}:${process.env.PATH ?? ''}` }, cwd: bin };
+    const capped = await withCommandHost({ host, requestEnv: undefined }, async () => {
+      const options = { allowFailure: true, maxStdoutChars: 40 };
+      return await createLocalAppleToolProvider().simctl.run(
+        scopeSimctlArgsForDevice(IOS_SIMULATOR, ['launch', 'sim-1']),
+        options,
+      );
+    });
+
+    assert.equal(capped.stdout.length, 40);
+    assert.ok(capped.stdout.endsWith('line-200\n'));
+    assert.equal(capped.stderr, 'warned\n');
+    assert.equal(capped.exitCode, 3);
+  } finally {
+    fs.rmSync(bin, { recursive: true, force: true });
+  }
 });

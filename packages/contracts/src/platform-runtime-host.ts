@@ -68,7 +68,15 @@ export type ScopedSimctlCommand = readonly ['simctl', ...string[]] & {
   readonly [scopedSimctlCommand]: true;
 };
 
-export type AppleToolRequest = Readonly<{ timeoutMs?: number; allowFailure?: boolean }> &
+/**
+ * `maxStdoutChars` keeps only the newest characters of stdout; output of exactly that length was
+ * truncated at its start, so its first line may be partial. The local simctl runner honors it.
+ */
+export type AppleToolRequest = Readonly<{
+  timeoutMs?: number;
+  allowFailure?: boolean;
+  maxStdoutChars?: number;
+}> &
   (
     | Readonly<{ tool: 'simctl'; args: ScopedSimctlArgs }>
     | Readonly<{ tool: Exclude<AppleXcrunTool, 'simctl'>; args: readonly string[] }>
