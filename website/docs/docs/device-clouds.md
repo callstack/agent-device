@@ -94,6 +94,19 @@ agent-device connect runcloud --platform ios
 
 Use `--platform android` for an Android emulator. For the devices, app installation, and supported commands, see the plugin's [README](https://github.com/newly-app/run-cloud-agent-device#readme). Report plugin problems in [its repository](https://github.com/newly-app/run-cloud-agent-device/issues).
 
+## Mobilebox
+
+[Mobilebox](https://mobilebox.dev) runs cloud Android phones. Its provider is the [`mobilebox`](https://github.com/mobilebox-dev/mobilebox/tree/main/packages/agent-device) package's plugin (`mobilebox/agent-device`), which Mobilebox maintains. Install the plugin, then connect with a Mobilebox API key:
+
+```bash
+agent-device plugins add mobilebox
+export MOBILEBOX_API_KEY=...
+export AGENT_DEVICE_SESSION=checkout-android
+agent-device connect mobilebox
+```
+
+For the devices, app installation, and supported commands, see the plugin's [README](https://github.com/mobilebox-dev/mobilebox/tree/main/packages/agent-device#readme). Report plugin problems in [its repository](https://github.com/mobilebox-dev/mobilebox/issues).
+
 ## Expo Simulators
 
 [Expo Simulators](https://docs.expo.dev/preview/simulators/introduction/) runs Android Emulators and iOS Simulators on EAS. It is not an `agent-device` provider: an Expo Simulators session provisions its own `agent-device` daemon, and you run the same commands inside the session through `eas simulator:exec`:
