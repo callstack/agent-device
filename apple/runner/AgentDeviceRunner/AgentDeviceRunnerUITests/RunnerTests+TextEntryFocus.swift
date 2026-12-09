@@ -249,9 +249,8 @@ extension RunnerTests {
     var polls = 0
     while Date() < deadline && !hasAbandonedMainThreadWork() {
       polls += 1
-      guard let read = textInputIfStillResolves(input, contentTranslation: contentTranslation),
-            let snapshot = read.snapshot else { break }
-      if snapshotHasKeyboardFocus(snapshot) {
+      if let read = textInputIfStillResolves(input, contentTranslation: contentTranslation),
+         let snapshot = read.snapshot, snapshotHasKeyboardFocus(snapshot) {
         guard Date() < deadline, !hasAbandonedMainThreadWork() else { break }
         NSLog("%@%@ polls=%d", TextEntryFocusEvidence.logMarker, TextEntryFocusEvidence.inputReportsKeyboardFocusName, polls)
         return read
