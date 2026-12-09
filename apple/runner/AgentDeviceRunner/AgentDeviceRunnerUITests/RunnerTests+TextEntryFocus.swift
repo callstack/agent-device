@@ -164,17 +164,52 @@ extension RunnerTests {
       )
     }
     if reusingFocusedInput, let input, let identity = input.identity, identity.isDistinguishable,
-       let snapshot = input.snapshot, snapshotHasKeyboardFocus(snapshot) {
-      NSLog("%@current-input-reports-keyboard-focus polls=0", TextEntryFocusEvidence.logMarker)
-      return TextEntryTarget(
-        element: input.element,
-        refreshPoint: textEntryRefreshPoint(frame: input.frameOnScreen, fallbackTo: CGPoint(x: x, y: y)),
-        prefersFocusedElement: false,
-        contentTranslation: contentTranslation,
-        reusesCurrentFocus: true,
-        boundIdentity: identity,
-        postFocusRead: input
-      )
+       let snapshot = input.snapshot {
+      if snapshotHasKeyboardFocus(snapshot) {
+        NSLog("%@current-input-reports-keyboard-focus polls=0", TextEntryFocusEvidence.logMarker)
+        return TextEntryTarget(
+          element: input.element,
+          refreshPoint: textEntryRefreshPoint(frame: input.frameOnScreen, fallbackTo: requestedPoint),
+          prefersFocusedElement: false,
+          contentTranslation: contentTranslation,
+          reusesCurrentFocus: true,
+          boundIdentity: identity,
+          postFocusRead: input
+        )
+      }
+#if targetEnvironment(simulator)
+      if let tapContext, tapContext.resolvedWindow != nil, identity.elementType != .secureTextField,
+         let frame = input.frameOnScreen, frame.contains(requestedPoint) {
+        let deadline = Date().addingTimeInterval(TextEntryTiming.readinessTimeout)
+        guard !hasAbandonedMainThreadWork() else { throw TextEntryFocusNotConfirmed() }
+        let outcome = try synthesizedTapAt(app: app, x: frame.midX, y: frame.midY, context: tapContext, deadline: deadline)
+        guard let outcome else { throw TextEntryFocusNotConfirmed() }
+        if let refusal = outcome.refusalText {
+          throw RunnerUnsupportedOperationRefusal(kind: .coordinate, message: refusal.message, hint: refusal.hint)
+        }
+        let bound = TextInputAtPoint(element: input.element, identity: identity)
+        var polls = 0
+        while Date() < deadline && !hasAbandonedMainThreadWork() {
+          polls += 1
+          guard let read = textInputIfStillResolves(bound, contentTranslation: contentTranslation),
+                let snapshot = read.snapshot else { break }
+          if snapshotHasKeyboardFocus(snapshot) {
+            guard Date() < deadline, !hasAbandonedMainThreadWork() else { break }
+            NSLog("%@%@ polls=%d", TextEntryFocusEvidence.logMarker, TextEntryFocusEvidence.inputReportsKeyboardFocusName, polls)
+            return TextEntryTarget(
+              element: read.element,
+              refreshPoint: textEntryRefreshPoint(frame: read.frameOnScreen, fallbackTo: requestedPoint),
+              prefersFocusedElement: false,
+              contentTranslation: contentTranslation,
+              boundIdentity: identity,
+              postFocusRead: read
+            )
+          }
+          sleepFor(TextEntryTiming.pollInterval)
+        }
+        throw TextEntryFocusNotConfirmed()
+      }
+#endif
     }
 #endif
     let keyboardVisibleBeforeTap = isKeyboardVisible(app: app)
