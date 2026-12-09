@@ -2008,7 +2008,7 @@ Open apps and links:
 Open an app, deep link or URL, save replays.
 
 ```bash
-agent-device open [appOrUrl] [url] [--activity <component>] [--launch-console <path>] [--launch-args <arg>] [--test-ime] [--no-test-ime] [--save-script [path]] [--force, --overwrite] [--no-record] [--relaunch] [--foreground] [--timeout <ms>] [--wait <ms>] [--surface app|frontmost-app|desktop|menubar] [--metro-host <host>] [--metro-port <port>] [--bundle-url <url>] [--launch-url <url>] [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device open [appOrUrl] [url] [--activity <component>] [--launch-console <path>] [--launch-args <arg>] [--test-ime] [--no-test-ime] [--save-script [path]] [--force, --overwrite] [--no-record] [--relaunch] [--foreground] [--timeout <ms>] [--wait <ms>] [--surface app|frontmost-app|desktop|menubar] [--metro-host <host>] [--metro-port <port>] [--bundle-url <url>] [--launch-url <url>] [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
 Aliases: `launch`, `relaunch`.
@@ -2020,6 +2020,7 @@ Aliases: `launch`, `relaunch`.
 | `--image-tag <tag>`                              | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                                                                                                                                                                                                                       |
 | `--device-mode <slim\|full>`                     | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                                                                                                                                                                                                                           |
 | `--device-baseline <name>`                       | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend                                                                                                                                                                                                        |
+| `--device-needs <feature,...>`                   | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend                                                                                                                                                                                                             |
 | `--physical`                                     | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend                                                                                                                                                                                                       |
 | `--surface app\|frontmost-app\|desktop\|menubar` | macOS session surface for open (defaults to app)                                                                                                                                                                                                                                                                            |
 | `--metro-host <host>`                            | Session-scoped Metro/debug host hint                                                                                                                                                                                                                                                                                        |
@@ -3254,16 +3255,17 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Install an app binary from a path.
 
 ```bash
-agent-device install <path> | install <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device install <path> | install <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
-| Option                       | What it does                                                                                                          |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `--os <version\|range>`      | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
-| `--image-tag <tag>`          | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                 |
-| `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                     |
-| `--device-baseline <name>`   | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend  |
-| `--physical`                 | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
+| Option                         | What it does                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `--os <version\|range>`        | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
+| `--image-tag <tag>`            | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                 |
+| `--device-mode <slim\|full>`   | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                     |
+| `--device-baseline <name>`     | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend  |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend       |
+| `--physical`                   | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Install and reinstall an app](/docs/capabilities#apps-and-devices).
 
@@ -3286,16 +3288,17 @@ agent-device install ./build/entry-default-signed.hap --platform harmonyos
 Replace an installed app with a new build.
 
 ```bash
-agent-device reinstall <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device reinstall <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
-| Option                       | What it does                                                                                                          |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `--os <version\|range>`      | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
-| `--image-tag <tag>`          | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                 |
-| `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                     |
-| `--device-baseline <name>`   | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend  |
-| `--physical`                 | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
+| Option                         | What it does                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `--os <version\|range>`        | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
+| `--image-tag <tag>`            | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                 |
+| `--device-mode <slim\|full>`   | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                     |
+| `--device-baseline <name>`     | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend  |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend       |
+| `--physical`                   | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Install and reinstall an app](/docs/capabilities#apps-and-devices).
 
@@ -3314,16 +3317,17 @@ agent-device reinstall com.example.app ./build/MyApp.app --platform ios
 Remove an installed app.
 
 ```bash
-agent-device uninstall <app> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device uninstall <app> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
-| Option                       | What it does                                                                                                          |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `--os <version\|range>`      | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
-| `--image-tag <tag>`          | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                 |
-| `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                     |
-| `--device-baseline <name>`   | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend  |
-| `--physical`                 | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
+| Option                         | What it does                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `--os <version\|range>`        | Proxy lease: OS version or range the backend picks the device by (Android: API level); refused without such a backend |
+| `--image-tag <tag>`            | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                 |
+| `--device-mode <slim\|full>`   | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                     |
+| `--device-baseline <name>`     | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend  |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend       |
+| `--physical`                   | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Uninstall an app](/docs/capabilities#apps-and-devices).
 
@@ -4255,6 +4259,7 @@ agent-device connect [provider] [--remote-config <path>] [--daemon-base-url <url
 | `--image-tag <tag>`                                                                            | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend                                                                                                                                                                                                                                                                                                            |
 | `--device-mode <slim\|full>`                                                                   | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend                                                                                                                                                                                                                                                                                                                |
 | `--device-baseline <name>`                                                                     | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend                                                                                                                                                                                                                                                                                             |
+| `--device-needs <feature,...>`                                                                 | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend                                                                                                                                                                                                                                                                                                  |
 | `--physical`                                                                                   | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend                                                                                                                                                                                                                                                                                            |
 
 Exact behavior: `agent-device help connect`.
@@ -5767,26 +5772,26 @@ These reasons can come from more than one command.
 
 ### Leases
 
-| Reason                           | Meaning                                                                                                                       |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_LEASE_RESPONSE`         | The daemon’s lease answer is missing an identity field the client must key on.                                                |
-| `LEASE_NOT_FOUND`                | The lease that the request names is not active.                                                                               |
-| `LEASE_SCOPE_MISMATCH`           | The lease does not match the tenant, run, backend, provider, device, or client of the request.                                |
-| `LEASE_SCOPE_REQUIRED`           | The lease was allocated with an owner scope that the request does not repeat.                                                 |
-| `device-spec-unsupported`        | The request picks a device by OS version, image tag, device mode, baseline, or class, and nothing on its path honours a spec. |
-| `device-spec-invalid`            | A device-spec key was given a value of the wrong type.                                                                        |
-| `provider-instance-ended`        | The device instance behind the lease ended outside the daemon, which ends the lease with it.                                  |
-| `DEVICE_LEASE_BUSY`              | Another lease, or this tenant run, already holds the device; retry after that lease is released or expires.                   |
-| `LEASE_ID_IN_USE`                | The requested lease id already names a lease that this daemon issued.                                                         |
-| `LEASE_CAPACITY_EXCEEDED`        | Every iOS simulator lease slot is taken; retry after another lease is released.                                               |
-| `MACOS_APP_LEASE_DENIED`         | A `macos-app` lease does not cover this request; `details.rule` names the limit.                                              |
-| `provider-not-registered`        | The lease names a provider this daemon has not registered; `details.failedPlugins` lists plugins that failed to load.         |
-| `provider-credentials-changed`   | The running daemon holds different provider credentials than this shell; stop the daemon and rerun.                           |
-| `PROVIDER_SESSION_NOT_OWNED`     | The provider session belongs to another tenant.                                                                               |
-| `MACOS_APP_LEASE_HOST_OWNED`     | Only the host administrator releases a `macos-app` lease.                                                                     |
-| `MACOS_APP_LEASE_HOST_ALLOCATED` | Only the host administrator allocates a `macos-app` lease.                                                                    |
-| `LEASE_SESSION_MISMATCH`         | The lease scope of the request differs from the lease of its session; `details.field` names the field.                        |
-| `LEASE_LEDGER_OVERWRITE`         | The CLI already tracks an allocated lease and must release or transfer it before it allocates another.                        |
+| Reason                           | Meaning                                                                                                                                                |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `INVALID_LEASE_RESPONSE`         | The daemon’s lease answer is missing an identity field the client must key on.                                                                         |
+| `LEASE_NOT_FOUND`                | The lease that the request names is not active.                                                                                                        |
+| `LEASE_SCOPE_MISMATCH`           | The lease does not match the tenant, run, backend, provider, device, or client of the request.                                                         |
+| `LEASE_SCOPE_REQUIRED`           | The lease was allocated with an owner scope that the request does not repeat.                                                                          |
+| `device-spec-unsupported`        | The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec. |
+| `device-spec-invalid`            | A device-spec key was given a value of the wrong type.                                                                                                 |
+| `provider-instance-ended`        | The device instance behind the lease ended outside the daemon, which ends the lease with it.                                                           |
+| `DEVICE_LEASE_BUSY`              | Another lease, or this tenant run, already holds the device; retry after that lease is released or expires.                                            |
+| `LEASE_ID_IN_USE`                | The requested lease id already names a lease that this daemon issued.                                                                                  |
+| `LEASE_CAPACITY_EXCEEDED`        | Every iOS simulator lease slot is taken; retry after another lease is released.                                                                        |
+| `MACOS_APP_LEASE_DENIED`         | A `macos-app` lease does not cover this request; `details.rule` names the limit.                                                                       |
+| `provider-not-registered`        | The lease names a provider this daemon has not registered; `details.failedPlugins` lists plugins that failed to load.                                  |
+| `provider-credentials-changed`   | The running daemon holds different provider credentials than this shell; stop the daemon and rerun.                                                    |
+| `PROVIDER_SESSION_NOT_OWNED`     | The provider session belongs to another tenant.                                                                                                        |
+| `MACOS_APP_LEASE_HOST_OWNED`     | Only the host administrator releases a `macos-app` lease.                                                                                              |
+| `MACOS_APP_LEASE_HOST_ALLOCATED` | Only the host administrator allocates a `macos-app` lease.                                                                                             |
+| `LEASE_SESSION_MISMATCH`         | The lease scope of the request differs from the lease of its session; `details.field` names the field.                                                 |
+| `LEASE_LEDGER_OVERWRITE`         | The CLI already tracks an allocated lease and must release or transfer it before it allocates another.                                                 |
 
 ### Limrun
 
@@ -5887,9 +5892,9 @@ These reasons can come from more than one command.
 | `remote_rpc_protocol_missing`    | The checked RPC call named no RPC protocol. An intermediary that strips request headers causes this.                                                                                                                                                                                                                                                               |
 | `remote_rpc_protocol_mismatch`   | The daemon or proxy speaks a different RPC protocol from the caller. After authentication, `details.service`, `details.version` and `details.rpcProtocolVersion` name the side that refused.                                                                                                                                                                       |
 | `remote_checked_rpc_unsupported` | The connection sets `daemonRpc: checked`, but the remote does not serve checked RPC: `connect` found no `checked-rpc` capability in its `/health`, or a command got the route answered as unknown. A command is never resent, because an ingress may have answered for one that ran. Update the remote daemon or proxy, or remove `daemonRpc` from the connection. |
-| `REMOTE_SESSION_REQUIRED`        | A command on a leased remote connection, or one that would lease one, named no session.                                                                                                                                                                                                                                                                            |
 | `CONNECTION_DEVICE_CONFLICT`     | The connection is bound to another device, or its lease was allocated by another device spec; `details.keys` names the disagreeing keys, and is present only for a device-spec mismatch.                                                                                                                                                                           |
 | `CONNECTION_PLATFORM_CONFLICT`   | The connection is bound to another platform, or the request names one its lease backend does not rent.                                                                                                                                                                                                                                                             |
+| `REMOTE_SESSION_REQUIRED`        | A command on a leased remote connection, or one that would lease one, named no session.                                                                                                                                                                                                                                                                            |
 
 ### Remote connections
 
@@ -7256,23 +7261,27 @@ Do not put the proxy endpoint, token, tenant, or provider fields in `./agent-dev
 
 ## Lease by device spec
 
-A service in front of the daemon, such as simlock, can also pick the device by OS version, Android image tag, iOS simulator mode, saved device state (baseline), and physical or virtual class. Pass `--os <version|range>`, `--image-tag <tag>`, `--device-mode <slim|full>`, `--device-baseline <name>`, or `--physical` to `open`, `install`, `reinstall`, or `uninstall`, and the CLI sends them with `--platform`, `--target`, and `--device` on the lease request. A non-blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline` and `physical: true` name a spec key and are sent as given. An empty or blank string and `physical: false` name nothing, from the CLI, the SDK, or MCP. A value of another type (for example `physical: "yes"`) fails with `INVALID_ARGS` and `details.reason: "device-spec-invalid"`. The service validates the values themselves (for example, Android `--os` is an API level). `connect proxy` stores the spec keys it names as defaults like `--platform` and `--device`. `install-from-source` also allocates through the proxy, but takes no spec flags. `--target` stays the device class selector.
+A service in front of the daemon, such as simlock, can also pick the device by OS version, Android image tag, iOS simulator mode, saved device state (baseline), required slim simulator features, and physical or virtual class. Pass `--os <version|range>`, `--image-tag <tag>`, `--device-mode <slim|full>`, `--device-baseline <name>`, `--device-needs <feature,...>`, or `--physical` to `open`, `install`, `reinstall`, or `uninstall`, and the CLI sends them with `--platform`, `--target`, and `--device` on the lease request. A non-blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline` and `physical: true` name a spec key and are sent as given. An empty or blank string and `physical: false` name nothing, from the CLI, the SDK, or MCP. A value of another type (for example `physical: "yes"`) fails with `INVALID_ARGS` and `details.reason: "device-spec-invalid"`. The service validates the values themselves (for example, Android `--os` is an API level). `connect proxy` stores the spec keys it names as defaults like `--platform` and `--device`. `install-from-source` also allocates through the proxy, but takes no spec flags. `--target` stays the device class selector.
 
 ```bash
 agent-device open MyApp --platform ios --device "iPhone 17 Pro" --os ">=26"
 agent-device open MyApp --platform android --os 34 --image-tag google_apis_playstore
 agent-device open MyApp --platform ios --physical --os 18.6.2
 agent-device open MyApp --platform ios --device-mode full
+agent-device open MyApp --platform ios --device-needs push,contacts
 agent-device open MyApp --platform ios --device-baseline logged-in
 ```
 
-| Flag                         | Key on `agent_device.lease.allocate` | Type   |
-| ---------------------------- | ------------------------------------ | ------ |
-| `--os <version\|range>`      | `osVersion`                          | string |
-| `--image-tag <tag>`          | `imageTag`                           | string |
-| `--device-mode <slim\|full>` | `deviceMode`                         | string |
-| `--device-baseline <name>`   | `deviceBaseline`                     | string |
-| `--physical`                 | `physical`                           | `true` |
+| Flag                           | Key on `agent_device.lease.allocate` | Type             |
+| ------------------------------ | ------------------------------------ | ---------------- |
+| `--os <version\|range>`        | `osVersion`                          | string           |
+| `--image-tag <tag>`            | `imageTag`                           | string           |
+| `--device-mode <slim\|full>`   | `deviceMode`                         | string           |
+| `--device-baseline <name>`     | `deviceBaseline`                     | string           |
+| `--device-needs <feature,...>` | `deviceNeeds`                        | array of strings |
+| `--physical`                   | `physical`                           | `true`           |
+
+With `--device-needs push,contacts`, the CLI sends `["push", "contacts"]` so a slim simulator keeps those services running. The backend validates the feature names. An empty list requests no features. The order of the names does not affect lease reuse.
 
 With `--physical`, the service leases one of the real phones enrolled with it instead of a simulator or emulator.
 
@@ -7280,7 +7289,7 @@ A service that honours the spec returns the granted device on the lease as `leas
 
 `--device-baseline <name>` asks the service to restore a saved, prepared device state on the leased device. It is unrelated to `diff screenshot --baseline <file>`. The service reports the restored state as `lease.device.baseline` (`name` and a positive integer `version`). A new lease whose `baseline.name` is not the requested name fails the command with reason `device-spec-unsupported`, and is released unless the daemon explicitly reported `created:false` (reuse).
 
-The daemon itself cannot pick a device by these keys, so it refuses a named key instead of ignoring it. A local daemon, or one behind a plain `agent-device proxy`, fails such a request with `UNSUPPORTED_OPERATION`, `details.reason: "device-spec-unsupported"`, and `details.keys` naming the keys it got, and records no lease. When a service returns a lease without `lease.device`, the service did not understand the spec. The CLI discards that allocate response and fails with `UNSUPPORTED_OPERATION` and `details.reason: "device-spec-unsupported"`. It releases a discarded lease unless the daemon explicitly reported `created:false` (reuse). This also applies when a grant conflicts with `--udid` or `--serial`, or when a keyless lease is replaced by the locally selected device. `details.released`, when present, reports whether the lease was released. If release throws while discarding a refused or conflicting allocation and the daemon confirmed `created:true`, the command retries that release once. A retry that releases the lease records `released:true`. Keyless fallback stops if discarding the replaced lease throws, to avoid leaving an unnamed lease while allocating another. A failed discard or rollback uses one `details.leaseRollback` shape: it names the lease and carries `released: false`, reason `LEASE_RELEASE_FAILED`, and the release error alongside the original command error. An older daemon that omits creation evidence still has refused or replaced leases released. Once its grant is bound, a later preparation failure leaves that unrecorded lease until expiry because rollback requires `created:true`. While a lease is active, a later command that names a different value for any of the five keys fails with reason `CONNECTION_DEVICE_CONFLICT`; a key the command leaves out keeps the lease’s value. Run `connect --force` to lease by another spec.
+The daemon itself cannot pick a device by these keys, so it refuses a named key instead of ignoring it. A local daemon, or one behind a plain `agent-device proxy`, fails such a request with `UNSUPPORTED_OPERATION`, `details.reason: "device-spec-unsupported"`, and `details.keys` naming the keys it got, and records no lease. When a service returns a lease without `lease.device`, the service did not understand the spec. The CLI discards that allocate response and fails with `UNSUPPORTED_OPERATION` and `details.reason: "device-spec-unsupported"`. It releases a discarded lease unless the daemon explicitly reported `created:false` (reuse). This also applies when a grant conflicts with `--udid` or `--serial`, or when a keyless lease is replaced by the locally selected device. `details.released`, when present, reports whether the lease was released. If release throws while discarding a refused or conflicting allocation and the daemon confirmed `created:true`, the command retries that release once. A retry that releases the lease records `released:true`. Keyless fallback stops if discarding the replaced lease throws, to avoid leaving an unnamed lease while allocating another. A failed discard or rollback uses one `details.leaseRollback` shape: it names the lease and carries `released: false`, reason `LEASE_RELEASE_FAILED`, and the release error alongside the original command error. An older daemon that omits creation evidence still has refused or replaced leases released. Once its grant is bound, a later preparation failure leaves that unrecorded lease until expiry because rollback requires `created:true`. While a lease is active, a later command that names a different value for any spec key fails with reason `CONNECTION_DEVICE_CONFLICT`; a key the command leaves out keeps the lease’s value. Run `connect --force` to lease by another spec.
 
 ## Download captures
 
