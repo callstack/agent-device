@@ -39,6 +39,17 @@ test('mark redacts the marker text with the configured app-log redaction pattern
   expect(written).not.toContain('abc123');
 });
 
+test('mark redacts a multiline marker with a line-anchored pattern', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-multiline-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'note\ntoken=abc123', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+`,
+  });
+
+  expect(fs.readFileSync(outPath, 'utf8')).not.toContain('abc123');
+});
+
 test.each(['metadata', 'mark', 'clear'] as const)(
   'rejects a final app.log symlink before %s touches its target',
   (operation) => {
