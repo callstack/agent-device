@@ -119,3 +119,48 @@ test('a HAR time of -1, which HAR uses for unknown, reports no duration', () => 
   }).entries;
   expect(projected).not.toHaveProperty('durationMs');
 });
+
+test('selects the requests that started last, whatever order they completed in', () => {
+  // A slow request that started first completes last, so completion order is not start order.
+  const completed = [harEntry(12), harEntry(10), harEntry(11)];
+  const result = limrunTunnelNetworkDump(completed, {
+    maxEntries: 2,
+    include: 'summary',
+    maxPayloadChars: MAX_PAYLOAD_CHARS,
+  });
+  expect(result.entries.map((entry) => entry.timestamp)).toEqual([
+    harEntry(12).startedDateTime,
+    harEntry(11).startedDateTime,
+  ]);
+});
+
+test('a body the capture cut is marked as cut', () => {
+  const cut = harEntry(1, {
+    _limrun: { ...harEntry(1)._limrun, requestBodyTruncated: true, responseBodyTruncated: true },
+  });
+  const [entry] = limrunTunnelNetworkDump([cut], {
+    maxEntries: 1,
+    include: 'body',
+    maxPayloadChars: MAX_PAYLOAD_CHARS,
+  }).entries;
+  expect(entry?.metadata).toEqual({ requestBodyTruncated: true, responseBodyTruncated: true });
+});
+
+test('bodies and header values are clipped to the payload cap', () => {
+  const long = 'v'.repeat(MAX_PAYLOAD_CHARS + 1);
+  const clipped = `${long.slice(0, MAX_PAYLOAD_CHARS)}...<truncated>`;
+  const entry = harEntry(1, {
+    request: {
+      ...harEntry(1).request,
+      headers: [{ name: 'X-Long', value: long }],
+      postData: { mimeType: 'text/plain', text: long },
+    },
+  });
+  const [projected] = limrunTunnelNetworkDump([entry], {
+    maxEntries: 1,
+    include: 'all',
+    maxPayloadChars: MAX_PAYLOAD_CHARS,
+  }).entries;
+  expect(projected?.requestHeaders).toEqual({ 'X-Long': clipped });
+  expect(projected?.requestBody).toBe(clipped);
+});
