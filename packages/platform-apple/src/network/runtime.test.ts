@@ -277,8 +277,13 @@ const TOKEN_LINE =
 const TRAILING_SECRET_LINE = `${TOKEN_LINE} secret=xyz789`;
 
 test.each([
-  ['a pattern inside the line', 'token=\\w+', TOKEN_LINE, 'abc123'],
-  ['a pattern that consumes the line terminator', 'secret=\\w+\\n', TRAILING_SECRET_LINE, 'xyz789'],
+  ['a pattern inside the line', String.raw`token=\w+`, TOKEN_LINE, 'abc123'],
+  [
+    'a pattern that consumes the line terminator',
+    String.raw`secret=\w+\n`,
+    TRAILING_SECRET_LINE,
+    'xyz789',
+  ],
 ])('simulator recovery redacts recovered lines with %s', async (_label, pattern, line, secret) => {
   const result = await dumpAppleNetworkTraffic(
     host({
@@ -304,7 +309,7 @@ test('a final recovery fragment without a newline is redacted without one', asyn
   const result = await dumpAppleNetworkTraffic(
     host({
       text: '',
-      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'token=\\w+' },
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
       runSimctl: async () => ({ stdout: TOKEN_LINE, stderr: '', exitCode: 0 }),
     }),
     simulator,
@@ -327,6 +332,7 @@ test('an invalid redaction pattern leaves an empty history window as empty', asy
     new AbortController().signal,
   );
 
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.notes.join(' ')).not.toContain('AGENT_DEVICE_APP_LOG_REDACT_PATTERNS');
 });
 
