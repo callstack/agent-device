@@ -66,15 +66,37 @@ export function redactNetworkLogText(text: string, cut = false): string {
 
 /** Replaces the value after each secret quoted key, keeping the value's quotes. */
 function redactSecretQuotedFields(text: string): string {
+  return redactSecretValues(text, QUOTED_KEY_END, QUOTED_FIELD_VALUE, (match) => {
+    if (isEscaped(text, match.index)) return false;
+    const key = quotedKeyBefore(text, match.index);
+    return key !== undefined && SECRET_KEY.test(decodeKeyEscapes(key));
+  });
+}
+
+/** Replaces the value after each secret unquoted key, keeping the value's quotes. */
+function redactSecretAssignments(text: string): string {
+  return redactSecretValues(text, ASSIGNMENT_KEY, ASSIGNMENT_VALUE, (match) =>
+    SECRET_KEY.test(match[1] ?? ''),
+  );
+}
+
+/**
+ * Replaces the value after each key `keys` finds and `isSecret` accepts. `values` reads the value where the
+ * key ends; a key inside a value already replaced is skipped.
+ */
+function redactSecretValues(
+  text: string,
+  keys: RegExp,
+  values: RegExp,
+  isSecret: (match: RegExpExecArray) => boolean,
+): string {
   let output = '';
   let cursor = 0;
-  for (const match of text.matchAll(QUOTED_KEY_END)) {
-    if (match.index < cursor || isEscaped(text, match.index)) continue;
-    const key = quotedKeyBefore(text, match.index);
-    if (key === undefined || !SECRET_KEY.test(decodeKeyEscapes(key))) continue;
+  for (const match of text.matchAll(keys)) {
+    if (match.index < cursor || !isSecret(match)) continue;
     const valueStart = match.index + match[0].length;
-    QUOTED_FIELD_VALUE.lastIndex = valueStart;
-    const value = QUOTED_FIELD_VALUE.exec(text)?.[0];
+    values.lastIndex = valueStart;
+    const value = values.exec(text)?.[0];
     if (value === undefined) continue;
     output += `${text.slice(cursor, valueStart)}${redactedValue(value)}`;
     cursor = valueEnd(text, valueStart, value);
@@ -110,22 +132,6 @@ function decodeKeyEscapes(key: string): string {
   return key.replaceAll(KEY_ESCAPE, (_escape, hex: string | undefined, char: string | undefined) =>
     hex === undefined ? (char ?? '') : String.fromCodePoint(Number.parseInt(hex, 16)),
   );
-}
-
-/** Replaces the value after each secret unquoted key, keeping the value's quotes. */
-function redactSecretAssignments(text: string): string {
-  let output = '';
-  let cursor = 0;
-  for (const match of text.matchAll(ASSIGNMENT_KEY)) {
-    if (match.index < cursor || !SECRET_KEY.test(match[1] ?? '')) continue;
-    const valueStart = match.index + match[0].length;
-    ASSIGNMENT_VALUE.lastIndex = valueStart;
-    const value = ASSIGNMENT_VALUE.exec(text)?.[0];
-    if (value === undefined) continue;
-    output += `${text.slice(cursor, valueStart)}${redactedValue(value)}`;
-    cursor = valueEnd(text, valueStart, value);
-  }
-  return `${output}${text.slice(cursor)}`;
 }
 
 function redactedValue(value: string): string {
@@ -398,24 +404,24 @@ function readJsonContainer(
   read.at += 1;
   skipJsonWhitespace(read);
   if (read.text[read.at] === closer) {
-    read.at += 1;
-    if (emit) read.out += closer;
+    readJsonSeparator(read, closer, emit);
     return;
   }
-  for (;;) {
+  do {
     if (object) readJsonField(read, depth, emit);
     else readJsonValue(read, depth + 1, emit);
-    skipJsonWhitespace(read);
-    const next = read.text[read.at];
-    if (next === undefined) throw new JsonPrefixStop('cut');
-    read.at += 1;
-    if (next === closer) {
-      if (emit) read.out += closer;
-      return;
-    }
-    if (next !== ',') throw new JsonPrefixStop('invalid');
-    if (emit) read.out += ',';
-  }
+  } while (!readJsonSeparator(read, closer, emit));
+}
+
+/** Reads the comma or the closer after a member. True when it closed the container. */
+function readJsonSeparator(read: JsonPrefixRead, closer: string, emit: boolean): boolean {
+  skipJsonWhitespace(read);
+  const next = read.text[read.at];
+  if (next === undefined) throw new JsonPrefixStop('cut');
+  if (next !== closer && next !== ',') throw new JsonPrefixStop('invalid');
+  read.at += 1;
+  if (emit) read.out += next;
+  return next === closer;
 }
 
 function readJsonField(read: JsonPrefixRead, depth: number, emit: boolean): void {
