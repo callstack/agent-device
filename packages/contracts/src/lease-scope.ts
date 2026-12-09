@@ -1,6 +1,5 @@
 import type { DaemonResponse, LeaseBackend } from '@agent-device/kernel/contracts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { isStringList } from '@agent-device/kernel/source-value';
 import { stripUndefined } from '@agent-device/kernel/record';
 import type { CloudProviderProfileFields } from './remote-config-fields.ts';
 import type { CommandFlags } from './command-flags.ts';
@@ -345,6 +344,11 @@ export function readLeaseDeviceSpec(
   return { spec, keys, invalidKeys };
 }
 
+// Array iteration visits sparse slots too, so both SDK input and grants reject holes.
+function isLeaseFeatureList(value: unknown): value is string[] {
+  return Array.isArray(value) && [...value].every((item) => typeof item === 'string');
+}
+
 // Returns false only for invalid types. Empty values leave the spec unchanged.
 function applyLeaseDeviceSpecValue(
   spec: LeaseDeviceSpec,
@@ -352,7 +356,7 @@ function applyLeaseDeviceSpecValue(
   value: unknown,
 ): boolean {
   if (key === 'deviceNeeds') {
-    if (!isStringList(value)) return false;
+    if (!isLeaseFeatureList(value)) return false;
     if (value.length > 0) spec[key] = value;
   } else if (key === 'physical') {
     if (typeof value !== 'boolean') return false;
@@ -388,7 +392,7 @@ export function readLeaseDevice(value: unknown): LeaseDevice | undefined {
     osVersion,
     ...(imageTag ? { imageTag } : {}),
     ...(deviceMode ? { deviceMode } : {}),
-    ...(isStringList(record.needs) ? { needs: record.needs } : {}),
+    ...(isLeaseFeatureList(record.needs) ? { needs: record.needs } : {}),
     ...(baseline ? { baseline } : {}),
     physical: record.physical,
   };

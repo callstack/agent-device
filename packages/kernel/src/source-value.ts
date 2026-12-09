@@ -9,7 +9,7 @@ export type SourceValueDefinition = {
   setValue?: unknown;
 };
 
-export function isStringList(value: unknown): value is string[] {
+function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && [...value].every((item) => typeof item === 'string');
 }
 
