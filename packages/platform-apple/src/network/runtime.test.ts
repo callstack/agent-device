@@ -253,6 +253,17 @@ test.each([
   ['an empty answer', { stdout: '\n', stderr: '', exitCode: 0 }],
   ['the (null) sentinel', { stdout: '(null)\n', stderr: '', exitCode: 0 }],
   ['a failed lookup', { stdout: '', stderr: 'not installed', exitCode: 1 }],
+  ['a parent of app bundles', { stdout: '/Applications\n', stderr: '', exitCode: 0 }],
+  [
+    'a path that is not an app bundle',
+    { stdout: '/containers/Bundle/AAAA\n', stderr: '', exitCode: 0 },
+  ],
+  ['a relative path', { stdout: 'Shop.app\n', stderr: '', exitCode: 0 }],
+  [
+    'a path with a parent segment',
+    { stdout: '/containers/../Shop.app\n', stderr: '', exitCode: 0 },
+  ],
+  ['a bare .app name', { stdout: '/containers/.app\n', stderr: '', exitCode: 0 }],
   ['a timed-out lookup', new AppError('COMMAND_FAILED', 'simctl timed out', { timeoutMs: 4_000 })],
   ['a lookup that cannot start', new AppError('COMMAND_FAILED', 'spawn simctl ENOENT', {})],
 ])(
@@ -294,31 +305,22 @@ test.each(['-h', '--help', '-x'])(
   },
 );
 
-test('history output is capped by the scan budget and its truncated first line is never parsed', async () => {
-  const maxScanLines = 100;
-  const cap = maxScanLines * 512;
+test('history asks the runner for output capped by the scan budget', async () => {
   const requests: { maxStdoutChars?: number }[] = [];
-  const complete = EXECUTABLE_PROCESS_LINES[1] as string;
-  const partialTail =
-    '[C7 AAAA IPv4#a:80 tcp, url: http://partial.example.test/cut, definite] start';
-  const pad = 'y'.repeat(cap - (partialTail.length + complete.length + 2));
-  const stdout = `${pad}${partialTail}\n${complete}\n`;
-  expect(stdout.length).toBe(cap);
-
   const result = await dumpAppleNetworkTraffic(
     host({
       text: '',
       runSimctl: async (request) => {
         requests.push(request);
-        return { stdout, stderr: '', exitCode: 0 };
+        return { stdout: `${EXECUTABLE_PROCESS_LINES[1]}\n`, stderr: '', exitCode: 0 };
       },
     }),
     simulator,
-    input({ maxScanLines, appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    input({ maxScanLines: 100, appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
     new AbortController().signal,
   );
 
-  expect(requests).toEqual([expect.objectContaining({ maxStdoutChars: cap })]);
+  expect(requests).toEqual([expect.objectContaining({ maxStdoutChars: 51_200 })]);
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries.map((entry) => entry.url)).toEqual(['http://127.0.0.1:8797/products']);
 });

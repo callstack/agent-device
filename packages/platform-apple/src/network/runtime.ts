@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { NetworkDump } from '@agent-device/contracts/network-traffic';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -155,13 +156,12 @@ async function recoverSimulatorTraffic(
     throw error;
   }
   if (result.exitCode !== 0) return undefined;
-  const stdout = dropTruncatedFirstLine(result.stdout, maxStdoutChars);
-  const kept = stdout
+  const kept = result.stdout
     .split('\n')
     .filter((line) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER))
     .slice(-input.maxScanLines);
   if (kept.length === 0) return undefined;
-  const redacted = redactHistory(host, kept, stdout.endsWith('\n'));
+  const redacted = redactHistory(host, kept, result.stdout.endsWith('\n'));
   if (redacted === undefined) return Object.freeze({ status: 'unredactable' });
   const lines = redacted
     .split('\n')
@@ -184,11 +184,17 @@ async function recoverSimulatorTraffic(
 const RECOVERY_TIMED_OUT_NOTE =
   'The iOS simulator log history (simctl log show) did not answer within 4 s, so this dump covers only the live session app log.';
 
-/** Output at the cap was cut at its start, so its first line may be partial and is never parsed. */
-function dropTruncatedFirstLine(stdout: string, maxChars: number): string {
-  if (stdout.length < maxChars) return stdout;
-  const firstNewline = stdout.indexOf('\n');
-  return firstNewline === -1 ? '' : stdout.slice(firstNewline + 1);
+/**
+ * A normalized absolute path that names one `.app` bundle. A parent such as `/Applications`
+ * would select the processes of every app under it, so it is never a scope.
+ */
+function isAppBundlePath(candidate: string): boolean {
+  return (
+    path.isAbsolute(candidate) &&
+    path.normalize(candidate) === candidate &&
+    path.basename(candidate).length > '.app'.length &&
+    candidate.endsWith('.app')
+  );
 }
 
 /**
@@ -223,7 +229,9 @@ async function resolveSimulatorAppPath(
       },
       signal,
     );
-    return container.exitCode === 0 ? readSimctlContainerPath(container.stdout) : undefined;
+    const appPath =
+      container.exitCode === 0 ? readSimctlContainerPath(container.stdout) : undefined;
+    return appPath !== undefined && isAppBundlePath(appPath) ? appPath : undefined;
   } catch (error) {
     if (signal.aborted || isRequestCanceledError(error) || !(error instanceof AppError))
       throw error;

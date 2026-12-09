@@ -69,8 +69,8 @@ export type ScopedSimctlCommand = readonly ['simctl', ...string[]] & {
 };
 
 /**
- * `maxStdoutChars` keeps only the newest characters of stdout; output of exactly that length was
- * truncated at its start, so its first line may be partial. The local simctl runner honors it.
+ * `maxStdoutChars` keeps only the newest whole lines of stdout within that many characters and
+ * discards stderr. The local simctl runner honors it; a request-scoped provider may ignore it.
  */
 export type AppleToolRequest = Readonly<{
   timeoutMs?: number;

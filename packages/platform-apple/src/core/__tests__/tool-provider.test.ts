@@ -232,28 +232,44 @@ test('local Apple tool provider exposes macOS host operations as semantic method
   ]);
 });
 
-test('local simctl keeps only the newest maxStdoutChars of stdout and all of stderr', async () => {
+async function runFakeSimctl(script: string, maxStdoutChars: number) {
   const bin = mkdtempForTestSync('agent-device-fake-xcrun-');
   try {
-    fs.writeFileSync(
-      path.join(bin, 'xcrun'),
-      '#!/bin/sh\nfor n in $(seq 1 200); do echo "line-$n"; done\necho "warned" >&2\nexit 3\n',
-      { mode: 0o755 },
-    );
+    fs.writeFileSync(path.join(bin, 'xcrun'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
     const host = { env: { PATH: `${bin}:${process.env.PATH ?? ''}` }, cwd: bin };
-    const capped = await withCommandHost({ host, requestEnv: undefined }, async () => {
-      const options = { allowFailure: true, maxStdoutChars: 40 };
+    return await withCommandHost({ host, requestEnv: undefined }, async () => {
+      const options = { allowFailure: true, maxStdoutChars };
       return await createLocalAppleToolProvider().simctl.run(
         scopeSimctlArgsForDevice(IOS_SIMULATOR, ['launch', 'sim-1']),
         options,
       );
     });
-
-    assert.equal(capped.stdout.length, 40);
-    assert.ok(capped.stdout.endsWith('line-200\n'));
-    assert.equal(capped.stderr, 'warned\n');
-    assert.equal(capped.exitCode, 3);
   } finally {
     fs.rmSync(bin, { recursive: true, force: true });
   }
+}
+
+// 200 lines of 10 characters each: "line-0001\n" ... "line-0200\n".
+const TEN_CHAR_LINES = String.raw`for n in $(seq 1 200); do printf 'line-%04d\n' $n; done`;
+
+test('local simctl returns only whole lines when the cap cuts inside a line', async () => {
+  const result = await runFakeSimctl(`${TEN_CHAR_LINES}\necho warned >&2\nexit 3`, 35);
+
+  assert.equal(result.stdout, 'line-0198\nline-0199\nline-0200\n');
+  assert.equal(result.stderr, '');
+  assert.equal(result.exitCode, 3);
+});
+
+test('local simctl keeps the first line when the cap cuts exactly on a line boundary', async () => {
+  const result = await runFakeSimctl(TEN_CHAR_LINES, 30);
+
+  assert.equal(result.stdout, 'line-0198\nline-0199\nline-0200\n');
+});
+
+test('local simctl returns nothing when one line outgrows the cap, and all when it fits', async () => {
+  assert.equal(
+    (await runFakeSimctl("printf 'a-very-long-single-line-without-newline'", 10)).stdout,
+    '',
+  );
+  assert.equal((await runFakeSimctl(String.raw`printf 'short\n'`, 10)).stdout, 'short\n');
 });
