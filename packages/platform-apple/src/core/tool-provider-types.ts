@@ -6,6 +6,10 @@ import type { IosAppInfo } from './app-info.ts';
 
 /** Cleanup ignores scoped request cancellation but keeps explicit signals and its own deadline. */
 export type AppleToolExecOptions = ExecOptions &
+  Readonly<{
+    /** Keeps the newest whole lines of stdout within this many characters and discards stderr; the local simctl runner honors it. */
+    maxStdoutChars?: number;
+  }> &
   ({ requestCancellation?: undefined } | { requestCancellation: 'ignore'; timeoutMs: number });
 
 export type AppleToolCommandExecutor = (
