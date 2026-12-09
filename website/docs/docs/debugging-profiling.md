@@ -226,8 +226,8 @@ agent-device network dump 25 --include headers
 agent-device network dump 25 --include all
 ```
 
-- `network dump` parses recent HTTP(s) entries from the session app log for app/device sessions and from managed `agent-browser` request history for web sessions.
-- For app/device sessions, results depend on what the app writes to the platform log.
+- `network dump` reads recent HTTP(S) entries from one of three sources. On a Limrun session connected with `--provider-network-logs`, it reads the live tunnel capture. On other app and device sessions, and on a Limrun session without a live capture, it parses the session app log. On web sessions, it reads the managed `agent-browser` request history.
+- When the source is the app log, results depend on what the app writes to the platform log.
 - On Android, results include logcat timestamps, and status and duration can be filled in from adjacent GIBSDK packet lines when the URL is logged separately. Log streaming reattaches to the app's new process after a restart.
 - On iOS simulators, logs stream from inside the simulator, and `network dump` reads recent simulator log history when the live window is sparse.
 - On iOS, `network dump` can return zero entries for real traffic when the app does not log request metadata to Unified Logging. The response notes tell an empty repro window apart from a log window with no network lines.

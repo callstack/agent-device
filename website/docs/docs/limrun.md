@@ -193,7 +193,9 @@ To drive Limrun only through MCP, see [Use a provider only through MCP](/docs/de
 
 ## Capture session network traffic
 
-Use `--provider-network-logs` when you debug an app's network requests on a remote Limrun device. The device's traffic is captured while the session runs. `agent-device artifacts` and `close` write it as a HAR 1.2 file and print its path.
+Use `--provider-network-logs` when you debug an app's network requests on a remote Limrun device. The device's traffic is captured while the session runs. `agent-device artifacts` and `close` write it as a HAR 1.2 file and print its path, and `network dump` reads it while the capture runs.
+
+While the capture runs, `network dump` lists the latest captured requests, newest first. It redacts credentials, hides the whole query of each absolute URL, and cuts each field to 2048 characters. The headers of one request or response share one 2048-character budget. It does not read the app log, so requests to hosts outside `--provider-network-hosts` are missing. Without the capture, `network dump` reads the session app log.
 
 Before you turn it on, know what the capture changes:
 

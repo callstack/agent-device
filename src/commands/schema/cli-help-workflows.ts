@@ -84,7 +84,8 @@ Logs:
   --launch-console is only for local or Limrun iOS simulator app launches, not URL opens.
 
 Network:
-  Use network dump for recent session HTTP traffic parsed from app logs.
+  Use network dump for recent session HTTP traffic. It reads the live Limrun tunnel capture when one runs,
+  else the session app log, or the browser request history on web.
     agent-device network dump --include headers
     agent-device network dump 20 --include all
   Use this instead of logs path when the question is request/response metadata.
