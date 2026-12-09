@@ -7,19 +7,10 @@ import ObjectiveC.runtime
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 /// Stands in for a prepared `RunnerSimulatorTouch` whose tap contact goes down and then fails. It
 /// counts the edge swipes sent through it.
-private final class InterruptedTapSimulatorTouch: NSObject {
+private final class InterruptedTapSimulatorTouch: RunnerSimulatorTouchDouble {
   var swipes = 0
 
-  @objc(dispatchTapAtPoint:screenSize:continuesSeries:deadline:missedDeadline:touchDown:)
-  func dispatchTap(
-    at point: CGPoint,
-    screenSize: CGSize,
-    continuesSeries: Bool,
-    deadline: Date?,
-    missedDeadline: UnsafeMutablePointer<ObjCBool>,
-    touchDown: UnsafeMutablePointer<ObjCBool>
-  ) -> NSString? {
-    missedDeadline.pointee = false
+  override func tap(at point: CGPoint, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
     touchDown.pointee = true
     return "contact interrupted by the test"
   }

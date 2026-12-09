@@ -33,26 +33,19 @@ private struct RecordedSurfaceDispatch {
 
 #if targetEnvironment(simulator)
 /// Stands in for a prepared `RunnerSimulatorTouch`: records its tap as the probe's dispatch.
-@MainActor
-private final class LitPanelSimulatorTouch: NSObject {
+private final class LitPanelSimulatorTouch: RunnerSimulatorTouchDouble {
   let window: AnyObject?
 
   init(window: AnyObject?) {
     self.window = window
   }
 
-  @objc(dispatchTapAtPoint:screenSize:continuesSeries:deadline:missedDeadline:touchDown:)
-  func dispatchTap(
-    at point: CGPoint,
-    screenSize: CGSize,
-    continuesSeries: Bool,
-    deadline: Date?,
-    missedDeadline: UnsafeMutablePointer<ObjCBool>,
-    touchDown: UnsafeMutablePointer<ObjCBool>
-  ) -> NSString? {
-    missedDeadline.pointee = false
+  override func tap(at point: CGPoint, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
     touchDown.pointee = true
-    LitPanelBookingProbe.record(window: window, orientation: nil, start: point)
+    // The runner dispatches taps on the main thread.
+    MainActor.assumeIsolated {
+      LitPanelBookingProbe.record(window: window, orientation: nil, start: point)
+    }
     return nil
   }
 }
