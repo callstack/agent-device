@@ -47,6 +47,8 @@ export type LeaseDeviceSpec = {
   deviceMode?: string;
   /** Name of a saved, prepared device state the backend restores; the backend validates it. */
   deviceBaseline?: string;
+  /** Slim simulator features to keep running. The backend validates the names. */
+  deviceNeeds?: string[];
   /** `true` asks for a physical device instead of a simulator or emulator. */
   physical?: boolean;
 };

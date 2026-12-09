@@ -301,6 +301,8 @@ function buildOptionField(definition: FlagDefinition): CommandField<unknown> {
       return integerField(description, bounds) as CommandField<unknown>;
     case 'number':
       return numberField(description, bounds) as CommandField<unknown>;
+    case 'stringList':
+      return stringArrayField(description) as CommandField<unknown>;
     case 'string':
       return stringField(description) as CommandField<unknown>;
     case 'enum':
@@ -426,6 +428,7 @@ export function leaseDeviceSpecFields() {
     imageTag: leaseDeviceSpecField('imageTag'),
     deviceMode: leaseDeviceSpecField('deviceMode'),
     deviceBaseline: leaseDeviceSpecField('deviceBaseline'),
+    deviceNeeds: leaseDeviceSpecField('deviceNeeds'),
     physical: leaseDeviceSpecField('physical'),
   };
 }

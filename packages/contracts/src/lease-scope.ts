@@ -1,5 +1,6 @@
 import type { DaemonResponse, LeaseBackend } from '@agent-device/kernel/contracts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isStringList } from '@agent-device/kernel/source-value';
 import { stripUndefined } from '@agent-device/kernel/record';
 import type { CloudProviderProfileFields } from './remote-config-fields.ts';
 import type { CommandFlags } from './command-flags.ts';
@@ -278,6 +279,7 @@ export const LEASE_DEVICE_SPEC_KEYS = [
   'imageTag',
   'deviceMode',
   'deviceBaseline',
+  'deviceNeeds',
   'physical',
 ] as const satisfies readonly (keyof CommandFlags & keyof LeaseDeviceSpec)[];
 
@@ -326,33 +328,28 @@ export type LeaseDeviceSpecReading = {
 
 /**
  * The one decision on what a device spec names, for the CLI, the SDK, MCP and the daemon alike.
- * Each key is named, not named, or invalid: a non-blank `osVersion`, `imageTag`, `deviceMode` or
- * `deviceBaseline` and `physical: true` are named, with the value as given;
- * an absent key, a blank string and
- * `physical: false` name nothing; any other type is invalid.
+ * Non-blank strings, a non-empty feature list and physical: true name spec keys.
+ * The backend validates the named values.
  */
 export function readLeaseDeviceSpec(
-  source:
-    | {
-        osVersion?: unknown;
-        imageTag?: unknown;
-        deviceMode?: unknown;
-        deviceBaseline?: unknown;
-        physical?: unknown;
-      }
-    | undefined,
+  source: Partial<Record<LeaseDeviceSpecKey, unknown>> | undefined,
 ): LeaseDeviceSpecReading {
-  const spec: Record<string, string | boolean> = {};
+  const spec: LeaseDeviceSpec = {};
   const invalidKeys: LeaseDeviceSpecKey[] = [];
   for (const key of LEASE_DEVICE_SPEC_KEYS) {
     const value = source?.[key];
     if (value === undefined) continue;
-    if (typeof value !== (key === 'physical' ? 'boolean' : 'string')) invalidKeys.push(key);
-    else if (value === true) spec[key] = true;
-    else if (typeof value === 'string' && value.trim()) spec[key] = value;
+    if (key === 'deviceNeeds') {
+      if (!isStringList(value)) invalidKeys.push(key);
+      else if (value.length > 0) spec[key] = value;
+    } else if (key === 'physical') {
+      if (typeof value !== 'boolean') invalidKeys.push(key);
+      else if (value) spec[key] = value;
+    } else if (typeof value !== 'string') invalidKeys.push(key);
+    else if (value.trim()) spec[key] = value;
   }
   const keys = LEASE_DEVICE_SPEC_KEYS.filter((key) => key in spec);
-  return { spec: spec as LeaseDeviceSpec, keys, invalidKeys };
+  return { spec, keys, invalidKeys };
 }
 
 /** The named spec of a client-side source, which refuses an invalid key before any request. */
@@ -399,14 +396,14 @@ function readLeaseDeviceBaseline(value: unknown): LeaseDevice['baseline'] {
 /** The refusal for a request whose device spec nothing on its path can honour. */
 export function deviceSpecUnsupportedError(
   keys: readonly string[],
-  message = 'This daemon cannot pick a device by OS version, image tag, device mode, baseline, or physical/virtual class.',
+  message = 'This daemon cannot pick a device by OS version, image tag, device mode, baseline, slim simulator features, or physical/virtual class.',
   details: Record<string, unknown> = {},
 ): AppError {
   return new AppError('UNSUPPORTED_OPERATION', message, {
     ...details,
     reason: LEASE_REASONS.deviceSpecUnsupported.reason,
     keys: [...keys],
-    hint: 'Drop --os, --image-tag, --device-mode, --device-baseline and --physical, or connect through a proxy whose backend picks devices by spec.',
+    hint: 'Drop --os, --image-tag, --device-mode, --device-baseline, --device-needs and --physical, or connect through a proxy whose backend picks devices by spec.',
   });
 }
 
@@ -414,7 +411,7 @@ export function deviceSpecUnsupportedError(
 export function deviceSpecInvalidError(keys: readonly string[]): AppError {
   return new AppError(
     'INVALID_ARGS',
-    'osVersion, imageTag, deviceMode and deviceBaseline take a string, and physical takes a boolean.',
+    'osVersion, imageTag, deviceMode and deviceBaseline take a string, deviceNeeds takes an array of strings, and physical takes a boolean.',
     { reason: LEASE_REASONS.deviceSpecInvalid.reason, keys: [...keys] },
   );
 }
@@ -519,7 +516,7 @@ export const LEASE_REASONS = {
   scopeMismatch: { reason: 'LEASE_SCOPE_MISMATCH' },
   // The lease was allocated with an owner scope that the request does not repeat.
   scopeRequired: { reason: 'LEASE_SCOPE_REQUIRED' },
-  // The request picks a device by OS version, image tag, device mode, baseline, or class, and nothing on its path honours a spec.
+  // The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec.
   deviceSpecUnsupported: { reason: 'device-spec-unsupported' },
   // A device-spec key was given a value of the wrong type.
   deviceSpecInvalid: { reason: 'device-spec-invalid' },

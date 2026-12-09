@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   deviceFieldsFromPublicPlatform,
   matchesDeviceNameSelector,
@@ -76,7 +77,7 @@ export async function resolveProxyLeaseState(options: {
     if (!options.leaseBackend) {
       throw new AppError(
         'INVALID_ARGS',
-        `${options.command} with --os, --image-tag, --device-mode, --device-baseline or --physical requires --platform or --lease-backend so the proxy backend knows which device family to pick from.`,
+        `${options.command} with --os, --image-tag, --device-mode, --device-baseline, --device-needs or --physical requires --platform or --lease-backend so the proxy backend knows which device family to pick from.`,
       );
     }
     return { state: options.state, allocateBySpec: true };
@@ -231,7 +232,11 @@ function assertLeaseSpecMatchesRequest(
   leased: ConnectionDeviceScope,
 ): void {
   const bound = recordedLeaseDeviceSpec(state, lease.leaseId)?.spec ?? {};
-  const conflicting = requestedKeys.filter((key) => requested[key] !== bound[key]);
+  const conflicting = requestedKeys.filter((key) =>
+    key === 'deviceNeeds'
+      ? !isDeepStrictEqual(new Set(requested.deviceNeeds), new Set(bound.deviceNeeds))
+      : requested[key] !== bound[key],
+  );
   if (conflicting.length === 0) return;
   throw new AppError(
     'INVALID_ARGS',

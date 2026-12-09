@@ -276,6 +276,7 @@ test('readLeaseDeviceSpec decides each key is named, not named, or invalid', () 
       imageTag: 'google_apis',
       deviceMode: 'full',
       deviceBaseline: 'logged-in',
+      deviceNeeds: ['push', 'future-feature'],
       physical: true,
     }),
     {
@@ -284,9 +285,10 @@ test('readLeaseDeviceSpec decides each key is named, not named, or invalid', () 
         imageTag: 'google_apis',
         deviceMode: 'full',
         deviceBaseline: 'logged-in',
+        deviceNeeds: ['push', 'future-feature'],
         physical: true,
       },
-      keys: ['osVersion', 'imageTag', 'deviceMode', 'deviceBaseline', 'physical'],
+      keys: ['osVersion', 'imageTag', 'deviceMode', 'deviceBaseline', 'deviceNeeds', 'physical'],
       invalidKeys: [],
     },
   );
@@ -299,6 +301,7 @@ test('readLeaseDeviceSpec decides each key is named, not named, or invalid', () 
       imageTag: '  ',
       deviceMode: '',
       deviceBaseline: ' ',
+      deviceNeeds: [],
       physical: false,
     }),
     notNamed,
@@ -309,12 +312,20 @@ test('readLeaseDeviceSpec decides each key is named, not named, or invalid', () 
       imageTag: null,
       deviceMode: true,
       deviceBaseline: 1,
+      deviceNeeds: ['push', 4],
       physical: 'yes',
     }),
     {
       spec: {},
       keys: [],
-      invalidKeys: ['osVersion', 'imageTag', 'deviceMode', 'deviceBaseline', 'physical'],
+      invalidKeys: [
+        'osVersion',
+        'imageTag',
+        'deviceMode',
+        'deviceBaseline',
+        'deviceNeeds',
+        'physical',
+      ],
     },
   );
   assert.deepEqual(readLeaseDeviceSpec({ osVersion: '18', physical: 1 }), {

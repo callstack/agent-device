@@ -101,6 +101,18 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'deviceNeeds',
+    names: ['--device-needs'],
+    type: 'stringList',
+    usageLabel: '--device-needs <feature,...>',
+    usageDescription:
+      'Proxy lease: slim simulator features to keep running, for example push,contacts',
+    inputDescription:
+      'Slim simulator features to keep running. The proxy backend validates the names.',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'physical',
     names: ['--physical'],
     type: 'boolean',

@@ -72,7 +72,7 @@ test('lease allocation sends the device spec and returns the device the backend 
   });
 });
 
-test('lease allocation sends the iOS simulator mode and returns the mode the backend granted', async () => {
+test('lease allocation sends the iOS simulator mode and feature names and returns the granted mode', async () => {
   const device = { model: 'iPhone 17 Pro', osVersion: '26.2', deviceMode: 'full', physical: false };
   const setup = createClientTransport(async (req) => ({
     ok: true,
@@ -95,10 +95,12 @@ test('lease allocation sends the iOS simulator mode and returns the mode the bac
     leaseBackend: 'ios-instance',
     leaseProvider: 'proxy',
     platform: 'ios',
-    deviceMode: 'full',
+    deviceMode: 'slim',
+    deviceNeeds: ['push', 'future-feature'],
   });
 
-  assert.equal(setup.calls[0]?.flags?.deviceMode, 'full');
+  assert.equal(setup.calls[0]?.flags?.deviceMode, 'slim');
+  assert.deepEqual(setup.calls[0]?.flags?.deviceNeeds, ['push', 'future-feature']);
   assert.deepEqual(lease.device, device);
 });
 

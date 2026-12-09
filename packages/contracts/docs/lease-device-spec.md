@@ -1,15 +1,16 @@
 # Lease device specifications
 
-A proxy lease can name a device spec beside platform, target, and device: `osVersion`, `imageTag`, `deviceMode`, `deviceBaseline`, and `physical` on `agent_device.lease.allocate`.
+A proxy lease can name a device spec beside platform, target, and device: `osVersion`, `imageTag`, `deviceMode`, `deviceBaseline`, `deviceNeeds`, and `physical` on `agent_device.lease.allocate`.
 Only a backend in front of the daemon, such as simlock, can pick a device by these keys.
 A daemon cannot pick by them.
 If a daemon ignored them, a request would run on a device that it did not ask for.
-Thus, a daemon refuses every request that names a non-blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline`, or `physical: true`, before admission and before a lease is recorded.
+Thus, a daemon refuses every request that names a non-blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline`, a non-empty `deviceNeeds` list, or `physical: true`, before admission and before a lease is recorded.
 The refusal is `UNSUPPORTED_OPERATION` with `details.reason: 'device-spec-unsupported'` and `details.keys`.
 This applies to a local daemon and to a daemon behind `agent-device proxy`.
 A blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline` and `physical: false` name nothing, so a daemon accepts them.
 `deviceMode` (`slim` or `full`) chooses how much of an iOS simulator the backend keeps running; the backend validates the value.
 `deviceBaseline` names a saved, prepared device state that the backend restores on the leased device; the backend validates the name.
+`deviceNeeds` lists the features a slim simulator must keep running. An empty list names no features. The backend validates the names.
 A named value is used as given, without trimming.
 A value of another type is refused with `INVALID_ARGS`, `details.reason: 'device-spec-invalid'`, and `details.keys`.
 `readLeaseDeviceSpec` is the one decision on these rules, for CLI flags, the SDK, MCP, and the daemon.
@@ -27,5 +28,6 @@ A lease that reports no mode is accepted, but the mode is not confirmed.
 A backend reports a restored baseline as `lease.device.baseline` (`name`, and `version`, a positive integer).
 For a new lease allocated with `deviceBaseline`, a reported `baseline.name` that is not the requested name has the same result as a missing `lease.device`.
 For a later command on a live lease, every spec key the command names must equal the value used to allocate the lease.
+For `deviceNeeds`, feature names can appear in any order.
 If a named key differs, the command fails with `CONNECTION_DEVICE_CONFLICT`.
 A key the command omits keeps the lease's value.

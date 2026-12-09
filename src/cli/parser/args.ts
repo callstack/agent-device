@@ -338,6 +338,9 @@ function parseFlagValue(
     throw new AppError('INVALID_ARGS', `Flag ${token} requires a value.`);
   }
 
+  if (definition.type === 'stringList') {
+    return { value: value === '' ? [] : value.split(','), consumeNext: inlineValue === undefined };
+  }
   if (definition.type === 'string') {
     return { value, consumeNext: inlineValue === undefined };
   }

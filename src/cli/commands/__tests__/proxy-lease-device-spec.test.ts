@@ -24,6 +24,7 @@ vi.mock('@agent-device/react-native', async (importOriginal) => ({
   stopMetroTunnel: vi.fn(),
 }));
 
+import { parseArgs } from '../../parser/args.ts';
 import { materializeRemoteConnectionForCommand } from '../connection-runtime.ts';
 import {
   readActiveConnectionState,
@@ -69,6 +70,7 @@ test('proxy open by device spec sends the spec on allocate without listing devic
     imageTag: 'google_apis',
     deviceMode: 'full',
     deviceBaseline: 'logged-in',
+    deviceNeeds: ['push', 'contacts', 'future-feature'],
     physical: true,
   };
   const grantedDevice: LeaseDevice = {
@@ -80,7 +82,13 @@ test('proxy open by device spec sends the spec on allocate without listing devic
   const materialized = await materializeRemoteConnectionForCommand({
     host: createTestHostEnvironment(),
     command: 'open',
-    flags: { ...flags, device: 'iPhone 17 Pro', ...spec },
+    flags: {
+      ...flags,
+      device: 'iPhone 17 Pro',
+      ...spec,
+      deviceNeeds: parseArgs(['open', 'MyApp', '--device-needs', 'push,contacts,future-feature'])
+        .flags.deviceNeeds,
+    },
     client: createTestClient({
       listDevices: unexpectedCommandCall,
       allocate: async (request) => {
@@ -99,7 +107,7 @@ test('proxy open by device spec sends the spec on allocate without listing devic
   // The leased device is named by its identity from here on; the spec does not reach the command.
   assert.equal(materialized.flags.udid, 'SIM-REMOTE');
   for (const key of LEASE_DEVICE_SPEC_KEYS) {
-    assert.equal(requests[0]?.[key], spec[key]);
+    assert.deepEqual(requests[0]?.[key], spec[key]);
     assert.equal(materialized.flags[key], undefined);
   }
   const state = readRemoteConnectionState({ stateDir, session: 'adc-proxy' });
@@ -475,14 +483,18 @@ test('a later open on a live spec lease is served when it names the same spec', 
   const { tempRoot, flags } = proxyWorkspace('agent-device-proxy-device-spec-same-', {
     leaseId: 'lease-1',
     deviceKey: 'ios:mobile:SIM-REMOTE',
-    leaseDeviceSpec: { leaseId: 'lease-1', spec: { osVersion: '>=26' }, device: GRANTED_DEVICE },
+    leaseDeviceSpec: {
+      leaseId: 'lease-1',
+      spec: { osVersion: '>=26', deviceNeeds: ['push', 'contacts'] },
+      device: GRANTED_DEVICE,
+    },
   });
   const heartbeats: string[] = [];
 
   const materialized = await materializeRemoteConnectionForCommand({
     host: createTestHostEnvironment(),
     command: 'open',
-    flags: { ...flags, osVersion: '>=26' },
+    flags: { ...flags, osVersion: '>=26', deviceNeeds: ['contacts', 'push'] },
     client: renewingClient(heartbeats),
   });
 
@@ -490,6 +502,19 @@ test('a later open on a live spec lease is served when it names the same spec', 
   assert.equal(materialized.flags.udid, 'SIM-REMOTE');
   assert.equal(materialized.flags.osVersion, undefined);
   assert.deepEqual(materialized.leaseDevice, GRANTED_DEVICE);
+  await assert.rejects(
+    materializeRemoteConnectionForCommand({
+      host: createTestHostEnvironment(),
+      command: 'open',
+      flags: { ...flags, deviceNeeds: ['photos'] },
+      client: renewingClient([]),
+    }),
+    (error: AppError) => {
+      assert.equal(error.details?.reason, 'CONNECTION_DEVICE_CONFLICT');
+      assert.deepEqual(error.details?.keys, ['deviceNeeds']);
+      return true;
+    },
+  );
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
@@ -749,6 +774,7 @@ test('connect proxy stores the device spec as profile defaults like platform and
         imageTag: 'google_apis_playstore',
         deviceMode: 'full',
         deviceBaseline: 'logged-in',
+        deviceNeeds: ['push', 'photos'],
         physical: true,
       },
       client: createTestClient(),
@@ -766,6 +792,7 @@ test('connect proxy stores the device spec as profile defaults like platform and
   assert.equal(generated.imageTag, 'google_apis_playstore');
   assert.equal(generated.deviceMode, 'full');
   assert.equal(generated.deviceBaseline, 'logged-in');
+  assert.deepEqual(generated.deviceNeeds, ['push', 'photos']);
   assert.equal(generated.physical, true);
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -787,6 +814,7 @@ test('connect proxy stores no default for a spec key that names nothing', async 
         imageTag: ' ',
         deviceMode: '',
         deviceBaseline: ' ',
+        deviceNeeds: [],
         physical: false,
       },
       client: createTestClient(),

@@ -1,13 +1,17 @@
 import { AppError } from '@agent-device/kernel/errors';
 
 export type SourceValueDefinition = {
-  type: 'boolean' | 'int' | 'number' | 'enum' | 'string' | 'booleanOrString';
+  type: 'boolean' | 'int' | 'number' | 'enum' | 'string' | 'stringList' | 'booleanOrString';
   multiple?: boolean;
   enumValues?: readonly string[];
   min?: number;
   max?: number;
   setValue?: unknown;
 };
+
+export function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
 
 const BOOLEAN_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
 const BOOLEAN_FALSE_VALUES = new Set(['0', 'false', 'no', 'off']);
@@ -53,6 +57,13 @@ export function parseSourceValue(
     throw new AppError(
       'INVALID_ARGS',
       `Invalid value for "${rawKey}" in ${sourceLabel}. Expected boolean or non-empty string.`,
+    );
+  }
+  if (definition.type === 'stringList') {
+    if (isStringList(value)) return value;
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid value for "${rawKey}" in ${sourceLabel}. Expected an array of strings.`,
     );
   }
   if (definition.type === 'string') {
