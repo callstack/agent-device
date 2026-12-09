@@ -263,7 +263,7 @@ Focus and visual truth:
     summary: 'React Native components, props/state/hooks, and render profiling',
     body: `agent-device help react-devtools
 
-Use this for React Native internals the accessibility tree cannot show: the component tree, a component's props, state, hooks, and owners, errors and warnings components logged while rendering, and render performance (slow renders, rerenders and their causes, commits over a 16 ms frame).
+Use this for React Native internals the accessibility tree cannot show: the component tree, a component's props and state (including the value a screen received, such as a parsed API response), hooks, and owners, errors and warnings components logged while rendering, and render performance (slow renders, rerenders and their causes, commits over a 16 ms frame).
 
 Components:
   agent-device react-devtools tree [@ref|Name] [--depth 8] [--limit 60]
@@ -283,7 +283,8 @@ Connection:
 
 Component inspection:
   Start with find <part of a name> or tree; both print @c refs. Wrapper chains such as providers collapse onto one line, and three or more consecutive siblings with identical subtrees, such as list rows, collapse into one line with a count; run tree @ref to open a branch.
-  inspect takes an @c ref, or a name only one mounted component has. It prints the owners that rendered it, its props, state, hooks (custom hooks list the hooks they call), and what it logged while rendering. Deep values print as short previews.
+  inspect takes an @c ref, or a name only one mounted component has. It prints the owners that rendered it, its props, state, hooks (custom hooks list the hooks they call), and what it logged while rendering. It fetches up to 8 nested objects or arrays one level deeper, so a nested value such as a parsed API response prints its fields; deeper values print as short previews.
+  When a screen shows a wrong value, inspect the screen component: the state or props it rendered from show the value it received.
   errors lists the mounted components that logged console errors or warnings while rendering, with the messages. When the app's React DevTools backend does not attribute every log to a component, as on React Native 0.74 and 0.76, errors says its list can be incomplete; check logs as well.
   Refs are DevTools element ids: they change when a component remounts or the app reloads, so find again after either.
   With a React DevTools window connected to the app, tree, find, errors, and inspect by name fail with tree-unavailable; close it and reload the app.

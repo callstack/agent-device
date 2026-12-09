@@ -627,6 +627,8 @@ test('usageForCommand resolves react-native help topic', async () => {
   assert.match(help, /verifies the overlay is gone with a fresh post-dismiss snapshot -i/);
   assert.match(help, /Do not use a plain snapshot after dismiss-overlay/);
   assert.doesNotMatch(help, /runtime eval --expr/);
+  assert.match(help, /Wrong or stale value:/);
+  assert.match(help, /agent-device react-devtools inspect @c12/);
   assert.match(help, /Read JS values with help cdp/);
   assert.match(help, /debuggable builds on a local simulator or emulator, not a remote lease/);
   assert.match(help, /iOS: Library\/Application Support\/<bundle-id>\/RCTAsyncLocalStorage_V1/);

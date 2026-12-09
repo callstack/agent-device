@@ -1,11 +1,13 @@
 import type { NetworkDump } from '@agent-device/contracts/network-traffic';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import {
   mergeNetworkScans,
   readRecentNetworkTrafficFromText,
   type NetworkScan,
 } from '@agent-device/capture-kit';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
 import { backendForAppleDevice } from '../logs/backend.ts';
@@ -28,7 +30,8 @@ export async function dumpAppleNetworkTraffic(
   const notes: string[] = [];
   if (canRecoverSimulator(device, input, scan.dump)) {
     const recovery = await recoverSimulatorTraffic(host, device, input, recent.path, signal);
-    if (recovery) scan = mergeRecoveredTraffic(notes, scan, recovery, input.maxEntries);
+    if (recovery === 'timed-out') notes.push(RECOVERY_TIMED_OUT_NOTE);
+    else if (recovery) scan = mergeRecoveredTraffic(notes, scan, recovery, input.maxEntries);
   }
   appendLifecycleNote(notes, device, input);
   appendUnnamedRequestNote(notes, scan.dump);
@@ -88,7 +91,7 @@ async function recoverSimulatorTraffic(
   input: NetworkDumpInput,
   appLogPath: string,
   signal: AbortSignal,
-): Promise<{ scan: NetworkScan; lineCount: number } | undefined> {
+): Promise<{ scan: NetworkScan; lineCount: number } | 'timed-out' | undefined> {
   const startedAt = input.appLogSnapshot?.startedAt;
   const args = scopeSimctlArgsForDevice(device, [
     'spawn',
@@ -104,10 +107,16 @@ async function recoverSimulatorTraffic(
       ? ['--start', `@${Math.floor(startedAt / 1000)}`]
       : ['--last', '5m']),
   ]);
-  const result = await host.appleTools.run(
-    { tool: 'simctl', args, allowFailure: true, timeoutMs: 4_000 },
-    signal,
-  );
+  let result: HostCommandResult;
+  try {
+    result = await host.appleTools.run(
+      { tool: 'simctl', args, allowFailure: true, timeoutMs: 4_000 },
+      signal,
+    );
+  } catch (error) {
+    if (isCommandTimeoutError(error)) return 'timed-out';
+    throw error;
+  }
   if (result.exitCode !== 0 || !result.stdout.trim()) return undefined;
   const lines = result.stdout
     .split('\n')
@@ -127,6 +136,9 @@ async function recoverSimulatorTraffic(
     lineCount: lines.length,
   };
 }
+
+const RECOVERY_TIMED_OUT_NOTE =
+  'The iOS simulator log history (simctl log show) did not answer within 4 s, so this dump covers only the live session app log.';
 
 function buildPredicate(appBundleId: string): string {
   const value = appBundleId.replaceAll('\\', String.raw`\\`).replaceAll('"', String.raw`\"`);
@@ -180,12 +192,15 @@ function appendLifecycleNote(notes: string[], device: DeviceInfo, input: Network
   }
 }
 
+const READ_RESPONSE_VALUE_HINT =
+  'The app log holds no response bodies. For a React Native app, read the value a screen received with react-devtools find <Screen>, then react-devtools inspect @c<id> (help react-devtools).';
+
 function noEntriesNote(device: DeviceInfo): string {
   if (isIosFamily(device) && device.kind === 'simulator') {
-    return 'No HTTP(s) entries were found in recent iOS simulator app logs. If the app only emits non-HTTP diagnostics, inspect logs path or add app-side URLSession/network logging for per-request timing and payload details.';
+    return `No HTTP(s) entries were found in recent iOS simulator app logs. If the app only emits non-HTTP diagnostics, inspect logs path or add app-side URLSession/network logging for per-request timing and payload details. ${READ_RESPONSE_VALUE_HINT}`;
   }
   if (isIosFamily(device)) {
-    return 'No HTTP(s) entries were found in recent iOS device app logs. iOS network dump only sees what the app emits into Unified Logging for this process.';
+    return `No HTTP(s) entries were found in recent iOS device app logs. iOS network dump only sees what the app emits into Unified Logging for this process. ${READ_RESPONSE_VALUE_HINT}`;
   }
   return 'No HTTP(s) entries were found in recent session app logs.';
 }

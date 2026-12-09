@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
 import { dumpAppleNetworkTraffic } from './runtime.ts';
 
 const simulator: DeviceInfo = {
@@ -105,6 +106,25 @@ test('preserves the simulator no-HTTP explanation after recovery returns app lin
   expect(result.notes).toEqual([
     expect.stringContaining('none looked like HTTP traffic'),
     expect.stringContaining('No HTTP(s) entries were found in recent iOS simulator app logs'),
+  ]);
+});
+
+test('a simulator log history that times out degrades the dump instead of failing it', async () => {
+  const runSimctl = vi.fn(async () => {
+    throw new AppError('COMMAND_FAILED', 'xcrun timed out after 4000ms', { timeoutMs: 4_000 });
+  });
+  const result = await dumpAppleNetworkTraffic(
+    host({ runSimctl }),
+    simulator,
+    input({ appLogSnapshot: { state: 'active', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toEqual([]);
+  expect(result.notes).toEqual([
+    expect.stringContaining('did not answer within 4 s'),
+    expect.stringContaining('react-devtools inspect @c<id>'),
   ]);
 });
 
