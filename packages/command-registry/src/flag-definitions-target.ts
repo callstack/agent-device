@@ -106,7 +106,7 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'stringList',
     usageLabel: '--device-needs <feature,...>',
     usageDescription:
-      'Proxy lease: slim simulator features to keep running, for example push,contacts',
+      'Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend',
     inputDescription:
       'Slim simulator features to keep running. The proxy backend validates the names.',
     projectConfig: false,

@@ -339,17 +339,29 @@ export function readLeaseDeviceSpec(
   for (const key of LEASE_DEVICE_SPEC_KEYS) {
     const value = source?.[key];
     if (value === undefined) continue;
-    if (key === 'deviceNeeds') {
-      if (!isStringList(value)) invalidKeys.push(key);
-      else if (value.length > 0) spec[key] = value;
-    } else if (key === 'physical') {
-      if (typeof value !== 'boolean') invalidKeys.push(key);
-      else if (value) spec[key] = value;
-    } else if (typeof value !== 'string') invalidKeys.push(key);
-    else if (value.trim()) spec[key] = value;
+    if (!applyLeaseDeviceSpecValue(spec, key, value)) invalidKeys.push(key);
   }
   const keys = LEASE_DEVICE_SPEC_KEYS.filter((key) => key in spec);
   return { spec, keys, invalidKeys };
+}
+
+// Returns false only for invalid types. Empty values leave the spec unchanged.
+function applyLeaseDeviceSpecValue(
+  spec: LeaseDeviceSpec,
+  key: LeaseDeviceSpecKey,
+  value: unknown,
+): boolean {
+  if (key === 'deviceNeeds') {
+    if (!isStringList(value)) return false;
+    if (value.length > 0) spec[key] = value;
+  } else if (key === 'physical') {
+    if (typeof value !== 'boolean') return false;
+    if (value) spec[key] = value;
+  } else {
+    if (typeof value !== 'string') return false;
+    if (value.trim()) spec[key] = value;
+  }
+  return true;
 }
 
 /** The named spec of a client-side source, which refuses an invalid key before any request. */

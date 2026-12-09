@@ -817,7 +817,7 @@ These reasons can come from more than one command.
 | `LEASE_NOT_FOUND` | The lease that the request names is not active. |
 | `LEASE_SCOPE_MISMATCH` | The lease does not match the tenant, run, backend, provider, device, or client of the request. |
 | `LEASE_SCOPE_REQUIRED` | The lease was allocated with an owner scope that the request does not repeat. |
-| `device-spec-unsupported` | The request picks a device by OS version, image tag, device mode, baseline, or class, and nothing on its path honours a spec. |
+| `device-spec-unsupported` | The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec. |
 | `device-spec-invalid` | A device-spec key was given a value of the wrong type. |
 | `provider-instance-ended` | The device instance behind the lease ended outside the daemon, which ends the lease with it. |
 | `DEVICE_LEASE_BUSY` | Another lease, or this tenant run, already holds the device; retry after that lease is released or expires. |

@@ -185,7 +185,7 @@ Aliases: `launch`, `relaunch`.
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
-| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 | `--surface app\|frontmost-app\|desktop\|menubar` | macOS session surface for open (defaults to app) |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
@@ -1588,7 +1588,7 @@ agent-device install <path> | install <app> <path> [--os <version|range>] [--ima
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
-| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Install and reinstall an app](/docs/capabilities#apps-and-devices).
@@ -1625,7 +1625,7 @@ agent-device reinstall <app> <path> [--os <version|range>] [--image-tag <tag>] [
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
-| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Install and reinstall an app](/docs/capabilities#apps-and-devices).
@@ -1658,7 +1658,7 @@ agent-device uninstall <app> [--os <version|range>] [--image-tag <tag>] [--devic
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
-| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Uninstall an app](/docs/capabilities#apps-and-devices).
@@ -2686,7 +2686,7 @@ agent-device connect [provider] [--remote-config <path>] [--daemon-base-url <url
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
-| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Exact behavior: `agent-device help connect`.
