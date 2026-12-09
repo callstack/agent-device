@@ -85,9 +85,9 @@ export function parseSourceValue(
     }
     return value;
   }
-  const parsed =
-    typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
+  const parsed = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   if (
+    typeof parsed !== 'number' ||
     !Number.isFinite(parsed) ||
     (definition.type === 'int' && !Number.isInteger(parsed)) ||
     (typeof definition.min === 'number' && parsed < definition.min) ||
