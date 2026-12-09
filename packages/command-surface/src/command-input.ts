@@ -301,6 +301,8 @@ function buildOptionField(definition: FlagDefinition): CommandField<unknown> {
       return integerField(description, bounds) as CommandField<unknown>;
     case 'number':
       return numberField(description, bounds) as CommandField<unknown>;
+    case 'stringList':
+      return stringArrayField(description) as CommandField<unknown>;
     case 'string':
       return stringField(description) as CommandField<unknown>;
     case 'enum':
@@ -426,6 +428,9 @@ export function leaseDeviceSpecFields() {
     imageTag: leaseDeviceSpecField('imageTag'),
     deviceMode: leaseDeviceSpecField('deviceMode'),
     deviceBaseline: leaseDeviceSpecField('deviceBaseline'),
+    deviceNeeds: retiredField(
+      'deviceNeeds is only supported during lease allocation. Pass it to leases.allocate or use --device-needs with a CLI proxy connection.',
+    ),
     physical: leaseDeviceSpecField('physical'),
   };
 }

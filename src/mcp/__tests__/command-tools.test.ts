@@ -964,6 +964,24 @@ test('MCP forwards noRecord from a press tool call through to the executed comma
 // key before the daemon writers could refuse it, returning native-size
 // success. The retired-field seam must refuse at projection, before any
 // client method or transport is reached.
+test('ordinary MCP app tools hide and refuse deviceNeeds with allocation guidance', async () => {
+  const executor = createCommandToolExecutor({ createClient: () => ({}) as AgentDeviceClient });
+  for (const name of ['open', 'install', 'reinstall', 'uninstall']) {
+    const tool = listCommandTools({ outputSchemas: true }).find(
+      (candidate) => candidate.name === name,
+    );
+    assert.ok(tool);
+    assert.equal('deviceNeeds' in (tool.inputSchema.properties ?? {}), false);
+    const result = await executor.execute(name, {
+      app: 'MyApp',
+      ...(name === 'install' || name === 'reinstall' ? { appPath: 'MyApp.app' } : {}),
+      deviceNeeds: ['photos'],
+    });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0]?.text ?? '', /during lease allocation/);
+  }
+});
+
 test('MCP screenshot refuses the removed maxSize input with migration guidance', async () => {
   const executor = createCommandToolExecutor({
     createClient: () => ({}) as AgentDeviceClient,

@@ -75,6 +75,7 @@ export type CliFlags = CloudProviderProfileFields &
     imageTag?: string;
     deviceMode?: string;
     deviceBaseline?: string;
+    deviceNeeds?: string[];
     physical?: boolean;
     stale?: boolean;
     iosSimulatorDeviceSet?: string;

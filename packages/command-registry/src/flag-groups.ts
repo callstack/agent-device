@@ -40,6 +40,7 @@ export const LEASE_DEVICE_SPEC_FLAGS = flagKeys(
   'imageTag',
   'deviceMode',
   'deviceBaseline',
+  'deviceNeeds',
   'physical',
 ) satisfies typeof LEASE_DEVICE_SPEC_KEYS;
 export const REPEATED_TOUCH_FLAGS = flagKeys(

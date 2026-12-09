@@ -34,7 +34,7 @@ import {
   stopMetroCleanup,
   willPrepareRuntime,
 } from './connection-metro-runtime.ts';
-import { grantedLeaseDevice } from './proxy-lease-device.ts';
+import { acceptsLeaseDeviceSpec, grantedLeaseDevice } from './proxy-lease-device.ts';
 
 export async function materializeRemoteConnectionForCommand(options: {
   host: HostEnvironment;
@@ -74,6 +74,8 @@ export async function materializeRemoteConnectionForCommand(options: {
     ...flags,
     remoteConfig: remoteConfig.resolvedPath,
   };
+  // Profile defaults can reach this merge through both inputs; CLI flag validation already ran.
+  if (!acceptsLeaseDeviceSpec(command)) delete mergedFlags.deviceNeeds;
   const existingState = readRemoteConnectionState({
     stateDir,
     session: mergedFlags.session ?? 'default',
