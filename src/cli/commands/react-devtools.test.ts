@@ -2,7 +2,7 @@ import { afterEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { runReactDevtoolsCommand } from './react-devtools.ts';
 
 afterEach(() => vi.restoreAllMocks());
@@ -37,6 +37,7 @@ for (const json of [false, true]) {
     const code = await runReactDevtoolsCommand(['profile', 'commit'], {
       stateDir,
       session: 'qa',
+      host: createTestHostEnvironment(),
       flags: { json },
     });
     assert.equal(code, 0);
@@ -51,7 +52,11 @@ for (const json of [false, true]) {
 
 test('unknown commands preserve the package error at the CLI adapter', async () => {
   await assert.rejects(
-    runReactDevtoolsCommand(['unknown'], { stateDir: '/unused', session: 'qa' }),
+    runReactDevtoolsCommand(['unknown'], {
+      stateDir: '/unused',
+      session: 'qa',
+      host: createTestHostEnvironment(),
+    }),
     { code: 'INVALID_ARGS', message: 'Unknown react-devtools command: unknown.' },
   );
 });

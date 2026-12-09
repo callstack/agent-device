@@ -647,6 +647,7 @@ function metroAppTargetFromOpen(
     deviceId: device.id,
     ...(device.kind ? { deviceKind: device.kind } : {}),
     appId: appBundleId,
+    ...(device.ios?.simulatorSetPath ? { simulatorSetPath: device.ios.simulatorSetPath } : {}),
     ...(hostedLocally === undefined ? {} : { hostedLocally }),
   };
 }
