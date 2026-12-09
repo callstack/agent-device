@@ -128,7 +128,7 @@ const readWorkflow = (file: string) =>
 // packed, by ID, and never through actions/download-artifact, which extracts without a path
 // containment check. Planned-source code can change APK bytes but cannot read the key.
 test.each([
-  ['release.yml', 'sign-helpers', ['compile-helpers', 'build'], true],
+  ['release.yml', 'sign-helpers', ['compile-helpers', 'build', 'android-snapshot-helper'], true],
   [
     'release-android-snapshot-helper.yml',
     'sign-helper',
@@ -211,6 +211,33 @@ test('the release build packages the signer output by artifact ID', () => {
     '${{ needs.sign-helpers.outputs.artifact_id }}',
   );
   expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe('1');
+});
+
+// A rerun can be dispatched from any branch, so both source checkouts follow the requested tag.
+test('the snapshot helper rerun builds and packages the requested tag', () => {
+  const { jobs } = readWorkflow('release-android-snapshot-helper.yml');
+  const sourceRef = (name: string) =>
+    jobs[name]?.steps?.find((step) => step.name === 'Checkout')?.with?.ref;
+  expect(sourceRef('compile-helper')).toBe('refs/tags/${{ inputs.release_tag }}');
+  expect(sourceRef('publish-android-snapshot-helper')).toBe(
+    '${{ needs.compile-helper.outputs.commit }}',
+  );
+});
+
+// A called workflow's jobs get no environment secret unless the caller passes secrets, so the stable
+// release publishes the snapshot helper that its own signer signed instead of signing it again.
+test.each([
+  ['release.yml', 'android-snapshot-helper', 'sign-helpers'],
+  ['release-android-snapshot-helper.yml', 'publish-android-snapshot-helper', 'sign-helper'],
+])('%s: %s publishes the %s output', (file, publisherName, signerName) => {
+  const publisher = readWorkflow(file).jobs[publisherName];
+  expect(publisher?.uses).toBeUndefined();
+  expect(publisher?.needs).toContain(signerName);
+  const publish = publisher?.steps?.find((step) =>
+    step.uses?.endsWith('/.github/actions/publish-android-snapshot-helper'),
+  );
+  expect(publish?.with?.['artifact-id']).toBe(`\${{ needs.${signerName}.outputs.artifact_id }}`);
+  expect(publish?.with?.certificate).toBe(`\${{ needs.${signerName}.outputs.certificate }}`);
 });
 
 test.each([
