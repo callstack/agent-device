@@ -63,6 +63,8 @@ export async function activateAndroidTestIme(
   );
 }
 
+class PreInstallImeReadError extends Error {}
+
 function androidTestImeUnavailableOutcome(error: unknown): AndroidTestImeActivationResult {
   // `normalizeError` always resolves a hint, defaulting per code, so the curated one is read off
   // the error itself: only curated advice earns a field of its own in the caller's log.
@@ -83,19 +85,30 @@ async function activateAndroidTestImeAfterStartupRecovery(
   const adbProvider = resolveAndroidAdbProvider(device);
   const deviceKey = getAndroidImeHelperDeviceKey(device);
 
-  // Reinstalling the active helper lets Android pick a fallback keyboard, which must not
-  // replace the recorded user keyboard as the restore target.
-  const imeBeforeInstall = await readAndroidDefaultInputMethodSetting(adb);
-  // The acquisition seam, and the only step whose failure is an outcome rather than a rejection.
   let artifact: Awaited<ReturnType<typeof selectAndroidImeHelperArtifact>>;
-  let preserveRestoreTargetAfterInstall: boolean;
+  let preserveRestoreTargetAfterInstall = false;
   try {
     artifact = await selectAndroidImeHelperArtifact(adbProvider);
-    const decision = await ensureAndroidImeHelper({ adb, adbProvider, artifact, deviceKey });
-    preserveRestoreTargetAfterInstall =
-      decision.installed &&
-      (imeBeforeInstall === undefined || imeBeforeInstall === artifact.manifest.serviceComponent);
+    await ensureAndroidImeHelper({
+      adb,
+      adbProvider,
+      artifact,
+      deviceKey,
+      beforeInstall: async () => {
+        const previousIme = await readAndroidDefaultInputMethodSetting(adb).catch(
+          (cause: unknown) => {
+            throw new PreInstallImeReadError('Could not read the pre-install default IME', {
+              cause,
+            });
+          },
+        );
+        // Replacing an active helper can make Android select a fallback keyboard.
+        preserveRestoreTargetAfterInstall =
+          previousIme === undefined || previousIme === artifact.manifest.serviceComponent;
+      },
+    });
   } catch (error) {
+    if (error instanceof PreInstallImeReadError) throw error.cause;
     return androidTestImeUnavailableOutcome(error);
   }
   const { manifest } = artifact;
