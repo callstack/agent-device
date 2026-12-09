@@ -388,6 +388,7 @@ export function readLeaseDevice(value: unknown): LeaseDevice | undefined {
     osVersion,
     ...(imageTag ? { imageTag } : {}),
     ...(deviceMode ? { deviceMode } : {}),
+    ...(isStringList(record.needs) ? { needs: record.needs } : {}),
     ...(baseline ? { baseline } : {}),
     physical: record.physical,
   };
@@ -403,6 +404,50 @@ function readLeaseDeviceBaseline(value: unknown): LeaseDevice['baseline'] {
     return undefined;
   }
   return { name, version };
+}
+
+// Why the connection a live session already holds refuses the device or platform this request
+// names. `connect --force` replaces the whole connection, the one recovery every row shares.
+export const CONNECTION_SCOPE_REASONS = {
+  // The connection is bound to another device, or its lease was allocated by another device spec;
+  // `details.keys` names the disagreeing keys, and is present only for a device-spec mismatch.
+  device: { reason: 'CONNECTION_DEVICE_CONFLICT' },
+  // The connection is bound to another platform, or the request names one its lease backend does not rent.
+  platform: { reason: 'CONNECTION_PLATFORM_CONFLICT' },
+} as const satisfies ReasonTable<'remote connection'>;
+
+/** Check a non-empty feature request against the backend grant or an already recorded lease. */
+export function leaseDeviceNeedsError(
+  requested: readonly string[] | undefined,
+  confirmed: readonly string[] | undefined,
+  reused: boolean,
+  details: Record<string, unknown> = {},
+): AppError | undefined {
+  if (!requested?.length) return undefined;
+  if (confirmed && sameFeatureSet(requested, confirmed)) return undefined;
+  if (reused && confirmed !== undefined) {
+    return new AppError(
+      'INVALID_ARGS',
+      'The existing lease keeps a different set of simulator features.',
+      {
+        ...details,
+        reason: CONNECTION_SCOPE_REASONS.device.reason,
+        keys: ['deviceNeeds'],
+        deviceSpec: { deviceNeeds: confirmed },
+        requestedDeviceSpec: { deviceNeeds: requested },
+      },
+    );
+  }
+  return deviceSpecUnsupportedError(
+    ['deviceNeeds'],
+    'The backend did not confirm the requested simulator features.',
+    details,
+  );
+}
+
+function sameFeatureSet(requested: readonly string[], confirmed: readonly string[]): boolean {
+  const values = new Set(confirmed);
+  return new Set(requested).size === values.size && requested.every((name) => values.has(name));
 }
 
 /** The refusal for a request whose device spec nothing on its path can honour. */

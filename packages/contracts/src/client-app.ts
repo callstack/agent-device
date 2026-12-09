@@ -50,14 +50,14 @@ export type DeviceSelectionMetadata = {
 
 export type AppInstallOptions = AgentDeviceRequestOverrides &
   AgentDeviceSelectionOptions &
-  LeaseDeviceSpec & {
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> & {
     app?: string;
     appPath: string;
   };
 
 export type AppDeployOptions = AgentDeviceRequestOverrides &
   AgentDeviceSelectionOptions &
-  LeaseDeviceSpec & {
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> & {
     app: string;
     appPath: string;
   };
@@ -74,7 +74,7 @@ export type AppDeployResult = {
 
 export type AppOpenOptions = AgentDeviceRequestOverrides &
   AgentDeviceSelectionOptions &
-  LeaseDeviceSpec &
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> &
   PostGestureStabilizationOptions & {
     app?: string;
     url?: string;
@@ -219,7 +219,7 @@ export type AppPushOptions = DeviceCommandBaseOptions & {
 };
 
 export type AppUninstallOptions = DeviceCommandBaseOptions &
-  LeaseDeviceSpec & {
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> & {
     app: string;
   };
 

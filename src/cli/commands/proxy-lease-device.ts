@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import {
   deviceFieldsFromPublicPlatform,
   matchesDeviceNameSelector,
@@ -12,9 +11,11 @@ import {
   type ConnectionDeviceScope,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import {
+  CONNECTION_SCOPE_REASONS,
   deviceSpecUnsupportedError,
+  leaseDeviceNeedsError,
   LEASE_DEVICE_SPEC_KEYS,
   LEASE_REASONS,
   requireLeaseDeviceSpec,
@@ -35,23 +36,13 @@ const proxyLeaseAllocatingDaemonCommands: ReadonlySet<string> = new Set([
   INTERNAL_COMMANDS.installSource,
 ]);
 
-type MaterializedLease = { lease: Lease; acquired: boolean };
+type MaterializedLease = { lease: Lease; allocated: boolean };
 
 export type ResolvedLeaseState = {
   state: RemoteConnectionState;
   /** The allocation names no device; the device comes from the lease the daemon returns. */
   allocateBySpec?: boolean;
 };
-
-// Why the connection a live session already holds refuses the device or platform this request
-// names. `connect --force` replaces the whole connection, the one recovery every row shares.
-export const CONNECTION_SCOPE_REASONS = {
-  // The connection is bound to another device, or its lease was allocated by another device spec;
-  // `details.keys` names the disagreeing keys, and is present only for a device-spec mismatch.
-  device: { reason: 'CONNECTION_DEVICE_CONFLICT' },
-  // The connection is bound to another platform, or the request names one its lease backend does not rent.
-  platform: { reason: 'CONNECTION_PLATFORM_CONFLICT' },
-} as const satisfies ReasonTable<'remote connection'>;
 
 /**
  * Decides which device a proxy lease is for. A request with an exact identity and no device spec
@@ -141,16 +132,14 @@ export async function bindLeaseNamedDevice(options: {
   allocateByDeviceKey(state: RemoteConnectionState, flags: CliFlags): Promise<MaterializedLease>;
 }): Promise<{ state: RemoteConnectionState; materialized: MaterializedLease }> {
   const { client, flags, materialized, leaseLedger } = options;
-  const { lease, acquired } = materialized;
+  const { lease, allocated } = materialized;
   const { spec, keys: specKeys } = requireLeaseDeviceSpec(flags);
   const leased = parseConnectionDeviceKey(lease.deviceKey);
-  if (acquired && specKeys.length > 0 && (!leased || !leaseHonoursSpec(lease, spec))) {
-    throw await refuseUnhonouredSpecLease(leaseLedger, options.state, lease, specKeys);
-  }
+  await assertConfirmedLeaseSpec(options.state, materialized, leaseLedger, leased, spec, specKeys);
   if (leased) {
     const identityConflict = leasedIdentityConflict(options.state, flags, leased);
     if (identityConflict) throw await releaseRefusedLease(leaseLedger, lease, identityConflict);
-    if (!acquired) {
+    if (!allocated) {
       assertLeaseSpecMatchesRequest(options.state, lease, spec, specKeys, leased);
       await assertLeasedDeviceMatchesRequest(client, options.state, flags, leased);
     }
@@ -162,14 +151,14 @@ export async function bindLeaseNamedDevice(options: {
         deviceKey: buildConnectionDeviceKey(leased),
         platform: leased.platform,
         target: options.state.target ?? leased.target,
-        ...(acquired
+        ...(allocated
           ? { leaseDeviceSpec: { leaseId: lease.leaseId, spec, device: lease.device } }
           : {}),
       },
       materialized,
     };
   }
-  if (!acquired) throw unboundLeaseError(options.state, lease);
+  if (!allocated) throw unboundLeaseError(options.state, lease);
   const retired = await leaseLedger.end(lease.leaseId);
   if (retired === undefined) throw unboundLeaseError(options.state, lease);
   const resolved = await resolveProxyLeaseStateLocally(options);
@@ -177,6 +166,28 @@ export async function bindLeaseNamedDevice(options: {
     state: resolved.state,
     materialized: await options.allocateByDeviceKey(resolved.state, flags),
   };
+}
+
+async function assertConfirmedLeaseSpec(
+  state: RemoteConnectionState,
+  { lease, allocated }: MaterializedLease,
+  ledger: LeaseLedger,
+  leased: ConnectionDeviceScope | undefined,
+  spec: LeaseDeviceSpec,
+  keys: readonly (keyof LeaseDeviceSpec)[],
+): Promise<void> {
+  const reused = !allocated || lease.created === false;
+  const recorded = reused ? recordedLeaseDeviceSpec(state, lease.leaseId) : undefined;
+  const error = leaseDeviceNeedsError(
+    spec.deviceNeeds,
+    lease.device?.needs ?? recorded?.spec.deviceNeeds,
+    reused,
+    { session: state.session, leaseId: lease.leaseId },
+  );
+  if (error) throw await releaseRefusedLease(ledger, lease, error);
+  if (allocated && keys.length > 0 && (!leased || !leaseHonoursSpec(lease, spec))) {
+    throw await refuseUnhonouredSpecLease(ledger, state, lease, keys);
+  }
 }
 
 /** A refused allocation is discarded unless the daemon explicitly reported reuse. */
@@ -232,10 +243,9 @@ function assertLeaseSpecMatchesRequest(
   leased: ConnectionDeviceScope,
 ): void {
   const bound = recordedLeaseDeviceSpec(state, lease.leaseId)?.spec ?? {};
-  const conflicting = requestedKeys.filter((key) =>
-    key === 'deviceNeeds'
-      ? !isDeepStrictEqual(new Set(requested.deviceNeeds), new Set(bound.deviceNeeds))
-      : requested[key] !== bound[key],
+  // Feature sets have already been checked against the grant or the recorded lease.
+  const conflicting = requestedKeys.filter(
+    (key) => key !== 'deviceNeeds' && requested[key] !== bound[key],
   );
   if (conflicting.length === 0) return;
   throw new AppError(

@@ -11,6 +11,12 @@ A blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline` and `physical:
 `deviceMode` (`slim` or `full`) chooses how much of an iOS simulator the backend keeps running; the backend validates the value.
 `deviceBaseline` names a saved, prepared device state that the backend restores on the leased device; the backend validates the name.
 `deviceNeeds` lists the features a slim simulator must keep running. An empty list names no features. The backend validates the names.
+For a non-empty list, a backend reports the confirmed feature set in `lease.device.needs`.
+Without a matching acknowledgment, Agent Device refuses the grant with `device-spec-unsupported`.
+A known mismatch on a reused lease returns `CONNECTION_DEVICE_CONFLICT`.
+Order does not matter, and refusals do not release an explicitly reused lease.
+In the SDK, pass `deviceNeeds` to `leases.allocate`, not to an app command.
+The CLI consumes `--device-needs` during proxy allocation before sending the app command.
 A named value is used as given, without trimming.
 A value of another type is refused with `INVALID_ARGS`, `details.reason: 'device-spec-invalid'`, and `details.keys`.
 `readLeaseDeviceSpec` is the one decision on these rules, for CLI flags, the SDK, MCP, and the daemon.

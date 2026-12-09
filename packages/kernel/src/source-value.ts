@@ -10,7 +10,7 @@ export type SourceValueDefinition = {
 };
 
 export function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  return Array.isArray(value) && [...value].every((item) => typeof item === 'string');
 }
 
 const BOOLEAN_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);

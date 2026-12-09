@@ -2,6 +2,7 @@ import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import {
   isInactiveLeaseError,
   LEASE_DEVICE_SPEC_KEYS,
+  CONNECTION_SCOPE_REASONS,
   LEASE_REASONS,
   readLeaseAllocateProviderFlags,
   requireLeaseDeviceSpec,
@@ -23,7 +24,7 @@ import {
   connectionLeasePolicyForState,
   type ConnectionLeasePolicy,
 } from './connection-lease-policy.ts';
-import { bindLeaseNamedDevice, CONNECTION_SCOPE_REASONS } from './proxy-lease-device.ts';
+import { bindLeaseNamedDevice } from './proxy-lease-device.ts';
 import {
   leaseCheckedByAdmission,
   leaseOfConnection,
@@ -260,7 +261,7 @@ async function materializeLeaseForCommand(options: {
   let materializedLease = admissionCheckedLease
     ? {
         lease: leaseOfConnection(nextState, admissionCheckedLease.leaseId, leaseBackend),
-        acquired: false,
+        allocated: false,
       }
     : await allocateOrReuseLease(
         client,
@@ -412,7 +413,7 @@ async function allocateOrReuseLease(
   allocateBySpec: boolean | undefined,
   leaseLedger: LeaseLedger,
   inactiveLeaseId?: string,
-): Promise<{ lease: Lease; acquired: boolean }> {
+): Promise<{ lease: Lease; allocated: boolean }> {
   const connection = buildRemoteConnectionRequestMetadata(state);
   if (state.leaseId && state.leaseBackend === leaseBackend && state.leaseId !== inactiveLeaseId) {
     const existing = await heartbeatOrAllocateLease(client, state.leaseId, {
@@ -422,7 +423,7 @@ async function allocateOrReuseLease(
       ...connection,
       ttlMs: policy.ttlMs(state),
     });
-    if (existing) return { lease: existing, acquired: false };
+    if (existing) return { lease: existing, allocated: false };
   }
   if (leaseBackend === 'macos-app') {
     throw new AppError('UNAUTHORIZED', 'The host-allocated macos-app lease is no longer active.', {
@@ -455,7 +456,7 @@ async function allocateOrReuseLease(
       rollbackOnFailure: lease.created === true,
     });
   }
-  return { lease, acquired: true };
+  return { lease, allocated: true };
 }
 
 /**

@@ -428,7 +428,9 @@ export function leaseDeviceSpecFields() {
     imageTag: leaseDeviceSpecField('imageTag'),
     deviceMode: leaseDeviceSpecField('deviceMode'),
     deviceBaseline: leaseDeviceSpecField('deviceBaseline'),
-    deviceNeeds: leaseDeviceSpecField('deviceNeeds'),
+    deviceNeeds: retiredField(
+      'deviceNeeds is only supported during lease allocation. Pass it to leases.allocate or use --device-needs with a CLI proxy connection.',
+    ),
     physical: leaseDeviceSpecField('physical'),
   };
 }

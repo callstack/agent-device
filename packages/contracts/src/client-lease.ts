@@ -61,6 +61,8 @@ export type LeaseDevice = {
   imageTag?: string;
   /** The iOS simulator mode granted, when the backend reports it. */
   deviceMode?: string;
+  /** Slim simulator features the backend confirms it kept running. */
+  needs?: string[];
   /** The baseline the backend restored, when the lease was allocated with one. */
   baseline?: { name: string; version: number };
   physical: boolean;

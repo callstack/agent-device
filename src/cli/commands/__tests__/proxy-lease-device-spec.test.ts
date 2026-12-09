@@ -77,6 +77,7 @@ test('proxy open by device spec sends the spec on allocate without listing devic
     ...GRANTED_DEVICE,
     deviceMode: 'full',
     baseline: { name: 'logged-in', version: 2 },
+    needs: ['contacts', 'push', 'future-feature'],
   };
 
   const materialized = await materializeRemoteConnectionForCommand({
@@ -476,6 +477,50 @@ test.each([
     );
     assert.equal(readRemoteConnectionState({ stateDir, session: 'adc-proxy' })?.leaseId, undefined);
     fs.rmSync(tempRoot, { recursive: true, force: true });
+  },
+);
+
+test.each([
+  { created: true, needs: undefined, reason: 'device-spec-unsupported', released: true },
+  { created: false, needs: undefined, reason: 'device-spec-unsupported', released: false },
+  { created: false, needs: ['push'], reason: 'CONNECTION_DEVICE_CONFLICT', released: false },
+])(
+  'proxy open refuses missing or mismatched feature confirmation: $reason, created=$created',
+  async ({ created, needs, reason, released }) => {
+    const { tempRoot, stateDir, flags } = proxyWorkspace('agent-device-proxy-needs-');
+    const releases: string[] = [];
+    try {
+      await assert.rejects(
+        materializeRemoteConnectionForCommand({
+          host: createTestHostEnvironment(),
+          command: 'open',
+          flags: { ...flags, deviceNeeds: ['photos'] },
+          client: createTestClient({
+            listDevices: unexpectedCommandCall,
+            allocate: async (request) =>
+              grantedLease(request, {
+                created,
+                deviceKey: REMOTE_DEVICE_KEY,
+                device: { ...GRANTED_DEVICE, needs },
+              }),
+            release: async (request) => {
+              releases.push(request.leaseId);
+              return { released: true };
+            },
+          }),
+        }),
+        (error: AppError) =>
+          error.details?.reason === reason &&
+          (released ? error.details.released === true : error.details.released === undefined),
+      );
+      assert.deepEqual(releases, released ? ['lease-1'] : []);
+      assert.equal(
+        readRemoteConnectionState({ stateDir, session: 'adc-proxy' })?.leaseId,
+        undefined,
+      );
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   },
 );
 
