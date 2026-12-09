@@ -90,6 +90,29 @@ test.each([undefined, 0, 5, 1.5, '1'])(
   },
 );
 
+test('every synthesized tap after the first continues the series, across chunks', async () => {
+  const requests: RunnerCommand[] = [];
+  await runApplePressSeries(
+    IOS_SIMULATOR,
+    { x: 10, y: 20 },
+    { button: 'primary', count: 22, intervalMs: 0, holdMs: 0, jitterPx: 0, doubleTap: false },
+    undefined,
+    async (command) => {
+      requests.push(command);
+      const steps = command.steps ?? [];
+      return {
+        sequenceOrientation: 1,
+        completedSteps: steps.length,
+        sequenceResults: steps.map(({ kind }) => ({ ok: true, kind })),
+      };
+    },
+  );
+  assert.deepEqual(
+    requests.map((request) => request.steps?.map((step) => step.continuesSeries === true)),
+    [[false, ...Array<boolean>(19).fill(true)], [true, true]],
+  );
+});
+
 test('a step failure in a later chunk counts the taps every chunk completed', async () => {
   const ok = (count: number) => Array.from({ length: count }, () => ({ ok: true, kind: 'tap' }));
   const answers = [

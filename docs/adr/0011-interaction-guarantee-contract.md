@@ -428,8 +428,9 @@ The reason: those sources can diverge from full-screen screenshot coordinates on
 On an iOS Simulator, the runner dispatches a synthesized tap as one touchscreen HID contact from inside the simulator.
 The contact goes down at the resolved native point, holds 50 ms, and lifts, as the XCTest tap record does.
 It uses the touchscreen sender of the app's display, the same sender the screen-edge touch uses.
-A HID contact goes down at least 50 ms after the previous contact's touch-up or cancel.
-Without this gap, a touch-down a few milliseconds after the previous lift reached the app with that lift, and the app dropped it: `press --count 3` delivered 2 presses (#5474).
+Within one press series, each tap after the first goes down at least 50 ms after the previous tap's touch-up or cancel, also across runner chunks.
+Without this gap, a touch-down a few milliseconds after the previous lift reached a React Native app with that lift, and the app dropped it: `press --count 3` delivered 2 presses (#5474).
+A standalone tap waits for no earlier command, and a tap that would go down after its activation deadline sends nothing.
 A synthesized simulator tap has no XCTest event record.
 If the HID contact cannot be prepared, or does not go down, the tap answers `UNSUPPORTED_OPERATION` with the HID reason and a hint, and sends nothing.
 These cases include missing IOKit symbols, a missing, ambiguous, or unrecognized touchscreen service, an unreadable display size, and HID client or event creation failures before touch-down.

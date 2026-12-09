@@ -174,6 +174,12 @@ export type RunnerSequenceStep = {
    * instead of the drag-based XCUICoordinate tapAt, matching the individual `tap` command.
    */
   synthesized?: boolean;
+  /**
+   * For a synthesized `tap` step after the first of one press series, in any chunk: on an iOS
+   * Simulator its touch-down waits until the series' previous tap lifted at least 50 ms ago, so the
+   * app reads the two contacts as separate presses.
+   */
+  continuesSeries?: boolean;
 };
 
 export type RunnerSequenceOrientation = 1 | 2 | 3 | 4;

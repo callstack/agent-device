@@ -422,6 +422,10 @@ It's split out of `gesture-lab.ad` so it can run as an automatic PR-tier check
 (`.github/workflows/apple.yml`) without depending on `gesture-lab.ad`'s multi-touch commands,
 which stay full-tier only.
 
+`press-count.ad` is an iOS PR-tier replay that presses the Settle lab's Increment button with
+`press --count 3`, `--count 2`, and `--count 3 --interval-ms 300`, and waits for the matching
+count each time. It relaunches the app before every trial, so each count starts at 0.
+
 To target a specific iOS simulator or an installed Expo development build, run the
 underlying command directly so global flags stay before replay inputs:
 

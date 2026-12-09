@@ -98,6 +98,10 @@ runs:
         xcrun simctl install "${{ inputs.simulator-udid }}" "${{ inputs.fixture-app-path }}"
         node bin/agent-device.mjs test examples/test-app/replays/gesture-pan-duration.ad --udid "${{ inputs.simulator-udid }}" --timeout 180000 --retries 2 --artifacts-dir test/artifacts/replays-ios-gesture-pan-duration --report-junit test/artifacts/replays-ios-gesture-pan-duration.junit.xml
       shell: bash
+    - name: Run press-count smoke replay
+      run: |
+        node bin/agent-device.mjs test examples/test-app/replays/press-count.ad --udid "${{ inputs.simulator-udid }}" --timeout 180000 --retries 1 --artifacts-dir test/artifacts/replays-ios-press-count --report-junit test/artifacts/replays-ios-press-count.junit.xml
+      shell: bash
     - name: Run fixture-backed iOS simulator E2E smoke
       env:
         AGENT_DEVICE_FIXTURE_APP_ID: ${{ inputs.fixture-app-id }}

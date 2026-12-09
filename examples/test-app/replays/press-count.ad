@@ -1,0 +1,33 @@
+# A press series with no interval lands every press on a React Native Pressable (#5474). Each
+# trial relaunches the app so its counter starts at 0.
+context platform=ios kind=simulator timeout=120000
+
+env APP_TARGET="Agent Device Tester"
+env APP_URL="agent-device-test-app:///settle-lab"
+
+open "${APP_TARGET}" --relaunch --launch-url "${APP_URL}"
+wait "Count 0" 30000
+press id="settle-increment" --count 3
+wait "Count 3" 5000
+
+open "${APP_TARGET}" --relaunch --launch-url "${APP_URL}"
+wait "Count 0" 30000
+press id="settle-increment" --count 3
+wait "Count 3" 5000
+
+open "${APP_TARGET}" --relaunch --launch-url "${APP_URL}"
+wait "Count 0" 30000
+press id="settle-increment" --count 3
+wait "Count 3" 5000
+
+open "${APP_TARGET}" --relaunch --launch-url "${APP_URL}"
+wait "Count 0" 30000
+press id="settle-increment" --count 2
+wait "Count 2" 5000
+
+open "${APP_TARGET}" --relaunch --launch-url "${APP_URL}"
+wait "Count 0" 30000
+press id="settle-increment" --count 3 --interval-ms 300
+wait "Count 3" 5000
+
+close
