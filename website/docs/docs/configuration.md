@@ -32,6 +32,8 @@ environment or user config.
 ## Config format
 
 Config files are JSON objects with camelCase keys that match CLI flag names.
+Numeric options accept JSON numbers and numeric strings, such as `3` or `"3"`.
+An empty or whitespace-only string raises `INVALID_ARGS`. Omit the key to use its default.
 
 Supported environment variables use `AGENT_DEVICE_` plus the key in uppercase snake case. Not every key has one. For example:
 - `session` -> `AGENT_DEVICE_SESSION`
