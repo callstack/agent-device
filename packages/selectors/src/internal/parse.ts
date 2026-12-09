@@ -105,6 +105,7 @@ const ROLE_HINT_WORDS = new Set([
   'alert',
   'dialog',
   'header',
+  'heading',
 ]);
 
 /** Whether `key` looks like an accessibility role word rather than a selector key. */

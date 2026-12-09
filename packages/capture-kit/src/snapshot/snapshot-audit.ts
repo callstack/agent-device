@@ -13,7 +13,12 @@ import { readSnapshotClickabilityEvidence } from '@agent-device/contracts/snapsh
 import { isNativeIosSnapshotBarNode, normalizeType } from '@agent-device/contracts/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
-import { snapshotNodeKind, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  isStaticTextNode,
+  snapshotNodeKind,
+  type Rect,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import {
   buildChildrenByParent,
   collectDescendants,
@@ -47,7 +52,7 @@ const CONTROL_ROLES: ReadonlyArray<readonly [suffix: string, role: string]> = [
   ['combobox', 'combobox'],
 ];
 
-const EDITABLE_ROLES = new Set(['text-field', 'search-field', 'combobox']);
+const EDITABLE_ROLES = new Set(['text-field', 'search-field', 'search', 'combobox']);
 
 /** Role a role-less Android touchable reports as: the tap fact is all the capture published. */
 const ANDROID_TOUCHABLE_ROLE = 'clickable';
@@ -375,8 +380,7 @@ function isInlineLink(node: SnapshotNode, role: string, scan: AuditFacts): boole
 }
 
 function isTextNode(node: SnapshotNode): boolean {
-  const role = snapshotNodeKind(node);
-  return role === 'text' || role === 'heading' || role === 'text-view';
+  return isStaticTextNode(node) || snapshotNodeKind(node) === 'text-view';
 }
 
 function resolveSizeRule(context: AuditContext): SizeRule {

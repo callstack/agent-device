@@ -199,6 +199,16 @@ export function snapshotNodeKind(node: RawSnapshotNode & { kind?: string }): str
 }
 
 /**
+ * Whether a node is static copy: kind `text`, or a `heading` whose class alone is text. A header
+ * trait on a button or a container makes its kind `heading` without making it copy.
+ */
+export function isStaticTextNode(node: RawSnapshotNode & { kind?: string }): boolean {
+  const kind = snapshotNodeKind(node);
+  if (kind === 'text') return true;
+  return kind === 'heading' && legacySnapshotRoleSpelling(node.type ?? '') === 'text';
+}
+
+/**
  * Reasons the Apple runner can stamp when serving a command required re-activating the session app
  * (#2682). Mirrors its `activateTarget(bundleId:reason:)` call sites.
  */

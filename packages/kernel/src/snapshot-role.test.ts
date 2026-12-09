@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'vitest';
 import {
   annotateIosTabOwnership,
+  isStaticTextNode,
   legacySnapshotRoleSpelling,
   resolveSnapshotRole,
   type RawSnapshotNode,
@@ -77,4 +78,15 @@ test.each(golden.cases)('$id leaves the acquired evidence verbatim', (testCase) 
 
 test('a node with no evidence keeps the released element spelling', () => {
   assert.equal(resolveSnapshotRole({}), 'element');
+});
+
+test.each([
+  ['iOS static text', { type: 'StaticText' }, true],
+  ['iOS heading-flagged static text', { type: 'StaticText', heading: true }, true],
+  ['Android heading-flagged text view', { type: 'android.widget.TextView', heading: true }, true],
+  ['header-traited button', { type: 'Button', heading: true }, false],
+  ['header-traited container', { type: 'Other', heading: true }, false],
+  ['editable text view', { type: 'TextView', editable: true }, false],
+] as const)('%s is static text: %s', (_name, node, expected) => {
+  assert.equal(isStaticTextNode({ index: 0, ...node }), expected);
 });

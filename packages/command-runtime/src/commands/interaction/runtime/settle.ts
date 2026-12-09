@@ -1,5 +1,6 @@
 import {
   hasSnapshotRef,
+  isStaticTextNode,
   snapshotNodeKind,
   type Point,
   type SnapshotNode,
@@ -355,20 +356,14 @@ function buildSettleTail(
   return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
 }
 
-// Published kinds for static copy (headings included) and scroll containers. Excluded from meaningful diff additions and ranked behind controls and
-// role-less pressables (`[other]`, `[group]`) in the tail (#5330).
-const NON_TARGET_TAIL_ROLES = new Set([
-  'text',
-  'heading',
-  'scroll-area',
-  'list',
-  'collection',
-  'table',
-]);
+// Published kinds for scroll containers; static copy (`isStaticTextNode`) joins them. Excluded from
+// meaningful diff additions and ranked behind controls and role-less pressables (`[other]`,
+// `[group]`) in the tail (#5330).
+const NON_TARGET_TAIL_ROLES = new Set(['scroll-area', 'list', 'collection', 'table']);
 
 function isNonTargetSettleNode(node: SnapshotNode): boolean {
   const type = node.type ?? 'Element';
-  if (!NON_TARGET_TAIL_ROLES.has(snapshotNodeKind(node))) return false;
+  if (!isStaticTextNode(node) && !NON_TARGET_TAIL_ROLES.has(snapshotNodeKind(node))) return false;
   // Android publishes `hittable` only for clickable or focusable views, so a hittable TextView is
   // pressable text. iOS reports every visible `StaticText` as hittable, so it stays non-target.
   return !(node.hittable === true && /textview$/i.test(type));

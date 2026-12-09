@@ -15,7 +15,7 @@ function node(input: RawSnapshotNode): SnapshotNode {
   return {
     ...input,
     ref: `@e${input.index}`,
-    kind: resolveSnapshotRole({ type: input.type ?? 'Element' }),
+    kind: resolveSnapshotRole(input),
   };
 }
 

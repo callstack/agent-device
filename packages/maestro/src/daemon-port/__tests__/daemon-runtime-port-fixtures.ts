@@ -12,7 +12,7 @@ export function makeSnapshot(
     createdAt: 0,
     nodes: nodes.map((node) => ({
       ref: `e${node.index + 1}`,
-      kind: resolveSnapshotRole({ type: node.type ?? 'Element' }),
+      kind: resolveSnapshotRole(node),
       ...node,
     })),
   };

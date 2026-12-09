@@ -117,16 +117,10 @@ test.each(ROLE_GOLDEN_CASES)(
     );
     const diffLines = buildSnapshotDiff([], nodes, { flatten: true }).lines;
     for (const [position, node] of nodes.entries()) {
-      const lineRole = /^@?\S*\s*\[([^\]]+)\]/.exec(formatSnapshotLine(node, 0, false))?.[1];
+      const line = formatSnapshotLine(node, 0, false);
+      const lineRole = /^@?\S*\s*\[([^\]]+)\]/.exec(line)?.[1];
       assert.equal(lineRole, node.kind, `line role for ${node.type}`);
-      assert.match(
-        diffLines[position]?.text ?? '',
-        new RegExp(`\\[${escapeRegExp(node.kind!)}\\]`),
-      );
+      assert.equal(diffLines[position]?.text, line, `diff line for ${node.type}`);
     }
   },
 );
-
-function escapeRegExp(text: string): string {
-  return text.replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`);
-}

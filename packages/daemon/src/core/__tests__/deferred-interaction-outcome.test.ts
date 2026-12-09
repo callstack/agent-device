@@ -399,29 +399,37 @@ test('the first capture after an open settles a screen of two texts on its first
   assert.equal(result?.snapshot.postGestureOutcome, undefined);
 });
 
-test('the first capture after an open settles a one-button first screen on its first quiet pair', async () => {
-  vi.useFakeTimers();
-  const session = makeSession('ios');
-  markPostOpenStabilization(session, 'observable');
-  const oneButton = makeSnapshotState([
-    APP_ROOT,
-    {
-      index: 1,
-      parentIndex: 0,
-      type: 'Button',
-      label: 'Continue',
-      rect: { x: 20, y: 700, width: 350, height: 50 },
-    },
-  ]);
-  const { capture, calls } = scriptedCapture([oneButton, oneButton]);
+test.each([
+  ['a one-button', {}],
+  // #3531: a header trait makes the button's kind `heading`; it is still a control, not a status line.
+  ['a header-traited one-button', { heading: true }],
+])(
+  'the first capture after an open settles %s first screen on its first quiet pair',
+  async (_name, flags) => {
+    vi.useFakeTimers();
+    const session = makeSession('ios');
+    markPostOpenStabilization(session, 'observable');
+    const oneButton = makeSnapshotState([
+      APP_ROOT,
+      {
+        index: 1,
+        parentIndex: 0,
+        type: 'Button',
+        label: 'Continue',
+        rect: { x: 20, y: 700, width: 350, height: 50 },
+        ...flags,
+      },
+    ]);
+    const { capture, calls } = scriptedCapture([oneButton, oneButton]);
 
-  const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
-  await vi.advanceTimersByTimeAsync(1_000);
-  const result = await pendingResult;
+    const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
+    await vi.advanceTimersByTimeAsync(1_000);
+    const result = await pendingResult;
 
-  assert.equal(calls(), 2);
-  assert.equal(result?.snapshot.postGestureOutcome, undefined);
-});
+    assert.equal(calls(), 2);
+    assert.equal(result?.snapshot.postGestureOutcome, undefined);
+  },
+);
 
 test('the first capture after an open waits through a root-only tree whatever its quality verdict', async () => {
   const root = makeSnapshotState([
