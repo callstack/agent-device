@@ -96,9 +96,9 @@ async function activateAndroidTestImeAfterStartupRecovery(
       deviceKey,
       beforeInstall: async () => {
         const previousIme = await readAndroidDefaultInputMethodSetting(adb).catch(
-          (cause: unknown) => {
+          (error: unknown) => {
             throw new PreInstallImeReadError('Could not read the pre-install default IME', {
-              cause,
+              cause: error,
             });
           },
         );
