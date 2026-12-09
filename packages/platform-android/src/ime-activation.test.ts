@@ -5,6 +5,9 @@ import type { AndroidImeHelperArtifact } from './helper-artifacts.ts';
 import type { AndroidAdbExecutor } from './adb-transport.ts';
 import { bindAndroidAdbHostStub, type AndroidAdbHostStub } from './adb-host.fixtures.ts';
 import { withAndroidAdbProvider } from './adb-provider-scope.ts';
+import { makeEnsureAndroidHelperInstalled } from './helper-package-install.ts';
+import { createAndroidFileHost } from './__tests__/test-utils/android-file-host.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './__tests__/test-utils/android-snapshot-helper.ts';
 import { activateAndroidTestIme } from './ime-activation.ts';
 import { fakeImeDeviceAdb, type FakeImeDeviceState } from './ime-device.fixtures.ts';
 import {
@@ -25,12 +28,12 @@ const HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodServ
 const STATE_DIR = '/state';
 
 const ARTIFACT: AndroidImeHelperArtifact = {
-  apkPath: '/bundled/helper.apk',
+  apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
   manifest: {
     name: 'android-ime-helper',
     version: '0.0.0',
     assetName: 'helper.apk',
-    sha256: 'f'.repeat(64),
+    sha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
     packageName: 'com.callstack.agentdevice.imehelper',
     versionCode: 1,
     serviceComponent: HELPER_SERVICE,
@@ -65,7 +68,10 @@ beforeEach(() => {
 test('activation records the restore target and marker, then switches and claims ownership', async () => {
   const host = activationHost();
   const state: FakeImeDeviceState = {
-    settings: new Map([['default_input_method', 'com.samsung/.Keyboard']]),
+    settings: new Map([
+      ['default_input_method', 'com.samsung/.Keyboard'],
+      ['agent_device_ime_helper_previous_ime', 'com.example.previous/.Keyboard'],
+    ]),
   };
 
   const result = await activateWith(state);
@@ -235,47 +241,78 @@ test('activation claims ownership before settling an earlier rebind record', asy
   expect(getAndroidTestImeOwnership(DEVICE)?.rebindUnconfirmed).toBe(true);
 });
 
-test.each(['readable', 'unreadable'])(
-  'a reinstall keeps the recorded user keyboard when the pre-install IME is %s',
+test.each(['readable', 'unreadable', 'rejected'])(
+  'activation reads the default IME around replacement and once when current (%s pre-install read)',
   async (preInstallRead) => {
+    bindAndroidAdbHostStub({
+      files: createAndroidFileHost(),
+      ensureHelperInstalled: (config, request) => makeEnsureAndroidHelperInstalled(config)(request),
+    });
+    const fallback = 'com.android.inputmethod.latin/.LatinIME';
+    const userIme = 'com.samsung/.Keyboard';
     const state: FakeImeDeviceState = {
       settings: new Map([
         ['default_input_method', HELPER_SERVICE],
-        ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
+        ['agent_device_ime_helper_previous_ime', userIme],
       ]),
     };
-    bindAndroidAdbHostStub({
-      // An incompatible-signature reinstall uninstalls the helper, so Android falls back.
-      ensureHelperInstalled: async (_config, request) => {
-        state.settings.set('default_input_method', 'com.android.inputmethod.latin/.LatinIME');
-        return {
-          packageName: request.artifact.manifest.packageName,
-          versionCode: request.artifact.manifest.versionCode,
-          installed: true,
-          reason: 'mismatched',
-        };
-      },
-    });
-
     const deviceAdb = fakeImeDeviceAdb(state);
-
-    let firstImeRead = true;
-    const result = await withDeviceAdb(
-      async (args) => {
-        if (args[2] === 'list') return { exitCode: 0, stdout: `${HELPER_SERVICE}\n`, stderr: '' };
-        if (firstImeRead && args[4] === 'default_input_method') {
-          firstImeRead = false;
-          if (preInstallRead === 'unreadable')
-            return { exitCode: 1, stdout: '', stderr: 'adb error' };
+    const operations: string[] = [];
+    let versionCode = 0;
+    const readError = new AppError('COMMAND_FAILED', 'settings transport failed');
+    const exec: AndroidAdbExecutor = async (args) => {
+      if (args.includes('--show-versioncode')) {
+        operations.push('version');
+        return {
+          exitCode: 0,
+          stdout: `package:${ARTIFACT.manifest.packageName} versionCode:${versionCode}`,
+          stderr: '',
+        };
+      }
+      if (args[1] === 'ime' && args[2] === 'list') {
+        return { exitCode: 0, stdout: HELPER_SERVICE, stderr: '' };
+      }
+      if (args[4] === 'default_input_method') {
+        operations.push(`read ${state.settings.get('default_input_method')}`);
+        if (versionCode === 0 && preInstallRead === 'rejected') throw readError;
+        if (versionCode === 0 && preInstallRead === 'unreadable')
+          return { exitCode: 1, stdout: '', stderr: 'adb error' };
+      }
+      return await deviceAdb(args);
+    };
+    const install = async () => {
+      operations.push('install');
+      versionCode = ARTIFACT.manifest.versionCode + 1;
+      state.settings.set('default_input_method', fallback);
+      return { exitCode: 0, stdout: 'Success', stderr: '' };
+    };
+    const activate = () => activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR });
+    await withAndroidAdbProvider(
+      { exec, install, imeHelperArtifact: ARTIFACT },
+      { serial: DEVICE.id },
+      async () => {
+        if (preInstallRead === 'rejected') {
+          await expect(activate()).rejects.toBe(readError);
+          expect(operations).toEqual(['version', `read ${HELPER_SERVICE}`]);
+          return;
         }
-        return await deviceAdb(args);
+        expect(await activate()).toMatchObject({ activated: true, previousIme: userIme });
+        expect
+          .soft(operations)
+          .toEqual([
+            'version',
+            `read ${HELPER_SERVICE}`,
+            'install',
+            `read ${fallback}`,
+            `read ${HELPER_SERVICE}`,
+          ]);
+        for (const cached of [true, false]) {
+          if (!cached) resetAndroidImeHelperInstallCache();
+          operations.length = 0;
+          expect(await activate()).toMatchObject({ alreadyActive: true, previousIme: userIme });
+          expect.soft(operations).toEqual(['version', `read ${HELPER_SERVICE}`]);
+        }
       },
-      async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
-    );
-
-    expect(result).toMatchObject({ activated: true, previousIme: 'com.samsung/.Keyboard' });
-    expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe(
-      'com.samsung/.Keyboard',
     );
   },
 );

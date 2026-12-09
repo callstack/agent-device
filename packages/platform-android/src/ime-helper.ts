@@ -197,6 +197,7 @@ export async function ensureAndroidImeHelper(options: {
   adbProvider: AndroidAdbProvider;
   artifact: AndroidImeHelperArtifact;
   deviceKey: string;
+  beforeInstall?: () => Promise<void>;
 }): Promise<AndroidHelperInstallDecision> {
   const decision = await requireAndroidAdbHost().ensureHelperInstalled(
     {
