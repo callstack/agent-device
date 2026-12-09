@@ -90,3 +90,18 @@ test.each([
 ] as const)('%s is static text: %s', (_name, node, expected) => {
   assert.equal(isStaticTextNode({ index: 0, ...node }), expected);
 });
+
+test.each(golden.cases)(
+  '$id resolves group only where the released spelling was group',
+  (testCase) => {
+    const dialect = testCase.dialect ?? undefined;
+    for (const node of acquire(testCase)) {
+      if (resolveSnapshotRole(node, dialect) !== 'group') continue;
+      assert.equal(
+        legacySnapshotRoleSpelling(node.type ?? ''),
+        'group',
+        `${testCase.id} ${node.type}`,
+      );
+    }
+  },
+);

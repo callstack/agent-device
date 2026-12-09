@@ -585,19 +585,12 @@ const CANONICAL_ROLES: Readonly<Record<string, string>> = {
   imageview: 'image',
   aximage: 'image',
   group: 'group',
-  generic: 'group',
   view: 'group',
   viewgroup: 'group',
   framelayout: 'group',
   linearlayout: 'group',
   relativelayout: 'group',
   constraintlayout: 'group',
-  container: 'group',
-  composeview: 'group',
-  viewfactoryholder: 'group',
-  cardview: 'group',
-  axgroup: 'group',
-  axsplitgroup: 'group',
   list: 'list',
   listview: 'list',
   abslistview: 'list',
@@ -673,7 +666,6 @@ const DIALECT_ROLES: Readonly<
   Partial<Record<SnapshotRoleDialect, Readonly<Record<string, string>>>>
 > = {
   android: { textview: 'text' },
-  harmonyos: { column: 'group', row: 'group' },
 };
 
 /** Kinds an explicit `editable=true` keeps; any other class becomes a text field. */
@@ -785,10 +777,15 @@ function classKey(type: string, dialect: SnapshotRoleDialect | undefined): strin
   return javaClass && key.includes('.') ? key.slice(key.lastIndexOf('.') + 1) : key;
 }
 
+/**
+ * The role the app declared, when it names one. A declared `group` is dropped: the text presenter
+ * hides an unlabeled `group` line, and the class spelling printed that line before #3531.
+ */
 function declaredRole(node: SnapshotRoleEvidence): string | undefined {
   const semanticRole = node.iosValueSemantics?.role;
   if (semanticRole !== undefined && Object.hasOwn(CANONICAL_ROLES, semanticRole)) {
-    return CANONICAL_ROLES[semanticRole];
+    const role = CANONICAL_ROLES[semanticRole];
+    if (role !== 'group') return role;
   }
   const description = node.roleDescription?.trim().replaceAll(/\s+/g, ' ').toLowerCase();
   if (description === undefined || !Object.hasOwn(DESCRIPTION_ROLE_KEYS, description)) {

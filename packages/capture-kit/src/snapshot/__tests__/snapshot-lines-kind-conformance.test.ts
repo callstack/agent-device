@@ -7,7 +7,7 @@ import {
   snapshotProducerFacts,
   type SnapshotProducerIdentity,
 } from '@agent-device/contracts/snapshot-producers';
-import { formatSnapshotLine } from '../snapshot-lines.ts';
+import { buildSnapshotDisplayLines, formatSnapshotLine } from '../snapshot-lines.ts';
 import { buildSnapshotDiff } from '../snapshot-diff.ts';
 import { buildSnapshotState } from '../../snapshot-state.ts';
 import {
@@ -124,3 +124,42 @@ test.each(ROLE_GOLDEN_CASES)(
     }
   },
 );
+
+// The text presenter drops an unlabeled `group` line. A node that printed a ref line before #3531
+// keeps it: only classes whose released spelling was already `group` resolve to `group`.
+test.each<
+  [dialect: SnapshotRoleDialect, facts: Omit<RawSnapshotNode, 'index'>, line: string | undefined]
+>([
+  ['web', { type: 'generic' }, '@e1 [generic]'],
+  ['android', { type: 'androidx.compose.ui.platform.ComposeView' }, '@e1 [composeview]'],
+  [
+    'android',
+    { type: 'androidx.compose.ui.viewinterop.ViewFactoryHolder' },
+    '@e1 [viewfactoryholder]',
+  ],
+  ['android', { type: 'androidx.cardview.widget.CardView', clickable: true }, '@e1 [cardview]'],
+  ['apple', { type: 'Container' }, '@e1 [container]'],
+  [
+    'apple',
+    {
+      type: 'Other',
+      iosValueSemantics: {
+        source: 'react-native-ios-value-heuristic',
+        encoding: 'en',
+        role: 'viewgroup',
+      },
+    },
+    '@e1 [other]',
+  ],
+  ['macos', { type: 'AXGroup' }, '@e1 [axgroup]'],
+  ['macos', { type: 'AXSplitGroup' }, '@e1 [axsplitgroup]'],
+  ['harmonyos', { type: 'Column' }, '@e1 [column]'],
+  ['harmonyos', { type: 'Row' }, '@e1 [row]'],
+  ['apple', { type: 'Group' }, undefined],
+])('an unlabeled %s %j keeps the ref line it printed before #3531', (dialect, facts, line) => {
+  const nodes = attachRefs([{ index: 0, depth: 0, ...facts }], 'dense', dialect);
+  assert.deepEqual(
+    buildSnapshotDisplayLines(nodes).map((displayLine) => displayLine.text),
+    line === undefined ? [] : [line],
+  );
+});

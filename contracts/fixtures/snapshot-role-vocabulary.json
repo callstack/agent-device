@@ -217,9 +217,9 @@
         "group",
         "group",
         "group",
-        "group",
-        "group",
-        "group",
+        "composeview",
+        "viewfactoryholder",
+        "cardview",
         "button",
         "image",
         "scroll-area",
@@ -798,7 +798,7 @@
         "text-view",
         "list",
         "element(58)",
-        "group",
+        "container",
         "text",
         "desktopsurface",
         "status",
@@ -865,7 +865,7 @@
         "table",
         "tree",
         "scrollbar",
-        "group",
+        "axsplitgroup",
         "toolbar",
         "cell",
         "sheet",
@@ -943,7 +943,7 @@
         "option",
         "heading",
         "link",
-        "group",
+        "generic",
         "form",
         "paragraph",
         "status",
@@ -984,7 +984,7 @@
       ],
       "selectorCases": [
         { "selector": "role=generic", "indexes": [8] },
-        { "selector": "role=group", "indexes": [8] },
+        { "selector": "role=group", "indexes": [] },
         { "selector": "role=listitem", "indexes": [13] },
         { "selector": "role=list-item", "indexes": [13] },
         { "selector": "role=text-field", "indexes": [2] },
@@ -1002,10 +1002,10 @@
         { "index": 3, "type": "Text", "label": "Hello", "parentIndex": 2 },
         { "index": 4, "type": "Button", "label": "OK", "parentIndex": 2 }
       ],
-      "expectedKinds": ["application", "group", "group", "text", "button"],
+      "expectedKinds": ["application", "column", "row", "text", "button"],
       "selectorCases": [
         { "selector": "role=row", "indexes": [2] },
-        { "selector": "role=group", "indexes": [1, 2] }
+        { "selector": "role=group", "indexes": [] }
       ]
     },
     {
