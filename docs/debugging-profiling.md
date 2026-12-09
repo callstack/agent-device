@@ -36,6 +36,8 @@ hooks:
 
 `inspect` also takes a component name when only one mounted component has it. `errors` lists the components that logged console errors or warnings while rendering, with the messages; on older React Native versions, such as 0.74 and 0.76, it notes that the list can be incomplete. Refs change when a component remounts or the app reloads.
 
+When a screen shows a wrong or missing value, inspect the screen component before you change code. Its state or props hold the value it received, such as the API response as the app parsed it. `inspect` fetches up to eight nested objects or arrays one level deeper, so a value like `price: {amount: 3950, currency: "USD"}` prints in full. A `curl` from your machine can get a different response than the app, for example when the server varies by user agent or auth.
+
 These commands use the same connection as profiling, described below. If a React DevTools window is connected to the app, close it and reload the app first.
 
 ## React Native performance profiling
@@ -229,7 +231,7 @@ agent-device network dump 25 --include all
 - For app/device sessions, results depend on what the app writes to the platform log.
 - On Android, results include logcat timestamps, and status and duration can be filled in from adjacent GIBSDK packet lines when the URL is logged separately. Log streaming reattaches to the app's new process after a restart.
 - On iOS simulators, logs stream from inside the simulator, and `network dump` reads recent simulator log history when the live window is sparse.
-- On iOS, `network dump` can return zero entries for real traffic when the app does not log request metadata to Unified Logging. The response notes tell an empty repro window apart from a log window with no network lines.
+- On iOS, `network dump` can return zero entries for real traffic when the app does not log request metadata to Unified Logging. The response notes tell an empty repro window apart from a log window with no network lines. Unified Logging holds no response bodies unless the app logs them, so the note on an empty dump points a React Native app to `react-devtools inspect` for the value a screen received. When the simulator log history does not answer within 4 seconds, the dump covers the live session log only and says so in a note.
 - On iOS, the system logs a request URL only when it opens a connection. Requests that reuse a keep-alive connection are reported against that connection's origin with `pathUnavailable: true`, their status, and timing. Requests whose connection opened before the scanned window are only counted in `unnamedRequests`. Treat an endpoint missing from an iOS dump as unproven, not as never called.
 - On web, request and response bodies are not available; use `agent-browser` HAR capture directly when you need them.
 - On BrowserStack, AWS Device Farm, and TestMu AI sessions, `network dump` refuses with `UNSUPPORTED_OPERATION` and `details.reason: "network-capture-post-session"`. Those providers own the network path, so the session has no live source to read. Where the provider records traffic at all, it publishes the report on its own dashboard after its session ends. Limrun keeps live `network dump`. See [Device clouds](/docs/device-clouds).
