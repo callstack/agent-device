@@ -254,7 +254,8 @@ To fetch provider-hosted video and log URLs after close, pass `closed.provider?.
 Pass `platform: 'web'` to drive a browser session with the same command methods. Web automation
 requires Node 24+. No client method sets up the managed web backend: run `agent-device web setup`
 before first use, in the same state directory the client uses. Run `agent-device web doctor` to check
-backend health.
+backend health. In attach-only mode, it checks the backend executable and that
+`AGENT_BROWSER_CDP` is set.
 
 ```ts
 await client.apps.open({ url: 'https://example.com', platform: 'web' });

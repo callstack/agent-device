@@ -526,6 +526,8 @@ Exact behavior: `agent-device help web`.
 
 `--platform web` drives a browser through [agent-browser](https://github.com/vercel-labs/agent-browser) and requires Node 24+. Use it when a browser step belongs inside an `agent-device` session, replay, batch, MCP, or Node.js client flow. For standalone browser automation, use `agent-browser` directly.
 
+To use a browser you already run, set `AGENT_BROWSER_CDP` to its debugging port or WebSocket URL before running `agent-device web setup`. Setup skips the Chrome download. Set `AGENT_BROWSER_CDP` in the environment that starts the daemon too. In this mode, `web doctor` checks the backend executable and the presence of the setting. To add Chrome later, unset the variable and run setup again.
+
 Set up and verify the managed web backend before you open a web session:
 
 ```bash

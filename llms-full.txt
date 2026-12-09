@@ -63,7 +63,7 @@ Each tool declares a display title and separate read-only and destructive hints.
 
 `agent-device mcp` accepts no flags or arguments other than `--structured`, `--help`, and `--version`; any other argument fails with `INVALID_ARGS`. To configure the server, set `AGENT_DEVICE_*` environment variables or `AGENT_DEVICE_CONFIG` in the client’s server entry. For example, set the state directory with `AGENT_DEVICE_STATE_DIR`, and the remote `tenant`, `runId`, and `leaseId` with `AGENT_DEVICE_TENANT`, `AGENT_DEVICE_RUN_ID`, and `AGENT_DEVICE_LEASE_ID` (or the same keys in `~/.agent-device/config.json`). Tool calls cannot pass these values. An MCP server can only inherit your environment, so choose a state directory there that belongs to your account alone: agent-device refuses a directory another account owns or can write. [Supported environment variables](/docs/configuration#supported-environment-variables) states what a state directory must look like and how to fix one.
 
-For web automation, MCP tools can target `platform: "web"` once the managed browser backend is set up, but `agent-device web setup` and `agent-device web doctor` are CLI-only. Run setup from a terminal that uses the same state directory as the MCP server before you ask an MCP client to drive a browser session.
+For web automation, MCP tools can target `platform: "web"` once the managed browser backend is set up, but `agent-device web setup` and `agent-device web doctor` are CLI-only. Run setup from a terminal that uses the same state directory as the MCP server before you ask an MCP client to drive a browser session. In attach-only mode, `agent-device web doctor` checks the backend executable and that `AGENT_BROWSER_CDP` is set.
 
 MCP-only clients don’t need a separately installed skill. When a client connects (`initialize` and `server/discover`), the server returns short `instructions` with the core workflow: start with `open`, act with `settle: true`, verify, `close`, how to keep refs accurate, and how to recover when the accessibility tree is sparse. An MCP-only `help` tool returns the same guides as `agent-device help <topic|command>`. Agents don’t call `help` at startup; they call it for specialized work (gestures, scripting, TV, macOS, web, remote, debugging) or when a command is unclear.
 
@@ -1563,7 +1563,7 @@ To fetch provider-hosted video and log URLs after close, pass `closed.provider?.
 
 ## Web sessions
 
-Pass `platform: 'web'` to drive a browser session with the same command methods. Web automation requires Node 24+. No client method sets up the managed web backend: run `agent-device web setup` before first use, in the same state directory the client uses. Run `agent-device web doctor` to check backend health.
+Pass `platform: 'web'` to drive a browser session with the same command methods. Web automation requires Node 24+. No client method sets up the managed web backend: run `agent-device web setup` before first use, in the same state directory the client uses. Run `agent-device web doctor` to check backend health. In attach-only mode, it checks the backend executable and that `AGENT_BROWSER_CDP` is set.
 
 ```ts
 await client.apps.open({ url: 'https://example.com', platform: 'web' });
@@ -2304,6 +2304,8 @@ agent-device web setup | web doctor
 Exact behavior: `agent-device help web`.
 
 `--platform web` drives a browser through [agent-browser](https://github.com/vercel-labs/agent-browser) and requires Node 24+. Use it when a browser step belongs inside an `agent-device` session, replay, batch, MCP, or Node.js client flow. For standalone browser automation, use `agent-browser` directly.
+
+To use a browser you already run, set `AGENT_BROWSER_CDP` to its debugging port or WebSocket URL before running `agent-device web setup`. Setup skips the Chrome download. Set `AGENT_BROWSER_CDP` in the environment that starts the daemon too. In this mode, `web doctor` checks the backend executable and the presence of the setting. To add Chrome later, unset the variable and run setup again.
 
 Set up and verify the managed web backend before you open a web session:
 
@@ -4632,7 +4634,7 @@ In commit JSON, `workMs` sums each fiber’s own render time, including work spr
 
 Without an argument, `report` lists components by self time with why they rendered, and `commit` lists the commits in order.
 
-Profiling works with development builds of React Native 0.74 and later, including Expo, and is verified on Android emulators and iOS simulators. It connects to the app through the Metro dev server, so the app, Metro config, and Babel config need no changes. If several apps use the same dev server, pass `--app <bundle-id>`. If one app runs on several devices connected to the same dev server, pass `--metro-device <name>` with a device name the error lists. If the dev server is not the session’s Metro server or `localhost:8081`, pass `--metro-port` and `--metro-host`.
+Profiling works with development builds of React Native 0.74 and later, including Expo, and is verified on Android emulators and iOS simulators. It connects to the app through the Metro dev server, so the app, Metro config, and Babel config need no changes. If several apps use the same dev server, pass `--app <bundle-id>`. If one app runs on several devices connected to the same dev server, pass `--metro-device <name>` with a device name the error lists. The dev server is the one the session is bound to. Without a binding, it is the address an iOS simulator app opened with plain `open` on a local device reports itself, such as an app served from a non-default port, then `localhost:8081`. If the dev server is none of those, pass `--metro-port` and `--metro-host`.
 
 Development builds render slower than release builds. Compare profiles of the same interaction before and after a change rather than reading the numbers as absolute.
 
@@ -4660,6 +4662,7 @@ agent-device cdp memory snapshot retainers --snapshot ms_3 --id <node-id> --dept
 
 * `cdp` runs a pinned CDP helper through npm. The first run may download the package; later runs reuse the npm cache.
 * Every argument after `cdp` is passed to the CDP helper. Put `agent-device` global flags before `cdp` when you need the outer CLI to consume them.
+* When an iOS simulator app opened with plain `open` on a local device reports its dev server, `target list` without `--url` looks there instead of scanning the default ports. `cdp` takes `--url` only; `--metro-host` and `--metro-port` do not apply.
 * In remote bridge sessions, run `connect` first and omit `--url` for `target list` or `target select`; `agent-device` derives the Metro CDP URL from the prepared remote runtime.
 * Start with `memory usage sample --gc` for a quick JS heap growth signal. Use snapshot diff and `leak-triplet` for proof that objects stayed retained after cleanup.
 * `cdp` has no single leak-report command. Build one from `memory usage diff`, `memory snapshot diff`, `memory snapshot leak-triplet`, and `memory snapshot retainers`.
