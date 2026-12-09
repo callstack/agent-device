@@ -36,6 +36,10 @@ const proxyLeaseAllocatingDaemonCommands: ReadonlySet<string> = new Set([
   INTERNAL_COMMANDS.installSource,
 ]);
 
+export function acceptsLeaseDeviceSpec(command: string): boolean {
+  return proxyLeaseAllocatingDaemonCommands.has(resolveDaemonCommandName(command));
+}
+
 type MaterializedLease = { lease: Lease; allocated: boolean };
 
 export type ResolvedLeaseState = {
@@ -55,7 +59,7 @@ export async function resolveProxyLeaseState(options: {
   flags: CliFlags;
   leaseBackend?: LeaseBackend;
 }): Promise<ResolvedLeaseState> {
-  if (!proxyLeaseAllocatingDaemonCommands.has(resolveDaemonCommandName(options.command))) {
+  if (!acceptsLeaseDeviceSpec(options.command)) {
     if (options.state.leaseId && options.state.deviceKey) return { state: options.state };
     throw new AppError(
       'INVALID_ARGS',

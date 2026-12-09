@@ -754,6 +754,7 @@ test('a lease re-allocated by its stored device for a non-allocating command doe
       imageTag: 'google_apis',
       deviceMode: 'full',
       deviceBaseline: 'logged-in',
+      deviceNeeds: ['push'],
       physical: true,
     },
     client: createTestClient({
@@ -841,6 +842,60 @@ test('connect proxy stores the device spec as profile defaults like platform and
   assert.deepEqual(generated.deviceNeeds, ['push', 'photos']);
   assert.equal(generated.physical, true);
   fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
+test('a saved feature default applies to open but not to a later snapshot', async () => {
+  const { tempRoot, stateDir } = connectionWorkspace('agent-device-proxy-needs-snapshot-');
+  const host = createTestHostEnvironment();
+  const flags = { json: true, help: false, version: false, stateDir, session: 'features' };
+  try {
+    await withCapturedStdoutAsync(async () => {
+      await connectCommand({
+        positionals: ['proxy'],
+        flags: {
+          ...flags,
+          daemonBaseUrl: 'http://proxy.example.test/agent-device',
+          platform: 'ios',
+          deviceNeeds: ['push'],
+        },
+        client: createTestClient(),
+      });
+    });
+    const connected = readRemoteConnectionState({ stateDir, session: flags.session });
+    assert.ok(connected);
+    const remoteFlags = { ...flags, remoteConfig: connected.remoteConfigPath };
+    const device = { ...GRANTED_DEVICE, needs: ['push'] };
+    const opened = await materializeRemoteConnectionForCommand({
+      host,
+      command: 'open',
+      positionals: ['MyApp'],
+      flags: remoteFlags,
+      client: createTestClient({
+        listDevices: unexpectedCommandCall,
+        allocate: async (request) => {
+          assert.deepEqual(request.deviceNeeds, ['push']);
+          return grantedLease(request, { deviceKey: REMOTE_DEVICE_KEY, device });
+        },
+        release: unexpectedCommandCall,
+      }),
+    });
+    assert.deepEqual(opened.leaseDevice, device);
+
+    const allocated = readRemoteConnectionState({ stateDir, session: flags.session });
+    const heartbeats: string[] = [];
+    const snapshot = await materializeRemoteConnectionForCommand({
+      host,
+      command: 'snapshot',
+      flags: remoteFlags,
+      client: renewingClient(heartbeats),
+    });
+    assert.deepEqual(heartbeats, ['lease-1']);
+    assert.equal(snapshot.flags.leaseId, 'lease-1');
+    assert.equal(snapshot.flags.deviceNeeds, undefined);
+    assert.deepEqual(readRemoteConnectionState({ stateDir, session: flags.session }), allocated);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
 
 test('connect proxy stores no default for a spec key that names nothing', async () => {
