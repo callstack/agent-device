@@ -6,9 +6,9 @@ import {
   annotateIosTabOwnership,
   legacySnapshotRoleSpelling,
   resolveSnapshotRole,
+  type RawSnapshotNode,
   type SnapshotRoleDialect,
-} from './snapshot-role.ts';
-import type { RawSnapshotNode } from './snapshot.ts';
+} from './snapshot.ts';
 
 type RoleGoldenCase = {
   id: string;
