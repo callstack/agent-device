@@ -1809,7 +1809,7 @@ Use `settings` to set up device state before a flow, not to answer a dialog alre
 
 Platform support:
 
-- iOS `settings` works on simulators only.
+- iOS `settings` works on simulators and, on a USB-connected CoreDevice iPhone with Developer Mode enabled, on its Wi-Fi and Airplane Mode switches.
 - macOS supports only `settings appearance` and `settings permission <grant|reset> <accessibility|screen-recording|input-monitoring>`.
 - `settings location set <lat> <lon>` works on iOS simulators and Android emulators.
 - A target that does not serve a setting refuses it with `UNSUPPORTED_OPERATION` before anything changes.
@@ -1818,6 +1818,7 @@ Device settings:
 
 - `settings animations off` (Android) stabilizes runs with heavy animation. Turn animations back on afterwards.
 - `settings bluetooth` and `settings mobile-data` are Android only and need adb. `settings bluetooth` needs Android 8.1 or newer, and `settings airplane` needs Android 11 or newer. Connectivity takes a moment to settle, so poll the app instead of asserting offline behavior at once.
+- On a USB-connected iPhone managed by Xcode (CoreDevice) with Developer Mode enabled, `settings wifi off|on` and `settings airplane on|off` operate the switches in Settings. Add `--json` to see the previous and confirmed switch states. For an offline test, turn Airplane Mode on, then turn Wi-Fi off if it stayed on. Check the app's connectivity before exercising the offline behavior. Restore the original switches after the test. A session app in the foreground is brought back after the switch.
 - On iOS simulators, `settings wifi` and `settings airplane` change only the status bar, and the output prints a warning that says so. The simulator keeps using the Mac's network, so these settings cannot test offline behavior.
 - Pair `settings mobile-data on` with `settings wifi off` to move a session, such as a video stream, from Wi-Fi to cellular. On a multi-SIM device, or one without an active SIM, the command can fail even when the switch took effect.
 - `settings text-size` without a category reads the current size. It works on iPhone and iPad simulators and on Android. A running app picks up a new size only after `open <app> --relaunch`.

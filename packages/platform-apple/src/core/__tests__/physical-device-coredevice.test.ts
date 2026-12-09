@@ -10,6 +10,7 @@ import {
   launchCoreDeviceApp,
   parseIosDeviceDetailsPayload,
   readIosDeviceReadiness,
+  requireWiredIosConnection,
   resolveIosReadyHint,
 } from '../physical-device-coredevice.ts';
 import { IOS_DEVICE_READY_TIMEOUT_MS } from '../physical-device-constants.ts';
@@ -218,6 +219,54 @@ test('resolveIosReadyHint falls back to generic guidance', () => {
   const hint = resolveIosReadyHint('unexpected failure', '');
   assert.match(hint, /unlocked/i);
   assert.match(hint, /xcode/i);
+});
+
+function detailsPayloadWithTransport(transportType: string): string {
+  const payload = JSON.parse(DEVICE_INFO_DETAILS_TEXT) as {
+    result: { connectionProperties: { transportType: string } };
+  };
+  payload.result.connectionProperties.transportType = transportType;
+  return JSON.stringify(payload);
+}
+
+async function requireWired(device: DeviceInfo, payload: string): Promise<void> {
+  await withAppleToolProvider(
+    createLocalAppleToolProvider({
+      runCommand: async (_cmd: string, args: string[]) => {
+        const outputPath = jsonOutputPath(args);
+        if (outputPath) fs.writeFileSync(outputPath, payload);
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    }),
+    async () => await requireWiredIosConnection(device),
+  );
+}
+
+test('requireWiredIosConnection refuses an XCTest-only iPhone', async () => {
+  await assert.rejects(
+    requireWired(XCTEST_IOS_DEVICE, detailsPayloadWithTransport('wired')),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.reason, 'unsupported-device-backend');
+      return true;
+    },
+  );
+});
+
+test('requireWiredIosConnection refuses a wireless control session', async () => {
+  await assert.rejects(
+    requireWired(IOS_DEVICE, detailsPayloadWithTransport('wireless')),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.reason, 'ios-wired-connection-required');
+      assert.equal(error.details?.transportType, 'wireless');
+      return true;
+    },
+  );
+});
+
+test('requireWiredIosConnection admits a wired CoreDevice phone', async () => {
+  await requireWired(IOS_DEVICE, detailsPayloadWithTransport('wired'));
 });
 
 /**
