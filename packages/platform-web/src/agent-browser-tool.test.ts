@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, vi } from 'vitest';
 import {
+  doctorManagedAgentBrowser,
   getManagedAgentBrowserStatus,
   runManagedAgentBrowser,
   setupManagedAgentBrowser,
@@ -236,6 +237,125 @@ for (const scenario of [
     }
   });
 }
+
+test('attach-only setup skips Chrome and requires a CDP target until upgraded to a full install', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-web-attach-');
+  const host = {
+    env: { ...process.env, AGENT_BROWSER_CDP: 'ws://127.0.0.1:9222/devtools/browser/test-attach' },
+    cwd: process.cwd(),
+  };
+  const localHost = { ...host, env: { ...host.env, AGENT_BROWSER_CDP: '' } };
+  const calls: string[][] = [];
+  let installs = 0;
+  let versionExitCode = 0;
+  try {
+    await withNodeRuntime({ version: '24.13.0', platform: 'linux' }, async () => {
+      await withCommandExecutorOverride(
+        async (_cmd, args) => {
+          if (args.includes('--prefix')) {
+            installs++;
+            writeFakeManagedAgentBrowserPackage(stateDir);
+          } else {
+            calls.push(args.slice(1));
+            if (args[1] === '--version') {
+              return {
+                stdout: '',
+                stderr: versionExitCode === 0 ? '' : 'backend unavailable',
+                exitCode: versionExitCode,
+              };
+            }
+          }
+          return { stdout: '', stderr: '', exitCode: 0 };
+        },
+        async () => {
+          const status = await setupManagedAgentBrowser({ stateDir, host });
+          assert.deepEqual(calls, [['--version']]);
+          const manifest = JSON.parse(
+            fs.readFileSync(path.join(status.installDir, 'manifest.json'), 'utf8'),
+          );
+          assert.equal(manifest.browserMode, 'attach-only');
+          assert.ok(!JSON.stringify(manifest).includes(host.env.AGENT_BROWSER_CDP));
+          await setupManagedAgentBrowser({ stateDir, host });
+          const doctor = await doctorManagedAgentBrowser({ stateDir, host });
+          assert.equal(doctor.exitCode, 0);
+
+          versionExitCode = 1;
+          const failedDoctor = await doctorManagedAgentBrowser({ stateDir, host });
+          assert.equal(failedDoctor.exitCode, 1);
+          assert.equal(failedDoctor.stderr, 'backend unavailable');
+          versionExitCode = 0;
+
+          await assert.rejects(
+            doctorManagedAgentBrowser({ stateDir, host: localHost }),
+            (error: unknown) =>
+              error instanceof AppError &&
+              error.code === 'TOOL_MISSING' &&
+              String(error.details?.hint).includes('AGENT_BROWSER_CDP'),
+          );
+          await runManagedAgentBrowser(['snapshot'], { stateDir, host, timeoutMs: 1_000 });
+          await assert.rejects(
+            runManagedAgentBrowser(['open', 'about:blank'], {
+              stateDir,
+              host: localHost,
+              timeoutMs: 1_000,
+            }),
+            (error: unknown) =>
+              error instanceof AppError &&
+              error.code === 'TOOL_MISSING' &&
+              String(error.details?.hint).includes('AGENT_BROWSER_CDP'),
+          );
+          assert.deepEqual(calls, [['--version'], ['--version'], ['--version'], ['snapshot']]);
+
+          calls.length = 0;
+          await setupManagedAgentBrowser({ stateDir, host: localHost });
+          await setupManagedAgentBrowser({ stateDir, host });
+          await runManagedAgentBrowser(['open', 'about:blank'], {
+            stateDir,
+            host: localHost,
+            timeoutMs: 1_000,
+          });
+          assert.deepEqual(calls, [
+            ['install'],
+            ['doctor', '--offline', '--quick'],
+            ['open', 'about:blank'],
+          ]);
+          assert.equal(installs, 1);
+        },
+      );
+    });
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('a failed Chrome upgrade preserves the working attach-only install', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-web-upgrade-');
+  const host = { env: { ...process.env, AGENT_BROWSER_CDP: '' }, cwd: process.cwd() };
+  try {
+    const install = installFakeManagedAgentBrowser(stateDir);
+    fs.writeFileSync(
+      path.join(install.installDir, 'manifest.json'),
+      JSON.stringify({ browserMode: 'attach-only' }),
+    );
+    await withNodeRuntime({ version: '24.13.0' }, async () => {
+      await withCommandExecutorOverride(
+        async (_cmd, args) => {
+          assert.deepEqual(args.slice(1), ['install']);
+          throw new Error('Chrome download interrupted');
+        },
+        async () => {
+          await assert.rejects(
+            setupManagedAgentBrowser({ stateDir, host }),
+            /Chrome download interrupted/,
+          );
+        },
+      );
+    });
+    assert.equal(getManagedAgentBrowserStatus({ stateDir, host }).browserMode, 'attach-only');
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
 
 test('managed agent-browser setup reports an install that produced no entry', async () => {
   const stateDir = mkdtempForTestSync('agent-device-web-setup-empty-');

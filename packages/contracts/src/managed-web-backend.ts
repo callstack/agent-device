@@ -1,3 +1,5 @@
+export type ManagedWebBrowserMode = 'managed' | 'attach-only';
+
 export type ManagedWebBackendStatus = Readonly<{
   version: string;
   stateDir: string;
@@ -11,6 +13,7 @@ export type ManagedWebBackendStatus = Readonly<{
   runtimeHomeDir: string;
   socketDir: string;
   installed: boolean;
+  browserMode?: ManagedWebBrowserMode;
   nodeMajor: number;
   nodeSupported: boolean;
 }>;

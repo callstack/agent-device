@@ -700,6 +700,7 @@ Dependency:
     agent-device web setup
     agent-device web doctor
   Web automation requires Node 24+.
+  With AGENT_BROWSER_CDP set, web setup installs only the backend for a browser you already run. Supply the same port or WebSocket URL in the daemon environment. In this mode, web doctor checks the backend executable and that AGENT_BROWSER_CDP is set.
 
 Planning rule:
   For web command plans, output only agent-device command lines. Do not add prose, numbering, Markdown fences, shell pipes, or agent-browser commands unless the task is explicitly standalone browser automation outside agent-device.
