@@ -179,9 +179,7 @@ test('open names the unreadable probe instead of claiming the app stayed backgro
   );
 
   const warnings = (data.warnings as string[] | undefined) ?? [];
-  expect(warnings.some((warning) => warning.includes('open-foreground-probe-unreadable'))).toBe(
-    true,
-  );
+  expect(warnings.some((warning) => warning.includes('could not read the device'))).toBe(true);
   expect(warnings.some((warning) => warning.includes('claims nothing'))).toBe(true);
   expect(warnings.some((warning) => warning.includes('open-not-foreground'))).toBe(false);
 });
