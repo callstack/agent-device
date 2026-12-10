@@ -15,6 +15,30 @@ import { mkdtempForTestSync } from '../tmp-dir.fixtures.ts';
 const discover = (inputs: string[], cwd: string, replayBackend?: string) =>
   discoverReplaySourcePaths({ inputs, cwd, replayBackend });
 
+test.each([
+  ['@(login|logout).ad', ['login.ad', 'logout.ad']],
+  ['+(login).ad', ['login.ad', 'loginlogin.ad']],
+  ['!(login).ad', ['loginlogin.ad', 'logout.ad']],
+  ['@(absent).ad', []],
+] as const)('expands the extended suite glob %s', (pattern, expected) => {
+  const cwd = mkdtempForTestSync('agent-device-discovery-extglob-');
+  for (const file of ['login.ad', 'logout.ad', 'loginlogin.ad']) {
+    fs.writeFileSync(path.join(cwd, file), '');
+  }
+  assert.deepEqual(
+    discover([pattern], cwd),
+    expected.map((file) => path.join(cwd, file)),
+  );
+});
+
+test('prefers a literal suite file with an extended glob name', () => {
+  const cwd = mkdtempForTestSync('agent-device-discovery-extglob-literal-');
+  for (const file of ['@(login).ad', 'login.ad']) {
+    fs.writeFileSync(path.join(cwd, file), '');
+  }
+  assert.deepEqual(discover(['@(login).ad'], cwd), [path.join(cwd, '@(login).ad')]);
+});
+
 test.each(['[ab]', '{a,b}'])('relative suite globs treat cwd %s literally', (directoryName) => {
   const root = mkdtempForTestSync('agent-device-discovery-literal-cwd-');
   const cwd = path.join(root, directoryName);
