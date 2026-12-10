@@ -83,6 +83,21 @@ export function publishOpenSession(params: {
 }
 
 /**
+ * The new session a snapshot-first attach publishes: the snapshot's fresh, unpublished draft, bound
+ * here to the proven app with `attached` provenance and the claim the attach took.
+ */
+export function attachedSessionDraft(
+  draft: SessionState,
+  appBundleId: string,
+  deviceClaim: DeviceClaimSessionOwnership | undefined,
+): SessionState {
+  draft.appBundleId = appBundleId;
+  draft.appProvenance = 'attached';
+  if (deviceClaim) draft.deviceClaim = deviceClaim;
+  return draft;
+}
+
+/**
  * Binds an app the snapshot-first attach proved to an existing app-less session, with the claim the
  * attach took, in one update: the commit of that attach.
  */

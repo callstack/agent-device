@@ -290,9 +290,8 @@ With `--json`, the same bundle id is in `attachedAppBundleId`.
   window fills the screen, and it keeps the screen for the entire capture. When several apps run,
   that is the one in front. It never launches, activates, or relaunches an app.
 - It refuses with `SESSION_NOT_FOUND` (`ios_app_session_required`), as before, on Home, while a
-  system alert or sheet covers the app, when the screen shows web content the simulator's
-  accessibility reader cannot describe (Safari's pages, for example), and on physical, remote, or
-  provider devices. Run `open <app>` then. While an app is still
+  system alert or sheet covers the app, when the screen holds content the simulator's accessibility
+  reader cannot describe, such as web content, and on physical, remote, or provider devices. Run `open <app>` then. While an app is still
   launching, it refuses until the app owns the screen.
 - Only a direct `snapshot` attaches. `diff`, `find`, `screenshot`, and ref actions never do.
 - It takes the device the same way `open` does. A device that another session holds fails with

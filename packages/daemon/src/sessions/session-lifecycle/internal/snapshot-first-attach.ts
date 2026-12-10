@@ -23,7 +23,11 @@ import { findSessionDeviceConflict } from '../../open-device-contention-wait.ts'
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { firstSessionOpenLockKey, firstSessionOpenLocks } from './session-open-locks.ts';
 import { renewOpenSessionClaim } from './session-open-execution.ts';
-import { commitAttachedApp, requireOpenSessionAdmission } from './session-open-state.ts';
+import {
+  attachedSessionDraft,
+  commitAttachedApp,
+  requireOpenSessionAdmission,
+} from './session-open-state.ts';
 import { isAppLessAppSession, isEligibleAttachDevice } from '../../snapshot-first-eligibility.ts';
 import { dispatchSnapshotViaRuntime } from '../../snapshot-runtime.ts';
 
@@ -70,6 +74,8 @@ export async function attemptSnapshotFirstAttach(
         outcome: { committed: false },
         commitToExistingSession: (ref, appBundleId) =>
           commitAttachedApp(sessionStore, ref, appBundleId, ownership.created),
+        attachToNewSession: (draft, appBundleId) =>
+          attachedSessionDraft(draft, appBundleId, ownership.created),
       };
       const releaseUncommittedClaim = async () => {
         if (ownership.created && !attach.outcome.committed) {

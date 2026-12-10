@@ -71,6 +71,8 @@ export type SnapshotFirstAttach = Readonly<{
   outcome: { committed: boolean };
   /** Commits the proven app and the claim to the pinned existing session, in one update. */
   commitToExistingSession(ref: SessionRef, appBundleId: string): SessionState;
+  /** Binds the proven app, `attached` provenance and the claim to a new session's draft. */
+  attachToNewSession(draft: SessionState, appBundleId: string): SessionState;
 }>;
 
 export type SnapshotRuntimeRouteParams = {

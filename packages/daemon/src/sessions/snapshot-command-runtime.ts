@@ -396,15 +396,7 @@ function nextSnapshotSession(params: {
   if (ref) return sessionStore.update(ref, {});
   const draft = params.draft();
   if (!attach || !attachedAppBundleId) return draft;
-  return { ...draft, appBundleId: attachedAppBundleId, ...attachedDraftFields(attach) };
-}
-
-/** What a new attached session holds beside its app: the provenance and the claim. */
-function attachedDraftFields(attach: SnapshotFirstAttach) {
-  return {
-    appProvenance: 'attached' as const,
-    ...(attach.deviceClaim ? { deviceClaim: attach.deviceClaim } : {}),
-  };
+  return attach.attachToNewSession(draft, attachedAppBundleId);
 }
 
 /**

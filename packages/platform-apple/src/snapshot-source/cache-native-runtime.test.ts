@@ -54,6 +54,8 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'proof-full-screen',
     'proof-unmeasured',
     'proof-geometry-lost',
+    'wide-proof-windowed-continuation',
+    'proof-dimming',
     'identity',
     'request-budget',
     'runtime-budget',

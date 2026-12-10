@@ -263,3 +263,22 @@ test('an ineligible session-less snapshot resolves its device once and never att
   expect(resolve).toHaveBeenCalledTimes(1);
   expect(runtime.captures.some((input) => input.options?.attachForegroundOwner)).toBe(false);
 });
+
+test('an attach into an existing session cancelled after its commit keeps the app and claim', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'ios-attach-existing-commit-then-cancel';
+  sessionStore.publish(sessionName, makeSession(sessionName, iosSimulatorDevice));
+  const runtime = attachRuntime(async () => ownerTree);
+  // Active until the one update binds the app, then cancelled.
+  const sessionAuthorityActive = () => sessionStore.get(sessionName)?.appBundleId === undefined;
+
+  await expect(
+    snapshot(sessionStore, sessionName, runtime, { internal: { sessionAuthorityActive } }),
+  ).rejects.toMatchObject({ details: expect.objectContaining({ reason: 'request_canceled' }) });
+
+  const session = sessionStore.get(sessionName);
+  expect(session).toMatchObject({ appBundleId: 'com.example.app', appProvenance: 'attached' });
+  expect(
+    inspectDeviceClaims({ udid: iosSimulatorDevice.id }, process.env)[0]?.claim?.ownerToken,
+  ).toBe(session?.deviceClaim?.ownerToken);
+});

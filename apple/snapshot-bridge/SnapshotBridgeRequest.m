@@ -163,14 +163,17 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
     return unavailable;
   }
   NSDictionary *error = nil;
+  SnapshotBridgeRead read = {
+    .maxDepth = maxDepth,
+    .maxNodes = maxNodes,
+    .nativeLevelsHint = nativeLevelsHint,
+    .maxDurationMs = maxDurationMs,
+    .requireFullScreenWindow = requireFullScreenWindow,
+  };
   NSDictionary *response = [runtime snapshotForProcess:pidValue.intValue
-                                               maxDepth:maxDepth
-                                               maxNodes:maxNodes
-                                       nativeLevelsHint:nativeLevelsHint
+                                                  read:read
                                              requestId:requestId
-                                           generation:generation
-                                         maxDurationMs:maxDurationMs
-                               requireFullScreenWindow:requireFullScreenWindow
+                                            generation:generation
                                                  error:&error];
   if (response && surfaceHosts) {
     // A sheet presented during the capture covers what it read.
