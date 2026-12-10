@@ -26,7 +26,6 @@ import { SessionStore } from './session-store.ts';
 import { createPlatformRequestScope } from './platform-request-scope.ts';
 import type { DaemonRequest } from './daemon-request.ts';
 import type { SessionRef, SessionState } from './session-state.ts';
-import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
 import {
   admitRuntimePlan,
   requireRuntimeBinding,
@@ -65,8 +64,6 @@ const SNAPSHOT_SESSION_REASONS = {
  * snapshot. The caller holds the device's open admission, lock and claim for the whole attempt.
  */
 export type SnapshotFirstAttach = Readonly<{
-  /** A claim this attempt acquired; the commit stores it on the session. */
-  deviceClaim?: DeviceClaimSessionOwnership;
   /** Set once the session publication committed the attach, which then owns the claim. */
   outcome: { committed: boolean };
   /** Commits the proven app and the claim to the pinned existing session, in one update. */

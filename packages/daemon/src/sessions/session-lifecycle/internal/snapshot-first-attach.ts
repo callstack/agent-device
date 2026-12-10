@@ -70,7 +70,6 @@ export async function attemptSnapshotFirstAttach(
       const ownership = await takeAttachOwnership(params, target);
       if (ownership.kind === 'refused') return ownership.response;
       const attach: SnapshotFirstAttach = {
-        ...(ownership.created ? { deviceClaim: ownership.created } : {}),
         outcome: { committed: false },
         commitToExistingSession: (ref, appBundleId) =>
           commitAttachedApp(sessionStore, ref, appBundleId, ownership.created),

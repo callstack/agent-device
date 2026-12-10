@@ -518,6 +518,14 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
           bounded[@"maxArrayCount"] = @(nodes);
           return [_framework userTestingSnapshotForElement:element options:bounded error:captureError];
         }, &acquisitionTruncated, &recovery, &runtimeError);
+    // Whatever the acquisition returned, a target that lost the screen during it is an ownership
+    // change, never a failed read, and nothing more is read from it.
+    NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow];
+    if (ownerFailure) {
+      if (error) *error = captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
+      finishRequestWatchdog(watchdog, watchdogState);
+      return nil;
+    }
   } @catch (NSException *exception) {
     if (error) *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     finishRequestWatchdog(watchdog, watchdogState);
@@ -554,10 +562,11 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     finishRequestWatchdog(watchdog, watchdogState);
     return nil;
   }
-  // The proof comes after the last native read, the dimming views' interaction probe included.
+  // A proof-required read checks again after the last native read, the dimming views' interaction
+  // probe included.
   NSError *finalProofFailure = nil;
   @try {
-    finalProofFailure = [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow];
+    if (requireFullScreenWindow) finalProofFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES];
   } @catch (NSException *exception) {
     if (error) *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     finishRequestWatchdog(watchdog, watchdogState);

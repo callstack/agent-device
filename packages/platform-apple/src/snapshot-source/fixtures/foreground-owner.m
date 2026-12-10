@@ -118,6 +118,20 @@ static NSString *captureScenario;
     if ([captureScenario isEqual:@"depth-owner-change"] && level > 0) primaryApplication = replacementApplication;
     return tree;
   }
+  if ([captureScenario isEqual:@"owner-lost-failed-read"]) {
+    // The app loses the screen during a read that returns no tree.
+    primaryApplication = replacementApplication;
+    if (error) *error = [NSError errorWithDomain:@"unavailable" code:5 userInfo:nil];
+    return nil;
+  }
+  if ([captureScenario isEqual:@"owner-lost-before-dimming"]) {
+    // The app loses the screen during a read whose tree holds a dimming view; probing it would be a
+    // native read of an app that no longer owns the screen.
+    primaryApplication = replacementApplication;
+    return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @"UIDimmingView", @2: @"fixture app" },
+              @"UIAccessibilitySnapshotKeyElement": element,
+              @"UIAccessibilitySnapshotKeyChildren": @[] };
+  }
   if ([captureScenario isEqual:@"proof-dimming"]) {
     // The dimming view's interaction probe is a native read of its own; the screen stops being
     // measurable during it, so only a proof taken after the probe can see that.
@@ -259,6 +273,10 @@ int main(int argc, const char *argv[])
       target.frame = windowed ? CGRectMake(223, 290, 375, 486) : system.frame;
       expectedCode = windowed ? @"app-window-not-full-screen" : nil;
       expectedCaptures = windowed ? 0 : 1;
+    } else if ([scenario hasPrefix:@"owner-lost-"]) {
+      replacementApplication = system;
+      expectedCode = @"foreground-owner-changed";
+      expectedCaptures = 1;
     } else if ([scenario isEqual:@"proof-dimming"]) {
       system.frame = CGRectMake(0, 0, 820, 1180);
       target.frame = system.frame;
