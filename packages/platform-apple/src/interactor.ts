@@ -286,7 +286,7 @@ export function createAppleInteractor(
     readClipboard: () => readIosClipboardText(device),
     writeClipboard: (text) => writeIosClipboardText(device, text, runnerOpts),
     setSetting: (setting, state, appId, options) =>
-      setIosSetting(device, setting, state, appId, options, env, runnerOpts.signal),
+      setIosSetting(device, setting, state, appId, options, env, runnerOpts),
     readSetting: (setting) => readIosSetting(device, setting),
     readAlert: (options) =>
       readAppleAlertStatus(

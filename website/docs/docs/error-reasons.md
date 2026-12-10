@@ -403,6 +403,11 @@ Treat a reason that this page does not list as unknown, not as an error in the r
 | `time-zone-not-applied` | `persist.sys.timezone` did not hold the requested zone after `cmd alarm set-timezone`. |
 | `setting_app_not_package` | The named app resolves to an intent such as `settings`, not to an installed package. |
 | `app-no-data-container` | `clear-app-state` was refused because the installed app owns no data container. |
+| `ios-wired-connection-required` | CoreDevice did not report a wired USB connection, so changing radios is refused to avoid losing control. |
+| `ios-radio-screen-unavailable` | The Settings screen could not be read, so the requested switch could not be inspected. |
+| `ios-radio-control-bounds-unavailable` | A Settings control needed to navigate to or change the switch had no usable screen bounds, so that tap was not sent. |
+| `ios-radio-switch-unreadable` | The requested switch and its current value could not be identified in Settings. |
+| `ios-radio-not-confirmed` | The switch was tapped but the device did not confirm the requested state. |
 | `time-zone-unknown-to-simulator` | The Mac's time zone database, which simulator processes read, has no file for the zone. |
 | `ios-notification-permission-unsupported` | iOS simulator notification prompts must be answered with `alert accept` or `alert dismiss`. |
 
