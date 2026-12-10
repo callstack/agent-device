@@ -1,5 +1,10 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  asAppError,
+  discloseDispatch,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { readMacOsAppBackend } from '@agent-device/contracts/session';
@@ -54,19 +59,24 @@ export function assertMacOsAppBackendMatches(params: {
 }): void {
   const { requested, device, env } = params;
   if (requested === undefined || !isMacOs(device)) return;
-  const requestedBackend = readMacOsAppBackend(() => requested);
-  const daemonBackend = readMacOsAppBackend((name) => env[name]);
-  if (requestedBackend === daemonBackend) return;
-  throw new AppError(
-    'INVALID_ARGS',
-    `The running daemon uses the ${daemonBackend} macOS app backend, but AGENT_DEVICE_MACOS_APP_BACKEND in this shell is ${requestedBackend}.`,
-    {
-      reason: MACOS_APP_BACKEND_ADMISSION_REASONS.mismatch.reason,
-      requestedBackend,
-      daemonBackend,
-      hint: `Stop it with agent-device daemon stop --state-dir ${shellQuoteIfNeeded(params.stateDir)}, then rerun the command so a new daemon starts with this shell's environment.`,
-    },
-  );
+  // Every failure here precedes the device, so it says so: `open` would otherwise report `unknown`.
+  try {
+    const requestedBackend = readMacOsAppBackend(() => requested);
+    const daemonBackend = readMacOsAppBackend((name) => env[name]);
+    if (requestedBackend === daemonBackend) return;
+    throw new AppError(
+      'INVALID_ARGS',
+      `The running daemon uses the ${daemonBackend} macOS app backend, but AGENT_DEVICE_MACOS_APP_BACKEND in this shell is ${requestedBackend}.`,
+      {
+        reason: MACOS_APP_BACKEND_ADMISSION_REASONS.mismatch.reason,
+        requestedBackend,
+        daemonBackend,
+        hint: `Stop it with agent-device daemon stop --state-dir ${shellQuoteIfNeeded(params.stateDir)}, then rerun the command so a new daemon starts with this shell's environment.`,
+      },
+    );
+  } catch (error) {
+    throw discloseDispatch(asAppError(error), 'no');
+  }
 }
 
 const DEVICE_ADMISSION_REFUSAL_REASONS: ReadonlySet<unknown> = new Set([
