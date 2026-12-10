@@ -40,7 +40,10 @@ import type {
   DaemonResponse,
   DaemonTransportOptions,
 } from './daemon-client-request.ts';
-import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
+import { isProxyLeaseScope, leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
+
+// Simlock can spend 390s assigning a device. Leave time for its reply within T3's 420s open budget.
+const REMOTE_PROXY_LEASE_ALLOCATE_TIMEOUT_MS = 405_000;
 
 export type { DaemonRequest, DaemonResponse };
 export { readRegisteredDaemon };
@@ -102,10 +105,15 @@ async function sendToDaemonOnHost(
     options.daemonBinding,
     options.leaseCheckedByAdmission,
   );
-  const requestTimeoutMs = resolveCommandRequestTimeoutMs(
-    resolveCommandTimeoutPolicy(requestWithoutAuthFlag.command),
-    requestWithoutAuthFlag,
-  );
+  const requestTimeoutMs =
+    settings.remoteBaseUrl &&
+    requestWithoutAuthFlag.command === INTERNAL_COMMANDS.leaseAllocate &&
+    isProxyLeaseScope(leaseScopeFromRequest(requestWithoutAuthFlag))
+      ? REMOTE_PROXY_LEASE_ALLOCATE_TIMEOUT_MS
+      : resolveCommandRequestTimeoutMs(
+          resolveCommandTimeoutPolicy(requestWithoutAuthFlag.command),
+          requestWithoutAuthFlag,
+        );
   // The caller's signal covers every phase of this one request, and the guard turns any phase's
   // cancellation into the typed canceled-request error — so an abort never borrows a timeout's shape.
   const cancellation = createRequestGuard({ signal: options.signal, requestId });
