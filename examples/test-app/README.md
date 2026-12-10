@@ -141,7 +141,8 @@ agent-device open com.callstack.agentdevicelab --platform ios --udid "<physical 
 ```
 
 The open output should show the `Agent Device Tester` home screen, for example the
-`Agent Device Tester` heading and tab bar. An already installed
+`Agent Device Tester` heading and tab bar. If it reports `initialSnapshotError`
+instead, run `agent-device snapshot -i` with the same flags. An already installed
 `com.callstack.agentdevicelab` is not enough evidence by itself: confirm Metro
 is running for the development build and verify the visible app surface before
 using the session for manual logs, network, replay, or interaction checks. Close
