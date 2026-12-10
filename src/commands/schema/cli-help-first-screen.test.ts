@@ -12,7 +12,7 @@ const ROOT_HELP = '--help';
 
 const FIRST_SCREEN_RULES: Record<string, readonly string[]> = {
   [ROOT_HELP]: [
-    'agent-device open <app> --foreground',
+    'agent-device open <app>',
     'Do not probe first with devices, apps, appstate, snapshot, or screenshot',
     'Unknown app id: devices, then apps, then open <discovered-id>. Never invent ids',
     'is, or get. A bare screenshot is not verification',

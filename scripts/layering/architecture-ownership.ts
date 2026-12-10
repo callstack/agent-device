@@ -39,7 +39,6 @@ const DAEMON_SESSION_LIFECYCLE_FACADES = [
       'SessionOpenCommandInput',
       'handleSessionOpenCommands',
       'resolveExistingOpenRequest',
-      'resolveForegroundOpenRequest',
     ],
   },
 ] as const;

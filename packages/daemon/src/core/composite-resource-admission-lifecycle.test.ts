@@ -55,19 +55,19 @@ test.each(['perf-capture', 'trace-log'] as const)(
   },
 );
 
-test('invalid foreground reopen preserves the open validity error before runtime admission', async () => {
+test('invalid app-less reopen preserves the open validity error before runtime admission', async () => {
   const world = await resourceAdmissionWorld();
   try {
     const owned = seedExistingCapture(world, 'audio-probe');
     const before = fs.readFileSync(owned.resourcePath, 'utf8');
     const response = await world.call('batch', [], {
-      batchSteps: [{ command: 'open', flags: { foreground: true } }],
+      batchSteps: [{ command: 'open' }],
     });
     expect(response.json.error?.data).toMatchObject({
       code: 'INVALID_ARGS',
       details: { executed: 0 },
     });
-    expect(response.json.error?.data?.message).toContain('fresh session');
+    expect(response.json.error?.data?.message).toContain('Session already active');
     expect(world.bind).not.toHaveBeenCalled();
     expect(world.inspectFacts).not.toHaveBeenCalled();
     expect(owned.finish).not.toHaveBeenCalled();

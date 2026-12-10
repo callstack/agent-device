@@ -18,8 +18,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
 import {
   composeOpenWithInitialSnapshot,
-  resolveForegroundOpenRequest,
-} from '../session-open-foreground.ts';
+  openComposesInitialSnapshot,
+} from '../session-open-snapshot.ts';
 
 const inspectFacts = vi.fn();
 const bindDevice = vi.fn();
@@ -45,116 +45,18 @@ beforeEach(() => {
   bindDevice.mockReset();
 });
 
-// --- resolveForegroundOpenRequest ---
-
-test('leaves the request untouched when --foreground was not requested', async () => {
-  const resolution = await resolveForegroundOpenRequest({
-    req: baseRequest(),
-    hasExistingSession: false,
-  });
-
-  expect(resolution).toEqual({ type: 'not-requested' });
-});
-
-test('rejects --foreground against an existing session', async () => {
-  const resolution = await resolveForegroundOpenRequest({
-    req: baseRequest({ flags: { foreground: true } }),
-    hasExistingSession: true,
-  });
-
-  expect(resolution.type).toBe('response');
-  if (resolution.type === 'response') {
-    expect(resolution.response.ok).toBe(false);
-    if (!resolution.response.ok) {
-      expect(resolution.response.error.code).toBe('INVALID_ARGS');
-    }
-  }
-});
-
-test('keeps an explicit app and its target constraints for foreground composition on an existing session', async () => {
-  const req = baseRequest({
-    flags: {
-      foreground: true,
-      platform: 'ios',
-      udid: 'configured-udid',
-      iosSimulatorDeviceSet: '/custom/set',
-    },
-    positionals: ['com.example.demo'],
-  });
-  const resolution = await resolveForegroundOpenRequest({
-    req,
-    hasExistingSession: true,
-  });
-
-  expect(resolution).toEqual({ type: 'resolved', req });
-});
+// --- openComposesInitialSnapshot ---
 
 test.each([
-  ['udid', { udid: 'explicit-udid' }],
-  ['device', { device: 'iPhone 16' }],
-  ['udid and device', { udid: 'explicit-udid', device: 'iPhone 16' }],
-])(
-  'rejects --foreground with an explicit %s selector instead of silently overwriting it',
-  async (_label, selectorFlags) => {
-    const resolution = await resolveForegroundOpenRequest({
-      req: baseRequest({ flags: { foreground: true, ...selectorFlags } }),
-      hasExistingSession: false,
-    });
-
-    expect(resolution.type).toBe('response');
-    if (resolution.type === 'response') {
-      expect(resolution.response.ok).toBe(false);
-      if (!resolution.response.ok) {
-        expect(resolution.response.error.code).toBe('INVALID_ARGS');
-        expect(resolution.response.error.message).toMatch(/resolves the device itself/);
-      }
-    }
-  },
-);
-
-test('rejects --foreground with a non-iOS platform selector', async () => {
-  const resolution = await resolveForegroundOpenRequest({
-    req: baseRequest({ flags: { foreground: true, platform: 'android' } }),
-    hasExistingSession: false,
-  });
-
-  expect(resolution.type).toBe('response');
-  if (resolution.type === 'response') {
-    expect(resolution.response.ok).toBe(false);
-    if (!resolution.response.ok) {
-      expect(resolution.response.error.code).toBe('INVALID_ARGS');
-      expect(resolution.response.error.message).toMatch(/only supports --platform ios/);
-    }
-  }
-});
-
-test('a bare iOS foreground request reaches the admitted lifecycle target resolver unchanged', async () => {
-  const resolution = await resolveForegroundOpenRequest({
-    req: baseRequest({ flags: { foreground: true, platform: 'ios' } }),
-    hasExistingSession: false,
-  });
-
-  expect(resolution).toEqual({
-    type: 'resolved',
-    req: baseRequest({
-      flags: {
-        foreground: true,
-        platform: 'ios',
-      },
-    }),
-  });
-});
-
-test('a fresh no-app foreground request narrows mixed inventory selection to iOS', async () => {
-  const resolution = await resolveForegroundOpenRequest({
-    req: baseRequest({ flags: { foreground: true } }),
-    hasExistingSession: false,
-  });
-
-  expect(resolution).toEqual({
-    type: 'resolved',
-    req: baseRequest({ flags: { foreground: true, platform: 'ios' } }),
-  });
+  ['an app', { positionals: ['Settings'] }, true],
+  ['a URL', { positionals: ['https://example.com'] }, true],
+  ['an app and a URL', { positionals: ['Expo Go', 'exp://127.0.0.1:8081'] }, true],
+  ['a macOS surface', { flags: { surface: 'desktop' as const } }, true],
+  ['a relaunch of the session app', { flags: { relaunch: true } }, true],
+  ['no target', {}, false],
+  ['an app with --no-snapshot', { positionals: ['Settings'], flags: { snapshot: false } }, false],
+])('an open with %s composes the initial snapshot: %s', (_label, overrides, expected) => {
+  expect(openComposesInitialSnapshot(baseRequest(overrides))).toBe(expected);
 });
 
 // --- composeOpenWithInitialSnapshot ---
@@ -169,7 +71,7 @@ test('passes a failed open response through untouched', async () => {
   const result = await composeOpenWithInitialSnapshot({
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
-    req: baseRequest({ flags: { foreground: true } }),
+    req: baseRequest({ positionals: ['Demo'] }),
     ref,
     logPath: '/tmp/daemon.log',
     sessionStore,
@@ -182,27 +84,10 @@ test('passes a failed open response through untouched', async () => {
   expect(dispatchSnapshotViaRuntime).not.toHaveBeenCalled();
 });
 
-test('leaves a successful open response untouched when --foreground was not requested', async () => {
-  const result = await composeOpenWithInitialSnapshot({
-    createCommandSurface: fakeCreateCommandSurface,
-    platformServices: daemonPlatformServicesFixture(),
-    req: baseRequest(),
-    ref,
-    logPath: '/tmp/daemon.log',
-    sessionStore,
-    openResponse: okOpenResponse,
-    inspectFacts,
-    bindDevice,
-  });
-
-  expect(result).toBe(okOpenResponse);
-  expect(dispatchSnapshotViaRuntime).not.toHaveBeenCalled();
-});
-
 test('attaches the initial INTERACTIVE snapshot by delegating to the existing snapshot runtime dispatch', async () => {
   dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: { nodes: [], truncated: false } });
 
-  const req = baseRequest({ flags: { foreground: true }, positionals: ['xyz.blueskyweb.app'] });
+  const req = baseRequest({ positionals: ['xyz.blueskyweb.app'] });
   const result = await composeOpenWithInitialSnapshot({
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
@@ -241,7 +126,7 @@ test('attaches the initial INTERACTIVE snapshot by delegating to the existing sn
 
 test('a snapshot-capture failure never masks the successful open', async () => {
   // #1670 P1: the session EXISTS once open succeeded — returning the capture
-  // error made a retry of `open --foreground` fail with "close the current
+  // error made a retry of the open fail with "close the current
   // session first". The response must stay ok, disclose the capture failure,
   // and tell the caller the session is usable.
   const snapshotFailure: DaemonResponse = {
@@ -260,7 +145,7 @@ test('a snapshot-capture failure never masks the successful open', async () => {
   const result = await composeOpenWithInitialSnapshot({
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
-    req: baseRequest({ flags: { foreground: true } }),
+    req: baseRequest({ positionals: ['Demo'] }),
     ref,
     logPath: '/tmp/daemon.log',
     sessionStore,
@@ -304,7 +189,7 @@ test('a THROWN snapshot-capture failure never masks the successful open either',
   const result = await composeOpenWithInitialSnapshot({
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
-    req: baseRequest({ flags: { foreground: true } }),
+    req: baseRequest({ positionals: ['Demo'] }),
     ref,
     logPath: '/tmp/daemon.log',
     sessionStore,
@@ -328,7 +213,7 @@ test('a THROWN snapshot-capture failure never masks the successful open either',
 });
 
 test.each([undefined, true])(
-  'a replayed foreground open does not record its composite snapshot (record=%s)',
+  'a replayed open does not record its composite snapshot (record=%s)',
   async (record) => {
     const realSnapshotRuntime = await vi.importActual<
       typeof import('../../../snapshot-runtime.ts')
@@ -340,7 +225,7 @@ test.each([undefined, true])(
       ...snapshotRuntimeFixture(),
       createCommandSurface: fakeCreateCommandSurface,
       req: baseRequest({
-        flags: { foreground: true, record },
+        flags: { record },
         positionals: ['Demo'],
         internal: { replayPlanStep: true },
       }),

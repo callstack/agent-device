@@ -25,7 +25,7 @@ describe('Maestro public operation projection', () => {
       expected: {
         command: 'open',
         positionals: ['com.example'],
-        flags: { relaunch: true, launchArgs: ['--mode', 'test'] },
+        flags: { snapshot: false, relaunch: true, launchArgs: ['--mode', 'test'] },
       },
     },
     {
@@ -35,7 +35,7 @@ describe('Maestro public operation projection', () => {
         clearState: true,
         launchArgs: [],
       },
-      expected: { command: 'open', positionals: [], flags: { clearAppState: true } },
+      expected: { command: 'open', positionals: [], flags: { snapshot: false, clearAppState: true } },
     },
     {
       operation: { kind: 'stopApp', appId: 'com.example' },
@@ -83,12 +83,12 @@ describe('Maestro public operation projection', () => {
       expected: {
         command: 'open',
         positionals: ['com.example', 'example://home'],
-        flags: { maestro: { prewarmRunnerBeforeOpen: true } },
+        flags: { snapshot: false, maestro: { prewarmRunnerBeforeOpen: true } },
       },
     },
     {
       operation: { kind: 'openLink', link: 'example://home', prewarmRunner: false },
-      expected: { command: 'open', positionals: ['example://home'] },
+      expected: { command: 'open', positionals: ['example://home'], flags: { snapshot: false } },
     },
     {
       operation: { kind: 'typeText', text: 'hello' },

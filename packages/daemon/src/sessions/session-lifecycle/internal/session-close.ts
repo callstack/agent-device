@@ -295,7 +295,6 @@ async function refuseCloseOutsideAppDevice(params: {
   await admitted.runtime.operations.resolveOpenTarget({
     target: app,
     surface: 'app',
-    foreground: false,
   });
   return undefined;
 }

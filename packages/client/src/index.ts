@@ -45,7 +45,7 @@ import {
   normalizeDeployResult,
   normalizeDevice,
   normalizeDeviceSelection,
-  normalizeOpenForegroundComposition,
+  normalizeOpenSnapshotComposition,
   normalizeInstallFromSourceResult,
   normalizeLaunchConfirmation,
   normalizeMaterializationReleaseResult,
@@ -392,7 +392,7 @@ export function createAgentDeviceClient(
           runtime: normalizeRuntimeHints(data.runtime),
           device,
           ...normalizeLaunchConfirmation(data),
-          ...normalizeOpenForegroundComposition(data),
+          ...normalizeOpenSnapshotComposition(data),
           ...optionalCoordinates(data),
           identifiers: {
             session,

@@ -6,9 +6,8 @@ import type {
   OpenTargetResolutionInput,
   PrepareAppleRunnerInput,
 } from '@agent-device/contracts/application-lifecycle-runtime';
-import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 /**
  * One memoized loader per lazily imported module, and the only way the ports below reach one.
@@ -127,29 +126,11 @@ export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplica
   });
 }
 
-// Why an Apple `open` cannot name the app it should bring up.
-const APPLE_OPEN_TARGET_REASONS = {
-  // `open --foreground` found no single running app to bring forward on the selected simulator.
-  foregroundAmbiguous: { reason: 'foreground_app_ambiguous' },
-} as const satisfies ReasonTable<'open'>;
-
 async function resolveAppleOpenTarget(
   device: DeviceInfo,
   input: OpenTargetResolutionInput,
   env: Readonly<EnvMap>,
 ): Promise<OpenTargetResolution> {
-  if (input.foreground) {
-    const foreground = await resolveAppleForegroundTarget(device);
-    if (foreground) return foreground;
-    throw new AppError(
-      'AMBIGUOUS_MATCH',
-      'open --foreground requires exactly one running app on the selected iOS simulator.',
-      {
-        reason: APPLE_OPEN_TARGET_REASONS.foregroundAmbiguous.reason,
-        hint: 'Pass an explicit app instead: agent-device open <app> --platform ios.',
-      },
-    );
-  }
   if (device.hostApp) {
     const { resolveMacOsAppDeviceOpenTarget } = await loadAppResolution();
     return await resolveMacOsAppDeviceOpenTarget(device, input.target);
@@ -162,15 +143,6 @@ async function resolveAppleOpenTarget(
       (await resolveSessionAppBundleIdForTarget(device, input.target, input.currentAppBundleId)),
     appName: macOsSurface.appName ?? input.target,
   };
-}
-
-async function resolveAppleForegroundTarget(
-  device: DeviceInfo,
-): Promise<OpenTargetResolution | undefined> {
-  if (!isIosFamily(device) || device.kind !== 'simulator') return undefined;
-  const { detectSoleRunningIosSimulatorApp } = await loadAppResolution();
-  const app = await detectSoleRunningIosSimulatorApp(device);
-  return app ? { appBundleId: app.bundleId, appName: app.name } : undefined;
 }
 
 async function resolveMacOsSurface(

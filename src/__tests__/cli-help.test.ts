@@ -150,13 +150,13 @@ test('help workflow documents open/close/relaunch runner guarantees as lifecycle
   assert.match(result.stdout, /Env vars: help physical-device/);
 });
 
-test('help workflow advertises open --foreground and snapshot -i --actions', async () => {
+test('help workflow advertises open returning the snapshot and snapshot -i --actions', async () => {
   const result = await runCliCapture(['help', 'workflow']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
   assert.match(
     result.stdout,
-    /open --foreground -> snapshot\. Selection: explicit --device\/--udid\/--serial/,
+    /open <app> returns the snapshot\. Selection: explicit --device\/--udid\/--serial/,
   );
   assert.match(
     result.stdout,

@@ -240,7 +240,7 @@ test('apps.open reports a typed probe-failure step and drops an unrecognized one
 });
 
 test('apps.open preserves the full initialSnapshotError shape through client normalization', async () => {
-  // open --foreground: open succeeded, composed snapshot did not. The public
+  // The open succeeded, its composed snapshot did not. The public
   // client result must carry the FULL daemon error — dropping the boundary
   // normalization (or truncating to code+message) must fail here.
   const initialSnapshotError = {
@@ -275,7 +275,7 @@ test('apps.open preserves the full initialSnapshotError shape through client nor
   });
   const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
 
-  const result = await client.apps.open({ app: 'Settings', platform: 'ios', foreground: true });
+  const result = await client.apps.open({ app: 'Settings', platform: 'ios' });
 
   assert.deepEqual(result.initialSnapshotError, initialSnapshotError);
   assert.equal(result.snapshot, undefined);

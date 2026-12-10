@@ -165,7 +165,6 @@ export async function prepareOpenCommandDetails(params: {
   runtime: OpenApplicationRuntime;
   runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
   clearRuntimeHints?: ClearRuntimeHints;
-  foreground: boolean;
 }): Promise<PreparedOpenCommandDetailsResult> {
   const {
     req,
@@ -176,7 +175,6 @@ export async function prepareOpenCommandDetails(params: {
     runtime,
     runtimeHintPlan,
     clearRuntimeHints,
-    foreground,
   } = params;
   let reportedBootPerformance: DeviceBootPerformance | undefined;
   await runtime.operations.prepareApplicationOpen({
@@ -208,7 +206,6 @@ export async function prepareOpenCommandDetails(params: {
     surface,
     openTarget,
     existingAppBundleId: existingSession?.appBundleId,
-    foreground,
   });
   const policy = {
     replacedStoredRuntime: runtimeHintPlan.replacedStoredRuntime,
@@ -259,14 +256,12 @@ async function resolvePreparedOpenIdentity(params: {
   surface: SessionSurface;
   openTarget: string | undefined;
   existingAppBundleId?: string;
-  foreground: boolean;
 }): Promise<{ appBundleId?: string; appName?: string }> {
-  const { runtime, surface, openTarget, existingAppBundleId, foreground } = params;
+  const { runtime, surface, openTarget, existingAppBundleId } = params;
   const resolved = await runtime.operations.resolveOpenTarget({
     target: openTarget,
     currentAppBundleId: existingAppBundleId,
     surface,
-    foreground,
   });
   return {
     appBundleId: resolved.appBundleId,

@@ -70,22 +70,6 @@ function selectionHandler(
   return { handler, sessionStore, inspectFacts };
 }
 
-test('fresh no-app foreground open selects iOS from mixed Android and iOS inventory', async () => {
-  const inventoryRequests: Array<{ platform?: string; androidAvdSelection?: string }> = [];
-  const { handler, sessionStore } = selectionHandler([android, ios], inventoryRequests);
-  await handler({
-    token: 'test-token',
-    session: 'foreground',
-    command: 'open',
-    positionals: [],
-    flags: { foreground: true },
-    meta: { requestId: 'foreground-mixed' },
-  });
-  expect(inventoryRequests.length).toBeGreaterThan(0);
-  expect(inventoryRequests.map((request) => request.platform)).toEqual(['ios']);
-  expect(sessionStore.get('foreground')?.device.id).toBe(ios.id);
-});
-
 test.each(['boot', 'shutdown', 'capabilities', 'apps', 'open'] as const)(
   '%s keeps stopped-AVD selection consistent through request admission',
   async (command) => {
