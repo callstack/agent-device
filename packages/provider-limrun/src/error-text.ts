@@ -34,13 +34,24 @@ function instanceSecrets(sentValues: Iterable<string | undefined>): string[] {
     const trimmed = value?.trim();
     if (!trimmed) continue;
     secrets.add(trimmed);
-    const [, scheme, credential] = /^(\S+)\s+([\s\S]+)$/.exec(trimmed) ?? [];
+    const { scheme, credential } = splitCredentialScheme(trimmed);
     if (scheme && credential && CREDENTIAL_SCHEMES.has(scheme.toLowerCase())) {
       secrets.add(credential);
     }
   }
   // The longest first, so a header value is replaced before its own shorter credential is.
   return [...secrets].sort((left, right) => right.length - left.length);
+}
+
+/**
+ * Splits a trimmed header value at its first whitespace run: the leading word, and everything after
+ * that run. Plain string scanning keeps a value full of whitespace linear.
+ */
+function splitCredentialScheme(trimmed: string): { scheme?: string; credential?: string } {
+  const gap = trimmed.search(/\s/);
+  if (gap <= 0) return {};
+  const credential = trimmed.slice(gap).trimStart();
+  return credential ? { scheme: trimmed.slice(0, gap), credential } : {};
 }
 
 /**

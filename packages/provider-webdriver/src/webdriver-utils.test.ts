@@ -18,6 +18,7 @@ import {
   requireEnv,
   resolveHubAppReference,
   resolveLocalAppArtifact,
+  sameOsVersion,
   trimLeadingSlash,
   trimTrailingSlash,
 } from './webdriver-utils.ts';
@@ -417,4 +418,14 @@ test('a credentialed upload refuses a redirect and an oversized reply', async ()
     postHubAppUpload(new FormData(), hub),
     hasReason('provider_response_too_large'),
   );
+});
+
+test('sameOsVersion strips a long run of trailing .0 components in linear time', () => {
+  const zeros = '.0'.repeat(50_000);
+  const startedAt = performance.now();
+  assert.equal(sameOsVersion(`17${zeros}`, '17'), true);
+  assert.equal(sameOsVersion(`17${zeros}x`, '17'), false);
+  assert.equal(sameOsVersion('17.0.1', '17.0.1.0'), true);
+  assert.equal(sameOsVersion('17.00', '17'), false);
+  assert.ok(performance.now() - startedAt < 500);
 });

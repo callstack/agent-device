@@ -163,3 +163,14 @@ test('matches the exact bare token before normalizing whitespace', () => {
   expect(safeInstanceErrorText('refused ' + token, sent)).toBe('refused [REDACTED]');
   expect(safeTerminationReason('ended\nusing ' + token, sent)).toBe('ended using [REDACTED]');
 });
+
+test('a header value with a long whitespace run splits its scheme in linear time', () => {
+  const token = 'liminst_whitespace_token';
+  const header = `Bearer\t${'\t\t'.repeat(50_000)}${token}`;
+  const startedAt = performance.now();
+  expect(safeInstanceErrorText(`refused ${token}`, [header])).toBe('refused [REDACTED]');
+  expect(
+    safeInstanceErrorText(`!\t${'\t\t'.repeat(50_000)}!`, [`!\t${'\t\t'.repeat(50_000)}!`]),
+  ).toBe('[REDACTED]');
+  expect(performance.now() - startedAt).toBeLessThan(500);
+});

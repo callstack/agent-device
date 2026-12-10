@@ -403,8 +403,14 @@ async function readProviderJsonBody(response: Response, budget?: 'large'): Promi
 
 /** `1.0` and `1` name the same OS release on BrowserStack's catalog. */
 export function sameOsVersion(left: string, right: string): boolean {
-  const normalize = (value: string) => value.replace(/(?:\.0)+$/, '');
-  return normalize(left) === normalize(right);
+  return withoutTrailingZeroComponents(left) === withoutTrailingZeroComponents(right);
+}
+
+/** Drops every trailing `.0` pair by index, so a long run of them stays linear. */
+function withoutTrailingZeroComponents(value: string): string {
+  let end = value.length;
+  while (end >= 2 && value[end - 2] === '.' && value[end - 1] === '0') end -= 2;
+  return value.slice(0, end);
 }
 
 /** Validates a device-orientation flag against the shared enum before it reaches a hub that would ignore it. */
