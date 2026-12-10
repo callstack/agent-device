@@ -3977,6 +3977,8 @@ Run `proxy` on the machine that can reach the simulator, emulator, or device, an
 
 ## Rent a cloud device
 
+`connect cloud` books a hosted iOS or Android device through [DeviceRouter](https://agent-device.dev/router), which picks a provider by price, availability and capabilities. DeviceRouter is in paid Early Access; see [Device clouds](/docs/device-clouds#devicerouter) for the setup.
+
 Run `agent-device connect list` to compare prices per minute, capabilities, live view support, and availability by vendor and platform. Add `--json` to get the vendor array in `data`. Sign in with `agent-device auth login` or set your cloud API key first. Rows from a newer server also carry `usdMicrosPerMinute` (integer micro-USD per minute) and `minMinutes` (the shortest session). `available` means the vendor is configured and enabled. It does not check capacity.
 
 Add `--live` to ask for fresh availability, for example `agent-device connect list --live --json`. Each row then has `availability: {state, reason?, checkedAt, scope}`. `state` is `available`, `unavailable` or `unknown`. `reason` is one of `sessions_paused`, `vendor_disabled`, `vendor_unconfigured`, `broker_capacity`, `capacity_unknown` or `live_availability_unsupported`. `scope` is always `broker_vendor`. The signal is advisory: it does not promise stock for a device model, and a session request can still fail. If the server does not support the signal, every row reports `unknown` with `live_availability_unsupported` and a `checkedAt` from the local clock. `--live` works only with `connect list`.
@@ -4193,6 +4195,8 @@ If the original account is unavailable or the hosted broker cannot confirm the a
 To disconnect a legacy cloud profile, set `AGENT_DEVICE_DAEMON_BASE_URL` to its saved daemon URL. Provide that daemon’s token with `--daemon-auth-token` or `AGENT_DEVICE_DAEMON_AUTH_TOKEN`, then run `agent-device disconnect --session <name>`. If the daemon cannot confirm release or absence of the saved lease, the CLI keeps the connection so you can retry. To clear the saved legacy profile without contacting its daemon, run `agent-device disconnect --forget --session <name>`.
 
 If agent-device cannot read or parse a session’s own saved connection file or the active-session pointer, it cannot establish which session owns that file. It keeps the file and refuses with `connection_record_owner_unknown`. A session’s own saved connection file that cannot be read refuses every command that uses that session’s saved connection. An unreadable active-session pointer refuses `connect` and any command that rewrites the saved connection. The error names the file. Make it readable, or remove it if no session needs it. A file from an older build whose owner cannot be proven is left in place and is not used. A command that only reads the saved connection, such as `connection status`, changes no file. It uses an older build’s file for the session where that file is, and it treats a file that fails validation as no connection. Only a command that saves or removes the saved connection moves an older file to its session’s own file, or removes a file that fails validation. If an older file cannot move because its session’s own file already exists, that command refuses with `connection_session_mismatch`. The refused file is kept, and so is the occupied session file. This is also true when both files name the same session, and when the occupied file cannot be read. An older file moves with a hard link. If the volume or the file’s permissions refuse that link, the command refuses with `connection_record_migration_unsupported` and keeps the older file. The error names that file and the session’s own path. If no file is at that path, rename the older file to it. If you ran an unnamed `disconnect`, retry with the exact `--session` value from the error. Remove the older file only if no session needs it.
+
+`auth login` signs the CLI in to your [DeviceRouter](https://agent-device.dev/router) account, which `connect cloud` and `connect list` use. In CI, set `AGENT_DEVICE_CLOUD_API_KEY` instead.
 
 Manage cloud login state.
 
@@ -4772,9 +4776,47 @@ Keep the saved Simpleperf profile at its stop output path until you generate the
 
 # Device clouds
 
-> Choose a hosted device provider for agent and CI workflows.
+> Book a hosted simulator through DeviceRouter, or choose a device cloud account for agent and CI workflows.
 
-Use a device cloud or farm when an agent needs to drive a hosted mobile device without an interactive login. Pick the provider whose account and devices you use:
+Use a device cloud or farm when an agent needs to drive a hosted mobile device without an interactive login. Book one through [DeviceRouter](#devicerouter), or bring your own account with a provider below.
+
+## DeviceRouter
+
+[DeviceRouter by Callstack](https://agent-device.dev/router) is a hosted router for iOS and Android devices. Run `agent-device connect cloud`, and the router picks a provider by price, availability and capabilities. Narrow the pick with `--device`, `--os` and `--needs`. DeviceRouter is in paid Early Access: [join the waitlist](https://agent-device.dev/router) and wait for approval. It is for business use only.
+
+Today the router picks from these providers:
+
+| Provider                              | Platforms                     | Needs                     |
+| ------------------------------------- | ----------------------------- | ------------------------- |
+| [Expo Simulators](#expo-simulators)   | iOS and Android               | Works out of the box      |
+| Limrun                                | iOS and Android               | `@agent-device/limrun`    |
+| Revyl                                 | iOS and Android               | `@agent-device/revyl`     |
+| ADC                                   | Android, including Android TV | `@agent-device/adc`       |
+| run.cloud                             | iOS and Android               | `@run-cloud/agent-device` |
+| Your own device pool, through Simlock | The devices in your pool      | An explicit `--vendor`    |
+
+The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.
+
+```bash
+npm install -g agent-device@latest
+agent-device auth login
+# optional, so routing can use every provider:
+agent-device plugins add @agent-device/limrun
+agent-device plugins add @agent-device/revyl
+agent-device plugins add @agent-device/adc
+agent-device plugins add @run-cloud/agent-device
+agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
+agent-device snapshot -i --session quickstart
+agent-device disconnect --session quickstart
+```
+
+`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn’t disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router’s sweep or its deadline ends it, and the charge stays capped by the session’s hold. For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.
+
+Each session costs the provider’s list price per minute, with no markup. Prepaid balance. [See pricing](https://agent-device.dev/router). Metro and Fast Refresh are supported on some providers. For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
+
+## Bring your own account
+
+Pick the provider whose account and devices you use:
 
 * [BrowserStack](/docs/browserstack): Android and iOS App Automate sessions over WebDriver. Install the `@agent-device/browserstack` plugin first.
 * [AWS Device Farm](/docs/aws-device-farm): Android and iOS remote-access sessions through AWS. Install the `@agent-device/aws-device-farm` plugin first.
@@ -4869,7 +4911,7 @@ Use `--platform android` for an Android emulator. For the devices, app installat
 
 ## Expo Simulators
 
-[Expo Simulators](https://docs.expo.dev/preview/simulators/introduction/) runs Android Emulators and iOS Simulators on EAS. It is not an `agent-device` provider: an Expo Simulators session provisions its own `agent-device` daemon, and you run the same commands inside the session through `eas simulator:exec`:
+[Expo Simulators](https://docs.expo.dev/preview/simulators/introduction/) runs Android Emulators and iOS Simulators on EAS. It is not a provider you connect with your own Expo account: `agent-device connect` reaches it only through [DeviceRouter](#devicerouter). Separately, an Expo Simulators session provisions its own `agent-device` daemon, and you run the same commands inside the session through `eas simulator:exec`:
 
 ```bash
 eas simulator:exec npx agent-device@latest open com.example.app --platform ios
@@ -7620,6 +7662,8 @@ agent-device boot --platform android --device Pixel_9_Pro_XL --headless
 agent-device shutdown --platform ios
 agent-device shutdown --platform android --device Pixel_9_Pro_XL
 ```
+
+No local simulator? Book a hosted iOS or Android device with [DeviceRouter](https://agent-device.dev/router), and drive it with the same commands. DeviceRouter is in paid Early Access. [Device clouds](/docs/device-clouds#devicerouter) has the full workflow, from `connect cloud` to `disconnect`.
 
 ## Common commands
 
