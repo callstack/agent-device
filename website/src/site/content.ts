@@ -532,7 +532,11 @@ export const cloud = {
     { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/revyl`' },
     { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/adc`' },
     { name: 'run.cloud', platforms: 'iOS and Android', needs: '`@run-cloud/agent-device`' },
-    { name: 'Your own pool', platforms: 'Through Simlock', needs: 'Only with an explicit `--vendor`' },
+    {
+      name: 'Your own pool',
+      platforms: 'Through Simlock',
+      needs: 'Only with an explicit `--vendor`',
+    },
   ],
   profiles:
     '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.',
