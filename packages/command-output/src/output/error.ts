@@ -157,10 +157,10 @@ export function formatTerminalError(
  */
 function styleTerminalLine(line: string): string {
   return escapeTerminalText(line).replaceAll(/\S+/g, (word) => {
-    if (isRecoveryLink(word)) return terminalLink(word);
+    if (RECOVERY_LINKS.has(word)) return terminalLink(word);
     const mark = word.at(-1)!;
     const url = word.slice(0, -1);
-    return '.,:;'.includes(mark) && isRecoveryLink(url) ? `${terminalLink(url)}${mark}` : word;
+    return '.,:;'.includes(mark) && RECOVERY_LINKS.has(url) ? `${terminalLink(url)}${mark}` : word;
   });
 }
 
