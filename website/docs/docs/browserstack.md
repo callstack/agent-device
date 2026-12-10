@@ -90,7 +90,7 @@ agent-device connect browserstack \
   --provider-build "$GITHUB_RUN_ID"
 
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device click 'label="Continue"'
 agent-device close
 agent-device artifacts --json

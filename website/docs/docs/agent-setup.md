@@ -45,7 +45,7 @@ Run each agent-device call as its own command. When your host runs commands in a
 If `agent-device` is not on PATH but the user installed it globally in another shell, resolve the command the same way the user would from a normal terminal session and run that absolute path instead. This may require inspecting shell startup behavior or package-manager/global bin locations; do not assume the agent process `PATH` is the user's `PATH`.
 Do not silently fall back to `npx -y agent-device@latest`; ask or use an exact version.
 MCP exposes structured tools backed by the agent-device client; it does not expose generic shell execution.
-Prefer `open -> snapshot -i -> act -> re-snapshot -> verify -> close` where the target supports capture and selectors; otherwise follow target-specific help.
+Prefer `open (prints the first snapshot) -> act -> re-snapshot -> verify -> close` where the target supports capture and selectors; otherwise follow target-specific help.
 Use current refs such as `@e3` for exploration and selectors for durable replay.
 Keep mutating commands against one session serial.
 Capture screenshots, logs, network, audio, perf, traces, recordings, and `.ad` replay scripts only when they add evidence.
