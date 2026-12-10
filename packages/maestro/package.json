@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/maestro",
-  "version": "0.22.0-dev",
+  "version": "0.22.1-dev",
   "engines": {
     "node": ">=22.12"
   },
