@@ -144,7 +144,7 @@ agent-device settings location set 37.3349 -122.009
 agent-device settings permission grant camera
 ```
 
-iOS `settings` commands work on simulators only. On macOS, only `settings appearance ...` and `settings permission <grant|reset> <accessibility|screen-recording|input-monitoring>` are supported.
+iOS `settings` commands work on simulators; on a USB-connected iPhone managed by Xcode (CoreDevice), only `settings wifi` and `settings airplane` are supported. On macOS, only `settings appearance ...` and `settings permission <grant|reset> <accessibility|screen-recording|input-monitoring>` are supported.
 
 ## Get JSON output
 
