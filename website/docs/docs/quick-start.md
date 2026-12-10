@@ -49,6 +49,8 @@ agent-device shutdown --platform ios
 agent-device shutdown --platform android --device Pixel_9_Pro_XL
 ```
 
+No local simulator? Book one with [DeviceRouter](https://agent-device.dev/router): `agent-device connect cloud --platform ios` rents a hosted iOS or Android device that the same commands drive. DeviceRouter is in paid Early Access. See [Device clouds](/docs/device-clouds#devicerouter) to set it up.
+
 ## Common commands
 
 ```bash
