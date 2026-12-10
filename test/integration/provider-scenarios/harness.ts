@@ -287,7 +287,7 @@ export async function createProviderScenarioHarness(
   const httpPort = runtime.httpPort;
   const baseUrl = `http://127.0.0.1:${httpPort}`;
   // The production client, attached to the daemon this harness started, over its HTTP endpoint.
-  const client = createAgentDeviceClient(
+  const productionClient = createAgentDeviceClient(
     {
       stateDir,
       daemonLifecycle: 'attach',
@@ -296,6 +296,14 @@ export async function createProviderScenarioHarness(
     },
     { host: createTestHostEnvironment({ env }) },
   );
+  // Scenarios script their own captures, so an open composes no snapshot unless a scenario asks.
+  const client: AgentDeviceClient = {
+    ...productionClient,
+    apps: {
+      ...productionClient.apps,
+      open: async (options) => await productionClient.apps.open({ snapshot: false, ...options }),
+    },
+  };
   let closed = false;
 
   return {
@@ -322,7 +330,13 @@ export async function createProviderScenarioHarness(
         );
       }
       const request = await withClientReplayScriptSources(
-        commandRequest(runtime.token, command, positionals, flags, options),
+        commandRequest(
+          runtime.token,
+          command,
+          positionals,
+          command === 'open' ? { snapshot: false, ...flags } : flags,
+          options,
+        ),
       );
       const payload = buildScenarioRpcRequest(request, { includeTokenParam: true });
       const { statusCode, body } = await postProviderScenarioRpc({

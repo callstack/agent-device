@@ -116,6 +116,8 @@ export async function withIosContractDaemon(
       const open = await daemon.callCommand('open', [CONTRACT_APP], {
         platform: 'ios',
         udid: CONTRACT_DEVICE_ID,
+        // The transcript scripts its own snapshot next; the open composes none.
+        snapshot: false,
         postGestureStabilization: false,
         ...(options.saveScript !== undefined ? { saveScript: options.saveScript } : {}),
       });

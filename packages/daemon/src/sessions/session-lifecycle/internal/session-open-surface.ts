@@ -180,8 +180,8 @@ function openForegroundWarning(
   if (!verification) return undefined;
   if (verification.state === 'probe-failed') {
     return (
-      'The launch dispatch succeeded, but the foreground probe could not read the device within 5s ' +
-      '(open-foreground-probe-unreadable). This claims nothing about whether the app reached the ' +
+      'The launch dispatch succeeded, but the foreground probe could not read the device within 5s. ' +
+      'This claims nothing about whether the app reached the ' +
       'foreground; check the device connection, then run the open again.'
     );
   }

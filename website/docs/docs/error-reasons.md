@@ -270,9 +270,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `invalid-harmony-ability-name` | --activity is not an ability name the module.json5 format can carry. |
 | `launch-arg-not-a-plain-word` | A HarmonyOS --launch-args entry is not a nonempty plain word of letters, digits, and _@%+=:,./-. |
 | `open-not-foreground` | The launch was refused (a locked screen) or the poll answered without the app. |
-| `open-foreground-probe-unreadable` | The poll's every read failed, so the foreground question stayed unanswered. |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
-| `foreground_app_ambiguous` | `open --foreground` found no single running app to bring forward on the selected simulator. |
 
 ### `orientation`
 
@@ -396,6 +394,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `open_foreground_removed` | The script still passes `--foreground`, which 0.22 removed. |
 | `replay_target_guard_mismatch` | Dispatch resolved a different node than the replay plan verified for this step. |
 | `wait_landmark_identity_mismatch` | A replay destination guard refused the match because its identity differs from the recorded landmark. |
 | `bounded_composite_resource_unsupported` | The composite refused this step before dispatch because it must run as its own command, such as a recording, trace, log, audio or perf capture. `details.shape` names the refused operation or option, and `details.standaloneCommandName` the public command to run instead. Earlier steps may have run. |

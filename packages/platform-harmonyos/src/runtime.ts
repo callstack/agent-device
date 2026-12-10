@@ -137,8 +137,7 @@ function harmonyLifecycleFacts(device: DeviceInfo) {
 /**
  * The HarmonyOS lifecycle binding: the shared direct dispatch, plus a foreground verification
  * after each open. `aa start` reports an accepted launch, not a visible app, so the verification
- * turns a launch that a lock screen kept invisible into a typed fact on the outcome, and into a
- * hard failure under `open --foreground`.
+ * turns a launch that a lock screen kept invisible into a typed fact on the outcome.
  */
 function harmonyOpenVerifiedLifecycle(params: {
   host: { resolve: LocalApplicationLifecycleInteractorResolver };

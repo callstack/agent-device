@@ -400,9 +400,9 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: ['pick'],
     },
     {
-      name: 'open foreground auto-resolution (RFC prototype)',
-      owner: 'daemon session-open-foreground lifecycle unit tests',
-      keys: ['foreground'],
+      name: 'open snapshot opt-out',
+      owner: 'daemon session-open-snapshot lifecycle unit tests',
+      keys: ['snapshot'],
     },
     {
       // Contention is this daemon's session store and this host's device-claim files. A

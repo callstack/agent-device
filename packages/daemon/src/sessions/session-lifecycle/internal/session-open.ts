@@ -21,6 +21,7 @@ import {
 } from '../../../core/session-store.ts';
 import { refreshSessionDeviceIfNeeded } from '../../../resources/session-device-resolution.ts';
 import { withKeyedLock } from '@agent-device/kernel/keyed-lock';
+import { firstSessionOpenLockKey, firstSessionOpenLocks } from './session-open-locks.ts';
 import { requestWebSession } from '../../../core/session-tenant-scope.ts';
 import { isWebSession } from '../../web-session-names.ts';
 import { resolveOpenTargetDeviceOptions } from '../../../core/open-target-device-resolution.ts';
@@ -39,9 +40,8 @@ import {
 } from './session-open-prepare.ts';
 import {
   composeOpenWithInitialSnapshot,
-  resolveForegroundOpenRequest,
-} from './session-open-foreground.ts';
-export { resolveForegroundOpenRequest };
+  openComposesInitialSnapshot,
+} from './session-open-snapshot.ts';
 import { expireRefFrame } from '../../../core/ref-frame.ts';
 import type { DeviceClaimReconciler } from '@agent-device/daemon-contracts/device-claims';
 import type {
@@ -88,27 +88,6 @@ export type SessionOpenCommandInput = Readonly<{
   /** This daemon's policy denies `device-shutdown`, so a failed open may not stop its own launch. */
   deviceShutdownDenied?: boolean;
 }>;
-
-// One lock table per session store, which is to say per daemon runtime.
-const firstSessionOpenLocksByStore = new WeakMap<SessionStore, Map<string, Promise<unknown>>>();
-
-function firstSessionOpenLocks(sessionStore: SessionStore): Map<string, Promise<unknown>> {
-  let locks = firstSessionOpenLocksByStore.get(sessionStore);
-  if (!locks) {
-    locks = new Map();
-    firstSessionOpenLocksByStore.set(sessionStore, locks);
-  }
-  return locks;
-}
-
-/**
- * The key first opens serialize on. An app device keys by its host, so a whole-host open and an
- * app device open never both pass the session check (ADR 0035). A web host has no whole-host open,
- * so a web session device keys by itself and web sessions of one host open in parallel (ADR 0037).
- */
-function firstSessionOpenLockKey(device: DeviceInfo): string {
-  return device.hostApp?.hostDeviceId ?? device.id;
-}
 
 type OpenRuntimeAdmission =
   | Readonly<{
@@ -219,8 +198,6 @@ export async function resolveExistingOpenRequest(params: {
     }
 > {
   const { req, session, platformServices } = params;
-  const foreground = await resolveForegroundOpenRequest({ req, hasExistingSession: true });
-  if (foreground.type === 'response') return foreground;
   if (req.flags?.saveScript) {
     return {
       type: 'response',
@@ -265,14 +242,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
   const { sessionName, logPath, sessionStore } = params;
 
   const existingRef = sessionStore.lookup(sessionName);
-  const foregroundResolution = await resolveForegroundOpenRequest({
-    req: params.req,
-    hasExistingSession: Boolean(existingRef),
-  });
-  if (foregroundResolution.type === 'response')
-    return { type: 'response', response: foregroundResolution.response };
-  let req: SessionOpenRequest =
-    foregroundResolution.type === 'resolved' ? foregroundResolution.req : params.req;
+  let req: SessionOpenRequest = params.req;
 
   if (!existingRef) {
     const openSlot = new SessionCoordinator(sessionStore).reserve(req, sessionName);
@@ -340,7 +310,6 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       runtime: admission.runtime,
       runtimeHintPlan,
       clearRuntimeHints: admission.clearRuntimeHints,
-      foreground: false,
     });
     if (details.type === 'response') return { type: 'response', response: details.response };
 
@@ -511,7 +480,7 @@ export async function handleSessionOpenCommands(
 ): Promise<DaemonResponse> {
   const result = await handleOpenCommand(params);
   const openResponse = result.response;
-  if (result.type !== 'opened' || params.req.flags?.foreground !== true) return openResponse;
+  if (result.type !== 'opened' || !openComposesInitialSnapshot(params.req)) return openResponse;
   return await composeOpenWithInitialSnapshot({
     ...params,
     inspectFacts: requireRuntimeFacts(params.inspectFacts),

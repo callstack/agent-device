@@ -147,7 +147,7 @@ EOF
 Open `.cursor/rules/agent-device.mdc` and replace the placeholder line with the [recommended agent rule](#recommended-agent-rule). Then ask Cursor Agent to run:
 
 ```bash
-agent-device open <app-or-url> --platform ios --foreground
+agent-device open <app-or-url> --platform ios
 ```
 
 ### Cursor: use MCP tools
@@ -192,7 +192,7 @@ If the MCP server fails to start because Cursor can't find the global binary, us
 Paste the [recommended agent rule](#recommended-agent-rule) into `AGENTS.md` in the project root, or into the project instructions, then let Codex run `agent-device` in the terminal:
 
 ```bash
-agent-device open <app-or-url> --platform ios --foreground
+agent-device open <app-or-url> --platform ios
 ```
 
 If Codex can't find `agent-device`, see [Fix a missing agent-device command](#fix-a-missing-agent-device-command).
@@ -224,7 +224,7 @@ Open `CLAUDE.md` in the project root, creating it if it doesn't exist. Add an `#
 Then ask Claude Code to run:
 
 ```bash
-agent-device open <app-or-url> --platform android --foreground
+agent-device open <app-or-url> --platform android
 ```
 
 ### Claude Code: use MCP tools

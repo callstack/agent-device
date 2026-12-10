@@ -340,11 +340,16 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
     this.writes += 1;
     const bodyLength = frame.readUInt32BE(0);
     const request = JSON.parse(frame.subarray(4, bodyLength + 4).toString('utf8')) as {
+      verb: string;
       requestId: string;
       pid: number;
       generation: string;
     };
     this.requests.push(request);
+    if (request.verb === 'foregroundOwner') {
+      this.answerForegroundOwner(request.requestId);
+      return true;
+    }
     const guestStartTime = this.responseErrorKind ? undefined : this.guestStartTimes.shift();
     setTimeout(() => {
       if (this.destroyed) return;
@@ -382,6 +387,32 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
       );
     }, this.responseDelayMs);
     return true;
+  }
+
+  /** The guest's answer to a foreground-owner read: the configured pid, or the configured refusal. */
+  private answerForegroundOwner(requestId: string): void {
+    setTimeout(() => {
+      if (this.destroyed) return;
+      const envelope = {
+        protocolVersion: SNAPSHOT_SOURCE_PROTOCOL_VERSION,
+        sourceVersion: SNAPSHOT_SOURCE_VERSION,
+        requestId,
+      };
+      this.emit(
+        'data',
+        encodeSnapshotBridgeFrame(
+          this.responseErrorKind
+            ? {
+                ...envelope,
+                ok: false,
+                error_kind: this.responseErrorKind,
+                error_code: 'fixture-error',
+              }
+            : { ...envelope, ok: true, pid: this.responsePid, windowGeometry: 'fullScreen' },
+          limits,
+        ),
+      );
+    }, this.responseDelayMs);
   }
 
   destroy(): void {

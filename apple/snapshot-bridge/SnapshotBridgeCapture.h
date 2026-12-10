@@ -26,6 +26,8 @@ typedef NS_ERROR_ENUM(SnapshotCaptureErrorDomain, SnapshotCaptureError) {
   SnapshotCaptureErrorForegroundOwnerChanged = 5,
   /// A node below the first level reported no child count, so its children cannot be bounded.
   SnapshotCaptureErrorBoundaryChildCountUnavailable = 6,
+  /// A read that must prove a full-screen window met one it could not measure as full screen.
+  SnapshotCaptureErrorWindowGeometryUnproven = 7,
 };
 
 typedef id _Nullable (^SnapshotElementReader)(id element, NSUInteger depth, NSUInteger nodes, NSError **error);

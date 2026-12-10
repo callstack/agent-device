@@ -20,8 +20,25 @@ import {
   type SimulatorSnapshotTargetResolver,
 } from './snapshot-target.ts';
 import { createSystemSurfaceForegroundProbe } from './system-surface-foreground.ts';
+import type {
+  CaptureSnapshotInput,
+  SnapshotResult,
+} from '@agent-device/contracts/snapshot-runtime';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 
-export type AppleSnapshotRoute = LaunchObservationPort & Omit<SnapshotRouter, 'isBridgeDisabled'>;
+export type AppleSnapshotRoute = LaunchObservationPort &
+  Omit<SnapshotRouter, 'isBridgeDisabled'> &
+  Readonly<{
+    /**
+     * Captures the app the bridge names as the screen's owner, under foreground-owner proof, and
+     * reports it as `foregroundOwnerApp`. Never activates; anything unproven refuses.
+     */
+    captureForegroundOwner(
+      device: DeviceInfo,
+      input: CaptureSnapshotInput,
+      signal: AbortSignal,
+    ): Promise<SnapshotResult>;
+  }>;
 
 /**
  * The local iOS Simulator's snapshot channel, bound to the snapshot router: the guest bridge process
@@ -69,6 +86,16 @@ export function createAppleSnapshotRoute(
   return Object.freeze({
     awaitObservable: observation.awaitObservable,
     capture: router.capture,
+    captureForegroundOwner: async (device, input, signal) => {
+      // Loaded only by the attach path, so ordinary snapshot routing evaluates none of it.
+      const { captureForegroundOwner } = await import('./snapshot-foreground-owner.ts');
+      return await captureForegroundOwner(
+        { readOwner: source.readForegroundOwner, targets, clock: host.clock, router },
+        device,
+        input,
+        signal,
+      );
+    },
     shutdown: router.shutdown,
   });
 }

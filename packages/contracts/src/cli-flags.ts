@@ -156,7 +156,7 @@ export type CliFlags = CloudProviderProfileFields &
     saveScript?: boolean | string;
     shutdown?: boolean;
     relaunch?: boolean;
-    foreground?: boolean;
+    snapshot?: boolean;
     surface?: SessionSurface;
     headless?: boolean;
     pick?: BootPickPolicy;

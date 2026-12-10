@@ -128,6 +128,10 @@ export function createRunnerSnapshotBridge(
       name: 'runner',
       validateTarget,
       prepare: async (target) => async (read) => {
+        // The runner serves no full-screen proof, so a read that requires one refuses here.
+        if (read.requireFullScreenWindow) {
+          throw snapshotSourceError('unsupported', 'full-screen-proof-unavailable');
+        }
         const requestId = randomUUID();
         const remainingMs = remainingSnapshotSourceMs(read.deadline, 'bridge-request-deadline');
         const readDeadline = AbortSignal.timeout(remainingMs);

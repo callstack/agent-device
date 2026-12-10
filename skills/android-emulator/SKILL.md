@@ -16,7 +16,7 @@ Treat installation and upgrades as user-owned setup steps. Do not run that comma
 For a normal app-driving task, start immediately. Do not probe first with `--help`, `--version`, `devices`, `appstate`, `snapshot`, or `screenshot`. Target Android explicitly when opening an app or package id:
 
 ```bash
-agent-device open <app-or-package-id> --platform android --foreground
+agent-device open <app-or-package-id> --platform android
 ```
 
 Follow the initial interactive snapshot and corrective error hints. If the shell reports that `agent-device` is unavailable, stop and ask the user to install it or expose their existing installation on `PATH`.

@@ -45,7 +45,7 @@ import {
   normalizeDeployResult,
   normalizeDevice,
   normalizeDeviceSelection,
-  normalizeOpenForegroundComposition,
+  normalizeOpenSnapshotComposition,
   normalizeInstallFromSourceResult,
   normalizeLaunchConfirmation,
   normalizeMaterializationReleaseResult,
@@ -392,7 +392,7 @@ export function createAgentDeviceClient(
           runtime: normalizeRuntimeHints(data.runtime),
           device,
           ...normalizeLaunchConfirmation(data),
-          ...normalizeOpenForegroundComposition(data),
+          ...normalizeOpenSnapshotComposition(data),
           ...optionalCoordinates(data),
           identifiers: {
             session,
@@ -660,11 +660,13 @@ function normalizeSnapshotResult(
   session: string | undefined,
 ): CaptureSnapshotResult {
   const appBundleId = readOptionalString(data, 'appBundleId');
+  const attachedAppBundleId = readOptionalString(data, 'attachedAppBundleId');
   return {
     nodes: readSnapshotNodes(data.nodes),
     ...(typeof data.truncated === 'boolean' ? { truncated: data.truncated } : {}),
     appName: readOptionalString(data, 'appName'),
     appBundleId,
+    ...(attachedAppBundleId ? { attachedAppBundleId } : {}),
     ...optionalSnapshotResponseFields(data),
     identifiers: {
       session,

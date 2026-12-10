@@ -269,6 +269,39 @@ To free a device:
   claim, and reports the release in `warnings`. `device release --stale` never checks for a
   reboot, so it keeps refusing a claim whose owner isn't reclaimable.
 
+## Attach to the app already on screen (iOS simulator)
+
+On a local iOS or iPadOS simulator, `snapshot` can start a session on the app that is already on
+screen, so you do not need `open` first:
+
+```bash
+agent-device snapshot -i --platform ios --udid <udid>
+```
+
+When it attaches, the output names the app and the session targets it from then on:
+
+```text
+Attached: com.example.app was already on screen; this session now targets it. A bare close leaves it running.
+```
+
+With `--json`, the same bundle id is in `attachedAppBundleId`.
+
+- It attaches only when exactly one installed app runs as the process that owns the screen, its
+  window fills the screen, and it keeps the screen for the entire capture. When several apps run,
+  that is the one in front. It never launches, activates, or relaunches an app.
+- It refuses with `SESSION_NOT_FOUND` (`ios_app_session_required`), as before, on Home, while a
+  system alert or sheet covers the app, when the screen holds content the simulator's accessibility
+  reader cannot describe, such as web content, and on physical, remote, or provider devices. Run `open <app>` then. While an app is still
+  launching, it refuses until the app owns the screen.
+- Only a direct `snapshot` attaches. `diff`, `find`, `screenshot`, and ref actions never do.
+- It takes the device the same way `open` does. A device that another session holds fails with
+  `DEVICE_IN_USE`.
+- A plain `close` leaves an attached app running. `close <app>` closes it, and after a successful
+  `open <app>` a plain `close` closes it again.
+- To save a script, arm recording before the first snapshot with an app-less
+  `open --save-script <file> --platform ios --udid <udid>`. The saved script then contains
+  `open <bundle id>` for the attached app, so a replay opens it first.
+
 ## Hold a device while an external command runs
 
 Tools like `xcrun simctl install` or `expo run:ios` install without going through a session, so they

@@ -13,7 +13,7 @@ All ${listCliCommandNames().length} commands: agent-device help commands
 
 Start:
   When starting a task with a known app, first run:
-    agent-device open <app> --foreground
+    agent-device open <app>
   It starts the session and returns the initial interactive snapshot with @refs.
   Do not probe first with devices, apps, appstate, snapshot, or screenshot.
   Unknown app id: devices, then apps, then open <discovered-id>. Never invent ids.

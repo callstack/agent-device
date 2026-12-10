@@ -113,6 +113,8 @@ export type SnapshotSourceChannel<Target extends SnapshotRouteTarget> = Readonly
         hint: CaptureHint;
         signal?: AbortSignal;
         surfaceHostExecutables?: readonly string[];
+        /** Refuse unless the target's window measures full screen before and after the read. */
+        requireFullScreenWindow?: true;
       }>,
     ): Promise<SnapshotSourceOutcome>;
     close(): Promise<void>;
@@ -215,6 +217,8 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       signal: AbortSignal,
       fallback: SnapshotFallback,
     ): Promise<SnapshotResult> => {
+      const proof = input.options?.foregroundOwnerProof;
+      const proofRequired = proof !== undefined;
       const eligibility = routeEligibility(device, input, channel);
       if (eligibility !== 'bridge') {
         return await settleFallback(device, input, fallback, { kind: eligibility });
@@ -287,13 +291,14 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
         });
       }
 
+      // A proof names the process the caller proved; a relaunch since then is a different owner.
+      if (proof && target.pid !== proof.pid) return await fallback(input);
       const request = requestFor(input);
       const outcome = await source.acquire({
         target,
         hint: deriveIosCaptureHint(request),
         signal,
-        // A runner that read every host in the background keeps a lingering host on the bridge.
-        ...(foreground === 'unknown' ? { surfaceHostExecutables: SURFACE_HOST_EXECUTABLES } : {}),
+        ...bridgeReadChecks(foreground === 'unknown', proofRequired),
       });
       if (outcome.stage === 'failed') {
         rethrowCancelledFailure(outcome.failure, signal);
@@ -410,6 +415,21 @@ function settleRunnerSessionRefusal<Disposition extends BridgeFailureDisposition
 }
 
 const SURFACE_HOST_EXECUTABLES = IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable);
+
+/**
+ * The checks the bridge runs around one read. A runner that read every host in the background keeps
+ * a lingering host on the bridge. A proof-required read checks the hosts anyway, because the
+ * runner's answer predates it and a sheet presented during the read would otherwise go unseen, and
+ * it requires a window measured to fill the screen before and after the read.
+ */
+function bridgeReadChecks(surfaceUnknown: boolean, proofRequired: boolean) {
+  return {
+    ...(surfaceUnknown || proofRequired
+      ? { surfaceHostExecutables: SURFACE_HOST_EXECUTABLES }
+      : {}),
+    ...(proofRequired ? { requireFullScreenWindow: true as const } : {}),
+  };
+}
 
 /**
  * The live runner's read of every registered host's foreground state. A host process outlives what

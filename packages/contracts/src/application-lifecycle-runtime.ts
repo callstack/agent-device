@@ -50,11 +50,6 @@ export type ApplicationLifecycleExecution = Readonly<{
   launchConsole?: string;
   launchArgs?: readonly string[];
   clearAppState?: boolean;
-  /**
-   * `open --foreground` with an app target. A launch-verified owner treats "the launched app never
-   * held the foreground" as this open's failure instead of a success beside a warning.
-   */
-  foreground?: boolean;
   iosXctestrunFile?: string;
   iosXctestDerivedDataPath?: string;
   iosXctestEnvDir?: string;
@@ -73,8 +68,6 @@ export type OpenTargetResolutionInput = Readonly<{
   target?: string;
   currentAppBundleId?: string;
   surface: SessionSurface;
-  /** `open --foreground` asks the admitted Apple binding to inspect its exact target. */
-  foreground?: boolean;
 }>;
 
 export type OpenTargetResolution = Readonly<{
@@ -160,7 +153,7 @@ export type OpenApplicationTiming = Readonly<{
   postOpenObservationFailure?: PostOpenObservationFailure;
   /**
    * Present when the owner verified after its dispatch which app holds the foreground, and the
-   * launched app never did. An unconfirmed read under `open --foreground` fails the open instead.
+   * launched app never did.
    */
   foregroundVerification?: OpenForegroundVerification;
 }>;
