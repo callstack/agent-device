@@ -161,7 +161,7 @@ Exact behavior: `agent-device help daemon`.
 - On Windows, `daemon stop` force-terminates the daemon at once (`mode: "forced"`, `cleanupConfidence: "unknown"`) rather than waiting for an in-process teardown.
 - On macOS, `daemon stop` can refuse a daemon that an older build started, with `details.terminationReason: identity-unverified`. Stop it with the build that started it, or send `SIGTERM` to its recorded PID. Do not run an older and a newer build on one macOS host: device claims and runner leases are shared by the host.
 - `daemon stop` refuses a daemon that a host process embeds (`daemon-owner-embedded`). Close it in that process with the handle from `startAgentDevice()`. For the other refusals, see [Daemon lifecycle](/docs/client-api#daemon-lifecycle).
-- `daemon status` reads the daemon's record without contacting it, including each registered provider and why a plugin failed to register. See [provider plugins](/docs/plugins).
+- `daemon status` reads the daemon's record without contacting it, including each registered provider and why a plugin failed to register. See [provider plugins](/docs/plugins). On a Mac it also shows the macOS app backend the daemon uses (`macOsAppBackend` in `--json`).
 - A `--state-dir` or `AGENT_DEVICE_STATE_DIR` must be a private directory of your own account. agent-device refuses one that another account owns or can write. See [Supported environment variables](/docs/configuration#supported-environment-variables).
 
 Open apps and links:
@@ -775,6 +775,7 @@ agent-device snapshot -i --platform apple --target desktop
 - Use the other surfaces to inspect desktop-wide UI before you choose an app: `frontmost-app` is the focused app, `desktop` is the visible windows, and `menubar` is the active app's menu bar and menu extras. `desktop` is inspect-only. To act inside one app, open it in an `app` session.
 - `open <app> --platform macos --surface menubar` targets one app's menu bar extras. Prefer it for status-item apps.
 - `open <app>` attaches to a copy of the app that is already running, including one you started yourself. A copy still registering with macOS, or copies running from more than one path, can get a second instance.
+- When several builds of an app share one bundle id, start the one you want yourself, then attach by bundle id: `open "$PWD/build/MyApp.app"`, then `agent-device open com.example.myapp --platform macos`. While that is the only running copy, the session drives it, even when macOS prefers another build for the id. `close` quits it.
 - Prefer selectors and `@ref`s over x/y, because window positions shift between runs. Use `click --button secondary` for context menus, then run `snapshot -i` again.
 - On `frontmost-app` and `menubar`, Finder and similar apps read two quick `--count` clicks as a double-click. Pass an `--interval-ms` longer than the system double-click time to keep them apart.
 - macOS also supports `clipboard`, `trigger-app-event`, `logs`, `network dump`, `audio probe` (needs Screen Recording permission), `alert`, and part of `settings` (see [Settings helpers](#settings-helpers)).
@@ -792,6 +793,8 @@ Set `AGENT_DEVICE_MACOS_APP_BACKEND=native` to run macOS app sessions without XC
 - `click --button secondary` fails with `context-menu-not-observed` when no menu opened. Take a snapshot and retry on another element.
 - `record`, `prepare`, `back`, `longpress`, `--hold-ms`, `--double-tap`, and gestures fail with `unsupported-device-backend`. Use the default XCTest backend for those.
 - Copies of one app need distinct bundle ids. Use one agent-device version per claims directory.
+
+The daemon reads `AGENT_DEVICE_MACOS_APP_BACKEND` when it starts. When your shell sets it to another backend than the running local daemon uses, a command that reaches the Mac fails with `macos-app-backend-mismatch` before it acts on the Mac (`details.dispatched: no`). Stop that daemon with `agent-device daemon stop --state-dir <path>`, then rerun; close a daemon that a host process embeds with the handle from `startAgentDevice()` instead. A shell that leaves the variable unset or blank uses the daemon's backend. Other platforms and remote daemons are not compared.
 
 ```bash
 # One app, full interaction
