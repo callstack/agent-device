@@ -2,7 +2,7 @@ import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
-import { readMacOsAppBackend } from '@agent-device/contracts/session';
+import { readMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
 import { isTenantOwnedSessionName, normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import { resolveSessionIsolationMode } from '../core/config.ts';
 import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
@@ -31,6 +31,8 @@ const MACOS_APP_BACKEND_ADMISSION_REASONS = {
   // The caller's `AGENT_DEVICE_MACOS_APP_BACKEND` names another backend than the running daemon
   // uses; stop the daemon and rerun.
   mismatch: { reason: 'macos-app-backend-mismatch' },
+  // The caller's or the daemon's `AGENT_DEVICE_MACOS_APP_BACKEND` names no known backend.
+  invalid: { reason: 'macos-app-backend-invalid' },
 } as const satisfies ReasonTable<'request admission'>;
 
 /**
@@ -57,8 +59,8 @@ export function assertMacOsAppBackendMatches(params: {
   if (requested === undefined || !isMacOs(device)) return;
   // Every failure here precedes the device, so it says so: `open` would otherwise report `unknown`.
   try {
-    const requestedBackend = readMacOsAppBackend(() => requested);
-    const daemonBackend = readMacOsAppBackend((name) => env[name]);
+    const requestedBackend = readAdmittedMacOsAppBackend(() => requested);
+    const daemonBackend = readAdmittedMacOsAppBackend((name) => env[name]);
     if (requestedBackend === daemonBackend) return;
     throw new AppError(
       'INVALID_ARGS',
@@ -75,15 +77,33 @@ export function assertMacOsAppBackendMatches(params: {
   }
 }
 
+/** `readMacOsAppBackend` whose refusal of an unknown value carries a reason callers can recognize. */
+function readAdmittedMacOsAppBackend(
+  readEnvironment: (name: string) => string | undefined,
+): MacOsAppBackend {
+  try {
+    return readMacOsAppBackend(readEnvironment);
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    throw new AppError(
+      error.code,
+      error.message,
+      { ...error.details, reason: MACOS_APP_BACKEND_ADMISSION_REASONS.invalid.reason },
+      error,
+    );
+  }
+}
+
 const DEVICE_ADMISSION_REFUSAL_REASONS: ReadonlySet<unknown> = new Set([
   MACOS_APP_BACKEND_ADMISSION_REASONS.mismatch.reason,
+  MACOS_APP_BACKEND_ADMISSION_REASONS.invalid.reason,
   DAEMON_POLICY_REASONS.denied.reason,
 ]);
 
 /**
- * Whether a request's device admission refused the device: the ADR 0031 backend check or the ADR
- * 0029 policy device scope. Such a refusal says the request may not use the device, so a caller
- * that treats runtime facts as advisory must still report it.
+ * Whether a request's device admission refused the device: the ADR 0031 backend check or any ADR
+ * 0029 policy denial. Such a refusal says the request may not use the device, so a caller that
+ * treats runtime facts as advisory must still report it.
  */
 export function isDeviceAdmissionRefusal(error: unknown): boolean {
   return error instanceof AppError && DEVICE_ADMISSION_REFUSAL_REASONS.has(error.details?.reason);

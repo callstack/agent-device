@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
@@ -8,6 +9,8 @@ import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { createRequestHandler } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { screenshotRuntimeFixture } from '../../__tests__/support/screenshot-runtime-fixture.ts';
 import { screenshotCommandSurface } from '../../__tests__/support/screenshot-command-surface-fake.ts';
+import { replayScriptSourceBundleFor } from '../../__tests__/support/replay-script-source-fixture.ts';
+import type { DaemonRequest } from '../../core/daemon-request.ts';
 
 function macOsRouter(daemonBackend: string) {
   const sessionStore = makeSessionStore('agent-device-router-macos-app-backend-');
@@ -33,13 +36,14 @@ function macOsRouter(daemonBackend: string) {
     command: string,
     macOsAppBackend: string | undefined,
     positionals: string[] = [],
+    flags: DaemonRequest['flags'] = {},
   ) =>
     await handler({
       token: 'test-token',
       session: 'default',
       command,
       positionals,
-      flags: {},
+      flags,
       meta: { requestId: `req-${command}-${macOsAppBackend ?? 'unset'}`, macOsAppBackend },
     });
   const snapshot = async (macOsAppBackend: string | undefined) =>
@@ -48,7 +52,7 @@ function macOsRouter(daemonBackend: string) {
     await send('capabilities', macOsAppBackend);
   const open = async (macOsAppBackend: string | undefined) =>
     await send('open', macOsAppBackend, ['com.apple.calculator']);
-  return { runtime, sessionStore, snapshot, capabilities, open };
+  return { runtime, sessionStore, snapshot, capabilities, open, send };
 }
 
 test('a snapshot from a shell naming another macOS app backend never reaches the Mac', async () => {
@@ -122,7 +126,54 @@ test('an open from a shell naming an unknown macOS app backend reports it never 
 
   expect(await open('sideways')).toMatchObject({
     ok: false,
-    error: { code: 'INVALID_ARGS', details: { dispatched: 'no' } },
+    error: {
+      code: 'INVALID_ARGS',
+      details: { reason: 'macos-app-backend-invalid', dispatched: 'no' },
+    },
   });
   expect(runtime.binds).toEqual([]);
+});
+
+test('capabilities is refused when either side names an unknown macOS app backend', async () => {
+  const fromShell = macOsRouter('');
+  const fromDaemon = macOsRouter('sideways');
+
+  for (const response of [
+    await fromShell.capabilities('sideways'),
+    await fromDaemon.capabilities('native'),
+  ]) {
+    expect(response).toMatchObject({
+      ok: false,
+      error: {
+        code: 'INVALID_ARGS',
+        details: { reason: 'macos-app-backend-invalid', dispatched: 'no' },
+      },
+    });
+  }
+  expect(fromShell.runtime.binds).toEqual([]);
+  expect(fromDaemon.runtime.binds).toEqual([]);
+});
+
+// A batch or replay step resolves its device through the same admission as a top-level request.
+test('batch and replay steps from a shell naming another macOS app backend never reach the Mac', async () => {
+  const { runtime, send } = macOsRouter('');
+  const scriptPath = path.join(
+    mkdtempForTestSync('agent-device-macos-app-backend-replay-'),
+    'a.ad',
+  );
+  fs.writeFileSync(scriptPath, 'snapshot\n');
+
+  const batch = await send('batch', 'native', [], { batchSteps: [{ command: 'snapshot' }] });
+  const replay = await send('replay', 'native', [scriptPath], {
+    replayScriptSource: replayScriptSourceBundleFor(scriptPath),
+  });
+
+  for (const response of [batch, replay]) {
+    expect(response).toMatchObject({
+      ok: false,
+      error: { details: { reason: 'macos-app-backend-mismatch', step: 1 } },
+    });
+  }
+  expect(runtime.binds).toEqual([]);
+  expect(runtime.captureSnapshot).not.toHaveBeenCalled();
 });
