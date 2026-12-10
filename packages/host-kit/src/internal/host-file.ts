@@ -115,6 +115,10 @@ export function readHostTextFileSync(filePath: string): string {
   return fs.readFileSync(filePath, 'utf8');
 }
 
+export function writeHostTextFileSync(filePath: string, contents: string): void {
+  fs.writeFileSync(filePath, contents, 'utf8');
+}
+
 export function hostFileExistsSync(filePath: string): boolean {
   return fs.existsSync(filePath);
 }

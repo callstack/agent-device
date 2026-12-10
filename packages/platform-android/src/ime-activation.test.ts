@@ -7,7 +7,10 @@ import { bindAndroidAdbHostStub, type AndroidAdbHostStub } from './adb-host.fixt
 import { withAndroidAdbProvider } from './adb-provider-scope.ts';
 import { makeEnsureAndroidHelperInstalled } from './helper-package-install.ts';
 import { createAndroidFileHost } from './__tests__/test-utils/android-file-host.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './__tests__/test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from './__tests__/test-utils/android-snapshot-helper.ts';
 import { activateAndroidTestIme } from './ime-activation.ts';
 import { fakeImeDeviceAdb, type FakeImeDeviceState } from './ime-device.fixtures.ts';
 import {
@@ -258,31 +261,31 @@ test.each(['readable', 'unreadable', 'rejected'])(
     };
     const deviceAdb = fakeImeDeviceAdb(state);
     const operations: string[] = [];
-    let versionCode = 0;
+    let installed = false;
     const readError = new AppError('COMMAND_FAILED', 'settings transport failed');
     const exec: AndroidAdbExecutor = async (args) => {
-      if (args.includes('--show-versioncode')) {
-        operations.push('version');
-        return {
-          exitCode: 0,
-          stdout: `package:${ARTIFACT.manifest.packageName} versionCode:${versionCode}`,
-          stderr: '',
-        };
+      if (args.join(' ').includes('dumpsys package')) operations.push('version');
+      if (!installed && args.join(' ').includes('dumpsys package')) {
+        return { exitCode: 1, stdout: '', stderr: 'Unable to find package' };
       }
+      const installedHelper = installed
+        ? trustedInstalledSnapshotHelperResult(args, ARTIFACT)
+        : undefined;
+      if (installedHelper) return installedHelper;
       if (args[1] === 'ime' && args[2] === 'list') {
         return { exitCode: 0, stdout: HELPER_SERVICE, stderr: '' };
       }
       if (args[4] === 'default_input_method') {
         operations.push(`read ${state.settings.get('default_input_method')}`);
-        if (versionCode === 0 && preInstallRead === 'rejected') throw readError;
-        if (versionCode === 0 && preInstallRead === 'unreadable')
+        if (!installed && preInstallRead === 'rejected') throw readError;
+        if (!installed && preInstallRead === 'unreadable')
           return { exitCode: 1, stdout: '', stderr: 'adb error' };
       }
       return await deviceAdb(args);
     };
     const install = async () => {
       operations.push('install');
-      versionCode = ARTIFACT.manifest.versionCode + 1;
+      installed = true;
       state.settings.set('default_input_method', fallback);
       return { exitCode: 0, stdout: 'Success', stderr: '' };
     };

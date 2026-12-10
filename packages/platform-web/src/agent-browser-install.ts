@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { isNoEntryError } from './agent-browser-install-paths.ts';
 import { AppError } from '@agent-device/kernel/errors';
-import { publishFileSync } from '@agent-device/host-kit/file';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import type { ManagedWebBrowserMode } from '@agent-device/contracts/managed-web-backend';
 import {
   ensureHostDirectorySync,
   hostFileStatSync,
   readHostTextFileSync,
+  writeHostTextFileSync,
 } from '@agent-device/host-kit/host-file';
 import type { WebCommandRunner } from './command-host.ts';
 import type { WebMachine } from './toolbox.ts';
@@ -53,10 +53,9 @@ export function writeManagedAgentBrowserManifest(params: {
   /** The Node the manifest records this install as built for. */
   machine: WebMachine;
 }): void {
-  publishFileSync({
-    destination: path.join(params.installDir, 'manifest.json'),
-    preserveExistingMode: true,
-    contents: JSON.stringify(
+  writeHostTextFileSync(
+    path.join(params.installDir, 'manifest.json'),
+    JSON.stringify(
       {
         package: params.packageName,
         version: params.version,
@@ -67,7 +66,7 @@ export function writeManagedAgentBrowserManifest(params: {
       null,
       2,
     ),
-  });
+  );
 }
 
 export function readManagedWebBrowserMode(installDir: string): ManagedWebBrowserMode | undefined {

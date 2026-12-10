@@ -29,4 +29,5 @@ export {
   unlinkHostFile,
   writeHostBinaryFile,
   writeHostTextFile,
+  writeHostTextFileSync,
 } from './internal/host-file.ts';
