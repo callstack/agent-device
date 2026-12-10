@@ -26,7 +26,7 @@ import { claimOwnerVisible, isUnleasedLocalClaimRequest } from './session-routin
 import {
   firstSessionOpenLockKey,
   firstSessionOpenLocks,
-} from './session-lifecycle/internal/session-open.ts';
+} from './session-lifecycle/internal/session-open-locks.ts';
 import { renewOpenSessionClaim } from './session-lifecycle/internal/session-open-execution.ts';
 import { requireOpenSessionAdmission } from './session-lifecycle/internal/session-open-state.ts';
 import { dispatchSnapshotViaRuntime } from './snapshot-runtime.ts';

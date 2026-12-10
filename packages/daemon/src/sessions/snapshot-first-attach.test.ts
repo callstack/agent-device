@@ -1,14 +1,17 @@
 import fs from 'node:fs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type {
-  CaptureSnapshotInput,
-  SnapshotResult,
+import {
+  type CaptureSnapshotInput,
+  foregroundOwnerUnprovenError,
+  type SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
-import { foregroundOwnerUnprovenError } from '@agent-device/contracts/snapshot-runtime';
 import { inspectDeviceClaims } from '@agent-device/daemon-contracts/device-claims';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { daemonPlatformServicesFixture } from '../__tests__/support/platform-services-fixture.ts';
-import { forwardingCreateCommandSurface } from '../__tests__/support/command-surface-fake.ts';
+import {
+  fakeCreateCommandSurface,
+  forwardingCreateCommandSurface,
+} from '../__tests__/support/command-surface-fake.ts';
 import { snapshotRuntimeFixture } from '../__tests__/support/snapshot-runtime-fixture.ts';
 import {
   handleSnapshotCommands,
@@ -23,7 +26,6 @@ import type { SessionStore } from '../core/session-store.ts';
 import path from 'node:path';
 import { authoringPublication } from '../__tests__/support/session-factories.ts';
 import { handleSessionCommands } from '../__tests__/support/handlers/session-command-harness.ts';
-import { fakeCreateCommandSurface } from '../__tests__/support/command-surface-fake.ts';
 
 // A session-less snapshot resolves its device from the request flags; this suite has one simulator.
 vi.mock('../core/request-device-resolution.ts', async (importOriginal) => ({
