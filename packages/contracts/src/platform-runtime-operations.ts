@@ -210,10 +210,13 @@ export const tapPointUse = defineUse({ required: ['tapPoint'] });
 // tree-independent read gets one chance to overturn a false refusal. Both sides are complete:
 // an owner without it refuses on the capture's verdict unchanged (ADR 0019 §9 parity), which is
 // exactly the pre-rescue behavior every non-Apple owner always had.
+// `readTouchReceiver` is the CONDITIONAL pre-dispatch hit test (ADR 0039). Only press and click
+// admission runs it, so only the captured tap row declares it. An owner without it presses without
+// the read.
 export const capturedTapUse = defineUse({
   required: ['captureSnapshot', 'tapPoint'],
   preferred: ['tapRef'],
-  conditional: ['tapElementSelector', 'querySelector'],
+  conditional: ['tapElementSelector', 'querySelector', 'readTouchReceiver'],
 });
 export const longPressPointUse = defineUse({ required: ['longPressPoint'] });
 export const capturedLongPressUse = defineUse({

@@ -113,7 +113,9 @@ export function appleRunnerInteractionFacts(device: DeviceInfo) {
       tap: appleFocusFact(device),
       longPress: appleFocusFact(device),
       fill: appleFocusFact(device),
-      ...(isIosFamily(device) ? { tapElementSelector: appleFocusFact(device) } : {}),
+      ...(isIosFamily(device)
+        ? { tapElementSelector: appleFocusFact(device), readTouchReceiver: appleFocusFact(device) }
+        : {}),
     }),
     ...elementTextRuntimeOperationFacts({ readTextAtPoint: appleElementTextFact(device) }),
     ...appleNavigationFacts(device),

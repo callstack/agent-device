@@ -156,25 +156,22 @@ function readOffscreenTargetRescue(
 }
 
 /**
- * The pre-dispatch touch receiver read over the same conditional live read as the rescue above,
- * installed under the same admission and only for an iPhone or iPad. Only the local Apple owner on
- * iOS-family leaves declares the read, so no other platform or provider-owned device holds the hook.
+ * The pre-dispatch touch receiver read, installed only when this request's captured tap binding
+ * admitted the CONDITIONAL `readTouchReceiver` operation, and only for an iPhone or iPad. Only the
+ * Apple runner owners on iOS-family leaves declare the read.
  */
 function readTouchReceiverProbe(
-  params: InteractionRouteInput & {
-    touchExecutor?: BoundTouchExecutor;
-    gestures?: BoundGestureExecutor;
-  },
+  params: InteractionRouteInput & { touchExecutor?: BoundTouchExecutor },
   session: Parameters<typeof probeIosTouchReceiver>[0]['session'],
 ): InteractionRuntimeInput['probeTouchReceiver'] {
-  const querySelector = params.touchExecutor?.querySelector ?? params.gestures?.querySelector;
-  if (!querySelector || !isHandheldAppleDevice(session.device)) return undefined;
+  const readTouchReceiver = params.touchExecutor?.readTouchReceiver;
+  if (!readTouchReceiver || !isHandheldAppleDevice(session.device)) return undefined;
   return async (target, signal) =>
     await probeIosTouchReceiver({
       session,
       target,
       signal,
-      querySelector,
+      readTouchReceiver,
       execution: runtimeExecutionFromContext(
         params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
       ),

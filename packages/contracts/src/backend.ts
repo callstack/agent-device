@@ -16,7 +16,6 @@ import type { ResolvedScrollExecutionOptions } from './scroll-command.ts';
 import type { TvRemoteButton } from './tv-remote.ts';
 import type { RecordingExportQuality } from './recording-export-quality.ts';
 import type { SessionSurface } from './session-surface.ts';
-import type { TouchReceiverElement } from './selector-observation-runtime.ts';
 import type {
   DeviceTarget,
   Platform,
@@ -31,6 +30,9 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 // macOS (e.g. snapshot backend routing, the macOS surface guard), so this carries the
 // leaf string, not the internal collapsed `apple`.
 export type AgentDeviceBackendPlatform = PublicPlatform;
+
+/** One element a touch receiver read found, in the space of snapshot rects. */
+export type TouchReceiverElement = Readonly<{ identifier?: string; label?: string; rect: Rect }>;
 
 /**
  * What a live read found at the tap point before dispatch. `other`: another element receives the

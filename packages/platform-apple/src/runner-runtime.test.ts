@@ -26,6 +26,8 @@ test('runtime observations use the forwarded runner with request and application
           text: 'Continue',
           appBundleId: 'com.example.app',
           state: 'runningForeground',
+          receiverRead: 'measured',
+          receiverChain: [{ label: 'Continue', rect: { x: 1, y: 2, width: 30, height: 40 } }],
         };
       },
     },
@@ -101,6 +103,22 @@ test('runtime observations use the forwarded runner with request and application
     text: 'Continue',
   });
   expect(commands.at(-1)).toMatchObject({ command: 'readText', appBundleId: 'com.example.app' });
+  expect(requestIds.at(-1)).toBe('observe-remote');
+  const targetRect = { x: 1, y: 2, width: 30, height: 40 };
+  expect(
+    await operations.readTouchReceiver({
+      target: { node: { label: 'Continue', rect: targetRect }, point: { x: 16, y: 22 } },
+      appBundleId: 'com.example.app',
+      execution,
+    }),
+  ).toEqual({ kind: 'target' });
+  expect(commands.at(-1)).toMatchObject({
+    command: 'touchReceiver',
+    x: 16,
+    y: 22,
+    targetRect,
+    appBundleId: 'com.example.app',
+  });
   expect(requestIds.at(-1)).toBe('observe-remote');
   const beforeCancel = commands.length;
   controller.abort();

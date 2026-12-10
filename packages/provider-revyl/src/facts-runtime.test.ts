@@ -106,6 +106,7 @@ const EXPECTED_CELLS = {
   readClipboard: 'mode',
   readSetting: 'mode',
   readTextAtPoint: 'mode',
+  readTouchReceiver: 'mode',
   screenRecordingCleanup: 'mode',
   screenRecordingReattach: 'mode',
   screenRecordingStart: 'mode',

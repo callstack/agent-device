@@ -17,7 +17,7 @@ import type {
   ResolvedInteractionTarget,
 } from '@agent-device/contracts/interaction';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
-import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
+import type { TouchReceiverElement } from '@agent-device/contracts/backend';
 import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
   type SnapshotCoveringNode,

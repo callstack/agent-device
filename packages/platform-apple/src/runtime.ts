@@ -38,7 +38,10 @@ import {
 } from '@agent-device/contracts/screenshot-runtime';
 import { type SelectorObservationRuntimeOperations } from '@agent-device/contracts/selector-observation-runtime';
 import { bindLocalTypeTextInteractor } from '@agent-device/contracts/type-text-runtime';
-import { bindLocalTouchInteractor } from '@agent-device/contracts/touch-runtime';
+import {
+  bindLocalTouchInteractor,
+  type TouchRuntimeOperations,
+} from '@agent-device/contracts/touch-runtime';
 import { viewportRuntimeOperationFacts } from '@agent-device/contracts/viewport-runtime';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { audioProbeRuntimeOperationFacts } from '@agent-device/contracts/audio-probe-runtime';
@@ -64,6 +67,7 @@ import { createAppleSystemOperations } from './system/runtime.ts';
 import { appleFoldableFacts, createAppleFoldableOperations } from './foldable/runtime.ts';
 import { bindAppleFindTextRuntime, bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
 import { bindAppleQuerySelectorRuntime } from './runtime-selector-query.ts';
+import { bindAppleTouchReceiverRuntime } from './runtime-touch-receiver.ts';
 import { macOsHelperSurface, type MacOsAppBackend } from '@agent-device/contracts/session';
 import { hostMacOsAppBackend } from './os/macos/app-backend.ts';
 import { macOsNativeBackendFacts } from './os/macos/native-backend-facts.ts';
@@ -263,6 +267,14 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             signal: request.scope.signal,
           }),
       );
+      // Typed on its own for the same union-budget reason as `appStateOperations`.
+      const touchReceiverOperations: Partial<Pick<TouchRuntimeOperations, 'readTouchReceiver'>> =
+        whenAdmitted(facts.operations.readTouchReceiver, () =>
+          bindAppleTouchReceiverRuntime({
+            device: request.device,
+            signal: request.scope.signal,
+          }),
+        );
       const nativeAuditOperations: Partial<AccessibilityAuditRuntimeOperations> = whenAdmitted(
         facts.operations.accessibilityAudit,
         () => ({
@@ -276,6 +288,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         ...nativeAuditOperations,
         ...appStateOperations,
         ...selectorQueryOperations,
+        ...touchReceiverOperations,
         ...logs.operations,
         ...createAppleAppDeploymentOperations({
           host,

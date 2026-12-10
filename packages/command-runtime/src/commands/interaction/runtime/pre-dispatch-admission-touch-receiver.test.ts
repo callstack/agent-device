@@ -15,7 +15,7 @@ import { createMemorySessionStore } from '../../../command-runtime/runtime-facto
 import { ref } from './selector-read-utils.ts';
 
 // The pre-dispatch touch receiver read on the press route: what each verdict does, and what the
-// read is asked. The verdict mapping of the iOS hit test has its own tests in the daemon.
+// read is asked. The verdict mapping of the iOS hit test has its own tests in platform-apple.
 
 function node(
   index: number,

@@ -88,6 +88,7 @@ export const RUNTIME_OPERATION_EFFECTS: Readonly<
   readDisplayDensity: 'repeatable',
   readSetting: 'repeatable',
   readTextAtPoint: 'repeatable',
+  readTouchReceiver: 'repeatable',
   resolveOpenTarget: 'repeatable',
   screenRecordingCleanup: 'repeatable',
   screenRecordingReattach: 'repeatable',

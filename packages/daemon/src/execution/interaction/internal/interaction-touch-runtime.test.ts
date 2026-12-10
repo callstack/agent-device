@@ -9,9 +9,12 @@ import { runInteraction } from '../../../__tests__/support/touch-interaction-run
 import {
   elementReadFixtureState,
   mockQuerySelector,
+  mockReadTouchReceiver,
   mockTapPoint,
   resetGetRuntimeFixture,
 } from '../../__tests__/interaction-get-runtime-fixture.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { IOS_DEVICE, IPADOS_SIMULATOR, TVOS_SIMULATOR } from '@agent-device/test-kit';
 import { makeSession } from './__tests__/interaction-touch-fixtures.ts';
 
 // What the shared runtime dispatch hands the command surface: the tapped point and the recorded
@@ -60,9 +63,10 @@ test('press @ref taps the resolved point once and records the ref', async () => 
 
 const RESCUE_ROUTE_SESSION = 'rescue-route';
 
-function offscreenRefSessionStore() {
+function offscreenRefSessionStore(device?: DeviceInfo) {
   const sessionStore = makeSessionStore();
   const session = makeSession(RESCUE_ROUTE_SESSION);
+  if (device) session.device = device;
   session.snapshot = {
     nodes: attachRefs([
       {
@@ -127,4 +131,70 @@ test('press @ref hands the command surface no rescue hook when the owner does no
   expect(response?.ok).toBe(true);
   expect(touchSurfaceConfigs.at(-1)?.backend.confirmOffscreenTargetVisible).toBeUndefined();
   expect(mockQuerySelector).not.toHaveBeenCalled();
+});
+
+// The pre-dispatch touch receiver read rides its own CONDITIONAL operation on the captured tap
+// binding. The selector read does not install it.
+
+const TOUCH_RECEIVER_TARGET = {
+  node: { ...FAR_ITEM, rect: { x: 20, y: 400, width: 120, height: 44 } },
+  point: { x: 80, y: 422 },
+};
+
+test('press @ref hands the command surface a touch receiver hook over the owner read when it advertises readTouchReceiver', async () => {
+  const sessionStore = offscreenRefSessionStore();
+  elementReadFixtureState.readTouchReceiverAvailable = true;
+  const receiver = { identifier: 'overlay', rect: ROOT_VIEWPORT };
+  mockReadTouchReceiver.mockResolvedValue({ kind: 'other', receiver });
+
+  const response = await runInteraction(sessionStore, RESCUE_ROUTE_SESSION, 'press', ['@e2']);
+
+  expect(response?.ok).toBe(true);
+  const probe = touchSurfaceConfigs.at(-1)?.backend.probeTouchReceiver;
+  expect(probe).toBeDefined();
+  await expect(probe!({}, TOUCH_RECEIVER_TARGET)).resolves.toEqual({ kind: 'other', receiver });
+  expect(mockReadTouchReceiver).toHaveBeenCalledTimes(1);
+  expect(mockReadTouchReceiver.mock.calls[0]?.[0]).toMatchObject({
+    target: TOUCH_RECEIVER_TARGET,
+  });
+  expect(mockQuerySelector).not.toHaveBeenCalled();
+});
+
+test('press @ref hands the command surface no touch receiver hook when only querySelector is advertised', async () => {
+  const sessionStore = offscreenRefSessionStore();
+  elementReadFixtureState.querySelectorAvailable = true;
+
+  const response = await runInteraction(sessionStore, RESCUE_ROUTE_SESSION, 'press', ['@e2']);
+
+  expect(response?.ok).toBe(true);
+  expect(touchSurfaceConfigs.at(-1)?.backend.probeTouchReceiver).toBeUndefined();
+  expect(mockReadTouchReceiver).not.toHaveBeenCalled();
+});
+
+test('press @ref hands the command surface no touch receiver hook off an iPhone or iPad, even when the owner advertises readTouchReceiver', async () => {
+  const sessionStore = offscreenRefSessionStore(TVOS_SIMULATOR);
+  elementReadFixtureState.readTouchReceiverAvailable = true;
+
+  const response = await runInteraction(sessionStore, RESCUE_ROUTE_SESSION, 'press', ['@e2']);
+
+  expect(response?.ok).toBe(true);
+  expect(touchSurfaceConfigs.at(-1)?.backend.probeTouchReceiver).toBeUndefined();
+  expect(mockReadTouchReceiver).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['a physical iPhone', IOS_DEVICE],
+  ['an iPad', IPADOS_SIMULATOR],
+])('press @ref hands the command surface a touch receiver hook on %s', async (_name, device) => {
+  const sessionStore = offscreenRefSessionStore(device);
+  elementReadFixtureState.readTouchReceiverAvailable = true;
+  mockReadTouchReceiver.mockResolvedValue({ kind: 'target' });
+
+  const response = await runInteraction(sessionStore, RESCUE_ROUTE_SESSION, 'press', ['@e2']);
+
+  expect(response?.ok).toBe(true);
+  const probe = touchSurfaceConfigs.at(-1)?.backend.probeTouchReceiver;
+  expect(probe).toBeDefined();
+  await expect(probe!({}, TOUCH_RECEIVER_TARGET)).resolves.toEqual({ kind: 'target' });
+  expect(mockReadTouchReceiver).toHaveBeenCalledTimes(1);
 });

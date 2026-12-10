@@ -79,6 +79,28 @@ test.each([
   },
 );
 
+// The CONDITIONAL pre-dispatch hit test (ADR 0039) is advertised and bound on the same leaves.
+test.each([
+  ['iOS simulator', leaves.ios, true],
+  ['iOS physical device', appleDevice({ kind: 'device' }), true],
+  ['macOS host', leaves.macos, false],
+] as const)(
+  'binds the touch receiver read on the %s leaf per its fact',
+  async (_name, device, advertised) => {
+    const binding = await createApplePlatformRuntime(platformRuntimeHostFixture()).bind({
+      device,
+      intent: { kind: 'ordinary' },
+      scope: {
+        signal: new AbortController().signal,
+        diagnostics: { emit: () => {} },
+        progress: { report: () => {} },
+      },
+    });
+    expect(binding.facts.operations.readTouchReceiver.available).toBe(advertised);
+    expect(binding.operations.readTouchReceiver).toBeTypeOf(advertised ? 'function' : 'undefined');
+  },
+);
+
 test('tvOS audio capture availability follows the exact host-owned runtime fact', async () => {
   const binding = await createApplePlatformRuntime(platformRuntimeHostFixture()).bind({
     device: leaves.tvos,
