@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import type { ProcessLockReading } from '@agent-device/host-kit/file';
+import { readProcessLock, type ProcessLockReading } from '@agent-device/host-kit/file';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
   DAEMON_LIFECYCLE_REASONS,
@@ -391,19 +391,20 @@ function legacyDaemonLockHint(
   if (inspection?.state !== 'unproven' || inspection.reason !== 'non-directory') return undefined;
   const stateDir = shellQuoteIfNeeded(paths.baseDir);
   const lockPath = shellQuoteIfNeeded(paths.lockPath);
-  return `${lockPath} is a legacy lock file, not a lock directory. This build will not reclaim it. Stop every older client and daemon that uses ${stateDir} with its original CLI, confirm they exited, then remove ${lockPath} and any daemon.reclaim.lock beside it. Keep daemon.json, logs, and repair evidence, then retry.`;
+  return `${lockPath} is a legacy lock file, not a lock directory. This build will not reclaim it. Stop every older client and daemon that uses ${stateDir} with its original CLI, confirm they exited, then remove ${lockPath} and any daemon.reclaim.lock beside it. Do not run an older build against this state directory again. Keep daemon.json, logs, and repair evidence, then retry.`;
 }
 
 export function daemonRegistrationUnprovenError(
   paths: DaemonPaths,
   inspection?: ProcessLockReading,
 ): AppError {
+  const reading = inspection ?? readProcessLock(paths.lockPath);
   return new AppError('COMMAND_FAILED', 'Daemon registration ownership could not be verified.', {
     reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason,
-    inspection,
+    inspection: reading,
     stateDir: paths.baseDir,
     hint:
-      legacyDaemonLockHint(paths, inspection) ??
+      legacyDaemonLockHint(paths, reading) ??
       resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
   });
 }

@@ -12,6 +12,7 @@ import {
   readRegisteredDaemon,
   type DaemonInfo,
 } from '../daemon-client-metadata.ts';
+import { daemonRegistrationUnprovenError } from '../daemon-lifecycle-errors.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 
 const processTools = vi.hoisted(() => [] as string[]);
@@ -144,9 +145,22 @@ test('an unproven lock directory without an owner keeps the generic startup hint
     if (!(error instanceof AppError)) return false;
     assert.equal(error.details?.reason, 'daemon_registration_unproven');
     const hint = String(error.details?.hint ?? '');
+    assert.match(hint, /Daemon startup did not establish a reachable owner/);
     assert.doesNotMatch(hint, /legacy lock file/);
     return true;
   });
+});
+
+test('the startup path inspects a legacy lock when no inspection is supplied', () => {
+  const [stateDir] = scratchStateDir();
+  const paths = resolveDaemonPaths(stateDir);
+  fs.writeFileSync(paths.lockPath, 'not a lock directory');
+
+  const error = daemonRegistrationUnprovenError(paths);
+
+  assert.match(String(error.details?.hint ?? ''), /legacy lock file/);
+  const inspection = error.details?.inspection as { reason?: string } | undefined;
+  assert.equal(inspection?.reason, 'non-directory');
 });
 
 test('present invalid or unreadable metadata never admits a new daemon', async () => {
