@@ -32,7 +32,7 @@ const MAX_RETRY_AFTER_SECONDS = 86_400;
 const POLL_INTERVAL_MS = 5_000;
 const MAX_WAIT_MS = 30 * 60_000;
 const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
-const UNKNOWN_REASON = 'unknown_blocker';
+const UNKNOWN_REASON = CLOUD_SESSION_API_REASONS.unknownBlocker.reason;
 
 type ReadinessBlocker = {
   reason: string;
@@ -85,6 +85,7 @@ async function readCloudReadiness(
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
+    signal.throwIfAborted();
     return UNKNOWN;
   }
   const body = asCloudRecord(await readBoundedCloudJson(response, MAX_READINESS_RESPONSE_BYTES));
@@ -213,7 +214,8 @@ function accountBlockersError(blockers: ReadinessBlocker[]): AppError {
     'ACCOUNT_ACTION_REQUIRED',
     `The cloud account cannot start a session yet. ${blockers.map((blocker) => blocker.sentence).join(' ')}`,
     {
-      reason: blockers[0]!.reason,
+      // The first reason this client declares; `details.blockers` lists the cloud's own names.
+      reason: blockers.find((blocker) => blocker.known)?.reason ?? UNKNOWN_REASON,
       ...blockerDetails(blockers),
       hint: accountNextStep(blockers.map((blocker) => blocker.step)),
     },

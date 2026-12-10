@@ -21,14 +21,15 @@ afterEach(() => {
 /** Answers each readiness check with the next reply and records the URLs it was asked for. */
 function stubReadiness(...replies: Array<Response | Error>) {
   const urls: URL[] = [];
+  const authorizations: Array<string | null> = [];
   vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
     urls.push(url);
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer test-cloud-key');
+    authorizations.push(new Headers(init.headers).get('authorization'));
     const reply = replies.shift() ?? Response.json({ ready: true, blockers: [] });
     if (reply instanceof Error) throw reply;
     return reply;
   });
-  return urls;
+  return Object.assign(urls, { authorizations });
 }
 
 const blocked = (...blockers: unknown[]) => Response.json({ ready: false, blockers });
@@ -67,6 +68,7 @@ test('a ready account books at once and the check names the requested target', a
   expect(urls.map(String)).toEqual([
     `${origin}/v1/sessions/readiness?platform=ios&vendor=provider-a`,
   ]);
+  expect(urls.authorizations).toEqual(['Bearer test-cloud-key']);
   expect(mocks.write).not.toHaveBeenCalled();
 });
 
@@ -277,12 +279,13 @@ test('a ready reply that finishes after the deadline does not count', async () =
 });
 
 test('a reason this client does not know is still reported next to a known one', async () => {
-  stubReadiness(blocked(setupBlocker, { error: 'identity_review' }, { error: 'Bad Reason!' }));
+  stubReadiness(blocked({ error: 'identity_review' }, setupBlocker, { error: 'Bad Reason!' }));
   const { io } = fakeIo({ interactive: false });
 
   const error = await failure(awaitCloudReadiness(access, {}, io, never));
 
-  expect(error.details.blockers).toEqual(['setup_required', 'identity_review', 'unknown_blocker']);
+  expect(error.details.blockers).toEqual(['identity_review', 'setup_required', 'unknown_blocker']);
+  expect(error.details.reason).toBe('setup_required');
   expect(error.message).toContain('The cloud reports another blocker (identity_review).');
 });
 

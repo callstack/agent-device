@@ -19,6 +19,8 @@ export const CLOUD_SESSION_API_REASONS = {
   insufficientBalance: { reason: 'insufficient_balance', commands: ['connect'] },
   // The cloud service limits the account for a while, so it cannot start a session until the limit lifts.
   accountThrottled: { reason: 'account_throttled', commands: ['connect'] },
+  // The cloud reported an account blocker this client does not know; details.blockers names it.
+  unknownBlocker: { reason: 'unknown_blocker', commands: ['connect'] },
   // The cloud service rate limited session starts for longer than the connect budget allows.
   rateLimited: { reason: 'rate_limited', commands: ['connect'] },
   // The cloud session uses an attachment transport this CLI cannot drive.
