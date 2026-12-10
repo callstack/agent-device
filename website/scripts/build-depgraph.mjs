@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brandCss } from '../src/site/brand.ts';
+import { ribbonHtml, ribbonLive } from '../src/site/ribbon.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const output = path.join(root, 'website/dist/depgraph');
@@ -37,12 +38,15 @@ try {
   writeFileSync(path.join(output, 'brand.css'), brandCss);
   cpSync(path.join(root, 'website/src/fonts'), path.join(output, 'fonts'), { recursive: true });
   const html = readFileSync(path.join(viewer, 'index.html'), 'utf8');
+  // The same launch ribbon as the landing and docs pages, in the viewer's ribbon grid row.
   writeFileSync(
     path.join(output, 'index.html'),
-    html.replace(
-      '</head>',
-      '<link rel="stylesheet" href="./brand.css" /><link rel="stylesheet" href="./fonts/font-face.css" /></head>',
-    ),
+    html
+      .replace(
+        '</head>',
+        '<link rel="stylesheet" href="./brand.css" /><link rel="stylesheet" href="./fonts/font-face.css" /></head>',
+      )
+      .replace('<body>', () => `<body>${ribbonLive() ? ribbonHtml : ''}`),
   );
   for (const file of readdirSync(viewer).filter((name) => name.endsWith('.js')))
     copyFileSync(path.join(viewer, file), path.join(output, file));

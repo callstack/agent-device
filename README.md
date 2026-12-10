@@ -161,16 +161,16 @@ The same session and evidence model works at every step: the agent explores the 
 
 - **Many providers, one booking:** `connect cloud` picks a provider by price, availability, and capabilities (`--device`, `--os`, `--needs`).
 - **One API key, one prepaid balance:** each session costs the provider's list price per minute, with no markup. [See pricing](https://agent-device.dev/router).
-- **Spending caps built in:** `--max-minutes` caps each session's charge, and sessions always settle on `disconnect`.
+- **Spending caps built in:** `--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge.
 
 ```bash
 npm install -g agent-device@latest
 agent-device auth login
-agent-device connect cloud --platform ios --max-minutes 10 --session quickstart
+agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
 agent-device disconnect --session quickstart
 ```
 
-Out of the box, `connect cloud` routes to providers agent-device supports natively. Add provider plugins, such as `@agent-device/limrun`, to let the router pick from all of them. Always run `disconnect`: a session that isn't disconnected bills until its time limit. DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router).
+Out of the box, `connect cloud` routes to providers agent-device supports natively. Add provider plugins, such as `@agent-device/limrun`, to let the router pick from all of them. Always run `disconnect`: a session that isn't disconnected bills until its time limit, and it settles on a confirmed `disconnect`. See [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter) for the full workflow. DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router).
 
 ## How it works
 

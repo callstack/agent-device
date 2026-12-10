@@ -13,26 +13,29 @@ Today the router picks from these providers:
 
 | Provider | Platforms | Needs |
 | --- | --- | --- |
-| Expo | iOS and Android | Works out of the box |
+| [Expo Simulators](#expo-simulators) | iOS and Android | Works out of the box |
 | Limrun | iOS and Android | `@agent-device/limrun` |
 | Revyl | iOS and Android | `@agent-device/revyl` |
 | ADC | Android, including Android TV | `@agent-device/adc` |
 | run.cloud | iOS and Android | `@run-cloud/agent-device` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 
-The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo). Add the provider plugins to let the router pick from all of them.
+The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.
 
 ```bash
 npm install -g agent-device@latest
 agent-device auth login
 # optional, so routing can use every provider:
-agent-device plugins add @agent-device/limrun   # also @agent-device/adc, @agent-device/revyl, @run-cloud/agent-device
-agent-device connect cloud --platform ios --max-minutes 10 --session quickstart
+agent-device plugins add @agent-device/limrun
+agent-device plugins add @agent-device/revyl
+agent-device plugins add @agent-device/adc
+agent-device plugins add @run-cloud/agent-device
+agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
 agent-device snapshot -i --session quickstart
 agent-device disconnect --session quickstart
 ```
 
-Always run `disconnect`: a session that isn't disconnected bills until its time limit. `--max-minutes` caps what each session can charge. For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.
+`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold. For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.
 
 Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://agent-device.dev/router). Metro and Fast Refresh are supported on some providers. For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
 
@@ -133,7 +136,7 @@ Use `--platform android` for an Android emulator. For the devices, app installat
 
 ## Expo Simulators
 
-[Expo Simulators](https://docs.expo.dev/preview/simulators/introduction/) runs Android Emulators and iOS Simulators on EAS. It is not an `agent-device` provider: an Expo Simulators session provisions its own `agent-device` daemon, and you run the same commands inside the session through `eas simulator:exec`:
+[Expo Simulators](https://docs.expo.dev/preview/simulators/introduction/) runs Android Emulators and iOS Simulators on EAS. It is not a provider you connect with your own Expo account: `agent-device connect` reaches it only through [DeviceRouter](#devicerouter). Separately, an Expo Simulators session provisions its own `agent-device` daemon, and you run the same commands inside the session through `eas simulator:exec`:
 
 ```bash
 eas simulator:exec npx agent-device@latest open com.example.app --platform ios

@@ -444,8 +444,10 @@ export const adopters: Adopter[] = [
  * DeviceRouter by Callstack: the hosted router behind `agent-device connect cloud`. Copy comes
  * from the DeviceRouter team. Its site, docs and pricing live behind `/router` (a redirect in
  * vercel.json), so every link uses that URL. It is absolute because the docs link check needs
- * internal links to name a built page. Paid Early Access: say "Join the waitlist", and
- * never promise an SLA, real devices, concurrency numbers, free use, or prices.
+ * internal links to name a built page. Paid Early Access: say "Join the waitlist". The pricing
+ * copy the DeviceRouter team approved is "List prices, no markup" and the per-minute sentence
+ * in the quickstart notes; never state a specific price, an SLA, real devices, concurrency
+ * numbers, or free use.
  */
 export const router = {
   name: 'DeviceRouter',
@@ -454,7 +456,7 @@ export const router = {
 };
 
 /**
- * The launch ribbon above every marketing page and docs page (LaunchRibbon.astro). It removes
+ * The launch ribbon above every landing, docs and /depgraph/ page (src/site/ribbon.ts). It removes
  * itself after `endsAt`, and a dismissal is kept per browser under `id`, so a later ribbon needs
  * a new id.
  */
@@ -499,7 +501,7 @@ export const cloud = {
     {
       icon: 'gauge',
       title: 'Spending caps built in',
-      body: '`--max-minutes` caps what each session can charge, and sessions always settle on `disconnect`.',
+      body: '`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Sessions settle on a confirmed `disconnect`.',
     },
   ] as { icon: IconName; title: string; body: string }[],
   quickstart: {
@@ -508,13 +510,16 @@ export const cloud = {
       'npm install -g agent-device@latest',
       'agent-device auth login',
       '# optional, so routing can use every provider:',
-      'agent-device plugins add @agent-device/limrun   # also @agent-device/adc, @agent-device/revyl, @run-cloud/agent-device',
-      'agent-device connect cloud --platform ios --max-minutes 10 --session quickstart',
+      'agent-device plugins add @agent-device/limrun',
+      'agent-device plugins add @agent-device/revyl',
+      'agent-device plugins add @agent-device/adc',
+      'agent-device plugins add @run-cloud/agent-device',
+      'agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart',
       'agent-device snapshot -i --session quickstart',
       'agent-device disconnect --session quickstart',
     ].join('\n'),
     notes: [
-      'Always run `disconnect`: a session that isn’t disconnected bills until its time limit.',
+      'Always run `disconnect`: a session that isn’t disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router’s sweep or its deadline ends it, and the charge stays capped by the session’s hold.',
       'For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.',
       'Each session costs the provider’s list price per minute, with no markup. Prepaid balance. See pricing.',
       'Metro and Fast Refresh are supported on some providers.',
@@ -522,7 +527,7 @@ export const cloud = {
   },
   /** The providers the router picks from today. */
   routes: [
-    { name: 'Expo', platforms: 'iOS and Android', needs: 'Works out of the box' },
+    { name: 'Expo Simulators', platforms: 'iOS and Android', needs: 'Works out of the box' },
     { name: 'Limrun', platforms: 'iOS and Android', needs: '`@agent-device/limrun`' },
     { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/revyl`' },
     { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/adc`' },
@@ -530,7 +535,7 @@ export const cloud = {
     { name: 'Your own pool', platforms: 'Through Simlock', needs: 'Only with an explicit `--vendor`' },
   ],
   profiles:
-    '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo). Add the provider plugins to let the router pick from all of them.',
+    '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.',
   anywhere: {
     headline: ['Same commands.', 'Any device, anywhere.'],
     lede: 'Your agent keeps the same agent-device workflow when it leaves your laptop: replay in CI, run from Linux against a Mac that hosts the simulators, or drive hosted devices.',
@@ -564,8 +569,8 @@ export const cloud = {
       icon: 'cube',
       label: 'Device clouds',
       title: 'On hosted devices',
-      body: 'Book a simulator or emulator through DeviceRouter with `connect cloud`, or drive devices on your own BrowserStack, AWS Device Farm, TestMu AI, Limrun or Revyl account through its provider plugin.',
-      cmd: 'agent-device connect cloud --platform ios --max-minutes 10',
+      body: 'Pick a simulator or emulator from the DeviceRouter catalog and book it with `connect cloud`, or drive devices on your own BrowserStack, AWS Device Farm, TestMu AI, Limrun or Revyl account through its provider plugin.',
+      cmd: 'agent-device connect cloud list --platform ios',
       href: docs.clouds,
     },
   ] as { icon: IconName; label: string; title: string; body: string; cmd: string; href: string }[],
@@ -579,7 +584,6 @@ export const cloud = {
     { name: 'TestMu AI', href: '/docs/testmu' },
     { name: 'Limrun', href: '/docs/limrun' },
     { name: 'Revyl', href: '/docs/revyl' },
-    { name: 'Expo Simulators', href: '/docs/device-clouds#expo-simulators' },
   ],
   team: {
     headline: ['Need devices for your team?', 'Talk to Callstack.'],
