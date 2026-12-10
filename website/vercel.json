@@ -13,6 +13,11 @@
       "permanent": false
     },
     {
+      "source": "/router",
+      "destination": "https://cloud.agent-device.dev/?utm_source=agent-device.dev&utm_medium=redirect",
+      "permanent": false
+    },
+    {
       "source": "/templates",
       "destination": "/",
       "permanent": true
