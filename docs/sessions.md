@@ -22,14 +22,18 @@ Implicit web sessions in different worktrees also use separate browsers, so they
 
 When a session starts, human output prints a `Session state: <path>` line and JSON output includes
 `sessionStateDir`. That directory holds the session's artifacts; inspect or delete it after the run.
-JSON output also includes `runnerLogPath` and `requestLogPath` when available.
+JSON output also includes `runnerLogPath`, `requestLogPath`, and `eventLogPath` when available.
 
 Each session artifact directory contains:
 
-- `requests/<request-id>.ndjson` - daemon request diagnostics for this session.
-- `events.ndjson` - session event timeline for requests and recorded actions; rotates to `events.ndjson.1` before an entry would exceed 5 MiB (`AGENT_DEVICE_EVENT_LOG_MAX_BYTES`, whole bytes), with `events.ndjson.window.json` tracking the retained files so `events` cursors within the retained window stay valid across rotation. Older cursors expire. If the entire session directory is lost and recreated, the new log starts its indices at 0. Discard any stored cursor and resume without one; an old cursor can point to a different event.
+- `request-records/<record-id>.ndjson` - daemon request diagnostics for this session, one file per request. The daemon names the file, a failed command prints its path, and each line carries the request id.
 - `runner.log` - Apple runner and `xcodebuild` build/start output for this session.
 - `app.log` - app/device logs when `logs start` or `logs clear --restart` is active.
+
+Use `agent-device events` to read requests and recorded actions for an active session.
+The file at `eventLogPath` rotates at 5 MiB by default. Set `AGENT_DEVICE_EVENT_LOG_MAX_BYTES`
+on the daemon to change the cap in bytes. Cursors in the retained window survive rotation.
+Closing the session removes its event journal. Start with a fresh cursor when you reopen it.
 
 `events.ndjson` leaves out user-entered content. It keeps command names, status,
 durations, bounded device/app inventory previews, lifecycle outcomes, artifact basenames, and
@@ -44,7 +48,7 @@ The per-session limit is 128 events and 16 MiB of event data, including the writ
 Further events are dropped until capacity is available. These drops do not fail the command, and
 failed entries are not replayed. To capture write or rotation failure diagnostics while reproducing
 missing entries, run the command with `--debug`, then look for `session_event_log_write_failed` in
-`requests/<request-id>.ndjson` inside the session artifact directory. An active `trace` also records
+`request-records/<record-id>.ndjson` inside the session artifact directory. An active `trace` also records
 these diagnostics in its trace file.
 
 To debug a specific run, start with the session artifact directory. The top-level daemon log only
@@ -77,7 +81,7 @@ Setting `AGENT_DEVICE_SESSION` turns on the lock in `reject` mode by default. Ch
 AGENT_DEVICE_SESSION=qa-ios AGENT_DEVICE_SESSION_LOCK=strip agent-device snapshot --platform android
 ```
 
-The MCP server and the AI SDK tools apply the same lock. They read `AGENT_DEVICE_SESSION`,
+The MCP server applies the same lock. It reads `AGENT_DEVICE_SESSION`,
 `AGENT_DEVICE_SESSION_LOCK`, `AGENT_DEVICE_PLATFORM`, and the `sessionLock` config key from the process
 that serves the tools. A session or platform named in a tool call does not turn on the lock.
 
@@ -116,18 +120,48 @@ prints the `address` that `--session` accepts.
 
 ## Shut down the device on close
 
-Add `--shutdown` to shut down an Apple simulator or Android emulator when you close the session. Use it
-in CI and on shared hosts so devices don't keep running after the run:
+`close` stops the local simulator or emulator that this session's `open` booted, so the device ends
+as the session found it. A device that was already running when you opened it keeps running:
+
+```bash
+agent-device open --platform ios --device iPhone_17_Pro
+agent-device close            # the simulator this open booted ends shut down
+```
+
+For an Apple simulator, the proof that `open` booted it is that `open`'s own boot step performed the
+boot. If something else booted the simulator first, such as a concurrent `xcrun simctl boot`, plain
+`close` leaves it running and reports `boot-owner-unverified` in `warnings`.
+
+For an Android emulator, that stop is owed to the emulator process this session's `open`
+launched, so `close` checks that process before it asks for the stop. When it is gone, or when the
+host cannot answer for it, plain `close` leaves the emulator running and reports why in `warnings`.
+Use `close --shutdown` to stop the emulator anyway.
+
+Add `--shutdown` to explicitly stop a local simulator or emulator regardless of boot ownership.
+For an Android emulator, `--shutdown` skips that process check and stops the emulator anyway, then
+waits for, and if needed stops, the process this session's `open` launched; when it cannot confirm
+the exit, `close` reports that in `warnings`. A session on an emulator that was already running recorded no such
+process, so `--shutdown` has no process to wait for and returns once the device was asked to stop.
+Physical devices are not stopped. Provider sessions follow the provider's shutdown action.
+With [Limrun](./limrun.md), `--shutdown` ends the instance or attachment and can delete an instance
+that agent-device created:
 
 ```bash
 agent-device close --shutdown
 ```
 
-Without `--shutdown`, `close` can keep a ready, idle iOS simulator runner warm for the next `open`
-when its listener connection is still live and the session has no screen recording or device lease.
-Unfinished runner startup is stopped. If you shut that simulator down yourself while the runner is
-retained, losing its listener connection stops the retained runner. Idle retained runners also stop
-when their daemon shuts down gracefully.
+When a shutdown result exists, `close` reports it in `data.shutdown`. Check `shutdown.success` to
+see whether the stop succeeded. The field is omitted when no shutdown result is returned, including
+a plain close of a prebooted device or a policy-skipped implicit stop. If the daemon policy denies `device-shutdown`, `close --shutdown` fails with
+`UNAUTHORIZED` and `error.details.reason: DAEMON_POLICY_DENIED`. Plain `close` skips its implicit stop,
+succeeds, and reports the local simulator or emulator it left running in `warnings`.
+
+When the session keeps its device running, `close` can keep a ready, idle iOS simulator runner warm
+for the next `open` when its listener connection is still live and the session has no screen
+recording or device lease. A close that stops the device stops its runner instead. Unfinished runner
+startup is always stopped. If you shut that simulator down yourself while the runner is retained,
+losing its listener connection stops the retained runner. Idle retained runners also stop when their
+daemon shuts down gracefully.
 
 ## Wait for a slow or busy device
 
@@ -151,22 +185,34 @@ waits:
 agent-device open Demo --platform android --wait 60000
 ```
 
-If the wait runs out while the device is still busy, `open` fails with `DEVICE_IN_USE` and names the
-session address that holds it; `close --session <address>` releases it. Each waiting `open` gets its
-full wait: if another waiter gets the device first, the rest keep waiting for what is left of their own
-budget, so several agents can queue on one device.
+If the wait runs out while the device is still busy, `open` fails with `DEVICE_IN_USE`.
+If the reply names the holder, its owner can run `close --session <address>` to release the device.
+Each waiting `open` has its own budget. If another waiter gets the device first, the rest keep
+waiting for the time left in their budgets.
+
+If the session at the address has an expired lease, `open` with your own valid lease waits for
+cleanup within the request deadline. Use `--wait` to cap that wait. Your lease must still be valid
+when cleanup ends.
 
 If a running Android device selected for a new session disappears or stays offline before `open` can use it,
 `open` returns `DEVICE_NOT_FOUND`. Check `adb devices` before retrying.
 
-`--wait` waits only for another session. A device claimed by another workspace's
-daemon is never waited for; `open` fails at once and names the recovery command.
+### Session visibility
+
+When you connect through a shared proxy token, `session list`, `doctor`, wait progress, and
+contention errors use the same visibility rule. With tenant isolation, you see sessions in your
+tenant. Without tenant isolation, you see only leased sessions in your scope. For a leased session,
+send its lease ID to see its address.
+Open contention and claim conflicts can show the address of an unleased session in another
+workspace to a local caller. The owner can use that address to close the session from its workspace.
+
+If another workspace's daemon holds the claim, `open` fails at once.
 Device-mutating commands like `install` and `reinstall` don't wait either: while a
 session other than yours holds the device, they fail at once with `DEVICE_IN_USE`.
 Copying the owner's `--session` address doesn't change that — the claim must also
 record your workspace, so a command run from another checkout is refused even under
-the owner's name. The error names the owner when the claim is readable; when it
-isn't, `agent-device device status` shows what holds the device.
+the owner's name. The error shows the owner and its state directory only if you can see the owner.
+If the error omits the owner, follow its recovery hint.
 
 ## Release a device another session or workspace holds
 
@@ -208,10 +254,51 @@ To free a device:
   claim stays. Every other claim, such as a live, uncertain, PID-reused, corrupt, or
   deleted-state-directory one, is refused with the reason; `device release` never forces it.
 - `open` replaces such a claim itself once that owner's durable resources are settled.
+- An Android screen recording that owner left also settles once its serial answers for a different
+  boot from the one the recorder ran on, completed with credential storage unlocked, and the recorder
+  is gone. Files that recording left on the device are deleted; another recording's files are left
+  alone. A recording started by an older agent-device version carries no boot record, so a reboot
+  cannot settle it. Only once you have confirmed
+  that its original device and recorder are gone, delete `screen-recording.resource.json` from the
+  owner's session directory, then run `agent-device device release --stale` again. Deleting it
+  gives up that recording and skips the checks that keep the claim while the recorder may still run.
 - If the device rebooted after a live owner's claim was taken, the reboot already ended that owner's
   app, runner, and accessibility session. `open` settles the owner's durable resources, takes the
   claim, and reports the release in `warnings`. `device release --stale` never checks for a
   reboot, so it keeps refusing a claim whose owner isn't reclaimable.
+
+## Attach to the app already on screen (iOS simulator)
+
+On a local iOS or iPadOS simulator, `snapshot` can start a session on the app that is already on
+screen, so you do not need `open` first:
+
+```bash
+agent-device snapshot -i --platform ios --udid <udid>
+```
+
+When it attaches, the output names the app and the session targets it from then on:
+
+```text
+Attached: com.example.app was already on screen; this session now targets it. A bare close leaves it running.
+```
+
+With `--json`, the same bundle id is in `attachedAppBundleId`.
+
+- It attaches only when exactly one installed app runs as the process that owns the screen, its
+  window fills the screen, and it keeps the screen for the entire capture. When several apps run,
+  that is the one in front. It never launches, activates, or relaunches an app.
+- It refuses with `SESSION_NOT_FOUND` (`ios_app_session_required`), as before, on Home, while a
+  system alert or sheet covers the app, when the screen holds content the simulator's accessibility
+  reader cannot describe, such as web content, and on physical, remote, or provider devices. Run `open <app>` then. While an app is still
+  launching, it refuses until the app owns the screen.
+- Only a direct `snapshot` attaches. `diff`, `find`, `screenshot`, and ref actions never do.
+- It takes the device the same way `open` does. A device that another session holds fails with
+  `DEVICE_IN_USE`.
+- A plain `close` leaves an attached app running. `close <app>` closes it, and after a successful
+  `open <app>` a plain `close` closes it again.
+- To save a script, arm recording before the first snapshot with an app-less
+  `open --save-script <file> --platform ios --udid <udid>`. The saved script then contains
+  `open <bundle id>` for the attached app, so a replay opens it first.
 
 ## Hold a device while an external command runs
 
@@ -231,13 +318,15 @@ xcrun simctl install "$udid" ./App.app
   never runs unfenced. Add `--wait <ms>` to `open` to queue for the device instead.
 - The script exits with the command's status, as long as the command is the last line. To run
   more after it, save `status=$?` and finish with `exit "$status"`.
-- The `trap` closes the session whether the command succeeds or fails. Add `--shutdown` to `close` to
-  shut the simulator or emulator down afterwards.
+- The `trap` closes the session whether the command succeeds or fails. That `close` also shuts down a
+  simulator or emulator the `open` booted; add `--shutdown` to shut down one that was already running.
 - `open` without an app boots the device if needed and claims it, so the first call on a cold
   simulator can take minutes.
 - This is a session claim, not a claim owned by your process. If the shell dies without running its
   `trap` (for example `kill -9`), the session keeps the device until you run
-  `agent-device close --session <name>`. Find the name with `agent-device session list`.
+  `agent-device close --session <name>`. Find the name with `agent-device session list` when your
+  request can see the session. On a shared proxy without tenant isolation, reuse the name you passed
+  to `open` for an unleased session.
   The tool itself is not stopped from touching the device; only other agent-device sessions are
   fenced off.
 

@@ -38,6 +38,18 @@ and the same original-input guidance.
 
 To run Maestro YAML flows or export `.ad` scripts to Maestro YAML, see [Run Maestro flows](/docs/run-maestro-flows).
 
+## Install replay support
+
+Install the replay plugin on the daemon host to run native `.ad` scripts and `test` suites.
+
+```bash
+agent-device plugins add @agent-device/replay
+```
+
+Finish your sessions and restart that daemon, then retry your original command with all its arguments. Existing scripts, variables, resume and repair syntax stay the same. A local installation does not install the plugin on a remote daemon. Ordinary `open`/`close --save-script` recording stays available in core.
+
+For Maestro YAML, install `@agent-device/maestro` on the client and daemon host as well. `replay export` uses the client-side Maestro plugin. See [plugin installation and recovery](./plugins.md).
+
 ## How it works
 
 You work in two passes:
@@ -175,6 +187,7 @@ agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xm
 - `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
 - Set `context timeout=...` and `context retries=...` per script; CLI flags override them. Retries are capped at `3`, and duplicate keys in the context header fail fast instead of silently overriding each other.
 - By default, suite artifacts are written under `.agent-device/test-artifacts/<run-id>/...`. Each attempt writes `replay.ad`, `result.txt`, and `replay-timing.ndjson`. Failed attempts also keep copied logs and artifact files when the replay produced them.
+- With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
 - Copied diagnostic artifacts receive numbered filenames when their names collide with another artifact, a replay source, timing trace, or attempt manifest. `result.txt` lists the retained names in `copiedArtifacts`.
 - `replay-timing.ndjson` records attempt, cleanup, and per-step start/stop events with durations. Upload it from CI even for passing runs when comparing local and CI performance.
 - When an attempt hits its timeout, it is marked failed and the replay gets a short grace period to stop before the session is cleaned up.

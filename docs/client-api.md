@@ -2,57 +2,15 @@
 
 This page is for developers who drive devices from their own Node.js code. Use `createAgentDeviceClient()` for typed, deterministic device automation instead of shelling out to the CLI.
 
-Building an agent? Start with the dedicated [AI SDK](/docs/ai-sdk) or [Eve](/docs/eve) integration. Building a bridge, remote daemon, or device-cloud backend that owns device access or command dispatch? See [Build an integration](/docs/build-an-integration).
-
-## Runnable examples
-
-The repository includes [runnable, typechecked Node.js examples](https://github.com/callstack/agent-device/tree/main/examples/sdk). They import the same published `agent-device/*` entry points your code uses:
-
-| Example | Demonstrates |
-| --- | --- |
-| [`client-session.ts`](https://github.com/callstack/agent-device/blob/main/examples/sdk/client-session.ts) | Open, snapshot, interact, handle typed errors, and always close the session |
-| [`contracts-result.ts`](https://github.com/callstack/agent-device/blob/main/examples/sdk/contracts-result.ts) | Consume snapshot results with helpers from [`agent-device/contracts`](/docs/build-an-integration#api-reference) |
-
-Examples for custom transports and Metro are on [Build an integration](/docs/build-an-integration#runnable-examples).
-
-Each example typechecks against the SDK through its own [`tsconfig.json`](https://github.com/callstack/agent-device/blob/main/examples/sdk/tsconfig.json). Build the package with `pnpm build`, then run an example with Node:
-
-```bash
-node --experimental-strip-types examples/sdk/client-session.ts
-```
+Connect an agent through the [MCP server](/docs/agent-setup#mcp-server) or use the [Eve integration](/docs/eve). Building a bridge, remote daemon, or device-cloud backend that owns device access or command dispatch? See [Build an integration](/docs/build-an-integration).
 
 ## API reference
 
-Entry points for driving devices from Node.js:
-
 - `agent-device`
-  - `createAgentDeviceClient(options?)`
-  - `startAgentDevice(options)`
-  - types: `AgentDeviceHost`, `StartAgentDeviceOptions`
-  - `ensureDaemon(options?)`
-  - `createLocalArtifactAdapter(options?)`
+  - `createAgentDeviceClient(options?)`, `ensureDaemon(options?)`
   - `AppError`, `isAgentDeviceError(error)`, `normalizeAgentDeviceError(error)`
-  - `isUnreadableCaptureContentError(error)`: true when an Android helper capture found no readable
-    app content yet (`empty-helper-output`, `system-window-only`, `content-poor-app-window`), for
-    example while the app is still loading. Polling callers may keep polling. False for every other
-    platform, backend, and mechanism failure.
-  - `centerOfRect(rect)`
-  - `formatPinnedRef(ref, generation)`: pair a plain capture ref with its `refsGeneration` before an interaction.
-  - types: `AgentDeviceClient`, `AgentDeviceClientConfig`, `AgentDeviceDevice`
-  - types: `DaemonBinding`, `DaemonLifecycle`, `EnsureDaemonOptions`, `DaemonConnection`, `DaemonIdentity`
-  - types: every option and result type of the client's methods, among them `AppOpenOptions`,
-    `AppOpenResult`, `CaptureSnapshotOptions`, `CaptureSnapshotResult`, `CaptureScreenshotResult`,
-    `PressOptions`
-  - types: `SnapshotNode`, `RawSnapshotNode`, `SnapshotState`, `Rect`, `Point`
-  - types: `NormalizedError`, `AppErrorCode`, `KnownAppErrorCode`, `AppErrorDetails`, `ErrorCause`
-- `agent-device/io`
-  - `createLocalArtifactAdapter(options?)`
-  - types: `ArtifactAdapter`, `ArtifactDescriptor`, `CreateTempFileOptions`, `FileInputRef`,
-    `FileOutputRef`, `LocalArtifactAdapterOptions`, `OutputVisibility`, `ReserveOutputOptions`,
-    `ReservedOutputFile`, `ResolveInputOptions`, `ResolvedInputFile`, `TemporaryFile`
-- `agent-device/ai-sdk`
-  - `createAgentDeviceTools(options)`
-  - types: `AgentDeviceToolSet`, `AgentDeviceTools`, `CreateAgentDeviceToolsOptions`
+  - `formatPinnedRef(ref, generation)` pairs a plain capture ref with its `refsGeneration`.
+  - types: `AgentDeviceClient`, `CaptureScreenshotResult`, `CaptureSnapshotResult`, `DeviceBootOptions`, `LeaseAllocateOptions`, `LeaseScopedOptions`, `PressOptions`, `SnapshotNode`
 
 ## Basic usage
 
@@ -141,18 +99,11 @@ So a `fold`, a reboot, another emulator on the same serial, or a `wm density` ch
 
 ## Daemon lifecycle
 
-A client talks to one local daemon per state directory. `daemonLifecycle` says who owns that daemon.
+Client calls attach to the local daemon for their state directory without starting, replacing or stopping it, including after a timeout. This includes `client.replay.run()` and `client.replay.test()`. Only CLI/MCP one-shot replay/test operations start and clean up a private daemon. A missing daemon reports `daemon-not-running`; an incompatible daemon reports `daemon-incompatible`.
 
-Close an embedded runtime in its host process with the handle returned by `startAgentDevice()`. `agent-device daemon stop --state-dir <path>` refuses a live runtime with `error.details.reason: 'daemon-owner-embedded'` and a hint naming the host PID. It sends no request or signal. If the recorded host lifetime has provably exited, `daemon stop` retires its abandoned registration. A record with live unrecognized ownership is also refused, with `daemon-owner-unrecognized`. Without `--clean`, an unreadable `daemon.json` fails with `daemon-record-unreadable`.
+To migrate from `daemonLifecycle: 'managed'`, remove that option and call `ensureDaemon({ stateDir })` with the same `stateDir` as the client before creating it, including clients used only for replay/test. The in-process `startAgentDevice()` SDK export was removed in 0.22. CLI and MCP commands continue to ensure the local daemon when needed.
 
-A `'managed'` client reuses a matching embedded runtime. Takeover, drain, and timeout recovery refuse a live embedded or unrecognized owner without a signal. A provably exited owner is retired so you can reuse the state directory.
-
-| Mode | What the client does with the daemon |
-| --- | --- |
-| `'managed'` (default) | Starts a missing daemon, replaces one that does not match the client, and retires an unresponsive one after a timeout. |
-| `'attach'` | Connects to the running daemon. Never starts, replaces or stops one, even after a timeout. |
-
-`'managed'` stays the default until 0.22. Use `'attach'` when your code, or another process, owns the daemon, and call `ensureDaemon()` to start or replace it deliberately:
+The public SDK starts detached daemons. Embedded runtimes are created through an internal entry. `agent-device daemon stop --state-dir <path>` refuses a live embedded runtime with `daemon-owner-embedded`. If the recorded host lifetime has provably exited, it retires the abandoned registration. A record with live unrecognized ownership is also refused, with `daemon-owner-unrecognized`.
 
 ```ts
 import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
@@ -163,7 +114,7 @@ await ensureDaemon({
   stateDir,
   onStart: (reason, previous) => console.log(`started a daemon: ${reason}`, previous),
 });
-const client = createAgentDeviceClient({ stateDir, daemonLifecycle: 'attach' });
+const client = createAgentDeviceClient({ stateDir });
 ```
 
 `ensureDaemon()` starts a daemon when none runs. It replaces a daemon that does not match the client only if that daemon holds no work: no request in flight, no session, no repair session and no live lease. A resumable upload still streaming and a host human-control hold that names no lease are not counted, so a replacement can end them. Otherwise it fails and leaves the daemon alone. Two cases retire a daemon without that proof, because it cannot be asked: a registered daemon that answers nothing on any transport, and one that times out on the quiesce request and then fails repeated liveness probes. A daemon that accepted the quiesce request is never signaled while it drains: the call waits up to 60 s for it to exit and clear its registration. One still running after that fails repeated liveness probes and is force-retired when its process is provably a daemon. A daemon that still answers, or whose process cannot be proven to be a daemon, fails the call with `daemon-drain-timeout`; a force retirement that cannot be confirmed fails it with `daemon_retirement_unconfirmed`. It returns `{ stateDir, daemon, started }`; `daemon` holds the pid, version and code identity, and no credentials. `onStart` runs when the call started a daemon: `'incompatible'` when it replaced a daemon that agreed to leave, with that daemon as `previous`, and `'missing'` otherwise. A `'missing'` start that also has a `previous` replaced a registered daemon that answered nothing, or one that accepted the request to leave and was force-retired after outlasting its drain.
@@ -172,55 +123,26 @@ These failures carry a typed `error.details.reason`:
 
 | Reason | Meaning |
 | --- | --- |
-| `daemon-not-running` | An `'attach'` client found no daemon to connect to. Call `ensureDaemon()`. |
-| `daemon-incompatible` | The running daemon does not match the client. `details.daemon` and `details.client` hold both identities. For an embedded runtime, close it in its host process. For a detached daemon, use `agent-device daemon stop --state-dir <path>`. Then call `ensureDaemon()`. A daemon from a release that predates quiescing cannot be asked to leave, so `ensureDaemon()` reports it the same way. |
+| `daemon-not-running` | A client found no daemon to connect to. Call `ensureDaemon({ stateDir })` for the client's state directory. |
+| `daemon-incompatible` | The running daemon does not match the client. `details.daemon` and `details.client` hold both identities. For a detached daemon, run `agent-device daemon stop --state-dir <path>`, then call `ensureDaemon({ stateDir })` for that directory. For live embedded ownership, ask the host operator to shut it down. A daemon from a release that predates quiescing cannot be asked to leave, so `ensureDaemon()` reports it the same way. |
 | `daemon-busy` | `ensureDaemon()` found an incompatible daemon that still holds work. `details` counts `inFlightRequests`, `sessions`, `repairSessions` and `leases`. Wait for them to end and retry. |
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be force-retired, either because it still answers or because its process cannot be proven to be a detached daemon. It was not signaled. Retry once it has exited, or stop it with `agent-device daemon stop --state-dir <path>`. |
-| `daemon-owner-embedded` | A live host process owns the daemon on `stateDir`, so this client neither replaced it nor retired it, and signaled nothing. A daemon that matches the client is still usable. Close the runtime in its host process with its `close()` handle. |
+| `daemon-owner-embedded` | A live host process owns the daemon on `stateDir`, so this client neither replaced it nor retired it, and signaled nothing. A daemon that matches the client is still usable. Ask the host operator to shut down the runtime, or choose another state directory for your detached daemon. |
 | `daemon-owner-unrecognized` | The record on `stateDir` states an owner this version cannot read, so this client replaced nothing and signaled nothing. Update agent-device if the record comes from a newer build. Otherwise check what owns that process: a host that started it closes it with its own close, and otherwise remove `daemon.json` once that process is gone. |
 | `daemon-binding-mismatch` | A client pinned to one daemon instance reached another one instead. `details.mismatch` says which: `replaced`, `absent`, or `unaddressable`. Nothing was dispatched, started, or signaled. Take a fresh config from the host that owns the daemon, or start a host of your own. |
 
-`ensureDaemon()` only ever manages the local daemon on `stateDir`. A client with `daemonBaseUrl` never starts or stops a local daemon in either mode, and `daemonLifecycle` does not change `daemonTransport` or `daemonServerMode`.
-
-## Running the daemon inside your process
-
-`startAgentDevice()` starts the daemon inside your own process and returns a client for it. Use it when you want the daemon's lifetime to be exactly your process's, or when you import plugin objects you already have.
-
-```ts
-import { startAgentDevice } from 'agent-device';
-
-const host = await startAgentDevice({
-  stateDir: './.my-app/agent-device-state',
-});
-
-const devices = await host.client.devices.list();
-await host.close();
-```
-
-`stateDir` is required. If another daemon owns it, startup refuses with `daemon_registration_refused`; choose a separate directory or close its owner first. Pass imported plugin objects in `plugins`. They register after the built-ins without reading the plugin store, so `plugin add` does not change a running host. Plugin failures appear in `agent-device daemon status --state-dir <path>`. `close()` reports unfinished teardown. Its `platformOwners` field is `closed` after successful shutdown, `pending` when the shutdown budget expires, or `failed` when an owner rejects. Repeated calls share one close and never exit your process.
-
-The runtime stays alive until you call `close()` in its host process; idle reaping is disabled. `daemon stop` refuses live embedded runtimes with `daemon-owner-embedded`. `daemon stop --clean` is refused because cleanup must stay within this runtime. If the shutdown report lists abandoned requests or unfinished cleanup, inspect those outcomes before reusing the state directory: the runtime may retain its registration to protect work still in progress.
-
-`host.clientConfig` is serializable JSON: pass it to another process or worker and build an attach client from it. The client must pass normal version and code compatibility checks, then match the pinned instance. An incompatible or replacement daemon is refused:
-
-```ts
-import { createAgentDeviceClient, startAgentDevice } from 'agent-device';
-
-const host = await startAgentDevice({ stateDir: './.my-app/agent-device-state' });
-// Hand the config to a worker or another process: it is plain JSON, no build step.
-const client = createAgentDeviceClient(host.clientConfig);
-```
-
-A client can also pin one instance on its own with `daemonBinding: { token, pid, processStartTime }`. Every request then goes to that instance and authenticates with its token. The client never starts, replaces, retires or redirects a daemon to satisfy the pin, so a state directory that registers any other instance is refused with `details.reason: 'daemon-binding-mismatch'`, and so is one that registers none or holds a record it cannot read as an address. The pin holds the daemon's token, so treat it as a credential: share it only with trusted processes that should control this runtime.
+`ensureDaemon()` only ever manages the local daemon on `stateDir`. A client with `daemonBaseUrl` connects to the remote daemon and does not start or stop a local daemon.
 
 ## Device cloud sessions
 
 You drive Limrun, BrowserStack, AWS Device Farm, and TestMu AI devices with the same typed client methods. Use the CLI `connect` flow to persist connection state locally. Pass provider settings in the client config when your Node.js integration already owns credentials and provider selectors.
 
 ```ts
-import { createAgentDeviceClient } from 'agent-device';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 
+await ensureDaemon();
 const client = createAgentDeviceClient({
+  session: 'checkout-android',
   leaseProvider: 'browserstack',
   providerOsVersion: '14.0',
   providerApp: 'bs://app-id',
@@ -229,8 +151,13 @@ const client = createAgentDeviceClient({
   providerTimezone: 'New_York',
 });
 
-await client.apps.open({ app: 'com.example.app', platform: 'android', device: 'Google Pixel 8' });
-await client.capture.snapshot({ interactiveOnly: true });
+// An open with an app returns its first interactive snapshot in `opened.snapshot`.
+const opened = await client.apps.open({
+  app: 'com.example.app',
+  platform: 'android',
+  device: 'Google Pixel 8',
+});
+console.log(opened.snapshot ?? opened.initialSnapshotError);
 const closed = await client.sessions.close();
 ```
 
@@ -252,8 +179,8 @@ To fetch provider-hosted video and log URLs after close, pass `closed.provider?.
 ## Web sessions
 
 Pass `platform: 'web'` to drive a browser session with the same command methods. Web automation
-requires Node 24+. No client method sets up the managed web backend: run `agent-device web setup`
-before first use, in the same state directory the client uses. Run `agent-device web doctor` to check
+requires Node 24+. Run `agent-device plugins add @agent-device/web`, then run `agent-device web setup`
+in the same state directory the client uses. Run `agent-device web doctor` to check
 backend health. In attach-only mode, it checks the backend executable and that
 `AGENT_BROWSER_CDP` is set.
 
@@ -293,7 +220,7 @@ const controller = new AbortController();
 await client.interactions.press({ ref: '@e12', signal: controller.signal });
 ```
 
-With the built-in transport, a signal that is already aborted rejects the call without sending anything (`error.details.dispatched: 'no'`). Aborting while the request is in flight closes that request's connection, the daemon marks the request canceled, and the promise rejects with the typed canceled-request error (`error.details.reason: 'request_canceled'`, `error.details.dispatched: 'unknown'`). A custom transport receives the signal on its context and may cancel differently. The daemon and the session stay alive for other requests. On iOS, a command that already reached the device keeps running there, so the daemon holds the session while the device reports it running. Your promise still rejects at once. The hold ends when the device reports the command finished, when the command's own timeout runs out, or when the device cannot confirm the command (it never received it, or the status check fails). Only in the first case is the canceled work known to be over before the session's next request starts. An abort is not a timeout: it never triggers the runner cleanup or daemon reset that a timeout does. Cancellation covers only the daemon request, so a response-artifact download already underway is not stopped, and a canceled one-shot replay still runs the existing cleanup that can tear down a daemon this client started.
+With the built-in transport, a signal that is already aborted rejects the call without sending anything (`error.details.dispatched: 'no'`). Aborting while the request is in flight closes that request's connection, the daemon marks the request canceled, and the promise rejects with the typed canceled-request error (`error.details.reason: 'request_canceled'`, `error.details.dispatched: 'unknown'`). A custom transport receives the signal on its context and may cancel differently. The daemon and the session stay alive for other requests. On iOS, a command that already reached the device keeps running there, so the daemon holds the session while the device reports it running. Your promise still rejects at once. The hold ends when the device reports the command finished, when the command's own timeout runs out, or when the device cannot confirm the command (it never received it, or the status check fails). Only in the first case is the canceled work known to be over before the session's next request starts. An abort is not a timeout: it never triggers the runner cleanup or daemon reset that a timeout does. Cancellation covers only the daemon request, so a response-artifact download already underway is not stopped.
 
 ```ts
 await client.command.wait({
@@ -380,7 +307,7 @@ await client.command.wait({ text: 'Order total', timeoutMs: 5_000 });
 
 `tvRemote` is TV-only. Android TV accepts the navigation buttons, named volume, power, media, channel, and color keys, and `android-keycode:N`. tvOS and Vega OS accept only `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`; other buttons fail with `UNSUPPORTED_OPERATION`. Phones and WebDriver sessions are unsupported. See [TV targets](/docs/commands#tv-targets) for the full button list and hold behavior.
 
-Vega OS client support is VVD-only and covers device discovery, app open/close, `back`, `home`, and `tvRemote`. Physical Vega OS devices, capture, selector, install, logging, and performance methods report unsupported for Vega targets. Fire TV devices that run Fire OS use the Android client methods as Android TV devices.
+Vega OS client support is VVD-only and covers device discovery, app open/close, `back`, `home`, and `tvRemote`. Run `agent-device plugins add @agent-device/vega` in the same state directory the client uses. Physical Vega OS devices, capture, selector, install, logging, and performance methods report unsupported for Vega targets. Fire TV devices that run Fire OS use the Android client methods as Android TV devices.
 
 Supported command methods:
 
@@ -410,10 +337,10 @@ Supported command methods:
 Domain client methods:
 
 - `client.devices.list()`, `capabilities()`, `boot()`, `shutdown()`
-- `client.sessions.list()`, `stateDir()`, `close()`, `saveScript()`, `artifacts()`
+- `client.sessions.list()`, `stateDir()`, `close()`, `saveScript()`, `artifacts()`. `client.sessions.list()` without a configured `leaseId` omits leased sessions.
 - `client.apps.install()`, `reinstall()`, `uninstall()`, `installFromSource()`, `list()`, `open()`, `close()`, `push()`, `triggerEvent()`
 - `client.materializations.release()`
-- `client.leases.allocate()`, `heartbeat()`, `release()`. Pass `retainOnClose: true` to `allocate()` when you release the lease yourself; session `close` then leaves it active until `release()`, expiry, or graceful daemon shutdown. The returned lease has `retainOnClose: true` only when the daemon honored it. Keep heartbeating a retained lease between sessions: it expires after its `ttlMs` like any other lease. On iOS simulators, a healthy idle XCTest runner can stay available between those sessions. Releasing or expiring the lease stops its runner unless a session outside the lease has taken over the device. Pass `leaseId` (16 to 128 hex characters) to `allocate()` to name a new lease with an id the daemon has never issued, or to get back your live lease with that id when you retry with the same tenant, run, client, lease backend, and provider (and no device, or the leased one), then use the returned `leaseId`: a run that already holds a lease gets that one back, and an older daemon mints its own. `allocate()` also tells you which of those you got, on the returned lease's `created`: `true` when your request created that lease, `false` when it was already there, and omitted on `heartbeat()` or when an older daemon does not support ownership evidence. The CLI releases an allocate response it discards before recording (a spec refusal, identity refusal, or keyless replacement), unless `created` is `false`. After binding, rollback on a later preparation failure requires `created:true`. Against an older daemon that omits `created`, refused or replaced leases are released, but a bound, unrecorded lease remains until expiry if preparation fails. `allocate()` with a `leaseProvider` the daemon has no runtime for fails with `UNSUPPORTED_OPERATION`, reason `provider-not-registered`, and `details.registeredProviders`; no lease is recorded. Leases with no provider, `proxy`, or `cloud` need no runtime.
+- `client.leases.allocate()`, `heartbeat()`, `release()`. A client on a lease from a lease provider must name its session, or the daemon refuses it with reason `REMOTE_SESSION_REQUIRED`. Every command on a leased session must send that lease's `leaseId`, or the daemon refuses it with `UNAUTHORIZED` and reason `LEASE_SESSION_MISMATCH`. Pass `retainOnClose: true` to `allocate()` when you release the lease yourself; session `close` then leaves it active until `release()`, expiry, or graceful daemon shutdown. The returned lease has `retainOnClose: true` only when the daemon honored it. Keep heartbeating a retained lease between sessions: it expires after its `ttlMs` like any other lease. On iOS simulators, a healthy idle XCTest runner can stay available between those sessions. Releasing or expiring the lease stops its runner unless a session outside the lease has taken over the device. Pass `leaseId` (32 to 128 random hex characters; a shorter id fails with reason `LEASE_ID_TOO_SHORT`) to `allocate()` to name a new lease with an id the daemon has never issued, or to get back your live lease with that id when you retry with the same tenant, run, client, lease backend, and provider (and no device, or the leased one). An allocate that repeats those labels without the id of a live lease is refused with `DEVICE_IN_USE` and reason `DEVICE_LEASE_BUSY`, so always use the `leaseId` the reply carries; an older daemon ignores an id it is asked to name and answers that label-only repeat with the run's lease. `allocate()` also tells you which of those you got, on the returned lease's `created`: `true` when your request created that lease, `false` when it was already there, and omitted on `heartbeat()` or when an older daemon does not support ownership evidence. The CLI releases an allocate response it discards before recording (a spec refusal, identity refusal, or keyless replacement), unless `created` is `false`. After binding, rollback on a later preparation failure requires `created:true`. Against an older daemon that omits `created`, refused or replaced leases are released, but a bound, unrecorded lease remains until expiry if preparation fails. `allocate()` with a `leaseProvider` the daemon has no runtime for fails with `UNSUPPORTED_OPERATION`, reason `provider-not-registered`, and `details.registeredProviders`; no lease is recorded. Leases with no provider, `proxy`, or `cloud` need no runtime.
 - `client.metro.prepare()`, `reload()`
 - `client.capture.snapshot()`, `screenshot()`, `diff()`
 - `client.interactions.gesture()`, `click()`, `press()`, `longPress()`, `swipe()`, `pan()`, `drag()`, `fling()`, `swipeGesture()`, `focus()`, `type()`, `fill()`, `scroll()`, `pinch()`, `rotateGesture()`, `transformGesture()`, `tapGesture()`, `get()`, `is()`, `find()`
@@ -452,9 +379,15 @@ The original daemon response is available in `error.details.response`.
 
 `client.capture.snapshot()` carries an optional `viewport: { width, height }` beside `nodes`: the box those rects are measured in, in the same coordinate space and orientation. Scale and clip against it instead of inferring the screen from the largest rect. When no box was measured, the field is absent rather than zero; see [Coordinates and viewport](/docs/snapshots#coordinates-and-viewport) for what each producer answers with.
 
+With `observeOnly: true`, Android ADB returns geometry without refs or `refsGeneration`, preserves
+the session baseline and existing refs, and publishes no session. Select the device by serial or
+name its open session, using the same daemon to share the helper. On local iOS/iPadOS,
+`observeOnly` still issues refs and refuses activation or foreground repair.
+See [Observe-only snapshots](/docs/snapshots#android-observe-only-snapshots).
+
 It also carries an optional `presentedSurface: 'presented' | 'absent' | 'unknown'` on iOS captures: whether the capture saw a modal presentation over your app's content. `'absent'` is a reading that was earned, so it is safe to act on; `'unknown'` says the capture could not tell and is not `'absent'`. The field is absent on other platforms. See [Presented surface](/docs/snapshots#presented-surface).
 
-`client.observability.events({ cursor, limit })` reads the session event timeline as paged JSON entries. Each page returns `endCursor`, the absolute index after the last line it covered; `nextCursor` is present only when more lines follow. To continue from the daemon-owned `events.ndjson` file without replaying already uploaded/displayed events, pass `endCursor` from the previous page. `endCursor` also counts lines that did not parse as events, so do not compute `cursor + events.length`. Cursors are absolute and survive the file's size rotation; a cursor older than the retained window rejects with `COMMAND_FAILED`, `details.reason: "EVENT_LOG_CURSOR_EXPIRED"`, and `details.earliestCursor` to resume from.
+`client.observability.events({ cursor, limit })` reads paged JSON events for an active session. Each page returns `endCursor`, the absolute index after the last line it covered; `nextCursor` is present only when more lines follow. Pass `endCursor` from the previous page to continue reading. It counts lines that could not be parsed as events, so use the returned value directly. Start with a fresh cursor after you close and reopen the session. Cursors within the retained window survive file rotation. If a cursor expires, the call rejects with `COMMAND_FAILED` and `details.reason: "EVENT_LOG_CURSOR_EXPIRED"`. Resume from `details.earliestCursor`.
 The timeline leaves out user-entered content such as typed text, selector values, and payloads; see [Sessions](/docs/sessions#find-a-sessions-logs-and-artifacts) for what it keeps.
 
 `client.observability.audio()` mirrors `audio probe start|status|stop`. Use it to collect compact RMS/peak dBFS buckets while other session actions continue:
@@ -476,7 +409,7 @@ const audio = await client.observability.audio({
 await client.observability.audio({ platform: 'web', action: 'probe', probeAction: 'stop' });
 ```
 
-Pass `platform: 'web'`, `'macos'`, `'ios'` (simulators), or `'android'` (emulators on macOS hosts). See [Audio probes](/docs/debugging-profiling#audio-probes) for what each platform samples, permissions, and unsupported targets.
+Pass `platform: 'web'`, `'macos'`, `'ios'` (simulators), or `'android'` (emulators on macOS hosts). Every host-capture platform needs the `@agent-device/macos` plugin on the daemon's host, because the sampler lives there. See [Audio probes](/docs/debugging-profiling#audio-probes) for what each platform samples, permissions, and unsupported targets.
 
 `client.observability.perf()` requires an options object with an explicit `area`; a call without one fails with an error that names the replacement. The option shapes mirror the `perf` CLI forms:
 
@@ -496,8 +429,7 @@ On Android, each successful `perf({ area: 'frames' })` read and each `open` of a
 `client.batch.run({ steps })` accepts structured steps:
 `{ command: 'open', input: { app: 'settings' } }`. Step `input` uses the same fields as the
 matching client command. Daemon-shaped `positionals`/`flags` steps are internal to the daemon and not
-part of the client API. To run daemon-shaped batches through your own dispatcher, see
-[Batch orchestration for custom transports](/docs/build-an-integration#batch-orchestration-for-custom-transports).
+part of the client API. See [Batching](/docs/batching) for request limits and failure behavior.
 
 ## Android `installFromSource()`
 
