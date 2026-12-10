@@ -89,7 +89,11 @@ async function withPressSelectorDaemon(
         deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
       }),
     async (daemon) => {
-      const open = await daemon.callCommand('open', [APP], { platform: 'ios', udid: DEVICE_ID });
+      const open = await daemon.callCommand('open', [APP], {
+        snapshot: false,
+        platform: 'ios',
+        udid: DEVICE_ID,
+      });
       assertRpcOk(open);
       assertRpcOk(await daemon.callCommand('snapshot'));
       await run(daemon, runnerTranscript);

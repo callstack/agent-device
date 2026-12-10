@@ -125,7 +125,13 @@ async function withAuditScenario(
         deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
       }),
     async (daemon) => {
-      assertRpcOk(await daemon.callCommand('open', [APP], { platform: 'ios', udid: DEVICE_ID }));
+      assertRpcOk(
+        await daemon.callCommand('open', [APP], {
+          snapshot: false,
+          platform: 'ios',
+          udid: DEVICE_ID,
+        }),
+      );
       await run(daemon, () =>
         runnerTranscript.calls
           .filter((call) => call.command === 'ios.runner.tap')

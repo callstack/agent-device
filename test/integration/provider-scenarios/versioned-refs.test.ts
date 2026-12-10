@@ -100,6 +100,7 @@ test('Provider-backed integration rejects stale pinned @refs and accepts current
       }),
     async (daemon) => {
       const open = await daemon.callCommand('open', [APP], {
+        snapshot: false,
         platform: 'ios',
         udid: DEVICE_ID,
       });

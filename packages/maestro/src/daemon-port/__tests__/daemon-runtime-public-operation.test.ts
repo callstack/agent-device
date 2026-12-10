@@ -35,7 +35,11 @@ describe('Maestro public operation projection', () => {
         clearState: true,
         launchArgs: [],
       },
-      expected: { command: 'open', positionals: [], flags: { snapshot: false, clearAppState: true } },
+      expected: {
+        command: 'open',
+        positionals: [],
+        flags: { snapshot: false, clearAppState: true },
+      },
     },
     {
       operation: { kind: 'stopApp', appId: 'com.example' },

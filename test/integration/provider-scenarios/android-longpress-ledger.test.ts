@@ -197,7 +197,9 @@ test('longpress cold-helper worst-case ledger covers the client envelope with th
   const selection = { platform: 'android', serial: PROVIDER_SCENARIO_ANDROID.id } as const;
   const positionals = ['195', '320', String(LONG_PRESS_DURATION_MAX_MS)];
   try {
-    await daemon.client().apps.open({ app: 'com.android.settings', ...selection, testIme: false });
+    await daemon
+      .client()
+      .apps.open({ snapshot: false, app: 'com.android.settings', ...selection, testIme: false });
     tracking = true;
     const originNowMs = Date.now();
     dateSpy.mockImplementation(() => originNowMs + virtualElapsedMs);

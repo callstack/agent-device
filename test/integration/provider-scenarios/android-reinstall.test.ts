@@ -18,7 +18,7 @@ test('Provider-backed Android reinstall keeps the installed app when the archive
     });
     assert.equal(zipped.exitCode, 0, zipped.stderr);
 
-    await world.daemon.client().apps.open({ app: 'settings', ...world.selection });
+    await world.daemon.client().apps.open({ snapshot: false, app: 'settings', ...world.selection });
     const callsBefore = world.adbCalls.length;
     await assert.rejects(
       world.daemon

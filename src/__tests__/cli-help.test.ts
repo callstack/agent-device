@@ -156,7 +156,7 @@ test('help workflow advertises open returning the snapshot and snapshot -i --act
   assert.equal(result.calls.length, 0);
   assert.match(
     result.stdout,
-    /open <app> returns the snapshot\. Selection: explicit --device\/--udid\/--serial/,
+    /open <app\|url> returns the snapshot; --no-snapshot skips it\. Selection: explicit --device\/--udid\/--serial/,
   );
   assert.match(
     result.stdout,

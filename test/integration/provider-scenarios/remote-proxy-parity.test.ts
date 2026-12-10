@@ -131,7 +131,12 @@ async function createParityWorld(options: ParityWorldOptions = {}): Promise<Pari
 function parityScript(): readonly ScenarioRequest[] {
   const flags = { platform: 'ios', udid: SIM.id } as const;
   return [
-    { session: 'default', command: 'open', positionals: [APP], flags },
+    {
+      session: 'default',
+      command: 'open',
+      positionals: [APP],
+      flags: { ...flags, snapshot: false },
+    },
     {
       session: 'default',
       command: 'snapshot',
@@ -149,7 +154,12 @@ function parityScript(): readonly ScenarioRequest[] {
     { session: 'default', command: 'appstate', positionals: [], flags },
     { session: 'default', command: 'close', positionals: [], flags: {} },
     // A fresh session after cleanup starts its comparison state from nothing.
-    { session: 'default', command: 'open', positionals: [APP], flags },
+    {
+      session: 'default',
+      command: 'open',
+      positionals: [APP],
+      flags: { ...flags, snapshot: false },
+    },
     {
       session: 'default',
       command: 'diff',
@@ -517,7 +527,7 @@ test(
         session: 'first',
         command: 'open',
         positionals: [APP],
-        flags,
+        flags: { ...flags, snapshot: false },
         meta: { cwd: '/workspace/first' },
       });
       assert.equal(first.ok, true, JSON.stringify(first));
@@ -528,7 +538,7 @@ test(
         session: 'second',
         command: 'open',
         positionals: [APP],
-        flags,
+        flags: { ...flags, snapshot: false },
         meta: { cwd: '/workspace/second' },
       });
       assert.equal(second.ok, false);
@@ -576,7 +586,12 @@ test(
     if (await skipWhenLoopbackUnavailable(t)) return;
     await withProxiedWorld(async ({ world, proxied, forwarded }) => {
       const flags = { platform: 'ios', udid: SIM.id } as const;
-      await proxied({ session: 'default', command: 'open', positionals: [APP], flags });
+      await proxied({
+        session: 'default',
+        command: 'open',
+        positionals: [APP],
+        flags: { ...flags, snapshot: false },
+      });
 
       // Record only the snapshot: the open above is setup and makes its own calls.
       const forwardedBeforeSnapshot = forwarded.length;
@@ -681,7 +696,10 @@ test(
             });
 
           const firstLease = await allocate();
-          assert.equal((await run('open', [APP], firstLease.leaseId)).ok, true);
+          assert.equal(
+            (await run('open', [APP], firstLease.leaseId, { ...flags, snapshot: false })).ok,
+            true,
+          );
           assert.equal(
             (await run('snapshot', [], firstLease.leaseId, { snapshotInteractiveOnly: true })).ok,
             true,
@@ -717,7 +735,10 @@ test(
           ]);
           const secondLease = await allocate();
           assert.notEqual(secondLease.leaseId, firstLease.leaseId);
-          assert.equal((await run('open', [APP], secondLease.leaseId)).ok, true);
+          assert.equal(
+            (await run('open', [APP], secondLease.leaseId, { ...flags, snapshot: false })).ok,
+            true,
+          );
           assert.equal(
             baselineInitialized(
               await run('diff', ['snapshot'], secondLease.leaseId, {
@@ -766,7 +787,7 @@ test(
             stepFlags: DaemonWireRequest['flags'],
           ) => await proxied({ session, command, positionals, flags: stepFlags, meta });
 
-          assert.equal((await run('open', [APP], flags)).ok, true);
+          assert.equal((await run('open', [APP], { ...flags, snapshot: false })).ok, true);
           assert.equal((await run('snapshot', [], { snapshotInteractiveOnly: true })).ok, true);
           const heartbeatExpiry = async (): Promise<number> => {
             const heartbeat = await run('lease_heartbeat', [], {});

@@ -119,7 +119,7 @@ test('web provider is scoped through the request router and dispatch path', asyn
     const open = await harness.callCommand(
       'open',
       ['https://example.test'],
-      { platform: 'web' },
+      { platform: 'web', snapshot: false },
       { meta: { requestId: 'req-web-open' } },
     );
     assert.equal(open.json.error, undefined);
@@ -264,6 +264,7 @@ test('non-dense browser refs survive snapshot storage and routed fill and click'
         });
         try {
           const open = await harness.callCommand('open', ['https://example.test/login'], {
+            snapshot: false,
             platform: 'web',
           });
           assert.equal(open.json.error, undefined);

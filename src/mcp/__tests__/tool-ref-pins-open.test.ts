@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
+import { createAgentDeviceClient } from '@agent-device/client';
+import { createClientTransport } from '@agent-device/test-kit';
 import { createCommandToolExecutor } from '../command-tools.ts';
 
 type Call = { name: string; input: Record<string, unknown> };
@@ -73,4 +75,31 @@ test('an open without a composed snapshot leaves the pins alone', async () => {
 
     assert.deepEqual(lastPress(calls), { session: 'demo', ref: '@e2-s40' });
   }
+});
+
+test('a press after open forwards the pinned ref through the client and daemon transport', async () => {
+  const setup = createClientTransport((req) =>
+    req.command === 'open'
+      ? {
+          ok: true,
+          data: {
+            session: 'demo',
+            appBundleId: 'com.apple.Preferences',
+            snapshot: { nodes: [{ index: 0, ref: 'e4', type: 'Button' }], refsGeneration: 21 },
+          },
+        }
+      : { ok: true, data: { message: 'Tapped @e4' } },
+  );
+  const executor = createCommandToolExecutor({
+    createClient: () => createAgentDeviceClient(setup.config, { transport: setup.transport }),
+  });
+
+  assert.equal(
+    (await executor.execute('open', { session: 'demo', app: 'Settings' })).isError,
+    false,
+  );
+  assert.equal((await executor.execute('press', { session: 'demo', ref: '@e4' })).isError, false);
+
+  const press = setup.calls.find((call) => call.command === 'press');
+  assert.deepEqual(press?.positionals, ['@e4-s21']);
 });

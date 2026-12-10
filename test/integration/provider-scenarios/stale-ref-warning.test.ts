@@ -115,6 +115,7 @@ test('Provider-backed integration iOS @refs reject after a selector press replac
       }),
     async (daemon) => {
       const open = await daemon.callCommand('open', [APP], {
+        snapshot: false,
         platform: 'ios',
         udid: DEVICE_ID,
       });
@@ -183,6 +184,7 @@ test('Provider-backed iOS press rejects a stale ref after navigation', async () 
     async (daemon) => {
       assertRpcOk(
         await daemon.callCommand('open', [APP], {
+          snapshot: false,
           platform: 'ios',
           udid: DEVICE_ID,
         }),

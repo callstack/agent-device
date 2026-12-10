@@ -91,7 +91,8 @@ test('open --no-snapshot round-trips and a removed --foreground refuses with mig
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.details?.reason === 'open_foreground_removed',
+      error.details?.reason === 'open_foreground_removed' &&
+      /Delete --foreground/.test(String(error.details?.hint)),
   );
 });
 

@@ -416,9 +416,9 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     setValue: false,
     usageLabel: '--no-snapshot',
     usageDescription:
-      'open: skip the interactive snapshot that an open with an app, URL, or surface returns; the next capture waits for the first screen',
+      'open: skip the interactive snapshot that an open with an app, URL, surface, or relaunch returns',
     inputDescription:
-      'Set false to skip the interactive snapshot that an open with an app, URL, or surface returns. Use it when the caller discards the tree; the next capture waits for the first screen instead.',
+      'Set false to skip the interactive snapshot that an open with an app, URL, surface, or relaunch returns. Use it when the caller discards the tree.',
     projectConfig: false,
     // Replay adds the opt-out itself; a recorded step never carries it.
     recorded: false,

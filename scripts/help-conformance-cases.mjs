@@ -790,7 +790,8 @@ Use the output already shown to determine whether the feed-search UI is present,
       {
         id: 'startsWithAppOpen',
         // The first command opens the known app; open returns the interactive snapshot.
-        pattern: /^agent-device\s+open\b(?=[^\n]*\bcom\.example\.demo\b)(?![^\n]*--no-snapshot\b)[^\n]*$/i,
+        pattern:
+          /^agent-device\s+open\b(?=[^\n]*\bcom\.example\.demo\b)(?![^\n]*--no-snapshot\b)[^\n]*$/i,
       },
       {
         id: 'pressesContinueAfterAttach',

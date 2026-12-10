@@ -125,7 +125,14 @@ test('Limrun snapshots read the runner-served bridge and reach the daemon and pu
       deviceKey: 'ios-a',
       clientId: 'client-a',
     };
-    assertRpcOk(await daemon.callCommand('open', ['com.example.app'], flags, { meta }));
+    assertRpcOk(
+      await daemon.callCommand(
+        'open',
+        ['com.example.app'],
+        { ...flags, snapshot: false },
+        { meta },
+      ),
+    );
     assert.deepEqual(
       limrunApiState.simctl.mock.calls.filter(([args]) => args[0] === 'launch'),
       [[['launch', 'booted', 'com.example.app'], undefined]],
@@ -216,7 +223,14 @@ test('a Limrun capture the bridge cannot serve falls back to the XCTest snapshot
       deviceKey: 'ios-a',
       clientId: 'client-a',
     };
-    assertRpcOk(await daemon.callCommand('open', ['com.example.app'], flags, { meta }));
+    assertRpcOk(
+      await daemon.callCommand(
+        'open',
+        ['com.example.app'],
+        { ...flags, snapshot: false },
+        { meta },
+      ),
+    );
     const result = assertRpcOk<CaptureSnapshotResult>(
       await daemon.callCommand('snapshot', [], flags, { meta }),
     );

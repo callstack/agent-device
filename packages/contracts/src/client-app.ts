@@ -96,9 +96,8 @@ export type AppOpenOptions = AgentDeviceRequestOverrides &
     // `--no-snapshot` FlagDefinition's `inputDescription`) verbatim, pinned to it by
     // `commands/command-input-option-field.test.ts`.
     /**
-     * Set false to skip the interactive snapshot that an open with an app, URL, or surface
-     * returns. Use it when the caller discards the tree; the next capture waits for the first
-     * screen instead.
+     * Set false to skip the interactive snapshot that an open with an app, URL, surface, or
+     * relaunch returns. Use it when the caller discards the tree.
      */
     snapshot?: boolean;
     saveScript?: boolean | string;
@@ -137,7 +136,7 @@ type AppOpenResultBase = {
   device?: AgentDeviceSessionDevice;
   /**
    * Initial interactive snapshot captured immediately after an open with an
-   * app, URL, or surface (unless `snapshot: false`), composed from the same snapshot-runtime dispatch
+   * app, URL, surface, or relaunch (unless `snapshot: false`), composed from the same snapshot-runtime dispatch
    * `agent-device snapshot -i` uses. It stays loosely typed rather than reusing
    * `CaptureSnapshotResult` because the daemon-side composition does not attach
    * client-only fields like `identifiers`.

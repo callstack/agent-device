@@ -45,6 +45,7 @@ const SKILLS = [
     ] satisfies Contract[],
     prohibitions: [
       { id: 'version startup probe', forbiddenText: 'agent-device --version' },
+      { id: 'removed open flag', forbiddenText: '--foreground' },
       { id: 'routine help startup probe', forbiddenText: 'agent-device help manual-qa' },
     ] satisfies Prohibition[],
   },
@@ -77,6 +78,7 @@ const SKILLS = [
     ] satisfies Contract[],
     prohibitions: [
       { id: 'version startup probe', forbiddenText: 'agent-device --version' },
+      { id: 'removed open flag', forbiddenText: '--foreground' },
       { id: 'routine help startup probe', forbiddenText: 'agent-device help manual-qa' },
     ] satisfies Prohibition[],
   },

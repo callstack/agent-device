@@ -35,7 +35,7 @@ test('Provider-backed integration iOS Settings flow uses scripted simctl and run
           name: 'open settings app',
           command: 'open',
           positionals: ['com.apple.Preferences'],
-          flags: { platform: 'ios', udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id },
+          flags: { platform: 'ios', udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id, snapshot: false },
           expectData: {
             appBundleId: 'com.apple.Preferences',
             device_udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id,
@@ -78,6 +78,7 @@ test('Provider-backed integration iOS Settings flow uses scripted simctl and run
           name: 'reopen existing session app',
           command: 'open',
           positionals: ['com.apple.Preferences'],
+          flags: { snapshot: false },
           expectData: { appBundleId: 'com.apple.Preferences' },
         },
         {
@@ -86,6 +87,7 @@ test('Provider-backed integration iOS Settings flow uses scripted simctl and run
           positionals: ['com.apple.Preferences'],
           flags: {
             launchConsole: path.join(path.dirname(appPath), 'launch-console.log'),
+            snapshot: false,
           },
           expectData: { appBundleId: 'com.apple.Preferences' },
         },
@@ -327,6 +329,7 @@ test(
       createIosBottomTabsSnapshotWorld,
       async ({ daemon, runnerTranscript }) => {
         await daemon.callCommand('open', ['org.reactnavigation.playground'], {
+          snapshot: false,
           platform: 'ios',
           udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id,
         });
@@ -366,7 +369,10 @@ test(
       async ({ daemon, runnerTranscript }) => {
         const flags = { platform: 'ios', udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id } as const;
         const open = assertRpcOk<{ timing?: { postOpenObservation?: string } }>(
-          await daemon.callCommand('open', ['com.apple.Preferences'], flags),
+          await daemon.callCommand('open', ['com.apple.Preferences'], {
+            ...flags,
+            snapshot: false,
+          }),
         );
         assert.equal(open.timing?.postOpenObservation, 'unobservable');
 

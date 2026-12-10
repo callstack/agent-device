@@ -116,9 +116,13 @@ const client = createAgentDeviceClient({
   providerBuild: process.env.GITHUB_RUN_ID,
 });
 
-await client.apps.open({ app: 'com.example.app', platform: 'android', device: 'Google Pixel 8' });
-const snapshot = await client.capture.snapshot({ interactiveOnly: true });
-console.log(snapshot.nodes.slice(0, 5));
+// An open with an app returns its first interactive snapshot in `opened.snapshot`.
+const opened = await client.apps.open({
+  app: 'com.example.app',
+  platform: 'android',
+  device: 'Google Pixel 8',
+});
+console.log(opened.snapshot ?? opened.initialSnapshotError);
 await client.interactions.click({ selector: 'label="Continue"' });
 const closed = await client.sessions.close();
 const providerSessionId = closed.provider?.providerSessionId;

@@ -70,7 +70,10 @@ async function main(): Promise<void> {
       platform: 'ios',
       udid: device.id,
     });
-    const nodes = (opened.snapshot?.nodes ?? []) as Array<{ role?: string; ref?: string }>;
+    // A failed composed capture keeps the session open; capture again in that case.
+    const nodes: ReadonlyArray<{ role?: string; ref?: string }> = opened.initialSnapshotError
+      ? (await client.capture.snapshot({ interactiveOnly: true })).nodes
+      : ((opened.snapshot?.nodes ?? []) as Array<{ role?: string; ref?: string }>);
     const target = nodes.find((node) => node.role === 'button');
     // A node carries a ref only when something can address it, and press needs that address.
     if (target?.ref !== undefined) {

@@ -199,7 +199,7 @@ Aliases: `launch`, `relaunch`.
 | `--no-post-gesture-stabilization` | Scroll, swipe, gesture swipe, open: skip the movement check and the stabilization wait that follow a gesture, and on a local iOS simulator the first-screen wait after an app launch; use it only when your own polling verifies the screen |
 | `--save-script [path]` | Arm evidence capture on open, publish the armed recording on close; close --save-script alone (without an armed open) is rejected — start with open --save-script, or use session save-script mid-session. Optional custom output path. On Windows, absolute paths need a drive letter or ordinary UNC share. |
 | `--relaunch` | open: terminate app process before launching it |
-| `--no-snapshot` | open: skip the interactive snapshot that an open with an app, URL, or surface returns; the next capture waits for the first screen |
+| `--no-snapshot` | open: skip the interactive snapshot that an open with an app, URL, surface, or relaunch returns |
 | `--no-record` | Do not record this action |
 | `--wait <ms>` | Open: limit the wait for a busy device or expired session cleanup to n ms |
 

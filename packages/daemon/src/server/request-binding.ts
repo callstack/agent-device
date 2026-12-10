@@ -7,9 +7,7 @@ import {
 import { applyCommandDefaults } from '@agent-device/command-registry/registry';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import {
-  hasDeviceSelectionInput,
-} from '../core/device/device-selector-intent.ts';
+import { hasDeviceSelectionInput } from '../core/device/device-selector-intent.ts';
 import { applyRequestLockPolicy } from './request-lock-policy.ts';
 import type { ResolveTargetDeviceOptions } from '@agent-device/device-selection/dispatch-resolve';
 import { buildReplayTargetDeviceResolution } from './replay-device-selection.ts';
@@ -160,9 +158,8 @@ async function resolveFreshBoundedOpenDevice(req: DaemonRequest, env: EnvMap): P
     await import('../core/request-device-resolution.ts');
   const { resolveOpenTargetDeviceOptions } =
     await import('../core/open-target-device-resolution.ts');
-  return (
-    await resolveRequestTargetDeviceSelection(req, resolveOpenTargetDeviceOptions(req, env))
-  ).device;
+  return (await resolveRequestTargetDeviceSelection(req, resolveOpenTargetDeviceOptions(req, env)))
+    .device;
 }
 
 export async function resolveBoundedClaimDevice(

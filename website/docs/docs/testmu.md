@@ -179,8 +179,8 @@ const client = createAgentDeviceClient({ ...scope, leaseId: lease.leaseId });
 
 let providerSessionId: string | undefined;
 try {
+  // The open returns the app's first interactive snapshot in `snapshot`.
   await client.apps.open({ app: 'com.example.app' });
-  await client.capture.snapshot({ interactiveOnly: true });
   await client.interactions.click({ selector: 'label="Continue"' });
   const closed = await client.sessions.close();
   providerSessionId = closed.provider?.providerSessionId;

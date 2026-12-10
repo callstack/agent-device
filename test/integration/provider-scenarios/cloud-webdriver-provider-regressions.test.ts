@@ -261,7 +261,7 @@ test('BrowserStack iOS snapshot reaches one shared presenter and public daemon o
           await daemon.callCommand(
             'open',
             ['com.example.demo'],
-            browserStackIosFlags(lease.leaseId),
+            { ...browserStackIosFlags(lease.leaseId), snapshot: false },
             {
               meta: browserStackIosMeta(lease.leaseId),
             },
