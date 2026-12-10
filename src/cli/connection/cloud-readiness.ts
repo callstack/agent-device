@@ -289,18 +289,24 @@ async function waitUntilReady(wait: Wait, firstBlockers: ReadinessBlocker[]): Pr
   const state = { blockers: firstBlockers };
   const deadline = new AbortController();
   const maxWaitMs = wait.limits.maxWaitMs ?? MAX_WAIT_MS;
+  // The absolute deadline decides; the timer only aborts a step that is still in flight.
+  const endsAt = performance.now() + maxWaitMs;
   const timer = setTimeout(() => deadline.abort(), maxWaitMs);
   timer.unref?.();
   const signal = AbortSignal.any([wait.cancel, deadline.signal]);
+  const assertOpen = () => {
+    if (performance.now() >= endsAt) deadline.abort();
+    signal.throwIfAborted();
+  };
   try {
     wait.io.write(
       describeBlockers('The cloud account cannot start a session yet:', state.blockers),
     );
-    await offerToOpenLinks(state.blockers, wait.io, signal);
+    await offerToOpenLinks(state.blockers, wait.io, signal, assertOpen);
     wait.io.write(
       `Waiting for the account to be ready. Checking every ${Math.round((wait.limits.intervalMs ?? POLL_INTERVAL_MS) / 1000)} seconds for up to ${Math.round(maxWaitMs / 60_000)} minutes. Press Ctrl-C to stop.\n`,
     );
-    await pollUntilReady(wait, state, signal);
+    await pollUntilReady(wait, state, signal, assertOpen);
     wait.io.write('The account is ready. Starting the session.\n');
   } catch (error) {
     if (wait.cancel.aborted) throw cancelledWait(state.blockers);
@@ -315,10 +321,15 @@ async function pollUntilReady(
   wait: Wait,
   state: { blockers: ReadinessBlocker[] },
   signal: AbortSignal,
+  assertOpen: () => void,
 ): Promise<void> {
   for (;;) {
+    assertOpen();
     await wait.io.sleep(nextCheckInMs(state.blockers, wait.limits), signal);
+    assertOpen();
     const next = await readCloudReadiness(wait.access, wait.query, signal);
+    // A reply that finished after the deadline, even a ready one, does not count.
+    assertOpen();
     if (next.kind === 'ready') return;
     if (next.kind !== 'blocked') continue;
     if (blockerKey(next.blockers) !== blockerKey(state.blockers)) {
@@ -348,14 +359,16 @@ async function offerToOpenLinks(
   blockers: ReadinessBlocker[],
   io: ReadinessIo,
   signal: AbortSignal,
+  assertOpen: () => void,
 ): Promise<void> {
   const urls = blockers.flatMap(({ step }) => (step.url ? [step.url] : []));
   if (urls.length === 0 || !io.canOpenBrowser) return;
   const question = `Open the ${urls.length === 1 ? 'link' : 'links'} in your browser? [Y/n] `;
+  assertOpen();
   const answer = await io.ask(question, signal);
   if (!/^(?:y|yes)?$/i.test(answer.trim())) return;
   for (const url of urls) {
-    signal.throwIfAborted();
+    assertOpen();
     if (!(await io.openBrowser(url, signal))) io.write(`Could not open the browser. Open ${url}\n`);
   }
 }

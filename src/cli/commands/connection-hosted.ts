@@ -196,7 +196,7 @@ const NEEDS_READINESS = Symbol('needs readiness');
 
 /**
  * One Ctrl-C signal from here to the booking. A new booking first checks the account outside the
- * lock and the budget, then the locked step runs again with a new budget and checks everything anew.
+ * lock with the budget paused, then the locked step runs again with the rest and checks anew.
  */
 async function connectSignedIn(
   params: ConnectionCommandParams,
@@ -208,22 +208,24 @@ async function connectSignedIn(
   const interrupt = new AbortController();
   const onInterrupt = () => interrupt.abort();
   process.once('SIGINT', onInterrupt);
-  const startBudget = () =>
-    startConnectBudget({ totalMs: HOSTED_CONNECT_BUDGET_MS, cancel: interrupt.signal });
-  let budget = startBudget();
+  const startBudget = (totalMs: number) =>
+    startConnectBudget({ totalMs, cancel: interrupt.signal });
+  let budget = startBudget(HOSTED_CONNECT_BUDGET_MS);
   try {
     if (options.vendor) {
       flags.platform = await inferVendorPlatform(access, options.vendor, budget);
     }
     let connected = await lockedConnect(params, location, options, budget, false);
     if (connected === NEEDS_READINESS) {
+      // The account check and any wait pause the budget; the booking resumes with what is left.
+      const remainingMs = budget.remainingMs();
       budget.dispose();
       await waitForCloudReadiness(
         access,
         { platform: flags.platform, vendor: flags.vendor?.trim() },
         { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal },
       );
-      budget = startBudget();
+      budget = startBudget(remainingMs);
       connected = await lockedConnect(params, location, options, budget, true);
     }
     // After the result and outside the lock, within a short cap; a late report stays saved.
@@ -284,12 +286,13 @@ async function lockedConnect(
         }
         return await revalidateHostedConnection(params, connection, budget, options);
       }
+      const replaces = Boolean(record || previous?.cloudSession);
+      if (replaces) refuseForcedTargetSwitch(flags, previous);
       // Every new booking, a forced replacement included, waits for the account first, so a
       // blocked account never loses the connection it replaces.
       if (!readinessChecked) return NEEDS_READINESS;
       // A forced hosted replacement ends the previous allocation before it creates the next one.
-      if (record || previous?.cloudSession) {
-        refuseForcedTargetSwitch(flags, previous);
+      if (replaces) {
         warnLeaseReleaseFailure(
           await timings.measure('cleanup', () =>
             releaseCloudConnection({ ...connection, client: params.client }),

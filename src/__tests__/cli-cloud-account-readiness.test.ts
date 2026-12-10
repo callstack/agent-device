@@ -111,3 +111,20 @@ test('a forced replacement checks readiness before it ends the connection it rep
   expect(JSON.parse(refused.stdout).error.code).toBe('ACCOUNT_ACTION_REQUIRED');
   expect(calls).toEqual(['GET /v1/sessions/readiness?platform=ios']);
 });
+
+test('a forced target switch is refused before the account readiness check', async () => {
+  const env = cloudEnv();
+  stubBroker(Response.json({ ready: true, blockers: [] }));
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const calls = stubBroker(
+    Response.json({ ready: false, blockers: [{ error: 'insufficient_balance' }] }),
+  );
+
+  const refused = await runCliCapture([...connectArgs, '--force', '--target', 'tv'], { env });
+
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    code: 'INVALID_ARGS',
+    details: { target: 'tv', active: 'mobile' },
+  });
+  expect(calls).toEqual([]);
+});

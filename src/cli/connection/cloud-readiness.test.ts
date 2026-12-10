@@ -250,6 +250,32 @@ test('the wait ends with the last blockers at its deadline, even mid-prompt', as
   });
 });
 
+test('a ready reply that finishes after the deadline does not count', async () => {
+  const replies = [blocked(balanceBlocker)];
+  vi.stubGlobal('fetch', async () => {
+    const reply = replies.shift();
+    if (reply) return reply;
+    // The reply arrives after the deadline, before the timer could fire.
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 120_000);
+    return ready();
+  });
+  const { io, output } = fakeIo({ canOpenBrowser: false });
+
+  try {
+    const error = await failure(
+      awaitCloudReadiness(access, {}, io, never, { intervalMs: 5_000, maxWaitMs: 60_000 }),
+    );
+
+    expect(error).toMatchObject({
+      code: 'ACCOUNT_ACTION_REQUIRED',
+      details: { blockers: ['insufficient_balance'] },
+    });
+    expect(output()).not.toContain('The account is ready');
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 test('a reason this client does not know is still reported next to a known one', async () => {
   stubReadiness(blocked(setupBlocker, { error: 'identity_review' }, { error: 'Bad Reason!' }));
   const { io } = fakeIo({ interactive: false });
