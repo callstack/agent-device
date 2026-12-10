@@ -81,13 +81,8 @@ type BridgeSessionRequest = Readonly<{
   readinessDeadline?: SnapshotSourceDeadline;
 }>;
 
-type SnapshotForegroundOwnerRequest = Readonly<{
-  simulator: SnapshotSourceTarget['simulator'];
-  bridge: SnapshotSourceBridgeBinary;
-  limits: SnapshotSourceLimits;
-  deadline: SnapshotSourceDeadline;
-  readinessDeadline?: SnapshotSourceDeadline;
-}>;
+type SnapshotForegroundOwnerRequest = Omit<BridgeSessionRequest, 'generation'> &
+  Readonly<{ limits: SnapshotSourceLimits; deadline: SnapshotSourceDeadline }>;
 
 type SnapshotBridgeRequest = Readonly<{
   target: SnapshotSourceTarget;

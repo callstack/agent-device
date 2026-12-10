@@ -87,7 +87,7 @@ export async function dispatchSnapshotRuntimeCommand(
     const { req, logPath, sessionStore } = params;
     const sessionName = ref?.address ?? params.sessionName;
     const capturedQuality: CapturedSnapshotQuality = {};
-    const { runtime, sessions, proven } = await createSnapshotRuntime({
+    const { runtime, sessions } = await createSnapshotRuntime({
       createCommandSurface: params.createCommandSurface,
       req,
       sessionName,
@@ -134,7 +134,9 @@ export async function dispatchSnapshotRuntimeCommand(
     }
     const current = getSession();
     assertSessionAuthorityActive(req);
-    const attachedAppBundleId = params.attach?.outcome.committed ? proven?.bundleId : undefined;
+    const attachedAppBundleId = params.attach?.state.committed
+      ? params.attach.state.provenApp
+      : undefined;
     if (result.record) {
       recordSnapshotRuntimeAction({
         req,
@@ -175,8 +177,6 @@ async function createSnapshotRuntime(params: {
 }) {
   const { req, sessionName, logPath, sessionStore, session, device, snapshotScope, attach } =
     params;
-  // The app the capture proved; the publication binds exactly this one.
-  const proven: ProvenForegroundOwner | undefined = attach ? {} : undefined;
   const slot =
     params.ref || req.internal?.snapshotObservation
       ? undefined
@@ -201,7 +201,6 @@ async function createSnapshotRuntime(params: {
         sessionStore,
         ref,
         attach,
-        attachedAppBundleId: attach ? requireProvenApp(proven) : undefined,
         draft: () =>
           createSnapshotSession({
             sessionName,
@@ -228,9 +227,10 @@ async function createSnapshotRuntime(params: {
         issuesCompleteRefFrame(req),
       );
       const authority = ref ? undefined : slot!.publish(nextSession);
-      if (attach) attach.outcome.committed = true;
+      if (attach) attach.state.committed = true;
       const published = ref ?? authority!.current()!;
-      if (attach && published) recordAttachedOpen(sessionStore, published, proven!.bundleId!);
+      if (attach && published)
+        recordAttachedOpen(sessionStore, published, requireProvenApp(attach));
       return published;
     },
   });
@@ -248,13 +248,13 @@ async function createSnapshotRuntime(params: {
       },
       captureSnapshotData: params.captureSnapshotData,
       accessibilityAudit: params.accessibilityAudit,
-      proven,
+      attach,
     }),
     ...createDaemonRuntimePolicy('snapshot'),
     signal: getRequestSignal(req.meta?.requestId),
     sessions,
   });
-  return { runtime, sessions, proven };
+  return { runtime, sessions };
 }
 
 function isRefScopedSnapshot(req: DaemonRequest): boolean {
@@ -305,10 +305,10 @@ function createDaemonSnapshotBackend(params: {
   assertCurrent: () => void;
   captureSnapshotData: (options?: SnapshotCaptureOptions) => Promise<SnapshotResult>;
   accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
-  /** Present for a snapshot-first attach: the capture records the app it proved here. */
-  proven: ProvenForegroundOwner | undefined;
+  /** A snapshot-first attach: the capture records the app it proved in its state. */
+  attach: SnapshotFirstAttach | undefined;
 }): AgentDeviceBackend {
-  const { req, logPath, session, device, snapshotScope, proven } = params;
+  const { req, logPath, session, device, snapshotScope, attach } = params;
   const accessibilityAudit = params.accessibilityAudit;
   return {
     platform: publicPlatformString(device),
@@ -337,9 +337,9 @@ function createDaemonSnapshotBackend(params: {
               ? undefined
               : { includeRects: options.includeRects },
           );
-          if (proven) {
-            proven.bundleId = result.foregroundOwnerApp?.bundleId;
-            requireProvenApp(proven);
+          if (attach) {
+            attach.state.provenApp = result.foregroundOwnerApp?.bundleId;
+            requireProvenApp(attach);
           }
           return result;
         },
@@ -351,27 +351,19 @@ function createDaemonSnapshotBackend(params: {
         snapshot: capture.snapshot,
         ...annotations,
         ...(snapshotDiagnostics ? { snapshotDiagnostics } : {}),
-        ...snapshotAppIdentity(session, proven?.bundleId),
+        appName:
+          attach?.state.provenApp ??
+          (session?.appBundleId ? (session.appName ?? session.appBundleId) : undefined),
+        appBundleId: attach?.state.provenApp ?? session?.appBundleId,
       };
     },
   };
 }
 
-type ProvenForegroundOwner = { bundleId?: string };
-
-function requireProvenApp(proven: ProvenForegroundOwner | undefined): string {
-  if (!proven?.bundleId) throw foregroundOwnerUnprovenError('owner-not-reported');
-  return proven.bundleId;
-}
-
-function snapshotAppIdentity(
-  session: SessionState | undefined,
-  attachedAppBundleId: string | undefined,
-): { appName?: string; appBundleId?: string } {
-  if (attachedAppBundleId)
-    return { appName: attachedAppBundleId, appBundleId: attachedAppBundleId };
-  if (!session?.appBundleId) return {};
-  return { appName: session.appName ?? session.appBundleId, appBundleId: session.appBundleId };
+function requireProvenApp(attach: SnapshotFirstAttach): string {
+  const app = attach.state.provenApp;
+  if (!app) throw foregroundOwnerUnprovenError('owner-not-reported');
+  return app;
 }
 
 /**
@@ -384,19 +376,15 @@ function nextSnapshotSession(params: {
   sessionStore: SessionStore;
   ref: SessionRef | undefined;
   attach: SnapshotFirstAttach | undefined;
-  attachedAppBundleId: string | undefined;
   draft: () => SessionState;
 }): SessionState {
-  const { sessionStore, ref, attach, attachedAppBundleId } = params;
-  if (ref && attach && attachedAppBundleId) {
-    const committed = attach.commitToExistingSession(ref, attachedAppBundleId);
-    attach.outcome.committed = true;
-    return committed;
-  }
-  if (ref) return sessionStore.update(ref, {});
-  const draft = params.draft();
-  if (!attach || !attachedAppBundleId) return draft;
-  return attach.attachToNewSession(draft, attachedAppBundleId);
+  const { sessionStore, ref, attach } = params;
+  if (!attach) return ref ? sessionStore.update(ref, {}) : params.draft();
+  const appBundleId = requireProvenApp(attach);
+  if (!ref) return attach.attachToNewSession(params.draft(), appBundleId);
+  const committed = attach.commitToExistingSession(ref, appBundleId);
+  attach.state.committed = true;
+  return committed;
 }
 
 /**

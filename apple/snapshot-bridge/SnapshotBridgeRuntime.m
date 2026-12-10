@@ -222,17 +222,9 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 
 // The snapshot API reports the frames of an app that runs in an iPadOS window relative to that
 // window, so its tree cannot be placed on the screen. AXRuntime reports the primary app's window and
-// the system app, which spans the screen, in one native space. A window that differs from the screen
-// is refused; a runtime that cannot report either frame keeps the capture.
-- (BOOL)windowOfApplicationDiffersFromScreen:(id<AgentDeviceForegroundElement>)application
-{
-  // The documented unknown-frame fallback: a frame that is not a usable measurement is a runtime
-  // that reported nothing, not a window that differs from the screen, so the capture is kept.
-  return [[self windowGeometryOfApplication:application] isEqualToString:@"windowed"];
-}
-
-// Whether the app's window fills the screen: `fullScreen` and `windowed` are measured, and `unknown`
-// is a runtime that reported no usable frame for the window or the screen.
+// the system app, which spans the screen, in one native space: `fullScreen` and `windowed` are
+// measured, and `unknown` is a runtime that reported no usable frame for the window or the screen.
+// A windowed app is refused; an ordinary read keeps an unknown one.
 - (NSString *)windowGeometryOfApplication:(id<AgentDeviceForegroundElement>)application
 {
   Class<AgentDeviceForegroundElement> elementClass = (Class<AgentDeviceForegroundElement>)objc_lookUpClass("AXElement");

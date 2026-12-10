@@ -31,7 +31,7 @@ const FOREGROUND_OWNER_POLL_MS = 100;
  * Captures the app the bridge names as the screen's owner and reports it as `foregroundOwnerApp`.
  * The owner read only selects the app and its pid: the capture reads that exact process under
  * foreground-owner proof, so the bridge requires it to own the screen with a measured full-screen
- * window before and after the read, checks the system surface hosts around it, and every fallback
+ * window at every native read, checks the system surface hosts around it, and every fallback
  * refuses.
  */
 export async function captureForegroundOwner(

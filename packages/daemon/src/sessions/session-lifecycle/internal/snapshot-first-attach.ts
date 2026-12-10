@@ -40,14 +40,11 @@ type OwnedAttachParams = SnapshotRuntimeRouteParams &
   Readonly<{ attachOwnership: SnapshotAttachOwnership }>;
 
 /**
- * The snapshot-first attach for a subject `resolveSnapshotFirstSubject` found eligible (#5483). When
- * exactly one installed app maps to the foreground owner's pid, and the host bridge proves that app
- * owns the whole screen for the entire read, the session binds it with `attached` provenance and
- * returns the snapshot; every other outcome is the app-session refusal for the pinned device.
- * Nothing here launches, activates, relaunches, terminates or boots. It takes open's ownership of
- * the pinned device first, then runs the proven foreground-owner capture on exactly that device and
- * session. A claim this attempt acquired is released unless the
- * snapshot's publication committed it to the session.
+ * The snapshot-first attach for a subject `resolveSnapshotFirstSubject` found eligible (#5483). It
+ * takes open's ownership of the pinned device, then captures the proven foreground owner on exactly
+ * that device and session; any other outcome is the app-session refusal for that device. Nothing
+ * here launches, activates, terminates or boots. A claim this attempt acquired is released unless
+ * the snapshot's publication committed it.
  */
 export async function attemptSnapshotFirstAttach(
   params: OwnedAttachParams,
@@ -70,14 +67,14 @@ export async function attemptSnapshotFirstAttach(
       const ownership = await takeAttachOwnership(params, target);
       if (ownership.kind === 'refused') return ownership.response;
       const attach: SnapshotFirstAttach = {
-        outcome: { committed: false },
+        state: { committed: false },
         commitToExistingSession: (ref, appBundleId) =>
           commitAttachedApp(sessionStore, ref, appBundleId, ownership.created),
         attachToNewSession: (draft, appBundleId) =>
           attachedSessionDraft(draft, appBundleId, ownership.created),
       };
       const releaseUncommittedClaim = async () => {
-        if (ownership.created && !attach.outcome.committed) {
+        if (ownership.created && !attach.state.committed) {
           await clearDeviceClaim(ownership.created, params.attachOwnership.host.env);
         }
       };
@@ -92,7 +89,7 @@ export async function attemptSnapshotFirstAttach(
         emitAttachRefused(target.device, response.error.details);
       } catch (error) {
         await releaseUncommittedClaim();
-        if (isRequestCanceledError(error) || attach.outcome.committed) throw error;
+        if (isRequestCanceledError(error) || attach.state.committed) throw error;
         emitAttachRefused(target.device, normalizeError(error).details);
         return await refusal();
       }

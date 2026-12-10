@@ -64,8 +64,11 @@ const SNAPSHOT_SESSION_REASONS = {
  * snapshot. The caller holds the device's open admission, lock and claim for the whole attempt.
  */
 export type SnapshotFirstAttach = Readonly<{
-  /** Set once the session publication committed the attach, which then owns the claim. */
-  outcome: { committed: boolean };
+  /**
+   * `provenApp` is the app the capture proved; `committed` is set once the session publication
+   * bound it, after which the session owns the claim.
+   */
+  state: { provenApp?: string; committed: boolean };
   /** Commits the proven app and the claim to the pinned existing session, in one update. */
   commitToExistingSession(ref: SessionRef, appBundleId: string): SessionState;
   /** Binds the proven app, `attached` provenance and the claim to a new session's draft. */
@@ -240,7 +243,22 @@ export async function resolveBoundSnapshotCaptureRuntime(
   const resolvedScope = resolveSnapshotScope(req.flags?.snapshotScope, session);
   if (!resolvedScope.ok) return { ok: false, response: resolvedScope };
 
-  const inspectFacts = observation ? observationInspectFacts(params) : params.inspectFacts;
+  const inspectFacts = observation
+    ? async (selected: SessionState['device']) => {
+        const inspect = requireRuntimeFacts(params.inspectFacts);
+        const facts = await inspect(selected);
+        if (facts.device.providerMode === 'provider-runtime') {
+          throw new AppError(
+            'UNSUPPORTED_OPERATION',
+            'Android observation requires an ADB device.',
+            {
+              reason: SNAPSHOT_SESSION_REASONS.androidObservationRequiresAdb.reason,
+            },
+          );
+        }
+        return facts;
+      }
+    : params.inspectFacts;
   const bound = await admitAndBindSnapshotCapture({
     command,
     device,
@@ -265,7 +283,17 @@ export async function resolveBoundSnapshotCaptureRuntime(
     session,
     snapshotScope: resolvedScope.scope,
   });
-  const captureInput = params.attach ? attachCaptureInput(builtCaptureInput) : builtCaptureInput;
+  // An attach names no app: the platform captures whichever app it proves owns the screen.
+  const captureInput = params.attach
+    ? {
+        ...builtCaptureInput,
+        options: {
+          ...builtCaptureInput.options,
+          appBundleId: undefined,
+          attachForegroundOwner: true as const,
+        },
+      }
+    : builtCaptureInput;
   return Object.freeze({
     ok: true,
     ref,
@@ -320,26 +348,6 @@ async function resolveCaptureSubject(params: SnapshotRuntimeRouteParams) {
     params.req,
     params.sessionRef,
   );
-}
-
-function observationInspectFacts(params: SnapshotRuntimeRouteParams): InspectDeviceRuntimeFacts {
-  return async (selected) => {
-    const facts = await requireRuntimeFacts(params.inspectFacts)(selected);
-    if (facts.device.providerMode === 'provider-runtime') {
-      throw new AppError('UNSUPPORTED_OPERATION', 'Android observation requires an ADB device.', {
-        reason: SNAPSHOT_SESSION_REASONS.androidObservationRequiresAdb.reason,
-      });
-    }
-    return facts;
-  };
-}
-
-/** An attach names no app: the platform captures whichever app it proves owns the screen. */
-function attachCaptureInput(input: CaptureSnapshotInput): CaptureSnapshotInput {
-  return {
-    ...input,
-    options: { ...input.options, appBundleId: undefined, attachForegroundOwner: true },
-  };
 }
 
 /**
