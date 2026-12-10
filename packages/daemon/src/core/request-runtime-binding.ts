@@ -113,7 +113,10 @@ export function createRequestRuntimeBindings(params: {
   scope: PlatformRequestScope;
   dispatchLedger: RequestDispatchLedger;
   admitDeviceClaim: (device: DeviceInfo, owner: RuntimeOwnerRef) => Promise<void>;
-  /** ADR 0029 daemon-policy device scope, checked before the gateway inspects or binds a device. */
+  /**
+   * ADR 0029 daemon-policy device scope and the caller's ADR 0031 macOS app backend, checked before
+   * the gateway inspects or binds a device.
+   */
   admitDevice?: (device: DeviceInfo) => void;
 }): RequestRuntimeBindings {
   const cleanups = new AsyncCleanupStack();

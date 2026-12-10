@@ -13,6 +13,11 @@ Electron, Catalyst, and wheel delivery with window fields remain unmeasured.
    `readMacOsAppBackend` reads this daemon setting once for the Apple runtime owner's first macOS device and once per macOS interactor.
    Other Apple devices never read it.
    Unknown values fail macOS sessions with `INVALID_ARGS`, without silent fallback.
+   A local client sends the value from its own shell in `meta.macOsAppBackend`.
+   If the value differs from the daemon value, a request that reaches a macOS device fails with `macos-app-backend-mismatch` before the daemon inspects or binds that device.
+   A client that does not set the variable uses the daemon value.
+   A client does not send the value to a remote daemon, and the remote HTTP surface removes it.
+   The daemon publishes its value in `daemon.json` for `daemon status`.
 2. `macOsSurfaceBackend(surface, appBackend)` in `packages/contracts/src/session-surface.ts` owns the single routing decision.
    With `native`, the `app` surface is helper-routed exactly like `frontmost-app`, `desktop`, and `menubar`.
 3. A native daemon never starts XCTest on macOS.
