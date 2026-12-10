@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { formatPinnedRef, REF_PIN_SEPARATOR } from '@agent-device/kernel/snapshot';
-import { CANDIDATE_REF_PREFIX, formatHumanError, type HumanErrorOptions } from './error.ts';
+import {
+  CANDIDATE_REF_PREFIX,
+  formatHumanError,
+  formatTerminalError,
+  type HumanErrorOptions,
+} from './error.ts';
 
 // `CANDIDATE_REF_PREFIX` reads the printed ref at the head of an ambiguity candidate
 // line. It spells the kernel's pin grammar instead of importing it, because this module
@@ -394,4 +399,57 @@ test('formatHumanError adds the command synopsis to an INVALID_ARGS Next step', 
 
   const notArgs = formatHumanError(new AppError('COMMAND_FAILED', 'boom'), { synopsis });
   assert.equal(notArgs.summary.includes('Usage:'), false);
+});
+
+const ACCOUNT_REFUSAL = new AppError(
+  'ACCOUNT_ACTION_REQUIRED',
+  'Finish billing account setup before you can start a session.',
+  {
+    reason: 'setup_required',
+    hint: 'Finish setup, then run the command again:\nhttps://cloud.example/app/settings',
+    logPath: '/tmp/req.ndjson',
+  },
+);
+
+test('formatTerminalError puts the code, the Next step and each link on separate plain lines', () => {
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL);
+
+  assert.deepEqual(lines, [
+    'Error: Finish billing account setup before you can start a session.',
+    'Code: ACCOUNT_ACTION_REQUIRED (setup_required)',
+    'Next: Finish setup, then run the command again:',
+    '  https://cloud.example/app/settings',
+  ]);
+  assert.equal(log, 'Log: /tmp/req.ndjson');
+  assert.equal(`${lines.join('\n')}${log}`.includes('\u001b'), false);
+});
+
+test('formatTerminalError styles links as OSC 8 hyperlinks and dims the log line', () => {
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, { styled: true });
+  const url = 'https://cloud.example/app/settings';
+
+  assert.ok(lines[0]!.includes('\u001b[31m'), 'the Error label is red');
+  assert.equal(lines[3], `  \u001b]8;;${url}\u001b\\\u001b[4m${url}\u001b[24m\u001b]8;;\u001b\\`);
+  assert.equal(log, '\u001b[2mLog: /tmp/req.ndjson\u001b[22m');
+});
+
+test('formatTerminalError escapes control characters before it adds its own styling', () => {
+  const { lines } = formatTerminalError(
+    new AppError('COMMAND_FAILED', 'bad\u001b[2Jtext', { hint: 'Open https://x.example/\u0007a' }),
+    { styled: true },
+  );
+
+  assert.equal(lines[0]!.includes('\u001b[2J'), false);
+  assert.equal(lines.join('\n').includes('\u0007'), false);
+});
+
+test('formatTerminalError adds a usage line only to an argument error', () => {
+  const synopsis = 'agent-device connect cloud';
+  const balance = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.'),
+    { synopsis },
+  );
+  assert.equal(balance.lines.join('\n').includes('Usage:'), false);
+  const args = formatTerminalError(new AppError('INVALID_ARGS', 'Missing target.'), { synopsis });
+  assert.equal(args.lines.at(-1), `  Usage: ${synopsis}`);
 });

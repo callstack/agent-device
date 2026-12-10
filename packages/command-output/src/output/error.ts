@@ -7,16 +7,19 @@ import {
   type ErrorCandidateView,
   type NormalizedError,
 } from '@agent-device/kernel/errors';
+import { styleText } from 'node:util';
+import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import type { OutputReader } from '../output-common.ts';
 import { formatReplayDivergenceReport } from '@agent-device/contracts/replay-divergence-data';
 import { collapseWarningText, pinnedRefText } from '../output-common.ts';
 
 /**
- * A failure as the CLI prints it on stderr. `summary` is one line that carries the code, the
- * message, the typed dispatch fact and the Next step, so it stays complete when a caller keeps
- * only the first or the last line. The writer prints it first and, when any `body` line or
- * other output follows, prints it again last.
+ * A failure as the CLI prints it on stderr when stderr is not a terminal. `summary` is one line
+ * that carries the code, the message, the typed dispatch fact and the Next step, so it stays
+ * complete when a caller keeps only the first or the last line. The writer prints it first and,
+ * when any `body` line or other output follows, prints it again last. A terminal gets
+ * `formatTerminalError` instead.
  */
 export type HumanErrorView = {
   summary: string;
@@ -72,6 +75,89 @@ export function formatHumanError(
   };
 }
 
+type TerminalErrorOptions = {
+  showDetails?: boolean;
+  synopsis?: string;
+  /** Style the text with escape codes: links (OSC 8 and underline), a red label, a dim log line. */
+  styled?: boolean;
+};
+
+/**
+ * A failure as a person reads it in a terminal: printed once, as separate lines. `lines` opens
+ * with `Error:`, then the code, the dispatch fact and `Next:` with each extra hint line (such as a
+ * link) on its own indented line, then the body. `log` is the `Log:` line, which the writer puts
+ * last. With `styled`, every line is already escaped for the raw writer.
+ */
+export function formatTerminalError(
+  err: AppError | NormalizedError,
+  options: TerminalErrorOptions = {},
+): { lines: string[]; log?: string } {
+  const normalized = err instanceof AppError ? normalizeError(err) : err;
+  const candidateViews = readErrorCandidateViews(normalized.details);
+  const inlineCandidates =
+    normalized.code === 'AMBIGUOUS_MATCH' ? readInlineCandidates(candidateViews) : undefined;
+  const dispatched = readDispatchDisclosure(normalized.details);
+  const reason = readReason(normalized);
+  const next = nextStepLines(normalized, dispatched, inlineCandidates, options.synopsis);
+  const style = options.styled ? styleTerminalLine : (line: string) => line;
+  const label = options.styled
+    ? styleText(['bold', 'red'], 'Error:', { validateStream: false })
+    : 'Error:';
+  const lines = [
+    `${label} ${style(withFullStop(normalized.message.trim()))}`,
+    style(`Code: ${normalized.code}${reason ? ` (${reason})` : ''}`),
+    ...(dispatched ? [style(DISPATCH_SENTENCE[dispatched])] : []),
+    ...next.map((line, index) => style(index === 0 ? `Next: ${line}` : `  ${line}`)),
+    ...formatBody(normalized, {
+      fullMessage: false,
+      candidateViews: inlineCandidates ? [] : candidateViews,
+      showDetails: options.showDetails,
+      withLog: false,
+    }).map(style),
+  ];
+  const log = formatLogLine(normalized);
+  if (!log) return { lines };
+  return {
+    lines,
+    log: options.styled
+      ? styleText('dim', escapeTerminalText(log), { validateStream: false })
+      : log,
+  };
+}
+
+const URL_PATTERN = /https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]/g;
+
+/** Escapes a line and turns each URL in it into an underlined OSC 8 link. */
+function styleTerminalLine(line: string): string {
+  return escapeTerminalText(line).replaceAll(
+    URL_PATTERN,
+    (url) =>
+      `\u001b]8;;${url}\u001b\\${styleText('underline', url, { validateStream: false })}\u001b]8;;\u001b\\`,
+  );
+}
+
+/** The Next step as lines (see `nextStep`): each hint line apart, so a link stands on its own line. */
+function nextStepLines(
+  normalized: NormalizedError,
+  dispatched: DispatchDisclosure | undefined,
+  inlineCandidates: string[] | undefined,
+  synopsis: string | undefined,
+): string[] {
+  const hintLines = (normalized.hint ?? '')
+    .split('\n')
+    .map((line) => oneLine(line))
+    .filter(Boolean);
+  return [
+    ...(dispatched === 'unknown' ? [OBSERVE_FIRST_STEP] : []),
+    ...(inlineCandidates
+      ? [
+          `Act on one ref with a command that takes refs, such as press: ${inlineCandidates.join('; ')}`,
+        ]
+      : hintLines),
+    ...(synopsis && normalized.code === 'INVALID_ARGS' ? [`Usage: ${synopsis}`] : []),
+  ];
+}
+
 function formatSummary(
   normalized: NormalizedError,
   inlineCandidates: string[] | undefined,
@@ -107,18 +193,7 @@ function nextStep(
   inlineCandidates: string[] | undefined,
   synopsis: string | undefined,
 ): string | undefined {
-  const hint = normalized.hint ? oneLine(normalized.hint) : undefined;
-  const parts = [
-    ...(dispatched === 'unknown' ? [OBSERVE_FIRST_STEP] : []),
-    ...(inlineCandidates
-      ? [
-          `Act on one ref with a command that takes refs, such as press: ${inlineCandidates.join('; ')}`,
-        ]
-      : hint
-        ? [hint]
-        : []),
-    ...(synopsis && normalized.code === 'INVALID_ARGS' ? [`Usage: ${synopsis}`] : []),
-  ];
+  const parts = nextStepLines(normalized, dispatched, inlineCandidates, synopsis);
   return parts.length > 0 ? parts.join(' ') : undefined;
 }
 
@@ -139,6 +214,7 @@ function formatBody(
     fullMessage: boolean;
     candidateViews: ErrorCandidateView[];
     showDetails?: boolean;
+    withLog?: boolean;
   },
 ): string[] {
   const body: string[] = [];
@@ -155,7 +231,7 @@ function formatBody(
   }
   const candidateLines = formatErrorCandidateViews(options.candidateViews);
   if (candidateLines.length > 0) body.push(candidateLines.join('\n'));
-  const logLine = formatLogLine(normalized);
+  const logLine = options.withLog === false ? undefined : formatLogLine(normalized);
   if (logLine) body.push(logLine);
   // ADR 0012: the divergence compact report always renders; --debug's raw
   // details dump below remains the full-object view.

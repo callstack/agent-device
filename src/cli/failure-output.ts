@@ -1,13 +1,14 @@
 import fs from 'node:fs';
-import { formatHumanError } from '@agent-device/command-output';
+import { formatHumanError, formatTerminalError, supportsColor } from '@agent-device/command-output';
 import { resolveRemoteRequestDiagnosticsPath } from '@agent-device/daemon-contracts/session-artifact-paths';
+import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import {
   AppError,
   type DiagnosticsRecordRef,
   type NormalizedError,
 } from '@agent-device/kernel/errors';
 import { commandSynopsis, parseRawArgs } from './parser/args.ts';
-import { writeStderr } from './process-exit.ts';
+import { writeStderr, writeStderrRaw } from './process-exit.ts';
 
 /** Where the `--debug` log tail printed after a failure comes from. */
 export type FailureLogSource = {
@@ -30,9 +31,10 @@ const SYNOPSIS_LIMIT = 160;
 const DAEMON_LOG_TAIL_MAX_BYTES = 64_000;
 
 /**
- * Writes a CLI failure to stderr. The summary line opens the block and, when anything follows it,
- * closes it too: callers that merge streams and keep only the first or the last line still read
- * the code, the message, the dispatch fact and the Next step.
+ * Writes a CLI failure to stderr. In a terminal, a person reads it: the error prints once, as
+ * separate lines after a blank line, with the log path last. Otherwise the reader is usually an
+ * agent that merges streams and keeps only the first or the last line, so the summary line opens
+ * the block and, when anything follows it, closes it too.
  */
 export async function printHumanError(
   err: AppError | NormalizedError,
@@ -41,8 +43,25 @@ export async function printHumanError(
   const command = options.command ?? (options.argv ? failedParseCommand(options.argv) : null);
   const synopsis =
     err.code === 'INVALID_ARGS' && command ? await synopsisForNextStep(command) : undefined;
-  const { summary, body } = formatHumanError(err, { showDetails: options.debugTier, synopsis });
   const trailer = options.logTail ? failureLogTail(options.logTail) : undefined;
+  if (process.stderr.isTTY) {
+    const styled = supportsColor(process.env, process.stderr);
+    const { lines, log } = formatTerminalError(err, {
+      showDetails: options.debugTier,
+      synopsis,
+      styled,
+    });
+    const text = [
+      '',
+      ...lines,
+      ...(trailer ? [styled ? escapeTerminalText(trailer) : trailer] : []),
+      ...(log ? [log] : []),
+    ].join('\n');
+    // A styled block escaped its own text, so only its intended escape codes reach the terminal.
+    (styled ? writeStderrRaw : writeStderr)(`${text}\n`);
+    return;
+  }
+  const { summary, body } = formatHumanError(err, { showDetails: options.debugTier, synopsis });
   const lines = [summary, ...body, ...(trailer ? [trailer] : [])];
   if (lines.length > 1) lines.push(summary);
   for (const line of lines) {

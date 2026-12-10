@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { mkdtempForTestSync, withCapturedStderrAsync } from '@agent-device/test-kit';
 import { printHumanError } from './failure-output.ts';
@@ -33,6 +33,41 @@ test('printHumanError closes a multi-line failure with the same summary line', a
     'Log: /tmp/req.ndjson',
     'Error (COMMAND_FAILED): boom. May have reached the device. Next: Run snapshot to check the screen before you retry. Read the diagnostics log for the failing step.',
   ]);
+});
+
+test('printHumanError prints a terminal failure once, after a blank line, with the log last', async () => {
+  vi.stubEnv('NO_COLOR', '1');
+  vi.stubEnv('FORCE_COLOR', undefined);
+  try {
+    const stderr = await withCapturedStderrAsync(
+      async () => {
+        await printHumanError(
+          new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.', {
+            reason: 'insufficient_balance',
+            hint: 'Top up $0.50, then run the command again:\nhttps://cloud.example/app/billing',
+            logPath: '/tmp/req.ndjson',
+          }),
+          { command: 'connect' },
+        );
+      },
+      { interactive: true },
+    );
+
+    assert.equal(
+      stderr,
+      [
+        '',
+        'Error: The cloud balance is too low.',
+        'Code: ACCOUNT_ACTION_REQUIRED (insufficient_balance)',
+        'Next: Top up $0.50, then run the command again:',
+        '  https://cloud.example/app/billing',
+        'Log: /tmp/req.ndjson',
+        '',
+      ].join('\n'),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test.each(['.', '..'])(
