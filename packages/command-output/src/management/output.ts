@@ -286,7 +286,8 @@ function formatDeviceLine(device: AgentDeviceDevice): string {
 function formatCloudArtifactLine(artifact: CloudArtifactsResult['cloudArtifacts'][number]): string {
   const url = artifact.url ? ` ${artifact.url}` : '';
   const availability = artifact.availability ? ` ${artifact.availability}` : '';
-  return `${artifact.kind}: ${artifact.name}${availability}${url}`;
+  const id = artifact.artifactId ? ` id=${artifact.artifactId}` : '';
+  return `${artifact.kind}: ${artifact.name}${availability}${url}${id}`;
 }
 
 function formatDaemonArtifactLine(artifact: DaemonArtifactsResult['artifacts'][number]): string {

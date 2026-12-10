@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { createLimrunRuntime } from './runtime.ts';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
-import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
+import { recordedProducerOutputs } from './producer-outputs.fixtures.ts';
 import type { LimrunRuntimeDependencies } from './runtime-dependencies.ts';
 import { watchUnhandledRejections } from './lifecycle.fixtures.ts';
 
@@ -173,18 +173,18 @@ test('release clears reverse mappings before disconnect closes their ADB endpoin
 
 test('a capture close that refuses still leaves the delete it ran beside answered for', async () => {
   const rejections = watchUnhandledRejections();
-  const harDir = mkdtempForTestSync('limrun-har-observe-');
+  const outputs = recordedProducerOutputs();
   state.deletes.length = 0;
   const captureClosesBefore = state.captureCloses;
   state.captureCloseThrows = true;
-  const runtime = createLimrunRuntime(
-    { apiKey: 'lim_test_key', networkHarDir: harDir },
-    testDependencies(),
-  );
+  const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
   const lease = androidLease('lease-throwing-capture-close');
   try {
     await runtime.leaseLifecycle.allocate?.(lease);
-    await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
+    await runtime.leaseLifecycle.allocate?.(lease, {
+      flags: { providerNetworkLogs: true },
+      outputs,
+    });
     let reportDelete: (() => void) | undefined;
     try {
       const released = runtime.leaseLifecycle.release?.(lease);
@@ -200,11 +200,14 @@ test('a capture close that refuses still leaves the delete it ran beside answere
       expect(warningsOf(record).map((warning) => warning.message)).toEqual([
         'Capture close failed: capture tunnel refused to close',
       ]);
-      const harPath = `${harDir}/${lease.leaseId}.har`;
+      const committed = outputs.committed[0];
       expect(record).toMatchObject({
-        cloudArtifacts: { status: 'ready', cloudArtifacts: [{ url: harPath }] },
+        cloudArtifacts: {
+          status: 'ready',
+          cloudArtifacts: [{ url: committed?.path, artifactId: committed?.artifactId }],
+        },
       });
-      expect(fs.existsSync(harPath)).toBe(true);
+      expect(fs.existsSync(committed?.path ?? '')).toBe(true);
       const listed = await runtime.cloudArtifacts?.listCloudArtifacts?.({ leaseId: lease.leaseId });
       expect(listed).toMatchObject({
         status: 'ready',

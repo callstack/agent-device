@@ -454,6 +454,12 @@ function hasUnsafeFilenameCharacter(fileName: string): boolean {
   );
 }
 
+/** Whether the id still downloads: it was neither downloaded, expired, nor cleaned up. */
+export function isDownloadableArtifactAvailable(artifactId: string): boolean {
+  const entry = pendingArtifacts().get(artifactId);
+  return entry !== undefined && !entry.cleanupRequested;
+}
+
 export function cleanupDownloadableArtifact(artifactId: string): void {
   const artifacts = pendingArtifacts();
   const entry = artifacts.get(artifactId);

@@ -115,6 +115,10 @@
       "types": "./src/mobile-snapshot-semantics.ts",
       "default": "./src/mobile-snapshot-semantics.ts"
     },
+    "./network-redaction": {
+      "types": "./src/network-redaction.ts",
+      "default": "./src/network-redaction.ts"
+    },
     "./observe-until": {
       "types": "./src/observe-until.ts",
       "default": "./src/observe-until.ts"

@@ -6,7 +6,12 @@ import {
 } from '@agent-device/daemon-contracts/device-claim-recovery';
 import { withResolveTargetDeviceCacheScope } from '@agent-device/device-selection/dispatch-resolve';
 import { withDeviceInventoryContext } from '@agent-device/device-selection/device-inventory-context';
-import type { LeaseLifecycleProvider, ProviderAppCatalog } from '@agent-device/contracts/device';
+import type {
+  DeviceLease,
+  LeaseLifecycleProvider,
+  ProducerOutputs,
+  ProviderAppCatalog,
+} from '@agent-device/contracts/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { ComposedDeviceInventoryGateways } from '@agent-device/contracts/platform-module';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
@@ -157,6 +162,8 @@ export type RequestRouterDeps = {
   providerCredentials: DaemonProviderCredentials;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   cloudArtifactProvider?: CloudArtifactProvider;
+  /** The daemon output port each allocated lease's provider writes downloadable files through. */
+  producerOutputs?: (lease: DeviceLease) => ProducerOutputs;
   /** Ends sessions and clears their claims when a lease is released or its provider instance ends. */
   endSessionsForLease?: (leaseId: string, reason?: LeaseEndReason) => Promise<void>;
   providerAppCatalog?: ProviderAppCatalog;
@@ -190,6 +197,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     providerCredentials,
     leaseLifecycleProvider,
     cloudArtifactProvider,
+    producerOutputs,
     endSessionsForLease,
     providerAppCatalog,
     androidObservation,
@@ -421,6 +429,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       failedPlugins,
       providerCredentials,
       cloudArtifactProvider,
+      producerOutputs,
       endSessionsForLease,
       providerAppCatalog,
       invoke: handDownEndedLeases(

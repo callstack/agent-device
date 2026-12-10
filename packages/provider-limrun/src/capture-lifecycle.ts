@@ -4,6 +4,7 @@ import type {
   LimrunRuntimeSession,
 } from './lease-ownership.ts';
 import type { NetworkCapture, SettledNetworkCapture } from './network-har.ts';
+import type { ProducerOutputs } from '@agent-device/contracts/device';
 import { awaitLimrunWithinBudget } from './lifecycle-budget.ts';
 import { errorMessage } from '@agent-device/kernel/errors';
 
@@ -19,8 +20,6 @@ export const CAPTURE_OPEN_BUDGET_MS = 20_000;
 const SETTLED_NETWORK_CAPTURE_LIMIT = 32;
 
 export type LimrunCaptureHost = Readonly<{
-  /** Where each lease's HAR goes. Without it a capture is unavailable and nothing is opened. */
-  harDir: string | undefined;
   /** The live session of an owner, and nothing once a teardown has taken the lease. */
   liveSessionOf(owner: LimrunLeaseOwner): LimrunRuntimeSession | undefined;
   /** The leases this runtime holds, which is what the record limit spares from forgetting. */
@@ -48,7 +47,11 @@ export class LimrunCaptureLifecycle {
    * `already_active` refusal would be reported over the capture that is working, and a teardown that takes the
    * lease meanwhile finds a tunnel that is not there yet and ends it where it lands.
    */
-  async start(owner: LimrunLeaseOwner, hostList: unknown): Promise<void> {
+  async start(
+    owner: LimrunLeaseOwner,
+    hostList: unknown,
+    outputs: ProducerOutputs | undefined,
+  ): Promise<void> {
     const held = owner.capture;
     if (held?.phase === 'starting') {
       // Joining another allocation's destination tunnel is waited for within the budget a read or a teardown
@@ -58,9 +61,9 @@ export class LimrunCaptureLifecycle {
       await awaitLimrunWithinBudget(held.opening, CAPTURE_OPEN_BUDGET_MS);
       return;
     }
-    const harDir = this.host.harDir;
-    if (!harDir) {
-      owner.capture = { phase: 'unavailable', reason: 'capture-dir-unset' };
+    // The daemon holds each lease's HAR, so a caller without its output port has nowhere to put one.
+    if (!outputs) {
+      owner.capture = { phase: 'unavailable', reason: 'outputs-unavailable' };
       return;
     }
     // Only a live lease can capture: a release or a shutdown that took this owner is not a caller a new
@@ -82,7 +85,7 @@ export class LimrunCaptureLifecycle {
       }
       reportOpened(capture);
     };
-    void openCapture(session.client, harDir, owner.lease.leaseId, hosts).then(
+    void openCapture(session.client, outputs, owner.lease.leaseId, hosts).then(
       publish,
       (error: unknown) =>
         publish({
@@ -176,18 +179,26 @@ export class LimrunCaptureLifecycle {
   }
 }
 
-/** Opens one capture's destination tunnel, or says why it could not. */
+/**
+ * Opens one capture's destination tunnel and reserves the daemon output its HAR is written to, or says why it
+ * could not. A tunnel that did not open reserves nothing.
+ */
 async function openCapture(
   client: LimrunRuntimeSession['client'],
-  harDir: string,
+  outputs: ProducerOutputs,
   leaseId: string,
   hosts: readonly string[],
 ): Promise<NetworkCapture> {
-  const { limrunHarPath, startLimrunHarCapture } = await import('./network-har.ts');
+  const { limrunHarFileName, startLimrunHarCapture } = await import('./network-har.ts');
   const result = await startLimrunHarCapture(client, hosts.length > 0 ? hosts : undefined);
-  return result.ok
-    ? { phase: 'capturing', harPath: limrunHarPath(harDir, leaseId), capture: result.capture }
-    : { phase: 'unavailable', reason: result.reason, message: result.message };
+  if (!result.ok) return { phase: 'unavailable', reason: result.reason, message: result.message };
+  try {
+    const output = outputs.reserve('network-har', limrunHarFileName(leaseId));
+    return { phase: 'capturing', output, capture: result.capture };
+  } catch (error) {
+    result.capture.close();
+    return { phase: 'unavailable', reason: 'outputs-unavailable', message: errorMessage(error) };
+  }
 }
 
 /**
